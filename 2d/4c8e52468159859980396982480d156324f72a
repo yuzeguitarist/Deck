@@ -1,0 +1,903 @@
+Deck/Views/Settings/PrivacySettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-291
+Deck/Controllers/UpdatePromptWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-71
+Deck/Orbit/Models/DragState.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-81
+Deck/Orbit/Services/AppListService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-70
+Deck/Orbit/ViewModels/ClipboardRingViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-492
+Deck/Services/Diagnostics/MemOptBenchmark.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1954
+Deck/Services/Context/CursorAssistantService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1037
+Deck/Tests/Unit/MarkdownLazyBlocksTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-51
+Deck/Orbit/Models/OrbitClipboardModels.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-70
+Deck/Core/CLI/DeckCLIInstaller.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-303
+Deck/Services/Context/HotKeyManager.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-750
+Config/Info.plist
+  s_0dd4f043535df9::t_53ec6fa1bfb3b8 1-87
+Deck/Views/Settings/OCRRecognitionLevel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-25
+Deck/Services/Plugins/PluginStoreDeepLinkInstaller.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-453
+Deck/Views/Components/PanelActionStripView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-262
+Deck/Benchmarks/AIProviders/TestSupport.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-86
+Deck/Views/PanelGeometryHostView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-45
+Deck/Views/Settings/StorageMaintenanceReportSheet.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-329
+Deck/Services/Context/IDEAnchorService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1089
+Deck/Services/Security/SteganographyKeyStore.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-111
+Deck/Services/Storage/DeckDataStore+Mutation.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-406
+Deck/Views/Settings/OrbitSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-442
+Deck/Controllers/LinkPreviewTopVisual.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-90
+Deck/Benchmarks/Perf50/run-vector-blob-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-8
+Deck/Views/Components/NewTagChipView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-113
+Deck/Utilities/OrbitResources.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-27
+Deck/Services/Storage/DeckDataStore+Presentation.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-337
+Deck/Views/Settings/TemplateBindingBadge.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-50
+Deck/Controllers/QRCodeWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-91
+Deck/Views/Settings/ShortcutRecorderView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-266
+Deck/Benchmarks/AIProviders/run.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-17
+Deck/Services/Sync/IOSSyncBinaryTransferSupport.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-347
+Deck/Tests/Unit/LinkCleanerTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-211
+Deck/Views/Settings/StorageSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-357
+Deck/Tests/Unit/SyntaxViewportTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-150
+Deck/Services/Search/SemanticSearchService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-755
+Deck/Views/Components/DeckPanelTooltipController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-126
+Deck/Controllers/SettingsWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-313
+Deck/Core/Text/SmartTextService+VirtualFile.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-246
+Deck/Views/CheckerboardBackground.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-44
+Deck/Views/Components/SearchRulePickerPanelController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-193
+Deck/Orbit/Views/AppCardView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-264
+Deck/Benchmarks/Perf50/LexicalBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-138
+Deck/Controllers/FilePreviewRules.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-73
+Deck/Orbit/Models/AppInfo.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-89
+Deck/Views/Components/ClipItemRowView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-891
+Deck/Controllers/PreviewContentViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-14
+Deck/Services/AI/AIProviders/OpenAIAPIProvider.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-914
+Deck/Views/Components/TagFramePreferenceKey.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Views/Settings/AboutFeatureRow.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-19
+Deck/Services/Clipboard/ClipboardService+SensitiveContent.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-194
+Deck/Services/Migration/PasteNowMigrationAdapter.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-771
+Deck/Benchmarks/SQLite/vector_top_k.py
+  s_0dd4f043535df9::t_baae47a3975d59 1-183
+Deck/Benchmarks/Perf50/run-semantic-rank-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-10
+Deck/Controllers/MainViewController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-196
+Deck/Controllers/MainWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-932
+Deck/Views/Settings/StatisticsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-528
+Deck/Services/CLI/OrbitCLIBridgeService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-757
+Deck/Services/Storage/DeckDataStore+Pagination.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-445
+Deck/ThirdParty/sqlite-vec.c
+  s_0dd4f043535df9::t_baae47a3975d59 1-10273
+Deck/Tools/measure_footprint.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-24
+Deck/Views/AIChat/AIChatCompactDividerView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-26
+Deck/Views/Components/FeedbackSurveyCardView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-451
+Deck/Services/AI/AIProviders/OllamaProvider.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-781
+Deck/Services/Storage/DeckDataStore+SearchFilters.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-241
+Deck/Views/Components/PauseIndicatorView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-73
+Deck/Controllers/PDFPreviewFooterBlurOverlay.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-21
+Deck/Benchmarks/Perf50/HexColorBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-94
+Deck/Views/Settings/LegacySidebarProgressiveBlur.metal
+  s_0dd4f043535df9::t_baae47a3975d59 1-30
+Deck/Services/Storage/DeckDataStore.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-136
+Deck/Views/Components/TagChipContextMenuInstaller.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-17
+Deck/Models/AIMessage.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-730
+Deck/Services/Content/OCRService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-424
+Deck/Services/Storage/DeckDataStore+SearchCache.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-326
+Deck/Tests/Unit/DeckClipAuthTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-98
+Deck/Models/TemplateLibrary.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-132
+Deck/Tests/Unit/TextClassificationTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-91
+Deck/Views/Components/TagChipView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-212
+Deck/Core/Support/ObjcExceptionCatcher.h
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Views/Components/NoSelectTextField.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-95
+Deck/Services/AI/AIToolService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-2828
+Deck/Views/Components/TokenSearchTextView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-516
+Deck/Intents/DeckIntents.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-578
+Deck/Orbit/Services/FileDragDropService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-63
+DEVELOPMENT.md
+  s_0dd4f043535df9::t_d081a34bd34265 1-67
+Deck/Services/Clipboard/PasteQueueService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1057
+Deck/Orbit/Views/ClipboardCardView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-181
+Deck/Controllers/CursorAssistantController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-453
+Deck/Views/Components/TagColorDotButton.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-107
+Deck/Views/Settings/SettingsSearchIndex.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-341
+Deck/Views/Components/DeckPanelTooltipBubbleView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-77
+Deck/Services/Clipboard/SmartContentCache.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-387
+Deck/Orbit/Views/BlackHoleView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-79
+Deck/Tests/Unit/Fixtures/canonical_json_vectors.json
+  s_0dd4f043535df9::t_baae47a3975d59 1-26
+Deck/Models/AIProvider.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-177
+Deck/Services/Clipboard/ClipboardService+Capture.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-355
+Deck/Core/Text/SmartTextService+SyntaxScanning.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-363
+Deck/Benchmarks/Perf50/run-exact-ascii-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-9
+Deck/Controllers/PasteQueueHUDController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-301
+Deck/Orbit/Services/OrbitBridgeClient.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-235
+Deck/Core/Text/SmartTextService+Math.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-223
+Deck/Services/Clipboard/ClipboardService+Lifecycle.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-272
+Deck/Services/Diagnostics/FeedbackSurveyCardController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-62
+Deck/Services/CLI/CLIBridgeService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1374
+Deck/Services/CLI/DeckClipPeerValidator.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-102
+Deck/Views/Components/TagSelectionCapsule.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-23
+Deck/Controllers/QRCodeOverlayContent.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-112
+Deck/Core/CLI/DeckClipAuth.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-252
+Deck/Services/Clipboard/DeckPrivatePasteboardEventBridge.m
+  s_0dd4f043535df9::t_baae47a3975d59 1-747
+Deck/Views/Settings/CLIBridgeSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-190
+Deck/Views/Components/OrbitMagicKeyboardView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-177
+Deck/Views/Settings/LegacySidebarProgressiveBlur.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-41
+Deck/Views/UpdatePromptView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-515
+Deck/Tests/Unit/TextEntityDetectionTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-151
+Deck.xcodeproj/project.pbxproj
+  s_0dd4f043535df9::t_0001a997baee1e 50,141,492,550
+  s_0dd4f043535df9::t_baae47a3975d59 1-49,51-140,142-491,493-549,551-767
+Config/Deck.xcconfig
+  s_0dd4f043535df9::t_53ec6fa1bfb3b8 1-7
+Deck/App/AppDelegate.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-886
+Deck/Controllers/ImageFilePreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-76
+Deck/Services/AI/AIMemoryService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-556
+Deck/Views/Components/TagScrollEdge.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-125
+Deck/Views/Settings/AppLanguage.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-58
+Deck/Benchmarks/Perf50/ExactAsciiBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-136
+Deck/Controllers/PreviewWindowContentWrapper.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-26
+Deck/Services/Sync/DirectConnectService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-2831
+Deck/Services/Storage/DeckDataStore+HybridSearch.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-182
+Deck/Services/Storage/LANReceivedCleanup.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-123
+Deck/Services/Clipboard/ClipboardService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-173
+Deck/Services/Sync/CloudSyncService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1205
+Deck/Views/Components/QuickLookPreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-121
+Deck/Views/Components/SearchAreaAnchorView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-25
+Deck/Services/Plugins/TemplateLibraryService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-317
+Deck/Benchmarks/Perf50/run-lexical-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-10
+Deck/.release-protection/scripts/fixtures/swift_metadata_probe.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-76
+Deck/Services/Security/SteganographyService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-462
+Deck/Views/Components/DeckContextMenu.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-18
+Deck/Views/AIChat/AIChatAttachmentView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-60
+Deck/Core/Support/DeckFormatters.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-47
+Deck/Views/Settings/IOSSyncSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-318
+Deck/Core/Storage/DeckSQLiteConfig.c
+  s_0dd4f043535df9::t_baae47a3975d59 1-11
+Deck/Services/Update/UpdateCoordinator.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-167
+Deck/Services/Clipboard/ClipboardService+Paste.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-543
+Deck/Views/Settings/StorageSettingsView+Maintenance.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-405
+Deck/Services/Storage/ZstdDynamic.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-158
+Deck/Controllers/FileFallbackPreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-42
+Deck/Benchmarks/SQLite/benchmark.py
+  s_0dd4f043535df9::t_baae47a3975d59 1-2127
+Deck/Services/Diagnostics/DiagnosticsUploadService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-378
+Deck/Services/Search/SearchService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-566
+Deck/Views/Components/UpdateAvailableButton.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-40
+Deck/Services/Storage/DeckDataStore+Search.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-522
+Deck/Controllers/SingleFilePreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-35
+Deck/Services/AI/AIPluginGeneratorService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1421
+Deck/Utilities/UserDefaultsManager.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1136
+Deck/Views/Settings/AddTriggerSheet.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-240
+Deck/Tools/check_move_only.py
+  s_0dd4f043535df9::t_baae47a3975d59 1-85
+Deck/Services/AI/DeckClipChatSessionService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-746
+Deck/Controllers/FilePreviewRow.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-32
+Deck/Benchmarks/Perf50/VectorBlobBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-69
+Deck/Controllers/AIChatWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-317
+Deck/Controllers/FileSelectionChip.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-34
+Deck/Controllers/PreviewWindowContent+InfoBar.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-166
+Deck/Core/Storage/SQLiteIntegrity.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-271
+Deck/Core/Support/ObjcExceptionCatcher.m
+  s_0dd4f043535df9::t_baae47a3975d59 1-23
+Deck/Services/AI/AISkillRuntimeService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-379
+Deck/Services/AI/AIOAuthService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1421
+Deck/Services/Update/AppBinarySlimmingService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-336
+Deck/Views/AIChat/AIChatInputView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-237
+Deck/Views/Settings/LANSharingSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-729
+Deck/Controllers/PreviewWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-206
+Deck/Core/Pasteboard/PasteboardTypes.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-60
+Deck/Views/AIChat/AIChatToolApprovalView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-440
+Deck/Views/Components/SmartContentView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-786
+Deck/Tests/Unit/SQLiteIntegrityTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-194
+Deck/Views/Settings/LegacySettingsSearchControl.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-34
+Deck/Views/WelcomeView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1031
+Deck/Orbit/Views/ClipboardRingView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-111
+Deck/Benchmarks/Perf50/run-sha256-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-9
+Deck/Views/PanelBackgroundEffectView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-106
+Deck/Core/Text/SmartTextService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-210
+Deck/Services/Storage/PreparedSnapshot.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-13
+Deck/Services/Clipboard/ClipboardService+Polling.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-370
+Deck/Benchmarks/Perf50/SHA256HexBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-103
+Deck/Tests/Unit/TextTransformerTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-93
+Deck/Views/AIChat/AIChatViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-942
+Deck/Views/Components/ShareReceiveSheet.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-97
+Deck/Views/Components/TagMutationAnimationKey.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-9
+Deck/Tests/Unit/OutboundNetworkPolicyTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-69
+Deck/Core/Support/Float32LittleEndian.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-18
+Deck/Services/Clipboard/DeckPrivatePasteboardEventBridge.h
+  s_0dd4f043535df9::t_baae47a3975d59 1-53
+Deck/Services/Sync/MultipeerService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-2689
+Deck/Views/Components/LargeTextPreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1426
+Deck/Orbit/Views/OrbitRingView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-83
+Deck/Services/Diagnostics/FeedbackEmailService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-480
+Deck/Core/Text/MarkdownPreviewRenderer.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1840
+Deck/Services/CLI/OrbitInstaller.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-222
+Deck/Orbit/Services/OrbitJumpModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-182
+Deck/Views/Components/TOTPVerificationSheet.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-160
+Deck/Services/Sync/IOSSyncService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1468
+Deck/Orbit/Services/HotKeyService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-223
+Deck/Services/AI/AIProviders/AIModelDiscovery.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-97
+Deck/Services/Plugins/ScriptPluginDiagnosticsService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-706
+Deck/Benchmarks/Perf50/SemanticHashBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-107
+Deck/Controllers/QRCodeOverlayPanel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-13
+Deck/Controllers/FullScreenBlurView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-24
+Deck/Views/Components/TagColorPickerMenuView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-79
+Deck/Core/Text/SmartTextService+SyntaxHelpers.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-252
+Deck/Orbit/ViewModels/OrbitViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-258
+Deck/Services/AI/DeckClipAIConfigurationService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-429
+Deck/Services/Clipboard/FigmaClipboardRenderService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-355
+Deck/Views/Components/PreviewOverlayView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-942
+Deck/Services/AI/AIProviders/AnthropicProvider.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-854
+Deck/Views/Settings/KeyboardSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-276
+Deck/Services/Search/SmartRuleService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1189
+Deck/Views/Components/MenuActionHandler.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-17
+Deck/Views/Settings/TypingPasteShortcutRecorderView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-166
+Deck/Views/Settings/ContextAwareSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-649
+Deck/Views/Settings/FlowLayout.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-52
+Deck/Services/Sync/IOSSyncPairingStore.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-97
+Deck/Orbit/Views/AirDropIndicatorView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-149
+Deck/Tests/Unit/DeckCLIInstallerTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-179
+Deck/Tests/Unit/ExtensionsTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-176
+Deck/Services/Clipboard/DeckQuickPasteResolver.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-87
+Deck/Views/Components/DeckPanelTooltipPlacement.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-10
+Deck/Views/Components/LinkPreviewCard.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1075
+Deck/Controllers/PreviewInfoActionButtonStyle.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-36
+Deck/Models/ClipboardRepresentations.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-71
+Deck/Models/UnsupportedPasteboardPayload.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-45
+Deck/Services/Clipboard/ClipboardService+PrivatePasteboardEvents.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-408
+Deck/Services/Context/ContextAwareService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-928
+Deck/Orbit/ViewModels/OrbitRingCoordinator.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-16
+Deck/Services/Migration/CliperXMigrationAdapter.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-710
+Deck/Views/Settings/TriggerWordBadge.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-51
+Deck/Services/Diagnostics/DiagnosticsMemorySampler.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-201
+Deck/Core/Text/SmartTextService+URLCleaning.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-167
+Deck/Services/Update/UpdateService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-2300
+Deck/Services/Search/SearchRuleFilters.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1271
+Deck/Views/DeckContentView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-148
+Deck/Orbit/Services/ClipboardShareService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-143
+Deck/Views/Components/ConfettiRibbonView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-121
+Deck/Controllers/PreviewWindowContent+Preview.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-308
+Deck/Views/Settings/ScriptPluginsSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-531
+Deck/Views/AIChat/AIChatHistorySidebar.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-248
+Deck/Views/PanelResizeHandleView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-31
+Deck/Benchmarks/Perf50/run-fuse-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-9
+Deck/Views/AIChat/AIChatView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-727
+Deck/Services/Storage/AIClipboardSearchResult.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-11
+Deck/Services/CLI/DeckCLIBridgeActions.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-106
+Deck/Views/Components/ASCIIArtBarView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-514
+Deck/Services/Migration/PasteMigrationAdapter.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1424
+Deck/Services/Storage/TemplatePayloadStore.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-135
+Deck/Utilities/MigrationSourceBrandIcon.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-75
+Deck/Controllers/ConfettiWindowController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-78
+Deck/Benchmarks/Perf50/FuseSearchBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-146
+Deck/Orbit/Config/TriggerModifier.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-90
+Deck/Core/Text/SmartTextService+SyntaxHighlighting.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-204
+Deck/Utilities/IconCache.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-58
+Deck/Controllers/QRCodeViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-130
+Deck/Views/AIChat/AIChatToolCallView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-24
+Deck/Views/Components/TagChipMetrics.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-15
+Deck/Tests/DeckTests-Bridging-Header.h
+  s_0dd4f043535df9::t_baae47a3975d59 1-7
+Deck/Views/Components/SearchRulePickerAnchorView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-25
+Deck/Services/AI/AIProviders/ChatGPTProvider.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1227
+Deck/Services/Storage/DeckDataStore+Convenience.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-264
+Deck/App/StatusBarIconView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-28
+Deck/Orbit/Views/OrbitWindow.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-282
+Deck/Views/Components/DeckPanelTooltipModifier.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-114
+Deck/Views/Settings/LegacySettingsChrome.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-271
+Deck/Controllers/LinkPreviewDetailView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-417
+Deck/Controllers/MultiImagePreviewGrid.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-102
+Deck/Views/Settings/SecuritySettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-397
+Deck/Views/Settings/SettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-587
+Deck/Views/Components/SearchRulePickerView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-137
+Deck/.release-protection/README.md
+  s_0dd4f043535df9::t_baae47a3975d59 1-69
+Deck/Controllers/PreviewWindowContent.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-204
+Deck/Benchmarks/Perf50/run-semantic-hash-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-10
+Deck/Models/AIConversation.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-274
+Deck/Core/Text/SmartTextService+Markdown.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-330
+Deck/Orbit/Config/OrbitConfig.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-408
+Deck/Orbit/Effects/PixelDissolveEffect.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-139
+Deck/Models/AIConversationSummary.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-26
+Deck/Models/DeckViewModel.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-707
+Deck/Views/Components/SearchFieldView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-396
+Deck/Services/Sync/IOSSyncShortcutBuilder.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-869
+Deck/Views/Components/TagSelectionBoundsKey.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-13
+Deck/Views/Settings/FeatureRow.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-31
+Deck/.release-protection/scripts/fixtures/app_intents_probe.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Views/Settings/StorageMigrationSection.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-593
+Deck/Core/Storage/DeckSQLiteConfig.h
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Services/Clipboard/LinkCardPasteService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-178
+Deck/Orbit/Views/OrbitRingContainerView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Services/CLI/OrbitBridgeAuth.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-82
+Deck/Views/Settings/SettingsControls.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-703
+Config/Secrets.example.xcconfig
+  s_0dd4f043535df9::t_53ec6fa1bfb3b8 1-2
+Deck/Core/Text/SmartTextService+SyntaxProfiles.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-427
+Deck/Views/Settings/SmartRulesView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1217
+Deck/Services/AI/AIProviders/AIProviderProtocol.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-282
+Deck/Services/Storage/StorageMaintenanceService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1234
+Deck/Views/Components/PDFPreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-347
+Deck/Views/AIChat/AIChatMessageView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-295
+Deck/Tests/Unit/StreamingTextAccumulatorTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-72
+Deck/Services/Storage/BlobStorage.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-526
+Deck/Views/Settings/ShortcutBadge.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-35
+Deck/Core/Text/SmartTextService+Detection.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-621
+Deck/Core/Search/FuseSearch.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-371
+Deck/Tests/Unit/FuseSearchTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-143
+Deck/Tests/Unit/SmartFilenameTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-135
+Deck/Views/Components/TopBarView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-50
+Deck/Orbit/Services/WindowVisibilityChecker.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-38
+Deck/Controllers/SettingsContentController.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-324
+Deck/Benchmarks/Perf50/run-hex-color-bench.sh
+  s_0dd4f043535df9::t_baae47a3975d59 1-9
+Deck/Services/CLI/DeckClipSocketService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1789
+Deck/Core/Clipboard/ClipboardLinkCleaner.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-95
+Deck/Services/Clipboard/ClipboardService+IdentityNumbers.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-367
+Deck/Views/AIChat/AIChatComposerTextView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-305
+Deck/Views/Components/SearchBarMonitorStorage.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-13
+Deck/Views/Components/TagChipsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-407
+Deck/Views/Settings/SettingsDesignSystem.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-990
+Deck/Benchmarks/Perf50/SemanticRankBench.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-103
+Deck/DeckApp.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-12
+Deck/Views/Settings/SettingsWindowView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-647
+Deck/Orbit/Views/OrbitCardView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-168
+Deck/Models/SourceAnchor.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-143
+Deck/Services/Update/UpdateNotificationManager.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-93
+Deck/Views/Components/FigmaClipboardPreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-73
+Deck/Views/Components/TagChipContextMenuHostView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-117
+.gitignore
+  s_0dd4f043535df9::t_baae47a3975d59 5,8-9,15-16,18-20,23-24,26-29,32-41,47,49-56
+  s_0dd4f043535df9::t_47d018f2819e54 1,3-4,12,21,45
+Deck/Services/AI/AIConversationStore.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-568
+Deck/Services/AI/AIService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1430
+Deck/Views/Components/SearchTextField.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-120
+Deck/Tests/Unit/LanguageDetectionTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-206
+Deck/Views/Settings/TemplateLibrarySettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-728
+Deck/Controllers/PreviewWindowHeight.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-69
+Deck/Services/Sync/IOSSyncLANNetwork.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-285
+Deck/Core/Text/LaTeXPreviewRenderer.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1921
+Deck/Services/AI/AIContextNoteService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-671
+Deck/Tests/Unit/LaTeXPreviewTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-117
+Deck/Controllers/PreviewChromeMetrics.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-16
+Deck/Services/Storage/DeckDataStore+Loading.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-228
+Deck/Services/Sync/SystemSharingService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-135
+Deck/Views/Settings/AboutSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-155
+Deck/Core/Text/SmartTextService+CodeLanguage.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-699
+Deck/Services/AI/AICompactService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-341
+Deck/Views/Components/EditingTagChipView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-103
+Deck/Views/Components/TagChipAnchorView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-25
+Deck/Views/Settings/CursorAssistantCustomShortcutRecorderView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-146
+Deck/Views/Settings/CursorAssistantSettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-257
+Deck/Controllers/MultiFilePreviewView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-114
+Deck/Benchmarks/AIProviders/RegressionTests.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-392
+Deck/Services/AI/AITokenEstimator.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-135
+Deck/Benchmarks/DataGenerator/generate_charts.py
+  s_0dd4f043535df9::t_baae47a3975d59 1-875
+Deck/Controllers/PreviewWindowContent+Content.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-198
+Deck/Services/Migration/FlycutMigrationAdapter.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-239
+Deck/Views/Settings/AISettingsView.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-1097
+Deck/Services/Migration/PasteBarMigrationAdapter.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-503
+Deck/Services/Clipboard/ClipboardService+PasteboardSnapshot.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-384
+Deck/Views/Components/SearchTextField+Coordinator.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-406
+Deck/Views/Components/LANSharingAlerts.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-522
+Deck/Benchmarks/Perf50/cold_open_load.py
+  s_0dd4f043535df9::t_baae47a3975d59 1-118
+Deck/Deck-Bridging-Header.h
+  s_0dd4f043535df9::t_baae47a3975d59 1-11
+Deck/Services/Content/SFSymbolService.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-92
+Deck/Utilities/TemporaryFileManager.swift
+  s_0dd4f043535df9::t_baae47a3975d59 1-91
+Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+  s_c18150e28540e3::t_60ef42ada15091 1-15
+Deck.xcodeproj/xcshareddata/xcschemes/Deck.xcscheme
+  s_0dd4f043535df9::t_519d8ccc5ec33c 1-91
+Deck/Core/AI/AIStreamingTextAccumulator.swift
+  s_0dd4f043535df9::t_9d2b8437f8ffd4 1-2
+Deck/Core/Security/DeckOutboundNetworkPolicy.swift
+  s_0dd4f043535df9::t_35014850052527 1-116
+Deck/Core/Support/AppLogger.swift
+  s_0dd4f043535df9::t_1dd2ed7f06a816 1
+Deck/Core/Support/Extensions.swift
+  s_0dd4f043535df9::t_a46a0060220e4d 1,17-30,134-144,174-177,217-232,236,238-258,329-331,335-350,451
+Deck/Core/Text/MarkdownCodeFence.swift
+  s_0dd4f043535df9::t_3b68897d25556b 1-26
+Deck/Core/Text/TextTransformer.swift
+  s_0dd4f043535df9::t_e506099a6d4a89 1
+Deck/Models/ClipItemType.swift
+  s_0dd4f043535df9::t_88a5875c9af903 1-42
+Deck/Models/ClipboardItem+Content.swift
+  s_0dd4f043535df9::t_f7a0fe9ae93bbe 1-256
+Deck/Models/ClipboardItem+DerivedProperties.swift
+  s_0dd4f043535df9::t_8adeda0e578ce3 1-300
+Deck/Models/ClipboardItem+Drag.swift
+  s_0dd4f043535df9::t_bcccea6a064c96 1-298
+Deck/Models/ClipboardItem+HistoryImage.swift
+  s_0dd4f043535df9::t_30a8081305604f 1-223
+Deck/Models/ClipboardItem+PasteboardParsing.swift
+  s_0dd4f043535df9::t_6ddcb0f7aea066 1-386
+Deck/Models/ClipboardItem+PayloadResolution.swift
+  s_0dd4f043535df9::t_49b43fd7438c23 1-382
+Deck/Models/ClipboardItem+SmartContent.swift
+  s_0dd4f043535df9::t_361f929e997b5d 1-174
+Deck/Models/ClipboardItem+Thumbnails.swift
+  s_0dd4f043535df9::t_ecd54f8ce5e579 1-398
+Deck/Models/ClipboardItem.swift
+  s_0dd4f043535df9::t_2f50b146b623aa 1,60-64,72-109,111-192,213,218-224,227,230,233-236,242,245-248,251,254-261,264,267,270,273,276,279-280,283,296,299,302,305,308,311,314,317,320,322-363,365-367,369,372-386,389-393,395-417,419-433,437-438,440-442,444-451,453-465,467,469-471,473-476,478-482,485-499,501-517,519-529,532-533,535-539,541,544-554,557-559,562-565,575-592,594,597-598,600-623,626,629-631,639-644,646-655,659-662,666
+Deck/Models/DeckTag.swift
+  s_0dd4f043535df9::t_f72586fb3c7dc4 1,23,30-33,53,67,69,71,94,102
+Deck/Models/FigmaClipboardMeta.swift
+  s_0dd4f043535df9::t_a23e5e45387caf 1-14
+Deck/Models/FigmaClipboardPayload.swift
+  s_0dd4f043535df9::t_9ebdfd704ab241 1-17
+Deck/Models/SmartAnalysisTaskKey.swift
+  s_0dd4f043535df9::t_e026dd9a54efc1 1-14
+Deck/Resources/Localizable.xcstrings
+  s_c18150e28540e3::t_898f073fdb2de4 1-91621
+Deck/Services/Content/AppleStreamingMetadataResolver.swift
+  s_0dd4f043535df9::t_29cd1d682f3f1f 1-3
+Deck/Services/Content/WebToolService.swift
+  s_0dd4f043535df9::t_9e7d39f7ab2478 1,3,59,198
+Deck/Services/Migration/MaccyMigrationAdapter.swift
+  s_0dd4f043535df9::t_1ce882cc980118 1
+Deck/Services/Plugins/ScriptPluginService.swift
+  s_0dd4f043535df9::t_451ecf9bb129dd 1,3-4,71,121,127,129,132,223,227,381,390,846,1066,1079,1199,1205,1235,1262,1328,1344,1382,1658,1753,1814,1865
+Deck/Services/Security/SecurityService.swift
+  s_0dd4f043535df9::t_d55f942d8494cd 1
+Deck/Services/Storage/DataExportService.swift
+  s_0dd4f043535df9::t_c8b4110e25a6f4 1,10,12,35,48,72,82,84,220,249,275,333,538,553-554
+Deck/Services/Storage/DeckSQLManager+Initialization.swift
+  s_0dd4f043535df9::t_dc8fad8addc67f 1-566
+Deck/Services/Storage/DeckSQLManager+ListQueries.swift
+  s_0dd4f043535df9::t_e97192109b6658 1-1224
+Deck/Services/Storage/DeckSQLManager+Maintenance.swift
+  s_0dd4f043535df9::t_79519452bb6f23 1-441
+Deck/Services/Storage/DeckSQLManager+Migration.swift
+  s_0dd4f043535df9::t_0840d61681ea30 1-524
+Deck/Services/Storage/DeckSQLManager+Queries.swift
+  s_0dd4f043535df9::t_08292306d76e9a 1-1072
+Deck/Services/Storage/DeckSQLManager+Recovery.swift
+  s_0dd4f043535df9::t_815421ace5af1d 1-548
+Deck/Services/Storage/DeckSQLManager+Schema.swift
+  s_0dd4f043535df9::t_8e785e72bd5238 1,10,13,15-21,24-25,27-32,35-41,43-46,49,52-58,60-67,70-76,78-80,82-83,86,88-89,92-99,101-108,110-111,113-117,119-121,124-125,128-129,132-133,135,137,139-141,143-147,149-151,153-159,161-167,169-175,177-185,189-193,196-198,200,202-211,213-215,217-219,221-225,227-233,235,238-270,272-275,277-280,282,284-286,288-291,293,296-299,301,303,305-309,311-329,332-333,335,337-341,344-345,349-364,367,369-373,375,377,381-389,391-398,400,402-413,416-421,425-435,437-445,447-455,457-472,474-475,478,481-483,486,488-500,503,505-506,510-512,514-515,517-521,524-534,537-540,543,547-553,555-556,560-563,565-567,569-573,575-587,591-595,598,600-614,616-620,623-626,630-632,635-637,639-647,650-657,659-662,665-669,671-685,688-690,692-702,704-718,720-736,738-758,760-761,763-773,776-788,790,792-798,800-807,809-813,818-822,824-825,828-831,834-838,840-841,844-847,850-858,860-864,868-875,878-880,884-886,889-893,895,897-898,902-905,907-908,910-918,920-922,925-940,942-947,950-954,956,958,962-963,967-978,980-984,988-989,991-992,994-1000,1002-1005,1007,1010-1011,1013,1015-1016,1019-1023,1025-1027,1029-1031,1033,1035-1036,1038-1048,1050,1053,1055-1056,1059-1060,1064-1072,1074-1084,1086-1088,1090-1096,1101-1111,1115-1121,1123,1126-1127,1129-1156,1160,1162-1172,1174-1193,1196,1199-1200,1202,1205-1211,1213,1216-1221,1223-1224,1227-1232,1234-1235,1237,1239-1241
+Deck/Services/Storage/DeckSQLManager+Security.swift
+  s_0dd4f043535df9::t_b82f5ab8ba12f8 1-273
+Deck/Services/Storage/DeckSQLManager+Statistics.swift
+  s_0dd4f043535df9::t_c0460363012f3c 1-540
+Deck/Services/Storage/DeckSQLManager+Threading.swift
+  s_0dd4f043535df9::t_503e21bbbd5274 1-284
+Deck/Services/Storage/DeckSQLManager+VectorIndex.swift
+  s_0dd4f043535df9::t_1b39d5172fdc70 1-1176
+Deck/Services/Storage/DeckSQLManager.swift
+  s_0dd4f043535df9::t_f15a12aa4c6f46 1-415
+Deck/Tools/check_comment_only_changes.py
+  s_0dd4f043535df9::t_b55096bfe95d64 1-211
+Deck/Utilities/Constants.swift
+  s_0dd4f043535df9::t_9af611ee250325 1,7-8,55-59,120,128,134,140,146,152,158,172,221,223-224
+Deck/Utilities/EventDispatcher.swift
+  s_0dd4f043535df9::t_5dbf201dfb92d3 1
+Deck/Views/AIChat/AIChatBreathingDot.swift
+  s_0dd4f043535df9::t_d5a24add7a0c9e 1-3
+Deck/Views/Components/AsyncPreviewImageView.swift
+  s_0dd4f043535df9::t_7a0df392635e4e 1-74
+Deck/Views/Components/ClipItemCardCache.swift
+  s_0dd4f043535df9::t_504969ed070e79 1-35
+Deck/Views/Components/ClipItemCardView+Content.swift
+  s_0dd4f043535df9::t_8d1cfc8a423c24 1-408
+Deck/Views/Components/ClipItemCardView+ContextMenu.swift
+  s_0dd4f043535df9::t_21dd79b8eb7c86 1-355
+Deck/Views/Components/ClipItemCardView+Header.swift
+  s_0dd4f043535df9::t_3973f51e9ec674 1-140
+Deck/Views/Components/ClipItemCardView+Steganography.swift
+  s_0dd4f043535df9::t_7efcdaaff46add 1-101
+Deck/Views/Components/ClipItemCardView+Thumbnails.swift
+  s_0dd4f043535df9::t_8d82a8a901a499 1-479
+Deck/Views/Components/ClipItemCardView+TitleEditing.swift
+  s_0dd4f043535df9::t_ce082257611ea8 1-53
+Deck/Views/Components/ClipItemCardView.swift
+  s_0dd4f043535df9::t_d08f1847a8bad9 1,8-11,21-51,55,60,62,72-73,84,98,102-103,107-116,120,124,128,132,136,140,144,152,186,207
+Deck/Views/Components/ClipItemContextMenuText.swift
+  s_0dd4f043535df9::t_e53d0ff00863b9 1-22
+Deck/Views/Components/ClipItemThumbnailDecodeGate.swift
+  s_0dd4f043535df9::t_c9378d9a76989f 1-60
+Deck/Views/Components/EnclosingScrollViewFinder.swift
+  s_0dd4f043535df9::t_7e7728b1692ea7 1-60
+Deck/Views/Components/FeedbackSurveyHideAction.swift
+  s_0dd4f043535df9::t_3767c23c36fe8d 1-11
+Deck/Views/Components/HistoryListInteractionState.swift
+  s_0dd4f043535df9::t_ec910c1f09389b 1-35
+Deck/Views/Components/HistoryListView+Content.swift
+  s_0dd4f043535df9::t_79091ea9fa905d 1-275
+Deck/Views/Components/HistoryListView+Delete.swift
+  s_0dd4f043535df9::t_fcbf605affed8d 1-235
+Deck/Views/Components/HistoryListView+FeedbackSurvey.swift
+  s_0dd4f043535df9::t_1c7d616ff76197 1-58
+Deck/Views/Components/HistoryListView+Helpers.swift
+  s_0dd4f043535df9::t_eac904a6885118 1-299
+Deck/Views/Components/HistoryListView+ItemsChange.swift
+  s_0dd4f043535df9::t_2341a98807d205 1-86
+Deck/Views/Components/HistoryListView+KeyHandling.swift
+  s_0dd4f043535df9::t_6d27ab878736d2 1-533
+Deck/Views/Components/HistoryListView+ScrollContent.swift
+  s_0dd4f043535df9::t_90473ec5f427f7 1-192
+Deck/Views/Components/HistoryListView+ScrollWheel.swift
+  s_0dd4f043535df9::t_db936dae5be7d0 1-254
+Deck/Views/Components/HistoryListView+Selection.swift
+  s_0dd4f043535df9::t_6682a0c0b6cb66 1-136
+Deck/Views/Components/HistoryListView.swift
+  s_0dd4f043535df9::t_18024cceec846e 1,9-14,20-37,41,45,48-51,53,57,61,65,69,73,88,96-97,105-106,113,118,122,166-167,184-187,193-194
+Deck/Views/Components/HorizontalCardRemovalAnimation.swift
+  s_0dd4f043535df9::t_c838a9cb6dfe62 1-19
+Deck/Views/Components/HorizontalCardRemovalSlot.swift
+  s_0dd4f043535df9::t_4e7cb71125ed90 1-42
+Deck/Views/Components/ImageDecodeResult.swift
+  s_0dd4f043535df9::t_897e1e4c19cb6d 1-11
+Deck/Views/Components/IndexedCollection.swift
+  s_0dd4f043535df9::t_b5b73b28491549 1-29
+Deck/Views/Components/InlineTitleEditorField.swift
+  s_0dd4f043535df9::t_9833e5ae168825 1-139
+Deck/Views/Components/OverlayToolbarTextButton.swift
+  s_0dd4f043535df9::t_e54d03c316627d 1-32
+Deck/Views/Components/PreviewPopoverView.swift
+  s_0dd4f043535df9::t_b3a9acc3558a3a 1-81
+Deck/Views/Components/QuickPasteBadgeView.swift
+  s_0dd4f043535df9::t_dfe4fdd3996ec6 1-45
+Deck/Views/Components/TitleEditorTextField.swift
+  s_0dd4f043535df9::t_0e20718c90b249 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2d4c8e52468159859980396982480d156324f72a",
+  "prompts": {},
+  "sessions": {
+    "s_0dd4f043535df9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "efcabe97-2bca-4138-a76e-b3398e362413",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    },
+    "s_c18150e28540e3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3ea5fac6-9d05-49a0-a3de-2aa5fd5b3c6e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
