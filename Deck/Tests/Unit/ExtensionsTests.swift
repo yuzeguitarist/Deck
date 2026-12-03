@@ -68,6 +68,25 @@ struct ExtensionsTests {
         #expect(text.asCompleteURL() == nil)
     }
 
+    @Test("Whitespace before trailing punctuation or inside wrappers still rejects", arguments: [
+        "https://example.com ,", "https://example.com \u{3002}", "( https://example.com foo )",
+        "<https://example.com\nmore>", "https://example.com )",
+    ])
+    func whitespaceNextToStrippedCharactersRejects(text: String) {
+        #expect(text.asCompleteURL() == nil)
+    }
+
+    @Test("Whitespace removed together with a wrapper is not part of the URL")
+    func whitespaceInsideWrapperEdgesIsTrimmed() {
+        #expect("( https://example.com )".asCompleteURL()?.absoluteString == "https://example.com")
+    }
+
+    @Test("A multi-megabyte code clip is rejected without scanning it for brackets")
+    func longCodeIsNotURL() {
+        let code = "func f() {\n" + String(repeating: "    let x = [1, 2, 3]\n", count: 200_000) + "}"
+        #expect(code.asCompleteURL() == nil)
+    }
+
     // MARK: Hex colour
 
     @Test("Valid hex colour strings are recognised", arguments: [

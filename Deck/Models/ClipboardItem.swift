@@ -157,9 +157,12 @@ final class ClipboardItem: Identifiable, Equatable {
         // More than 2 * listTextLength characters: every sample of up to that many
         // characters is then exactly "first half + marker + last half", which the head
         // and tail reproduce (see AnalysisTextSource).
+        // Walking 2 * listTextLength + 1 characters answers that without counting the
+        // whole text, which would block the main thread for multi-megabyte clips.
         guard !inlineDataIsSearchText,
               text.utf8.count > Self.deferredSearchTextThreshold,
-              text.count > Self.listTextLength * 2 else { return }
+              let limit = text.index(text.startIndex, offsetBy: Self.listTextLength * 2, limitedBy: text.endIndex),
+              limit != text.endIndex else { return }
         // URL detection looks at the whole text, so resolve it while the text is in hand.
         _ = url
         let head = String(text.prefix(Self.listTextLength))

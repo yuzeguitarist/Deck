@@ -38,7 +38,8 @@ extension String {
         var candidate = self.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !candidate.isEmpty else { return nil }
 
-        if candidate.count >= 2,
+        // At least two characters, without counting a possibly huge text.
+        if candidate.index(after: candidate.startIndex) != candidate.endIndex,
            let first = candidate.first,
            let last = candidate.last {
             let pairs: [(Character, Character)] = [("<", ">"), ("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'")]
@@ -49,9 +50,12 @@ extension String {
             }
         }
 
+        // Trailing punctuation never includes whitespace and is removed only from the
+        // end, so any whitespace here would survive it. Checking first skips scanning
+        // long texts for brackets.
+        guard candidate.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
         candidate = trimTrailingURLPunctuation(candidate)
         guard !candidate.isEmpty else { return nil }
-        guard candidate.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
 
         let lower = candidate.lowercased()
         guard !lower.hasPrefix("mailto:") else { return nil }

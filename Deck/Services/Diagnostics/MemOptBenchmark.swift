@@ -7,6 +7,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import Observation
+@preconcurrency import SQLite
 import SQLite3
 
 enum MemOptBenchmark {
@@ -63,6 +64,8 @@ enum MemOptBenchmark {
             try await checkPaging(manager: manager, dbPath: dbPath)
         case "deferred-text":
             try await checkDeferredSearchText(manager: manager)
+        case "filter-switch":
+            await measureFilterSwitch(manager: manager)
         default:
             throw BenchError("unknown scenario \(active.scenario)")
         }
@@ -1950,5 +1953,36 @@ private func checkDeferredSearchText(manager: DeckSQLManager) async throws {
     await manager.update(id: largeId, item: unreadable)
     guard manager.fetchSearchText(for: largeId) == original else { throw BenchError("incomplete item overwrote stored text") }
     print("MEMOPT_DEFERRED rows=\(items.count) deferred=\(deferred) resident_text_bytes=\(residentBytes) full_text_bytes=\(fullBytes)")
+}
+
+// MARK: - Filter switch
+
+/// Main-thread time spent turning the first list page into items for each panel
+/// type filter, on the database in the isolated storage.
+@MainActor
+private func measureFilterSwitch(manager: DeckSQLManager) async {
+    let filters: [(name: String, types: [String]?)] = [
+        ("all", nil),
+        ("text", ["text", "richText", "url", "color", "code"]),
+        ("image", ["image"]),
+        ("file", ["file"]),
+    ]
+    for (name, types) in filters {
+        let filter: SQLite.Expression<Bool>? = types.map { $0.contains(Col.itemType) }
+        var samples: [Double] = []
+        var rowCount = 0
+        var longCount = 0
+        for _ in 0..<5 {
+            let rows = await manager.fetchListPage(filter: filter, limit: Const.pageSize, cursor: nil)
+            let start = DispatchTime.now().uptimeNanoseconds
+            let items = await manager.mapRowsToClipboardItems(rows, loadFullData: false)
+            samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+            rowCount = items.count
+            longCount = items.filter { $0.itemType != .image && $0.listText.utf8.count < $0.contentLength / 2 }.count
+        }
+        samples.sort()
+        print("MEMOPT_FILTER \(name) rows=\(rowCount) deferred=\(longCount) "
+            + "map_ms_median=\(String(format: "%.1f", samples[2])) map_ms_max=\(String(format: "%.1f", samples[4]))")
+    }
 }
 #endif
