@@ -1,0 +1,28 @@
+Deck/Tests/Unit/ExtensionsTests.swift
+  s_e9cf5e2ce881f3::t_d512dbe528a2b8 71-89
+Deck/Services/Diagnostics/MemOptBenchmark.swift
+  s_e9cf5e2ce881f3::t_902ec87e88c570 10,1957-1980,1982-1986
+  s_e9cf5e2ce881f3::t_12e7b4c078ac6d 67-68
+  s_e9cf5e2ce881f3::t_ec9c5dce25644e 1981
+  s_e9cf5e2ce881f3::t_4052bff5c523fd 1987
+Deck/Models/ClipboardItem.swift
+  s_e9cf5e2ce881f3::t_83ca34e95cf4df 160-161,164-165
+Deck/Core/Support/Extensions.swift
+  s_e9cf5e2ce881f3::t_0bc3ca33ca3fe4 41-42,53-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8287b6cca7e5e8b376618b4e1c4140b642b7f2aa",
+  "prompts": {},
+  "sessions": {
+    "s_e9cf5e2ce881f3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ad1230a4-08d2-4646-84cf-405f3fe15da2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
