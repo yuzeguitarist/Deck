@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+# Git clients launched from Finder may omit Homebrew's bin directories.
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Git hygiene requires Python 3. See CONTRIBUTING.md." >&2
+    exit 1
+fi
+
+exec python3 scripts/check_git_hygiene.py --staged

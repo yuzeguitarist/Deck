@@ -30,6 +30,26 @@ contribution and grant the maintainer the licenses described in the agreement.
 
 ### Verify your changes
 
+Install the local Git hygiene hook once per clone. Run the following from the
+repository root if you use Homebrew on macOS.
+
+```bash
+brew install gitleaks trufflehog
+git config --local core.hooksPath .githooks
+```
+
+The hook requires Python 3 and checks staged Git blobs for credentials,
+prohibited files and files over 10 MiB. GitHub Actions also checks the
+resulting tree and every incoming commit. If a check fails, remove the
+reported file from the index or replace the credential with a reference to
+local configuration or a GitHub Actions secret. Stage the correction and
+retry. Keep shared environment templates limited to placeholder values. To
+scan a full checkout, run `python3 scripts/check_git_hygiene.py --snapshot HEAD`.
+
+If a real credential reached GitHub, revoke or rotate it at the provider
+immediately and contact the maintainer privately using [SECURITY.md](SECURITY.md).
+Deleting the file in a later commit leaves the old value in Git history.
+
 For macOS app changes, follow the build and headless test instructions in
 [DEVELOPMENT.md](DEVELOPMENT.md). For DeckClip changes, run the Rust CI checks
 locally from the `deckclip/` directory:

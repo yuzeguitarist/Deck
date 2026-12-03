@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "deck-diagnostics-upload-token"
+description = "Deck diagnostics upload token in Xcode configuration"
+path = '''(?i)\.xcconfig$'''
+regex = '''(?im)^\s*DECK_DIAGNOSTICS_UPLOAD_TOKEN\s*=\s*["']?([a-z0-9._~+/-]+)'''
+secretGroup = 1
+keywords = ["deck_diagnostics_upload_token"]
+
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^your-token-here$''']
