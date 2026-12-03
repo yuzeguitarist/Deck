@@ -1,0 +1,424 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+// OCR Text Recognition using Vision framework
+// Automatically extracts text from images in the background
+
+import AppKit
+import ImageIO
+import Vision
+
+private nonisolated final class OCRCompletionBox: @unchecked Sendable {
+    let completion: (String?) -> Void
+
+    init(_ completion: @escaping (String?) -> Void) {
+        self.completion = completion
+    }
+}
+
+private nonisolated struct OCRPendingItem: Sendable {
+    let itemId: Int64
+    let isFileURLPasteboard: Bool
+    let filePaths: [String]?
+    let blobPath: String?
+    let inlineData: Data
+    let resolvedData: Data?
+}
+
+final class OCRService: @unchecked Sendable {
+    static let shared = OCRService()
+
+    /// Max image dimension to process (avoids huge images).
+    private nonisolated let maxImageDimension: CGFloat = 4096
+
+    /// Reduces OCR workload under Low Power Mode or high thermal state, where OCR causes CPU/energy spikes.
+    private nonisolated func currentMaxImageDimension() -> CGFloat {
+        let thermal = ProcessInfo.processInfo.thermalState
+        if ProcessInfo.processInfo.isLowPowerModeEnabled || thermal == .serious || thermal == .critical {
+            return min(maxImageDimension, 2048)
+        }
+        return maxImageDimension
+    }
+
+    private nonisolated let ocrQueue = DispatchQueue(label: "deck.ocr", qos: .utility)
+
+    /// IDs of items being processed (prevents duplicate work).
+    private nonisolated(unsafe) var processingItems = Set<Int64>()
+    private nonisolated let lock = NSLock()
+
+    // Debounced OCR queue to avoid triggering heavy Vision work for bursts of image copies.
+    private nonisolated(unsafe) var pendingItemIds: [Int64] = []
+    private nonisolated(unsafe) var pendingItems: [Int64: OCRPendingItem] = [:]
+    private nonisolated(unsafe) var drainWorkItem: DispatchWorkItem?
+    private nonisolated let drainDebounce: TimeInterval = 1.5
+    private nonisolated let drainInterItemDelay: TimeInterval = 0.8
+    private nonisolated let maxPendingItems: Int = 30
+    private nonisolated let maxImageDataBytesForOCR: Int = 20 * 1024 * 1024
+
+    private init() {}
+
+    private nonisolated func removeFromProcessing(_ itemId: Int64) {
+        lock.lock()
+        processingItems.remove(itemId)
+        lock.unlock()
+    }
+
+    private nonisolated static func dispatchCompletion(_ completion: OCRCompletionBox, result: String?) {
+        DispatchQueue.main.async {
+            completion.completion(result)
+        }
+    }
+
+    private nonisolated static func enqueuePendingItem(
+        _ pendingItem: OCRPendingItem,
+        itemId: Int64,
+        on service: OCRService
+    ) {
+        service.ocrQueue.async { [weak service] in
+            guard let service else { return }
+
+            if service.pendingItems.index(forKey: itemId) == nil {
+                service.pendingItems[itemId] = pendingItem
+                service.pendingItemIds.append(itemId)
+
+                // Bound memory: keep only the most recent N pending items.
+                if service.pendingItemIds.count > service.maxPendingItems {
+                    let overflow = service.pendingItemIds.count - service.maxPendingItems
+                    for _ in 0..<overflow {
+                        let droppedId = service.pendingItemIds.removeFirst()
+                        service.pendingItems.removeValue(forKey: droppedId)
+                    }
+                }
+            } else {
+                // Refresh stored item snapshot (e.g. filePaths resolved later)
+                service.pendingItems[itemId] = pendingItem
+            }
+
+            service.scheduleDrain(after: service.drainDebounce)
+        }
+    }
+
+    // MARK: - Public API
+
+    /// Recognizes text in image data. `completion` receives the text (possibly empty).
+    nonisolated func recognizeText(from imageData: Data, completion: @escaping (String?) -> Void) {
+        let completion = OCRCompletionBox(completion)
+        ocrQueue.async { [weak self] in
+            guard let self = self else {
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            guard let cgImage = self.createCGImage(from: imageData) else {
+                log.warn("OCR: Failed to create CGImage from data (\(imageData.count) bytes)")
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            self.performOCR(on: cgImage, completion: completion)
+        }
+    }
+
+    /// Runs OCR on a local image file (downsampled via ImageIO).
+    nonisolated func recognizeText(from imageURL: URL, completion: @escaping (String?) -> Void) {
+        let completion = OCRCompletionBox(completion)
+        ocrQueue.async { [weak self] in
+            guard let self = self else {
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            guard let cgImage = self.createCGImage(from: imageURL) else {
+                log.warn("OCR: Failed to create CGImage from URL: \(imageURL.path)")
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            self.performOCR(on: cgImage, completion: completion)
+        }
+    }
+
+    /// Runs OCR on a clipboard item and updates its searchText.
+    func processImageItem(_ item: ClipboardItem) {
+        let filePathPreview = item.filePaths?.first ?? "nil"
+        log.debug(
+            "OCR: Evaluate item id=\(item.id ?? -1) type=\(item.itemType.rawValue) pasteboard=\(item.pasteboardType.rawValue) fileURLImage=\(item.isFileURLImage) filePaths=\(item.filePaths?.count ?? 0) firstPath=\(filePathPreview)"
+        )
+        guard item.itemType == .image || item.isFileURLImage else {
+            log.debug(
+                "OCR: Skipping non-image item id=\(item.id ?? -1) type=\(item.itemType.rawValue) pasteboard=\(item.pasteboardType.rawValue)"
+            )
+            return
+        }
+        guard let itemId = item.id else {
+            log.warn("OCR: Item has no ID, skipping")
+            return
+        }
+
+        // Low Power Mode: OCR is expensive and not essential for core clipboard capture.
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            log.debug("OCR: Low Power Mode enabled - skipping OCR for item \(itemId)")
+            return
+        }
+
+        let pendingItem = OCRPendingItem(
+            itemId: itemId,
+            isFileURLPasteboard: item.pasteboardType == .fileURL,
+            filePaths: item.filePaths,
+            blobPath: item.blobPath,
+            inlineData: item.data,
+            resolvedData: item.resolvedData()
+        )
+
+        Self.enqueuePendingItem(pendingItem, itemId: itemId, on: self)
+    }
+
+    private nonisolated func scheduleDrain(after delay: TimeInterval) {
+        drainWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.drainPending()
+        }
+        drainWorkItem = workItem
+        ocrQueue.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private nonisolated func drainPending() {
+        guard !pendingItemIds.isEmpty else { return }
+
+        // If Low Power Mode gets enabled after scheduling, stop draining.
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+
+        let itemId = pendingItemIds.removeFirst()
+        guard let item = pendingItems.removeValue(forKey: itemId) else {
+            if !pendingItemIds.isEmpty {
+                scheduleDrain(after: drainInterItemDelay)
+            }
+            return
+        }
+
+        processImageItemImmediate(item, itemId: itemId)
+
+        if !pendingItemIds.isEmpty {
+            scheduleDrain(after: drainInterItemDelay)
+        }
+    }
+
+    private nonisolated func processImageItemImmediate(_ item: OCRPendingItem, itemId: Int64) {
+        log.info("OCR: Starting processing for item \(itemId)")
+
+        lock.lock()
+        guard !processingItems.contains(itemId) else {
+            lock.unlock()
+            log.debug("OCR: Item \(itemId) already being processed")
+            return
+        }
+        processingItems.insert(itemId)
+        lock.unlock()
+
+        let handleResult: (String?) -> Void = { [weak self] recognizedText in
+            defer {
+                self?.removeFromProcessing(itemId)
+            }
+
+            guard let text = recognizedText, !text.isEmpty else {
+                log.debug("OCR: No text recognized for item \(itemId)")
+                return
+            }
+
+            let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedText.isEmpty else { return }
+
+            let maxLength = max(1, DeckUserDefaults.ocrMaxTextLength)
+            let finalText = trimmedText.count > maxLength
+                ? String(trimmedText.prefix(maxLength))
+                : trimmedText
+
+            log.info("OCR: Recognized \(finalText.count) characters for item \(itemId)")
+
+            var searchTextToStore = finalText
+            if item.isFileURLPasteboard, let paths = item.filePaths {
+                let fileText = Self.searchTextForFilePaths(paths)
+                if !fileText.isEmpty {
+                    searchTextToStore = fileText + "\n" + finalText
+                }
+            }
+
+            Task {
+                await DeckDataStore.shared.updateItemSearchText(itemId: itemId, searchText: searchTextToStore)
+            }
+        }
+
+        // File-path items (an image file was copied, not image content) use ImageIO downsampling.
+        if item.isFileURLPasteboard {
+            guard let paths = item.filePaths, let firstPath = paths.first else {
+                log.warn("OCR: No file paths found for fileURL item")
+                removeFromProcessing(itemId)
+                return
+            }
+
+            guard let filePath = Self.normalizeFilePath(firstPath) else {
+                log.warn("OCR: Unable to normalize file path: \(firstPath)")
+                removeFromProcessing(itemId)
+                return
+            }
+
+            guard FileManager.default.fileExists(atPath: filePath) else {
+                log.warn("OCR: Image file not found: \(filePath)")
+                removeFromProcessing(itemId)
+                return
+            }
+
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: filePath),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > maxImageDataBytesForOCR {
+                log.debug("OCR: Skip very large image file (\(size.intValue) bytes) for item \(itemId)")
+                removeFromProcessing(itemId)
+                return
+            }
+
+            log.debug("OCR: Using image file for OCR: \(filePath)")
+            recognizeText(from: URL(fileURLWithPath: filePath), completion: handleResult)
+            return
+        }
+
+        if let blobPath = item.blobPath,
+           !blobPath.isEmpty,
+           FileManager.default.fileExists(atPath: blobPath) {
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: blobPath),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > maxImageDataBytesForOCR {
+                log.debug("OCR: Blob file too large for OCR: \(size.intValue) bytes")
+                removeFromProcessing(itemId)
+                return
+            }
+
+            if !blobPath.hasSuffix(".enc") {
+                log.debug("OCR: Using blob file for OCR: \(blobPath)")
+                recognizeText(from: URL(fileURLWithPath: blobPath), completion: handleResult)
+                return
+            }
+        }
+
+        let imageData = item.resolvedData ?? item.inlineData
+        log.debug("OCR: Image data size: \(imageData.count) bytes")
+
+        guard imageData.count <= maxImageDataBytesForOCR else {
+            log.debug("OCR: Skip very large image data (\(imageData.count) bytes) for item \(itemId)")
+            removeFromProcessing(itemId)
+            return
+        }
+
+        recognizeText(from: imageData, completion: handleResult)
+    }
+
+    // MARK: - Private Methods
+    private nonisolated static func normalizeFilePath(_ path: String) -> String? {
+        if path.hasPrefix("file://") {
+            if let url = URL(string: path), url.isFileURL {
+                return url.path
+            }
+            let trimmed = String(path.dropFirst("file://".count))
+            let decoded = trimmed.removingPercentEncoding ?? trimmed
+            return decoded.hasPrefix("/") ? decoded : "/" + decoded
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    private nonisolated static func searchTextForFilePaths(_ paths: [String]) -> String {
+        let cleanedPaths = paths
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !cleanedPaths.isEmpty else { return "" }
+
+        var tokens: [String] = []
+        var seen = Set<String>()
+
+        for rawPath in cleanedPaths {
+            if seen.insert(rawPath).inserted {
+                tokens.append(rawPath)
+            }
+            let normalizedPath = normalizeFilePath(rawPath) ?? rawPath
+            let fileName = (normalizedPath as NSString).lastPathComponent
+            if !fileName.isEmpty, seen.insert(fileName).inserted {
+                tokens.append(fileName)
+            }
+        }
+
+        return tokens.joined(separator: "\n")
+    }
+
+    /// Creates a downsampled CGImage (ImageIO) from image data.
+    private nonisolated func createCGImage(from imageData: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else {
+            return nil
+        }
+        return createDownsampledCGImage(from: source)
+    }
+
+    /// Creates a downsampled CGImage (ImageIO) from an image file.
+    private nonisolated func createCGImage(from imageURL: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
+            return nil
+        }
+        return createDownsampledCGImage(from: source)
+    }
+
+    private nonisolated func createDownsampledCGImage(from source: CGImageSource) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(currentMaxImageDimension())
+        ]
+
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    private nonisolated func performOCR(on cgImage: CGImage, completion: OCRCompletionBox) {
+        log.debug("OCR: Starting Vision request, image size: \(cgImage.width)x\(cgImage.height)")
+
+        let request = VNRecognizeTextRequest { request, error in
+            if let error = error {
+                log.error("OCR Vision error: \(error.localizedDescription)")
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            guard let observations = request.results as? [VNRecognizedTextObservation] else {
+                log.debug("OCR: No observations returned")
+                Self.dispatchCompletion(completion, result: nil)
+                return
+            }
+
+            log.debug("OCR: Found \(observations.count) text observations")
+
+            let recognizedStrings = observations.compactMap { observation in
+                observation.topCandidates(1).first?.string
+            }
+
+            let fullText = recognizedStrings.joined(separator: "\n")
+            log.debug("OCR: Recognized text length: \(fullText.count)")
+            Self.dispatchCompletion(completion, result: fullText.isEmpty ? nil : fullText)
+        }
+
+        // Configure recognition (degrades automatically based on energy/thermal state).
+        let thermal = ProcessInfo.processInfo.thermalState
+        let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled || thermal == .serious || thermal == .critical
+
+        let recognitionLevel = DeckUserDefaults.ocrRecognitionLevel.lowercased()
+        let userLevel: VNRequestTextRecognitionLevel = (recognitionLevel == "fast") ? .fast : .accurate
+        request.recognitionLevel = constrained ? .fast : userLevel
+        request.usesLanguageCorrection = constrained ? false : DeckUserDefaults.ocrUsesLanguageCorrection
+        let languages = DeckUserDefaults.ocrRecognitionLanguages
+        if !languages.isEmpty {
+            request.recognitionLanguages = languages
+        }
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            log.error("OCR handler error: \(error.localizedDescription)")
+            Self.dispatchCompletion(completion, result: nil)
+        }
+    }
+}

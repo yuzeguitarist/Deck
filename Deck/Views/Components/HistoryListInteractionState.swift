@@ -1,0 +1,35 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+import SwiftUI
+import Foundation
+import AppKit
+import Carbon
+
+/// Interaction state that does not affect UI rendering but must outlive body evaluations.
+/// Kept in @State, these fields would make body recompute on every wheel/key event and drop frames.
+final class HistoryListInteractionState {
+    var previewUpdateTask: Task<Void, Never>?
+    var deferredPreviewSelectionId: ClipboardItem.ID?
+    var lastPreviewCommitTime: TimeInterval = 0
+    var lastSelectionWasRepeating: Bool = false
+    var lastTapId: ClipboardItem.ID?
+    var lastTapTime: TimeInterval = 0
+    var scrollMonitor: Any?
+    var routedScrollRemainder: CGFloat = 0
+    var lastRoutedScrollTimestamp: TimeInterval?
+    weak var historyScrollView: NSScrollView?
+    var scrollTask: Task<Void, Never>?
+    var listJumpTask: Task<Void, Never>?
+    var previousPageLoadTask: Task<Void, Never>?
+    var appliedSearchPublication: UInt64 = 0
+    var pendingSelectionScrollDelay: TimeInterval?
+    var lastVimKeyCode: UInt16 = 0
+    var lastVimKeyTime: Date = .distantPast
+    var suppressNextSelectionScroll = false
+    var suppressNextItemsChangeSelection = false
+
+    func resetRoutedScroll() {
+        routedScrollRemainder = 0
+        lastRoutedScrollTimestamp = nil
+    }
+}

@@ -1,0 +1,7 @@
+// Build settings shared by the Deck app target.
+
+// Token for the optional diagnostics upload. Empty disables uploads.
+// Set the real value in Config/Secrets.xcconfig (not in git), see Secrets.example.xcconfig.
+DECK_DIAGNOSTICS_UPLOAD_TOKEN =
+
+#include? "Secrets.xcconfig"

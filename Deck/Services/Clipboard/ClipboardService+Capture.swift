@@ -1,0 +1,355 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+import AppKit
+import AVFoundation
+import Carbon
+import CoreGraphics
+
+extension ClipboardService {
+    @MainActor
+    func checkForChanges() async {
+        if isCheckingForChanges {
+            hasPendingCheckForChanges = true
+            return
+        }
+
+        isCheckingForChanges = true
+        defer { isCheckingForChanges = false }
+
+        repeat {
+            hasPendingCheckForChanges = false
+            await checkForChangesInternal()
+        } while hasPendingCheckForChanges
+    }
+
+    @MainActor
+    private func retryUnpopulatedPasteboard(changeCount pendingChangeCount: Int) async {
+        // clearContents() can notify pboard before the writer supplies its payload.
+        // The subsequent write can leave changeCount unchanged.
+        let trackedChangeCount = changeCount
+        for delay in [20, 50, 100, 250, 500] {
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch {
+                return
+            }
+
+            if isPaused || changeCount != trackedChangeCount || pasteboard.changeCount != pendingChangeCount ||
+                Self.pasteboardHasUniversalClipboardMarker(pasteboard) ||
+                pasteboard.pasteboardItems?.first?.types.isEmpty == false {
+                hasPendingCheckForChanges = true
+                return
+            }
+        }
+
+        // Stop fast retries for an intentional clear. The existing watchdog can
+        // still capture a writer that finishes after this window.
+        unpopulatedPasteboardChangeCount = pendingChangeCount
+        changeCount = pendingChangeCount
+        adjustPollInterval(success: true)
+    }
+
+    @MainActor
+    private func checkForChangesInternal() async {
+        guard !isPaused else {
+            unpopulatedPasteboardChangeCount = nil
+            changeCount = pasteboard.changeCount
+            return
+        }
+
+        let currentChangeCount = pasteboard.changeCount
+        let trackedChangeCountBeforeCapture = changeCount
+        let isLateWrite = unpopulatedPasteboardChangeCount == currentChangeCount &&
+            pasteboard.types?.isEmpty == false
+        guard currentChangeCount != trackedChangeCountBeforeCapture || isLateWrite else {
+            clearUniversalClipboardReadQuarantineIfStale()
+            adjustPollInterval(success: false)
+            return
+        }
+
+        if shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount) {
+            adjustPollInterval(success: true)
+            return
+        } else if !Self.pasteboardHasUniversalClipboardMarker(pasteboard) {
+            universalClipboardReadQuarantine = nil
+        }
+        unpopulatedPasteboardChangeCount = nil
+
+        guard let pasteboardTypes = pasteboard.types, !pasteboardTypes.isEmpty else {
+            await retryUnpopulatedPasteboard(changeCount: currentChangeCount)
+            return
+        }
+
+        if pasteboardTypes.contains(deckPasteboardType) {
+            changeCount = pasteboard.changeCount
+            lastPastedItem = nil
+            lastPastedChangeCount = nil
+            adjustPollInterval(success: true)
+            return
+        }
+
+        if lastPastedItem != nil {
+            if let lastPastedChangeCount, pasteboard.changeCount <= lastPastedChangeCount {
+                changeCount = pasteboard.changeCount
+                adjustPollInterval(success: true)
+                return
+            }
+            changeCount = pasteboard.changeCount
+            lastPastedItem = nil
+            lastPastedChangeCount = nil
+        }
+
+        await recordPrivatePasteboardProbeFallbackChangeIfNeeded(
+            currentChangeCount: pasteboard.changeCount,
+            trackedChangeCountBeforeCapture: trackedChangeCountBeforeCapture
+        )
+
+        // Match Spotlight's history filter when the private selector exists.
+        // Some apps/generations are explicitly marked as "do not keep in history";
+        // Deck should not defeat that system-level privacy signal.
+        // Exception: macOS reports "do not keep in history" for all content handed off from iPhone/iPad, so honoring it
+        // would keep Universal Clipboard content out of Deck forever (#173). Handoff content is skipped only if it carries a privacy marker.
+        let isRemoteGeneration = Self.pasteboardHasUniversalClipboardMarker(pasteboard)
+        let shouldRespectSystemExclusion = !isRemoteGeneration || pasteboardHasPrivacyMarker()
+        if shouldRespectSystemExclusion,
+           DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
+            await log.debug("Pasteboard generation is excluded from system history, skipping")
+            changeCount = pasteboard.changeCount
+            adjustPollInterval(success: true)
+            return
+        }
+
+        if DeckUserDefaults.ignoreSensitiveContent && containsSensitiveContent() {
+            await log.debug("Detected sensitive content, skipping")
+            changeCount = pasteboard.changeCount
+            adjustPollInterval(success: true)
+            return
+        }
+
+        let capturingApp = getSourceApplication()
+
+        if let sourceApp = capturingApp {
+            let ignoredApps = DeckUserDefaults.ignoredApps
+            let shouldIgnore = ignoredApps.contains { app in
+                if let bundleId = app.bundleIdentifier,
+                   bundleId == sourceApp.bundleIdentifier {
+                    return true
+                }
+                return app.path == sourceApp.bundleURL?.path
+            }
+
+            if shouldIgnore {
+                await log.debug("Content from ignored app: \(sourceApp.localizedName ?? "Unknown")")
+                changeCount = pasteboard.changeCount
+                adjustPollInterval(success: true)
+                return
+            }
+        }
+
+        let sourceApp = attributedSourceApplication(capturingApp)
+
+        if DeckUserDefaults.cleanTrackingParams {
+            ClipboardLinkCleaner.clean(pasteboard, changeCount: currentChangeCount)
+        }
+
+        guard let item = pasteboard.pasteboardItems?.first, !item.types.isEmpty else {
+            await retryUnpopulatedPasteboard(changeCount: currentChangeCount)
+            return
+        }
+
+        let types = item.types.map(\.rawValue)
+
+        // Give immediate accepted-copy feedback before heavier snapshot/parsing/rule/storage work.
+        // All skip cases above have already returned, so this still matches "recorded copy"
+        // semantics while removing the user-visible delay from rich payload processing.
+        AppDelegate.shared?.triggerStatusBarPulse()
+        if DeckUserDefaults.soundEnabled,
+           localCopyFeedbackChangeCount != pasteboard.changeCount {
+            self.playSound()
+        }
+        localCopyFeedbackChangeCount = nil
+        await log.debug("Available types: \(types)")
+
+        guard let snapshot = makePasteboardSnapshot(sourceApp: sourceApp) else {
+            changeCount = pasteboard.changeCount
+            adjustPollInterval(success: true)
+            return
+        }
+
+        // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails off the UI actor.
+        let (parsedPayload, representationData) = await Task.detached(priority: .userInitiated) { [snapshot] in
+            let payload = ClipboardItem.parseSnapshotPayload(snapshot)
+            let representations = payload.flatMap {
+                ClipboardRepresentations(snapshot: snapshot, primaryType: PasteboardType($0.pasteboardTypeRaw),
+                                         primaryData: $0.data)?.encode()
+            }
+            return (payload, representations)
+        }.value
+
+        guard pasteboard.changeCount == snapshot.changeCount else {
+            changeCount = snapshot.changeCount
+            hasPendingCheckForChanges = true
+            adjustPollInterval(success: false)
+            return
+        }
+
+        // Create item once and reuse for rule evaluation and insertion.
+        var workingItem = parsedPayload.map { ClipboardItem(parsedPayload: $0, representationData: representationData) }
+            ?? makeUnsupportedItem(snapshot: snapshot, fallbackTypes: types)
+
+        if workingItem.pasteboardType.isText(),
+           let anchor = IDEAnchorService.shared.captureAnchor(pasteboard: pasteboard, sourceApp: sourceApp) {
+            workingItem.sourceAnchor = anchor
+        }
+
+        let shouldAttemptStegoDecode: Bool = {
+            switch workingItem.itemType {
+            case .image:
+                // Image decode is expensive; only attempt when a shared key is configured.
+                return SteganographyKeyStore.shared.hasSharedKey
+            case .text, .code, .richText:
+                // Zero-width decode is cheap; skip unless it looks like stego.
+                return workingItem.searchText.unicodeScalars.contains { scalar in
+                    SteganographyService.zeroWidthAlphabet.contains(scalar)
+                }
+            default:
+                return false
+            }
+        }()
+
+        if shouldAttemptStegoDecode {
+            stegoDecodeTask?.cancel()
+            let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
+            let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
+            let snapshot = StegoSnapshot(
+                itemType: workingItem.itemType,
+                text: workingItem.searchText,
+                data: workingItem.data,
+                filePaths: workingItem.filePaths
+            )
+            let decodeTask: Task<String?, Never> = Task.detached(priority: .utility) { [snapshot, sharedKey, deviceKey] in
+                guard !Task.isCancelled else { return nil }
+                return SteganographyService.decodeIfPossible(
+                    itemType: snapshot.itemType,
+                    text: snapshot.text,
+                    data: snapshot.data,
+                    filePaths: snapshot.filePaths,
+                    sharedKey: sharedKey,
+                    deviceKey: deviceKey
+                )
+            }
+            stegoDecodeTask = decodeTask
+
+            if let decodedText = await decodeTask.value {
+                await log.debug("Detected stego payload, decoded text item")
+                workingItem = makePlainTextItem(from: workingItem, newText: decodedText)
+            }
+        }
+
+        if DeckUserDefaults.smartLineBreakRemoval,
+           shouldApplySmartLineBreakRemoval(workingItem, sourceApp: sourceApp) {
+            let originalText = workingItem.searchText
+            let cleaned = await Self.removeSmartLineBreaksOffMain(originalText)
+            if cleaned != workingItem.searchText {
+                workingItem = makePlainTextItem(from: workingItem, newText: cleaned)
+            }
+        }
+
+        if DeckUserDefaults.enableLinkPreview, let url = workingItem.url {
+            // Hero images are fetched when a card is shown; while the panel is closed
+            // (or in Low Power Mode) only metadata is prefetched.
+            let includeImage = !ProcessInfo.processInfo.isLowPowerModeEnabled
+                && DeckDataStore.shared.isPanelVisibleOrPresenting
+            LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
+        }
+
+        DeckDataStore.shared.addParsedItemWithRules(workingItem)
+
+        changeCount = pasteboard.changeCount
+        adjustPollInterval(success: true)
+    }
+
+    private static let lineBreakRemovalBundleIds: Set<String> = [
+        "com.apple.Preview",
+        "com.adobe.Reader",
+        "com.adobe.Acrobat.Pro",
+        "com.readdle.PDFExpert-Mac",
+        "com.google.Chrome",
+        "com.google.Chrome.beta",
+        "com.google.Chrome.canary",
+        "com.apple.Safari",
+        "com.apple.SafariTechnologyPreview",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "com.microsoft.edgemac",
+        "com.brave.Browser",
+        "com.brave.Browser.Beta",
+        "com.vivaldi.Vivaldi",
+        "org.chromium.Chromium",
+        "company.thebrowser.Browser",
+        "com.opera.Opera",
+        "com.operasoftware.OperaGX",
+        "com.openai.atlas"
+    ]
+
+    private static let lineBreakRemovalKeywords: [String] = [
+        "preview",
+        "adobe",
+        "acrobat",
+        "pdf",
+        "safari",
+        "chrome",
+        "chromium",
+        "firefox",
+        "edge",
+        "brave",
+        "vivaldi",
+        "arc",
+        "opera",
+        "atlas"
+    ]
+
+    private func shouldApplySmartLineBreakRemoval(_ item: ClipboardItem, sourceApp: NSRunningApplication?) -> Bool {
+        guard item.itemType == .text else { return false }
+        guard item.searchText.contains("\n") else { return false }
+
+        let bundleId = sourceApp?.bundleIdentifier ?? ""
+        if Self.lineBreakRemovalBundleIds.contains(bundleId) {
+            return true
+        }
+
+        let name = (sourceApp?.localizedName ?? item.appName).lowercased()
+        if Self.lineBreakRemovalKeywords.contains(where: { name.contains($0) }) {
+            return true
+        }
+
+        let path = (sourceApp?.bundleURL?.lastPathComponent ?? item.appPath).lowercased()
+        return Self.lineBreakRemovalKeywords.contains(where: { path.contains($0) })
+    }
+
+    private func makePlainTextItem(from item: ClipboardItem, newText: String) -> ClipboardItem {
+        let attributed = NSAttributedString(string: newText)
+        let previewAttr = attributed.length > 250
+            ? attributed.attributedSubstring(from: NSMakeRange(0, 250))
+            : attributed
+        let previewData = previewAttr.toData(with: .string)
+
+        return ClipboardItem(
+            pasteboardType: .string,
+            data: newText.data(using: .utf8) ?? item.data,
+            previewData: previewData,
+            timestamp: item.timestamp,
+            appPath: item.appPath,
+            appName: item.appName,
+            sourceAnchor: item.sourceAnchor,
+            searchText: newText,
+            contentLength: attributed.length,
+            tagId: item.tagId,
+            isTemporary: item.isTemporary,
+            receivedFromLAN: item.receivedFromLAN,
+            id: item.id,
+            uniqueId: nil,
+            blobPath: item.blobPath
+        )
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "skills": [
+    {
+      "id": "script-plugin-writer",
+      "name": "Script Plugin Writer",
+      "description": "Use when the user wants to create or modify a Deck JavaScript script plugin, needs manifest/index.js guidance, or needs help with plugin preflight fixes.",
+      "tags": [
+        "plugin",
+        "javascript",
+        "deck"
+      ],
+      "risk_level": "medium",
+      "detail_path": "script-plugin-writer/SKILL.md",
+      "version": "1.0.0"
+    },
+    {
+      "id": "smart-rule-writer",
+      "name": "Smart Rule Writer",
+      "description": "Use when the user wants to create or revise a Deck Smart Rule, map natural-language automation into supported conditions/actions, or decide whether a Smart Rule is better than a script plugin.",
+      "tags": [
+        "smart-rule",
+        "automation",
+        "deck"
+      ],
+      "risk_level": "medium",
+      "detail_path": "smart-rule-writer/SMART_RULE_WRITER.md",
+      "version": "1.0.0"
+    }
+  ]
+}

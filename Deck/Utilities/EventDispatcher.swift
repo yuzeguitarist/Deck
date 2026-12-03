@@ -1,11 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. 保留一切权利。
-
-//
-//  EventDispatcher.swift
-//  Deck
-//
-//  Deck Clipboard Manager - Global keyboard event dispatcher
-//
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
 
 import AppKit
 import Carbon
@@ -140,7 +133,6 @@ enum KeyCode {
     static let upArrow: UInt16 = UInt16(kVK_UpArrow)
     static let downArrow: UInt16 = UInt16(kVK_DownArrow)
     
-    // Number keys for quick paste
     static let key1: UInt16 = UInt16(kVK_ANSI_1)
     static let key2: UInt16 = UInt16(kVK_ANSI_2)
     static let key3: UInt16 = UInt16(kVK_ANSI_3)
@@ -152,7 +144,6 @@ enum KeyCode {
     static let key9: UInt16 = UInt16(kVK_ANSI_9)
     static let key0: UInt16 = UInt16(kVK_ANSI_0)
 
-    // Vim navigation keys
     static let j: UInt16 = UInt16(kVK_ANSI_J)
     static let k: UInt16 = UInt16(kVK_ANSI_K)
     static let x: UInt16 = UInt16(kVK_ANSI_X)

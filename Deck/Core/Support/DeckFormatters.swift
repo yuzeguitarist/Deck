@@ -1,0 +1,47 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+// Thread-local formatter cache to avoid repeated heavy allocations.
+
+import Foundation
+
+enum DeckFormatters {
+    private enum Key {
+        static let decimalNumber = "com.deck.formatter.decimalNumber"
+        static let shortDateTime = "com.deck.formatter.shortDateTime"
+        static let relativeDate = "com.deck.formatter.relativeDate"
+    }
+
+    static func decimalNumber() -> NumberFormatter {
+        if let formatter = Thread.current.threadDictionary[Key.decimalNumber] as? NumberFormatter {
+            return formatter
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        Thread.current.threadDictionary[Key.decimalNumber] = formatter
+        return formatter
+    }
+
+    static func shortDateTime() -> DateFormatter {
+        if let formatter = Thread.current.threadDictionary[Key.shortDateTime] as? DateFormatter {
+            return formatter
+        }
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.calendar = .autoupdatingCurrent
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        Thread.current.threadDictionary[Key.shortDateTime] = formatter
+        return formatter
+    }
+
+    static func relativeDate() -> RelativeDateTimeFormatter {
+        if let formatter = Thread.current.threadDictionary[Key.relativeDate] as? RelativeDateTimeFormatter {
+            return formatter
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        Thread.current.threadDictionary[Key.relativeDate] = formatter
+        return formatter
+    }
+}

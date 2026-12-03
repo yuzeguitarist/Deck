@@ -1,0 +1,2 @@
+# Unified patch context preserves the target files' tabs and blank lines.
+integration/*.patch whitespace=-blank-at-eol,-space-before-tab

@@ -1,115 +1,56 @@
+# macOS
 .DS_Store
+Icon?
+
+# Xcode and Swift build output
 /build/
 DerivedData/
+.build/
+.swiftpm/
 xcuserdata/
 *.xcuserstate
-*.log
+*.xcarchive
 *.dmg
 *.ipa
-*.xcarchive
-*.zip
-.cursor/
-.codex/
-plan/
+*.dSYM
+*.dSYM.zip
 
+# Coverage, profiling and logs
+*.profraw
+*.profdata
+*.log
 
-cursor-*.md
-
-
+# Local secrets and release signing (see Config/Secrets.example.xcconfig)
+Config/Secrets.xcconfig
 release.sh
+
+# Generated at release time
+Deck/Resources/Orbit/OrbitApp.zip
+deckclip/target/
 background.png
 
+# Benchmark and memory-check output
+Deck/.benchmarks/
+Deck/Benchmarks/**/results/
+run-*.json
+
+# Private notes, drafts and local backups
+plan/
+license-draft/
+.backup-*/
+cursor-*.md
 orbit-bridge-53129*
 OrbitBridge-53129*
 
-Deck/*
-
-# 公开
-!Deck/Services/
-Deck/Services/*
-!Deck/Services/ScriptPluginService.swift
-!Deck/Services/DataExportService.swift
-!Deck/Services/DeckSQLManager.swift
-!Deck/Services/SecurityService.swift
-!Deck/Services/TextTransformer.swift
-!Deck/Services/WebToolService.swift
-!Deck/Services/LANFileArchiver.swift
-!Deck/Services/MaccyMigrationAdapter.swift
-!Deck/Services/AppleStreamingMetadataResolver.swift
-
-# 公开
-!Deck/Utilities/
-Deck/Utilities/*
-!Deck/Utilities/Extensions.swift
-!Deck/Utilities/Constants.swift
-!Deck/Utilities/AppLogger.swift
-
-# 公开
-!Deck/Models/
-Deck/Models/*
-!Deck/Models/DeckTag.swift
-!Deck/Models/ClipboardItem.swift
-
-# 公开
-!Deck/Resources/
-Deck/Resources/*
-!Deck/Resources/AppTypePreferences.json
-
-# 忽略的 UI / 入口 / 资产 / 配置
-Deck/App/
-Deck/Controllers/
-Deck/Views/
-!Deck/Views/
-Deck/Views/*
-!Deck/Views/AIChat/
-Deck/Views/AIChat/*
-!Deck/Views/AIChat/AIChatBreathingDot.swift
-!Deck/Views/AIChat/AIStreamingTextAccumulator.swift
-Deck/Assets.xcassets/
-Deck/DeckApp.swift
-Deck/Deck.entitlements
-Deck/Info.plist
-Config/Info.plist
-Deck/Intents/
-Deck/DeckDataStore.swift
-Deck/Services/ContextAwareService.swift
-Deck/Services/CursorAssistantService.swift
-Deck/Services/DirectConnectService.swift
-Deck/Services/HotKeyManager.swift
-Deck/Services/MultipeerService.swift
-Deck/Services/OCRService.swift
-Deck/Services/PasteQueueService.swift
-Deck/Services/SearchService.swift
-Deck/Services/SmartContentCache.swift
-Deck/Services/SmartRuleService.swift
-Deck/Services/SmartTextService.swift
-Deck/Services/TextTransformer.swift
-Deck/Services/ClipboardService.swift
-Deck/Services/BlobStorage.swift
-
-# 忽略工程文件与 UI 测试
-Deck.xcodeproj/
-DeckUITests/
-DeckTests/
-
-# 保留根部文档与脚本
-!.gitignore
-!README.md
-!LICENSE
-!CONTRIBUTING.md
-!CODE_OF_CONDUCT.md
-!SECURITY.md
-!CHANGELOG.md
-!ExportOptions.plist
-!scripts/
-!photos/
-
-
+# Python caches
 __pycache__/
+*.pyc
 
-# DeckClip (Rust CLI)
-deckclip/target/
-
-# source code git
-Deck/.git
-Deck/.gitignore
+# Editor and agent local state
+.vscode/
+.idea/
+.cursor/
+.codex/
+.claude/settings.local.json
+.env
+.env.*

@@ -1,11 +1,6 @@
-// Copyright © 2024–2026 Yuze Pan. 保留一切权利。
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
 
-//
-//  AIChatBreathingDot.swift
-//  Deck
-//
-//  Pulsing breathing-dot animation for AI thinking state.
-//
+// Pulsing breathing-dot animation for AI thinking state.
 
 import SwiftUI
 import AppKit

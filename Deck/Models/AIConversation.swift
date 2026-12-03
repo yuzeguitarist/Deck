@@ -1,0 +1,274 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+import Foundation
+
+nonisolated struct CompactBoundary: Codable, Sendable, Identifiable, Equatable {
+    var id: UUID
+    var messageIndex: Int
+    var summarizedMessageCount: Int
+    var timestamp: Date
+    var compressedCount: Int
+    var summary: String
+    var toolHistorySummary: String?
+    var preTokenEstimate: Int
+    var postTokenEstimate: Int
+
+    init(
+        id: UUID = UUID(),
+        messageIndex: Int,
+        summarizedMessageCount: Int,
+        timestamp: Date = Date(),
+        compressedCount: Int,
+        summary: String,
+        toolHistorySummary: String? = nil,
+        preTokenEstimate: Int,
+        postTokenEstimate: Int
+    ) {
+        self.id = id
+        self.messageIndex = messageIndex
+        self.summarizedMessageCount = summarizedMessageCount
+        self.timestamp = timestamp
+        self.compressedCount = compressedCount
+        self.summary = summary
+        self.toolHistorySummary = toolHistorySummary
+        self.preTokenEstimate = preTokenEstimate
+        self.postTokenEstimate = postTokenEstimate
+    }
+}
+
+nonisolated struct AIConversation: Codable, Sendable, Identifiable {
+    private static let summarySearchTextLimit = 1600
+    private static let summarySearchMessageLimit = 6
+    private static var defaultTitle: String {
+        NSLocalizedString("新对话", comment: "Default AI conversation title")
+    }
+
+    var id: UUID
+    var title: String
+    var createdAt: Date
+    var updatedAt: Date
+    var provider: AIProviderType
+    var model: String
+    var messages: [AIMessage]
+    var compactBoundaries: [CompactBoundary]
+
+    init(
+        id: UUID = UUID(),
+        title: String = AIConversation.defaultTitle,
+        createdAt: Date = Date(),
+        updatedAt: Date = Date(),
+        provider: AIProviderType,
+        model: String,
+        messages: [AIMessage] = [],
+        compactBoundaries: [CompactBoundary] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.provider = provider
+        self.model = model
+        self.messages = messages
+        self.compactBoundaries = compactBoundaries.sorted {
+            if $0.messageIndex == $1.messageIndex {
+                return $0.timestamp < $1.timestamp
+            }
+            return $0.messageIndex < $1.messageIndex
+        }
+        refreshTitleIfNeeded()
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case createdAt
+        case updatedAt
+        case provider
+        case model
+        case messages
+        case compactBoundaries
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        provider = try container.decode(AIProviderType.self, forKey: .provider)
+        model = try container.decode(String.self, forKey: .model)
+        messages = try container.decode([AIMessage].self, forKey: .messages)
+        compactBoundaries = try container.decodeIfPresent([CompactBoundary].self, forKey: .compactBoundaries) ?? []
+        refreshTitleIfNeeded()
+        pruneCompactBoundariesForCurrentMessages()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(model, forKey: .model)
+        try container.encode(messages, forKey: .messages)
+        try container.encode(compactBoundaries, forKey: .compactBoundaries)
+    }
+
+    mutating func append(_ message: AIMessage) {
+        messages.append(message)
+        updatedAt = Date()
+        refreshTitleIfNeeded()
+    }
+
+    mutating func append(contentsOf newMessages: [AIMessage]) {
+        guard !newMessages.isEmpty else { return }
+        messages.append(contentsOf: newMessages)
+        updatedAt = Date()
+        refreshTitleIfNeeded()
+    }
+
+    mutating func replaceMessages(_ newMessages: [AIMessage]) {
+        messages = newMessages
+        pruneCompactBoundariesForCurrentMessages()
+        updatedAt = Date()
+        refreshTitleIfNeeded()
+    }
+
+    mutating func appendCompactBoundary(_ boundary: CompactBoundary) {
+        compactBoundaries.append(boundary)
+        compactBoundaries.sort {
+            if $0.messageIndex == $1.messageIndex {
+                return $0.timestamp < $1.timestamp
+            }
+            return $0.messageIndex < $1.messageIndex
+        }
+        pruneCompactBoundariesForCurrentMessages()
+        updatedAt = Date()
+    }
+
+    var latestCompactBoundary: CompactBoundary? {
+        compactBoundaries.max { lhs, rhs in
+            if lhs.summarizedMessageCount == rhs.summarizedMessageCount {
+                return lhs.timestamp < rhs.timestamp
+            }
+            return lhs.summarizedMessageCount < rhs.summarizedMessageCount
+        }
+    }
+
+    var searchableText: String {
+        messages
+            .filter(\.isVisibleToUser)
+            .map(\.content.text)
+            .joined(separator: "\n")
+    }
+
+    func matchesSearchQuery(_ query: String) -> Bool {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else { return true }
+
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        if title.range(of: trimmedQuery, options: options) != nil {
+            return true
+        }
+
+        for message in messages where message.isVisibleToUser {
+            if message.content.text.range(of: trimmedQuery, options: options) != nil {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    var lastUserBodyText: String? {
+        messages.last(where: { $0.role == .user })?.content.text
+    }
+
+    func summary() -> AIConversationSummary {
+        var visibleMessageCount = 0
+        var lastSnippet = ""
+        var recentSearchSnippets: [String] = []
+        recentSearchSnippets.reserveCapacity(Self.summarySearchMessageLimit)
+        for message in messages.reversed() where message.isVisibleToUser {
+            visibleMessageCount += 1
+            if visibleMessageCount <= Self.summarySearchMessageLimit {
+                let trimmed = message.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if visibleMessageCount == 1 {
+                    lastSnippet = Self.makeSnippet(from: trimmed, maxLength: 80)
+                }
+                recentSearchSnippets.append(Self.makeSnippet(from: trimmed, maxLength: 240))
+            }
+        }
+        return AIConversationSummary(
+            id: id,
+            title: title,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            provider: provider,
+            model: model,
+            messageCount: visibleMessageCount,
+            lastSnippet: lastSnippet,
+            searchText: Self.makeSummarySearchText(title: title, recentSearchSnippets: recentSearchSnippets)
+        )
+    }
+
+    private mutating func refreshTitleIfNeeded() {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldRefresh = trimmed.isEmpty || trimmed == Self.defaultTitle
+        guard shouldRefresh else { return }
+
+        guard let firstUserBody = messages.first(where: { $0.role == .user })?.content.text else { return }
+        let nextTitle = Self.makeTitle(from: firstUserBody)
+        if !nextTitle.isEmpty {
+            title = nextTitle
+        }
+    }
+
+    static func makeTitle(from userText: String) -> String {
+        let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return Self.defaultTitle }
+        let prefix = String(trimmed.prefix(5))
+        return prefix.isEmpty ? Self.defaultTitle : prefix
+    }
+
+    private static func makeSnippet(from trimmed: String, maxLength: Int) -> String {
+        guard let end = trimmed.index(trimmed.startIndex, offsetBy: maxLength, limitedBy: trimmed.endIndex),
+              end != trimmed.endIndex else {
+            return trimmed
+        }
+        return String(trimmed[..<end]) + "..."
+    }
+
+    private static func makeSummarySearchText(title: String, recentSearchSnippets: [String]) -> String {
+        var parts: [String] = []
+        parts.reserveCapacity(summarySearchMessageLimit + 1)
+
+        func appendPart(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            parts.append(trimmed)
+        }
+
+        appendPart(title)
+        for snippet in recentSearchSnippets.reversed() {
+            appendPart(snippet)
+        }
+
+        let combined = parts.joined(separator: "\n")
+        if combined.count <= summarySearchTextLimit {
+            return combined
+        }
+        return String(combined.prefix(summarySearchTextLimit))
+    }
+
+    private mutating func pruneCompactBoundariesForCurrentMessages() {
+        guard !compactBoundaries.isEmpty else { return }
+
+        compactBoundaries = compactBoundaries.filter { boundary in
+            let hasValidMarkerIndex = boundary.messageIndex >= 0 && boundary.messageIndex < messages.count
+            let hasValidSummaryCoverage = boundary.summarizedMessageCount > 0 && boundary.summarizedMessageCount <= messages.count
+            return hasValidMarkerIndex && hasValidSummaryCoverage
+        }
+    }
+}

@@ -1,0 +1,86 @@
+// Standalone regression harness. No user preferences, Keychain, OAuth, or tools are accessed.
+import Foundation
+
+enum DeckUserDefaults {
+    static var aiProviderType = "openai_api"
+    static var aiChatGPTModel = ""
+    static var aiOpenAIBaseURL = "https://api.openai.com/v1"
+    static var aiOpenAIModel = ""
+    static var aiAnthropicBaseURL = "https://api.anthropic.com/v1"
+    static var aiAnthropicModel = ""
+    static var aiOllamaBaseURL = "http://localhost:11434"
+    static var aiOllamaModel = ""
+    static var aiLocalAIClient = "ollama"
+    static var aiModelCatalogVersion = 0
+}
+
+final class AIKeychainService {
+    static let shared = AIKeychainService()
+    var keys: [AIProviderType: String] = [:]
+    func getAPIKey(for provider: AIProviderType) -> String? { keys[provider] }
+    func deleteAPIKey(for provider: AIProviderType) { keys[provider] = nil }
+}
+
+enum AIOAuthError: Error { case unexpectedAccess }
+final class AIOAuthService {
+    static let shared = AIOAuthService()
+    var accessCount = 0
+    func isLoggedIn() -> Bool { false }
+    func validAccessToken() async throws -> String { accessCount += 1; throw AIOAuthError.unexpectedAccess }
+    func forceRefreshAccessToken() async throws -> String { accessCount += 1; throw AIOAuthError.unexpectedAccess }
+    func currentAccountId() -> String? { nil }
+}
+
+struct AIConversation {}
+struct CompactBoundary {}
+struct ClipboardItem {
+    enum ItemType { case text, url, code, color, image, richText, file }
+    var itemType: ItemType
+    var searchText: String
+    var id: Int?
+    var uniqueId: String
+    var ocrTextForImage: String?
+}
+
+struct AIToolExecutionResult: Sendable {
+    var toolCall: AIToolCall
+    var outputText: String
+}
+
+final class AIToolService: @unchecked Sendable {
+    static let shared = AIToolService()
+    func executeBatch(_ calls: [AIToolCall], onProgress: (@Sendable (AIToolExecutionResult) async -> Void)? = nil) async throws -> [AIToolExecutionResult] {
+        try Task.checkCancellation()
+        var results: [AIToolExecutionResult] = []
+        for var call in calls {
+            call.result = .string("fixture tool result")
+            let result = AIToolExecutionResult(toolCall: call, outputText: "fixture tool result")
+            results.append(result)
+            await onProgress?(result)
+        }
+        return results
+    }
+}
+
+final class FixtureURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, String, String))!
+    static var holdOpen: ((FixtureURLProtocol) -> Void)?
+    static var didStop: ((FixtureURLProtocol) -> Void)?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            let (code, type, body) = try Self.handler(request)
+            let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            if let holdOpen = Self.holdOpen {
+                holdOpen(self)
+            } else {
+                finish()
+            }
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    func finish() { client?.urlProtocolDidFinishLoading(self) }
+    override func stopLoading() { Self.didStop?(self) }
+}

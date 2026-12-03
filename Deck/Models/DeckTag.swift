@@ -1,11 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. 保留一切权利。
-
-//
-//  DeckTag.swift
-//  Deck
-//
-//  Deck Clipboard Manager
-//
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
 
 import SwiftUI
 
@@ -27,17 +20,17 @@ struct DeckTag: Identifiable, Equatable, Codable {
         .orange,
         .yellow,
         .pink,
-        Color(red: 0.95, green: 0.3, blue: 0.3),  // 亮红
+        Color(red: 0.95, green: 0.3, blue: 0.3),  // bright red
         // Row 2
         .cyan,
         .brown,
         .indigo,
         .mint,
         .teal,
-        Color(red: 0.6, green: 0.4, blue: 0.8),   // 淡紫色
-        Color(red: 0.95, green: 0.6, blue: 0.7),  // 珊瑚粉
-        Color(red: 0.4, green: 0.7, blue: 0.4),   // 草绿
-        Color(red: 0.28, green: 0.55, blue: 0.9)  // 天蓝
+        Color(red: 0.6, green: 0.4, blue: 0.8),   // lavender
+        Color(red: 0.95, green: 0.6, blue: 0.7),  // coral pink
+        Color(red: 0.4, green: 0.7, blue: 0.4),   // grass green
+        Color(red: 0.28, green: 0.55, blue: 0.9)  // sky blue
     ]
     
     var color: Color {
@@ -56,13 +49,11 @@ struct DeckTag: Identifiable, Equatable, Codable {
         }
     }
 
-    /// 颜色的十六进制字符串表示（用于共享）
     var colorHex: String {
-        // 使用 colorIndex 作为简单的标识
+        // colorIndex serves as a simple identifier.
         return String(colorIndex)
     }
 
-    /// 从十六进制字符串创建标签时的颜色索引
     static func colorIndex(from hex: String) -> Int {
         return Int(hex) ?? 0
     }
@@ -73,11 +64,11 @@ struct DeckTag: Identifiable, Equatable, Codable {
         // Filter by itemType (ClipItemType.rawValue), not pasteboardType
         // Use internal tag IDs for system tags
         switch id {
-        case 2: // 文本
+        case 2:
             return ["text", "richText", "url", "color", "code"]
-        case 3: // 图片
+        case 3:
             return ["image"]
-        case 4: // 文件
+        case 4:
             return ["file"]
         default:
             return nil
@@ -100,7 +91,7 @@ struct DeckTag: Identifiable, Equatable, Codable {
         }
     }
 
-    /// 使用 colorIndex 直接创建标签（用于接收共享分组）
+    /// Creates a tag directly from colorIndex (used for received shared groups).
     init(id: Int, name: String, colorIndex: Int, isSystem: Bool) {
         self.id = id
         self.name = name
@@ -108,7 +99,7 @@ struct DeckTag: Identifiable, Equatable, Codable {
         self.isSystem = isSystem
     }
     
-    /// 获取本地化的系统标签
+    /// System tags with localized names.
     static var systemTags: [DeckTag] {
         [
             DeckTag(id: 1, name: String(localized: "全部"), color: .gray.opacity(0.8), isSystem: true),

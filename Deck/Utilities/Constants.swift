@@ -1,19 +1,11 @@
-// Copyright © 2024–2026 Yuze Pan. 保留一切权利。
-
-//
-//  Constants.swift
-//  Deck
-//
-//  Deck Clipboard Manager
-//
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
 
 import Foundation
 import SwiftUI
 
-/// 面板布局模式
 enum LayoutMode: Int, CaseIterable, Identifiable {
-    case horizontal = 0   // 底部横向弹出（默认）
-    case vertical  = 1    // 侧边竖向弹出
+    case horizontal = 0   // Bottom, horizontal (default)
+    case vertical  = 1    // Side, vertical
 
     var id: Int { rawValue }
 
@@ -25,7 +17,6 @@ enum LayoutMode: Int, CaseIterable, Identifiable {
     }
 }
 
-/// 竖版模式停靠位置
 enum VerticalPanelSide: Int, CaseIterable, Identifiable {
     case right = 0
     case left = 1
@@ -57,12 +48,15 @@ enum Const {
     static let verticalRowIconSize: CGFloat = 40.0
     static let verticalRowTrailingWidth: CGFloat = 60.0
     
-    // Window dimensions
     static let windowHeight: CGFloat = 305.0
     static let minHorizontalPanelHeight: CGFloat = 305.0
     static let maxHorizontalPanelHeight: CGFloat = 420.0
     static let resizeHandleHeight: CGFloat = 8.0
-    static let topBarHeight: CGFloat = 44.0
+    static let horizontalToolbarInset: CGFloat = space12
+    // The toolbar endcaps share the panel's corner centers.
+    static let horizontalToolbarHeight: CGFloat = (panelCornerRadius - horizontalToolbarInset) * 2
+    static let horizontalToolbarListSpacing: CGFloat = space6
+    static let horizontalQueueBarHeight: CGFloat = 33.0
     static let verticalFloatingTopBarHeight: CGFloat = 40.0
     static let verticalFloatingTopBarTopPadding: CGFloat = 5.0
     static let verticalFloatingTopBarReservedHeight: CGFloat = verticalFloatingTopBarHeight + verticalFloatingTopBarTopPadding
@@ -75,7 +69,6 @@ enum Const {
     }()
     static let settingHeight: CGFloat = 580.0
     
-    // Spacing
     static let space4: CGFloat = 4.0
     static let space6: CGFloat = 6.0
     static let space8: CGFloat = 8.0
@@ -84,7 +77,6 @@ enum Const {
     static let space24: CGFloat = 24.0
     static let space32: CGFloat = 32.0
     
-    // Radius
     static let radius: CGFloat = {
         if #available(macOS 26.0, *) {
             return 16.0
@@ -98,13 +90,11 @@ enum Const {
     static let panelTopPadding: CGFloat = 10.0
     static let searchFieldRadius: CGFloat = 12.0
     
-    // Icon sizes
     static let iconSize: CGFloat = 16.0
     static let iconSizeLarge: CGFloat = 24.0
     static let appIconSize: CGFloat = 20.0
     static let cardAppIconSize: CGFloat = 28.0
     
-    // Colors - Adaptive for light/dark mode
     static let primaryBackground: Color = Color(nsColor: .windowBackgroundColor)
     static let secondaryBackground: Color = Color(nsColor: .controlBackgroundColor)
     static let cardBackground: Color = Color.white.opacity(0.1)
@@ -127,7 +117,7 @@ enum Const {
         })
     }
 
-    /// 浅色模式下更深的灰色，深色模式下保持原样
+    /// Darker gray in light mode; unchanged in dark mode
     nonisolated static func adaptiveGray(_ lightOpacity: Double = 0.5, darkOpacity: Double = 0.3) -> Color {
         adaptiveColor(
             light: NSColor.black.withAlphaComponent(lightOpacity),
@@ -135,37 +125,37 @@ enum Const {
         )
     }
 
-    /// 卡片选中边框颜色 - 浅色模式使用深色边框
+    /// Card selection border color; dark border in light mode
     static let selectionBorderColor: Color = adaptiveColor(
         light: NSColor.black.withAlphaComponent(0.4),
         dark: NSColor.white.withAlphaComponent(0.5)
     )
 
-    /// 竖版行副标题里快捷粘贴 `#` 序号用色（与队列模式同排版，队列仍为 `.orange`）。
+    /// Color of the quick-paste `#` index in the vertical row subtitle (same layout as queue mode, which stays `.orange`).
     static let verticalQuickPasteSubtitleIndexColor: Color = adaptiveColor(
         light: NSColor.black.withAlphaComponent(0.52),
         dark: NSColor.white.withAlphaComponent(0.72)
     )
 
-    /// 卡片头部背景色 - 使用更高对比度的颜色
+    /// Card header background; higher contrast
     static let cardHeaderBackground: Color = adaptiveColor(
         light: NSColor(red: 0.92, green: 0.92, blue: 0.94, alpha: 0.98),
         dark: NSColor(red: 0.22, green: 0.22, blue: 0.24, alpha: 0.95)
     )
 
-    /// 卡片内容背景色 - Material Design 风格的 surface 颜色
+    /// Card content background; Material Design style surface color
     static let cardContentBackground: Color = adaptiveColor(
         light: NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98),
         dark: NSColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 0.98)
     )
 
-    /// 按钮/元素背景色 - 更高对比度
+    /// Button/element background; higher contrast
     static let elementBackground: Color = adaptiveColor(
         light: NSColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.06),
         dark: NSColor(red: 0.28, green: 0.28, blue: 0.30, alpha: 0.9)
     )
 
-    /// 弹出窗口毛玻璃叠加层 - 增加背景不透明度
+    /// Popup frosted-glass overlay; raised background opacity
     static let panelOverlay: Color = {
         if #available(macOS 26.0, *) {
             return adaptiveColor(
@@ -179,7 +169,7 @@ enum Const {
         )
     }()
 
-    /// 卡片阴影 - 浅色模式更明显的阴影
+    /// Card shadow; stronger in light mode
     static let cardShadowColor: Color = adaptiveColor(
         light: NSColor.black.withAlphaComponent(0.15),
         dark: NSColor.black.withAlphaComponent(0.3)
@@ -193,7 +183,6 @@ enum Const {
         }
     }()
     
-    // Content limits
     static let maxPreviewTextLength: Int = 500
     static let maxSearchTextLength: Int = 5000
     static let maxSmartAnalysisLength: Int = 8000
@@ -209,11 +198,9 @@ enum Const {
     static let scriptMaxInputLength: Int = 100_000         // 100KB max input
     nonisolated static let scriptMaxOutputLength: Int = 100_000        // 100KB max output
 
-    // Animation
     static let showDuration: Double = 0.12
     static let hideDuration: Double = 0.16
     
-    // Card shape
     static let contentShape = UnevenRoundedRectangle(
         topLeadingRadius: 0,
         bottomLeadingRadius: Const.radius,
@@ -231,10 +218,10 @@ enum Const {
     )
 }
 
-/// 编译期功能开关（与 UserDefaults 无关；用于上架前彻底关闭尚未就绪的能力）。
+/// Compile-time feature flags, independent of UserDefaults; used to fully disable features that are not ready before App Store release.
 enum DeckBuildFlags {
-    /// `false` 时完全不执行 iCloud CloudKit 同步（不访问 `CKContainer`、不派发同步 Task）。
-    /// 准备启用 iCloud 上架时改为 `true`，并配合 Capabilities / entitlements。
+    /// When `false`, iCloud CloudKit sync never runs (no `CKContainer` access, no sync Task dispatch).
+    /// Set to `true` when enabling iCloud for release, together with Capabilities / entitlements.
     nonisolated static let isCloudSyncCompiledIn = false
 }
 

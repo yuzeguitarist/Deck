@@ -1,0 +1,272 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+import AppKit
+import AVFoundation
+import Carbon
+import CoreGraphics
+
+extension ClipboardService {
+    @MainActor
+    func shutdown() {
+        stopListening()
+        if let powerStateObserver {
+            NotificationCenter.default.removeObserver(powerStateObserver)
+            self.powerStateObserver = nil
+        }
+        if let appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
+            self.appActivationObserver = nil
+        }
+        pauseTimer?.invalidate()
+        pauseTimer = nil
+    }
+
+    func setupAppActivationTracking() {
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            MainActor.assumeIsolated {
+                guard app.bundleIdentifier != Bundle.main.bundleIdentifier,
+                      !Self.isScreenshotTool(app) else { return }
+                self?.lastContentApplication = app
+            }
+        }
+    }
+
+    private static let screenshotToolKeywords = [
+        "snipaste", "pixpin", "cleanshot", "shottr", "ishot", "xnip", "screencaptureui"
+    ]
+
+    private static func isScreenshotTool(_ app: NSRunningApplication) -> Bool {
+        let identifiers = [app.bundleIdentifier, app.localizedName].compactMap { $0?.lowercased() }
+        return identifiers.contains { identifier in
+            screenshotToolKeywords.contains { identifier.contains($0) }
+        }
+    }
+
+    /// Screenshot tools bring themselves to the front while capturing; attribute the image to the app that was in use before the capture (#189).
+    func attributedSourceApplication(_ app: NSRunningApplication?) -> NSRunningApplication? {
+        guard let app, Self.isScreenshotTool(app),
+              let types = pasteboard.types,
+              types.contains(where: { $0.isImage() }),
+              let previous = lastContentApplication,
+              !previous.isTerminated else {
+            return app
+        }
+        return previous
+    }
+
+    func setupPowerStateMonitoring() {
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: ProcessInfo.processInfo,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updatePowerState()
+            }
+        }
+        isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    @MainActor
+    private func updatePowerState() {
+        isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    func setupPauseTimer() {
+        if let endTime = DeckUserDefaults.pauseEndTime, Date() < endTime {
+            schedulePauseTimer(until: endTime)
+        } else if DeckUserDefaults.pauseEndTime != nil {
+            resumeRecording()
+        }
+    }
+
+    private func schedulePauseTimer(until endTime: Date) {
+        pauseTimer?.invalidate()
+        let interval = endTime.timeIntervalSinceNow
+        guard interval > 0 else {
+            resumeRecording()
+            return
+        }
+        pauseTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resumeRecording()
+            }
+        }
+    }
+
+    // MARK: - Pause Control
+
+    func pauseRecording() {
+        // Record the current changeCount so content copied while paused is not recorded as new on resume.
+        changeCount = pasteboard.changeCount
+        isPaused = true
+        // No fallback polling or global key monitor is needed while paused; stopping them sharply cuts CPU wakeups.
+        stopListening()
+        log.info("Clipboard recording paused")
+    }
+
+    func pauseRecording(for duration: TimeInterval) {
+        // Same as above: snapshot changeCount first.
+        changeCount = pasteboard.changeCount
+        let endTime = Date().addingTimeInterval(duration)
+        DeckUserDefaults.pauseEndTime = endTime
+        isPaused = true
+        schedulePauseTimer(until: endTime)
+        stopListening()
+        log.info("Clipboard recording paused for \(Int(duration / 60)) minutes")
+    }
+
+    func resumeRecording() {
+        // Align with the system pasteboard generation so copies made while paused are not recorded as new changes after resume.
+        changeCount = pasteboard.changeCount
+        isPaused = false
+        startListening()
+        log.info("Clipboard recording resumed")
+    }
+
+    @MainActor
+    @discardableResult
+    func copyPlainTextFromDeck(_ text: String, sourceItem: ClipboardItem? = nil) -> Bool {
+        pasteboard.clearContents()
+        let didWrite = pasteboard.setString(text, forType: .string)
+        guard didWrite else { return false }
+
+        // Mark this as a Deck-originated pasteboard write so the poller does not re-parse it; the item is written to history directly below,
+        // which records it without redoing type detection and semantic-vector generation.
+        _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        changeCount = pasteboard.changeCount
+        lastPastedItem = nil
+        lastPastedChangeCount = pasteboard.changeCount
+
+        let sourceApp = sourceItem == nil ? getSourceApplication() : nil
+        let data = Data(text.utf8)
+        let derivedItem = ClipboardItem(
+            pasteboardType: .string,
+            data: data,
+            previewData: nil,
+            timestamp: Int64(Date().timeIntervalSince1970),
+            appPath: sourceItem?.appPath ?? sourceApp?.bundleURL?.path ?? "",
+            appName: sourceItem?.appName ?? sourceApp?.localizedName ?? "",
+            customTitle: sourceItem?.customTitle,
+            sourceAnchor: sourceItem?.sourceAnchor,
+            searchText: text,
+            contentLength: data.count,
+            tagId: -1,
+            itemType: .text
+        )
+        DeckDataStore.shared.addParsedItemWithRules(
+            derivedItem,
+            shouldScheduleSemanticEmbedding: false
+        )
+        return true
+    }
+    
+    func setupAudioPlayer() {
+        guard audioPlayer == nil else { return }
+        if let soundURL = Bundle.main.url(forResource: "copy", withExtension: "aiff")
+            ?? Bundle.main.url(forResource: "Pop", withExtension: "aiff")
+            ?? NSSound(named: "Pop")?.name.flatMap({ name in
+                URL(fileURLWithPath: "/System/Library/Sounds/\(name).aiff")
+            }) {
+            do {
+                audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
+                audioPlayer?.prepareToPlay()
+            } catch {
+                log.error("Failed to setup audio player: \(error)")
+            }
+        }
+    }
+
+    @MainActor
+    func playLocalCopyFeedback() {
+        guard DeckUserDefaults.soundEnabled else { return }
+        localCopyFeedbackChangeCount = pasteboard.changeCount
+        playSound()
+    }
+
+    @MainActor
+    static func shouldAvoidSynchronousUniversalClipboardRead() -> Bool {
+        shared.isSynchronousUniversalClipboardReadQuarantined()
+    }
+
+    nonisolated static func pasteboardHasUniversalClipboardMarker(_ pasteboard: NSPasteboard = .general) -> Bool {
+        pasteboard.types?.contains(.universalClipboard) == true
+    }
+
+    @MainActor
+    private func quarantineUniversalClipboardRead(changeCount currentChangeCount: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let previous = universalClipboardReadQuarantine
+        // Do not renew for the same generation, or polling would keep the quarantine from ever expiring.
+        guard previous?.changeCount != currentChangeCount else { return }
+        universalClipboardReadQuarantine = (
+            changeCount: currentChangeCount,
+            firstSeenUptime: now,
+            expiresAtUptime: now + universalClipboardReadQuarantineDuration
+        )
+        // In event-driven mode the fallback poll is sparse, so re-check once after the grace period and once after the quarantine expires.
+        for delay in [universalClipboardTextCaptureGrace, universalClipboardReadQuarantineDuration] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.1) { [weak self] in
+                Task { @MainActor in
+                    await self?.checkForChangesIfPasteboardChanged()
+                }
+            }
+        }
+
+        log.warn(
+            "Universal Clipboard remote generation detected; " +
+            "skipping Deck synchronous pasteboard reads for changeCount=\(currentChangeCount) " +
+            "for up to \(Int(universalClipboardReadQuarantineDuration))s"
+        )
+    }
+
+    /// Handoff content is quarantined first so a synchronous read cannot block the main thread; plain text is recorded after the grace period, or after the quarantine expires (#173).
+    @MainActor
+    func shouldDeferUniversalClipboardCapture(changeCount currentChangeCount: Int) -> Bool {
+        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        quarantineUniversalClipboardRead(changeCount: currentChangeCount)
+        guard let quarantine = universalClipboardReadQuarantine,
+              quarantine.changeCount == currentChangeCount else { return true }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= quarantine.expiresAtUptime { return false }
+
+        let types = pasteboard.types ?? []
+        let isTextOnly = types.contains(.string) && !types.contains(where: { $0.isImage() || $0.isFile() })
+        return !(isTextOnly && now - quarantine.firstSeenUptime >= universalClipboardTextCaptureGrace)
+    }
+
+    @MainActor
+    func clearUniversalClipboardReadQuarantineIfStale() {
+        guard let quarantine = universalClipboardReadQuarantine else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= quarantine.expiresAtUptime ||
+            pasteboard.changeCount != quarantine.changeCount ||
+            !Self.pasteboardHasUniversalClipboardMarker(pasteboard) {
+            universalClipboardReadQuarantine = nil
+        }
+    }
+
+    @MainActor
+    private func isSynchronousUniversalClipboardReadQuarantined() -> Bool {
+        clearUniversalClipboardReadQuarantineIfStale()
+        guard let quarantine = universalClipboardReadQuarantine else {
+            let currentChangeCount = pasteboard.changeCount
+            guard currentChangeCount != changeCount,
+                  Self.pasteboardHasUniversalClipboardMarker(pasteboard) else {
+                return false
+            }
+            quarantineUniversalClipboardRead(changeCount: currentChangeCount)
+            return true
+        }
+        return pasteboard.changeCount == quarantine.changeCount &&
+            Self.pasteboardHasUniversalClipboardMarker(pasteboard)
+    }
+}

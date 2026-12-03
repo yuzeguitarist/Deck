@@ -1,0 +1,405 @@
+// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+
+import AppKit
+import Combine
+import Darwin
+import ServiceManagement
+import SwiftUI
+
+extension StorageSettingsView {
+    // MARK: - One-click maintenance (organize / self-check / rollback)
+
+    func startMaintenance() {
+        guard !isMaintenanceRunning else { return }
+        isMaintenanceRunning = true
+
+        Task {
+            let report = await StorageMaintenanceService.shared.runMaintenance(retentionDays: DeckUserDefaults.historyRetentionDays)
+            await MainActor.run {
+                isMaintenanceRunning = false
+                maintenanceReport = report
+                showMaintenanceReport = true
+            }
+            await loadActiveMaintenanceSnapshot()
+            refreshStorageInfo()
+        }
+    }
+
+    func undoMaintenance() {
+        guard !isMaintenanceRunning else { return }
+        isMaintenanceRunning = true
+
+        Task {
+            let report = await StorageMaintenanceService.shared.rollbackLastMaintenance()
+            await MainActor.run {
+                isMaintenanceRunning = false
+                maintenanceReport = report
+                showMaintenanceReport = true
+            }
+            await loadActiveMaintenanceSnapshot()
+            refreshStorageInfo()
+        }
+    }
+
+    func loadActiveMaintenanceSnapshot() async {
+        let snapshot = await StorageMaintenanceService.shared.activeSnapshot()
+        await MainActor.run {
+            activeMaintenanceSnapshot = snapshot
+            scheduleMaintenanceSnapshotExpiryUI(snapshot)
+        }
+    }
+
+    func scheduleMaintenanceSnapshotExpiryUI(_ snapshot: StorageMaintenanceService.SnapshotMetadata?) {
+        maintenanceSnapshotExpiryTask?.cancel()
+        guard let snapshot else { return }
+
+        let delay = snapshot.expiresAt.timeIntervalSinceNow
+        guard delay > 0 else {
+            activeMaintenanceSnapshot = nil
+            return
+        }
+
+        maintenanceSnapshotExpiryTask = Task {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            } catch {
+                return
+            }
+            if Task.isCancelled { return }
+            await MainActor.run {
+                activeMaintenanceSnapshot = nil
+            }
+        }
+    }
+
+    func maintenanceStep(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(SettingsColors.textTertiary)
+                .frame(width: 16)
+            Text(text)
+                .font(.system(size: SettingsMetrics.subtitleFontSize + 1))
+                .foregroundStyle(SettingsColors.textSecondary)
+        }
+    }
+
+    func snapshotExpirySubtitle(_ snapshot: StorageMaintenanceService.SnapshotMetadata) -> String {
+        let timeString = formatSnapshotExpiry(snapshot.expiresAt)
+        return String(format: NSLocalizedString("将于 %@ 自动失效", comment: "Snapshot expiry subtitle"), timeString)
+    }
+
+    func formatSnapshotExpiry(_ date: Date) -> String {
+        // macOS 12+ has .formatted, keep a consistent formatter here.
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+    
+    func refreshStorageInfo(force: Bool = false) {
+        refreshRecoveryBackupAvailability()
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force,
+           now - lastStorageRefreshUptime < storageRefreshMinInterval,
+           storageInfoTask != nil {
+            return
+        }
+        lastStorageRefreshUptime = now
+
+        let path = currentStoragePath
+        storageInfoTask?.cancel()
+        storageInfoTask = Task {
+            async let count = DeckSQLManager.shared.count()
+            let size = await Self.calculateStorageSizeOffMain(path: path)
+            guard !Task.isCancelled else { return }
+            itemCount = await count
+            storageSize = size
+        }
+    }
+
+    nonisolated static func calculateStorageSizeOffMain(path: String) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let fileManager = FileManager.default
+                guard fileManager.fileExists(atPath: path) else {
+                    continuation.resume(returning: "0 KB")
+                    return
+                }
+
+                var totalSize: Int64 = 0
+                if let enumerator = fileManager.enumerator(atPath: path) {
+                    while let file = enumerator.nextObject() as? String {
+                        let filePath = (path as NSString).appendingPathComponent(file)
+                        if let attrs = try? fileManager.attributesOfItem(atPath: filePath),
+                           let size = attrs[.size] as? Int64 {
+                            totalSize += size
+                        }
+                    }
+                }
+
+                continuation.resume(returning: formatBytes(totalSize))
+            }
+        }
+    }
+
+    nonisolated static func formatBytes(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    func refreshRecoveryBackupAvailability() {
+        let backupPath = DeckSQLManager.shared.getDatabaseRecoveryBackupPath()
+        recoveryBackupFileExists = FileManager.default.fileExists(atPath: backupPath)
+    }
+
+    func restoreDatabaseFromRecoveryBackupNow() {
+        guard canRestoreDatabaseFromRecoveryBackup else {
+            refreshRecoveryBackupAvailability()
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("确定要立即恢复数据库吗？", comment: "Restore recovery backup confirmation title")
+        alert.informativeText = NSLocalizedString("将使用恢复备份覆盖当前数据库。此操作不可撤销。", comment: "Restore recovery backup confirmation message")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("确定", comment: "OK"))
+        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        let restored = DeckSQLManager.shared.restoreDatabaseRecoveryBackupNow()
+        Task {
+            if restored, DeckUserDefaults.securityModeEnabled {
+                // Restoring an older/plaintext recovery backup while security mode is already
+                // enabled must not leave mixed plaintext rows behind.
+                let encrypted = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true)
+                if !encrypted {
+                    await DeckDataStore.shared.loadInitialData()
+                }
+            } else {
+                await DeckDataStore.shared.loadInitialData()
+            }
+        }
+        refreshRecoveryBackupAvailability()
+        refreshStorageInfo(force: true)
+    }
+    
+    func openStorageFolder() {
+        let path = currentStoragePath
+        let url = URL(fileURLWithPath: path)
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: url.path)
+    }
+    
+    func selectFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = NSLocalizedString("选择", comment: "Select button")
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let oldStoragePath = DeckDataStore.shared.getStoragePath()
+            let previousUseCustomStorage = DeckUserDefaults.useCustomStorage
+            let previousCustomPath = DeckUserDefaults.customStoragePath
+            let previousBookmark = DeckUserDefaults.storageBookmark
+
+            do {
+                let bookmarkData = try url.bookmarkData(
+                    options: .withSecurityScope,
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+
+                try beginScopedAccess(to: url)
+                defer { url.stopAccessingSecurityScopedResource() }
+
+                let newBasePath = (url.path as NSString).appendingPathComponent("Deck")
+
+                try migrateDatabase(from: oldStoragePath, to: newBasePath)
+
+                applyStorageSelection(useCustomStorage: true, customPath: url.path, bookmark: bookmarkData)
+                DeckDataStore.shared.reinitializeStorage()
+                refreshStorageInfo(force: true)
+            } catch {
+                applyStorageSelection(
+                    useCustomStorage: previousUseCustomStorage,
+                    customPath: previousCustomPath,
+                    bookmark: previousBookmark
+                )
+                log.error("Failed to switch storage folder: \(error)")
+                showStorageMigrationError(error)
+            }
+        }
+    }
+
+    /// Migrates the database files.
+    /// - Parameter forceOverwrite: overwrite an existing target (used when switching back from external storage)
+    func migrateDatabase(from oldPath: String, to newPath: String, forceOverwrite: Bool = false) throws {
+        let fm = FileManager.default
+
+        if !fm.fileExists(atPath: newPath) {
+            do {
+                try fm.createDirectory(atPath: newPath, withIntermediateDirectories: true)
+            } catch {
+                throw StorageMigrationError.createDirectoryFailed(error)
+            }
+        }
+
+        let oldDBPath = (oldPath as NSString).appendingPathComponent("Deck.sqlite3")
+        let newDBPath = (newPath as NSString).appendingPathComponent("Deck.sqlite3")
+        let oldWalPath = oldDBPath + "-wal"
+
+        guard fm.fileExists(atPath: oldDBPath) else {
+            throw StorageMigrationError.sourceDatabaseMissing(oldDBPath)
+        }
+
+        let needsMigration: Bool
+        if !fm.fileExists(atPath: newDBPath) {
+            needsMigration = true
+        } else if forceOverwrite {
+            // Force overwrite: compare modification times, including the WAL file timestamp
+            let oldAttrs = try? fm.attributesOfItem(atPath: oldDBPath)
+            let oldWalAttrs = try? fm.attributesOfItem(atPath: oldWalPath)
+            let newAttrs = try? fm.attributesOfItem(atPath: newDBPath)
+            let oldDate = oldAttrs?[.modificationDate] as? Date ?? Date.distantPast
+            let oldWalDate = oldWalAttrs?[.modificationDate] as? Date ?? Date.distantPast
+            let newDate = newAttrs?[.modificationDate] as? Date ?? Date.distantPast
+            // Use the newer of the source DB and WAL
+            let latestOldDate = max(oldDate, oldWalDate)
+            needsMigration = latestOldDate > newDate
+            if needsMigration {
+                log.info("Source database is newer (db: \(oldDate), wal: \(oldWalDate)), will overwrite destination")
+            }
+        } else {
+            needsMigration = false
+        }
+
+        guard needsMigration else {
+            log.info("No migration needed - destination already exists or is up to date")
+            return
+        }
+        let source = URL(fileURLWithPath: oldPath, isDirectory: true)
+        let destination = URL(fileURLWithPath: newPath, isDirectory: true)
+        guard source.resolvingSymlinksInPath().standardizedFileURL != destination.resolvingSymlinksInPath().standardizedFileURL else {
+            return
+        }
+        guard let sourceLease = BlobStorage.LifecycleLease.acquire(in: source, operation: LOCK_EX | LOCK_NB),
+              let destinationLease = BlobStorage.LifecycleLease.acquire(in: destination, operation: LOCK_EX | LOCK_NB) else {
+            throw StorageMigrationError.migrationFailed(CocoaError(.fileLocking))
+        }
+        defer { withExtendedLifetime((sourceLease, destinationLease)) {} }
+
+        // Run a WAL checkpoint before copying so all transactions are on disk
+        if fm.fileExists(atPath: oldWalPath) {
+            let checkpointOK = DeckSQLManager.checkpointWAL(at: oldDBPath)
+            guard checkpointOK else {
+                throw StorageMigrationError.walCheckpointFailed
+            }
+        }
+
+        // Remember the backup path for restoring on failure
+        let backupPath = newDBPath + ".backup"
+        let walBackupPath = newDBPath + "-wal.backup"
+        let shmBackupPath = newDBPath + "-shm.backup"
+        var hasBackup = false
+
+        do {
+            // If the target exists, back it up before deleting
+            if fm.fileExists(atPath: newDBPath) {
+                try? fm.removeItem(atPath: backupPath)
+                try fm.moveItem(atPath: newDBPath, toPath: backupPath)
+                try? fm.removeItem(atPath: walBackupPath)
+                try? fm.removeItem(atPath: shmBackupPath)
+                if fm.fileExists(atPath: newDBPath + "-wal") {
+                    try? fm.moveItem(atPath: newDBPath + "-wal", toPath: walBackupPath)
+                }
+                if fm.fileExists(atPath: newDBPath + "-shm") {
+                    try? fm.moveItem(atPath: newDBPath + "-shm", toPath: shmBackupPath)
+                }
+                hasBackup = true
+                log.info("Existing database backed up")
+            }
+
+            try fm.copyItem(atPath: oldDBPath, toPath: newDBPath)
+            log.info("Database migrated from \(oldDBPath) to \(newDBPath)")
+
+            let oldBlobsPath = (oldPath as NSString).appendingPathComponent("Blobs")
+            let newBlobsPath = (newPath as NSString).appendingPathComponent("Blobs")
+            if fm.fileExists(atPath: oldBlobsPath) {
+                if fm.fileExists(atPath: newBlobsPath) {
+                    try? fm.removeItem(atPath: newBlobsPath)
+                }
+                try fm.copyItem(atPath: oldBlobsPath, toPath: newBlobsPath)
+                log.info("Blobs folder migrated")
+
+                DeckSQLManager.updateBlobPaths(inDatabaseAt: newDBPath, oldBlobsPath: oldBlobsPath, newBlobsPath: newBlobsPath)
+            }
+
+            if hasBackup {
+                try? fm.removeItem(atPath: backupPath)
+                try? fm.removeItem(atPath: walBackupPath)
+                try? fm.removeItem(atPath: shmBackupPath)
+            }
+
+            // Note: the original database is not deleted; the user removes it manually after testing
+            log.info("Original database preserved at: \(oldDBPath)")
+
+        } catch {
+            log.error("Failed to migrate database: \(error)")
+
+            // Copy failed; restore the backup
+            if hasBackup {
+                log.info("Restoring database from backup...")
+                try? fm.removeItem(atPath: newDBPath)
+                try? fm.removeItem(atPath: newDBPath + "-wal")
+                try? fm.removeItem(atPath: newDBPath + "-shm")
+                try? fm.moveItem(atPath: backupPath, toPath: newDBPath)
+                if fm.fileExists(atPath: walBackupPath) {
+                    try? fm.moveItem(atPath: walBackupPath, toPath: newDBPath + "-wal")
+                }
+                if fm.fileExists(atPath: shmBackupPath) {
+                    try? fm.moveItem(atPath: shmBackupPath, toPath: newDBPath + "-shm")
+                }
+                log.info("Database restored from backup")
+            }
+
+            throw StorageMigrationError.migrationFailed(error)
+        }
+    }
+    
+    func clearAllData() {
+        // Require authentication if security mode is enabled
+        if isSecurityEnabled {
+            Task {
+                let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以清除数据", comment: "Authenticate to clear data"))
+                
+                await MainActor.run {
+                    if authenticated {
+                        performClearAllData()
+                    }
+                }
+            }
+        } else {
+            performClearAllData()
+        }
+    }
+    
+    func performClearAllData() {
+        let alert = NSAlert()
+        alert.messageText = NSLocalizedString("确认清除所有数据？", comment: "Clear data confirmation title")
+        alert.informativeText = NSLocalizedString("此操作不可撤销，所有剪贴板历史将被删除。", comment: "Clear data confirmation message")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: NSLocalizedString("清除", comment: "Clear"))
+        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))
+        
+        if alert.runModal() == .alertFirstButtonReturn {
+            DeckDataStore.shared.clearAllData {
+                refreshStorageInfo()
+            }
+        }
+    }
+}
