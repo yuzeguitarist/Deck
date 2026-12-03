@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Search field that renders rule tokens as colored pills and supports structured deletion.
 

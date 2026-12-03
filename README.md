@@ -19,7 +19,7 @@
   <a href="https://deckclip.app">
     <img src="https://img.shields.io/badge/platform-macOS_14+-blue?style=flat-square" alt="macOS 14+ clipboard manager">
     <img src="https://img.shields.io/badge/swift-5.9+-F05138?style=flat-square&logo=swift&logoColor=white" alt="Built with Swift 5.9+">
-    <img src="https://img.shields.io/badge/license-AGPL_v3_%26_ARR-blue?style=flat-square" alt="AGPL v3 for deckclip; ARR for rest">
+    <img src="https://img.shields.io/badge/license-source--available-blue?style=flat-square" alt="Source-available under the Deck License">
   </a>
 </p>
 
@@ -177,20 +177,17 @@ More shortcuts and Vim mode are in Settings.
 
 ## License
 
-This project uses **dual licensing**:
+Deck is **source-available, not open source**. You can read the code, build it and
+change it for your own noncommercial use. You may not distribute Deck or any changed
+version, use it commercially, or use it to train AI models. The official app is free
+for everyone, including at work. See [LICENSE.md](LICENSE.md) and
+[EULA.md](EULA.md).
 
-- `deckclip/` is licensed under **GNU AGPL v3.0 only** — see [`deckclip/LICENSE`](deckclip/LICENSE).
-- All other files and directories are **source-available** and **All Rights Reserved** — see [LICENSE](LICENSE).
+AI rules, including what AI coding assistants may do with the code, are in
+[AI_USAGE.md](AI_USAGE.md). Contributions are welcome under the
+[Contributor License Agreement](CLA.md).
 
-### Usage and Rights
-
-- For files **outside `deckclip/`**, the source code is published for viewing and reference only.
-- For files **outside `deckclip/`**, no permission is granted to use, modify, redistribute, or commercialize the source code without prior written permission.
-- The **`deckclip/`** directory may be used, copied, modified, and redistributed under **AGPL-3.0-only**.
-- Use of the official compiled Deck app released by the author is allowed.
-- Feedback and bug reports are welcome through Issues.
-
-Questions or licensing inquiries → hi@deckclip.app
+Licensing questions → hi@deckclip.app
 
 ## Support
 

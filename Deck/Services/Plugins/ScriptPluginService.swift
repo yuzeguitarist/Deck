@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Scriptable Transformers using JavaScriptCore
 // Scripts are loaded from ~/.deck/scripts/

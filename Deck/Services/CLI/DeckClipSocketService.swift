@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Unix Domain Socket listener for the DeckClip CLI protocol.
 // Replaces TCP/HTTP CLI Bridge with a more secure UDS-based approach.

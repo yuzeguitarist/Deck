@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 // Lifecycle management for LAN-received file trees under Application Support/.../Deck/LANReceived/
 
 import Foundation

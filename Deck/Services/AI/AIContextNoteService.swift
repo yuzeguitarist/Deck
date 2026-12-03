@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 // Encrypted per-file session/project context notes (Skills-style frontmatter + body).
 
 import CryptoKit

@@ -2482,7 +2482,7 @@ mod tests {
     #[test]
     fn parse_ps_process_row_and_match_mcp_serve() {
         let row = parse_ps_process_row(
-            " 1529 43000 18:47:07 deckclip /Users/jerry/.local/bin/deckclip mcp serve",
+            " 1529 43000 18:47:07 deckclip /Users/me/.local/bin/deckclip mcp serve",
         )
         .expect("expected ps row");
 
@@ -2492,7 +2492,7 @@ mod tests {
         assert_eq!(row.command_name, "deckclip");
         assert!(is_deckclip_mcp_serve_command(&row.args));
         assert!(!is_deckclip_mcp_serve_command(
-            "/Users/jerry/.local/bin/deckclip mcp doctor"
+            "/Users/me/.local/bin/deckclip mcp doctor"
         ));
     }
 
@@ -2503,7 +2503,7 @@ mod tests {
             Some("Codex.app".to_string())
         );
         assert_eq!(
-            display_name_from_args("/Users/jerry/.local/bin/deckclip mcp serve"),
+            display_name_from_args("/Users/me/.local/bin/deckclip mcp serve"),
             Some("deckclip".to_string())
         );
     }

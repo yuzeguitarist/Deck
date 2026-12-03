@@ -8,12 +8,25 @@ Contributions are **welcome** in the `deckclip` directory. We gladly accept:
 4. Bug Reproductions
 5. Security Reports
 
+## Contributor License Agreement
+
+Every pull request must accept the [Deck Contributor License Agreement](CLA.md).
+Put this line in the pull request description:
+
+> I have read and agree to the Deck Contributor License Agreement.
+
+You keep the copyright in your contribution and grant the maintainer the license
+described in the agreement.
+
+AI-assisted contributions are welcome under the rules in [AI_USAGE.md](AI_USAGE.md):
+review and test every change, and name the AI tools you used in the description.
+
 ## Pull Request Scope
 
 External contributions are accepted **only inside the `deckclip/` directory**
 (the Rust CLI, MCP server, and shared crates). Everything outside `deckclip/`
 — including the Swift macOS app, assets, and release scripts — is
-source-available but not open to external PRs.
+source-available under the [Deck License](LICENSE.md) but not open to external PRs.
 
 If you open a pull request that touches files outside `deckclip/`, the
 **PR Scope Guard** check will fail and the bot will leave a comment on the PR

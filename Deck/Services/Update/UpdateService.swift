@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Minimal GitHub-Releases DMG updater (no Sparkle)
 // - Check GitHub Releases -> pick highest SemVer (robust tag parsing)

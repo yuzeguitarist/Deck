@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Direct IP connection service using Network.framework
 // Prefers LAN-direct routing and only constrains sockets to matching LAN interfaces

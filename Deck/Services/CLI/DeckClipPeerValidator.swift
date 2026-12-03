@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Validates that a connecting process is the official deckclip binary
 // by comparing its SHA-256 hash against the binary bundled in the App.

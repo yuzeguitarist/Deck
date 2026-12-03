@@ -19,7 +19,7 @@
   <a href="https://deckclip.app/zh-cn">
     <img src="https://img.shields.io/badge/platform-macOS_14+-blue?style=flat-square" alt="macOS 14+ 剪贴板管理器">
     <img src="https://img.shields.io/badge/swift-5.9+-F05138?style=flat-square&logo=swift&logoColor=white" alt="基于 Swift 5.9+ 构建">
-    <img src="https://img.shields.io/badge/license-AGPL_v3_%26_ARR-blue?style=flat-square" alt="deckclip AGPLv3，其他 ARR">
+    <img src="https://img.shields.io/badge/license-source--available-blue?style=flat-square" alt="源码公开，适用 Deck 许可">
   </a>
 </p>
 
@@ -185,18 +185,9 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 <a id="许可证"></a>
 ## 许可证
 
-本项目采用**双许可证**策略：
+Deck 是**源码公开（source-available）项目，不是开源软件**。你可以阅读代码，也可以为自己的非商业用途编译和修改；但不得分发 Deck 或任何修改版，不得商用，不得用于训练 AI 模型。官方发布的 App 对所有人免费，包括在工作中使用。具体以 [LICENSE.md](LICENSE.md) 和 [EULA.md](EULA.md) 的英文原文为准。
 
-- `deckclip/` 目录下的代码以 **GNU AGPL v3.0 only** 发布 — 详见 [`deckclip/LICENSE`](deckclip/LICENSE)。
-- 其他目录与文件为 **源码可见**，并且 **保留所有权利（All Rights Reserved）** — 详见 [LICENSE](LICENSE)。
-
-### 使用与权利说明
-
-- **`deckclip/` 之外的文件**，源码仅供查看与参考。
-- **`deckclip/` 之外的文件**，未经作者书面许可，不授予使用、修改、再分发或商业化权利。
-- **`deckclip/`** 目录可遵循 **AGPL-3.0-only** 使用、复制、修改与再分发。
-- 你可以使用作者发布的官方编译版 Deck App。
-- 欢迎通过 Issue 提交反馈或问题报告。
+与 AI 相关的规则（包括 AI 编程助手可以怎样使用这些代码）见 [AI_USAGE.md](AI_USAGE.md)。欢迎贡献代码，提交前需同意[贡献者协议](CLA.md)。
 
 如有疑问或授权需求，请联系：hi@deckclip.app
 

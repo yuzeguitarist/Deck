@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Token management and signature verification for DeckClip UDS protocol.
 // Follows the same pattern as OrbitBridgeAuth but with HMAC session signing.

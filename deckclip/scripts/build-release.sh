@@ -1,25 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ==========================================================
-# DeckClip CLI 构建脚本
+# Builds the deckclip CLI (release, stripped) and optionally copies it into
+# the Resources folder of Deck.app.
 #
-# 编译 deckclip Rust CLI 二进制（release + strip），
-# 可选地将产物注入到 Deck.app 的 Resources 目录中。
+# Usage:
+#   ./build-release.sh                          # build only
+#   ./build-release.sh /path/to/Deck.app        # build and copy into the app
 #
-# 用法:
-#   ./build-release.sh                          # 仅编译
-#   ./build-release.sh /path/to/Deck.app        # 编译 + 注入到 .app
-#
-# 环境变量:
-#   CARGO      cargo 路径 (默认: cargo)
-#   RUSTUP     rustup 路径 (默认: rustup)
-#   TARGET     编译目标，支持 native / aarch64-apple-darwin /
-#              x86_64-apple-darwin / universal-apple-darwin
-#              (默认: 当前架构)
+# Environment:
+#   CARGO      cargo executable (default: cargo)
+#   RUSTUP     rustup executable (default: rustup)
+#   TARGET     native, aarch64-apple-darwin, x86_64-apple-darwin or
+#              universal-apple-darwin (default: the current architecture)
 #   KEEP_SLICE_ARTIFACTS=1
-#              universal 构建完成后保留两个架构的中间 release 产物
-# ==========================================================
+#              keep both per-architecture release builds after a universal build
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"

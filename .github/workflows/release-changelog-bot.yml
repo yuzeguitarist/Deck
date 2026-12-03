@@ -1,5 +1,5 @@
-# 同步 GitHub Release → CHANGELOG.md（英文正文）与 CHANGELOG_CN.md（中文正文）
-# release published：仅处理当前 Release；workflow_dispatch：分页补全缺失 tag（以 CHANGELOG.md 去重）
+# Syncs GitHub Releases into CHANGELOG.md (English) and CHANGELOG_CN.md (Chinese).
+# release published: only the new release. workflow_dispatch: pages through all releases and adds missing tags (deduplicated by CHANGELOG.md).
 
 name: Release Changelog Bot
 
@@ -13,7 +13,7 @@ concurrency:
 on:
   release:
     types: [published]
-  # 手动运行：始终全量分页拉取 Release，仅补全文件中缺失的 tag（不覆盖已有条目）
+  # Manual run: fetch every release and add only tags missing from the files, never overwrite existing entries
   workflow_dispatch: {}
 
 jobs:

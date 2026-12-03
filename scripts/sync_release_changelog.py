@@ -27,7 +27,7 @@ TAG_PREFIX = "<!-- release-changelog-bot:tag:"
 GITHUB_API = "https://api.github.com"
 
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-# 去掉反引号片段与 URL 后再判断语言，避免 `web_search`、链接干扰
+# Drop backtick spans and URLs before detecting the language, so `web_search` or links do not skew it
 _CODE_RE = re.compile(r"`[^`]*`")
 _URL_RE = re.compile(r"https?://\S+")
 _WORD_EN_RE = re.compile(r"[A-Za-z]{4,}")
@@ -78,7 +78,7 @@ def split_mixed_line(text: str) -> tuple[str, str] | None:
 
 
 def split_bilingual_heading_title(title: str) -> tuple[str, str] | None:
-    """`### 新增 / Added` → (中文侧, 英文侧)。无法可靠拆分时返回 None。"""
+    """Split a bilingual heading such as `### 新增 / Added` into (Chinese, English); None when it cannot be split reliably."""
     if " / " not in title:
         return None
     left, right = title.split(" / ", 1)
@@ -95,7 +95,7 @@ def split_bilingual_heading_title(title: str) -> tuple[str, str] | None:
 
 
 def localize_release_notes_heading(line: str, locale: str) -> str:
-    """`## Release Notes v1.2.3` 在中文版改为「更新说明」。"""
+    """In the Chinese changelog, `## Release Notes v1.2.3` uses the Chinese title 更新说明."""
     m = re.match(r"^(##)\s*Release Notes\s+(\S.*)$", line.rstrip())
     if m and locale == "zh":
         return f"{m.group(1)} 更新说明 {m.group(2).strip()}"
@@ -127,7 +127,7 @@ def filter_release_notes_body(body: str, locale: Literal["en", "zh"]) -> str:
             i += 1
             continue
 
-        # 多行 HTML（横幅图等）：原样写入两种语言文件
+        # Multi-line HTML (banner images and so on) goes into both language files unchanged
         if "<p" in line or "<picture" in line:
             while i < n:
                 emit(lines[i])
@@ -137,7 +137,7 @@ def filter_release_notes_body(body: str, locale: Literal["en", "zh"]) -> str:
                 i += 1
             continue
 
-        # 折叠块（GitHub Release 内 <details>）：整块原样写入，避免块内表格/标题被按行拆中英
+        # <details> blocks are copied whole, so tables and headings inside are not split line by line by language
         if st.startswith("<details"):
             while i < n:
                 emit(lines[i])
@@ -502,7 +502,7 @@ def run_full(repo: str, repo_root: str, token: str) -> bool:
             blocks_en[v.tag] = format_block(v, "en")
             blocks_cn[v.tag] = format_block(v, "zh")
             changed = True
-    # 若曾只删过 CHANGELOG_CN.md，按 tag 单条补回中文档
+    # If only CHANGELOG_CN.md lost entries, restore them one tag at a time
     for t in list(blocks_en.keys()):
         if t not in blocks_cn:
             obj = fetch_release_by_tag(repo, t, token)

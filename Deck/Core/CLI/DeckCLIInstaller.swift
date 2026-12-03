@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Automatically installs the bundled deckclip CLI binary on app launch.
 // Creates a symlink in /usr/local/bin or ~/.local/bin as fallback.

@@ -35,8 +35,6 @@ Deck/Benchmarks/**/results/
 run-*.json
 
 # Private notes, drafts and local backups
-plan/
-license-draft/
 .backup-*/
 cursor-*.md
 orbit-bridge-53129*
@@ -45,6 +43,12 @@ OrbitBridge-53129*
 # Python caches
 __pycache__/
 *.pyc
+
+# Cloudflare Workers local state and secrets
+.wrangler/
+node_modules/
+.dev.vars
+.dev.vars.*
 
 # Editor and agent local state
 .vscode/

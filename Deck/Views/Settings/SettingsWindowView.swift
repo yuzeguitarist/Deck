@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Settings window skeleton: NavigationSplitView (Liquid Glass sidebar on macOS 26+),
 // pinned sidebar search, gray selection state, forward/back navigation and page routing.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在所有 Swift 源文件顶部添加或更新版权说明。"""
+"""Add or update the copyright header at the top of every Swift source file."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Iterable
 
 COPYRIGHT_BASE_YEAR = 2024
 COPYRIGHT_HOLDER = "Yuze Pan"
-COPYRIGHT_SUFFIX = "保留一切权利。"
+COPYRIGHT_SUFFIX = "Licensed under the Deck License; see LICENSE.md."
 
 
 def current_header_line() -> str:
@@ -62,12 +62,12 @@ def swift_files(root: Path) -> Iterable[Path]:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="给 Deck 代码库中的 Swift 文件添加版权说明。")
+    parser = argparse.ArgumentParser(description="Add the copyright header to the Swift files in the Deck repository.")
     parser.add_argument(
         "root",
         nargs="?",
         default=".",
-        help="Swift 源码所在的根目录（默认当前目录）。",
+        help="Root folder of the Swift sources (default: current directory).",
     )
     return parser.parse_args()
 
@@ -79,7 +79,7 @@ def main() -> None:
     results = [ensure_header(path, header) for path in swift_files(root)]
     changed = [r for r in results if r.changed]
 
-    print("版权头已添加/更新：", len(changed))
+    print("Headers added or updated:", len(changed))
 
 
 if __name__ == "__main__":

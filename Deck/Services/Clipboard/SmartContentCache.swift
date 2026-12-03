@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 // Thread-safe cache of smart-content analysis; analysis runs on a background thread.
 
 import Foundation

@@ -1,0 +1,44 @@
+name = "deck-update-proxy"
+main = "index.js"
+compatibility_date = "2026-01-15"
+workers_dev = true
+
+[vars]
+GH_OWNER = "yuzeguitarist"
+GH_REPO = "Deck"
+API_CACHE_TTL = "60"
+API_CACHE_STALE_TTL = "0"
+DOWNLOAD_CACHE_TTL = "10"
+DOWNLOAD_CACHE_STALE_TTL = "0"
+USER_AGENT = "DeckUpdateProxy/1.0"
+CORS_ALLOW_ORIGINS = "https://deckclip.app,https://yuzeguitarist.github.io"
+RATE_LIMIT_FAIL_CLOSED = "false"
+STRICT_LATEST_REVALIDATE = "true"
+SERVE_STALE_ON_UPSTREAM_ERROR = "true"
+UPDATE_WINDOWS_BJT = "04:00,12:00,20:00"
+UPDATE_WINDOW_STRICT_MINUTES = "60"
+UPSTREAM_TIMEOUT_MS = "10000"
+UPSTREAM_RETRIES = "3"
+RATE_LIMIT_TIMEOUT_MS = "1200"
+
+[durable_objects]
+bindings = [{ name = "RATE_LIMITER", class_name = "RateLimiter" }]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RateLimiter"]
+
+[observability]
+enabled = false
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+persist = true
+head_sampling_rate = 1

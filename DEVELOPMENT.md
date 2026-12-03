@@ -7,7 +7,10 @@ synchronized groups: new files under `Deck/` are part of the app target.
 
 Repository root: `Deck.xcodeproj`, `Config/` (Info.plist and build settings),
 `Deck/` (app sources, below), `deckclip/` (the DeckClip command line tool, Rust),
-`scripts/`, `photos/` and documentation.
+`workers/` (Cloudflare Workers, each folder named after its Worker:
+`deck-update-proxy` proxies update checks and downloads from GitHub Releases,
+`diagnostics-ingest` stores diagnostics reports uploaded by the app in R2; deploy each
+with `wrangler deploy` from its folder), `scripts/`, `photos/` and documentation.
 
 | Folder under `Deck/` | Contents |
 |---|---|

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Design system for the settings window: colors, sizes, motion tokens and reusable row/group components.
 // Visual reference is macOS 26 System Settings and Raycast: group titles outside the card, no icons in rows,

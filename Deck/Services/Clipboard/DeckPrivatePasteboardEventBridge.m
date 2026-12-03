@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Runtime bridge for pboard's private invalidation push path. The bridge only
 // exposes "pasteboard changed" triggers; Deck still reads real content through

@@ -14,7 +14,7 @@ use clap_complete::Shell;
     propagate_version = true
 )]
 pub struct Cli {
-    /// 所有输出使用 JSON 格式 (适用于编程调用)
+    /// Output in JSON format (for scripts)
     #[arg(long, global = true)]
     pub json: bool,
 
@@ -24,44 +24,44 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// 检查 Deck App 连接状态
+    /// Check Deck App connection status
     Health,
 
-    /// 写入文本到 Deck 剪贴板
+    /// Write text to Deck clipboard
     Write(WriteArgs),
 
-    /// 读取最新剪贴板项
+    /// Read latest clipboard entry
     Read,
 
-    /// 快速粘贴面板项 (1-9)
+    /// Quick-paste a panel item (1-9)
     Paste(PasteArgs),
 
-    /// 控制面板显示
+    /// Control the panel
     Panel {
-        /// 面板操作
+        /// Panel action
         #[command(subcommand)]
         action: PanelAction,
     },
 
-    /// AI 功能 (运行/搜索/转换)
+    /// AI features (run/search/transform)
     Ai(AiCommand),
 
-    /// 交互式 AI 聊天
+    /// Interactive AI chat
     Chat,
 
-    /// 配置 AI 登录与模型提供商
+    /// Configure AI login and model providers
     Login,
 
-    /// Deck MCP bridge 与客户端配置
+    /// Deck MCP bridge and client setup
     Mcp(McpCommand),
 
-    /// 生成 shell 补全脚本
+    /// Generate shell completion script
     Completion {
-        /// Shell 类型
+        /// Shell type
         shell: Shell,
     },
 
-    /// 显示版本信息
+    /// Show version info
     Version,
 }
 
@@ -69,18 +69,18 @@ pub enum Commands {
 
 #[derive(clap::Args)]
 pub struct WriteArgs {
-    /// 要写入的文本 (省略则从 stdin 读取)
+    /// Text to write (reads from stdin if omitted)
     pub text: Option<String>,
 
-    /// 指定标签名
+    /// Tag name
     #[arg(long)]
     pub tag: Option<String>,
 
-    /// 指定标签 ID
+    /// Tag ID
     #[arg(long)]
     pub tag_id: Option<String>,
 
-    /// 跳过智能规则
+    /// Skip smart rules
     #[arg(long)]
     pub raw: bool,
 }
@@ -89,15 +89,15 @@ pub struct WriteArgs {
 
 #[derive(clap::Args)]
 pub struct PasteArgs {
-    /// 面板项索引 (1-9)
+    /// Panel item index (1-9)
     #[arg(value_parser = clap::value_parser!(u32).range(1..=9))]
     pub index: u32,
 
-    /// 纯文本粘贴
+    /// Paste as plain text
     #[arg(long)]
     pub plain: bool,
 
-    /// 指定目标 App (Bundle ID)
+    /// Target app (Bundle ID)
     #[arg(long)]
     pub target: Option<String>,
 }
@@ -106,7 +106,7 @@ pub struct PasteArgs {
 
 #[derive(Subcommand)]
 pub enum PanelAction {
-    /// 切换面板显示/隐藏
+    /// Toggle panel visibility
     Toggle,
 }
 
@@ -120,13 +120,13 @@ pub struct AiCommand {
 
 #[derive(Subcommand)]
 pub enum AiAction {
-    /// 运行 AI 处理
+    /// Run AI processing
     Run(AiRunArgs),
 
-    /// AI 搜索剪贴板历史
+    /// AI search clipboard history
     Search(AiSearchArgs),
 
-    /// AI 文本转换
+    /// AI text transformation
     Transform(AiTransformArgs),
 }
 
@@ -141,19 +141,19 @@ pub struct McpCommand {
 #[derive(Subcommand)]
 pub enum McpAction {
     #[command(hide = true)]
-    /// 以前台 stdio 方式运行 Deck MCP bridge
+    /// Run the Deck MCP bridge in the foreground over stdio
     Serve,
 
-    /// 列出 MCP tools 与参数
+    /// List MCP tools and their parameters
     Tools,
 
-    /// 检查 Deck MCP 运行与配置环境
+    /// Check the Deck MCP runtime and configuration
     Doctor,
 
-    /// 清理疑似空闲的 Deck MCP serve 进程
+    /// Stop Deck MCP serve processes that look idle
     Cleanup(McpCleanupArgs),
 
-    /// 输出或写入 MCP 客户端配置片段
+    /// Print or write MCP client configuration snippets
     Setup(McpSetupArgs),
 }
 
@@ -168,76 +168,76 @@ pub enum McpSetupClient {
 
 #[derive(clap::Args)]
 pub struct McpSetupArgs {
-    /// 目标 MCP 客户端
+    /// Target MCP client
     #[arg(long, value_enum, default_value = "all")]
     pub client: McpSetupClient,
 
-    /// 直接写入默认配置文件
+    /// Write to the default configuration file
     #[arg(long)]
     pub write: bool,
 
-    /// 覆盖默认配置文件路径
+    /// Override the configuration file path
     #[arg(long)]
     pub path: Option<PathBuf>,
 
-    /// 覆盖 deckclip 启动命令
+    /// Override the deckclip launch command
     #[arg(long)]
     pub command: Option<String>,
 }
 
 #[derive(clap::Args)]
 pub struct McpCleanupArgs {
-    /// 清理运行时间超过该小时数的 deckclip mcp serve 进程
+    /// Stop deckclip mcp serve processes running longer than this many hours
     #[arg(long, default_value_t = 2.0)]
     pub idle_hours: f64,
 
-    /// 只预览将被清理的进程，不发送 SIGTERM
+    /// Only list the processes that would be stopped; send no SIGTERM
     #[arg(long)]
     pub dry_run: bool,
 }
 
 #[derive(clap::Args)]
 pub struct AiRunArgs {
-    /// AI 指令 (prompt)
+    /// AI prompt
     pub prompt: String,
 
-    /// 输入文本 (省略则从 stdin 读取)
+    /// Input text (reads from stdin if omitted)
     #[arg(long)]
     pub text: Option<String>,
 
-    /// 自动保存结果到剪贴板
+    /// Auto-save result to clipboard
     #[arg(long)]
     pub save: bool,
 
-    /// 保存到指定标签 ID
+    /// Save to tag ID
     #[arg(long)]
     pub tag_id: Option<String>,
 }
 
 #[derive(clap::Args)]
 pub struct AiSearchArgs {
-    /// 搜索关键词
+    /// Search query
     pub query: String,
 
-    /// 搜索模式
+    /// Search mode
     #[arg(long)]
     pub mode: Option<String>,
 
-    /// 结果数量 (默认 10, 最大 50)
+    /// Result count (default 10, max 50)
     #[arg(long, default_value = "10")]
     pub limit: u32,
 }
 
 #[derive(clap::Args)]
 pub struct AiTransformArgs {
-    /// AI 指令 (prompt)
+    /// AI prompt
     pub prompt: String,
 
-    /// 待转换文本 (省略则从 stdin 读取)
+    /// Text to transform (reads from stdin if omitted)
     #[arg(long)]
     pub text: Option<String>,
 
-    /// 使用指定插件 ID
+    /// Plugin ID
     #[arg(long)]
     pub plugin: Option<String>,
 }

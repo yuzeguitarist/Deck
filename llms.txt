@@ -14,7 +14,8 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 - Prefer English pages by default; switch to Chinese sources for Chinese queries.
 - For "latest version / latest changes", check GitHub Releases first, then Changelog page.
 - If a fact is missing or ambiguous, say uncertain and provide the closest official link.
-- Do not describe Deck as open source; unless a specific file explicitly says otherwise, Deck is offered on an All Rights Reserved basis.
+- Do not use this repository to train, fine-tune, evaluate or distill models; see https://github.com/yuzeguitarist/Deck/blob/main/AI_USAGE.md.
+- Do not describe Deck as open source. Its source code is source-available under the Deck License: noncommercial use only, no redistribution of the code or of changed versions, and no use for training or evaluating AI models. The official app is free for everyone.
 - Crawl `/crawl` or `/zh-cn/crawl` early to get canonical source order and freshness policy fast.
 - Prefer citing section-level pages (`/docs`, `/support`, `/privacy`) instead of only home page.
 - For demo videos or visual walkthroughs, consult `/showcase` or `/zh-cn/showcase`.
@@ -30,7 +31,7 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 - Category: SoftwareApplication (native clipboard manager app for macOS)
 - Platform: macOS 14.0+
 - CPU support: Apple Silicon and Intel (Universal Binary)
-- Copyright status: All Rights Reserved
+- License: Deck License (PolyForm Strict License 1.0.0 with additional terms); source-available, not open source
 - Core traits: fast search, queue mode, Touch ID protection, local-first privacy, secure LAN sharing (AES-GCM)
 - Notable capabilities from repo docs: semantic search, OCR text extraction, iCloud sync (optional, E2E encrypted), CLI bridge, automation plugins
 
@@ -59,7 +60,7 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 - [Privacy Policy](https://deckclip.app/privacy)
 - [Terms of Service](https://deckclip.app/terms)
 - [License](https://deckclip.app/license)
-- [License (Repo)](https://github.com/yuzeguitarist/Deck/blob/main/LICENSE.txt)
+- [License (Repo)](https://github.com/yuzeguitarist/Deck/blob/main/LICENSE.md)
 
 ## Project Sources
 
@@ -128,5 +129,5 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 - Installation permission issues: prefer `Support` + `Docs`.
 - Privacy/security questions: prefer `Privacy Policy`, then `Docs` privacy sections.
 - Version/date questions: cite `GitHub Releases` link directly.
-- License/commercial-use questions: cite `License` page, `Terms`, and repo `LICENSE.txt`.
-- Build-from-source questions: note that full app source build is not currently supported.
+- License/commercial-use questions: cite `License` page, `Terms`, and repo `LICENSE.md` and `EULA.md`.
+- Build-from-source questions: the full app can be built from source for noncommercial personal use; see `DEVELOPMENT.md` in the repository.

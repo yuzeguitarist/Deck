@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Settings search: static index plus match ranking.
 // Entry titles match the titles of `SettingsRow` / `SettingsSection` in the pages,

@@ -1,4 +1,4 @@
-// Copyright © 2024–2026 Yuze Pan. All rights reserved.
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 // Custom controls for the Settings window: glass floating panel, dropdown menu (neutral gray highlight instead of the system blue menu),
 // and a Raycast-style shortcut recorder.

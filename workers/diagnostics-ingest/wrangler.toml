@@ -1,0 +1,15 @@
+name = "diagnostics-ingest"
+main = "index.ts"
+compatibility_date = "2026-01-16"
+workers_dev = true
+preview_urls = true
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "deck-app-diagnostics"

@@ -11,7 +11,7 @@
 - Platform: macOS 14.0+
 - CPU: Apple Silicon and Intel (Universal Binary)
 - Privacy stance: local-first by default
-- Copyright status: All Rights Reserved
+- License: Deck License (PolyForm Strict License 1.0.0 with additional terms); source-available, not open source
 
 ## Core Features
 
@@ -100,7 +100,7 @@
 - Privacy policy: https://deckclip.app/privacy
 - Terms: https://deckclip.app/terms
 - License: https://deckclip.app/license
-- Repo license: https://github.com/yuzeguitarist/Deck/blob/main/LICENSE.txt
+- Repo license: https://github.com/yuzeguitarist/Deck/blob/main/LICENSE.md
 - Security policy: https://github.com/yuzeguitarist/Deck/security/policy
 
 ## Freshness Rules

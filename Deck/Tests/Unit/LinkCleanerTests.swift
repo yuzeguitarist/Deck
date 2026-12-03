@@ -162,7 +162,7 @@ struct LinkCleanerTests {
     @Test("Copies that are not a plain tracked link are not modified")
     func leavesOtherCopiesAlone() throws {
         let webURLs = try Self.legacyType("WebURLsWithTitlesPboardType")
-        try withBoard { board in
+        withBoard { board in
             var candidates: [(String, [NSPasteboardItem])] = []
 
             candidates.append(("untracked link", [linkItem(text: "https://example.com/another-page")]))
