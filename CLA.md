@@ -22,6 +22,7 @@ repository the maintainer owns, including through pull requests, patches or issu
 5. **No obligation.** The maintainer does not have to use your contributions. You do
    not have to provide support, and your contributions come as is.
 
-**How to agree.** Include this line in the description of each pull request:
+**How to agree.** Post this exact text as a standalone comment on each pull request
+you open, using the same GitHub account that opened it.
 
 > I have read and agree to the Deck Contributor License Agreement.

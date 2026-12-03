@@ -47,16 +47,19 @@ or harmful.
 
 ## Scope
 
-This Code of Conduct applies within all community spaces, and also applies when
-an individual is officially representing the community in public spaces.
+This Code of Conduct applies in Deck community spaces, including GitHub issues,
+pull requests, reviews, and discussions. It also applies when someone officially
+represents the Deck community in public.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-report@deckclip.app.
+Report abusive, harassing, or otherwise unacceptable behavior privately to the
+Deck maintainers at [report@deckclip.app](mailto:report@deckclip.app). Include a
+description of what happened and relevant links or screenshots, if available.
 
-All complaints will be reviewed and investigated promptly and fairly.
+The maintainers will review reports promptly and fairly and protect the privacy
+of the person who reports an incident. For vulnerabilities in Deck, follow the
+[security policy](SECURITY.md).
 
 ## Attribution
 
@@ -73,9 +76,9 @@ https://www.contributor-covenant.org/version/2/0/code_of_conduct.html.
 ## 我们的承诺
 
 作为成员、贡献者和领导者，我们承诺让每个人都能在我们的社区中获得
-无骚扰的体验，无论年龄、体型、可见或不可见的残疾、种族、性别特征、
+无骚扰的体验，无论年龄、体型、可见或不可见的残疾、族裔、性别特征、
 性别认同和表达、经验水平、教育程度、社会经济地位、国籍、个人外表、
-种族、宗教或性取向如何。
+种族、宗教、性身份或性取向如何。
 
 我们承诺以有助于建设开放、友好、多元、包容和健康社区的方式行事和互动。
 
@@ -104,18 +107,17 @@ https://www.contributor-covenant.org/version/2/0/code_of_conduct.html.
 
 ## 适用范围
 
-本行为准则适用于所有社区空间，也适用于个人在公共空间中正式代表社区的情况。
+本行为准则适用于 Deck 的社区空间，包括 GitHub Issue、Pull Request、代码审查和讨论区，
+也适用于个人在公共场合正式代表 Deck 社区的情况。
 
 ## 执行
 
-可以向负责执行的社区领导者报告滥用、骚扰或其他不可接受的行为：
-report@deckclip.app
+如遇辱骂、骚扰或其他不可接受的行为，请通过 [report@deckclip.app](mailto:report@deckclip.app)
+私下向 Deck 维护者报告。请简述发生的情况，并在有条件时附上相关链接或截图。
 
-所有投诉都将被及时、公正地审查和调查。
+维护者会及时、公正地处理报告，并保护报告者的隐私。如发现 Deck 的安全漏洞，请参阅[安全政策](SECURITY.md#中文版)。
 
 ## 归属
 
 本行为准则改编自 [贡献者公约][homepage] 2.0 版本，
 可在 https://www.contributor-covenant.org/version/2/0/code_of_conduct.html 查阅。
-
-[homepage]: https://www.contributor-covenant.org

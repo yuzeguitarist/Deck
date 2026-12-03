@@ -6,11 +6,14 @@
 
 | Version | Supported |
 | ------- | --------- |
-| all support | Yes |
+| All versions | Yes |
 
 ## Reporting a Vulnerability
 
-We take security seriously. If you find a security issue in Deck, please report it privately using the process below.
+Use [GitHub's Report a vulnerability form](https://github.com/yuzeguitarist/Deck/security/advisories/new)
+to submit a private report to the Deck maintainers. You can also find the form
+under **Security → Advisories → Report a vulnerability**. If you cannot use
+GitHub, email [report@deckclip.app](mailto:report@deckclip.app).
 
 ### Please do NOT
 
@@ -20,13 +23,10 @@ We take security seriously. If you find a security issue in Deck, please report 
 
 ### Please DO
 
-1. Email `report@deckclip.app` with:
-   - A clear description of the issue
-   - Steps to reproduce
-   - Potential impact
-   - Suggested fix (optional)
-2. Use a clear subject line, for example: `Security Vulnerability in Deck`
-3. Allow up to 48 hours for our first response.
+- Identify the affected Deck version, component, and platform.
+- Describe the issue, the steps needed to reproduce it, and its potential impact.
+  Include a suggested fix if you have one.
+- Remove personal data and secrets from any attachments.
 
 ### What to expect
 
@@ -38,7 +38,8 @@ We take security seriously. If you find a security issue in Deck, please report 
 
 ### In Scope
 
-- Deck macOS application
+- Deck macOS application and the DeckClip CLI and MCP server
+- Deck-operated diagnostics and update services maintained in this repository
 - Data handling and storage mechanisms
 
 ### Out of Scope
@@ -63,11 +64,13 @@ We take security seriously. If you find a security issue in Deck, please report 
 
 | 版本 | 支持状态 |
 | ---- | -------- |
-| all support | 支持 |
+| 所有版本 | 支持 |
 
 ## 报告漏洞
 
-我们非常重视安全问题。如果你在 Deck 中发现了安全漏洞，请按以下流程私下提交。
+请使用 [GitHub 的 Report a vulnerability 表单](https://github.com/yuzeguitarist/Deck/security/advisories/new)
+向 Deck 维护者私下报告漏洞。你也可从仓库的 **Security → Advisories → Report a vulnerability**
+打开表单。如果无法使用 GitHub，请发送邮件至 [report@deckclip.app](mailto:report@deckclip.app)。
 
 ### 请勿
 
@@ -77,13 +80,9 @@ We take security seriously. If you find a security issue in Deck, please report 
 
 ### 请这样做
 
-1. 发送邮件到 `report@deckclip.app`，并尽量包含：
-   - 漏洞的清晰描述
-   - 复现步骤
-   - 潜在影响
-   - 可选的修复建议
-2. 邮件主题建议使用：`Deck 安全漏洞`
-3. 我们会在 48 小时内进行首次回复，请耐心等待。
+- 说明受影响的 Deck 版本、组件和平台。
+- 描述问题、复现条件和潜在影响。如已有修复建议，也可一并提交。
+- 提交附件前请移除个人信息和密钥。
 
 ### 处理流程
 
@@ -95,7 +94,8 @@ We take security seriously. If you find a security issue in Deck, please report 
 
 ### 适用范围
 
-- Deck macOS 应用
+- Deck macOS 应用、DeckClip CLI 和 MCP 服务器
+- 本仓库维护、由 Deck 运营的诊断和更新服务
 - 数据处理和存储机制
 
 ### 不在范围
