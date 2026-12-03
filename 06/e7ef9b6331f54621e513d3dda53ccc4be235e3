@@ -1,0 +1,23 @@
+.githooks/pre-commit
+  s_566bd065110c22::t_1b293bb34eb701 1-12
+.github/workflows/git-hygiene.yml
+  s_566bd065110c22::t_d70bc44cc32a89 1-55
+.gitleaks.toml
+  s_566bd065110c22::t_32ffaa6acedba2 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "06e7ef9b6331f54621e513d3dda53ccc4be235e3",
+  "prompts": {},
+  "sessions": {
+    "s_566bd065110c22": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23c71-6f7e-7441-be7f-13c7128b4f97",
+        "model": "unknown"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
