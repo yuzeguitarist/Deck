@@ -5,7 +5,7 @@
 ## Supported Versions
 
 | Version | Supported |
-| ------- | --------- |
+| --- | --- |
 | All versions | Yes |
 
 ## Reporting a Vulnerability
@@ -15,13 +15,13 @@ to submit a private report to the Deck maintainers. You can also find the form
 under **Security → Advisories → Report a vulnerability**. If you cannot use
 GitHub, email [report@deckclip.app](mailto:report@deckclip.app).
 
-### Please do NOT
+### Please do not
 
 - Open a public GitHub issue for security reports.
 - Disclose the issue publicly before a fix is released.
 - Attempt to exploit the issue.
 
-### Please DO
+### Please do
 
 - Identify the affected Deck version, component, and platform.
 - Describe the issue, the steps needed to reproduce it, and its potential impact.
@@ -63,7 +63,7 @@ GitHub, email [report@deckclip.app](mailto:report@deckclip.app).
 ## 支持版本
 
 | 版本 | 支持状态 |
-| ---- | -------- |
+| --- | --- |
 | 所有版本 | 支持 |
 
 ## 报告漏洞

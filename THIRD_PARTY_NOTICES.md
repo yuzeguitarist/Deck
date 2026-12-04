@@ -5,9 +5,9 @@ terms, which the Deck License does not change.
 
 | Component | Where | License |
 |---|---|---|
-| [sqlite-vec](https://github.com/asg017/sqlite-vec) by Alex Garcia | `Deck/ThirdParty/sqlite-vec.c`, `sqlite-vec.h` (modified: NEON kernels enabled on arm64; used under the MIT option, text below) | MIT OR Apache-2.0 |
-| [SQLite.swift](https://github.com/stephencelis/SQLite.swift) by Stephen Celis | Swift Package dependency | MIT |
-| Rust crates used by DeckClip | `deckclip/Cargo.lock` | See each crate's license |
+| [sqlite-vec](https://github.com/asg017/sqlite-vec) by Alex Garcia | [`sqlite-vec.c`](Deck/ThirdParty/sqlite-vec.c), [`sqlite-vec.h`](Deck/ThirdParty/sqlite-vec.h) (modified: NEON kernels enabled on arm64; used under the MIT option, text below) | MIT OR Apache-2.0 |
+| [SQLite.swift](https://github.com/stephencelis/SQLite.swift) by Stephen Celis | [SwiftPM dependency](Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved) | MIT |
+| Rust crates used by DeckClip | [`deckclip/Cargo.lock`](deckclip/Cargo.lock) | See each crate's license |
 
 Trademarks of third parties appear only to identify their products: application
 icons under `Deck/Resources/MigrationSourceIcons/` (CliperX, Flycut, Maccy, Paste,

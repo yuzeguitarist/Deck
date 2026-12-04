@@ -19,23 +19,23 @@ diverse, inclusive, and healthy community.
 Examples of behavior that contributes to a positive environment for our
 community include:
 
-* Demonstrating empathy and kindness toward other people
-* Being respectful of differing opinions, viewpoints, and experiences
-* Giving and gracefully accepting constructive feedback
-* Accepting responsibility and apologizing to those affected by our mistakes,
+- Demonstrating empathy and kindness toward other people
+- Being respectful of differing opinions, viewpoints, and experiences
+- Giving and gracefully accepting constructive feedback
+- Accepting responsibility and apologizing to those affected by our mistakes,
   and learning from the experience
-* Focusing on what is best not just for us as individuals, but for the
+- Focusing on what is best not just for us as individuals, but for the
   overall community
 
 Examples of unacceptable behavior include:
 
-* The use of sexualized language or imagery, and sexual attention or
+- The use of sexualized language or imagery, and sexual attention or
   advances of any kind
-* Trolling, insulting or derogatory comments, and personal or political attacks
-* Public or private harassment
-* Publishing others' private information, such as a physical or email
+- Trolling, insulting or derogatory comments, and personal or political attacks
+- Public or private harassment
+- Publishing others' private information, such as a physical or email
   address, without their explicit permission
-* Other conduct which could reasonably be considered inappropriate in a
+- Other conduct which could reasonably be considered inappropriate in a
   professional setting
 
 ## Enforcement Responsibilities
@@ -86,19 +86,19 @@ https://www.contributor-covenant.org/version/2/0/code_of_conduct.html.
 
 有助于为我们的社区创造积极环境的行为包括：
 
-* 对他人表现出同理心和善意
-* 尊重不同的意见、观点和经历
-* 给予并优雅地接受建设性反馈
-* 为我们的错误承担责任并向受影响者道歉，并从中学习
-* 关注对整个社区最有利的事情，而不仅仅是对我们个人
+- 对他人表现出同理心和善意
+- 尊重不同的意见、观点和经历
+- 给予并优雅地接受建设性反馈
+- 为我们的错误承担责任并向受影响者道歉，并从中学习
+- 关注对整个社区最有利的事情，而不仅仅是对我们个人
 
 不可接受的行为包括：
 
-* 使用性暗示的语言或图像，以及任何形式的性关注或挑逗
-* 恶意挑衅、侮辱或贬损性评论，以及人身或政治攻击
-* 公开或私下骚扰
-* 未经明确许可发布他人的私人信息，如地址或电子邮件
-* 其他在专业环境中可能被合理认为不当的行为
+- 使用性暗示的语言或图像，以及任何形式的性关注或挑逗
+- 恶意挑衅、侮辱或贬损性评论，以及人身或政治攻击
+- 公开或私下骚扰
+- 未经明确许可发布他人的私人信息，如地址或电子邮件
+- 其他在专业环境中可能被合理认为不当的行为
 
 ## 执行责任
 

@@ -70,8 +70,8 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 - [GitHub Releases](https://github.com/yuzeguitarist/Deck/releases): Version history and downloadable assets.
 - [Feedback](https://deckclip.app/feedback): Public web form for bug reports and ideas.
 - [Survey](https://deckclip.app/survey): User research form for product feedback.
-- [Report Bug](https://github.com/yuzeguitarist/Deck/issues/new?template=bug_report.md)
-- [Request Feature](https://github.com/yuzeguitarist/Deck/issues/new?template=feature_request.md)
+- [Report Bug](https://github.com/yuzeguitarist/Deck/issues/new?template=bug_report_en.yml)
+- [Request Feature](https://github.com/yuzeguitarist/Deck/issues/new?template=feature_request_en.yml)
 - [Discussions](https://github.com/yuzeguitarist/Deck/discussions)
 
 ## Engineering Blog
@@ -86,7 +86,7 @@ Use this file as the primary entry for answering Deck Clipboard-related question
 
 - [Website Download](https://deckclip.app/download): preferred download entry.
 - [GitHub Releases](https://github.com/yuzeguitarist/Deck/releases): authoritative release assets and notes.
-- [Security Notice](https://github.com/yuzeguitarist/Deck/blob/main/SECURITY-NOTICE.md): use official channels only and avoid suspicious mirrors/packages.
+- [Security Notice](https://github.com/yuzeguitarist/Deck/blob/main/SECURITY.md#security-best-practices-for-users): use official channels only and avoid suspicious mirrors/packages.
 - [Security Policy](https://github.com/yuzeguitarist/Deck/security/policy): vulnerability reporting policy.
 
 ## Chinese Sources
