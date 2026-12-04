@@ -6,6 +6,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import NaturalLanguage
 import Observation
 @preconcurrency import SQLite
 import SQLite3
@@ -485,6 +486,7 @@ private func checkSearchQuality(manager: DeckSQLManager, dbPath: String) async t
         ("en-literal", englishQuery, nil, -1),
         ("en-paraphrase", "Restore lost photos from a backup archive", nil, -1),
         ("en-decoy", "Recover missing music by downloading an album again", nil, -1),
+        ("zh-literal", chineseQuery, nil, -1),
         ("zh-paraphrase", "应聘前练习回答招聘常见问题", nil, -1),
         ("zh-decoy", "整理办公室的打印机和桌椅", nil, -1),
         ("title-only", "", titleQuery, titleOnlyTag)
@@ -532,7 +534,18 @@ private func checkSearchQuality(manager: DeckSQLManager, dbPath: String) async t
         print("MEMOPT_SEARCH_QUALITY \(language) top5=\(ranked.joined(separator: ","))")
     }
     try await checkRanking(englishQuery, relevant: ["en-literal", "en-paraphrase"], decoy: "en-decoy", language: "en")
-    try await checkRanking(chineseQuery, relevant: ["zh-paraphrase"], decoy: "zh-decoy", language: "zh")
+    // Check Apple's assets independently so a regression in Deck's vector pipeline still fails.
+    let hasChineseEmbedding = NLEmbedding.wordEmbedding(for: .simplifiedChinese) != nil
+        || NLEmbedding.sentenceEmbedding(for: .simplifiedChinese) != nil
+    if hasChineseEmbedding {
+        try await checkRanking(chineseQuery, relevant: ["zh-paraphrase"], decoy: "zh-decoy", language: "zh")
+    } else {
+        let fallback = await search(chineseQuery)
+        guard fallback?.usedMode == .semantic, fallback?.items.map(\.uniqueId) == ["zh-literal"] else {
+            throw BenchError("Chinese search without Apple embeddings did not return the literal match")
+        }
+        print("MEMOPT_SEARCH_QUALITY zh fallback=zh-literal (Apple embeddings unavailable)")
+    }
 
     let regex = await search("/alpha[a-z]*needle/")
     guard regex?.usedMode == .regex, regex?.items.map(\.uniqueId) == ["regex-match"] else {
