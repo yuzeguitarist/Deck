@@ -1,0 +1,25 @@
+{
+  "languages": ["en", "zh-cn"],
+  "sections": [
+    {
+      "id": "get-started",
+      "title": { "en": "Get started", "zh-cn": "入门" },
+      "pages": ["index", "get-started/installation", "get-started/quick-start", "get-started/migrate"]
+    },
+    {
+      "id": "guides",
+      "title": { "en": "Guides", "zh-cn": "使用指南" },
+      "pages": ["guides/history", "guides/search", "guides/paste", "guides/previews", "guides/privacy", "guides/lan-sharing"]
+    },
+    {
+      "id": "automation",
+      "title": { "en": "Automation", "zh-cn": "自动化" },
+      "pages": ["automation/smart-rules", "automation/shortcuts", "automation/cli", "automation/mcp", "automation/ai-assistant"]
+    },
+    {
+      "id": "reference",
+      "title": { "en": "Reference", "zh-cn": "参考" },
+      "pages": ["reference/keyboard-shortcuts", "reference/search-syntax", "reference/troubleshooting"]
+    }
+  ]
+}

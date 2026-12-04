@@ -1,0 +1,91 @@
+---
+title: History and organization
+description: What Deck records, and how to rename, tag, keep, delete, export, and store your history.
+---
+
+## What Deck records
+
+Deck records everything you copy: text, rich text, images, files, links, colors, and code. Each item appears as a card in the panel with the app it came from and when you copied it.
+
+Use the chips above or beside the list to filter by kind: **All**, **Text**, **Images**, **File**, and **Important**, plus any tags you create.
+
+To stop recording for a while, choose **Pause Recording** in the menu bar menu.
+
+## Layout
+
+By default the panel sits at the bottom of the screen with cards in a row. To use a side panel with a vertical list:
+
+1. Open **Settings › General**.
+2. Set **Layout Mode** to **Vertical Mode**.
+3. Set **Vertical Panel Side** to **Left** or **Right**.
+
+Deck closes the panel when you change the layout. Open it again to see the new layout.
+
+## Keep items: Important and Temporary
+
+Right-click an item to change how Deck treats it:
+
+- **Mark as Important** keeps the item out of automatic cleanup and lists it under the **Important** chip. Choose **Remove Important** to undo it.
+- **Mark as Temporary** deletes the item right after you paste it. Choose **Remove Temporary** to undo it.
+
+## Rename an item
+
+1. Right-click the item and choose **Rename**.
+2. Type a title and press **Return**. Press **Esc** to cancel.
+
+Clear the title to remove it. Titles show on the card and are included in search.
+
+## Tags
+
+Tags group items. In the item menu they are called groups.
+
+1. Click the **+** button at the end of the chip row.
+2. Type a name, such as `Work`, and press **Return**.
+3. Right-click the item, choose **Add to Group**, and pick the tag.
+
+Right-click a tag chip to choose **Edit**, change its color, or **Delete** it. Deleting a tag keeps its items in your history. To take an item out of a tag, right-click it and choose **Remove from Group**.
+
+Press **Tab** and **⇧Tab** in the panel to move between chips.
+
+## Delete items
+
+Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Delete Confirmation** in **Settings › General**.
+
+## Keep history for a set time
+
+Open **Settings › Storage**. Under **History Retention**, choose **Retention period**:
+
+- 1 day
+- 3 days
+- 7 days
+- 14 days
+- 30 days (default)
+- 90 days
+- 1 year
+- **Keep Forever**
+
+Deck deletes older items after you close the panel. Items with a tag, including **Important**, are kept.
+
+### Clean up now
+
+In **Settings › Storage**, under **Cleanup & Self-Check**, click **Clean Up Now** to remove expired items and items whose files are missing, and to optimize the database. For five minutes afterward you can undo the cleanup.
+
+## Storage location
+
+Your history is stored in `~/Library/Application Support/Deck`. **Settings › Storage** shows the location and an **Open** button.
+
+To store it elsewhere, such as on an external disk:
+
+1. Open **Settings › Storage**.
+2. Turn on **Use Custom Storage Location**.
+3. Click **Select...** and choose a folder.
+
+Deck copies your existing data to the new folder and keeps the original. Delete the original yourself once everything looks right.
+
+## Export, import, and clear
+
+Under **Data Management** in **Settings › Storage**:
+
+- **Export Clipboard History** saves your history as a JSON file. The file is not encrypted, so keep it somewhere safe.
+- **Import Clipboard History** restores items from a file you exported.
+- **Clear All Data** deletes your whole clipboard history. Deck asks you to confirm, and this cannot be undone.
