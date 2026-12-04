@@ -1,0 +1,127 @@
+scripts/check_docs.py
+  s_b58f89affe9fa1::t_6bcebd01734a2b 1,3-116
+  s_b58f89affe9fa1::t_f6dadaa9369ef3 2
+docs/guide/zh-cn/index.md
+  s_b58f89affe9fa1::t_d9586f1a6154b3 1-2,4-5,7-35
+  s_b58f89affe9fa1::t_21ba391b3a81fa 3,6
+docs/guide/zh-cn/reference/troubleshooting.md
+  s_b58f89affe9fa1::t_ea82ccaf50b851 1-55
+docs/guide/en/guides/history.md
+  s_b58f89affe9fa1::t_7cd74e1a23b7f0 1-68,70-91
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 69
+docs/guide/en/guides/lan-sharing.md
+  s_b58f89affe9fa1::t_76d1538f423bc6 1-85
+docs/guide/zh-cn/get-started/quick-start.md
+  s_b58f89affe9fa1::t_d9586f1a6154b3 1-5,7-19,21-44
+  s_b58f89affe9fa1::t_21ba391b3a81fa 6,20
+docs/guide/en/automation/ai-assistant.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 10-36
+  s_b58f89affe9fa1::t_fb549ed839426f 1-9,37-59
+.github/workflows/docs.yml
+  s_b58f89affe9fa1::t_abc599f6a41290 1-46
+docs/guide/zh-cn/automation/mcp.md
+  s_b58f89affe9fa1::t_21ba391b3a81fa 87
+  s_b58f89affe9fa1::t_fc450a782006d9 1-86,88-94
+docs/guide/en/get-started/installation.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 20
+  s_b58f89affe9fa1::t_448dfda24eb049 74
+  s_b58f89affe9fa1::t_e0def1e45fa547 1-19,21-73,75-82
+docs/guide/en/guides/privacy.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 8,26,51
+  s_b58f89affe9fa1::t_0363d562516310 154
+  s_b58f89affe9fa1::t_0878a2877dbf45 1-7,9-25,27-50,52-69,71-104,106-153
+  s_b58f89affe9fa1::t_d86db1df401700 70,105
+docs/guide/zh-cn/guides/paste.md
+  s_b58f89affe9fa1::t_c406baeb15d030 1-11,13-77,79-89
+  s_b58f89affe9fa1::t_21ba391b3a81fa 12,78
+docs/guide/en/guides/paste.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 71,80,89
+  s_b58f89affe9fa1::t_7cd74e1a23b7f0 1-70,72-79,81-88
+docs/guide/zh-cn/guides/search.md
+  s_b58f89affe9fa1::t_c406baeb15d030 1-27,29-52
+  s_b58f89affe9fa1::t_21ba391b3a81fa 28
+docs/guide/en/reference/keyboard-shortcuts.md
+  s_b58f89affe9fa1::t_b57a35662c15e1 1-17,19-85
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 18
+docs/guide/zh-cn/reference/search-syntax.md
+  s_b58f89affe9fa1::t_ea82ccaf50b851 1-106
+docs/guide/en/get-started/migrate.md
+  s_b58f89affe9fa1::t_76d1538f423bc6 1-59
+docs/guide/zh-cn/automation/cli.md
+  s_b58f89affe9fa1::t_21ba391b3a81fa 138
+  s_b58f89affe9fa1::t_448dfda24eb049 10
+  s_b58f89affe9fa1::t_12e2ef481b563c 1-9,11-137,139-140
+docs/guide/zh-cn/automation/ai-assistant.md
+  s_b58f89affe9fa1::t_1e7493157b6a0f 10-41
+  s_b58f89affe9fa1::t_8f6dbbd42903f5 1-9,42-59
+docs/guide/en/index.md
+  s_b58f89affe9fa1::t_e0def1e45fa547 1-13,15-22,24-26,29-30,32-37
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 14,23,27-28,31
+docs/guide/en/automation/cli.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 10
+  s_b58f89affe9fa1::t_5a9256dbd633d2 1-9,11-140
+docs/guide/zh-cn/reference/keyboard-shortcuts.md
+  s_b58f89affe9fa1::t_ea82ccaf50b851 1-85
+docs/guide/en/guides/previews.md
+  s_b58f89affe9fa1::t_cc3b266a3320b7 1-94
+docs/guide/en/reference/troubleshooting.md
+  s_b58f89affe9fa1::t_70a871c8004ab8 1-55
+docs/guide/en/automation/smart-rules.md
+  s_b58f89affe9fa1::t_1c4aed14eaf09e 44
+  s_b58f89affe9fa1::t_ccc74997b273aa 1-43,45-192
+docs/guide/nav.json
+  s_b58f89affe9fa1::t_6acb7b0d1ef1f4 2
+  s_b58f89affe9fa1::t_7fc0b5832b9cad 1,3-25
+docs/guide/zh-cn/get-started/migrate.md
+  s_b58f89affe9fa1::t_21ba391b3a81fa 23,25,32,44,47
+  s_b58f89affe9fa1::t_d86db1df401700 1-22,24,26-31,33-43,45-46,48-57
+docs/guide/zh-cn/automation/smart-rules.md
+  s_b58f89affe9fa1::t_21ba391b3a81fa 46-52
+  s_b58f89affe9fa1::t_2b598f8c05a71c 1-45,53-192
+docs/guide/zh-cn/guides/history.md
+  s_b58f89affe9fa1::t_c406baeb15d030 1-7,9-21,23-35,37-91
+  s_b58f89affe9fa1::t_21ba391b3a81fa 8,22,36
+docs/guide/en/reference/search-syntax.md
+  s_b58f89affe9fa1::t_b57a35662c15e1 1-106
+docs/guide/en/get-started/quick-start.md
+  s_b58f89affe9fa1::t_e0def1e45fa547 1-44
+docs/guide/zh-cn/guides/previews.md
+  s_b58f89affe9fa1::t_c406baeb15d030 1-94
+docs/README.md
+  s_b58f89affe9fa1::t_e96a771178a4bf 1-39
+docs/guide/zh-cn/get-started/installation.md
+  s_b58f89affe9fa1::t_448dfda24eb049 74
+  s_b58f89affe9fa1::t_d9586f1a6154b3 1-21,23-73,75-82
+  s_b58f89affe9fa1::t_21ba391b3a81fa 22
+docs/guide/zh-cn/guides/lan-sharing.md
+  s_b58f89affe9fa1::t_21ba391b3a81fa 21-23,27,35,43,52,69,71,83
+  s_b58f89affe9fa1::t_d86db1df401700 1-20,24-26,28-34,36-42,44-51,53-68,70,72-82,84-85
+docs/guide/en/guides/search.md
+  s_b58f89affe9fa1::t_7cd74e1a23b7f0 1-49,51-52
+  s_b58f89affe9fa1::t_4b294e5def4118 50
+docs/guide/zh-cn/guides/privacy.md
+  s_b58f89affe9fa1::t_25dd765662e282 1-91,93-94,96-100,102-116,118-122,124-131,133-134,136-157,159-160
+  s_b58f89affe9fa1::t_21ba391b3a81fa 92,95,101,117,123,132,135,158
+docs/guide/en/automation/mcp.md
+  s_b58f89affe9fa1::t_76aaaf77a7db79 1-94
+docs/guide/en/automation/shortcuts.md
+  s_b58f89affe9fa1::t_eea4eeb5174f0f 1-34
+docs/guide/zh-cn/automation/shortcuts.md
+  s_b58f89affe9fa1::t_5e23be922d8775 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6e922c6e4bf2dfce13b07cf5c759a8526fff29b",
+  "prompts": {},
+  "sessions": {
+    "s_b58f89affe9fa1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "33d831a6-2be0-45dd-9e0c-16a2f232c63a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
