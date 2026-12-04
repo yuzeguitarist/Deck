@@ -1,0 +1,25 @@
+CODE_OF_CONDUCT.md
+  s_06053f909cef51::t_5097d2c3ebd6db 22-25,27,32,34-36,38,89-93,97-101
+SECURITY.md
+  s_06053f909cef51::t_59ba50b1b1d1ea 8,18,24,66
+THIRD_PARTY_NOTICES.md
+  s_06053f909cef51::t_91fb24fc4cacc9 8-10
+llms.txt
+  s_06053f909cef51::t_0a97f7c01669ba 73-74,89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c30b86953ddb035fc4b1dc98eef7ad8f22d3c980",
+  "prompts": {},
+  "sessions": {
+    "s_06053f909cef51": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24151-45fd-7f13-b79f-54d1cca6cd40",
+        "model": "unknown"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
