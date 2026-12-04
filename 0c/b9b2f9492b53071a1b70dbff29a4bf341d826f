@@ -1,0 +1,19 @@
+.github/workflows/legal-documents.yml
+  s_d097addb6a5247::t_c961a6d9592073 1-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0cb9b2f9492b53071a1b70dbff29a4bf341d826f",
+  "prompts": {},
+  "sessions": {
+    "s_d097addb6a5247": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24185-44b3-7423-b991-62edd6362e5e",
+        "model": "unknown"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
