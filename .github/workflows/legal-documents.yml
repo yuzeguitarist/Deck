@@ -1,0 +1,111 @@
+name: Protect legal documents
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+
+jobs:
+  evaluate:
+    name: Evaluate legal document changes
+    concurrency:
+      group: legal-documents-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Use only the base workflow and GitHub API data.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 2
+          script: |
+            const repo = context.repo;
+            const number = context.payload.pull_request.number;
+            const getPull = async () => (await github.rest.pulls.get({ ...repo, pull_number: number })).data;
+            const pr = await getPull();
+            if (pr.state !== 'open' || pr.base.ref !== 'main') return;
+
+            const legalPaths = ['AI_USAGE.md', 'CLA.md', 'EULA.md', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md'];
+            const workflow = 'legal-documents.yml';
+            const workflowPath = `.github/workflows/${workflow}`;
+            const getTree = async sha => {
+              const { data } = await github.rest.git.getTree({ ...repo, tree_sha: sha });
+              if (data.truncated) throw new Error('GitHub returned an incomplete tree');
+              return new Map(data.tree.map(entry => [entry.path, entry]));
+            };
+            const getSubtree = async (tree, name) => {
+              const entry = tree.get(name);
+              return entry?.type === 'tree' ? getTree(entry.sha) : new Map();
+            };
+            const entryChanged = (before, after) => before?.sha !== after?.sha || before?.mode !== after?.mode;
+
+            // Compare the PR's changes against its merge base using immutable trees.
+            const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
+              ...repo, basehead: `${pr.base.sha}...${pr.head.sha}`, per_page: 1,
+            });
+            const [before, after] = await Promise.all([
+              getTree(comparison.merge_base_commit.sha), getTree(pr.head.sha),
+            ]);
+            const changed = legalPaths.filter(path => entryChanged(before.get(path), after.get(path)));
+            if (entryChanged(before.get('.github'), after.get('.github'))) {
+              const [oldWorkflows, newWorkflows] = await Promise.all([before, after].map(async tree =>
+                getSubtree(await getSubtree(tree, '.github'), 'workflows')
+              ));
+              if (entryChanged(oldWorkflows.get(workflow), newWorkflows.get(workflow))) changed.push(workflowPath);
+            }
+
+            const owner = pr.user.id === pr.base.repo.owner.id;
+            const blocked = changed.length > 0 && !owner;
+            const current = await getPull();
+            if (current.state !== 'open' || current.base.ref !== pr.base.ref ||
+                current.base.sha !== pr.base.sha || current.head.sha !== pr.head.sha) return;
+
+            // Keep an owner-only pass on GitHub's test merge commit.
+            let sha = pr.head.sha;
+            if (owner && changed.length > 0) {
+              let merge = current;
+              for (let attempt = 0; merge.mergeable === null && attempt < 5; attempt++) {
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                merge = await getPull();
+              }
+              if (merge.state !== 'open' || merge.base.ref !== pr.base.ref ||
+                  merge.base.sha !== pr.base.sha || merge.head.sha !== pr.head.sha) return;
+              if (!merge.mergeable || !merge.merge_commit_sha || merge.merge_commit_sha === pr.head.sha) return;
+              sha = merge.merge_commit_sha;
+            }
+
+            await github.rest.repos.createCommitStatus({
+              ...repo,
+              sha,
+              context: 'Legal document protection',
+              state: blocked ? 'failure' : 'success',
+              description: blocked ? 'Remove changes to protected files before merging'
+                : changed.length > 0 ? 'Repository owner is exempt' : 'No protected files changed',
+              target_url: `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`,
+            });
+
+            if (!blocked) return;
+            const marker = '<!-- deck-legal-documents -->';
+            const body = [
+              marker,
+              `@${pr.user.login} Please remove the changes to the protected files below from this pull request. Only the repository owner can change these files. Once you push the correction, GitHub will run the check again.`,
+              '',
+              ...changed.map(path => `- \`${path}\``),
+            ].join('\n');
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repo, issue_number: number, per_page: 100,
+            });
+            const reminder = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
+            );
+            if (!reminder) {
+              await github.rest.issues.createComment({ ...repo, issue_number: number, body });
+            } else if (reminder.body !== body) {
+              await github.rest.issues.updateComment({ ...repo, comment_id: reminder.id, body });
+            }
+            core.setFailed(`Protected files changed: ${changed.join(', ')}`);
