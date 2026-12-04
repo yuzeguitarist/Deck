@@ -23,7 +23,7 @@ use deckclip_protocol::Response;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
-    ErrorData, Implementation, ListToolsResult, ServerCapabilities, ServerInfo, Tool,
+    ErrorData, Implementation, ListToolsResult, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::serve_server;
 use rmcp::transport::io::stdio;
@@ -1810,8 +1810,8 @@ impl DeckMcpServer {
     instructions = "Bridge Deck's local clipboard and AI workflow tools into the Deck app running on this machine."
 )]
 impl ServerHandler for DeckMcpServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
                 "deckclip-mcp",
                 env!("CARGO_PKG_VERSION"),
@@ -1824,11 +1824,7 @@ impl ServerHandler for DeckMcpServer {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult {
-            tools: localized_tool_catalog(),
-            meta: None,
-            next_cursor: None,
-        })
+        Ok(ListToolsResult::with_all_items(localized_tool_catalog()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {

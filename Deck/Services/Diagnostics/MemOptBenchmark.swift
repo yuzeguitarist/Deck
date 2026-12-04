@@ -300,22 +300,26 @@ private func runSuite(manager: DeckSQLManager, dbPath: String, active: MemOptIso
 private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
     guard dbCounts(dbPath).items == 0 else { throw BenchError("paging requires an empty database") }
     let count = Const.pageSize * 3 + 8
-    var itemIDs: [String] = []
-    var safariIDs: [String] = []
+    let rowsPerTimestamp = 8
+    // Insert increasing IDs within each timestamp. Descending history reverses each group.
+    let displayOrder = stride(from: 0, to: count, by: rowsPerTimestamp).flatMap { start in
+        (start..<min(start + rowsPerTimestamp, count)).reversed()
+    }
+    let itemIDs = displayOrder.map { "paging-\($0)" }
+    let safariIDs = displayOrder.filter { $0.isMultiple(of: 2) }.map { "paging-\($0)" }
+    let withoutNotesIDs = displayOrder.filter { $0 % rowsPerTimestamp != 3 }.map { "paging-\($0)" }
     for index in 0..<count {
         let text = "deckpaging result \(index)"
         let uniqueId = "paging-\(index)"
-        let appName = index.isMultiple(of: 2) ? "Safari" : "Notes"
+        let appName = index.isMultiple(of: 2) ? "Safari" : (index % rowsPerTimestamp == 3 ? "Notes" : "TextEdit")
         let item = ClipboardItem(
             pasteboardType: .string, data: Data(text.utf8), previewData: nil,
-            timestamp: 1_700_000_000_000 - Int64(index), appPath: "", appName: appName,
+            timestamp: 1_700_000_000_000 - Int64(index / rowsPerTimestamp), appPath: "", appName: appName,
             searchText: text, contentLength: text.utf8.count, uniqueId: uniqueId, itemType: .text
         )
         guard await manager.insert(item: item, scheduleSemanticEmbedding: false) > 0 else {
             throw BenchError("could not insert paging row \(index)")
         }
-        itemIDs.append(uniqueId)
-        if appName == "Safari" { safariIDs.append(uniqueId) }
     }
 
     let composed = "caf\u{E9}"
@@ -351,6 +355,28 @@ private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
         throw BenchError("history backward pages changed order")
     }
 
+    var excludeNotes = SearchRuleFilters()
+    excludeNotes.appNamesExclude = ["Notes"]
+    store.search(keyword: "", typeFilter: nil, tagId: -1, ruleFilters: excludeNotes, searchMode: .exact)
+    guard await wait(10, { store.appliedSearchSerial == store.searchSerial }),
+          store.items.map(\.uniqueId) == Array(withoutNotesIDs.prefix(Const.pageSize)) else {
+        throw BenchError("non-keyword rule did not return the newest matching rows")
+    }
+    guard await store.jumpToTrueListTail(),
+          store.items.map(\.uniqueId) == Array(withoutNotesIDs.suffix(Const.pageSize)),
+          !store.hasMoreData, store.hasNewerDataBeforeCurrentWindow else {
+        throw BenchError("non-keyword rule jump did not preserve the oldest matching page and continuation")
+    }
+    for visibleCount in stride(from: Const.pageSize * 2, to: withoutNotesIDs.count + Const.pageSize, by: Const.pageSize) {
+        guard store.hasNewerDataBeforeCurrentWindow, await store.loadNewerPageBeforeCurrentWindow(),
+              store.items.map(\.uniqueId) == Array(withoutNotesIDs.suffix(visibleCount)) else {
+            throw BenchError("non-keyword rule newer pages lost, duplicated or reordered rows")
+        }
+    }
+    guard !store.hasNewerDataBeforeCurrentWindow else {
+        throw BenchError("non-keyword rule still advertised newer rows after reaching the newest match")
+    }
+
     var rules = SearchRuleFilters()
     rules.appNames = ["Safari"]
     store.search(keyword: "deckpaging", typeFilter: nil, tagId: -1, ruleFilters: rules, searchMode: .mixed)
@@ -382,7 +408,7 @@ private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
           try RawSQLite.integrityDescription(path: dbPath) == "ok", dbCounts(dbPath).items == count else {
         throw BenchError("vacuum changed paging fixture rows")
     }
-    print("MEMOPT_PAGING_OK history=\(count) filtered=\(safariIDs.count)")
+    print("MEMOPT_PAGING_OK history=\(count) filtered=\(safariIDs.count) ruleOnly=\(withoutNotesIDs.count)")
 }
 
 @MainActor

@@ -1,0 +1,129 @@
+name: Engineering quality
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engineering-quality-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  macos:
+    name: macOS build and headless tests
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the app and run Swift tests
+        run: |
+          mkdir "$RUNNER_TEMP/deck-results"
+          xcodebuild build test -quiet \
+            -project Deck.xcodeproj -scheme Deck -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+            -derivedDataPath "$RUNNER_TEMP/deck-build" -enableCodeCoverage YES \
+            -resultBundlePath "$RUNNER_TEMP/deck-results/Deck.xcresult" \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee "$RUNNER_TEMP/deck-results/xcodebuild.log"
+      - name: Run isolated storage and search integration tests
+        run: |
+          app="$RUNNER_TEMP/deck-build/Build/Products/Debug/Deck.app/Contents/MacOS/Deck"
+          for scenario in paging deferred-text search-quality; do
+            store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+            env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
+              LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
+              | tee "$RUNNER_TEMP/deck-results/$scenario.log"
+            grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/$scenario.log"
+          done
+      - name: Run offline AI provider integration tests
+        run: sh Deck/Benchmarks/AIProviders/run.sh
+      - name: Report executed line coverage
+        if: always() && !cancelled()
+        run: |
+          result="$RUNNER_TEMP/deck-results/Deck.xcresult"
+          if [[ -d "$result" ]]; then
+            xcrun xccov view --report --json "$result" > "$RUNNER_TEMP/deck-results/coverage.json"
+            {
+              echo '### Xcode line coverage'
+              echo
+              echo 'Only files instrumented and reported by Xcode are included.'
+              echo
+              echo '~~~'
+              xcrun xccov view --report --only-targets "$result"
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: macos-test-results
+          path: ${{ runner.temp }}/deck-results
+          retention-days: 7
+
+  workers:
+    name: Worker contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test workers/*/*.test.mjs
+
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check workflow and shell syntax
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$RUNNER_TEMP/actionlint.tar.gz"
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  '"$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  proofs:
+    name: Lean invariant proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install pinned Elan
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output elan.tar.gz
+          echo '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz' | sha256sum --check
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check proofs and counterexamples
+        working-directory: verification
+        run: lean Invariants.lean

@@ -210,8 +210,11 @@ enum MarkdownPreviewRenderer {
         var isTruncated = forceTruncated
 
         if content.utf16.count > maxLength {
-            content = String(content.prefix(maxLength))
-            isTruncated = true
+            let prefix = content.prefix(maxLength)
+            if prefix.endIndex != content.endIndex {
+                content = String(prefix)
+                isTruncated = true
+            }
         }
 
         if isTruncated {

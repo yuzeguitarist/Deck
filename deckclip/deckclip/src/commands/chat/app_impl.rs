@@ -934,7 +934,7 @@ impl ChatApp {
             &self.input,
             self.input_cursor,
             self.input_visual_width as usize,
-            -1,
+            VerticalDirection::Up,
         );
         self.clear_quit_hint();
     }
@@ -944,7 +944,7 @@ impl ChatApp {
             &self.input,
             self.input_cursor,
             self.input_visual_width as usize,
-            1,
+            VerticalDirection::Down,
         );
         self.clear_quit_hint();
     }

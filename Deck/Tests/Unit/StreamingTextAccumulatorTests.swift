@@ -69,4 +69,38 @@ struct StreamingTextAccumulatorTests {
         #expect(accumulator.lineBreakCount == 0)
         #expect(!accumulator.hasContent)
     }
+
+    @Test("Streaming operations preserve text and keep each finished line in order", arguments: [0, 7, 42, 0xC0FFEE] as [UInt64], [-2, 0, 1, 2, 7, 64])
+    func operationSequences(seed: UInt64, limit: Int) {
+        let chunks = ["", "你好", "👩‍💻", "\n", "\r", "\u{301}", "\n\n", "prefix\nsuffix", "abc", "\r\n"]
+        var random = SplitMix64(state: seed)
+        var accumulator = AIStreamingTextAccumulator(maxCommittedSegments: limit)
+        var input: [String] = []
+        for step in 0..<96 {
+            if Int.random(in: 0..<20, using: &random) == 0 {
+                accumulator.clear()
+                input.removeAll()
+            } else {
+                let chunk = chunks[Int.random(in: chunks.indices, using: &random)]
+                accumulator.append(chunk)
+                input.append(chunk)
+            }
+
+            let context: Comment = "seed \(seed), segment limit \(limit), step \(step)"
+            let expected = input.joined()
+            let lines = expected.split(separator: "\n", omittingEmptySubsequences: false)
+            let completed = lines.dropLast().map { String($0) + "\n" }
+            let segments = accumulator.committedSegments
+            let cap = max(1, limit)
+
+            #expect(accumulator.fullText.utf8.elementsEqual(expected.utf8), context)
+            #expect(accumulator.hasContent == !expected.isEmpty, context)
+            #expect(accumulator.characterCount == input.reduce(0) { $0 + $1.count }, context)
+            #expect(accumulator.lineBreakCount == input.flatMap { Array($0) }.filter { $0 == "\n" }.count, context)
+            #expect(segments.count == min(cap, completed.count), context)
+            #expect(segments.joined().utf8.elementsEqual(completed.joined().utf8), context)
+            #expect(segments.dropFirst().elementsEqual(completed.suffix(max(0, segments.count - 1))), context)
+            #expect(accumulator.tail.utf8.elementsEqual((lines.last ?? "").utf8), context)
+        }
+    }
 }

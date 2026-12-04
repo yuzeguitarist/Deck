@@ -192,6 +192,7 @@ extension ClipboardService {
             adjustPollInterval(success: false)
             return
         }
+        let trackedChangeCountBeforeProcessing = changeCount
 
         // Create item once and reuse for rule evaluation and insertion.
         var workingItem = parsedPayload.map { ClipboardItem(parsedPayload: $0, representationData: representationData) }
@@ -265,7 +266,14 @@ extension ClipboardService {
 
         DeckDataStore.shared.addParsedItemWithRules(workingItem)
 
-        changeCount = pasteboard.changeCount
+        // A newer pasteboard generation may have arrived during async processing.
+        // Preserve any explicit acknowledgment by pause/resume or a Deck write.
+        if changeCount == trackedChangeCountBeforeProcessing {
+            changeCount = snapshot.changeCount
+        }
+        if !isPaused, pasteboard.changeCount != changeCount {
+            hasPendingCheckForChanges = true
+        }
         adjustPollInterval(success: true)
     }
 

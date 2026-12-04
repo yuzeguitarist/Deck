@@ -409,8 +409,11 @@ enum LaTeXPreviewRenderer {
         var content = normalizeLineEndings(text)
         var isTruncated = false
         if content.utf16.count > maxLength {
-            content = String(content.prefix(maxLength))
-            isTruncated = true
+            let prefix = content.prefix(maxLength)
+            if prefix.endIndex != content.endIndex {
+                content = String(prefix)
+                isTruncated = true
+            }
         }
         return (content, isTruncated)
     }

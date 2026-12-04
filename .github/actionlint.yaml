@@ -1,0 +1,3 @@
+self-hosted-runner:
+  # GitHub-hosted label added after actionlint's bundled runner list.
+  labels: [xcode-27]

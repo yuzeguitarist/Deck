@@ -1,0 +1,5 @@
+/artifacts/
+/coverage/
+/target/
+/corpus/input_layout/*
+!/corpus/input_layout/seed-*

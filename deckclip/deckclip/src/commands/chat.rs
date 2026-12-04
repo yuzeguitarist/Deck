@@ -32,12 +32,15 @@ use serde_json::Value;
 use textwrap::Options;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use tokio::sync::Mutex;
-use unicode_width::UnicodeWidthChar;
 
 mod approval;
+mod input_layout;
+#[cfg(test)]
+mod input_layout_tests;
 mod render;
 
 use approval::{ApprovalInputGuard, ApprovalOverlay};
+use input_layout::*;
 use render::*;
 
 use crate::commands::login;

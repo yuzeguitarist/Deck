@@ -1,0 +1,22 @@
+[package]
+name = "deckclip-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+unicode-width = "0.2"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "input_layout"
+path = "fuzz_targets/input_layout.rs"
+test = false
+doc = false
+bench = false

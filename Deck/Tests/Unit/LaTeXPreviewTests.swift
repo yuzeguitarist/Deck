@@ -114,4 +114,30 @@ struct LaTeXPreviewTests {
         #expect(!copied.contains("`"))
         #expect(!copied.contains("\\[\nx = \\frac"))
     }
+
+    @Test("Markdown and LaTeX only mark a Character prefix as truncated when they omit text",
+          arguments: ["😀", "👩‍💻", "e\u{301}"])
+    func previewsRespectCharacterLimit(grapheme: String) {
+        let markdown = MarkdownPreviewRenderer.render(grapheme, maxLength: 1)
+        #expect(!markdown.isTruncated)
+        #expect(markdown.attributedContent.string == MarkdownPreviewRenderer.render(grapheme).attributedContent.string)
+
+        let latex = LaTeXPreviewRenderer.renderPlainText(grapheme, maxLength: 1).string
+        #expect(latex == LaTeXPreviewRenderer.renderPlainText(grapheme).string)
+
+        let clippedMarkdown = MarkdownPreviewRenderer.render(grapheme + "omitted", maxLength: 1)
+        #expect(clippedMarkdown.isTruncated)
+        #expect(clippedMarkdown.attributedContent.string.hasPrefix(grapheme))
+        #expect(clippedMarkdown.attributedContent.string.contains("…"))
+        #expect(!clippedMarkdown.attributedContent.string.contains("omitted"))
+
+        let clippedLaTeX = LaTeXPreviewRenderer.renderPlainText(grapheme + "omitted", maxLength: 1).string
+        #expect(clippedLaTeX.hasPrefix(grapheme))
+        #expect(clippedLaTeX.contains("…"))
+        #expect(!clippedLaTeX.contains("omitted"))
+
+        let forceTruncated = MarkdownPreviewRenderer.render(grapheme, maxLength: 1, forceTruncated: true)
+        #expect(forceTruncated.isTruncated)
+        #expect(forceTruncated.attributedContent.string.contains("…"))
+    }
 }

@@ -215,16 +215,16 @@ extension DeckDataStore {
         }
 
         items.insert(contentsOf: adjacentSlice.reversed(), at: 0)
-        hasNewerDataBeforeCurrentWindow = !isFiltered
+        hasNewerDataBeforeCurrentWindow = newItems.count > adjacentSlice.count || (!isFiltered
             ? (totalCount > 0 ? totalCount > items.count : rows.count == scanLimit)
-            : (rows.count == scanLimit)
+            : (rows.count == scanLimit))
         lastChangeType = .loadPrevious
         return true
     }
 
     /// Jumps to the true last item: issues a single database/search fetch and replaces the current `items` with the last page, without loading intermediate pages.
     /// - Keyword search: fetches candidates once up to a cap, then keeps only the last `pageSize` results (cap aligned with `expandSearchCacheIfNeeded` and bounded, so a huge database is not scanned blindly).
-    /// - Plain browsing: takes the oldest slice with `ORDER BY ts ASC`; with in-memory rules it fetches somewhat more rows in one pass, filters, and takes the last page, still capped.
+    /// - Plain browsing: takes the oldest slice with `ORDER BY ts ASC`; with rules it fetches somewhat more rows in one pass, filters, and takes the oldest matching page, still capped.
     ///
     /// - Note: Does not use the `isLoading` mutex, so it cannot deadlock with `loadNextPage` or other load paths and leave Ctrl+E usable only once.
     @discardableResult
@@ -305,13 +305,8 @@ extension DeckDataStore {
         }
         guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
 
-        let slice: [ClipboardItem]
-        if newItems.count > page {
-            slice = Array(newItems.suffix(page))
-        } else {
-            slice = newItems
-        }
-
+        // The query returns the oldest rows first, even when rules require overscan.
+        let slice = newItems.prefix(page)
         let display = Array(slice.reversed())
         items = display
         if isSearchCacheActive {
@@ -320,9 +315,9 @@ extension DeckDataStore {
         }
         paginationCursor = slice.last.flatMap { sqlManager.cursor(from: $0) }
         hasMoreData = false
-        hasNewerDataBeforeCurrentWindow = !isFiltered
+        hasNewerDataBeforeCurrentWindow = newItems.count > slice.count || (!isFiltered
             ? (totalCount > 0 ? totalCount > display.count : rows.count == overscan)
-            : (rows.count == overscan)
+            : (rows.count == overscan))
         currentPage = 0
         // The last page holds the oldest records and must not go into the "recent items" cache, or the next panel open would treat old records as the newest page (#196).
         lastChangeType = .listTail

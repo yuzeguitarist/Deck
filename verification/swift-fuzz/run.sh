@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $0 OUTPUT_DIR [CRASH_INPUT or libFuzzer options]" >&2
+    exit 2
+fi
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mkdir -p "$1"
+output="$(cd "$1" && pwd)"
+shift
+
+llvm="$(brew --prefix llvm@21)"
+if [[ ! -x "$llvm/bin/clang" ]]; then
+    echo "Swift fuzzing requires Homebrew llvm@21 (brew install llvm@21)." >&2
+    exit 1
+fi
+runtime="$("$llvm/bin/clang" -print-resource-dir)/lib/darwin/libclang_rt.fuzzer_osx.a"
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/deck-swift-fuzz.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+# Swift's Darwin driver supports sanitizer edge coverage but does not link libFuzzer.
+xcrun swiftc -parse-as-library -O -g -sanitize=address \
+    -sanitize-coverage=edge,inline-8bit-counters,pc-table \
+    "$root/verification/swift-fuzz/FuzzDeckCore.swift" \
+    "$root/Deck/Core/Text/MarkdownCodeFence.swift" \
+    "$root/Deck/Core/AI/AIStreamingTextAccumulator.swift" \
+    "$root/Deck/Core/Support/Float32LittleEndian.swift" \
+    -Xlinker "$runtime" -Xlinker -lc++ -o "$work/fuzz-deck-core"
+
+export ASAN_SYMBOLIZER_PATH="$llvm/bin/llvm-symbolizer"
+if [[ $# -gt 0 && -f "$1" ]]; then
+    "$work/fuzz-deck-core" "$@"
+    exit
+fi
+
+mkdir "$work/corpus"
+# shellcheck disable=SC2016
+{
+    printf '\000```` swift\n````` \t' > "$work/corpus/backtick-fence"
+    printf '\000~~~ literal `code`\n~~~' > "$work/corpus/tilde-fence"
+}
+printf '\001\002first\nsecond\000\n\r\000\n\000👩‍💻' > "$work/corpus/stream-chunks"
+printf '\002\000\000\000\200\322\004\300\177' > "$work/corpus/float-bits"
+
+"$work/fuzz-deck-core" "$work/corpus" -artifact_prefix="$output/" \
+    -seed=20261204 -runs=25000 -max_len=4096 -timeout=5 "$@"

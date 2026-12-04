@@ -1,0 +1,113 @@
+name: Robustness
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robustness-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: deckclip
+
+jobs:
+  swift-fuzz:
+    name: Swift coverage-guided fuzz
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+      FUZZ_RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '250000' || '25000' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the libFuzzer runtime
+        working-directory: .
+        run: |
+          llvm="$(brew --prefix llvm@21)"
+          if [[ ! -x "$llvm/bin/clang" ]]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install llvm@21
+          fi
+      - name: Fuzz Swift text and byte handling
+        working-directory: .
+        run: |
+          mkdir -p "$RUNNER_TEMP/swift-fuzz"
+          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" \
+            2>&1 | tee "$RUNNER_TEMP/swift-fuzz/fuzz.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: swift-fuzz-reproducers
+          path: ${{ runner.temp }}/swift-fuzz
+          retention-days: 7
+
+  fuzz:
+    name: DeckClip coverage-guided fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FUZZ_TOOLCHAIN: nightly-2026-06-17
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install cargo-fuzz and its compiler
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          cargo +stable install cargo-fuzz --version '=0.13.2' --locked
+      - name: Fuzz Unicode input layout
+        env:
+          EXTENDED_FUZZ: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          cargo +"$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+          export CARGO_NET_OFFLINE=true
+          if [[ "$EXTENDED_FUZZ" == true ]]; then
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run input_layout -- -max_total_time=300 -max_len=512 -timeout=5
+          else
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run input_layout -- -seed=12345 -runs=10000 -max_len=512 -timeout=5
+          fi
+          git diff --exit-code -- fuzz/Cargo.lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: deckclip-fuzz-reproducers
+          path: deckclip/fuzz/artifacts
+          retention-days: 7
+
+  mutation:
+    name: DeckClip mutation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - name: Verify the composer tests catch viable mutations
+        run: |
+          source='deckclip/src/commands/chat/input_layout.rs'
+          cargo +stable mutants --list -p deckclip -f "$source" > "$RUNNER_TEMP/selected-mutants"
+          test -s "$RUNNER_TEMP/selected-mutants"
+          cargo +stable mutants --cargo-arg=--locked -j 2 -p deckclip -f "$source" \
+            -- --bin deckclip exhaustive_small_layouts_match_reference
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: deckclip-mutation-results
+          path: deckclip/mutants.out
+          retention-days: 7
