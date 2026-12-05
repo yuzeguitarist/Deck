@@ -664,21 +664,36 @@ final class AIService {
     }
 
     private func makeSystemPrompt(for userText: String, providerType: AIProviderType) async -> String {
+        Self.systemPrompt(await makeSystemPromptParts(for: userText, providerType: providerType))
+    }
+
+    private static func systemPrompt(_ parts: (standing: String, turnContext: String)) -> String {
+        [parts.standing, parts.turnContext].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// The system prompt in two parts: what stays the same through a chat, and the context of this
+    /// turn (skills for what the user wrote, memories, saved notes).
+    private func makeSystemPromptParts(for userText: String, providerType: AIProviderType) async -> (standing: String, turnContext: String) {
         let runtimeContext = skillRuntimeService.runtimeSkillContext(for: userText)
         let memoryContext = await memoryService.runtimeMemoryContext()
         let sessionContextIndex = await AIContextNoteService.shared.runtimeSessionContextIndex()
 
-        var sections: [String] = [systemPrompt, recordBoardPromptSection(for: providerType)]
-        if !runtimeContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sections.append(runtimeContext)
-        }
-        if !memoryContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sections.append(memoryContext)
-        }
-        if !sessionContextIndex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            sections.append(sessionContextIndex)
-        }
-        return sections.joined(separator: "\n\n")
+        let standing = standingInstructions(for: providerType)
+        let turnContext = [runtimeContext, memoryContext, sessionContextIndex]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n\n")
+        return (standing, turnContext)
+    }
+
+    private func standingInstructions(for providerType: AIProviderType) -> String {
+        [systemPrompt, recordBoardPromptSection(for: providerType)].joined(separator: "\n\n")
+    }
+
+    /// Gets the agent of a plan that runs through a command-line tool ready before a new chat's
+    /// first message.
+    func prepareAgentForNewChat() {
+        guard let agent = configuredProvider() as? AgentCLIProvider else { return }
+        agent.prepareForNewChat(standingInstructions: standingInstructions(for: agent.providerType), tools: defaultTools())
     }
 
     func defaultTools() -> [AIToolDefinition] {
@@ -833,6 +848,8 @@ final class AIService {
 
     func deleteConversation(id: UUID) async throws {
         try await conversationStore.delete(id: id)
+        await AgentSessionPool.shared.forget(conversation: id)
+        CursorWorkspace.remove(id)
     }
 
     func renameConversation(id: UUID, newTitle: String) async throws {
@@ -955,7 +972,8 @@ final class AIService {
         try await conversationStore.saveConversation(conversation)
 
         try Task.checkCancellation()
-        let finalSystemPrompt = await makeSystemPrompt(for: text, providerType: provider.providerType)
+        let systemPromptParts = await makeSystemPromptParts(for: text, providerType: provider.providerType)
+        let finalSystemPrompt = Self.systemPrompt(systemPromptParts)
         try Task.checkCancellation()
 
         let memoryTurnID = UUID()
@@ -1005,7 +1023,12 @@ final class AIService {
                             messages: prepared.outboundMessages,
                             tools: self.defaultTools(),
                             stream: true,
-                            context: AIProviderCallContext(codexSessionID: workingConversation.id)
+                            context: AIProviderCallContext(
+                                codexSessionID: workingConversation.id,
+                                conversationID: workingConversation.id,
+                                standingInstructions: systemPromptParts.standing,
+                                turnContext: systemPromptParts.turnContext
+                            )
                         )
                     }
 
@@ -1115,6 +1138,10 @@ final class AIService {
             for: conversation,
             systemPrompt: systemPrompt
         )
+        // A provider that keeps the conversation itself compacts it too.
+        guard !provider.managesOwnContext else {
+            return (conversation, originalOutboundMessages)
+        }
         let estimatedTokens = await AITokenEstimator.estimateContextTokens(for: originalOutboundMessages)
         try Task.checkCancellation()
 

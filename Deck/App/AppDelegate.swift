@@ -215,6 +215,7 @@ extension AppDelegate: NSApplicationDelegate {
         CLIBridgeService.shared.stop()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         DeckClipSocketService.shared.stop()
+        AgentProcess.stopAll()
         IOSSyncService.shared.stop()
         if let pauseStateObserver {
             NotificationCenter.default.removeObserver(pauseStateObserver)

@@ -28,14 +28,6 @@ nonisolated enum AgentCLITool: String, CaseIterable, Sendable {
         }
     }
 
-    var flavor: AgentCLIFlavor {
-        switch self {
-        case .claudeCode: return .claudeCode
-        case .cursor: return .cursor
-        case .antigravity: return .antigravity
-        }
-    }
-
     /// The name people know the tool by.
     var displayName: String {
         switch self {
@@ -50,6 +42,15 @@ nonisolated enum AgentCLITool: String, CaseIterable, Sendable {
         case .claudeCode: return ["claude"]
         case .cursor: return ["cursor-agent", "agent"]
         case .antigravity: return ["agy"]
+        }
+    }
+
+    /// The most of one message the agent reads, in UTF-8 bytes. The Antigravity CLI cuts a message
+    /// at about 190 KB; the Cursor CLI is held to the same.
+    var messageLimit: Int {
+        switch self {
+        case .claudeCode: return 400_000
+        case .cursor, .antigravity: return 160_000
         }
     }
 
@@ -86,6 +87,15 @@ nonisolated enum AgentCLI {
     nonisolated(unsafe) private static var cachedSearchPath: String?
     nonisolated(unsafe) private static var cachedLocations: [AgentCLITool: URL] = [:]
 
+    /// The user's own home folder, where the tools keep their sign-ins and settings, even when
+    /// Deck itself runs with another home folder.
+    static var userHome: String {
+        if let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir {
+            return String(cString: directory)
+        }
+        return NSHomeDirectory()
+    }
+
     /// An empty folder the tools run in, so no project files or instructions are picked up.
     static var workspace: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -118,7 +128,7 @@ nonisolated enum AgentCLI {
     /// The usual install folders first, then the login shell's PATH (read once).
     static func searchPath() async -> String {
         if let cached = lock.withLock({ cachedSearchPath }) { return cached }
-        let home = NSHomeDirectory()
+        let home = userHome
         let usual = [
             "\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin",
             "\(home)/.bun/bin", "\(home)/.npm-global/bin", "\(home)/.volta/bin", "\(home)/.cursor/bin"
@@ -146,7 +156,7 @@ nonisolated enum AgentCLI {
     static func baseEnvironment(path: String) -> [String: String] {
         let inherited = ProcessInfo.processInfo.environment
         var environment: [String: String] = [
-            "HOME": NSHomeDirectory(),
+            "HOME": userHome,
             "PATH": path,
             "LANG": inherited["LANG"] ?? "en_US.UTF-8",
             "TERM": "dumb",
@@ -167,6 +177,7 @@ nonisolated enum AgentCLI {
         _ executable: URL,
         _ arguments: [String],
         environment: [String: String]? = nil,
+        directory: URL? = nil,
         input: Data? = nil,
         timeout: TimeInterval = 30
     ) async -> Output? {
@@ -176,7 +187,7 @@ nonisolated enum AgentCLI {
         } else {
             resolvedEnvironment = await self.environment()
         }
-        let directory = workspace
+        let directory = directory ?? workspace
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()

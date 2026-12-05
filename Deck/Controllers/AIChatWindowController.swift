@@ -149,6 +149,7 @@ final class AIChatWindowController: NSWindowController {
         resetToIdleSize()
         placeAtCenter()
         bringPanelToFront()
+        AIService.shared.prepareAgentForNewChat()
     }
 
     func showForClipboardItem(_ item: ClipboardItem) {
