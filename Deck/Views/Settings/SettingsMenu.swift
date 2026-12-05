@@ -328,7 +328,35 @@ final class SettingsMenuHostState: ObservableObject {
         guard presentation != nil else { return }
         removeMonitors()
         presentation = nil
+        #if DEBUG
+        placedFrame = nil
+        placementBounds = nil
+        #endif
     }
+
+    #if DEBUG
+    /// The host of the settings detail column, and how to open each menu button in it, for the settings check.
+    nonisolated(unsafe) static weak var debugCurrent: SettingsMenuHostState?
+    var debugSize: CGSize = .zero
+    private(set) var debugTriggers: [UUID: (frame: CGRect, open: () -> Void)] = [:]
+    /// Where the open menu was placed and the bounds it had to stay in, in host coordinates.
+    private(set) var placedFrame: CGRect?
+    private(set) var placementBounds: CGRect?
+
+    func didPlace(_ frame: CGRect, in bounds: CGRect) {
+        placedFrame = frame
+        placementBounds = bounds
+    }
+
+    func debugRegister(_ owner: UUID, frame: CGRect, open: @escaping () -> Void) {
+        debugTriggers[owner] = (frame, open)
+        Self.debugCurrent = self
+    }
+
+    func debugUnregister(_ owner: UUID) {
+        debugTriggers[owner] = nil
+    }
+    #endif
 
     private func installMonitors() {
         removeMonitors()
@@ -402,6 +430,9 @@ private struct SettingsMenuHostModifier: ViewModifier {
             .overlay(alignment: .topLeading) {
                 SettingsMenuLayer(host: state)
             }
+            #if DEBUG
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { state.debugSize = $0 }
+            #endif
             .onDisappear {
                 state.dismiss()
             }
@@ -435,6 +466,11 @@ private struct SettingsMenuLayer: View {
                 SettingsMenuPanel(model: presentation.model, size: placement.frame.size, scrolls: placement.frame.height < natural.height)
                     .offset(x: placement.frame.minX, y: placement.frame.minY)
                     .id(presentation.id)
+                    #if DEBUG
+                    .onAppear {
+                        host.didPlace(placement.frame, in: bounds)
+                    }
+                    #endif
             }
         }
         .transaction { transaction in
@@ -684,9 +720,15 @@ struct SettingsMenuTrigger<Label: View>: View {
             proxy.frame(in: .named(SettingsMenuHostState.coordinateSpace))
         } action: { newFrame in
             frame = newFrame
+            #if DEBUG
+            host?.debugRegister(owner, frame: newFrame) { open() }
+            #endif
         }
         .onDisappear {
             if host?.isOpen(owner) == true { host?.dismiss() }
+            #if DEBUG
+            host?.debugUnregister(owner)
+            #endif
         }
     }
 

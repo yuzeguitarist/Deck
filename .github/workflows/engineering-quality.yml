@@ -56,6 +56,15 @@ jobs:
               | tee "$RUNNER_TEMP/deck-results/$scenario.log"
             grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/$scenario.log"
           done
+      - name: Check every settings page and menu
+        run: |
+          app="$RUNNER_TEMP/deck-build/Build/Products/Debug/Deck.app/Contents/MacOS/Deck"
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home"
+          env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=settings \
+            LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
+            | tee "$RUNNER_TEMP/deck-results/settings.log"
+          grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/settings.log"
       - name: Run offline AI provider integration tests
         run: sh Deck/Benchmarks/AIProviders/run.sh
       - name: Report executed line coverage

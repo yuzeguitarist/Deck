@@ -67,6 +67,8 @@ enum MemOptBenchmark {
             try await checkDeferredSearchText(manager: manager)
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
+        case "settings":
+            try await SettingsWindowCheck.run(output: active.output)
         default:
             throw BenchError("unknown scenario \(active.scenario)")
         }
