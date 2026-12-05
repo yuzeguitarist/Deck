@@ -17,8 +17,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    uses: ./.github/workflows/ci-changes.yml
+
   advisory-scan:
     name: Dependency advisory scan
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -43,7 +49,10 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group'
+    needs: changes
+    if: >-
+      !cancelled() && needs.changes.outputs.docs-only != 'true' &&
+      (github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'merge_group')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
