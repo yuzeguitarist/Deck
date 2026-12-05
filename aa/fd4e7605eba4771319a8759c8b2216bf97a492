@@ -1,0 +1,35 @@
+.github/workflows/ci-changes.yml
+  s_5ee2e6c173de72::t_6c1bcb8c95aaef 1-52
+.github/workflows/dependency-audit.yml
+  s_8f0dd13bf053b3::t_0867ac84dedeca 20-23,26-27,52-55
+.github/workflows/rust-ci.yml
+  s_8f0dd13bf053b3::t_36779584c64f9d 32-34,37-38,53-54,73-74,92-93
+.github/workflows/robustness.yml
+  s_8f0dd13bf053b3::t_97d2885c7bb5a6 25-28,31-32,64-65,99-100
+.github/workflows/engineering-quality.yml
+  s_8f0dd13bf053b3::t_c831168e376487 22-25,28-29,86-87,102-103,121-122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aafd4e7605eba4771319a8759c8b2216bf97a492",
+  "prompts": {},
+  "sessions": {
+    "s_5ee2e6c173de72": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "13999508-1add-49a7-a44c-12a9f05d55a1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    },
+    "s_8f0dd13bf053b3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a244ab-a135-72f2-adc7-5bbb5d8f3f6d",
+        "model": "unknown"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
