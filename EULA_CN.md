@@ -2,7 +2,7 @@
 
 本文是英文版 [Deck 最终用户许可协议](https://deckclip.app/eula) 的中文译本，仅供参考。两者如有不一致，以英文版为准。
 
-本条款适用于 Yuze Pan（下称“许可方”）通过官方渠道发布的 Deck 和 DeckClip 编译版本。官方渠道是：github.com/yuzeguitarist/Deck 的 Releases 页面、deckclip.app，以及官方 Homebrew tap yuzeguitarist/homebrew-deck。源代码适用 [LICENSE.md](LICENSE.md)。
+本条款适用于 潘禹泽（下称“许可方”）通过官方渠道发布的 Deck 和 DeckClip 编译版本。官方渠道是：github.com/yuzeguitarist/Deck 的 Releases 页面、deckclip.app，以及官方 Homebrew tap yuzeguitarist/homebrew-deck。源代码适用 [LICENSE.md](LICENSE.md)。
 
 1. **免费使用。** 你可以在任意数量的设备上安装和使用官方构建版本，用于任何目的，包括为公司或其他组织工作，无需付费。
 2. **不得再分发。** 你不得为他人复制官方构建版本，也不得出售、出租、捆绑官方构建版本或托管供人下载。软件包管理器和网站可以链接到官方下载地址。
