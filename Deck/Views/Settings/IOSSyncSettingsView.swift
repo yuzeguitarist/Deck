@@ -9,10 +9,11 @@ import UniformTypeIdentifiers
 struct IOSSyncSettingsView: View {
     @State private var iosSync = DeckUserDefaults.iosSyncEnabled
     @Bindable private var service = IOSSyncService.shared
+    @State private var pairingSaved = IOSSyncPairingStore.pairingSaved()
+    @State private var newPairingCode: String?
+    @State private var pairingSaveFailed = false
+    @State private var showsQRCode = false
     @State private var downloadURLForQR = ""
-    @State private var showPairingAlert = false
-    @State private var pairingCodeJustGenerated = ""
-    @State private var showQRSheet = false
     @State private var qrImage: NSImage?
     @State private var qrHostUnavailableMessage: String?
     @State private var shortcutExportAlertTitle = ""
@@ -20,163 +21,135 @@ struct IOSSyncSettingsView: View {
     @State private var showShortcutExportAlert = false
     @State private var isPreparingSignedShortcutExport = false
 
-    private var pairingStateLabel: String {
-        IOSSyncPairingStore.pairingExists()
-            ? NSLocalizedString("已生成（内容不可再次查看）", comment: "iOS sync pairing exists")
-            : NSLocalizedString("未生成", comment: "iOS sync pairing missing")
-    }
-
     private var portsDescription: String {
         if service.activePorts.isEmpty {
-            return DeckUserDefaults.iosSyncPortHints.isEmpty
-                ? "—"
-                : DeckUserDefaults.iosSyncPortHints
+            return DeckUserDefaults.iosSyncPortHints.isEmpty ? "—" : DeckUserDefaults.iosSyncPortHints
         }
         return service.activePorts.map(String.init).joined(separator: ", ")
     }
 
     private var lastSyncText: String {
-        guard let d = DeckUserDefaults.iosSyncLastSyncAt else { return "—" }
-        let f = DateFormatter()
-        f.dateStyle = .short
-        f.timeStyle = .medium
-        return f.string(from: d)
+        guard let date = DeckUserDefaults.iosSyncLastSyncAt else { return "—" }
+        return date.formatted(date: .abbreviated, time: .standard)
     }
 
     var body: some View {
-        SettingsScrollPage {
-            VStack(spacing: 16) {
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("功能说明", comment: "")) {
-                        SettingsRow(
-                            icon: "iphone.gen2",
-                            iconColor: .blue,
-                            title: NSLocalizedString("同步能力", comment: "iOS sync channel title"),
-                            subtitle: NSLocalizedString("下载：历史记录中最近一条可下发的文本、单张图片或单个仍存在的文件。上传：剪贴板为文本时走文本接口；为单个图片或文件时走二进制接口并落盘到 Application Support。暂不支持一次同步多个文件。", comment: "iOS sync channel subtitle"),
-                            showDivider: false
-                        ) { EmptyView() }
-                    }
+        SettingsPage {
+            SettingsPageHeader(
+                tab: .iosSync,
+                subtitle: NSLocalizedString("通过 iPhone 快捷指令收发剪贴板", comment: "iOS sync: page subtitle")
+            )
+
+            SettingsSection(
+                NSLocalizedString("服务状态", comment: ""),
+                footer: NSLocalizedString("下载：历史记录中最近一条可下发的文本、单张图片或单个仍存在的文件。上传：剪贴板为文本时走文本接口；为单个图片或文件时走二进制接口并落盘到 Application Support。暂不支持一次同步多个文件。", comment: "iOS sync channel subtitle")
+            ) {
+                SettingsToggleRow(
+                    title: NSLocalizedString("启用 iOS 同步服务", comment: ""),
+                    subtitle: NSLocalizedString("关闭后 iPhone 快捷指令将无法连接", comment: ""),
+                    isOn: $iosSync
+                )
+                .onChange(of: iosSync) { _, value in
+                    DeckUserDefaults.iosSyncEnabled = value
+                    IOSSyncService.shared.applyUserDefaultsState()
                 }
 
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("服务状态", comment: "")) {
-                        SettingsToggleRow(
-                            icon: "switch.2",
-                            iconColor: .green,
-                            title: NSLocalizedString("启用 iOS 同步服务", comment: ""),
-                            subtitle: NSLocalizedString("关闭后 iPhone 快捷指令将无法连接", comment: ""),
-                            isOn: $iosSync,
-                            showDivider: true
-                        )
-                        .onChange(of: iosSync) { _, v in
-                            DeckUserDefaults.iosSyncEnabled = v
-                            IOSSyncService.shared.applyUserDefaultsState()
-                        }
+                SettingsRow(title: NSLocalizedString("监听状态", comment: "")) {
+                    SettingsStatusLabel(
+                        state: service.isListening ? .on : .off,
+                        text: service.isListening ? NSLocalizedString("运行中", comment: "") : NSLocalizedString("未运行", comment: "")
+                    )
+                }
+                SettingsValueRow(title: NSLocalizedString("本机 IPv4", comment: ""), value: service.primaryHostIPv4 ?? "—", monospaced: true)
+                SettingsValueRow(title: NSLocalizedString("端口", comment: ""), value: portsDescription, monospaced: true)
+                SettingsValueRow(title: NSLocalizedString("最近同步", comment: ""), value: lastSyncText, showDivider: service.lastError != nil)
+                if let error = service.lastError {
+                    SettingsBanner(.warning, title: NSLocalizedString("错误", comment: ""), message: error)
+                        .padding(8)
+                }
+            }
 
-                        VStack(spacing: 0) {
-                            statusRow(
-                                title: NSLocalizedString("监听状态", comment: ""),
-                                value: service.isListening
-                                    ? NSLocalizedString("运行中", comment: "")
-                                    : NSLocalizedString("未运行", comment: "")
-                            )
-                            statusRow(title: NSLocalizedString("本机 IPv4", comment: ""), value: service.primaryHostIPv4 ?? "—")
-                            statusRow(title: NSLocalizedString("端口", comment: ""), value: portsDescription)
-                            statusRow(title: NSLocalizedString("最近同步", comment: ""), value: lastSyncText, showDivider: service.lastError != nil)
-                            if let err = service.lastError {
-                                statusRow(title: NSLocalizedString("错误", comment: ""), value: err, showDivider: false)
-                            }
-                        }
+            SettingsSection(NSLocalizedString("配对码", comment: "")) {
+                SettingsRow(
+                    title: NSLocalizedString("配对码", comment: ""),
+                    subtitle: pairingSaved
+                        ? NSLocalizedString("已生成（内容不可再次查看）", comment: "iOS sync pairing exists")
+                        : NSLocalizedString("未生成", comment: "iOS sync pairing missing"),
+                    showDivider: newPairingCode != nil || pairingSaveFailed
+                ) {
+                    Button(pairingSaved ? NSLocalizedString("重新生成", comment: "iOS sync: regenerate pairing code") : NSLocalizedString("生成", comment: "iOS sync: generate pairing code")) {
+                        generatePairingCode()
                     }
+                    .buttonStyle(SettingsButtonStyle())
                 }
 
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("配对码", comment: "")) {
-                        statusRow(title: NSLocalizedString("状态", comment: ""), value: pairingStateLabel)
-                        HStack {
-                            Spacer()
-                            Button(NSLocalizedString("生成新配对码并吊销旧码…", comment: "")) {
-                                let code = IOSSyncPairingStore.generatePairingCode()
-                                if IOSSyncPairingStore.saveCode(code) {
-                                    pairingCodeJustGenerated = code
-                                    showPairingAlert = true
-                                } else {
-                                    shortcutExportAlertTitle = NSLocalizedString("无法保存配对码", comment: "")
-                                    shortcutExportAlertMessage = NSLocalizedString("钥匙串写入失败，请稍后重试；未成功写入时旧配对码仍然有效。", comment: "")
-                                    showShortcutExportAlert = true
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
-                        .padding(.vertical, 10)
-                    }
-                }
-
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("快捷指令", comment: "")) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(NSLocalizedString("生成配对码后，用 iPhone 相机扫二维码并在 Safari 打开链接安装；安装过程中会提示输入配对码一次。也可将本页导出的已签名文件隔空投送到手机。", comment: "iOS sync steps"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textSecondary)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 8)
-
-                            if let w = service.shortcutSigningWarning {
-                                Text(w)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.orange)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16)
-                            }
-
-                            HStack(alignment: .center, spacing: 12) {
-                                Button(NSLocalizedString("显示二维码", comment: "")) {
-                                    showQRSheet = true
-                                }
-                                .disabled(!service.isListening || service.activePorts.isEmpty)
-
-                                Button(NSLocalizedString("保存已签名快捷指令…", comment: "")) {
-                                    presentSaveSignedShortcut()
-                                }
-                                .disabled(isPreparingSignedShortcutExport)
-
-                                if isPreparingSignedShortcutExport {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .frame(width: 16, height: 16)
-                                    Text(NSLocalizedString("正在准备快捷指令…", comment: "iOS sync signed shortcut export in progress"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(SettingsColors.textSecondary)
-                                        .lineLimit(1)
-                                }
-
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 12)
+                if let code = newPairingCode {
+                    SettingsRow(
+                        title: NSLocalizedString("新配对码（仅本次可见）", comment: ""),
+                        subtitle: NSLocalizedString("请立即保存并填入 iPhone 快捷指令中的「配对码」操作。关闭此窗口后无法再次查看原文。", comment: ""),
+                        showDivider: false
+                    ) {
+                        HStack(spacing: 6) {
+                            Text(code)
+                                .font(.system(size: 14, weight: .medium, design: .monospaced))
+                                .foregroundStyle(SettingsColors.textPrimary)
+                                .textSelection(.enabled)
+                            SettingsCopyButton(value: code)
                         }
                     }
+                } else if pairingSaveFailed {
+                    SettingsBanner(
+                        .warning,
+                        title: NSLocalizedString("无法保存配对码", comment: ""),
+                        message: NSLocalizedString("钥匙串写入失败，请稍后重试；未成功写入时旧配对码仍然有效。", comment: "")
+                    )
+                    .padding(8)
+                }
+            }
+
+            SettingsSection(
+                NSLocalizedString("快捷指令", comment: ""),
+                footer: NSLocalizedString("生成配对码后，用 iPhone 相机扫二维码并在 Safari 打开链接安装；安装过程中会提示输入配对码一次。也可将本页导出的已签名文件隔空投送到手机。", comment: "iOS sync steps")
+            ) {
+                if let warning = service.shortcutSigningWarning {
+                    SettingsBanner(.warning, message: warning)
+                        .padding(8)
+                }
+                SettingsRow(title: NSLocalizedString("用 iPhone 扫码安装", comment: "iOS sync: install by scanning"), showDivider: true) {
+                    Button(showsQRCode ? NSLocalizedString("隐藏二维码", comment: "iOS sync: hide QR code") : NSLocalizedString("显示二维码", comment: "")) {
+                        showsQRCode.toggle()
+                        if showsQRCode { prepareDownloadAndQR() }
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                    .disabled(!service.isListening || service.activePorts.isEmpty)
                 }
 
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("故障排查", comment: "")) {
-                        SettingsRow(
-                            icon: "wifi.exclamationmark",
-                            iconColor: .orange,
-                            title: NSLocalizedString("网络", comment: ""),
-                            subtitle: NSLocalizedString("iPhone 与 Mac 需在同一局域网；若 Mac IP 变化请重新显示二维码安装快捷指令。若端口均被占用，检查本机安全软件或释放 38191–38194。若上传提示「暂不支持多个文件同步」，请一次只复制单个文件。", comment: "iOS sync troubleshooting network"),
-                            showDivider: true
-                        ) { EmptyView() }
-                        SettingsRow(
-                            icon: "iphone.and.arrow.forward",
-                            iconColor: .orange,
-                            title: NSLocalizedString("无法导入快捷指令", comment: ""),
-                            subtitle: NSLocalizedString("iOS 不接受未签名文件。请用相机扫二维码在 Safari 中下载，或使用本页「保存已签名快捷指令」后用隔空投送；勿直接打开仓库里的范例文件。", comment: ""),
-                            showDivider: false
-                        ) { EmptyView() }
+                if showsQRCode {
+                    qrCodeRow
+                }
+
+                SettingsRow(title: NSLocalizedString("保存已签名快捷指令…", comment: ""), showDivider: false) {
+                    if isPreparingSignedShortcutExport {
+                        SettingsStatusLabel(state: .working, text: NSLocalizedString("正在准备快捷指令…", comment: "iOS sync signed shortcut export in progress"))
+                    } else {
+                        Button(NSLocalizedString("保存", comment: "Save")) {
+                            presentSaveSignedShortcut()
+                        }
+                        .buttonStyle(SettingsButtonStyle())
                     }
                 }
+            }
+
+            SettingsSection(NSLocalizedString("故障排查", comment: "")) {
+                SettingsRow(
+                    title: NSLocalizedString("网络", comment: ""),
+                    subtitle: NSLocalizedString("iPhone 与 Mac 需在同一局域网；若 Mac IP 变化请重新显示二维码安装快捷指令。若端口均被占用，检查本机安全软件或释放 38191–38194。若上传提示「暂不支持多个文件同步」，请一次只复制单个文件。", comment: "iOS sync troubleshooting network")
+                )
+                SettingsRow(
+                    title: NSLocalizedString("无法导入快捷指令", comment: ""),
+                    subtitle: NSLocalizedString("iOS 不接受未签名文件。请用相机扫二维码在 Safari 中下载，或使用本页「保存已签名快捷指令」后用隔空投送；勿直接打开仓库里的范例文件。", comment: ""),
+                    showDivider: false
+                )
             }
         }
         .onAppear {
@@ -185,67 +158,48 @@ struct IOSSyncSettingsView: View {
         .onReceive(Timer.publish(every: 12, on: .main, in: .common).autoconnect()) { _ in
             Task { await IOSSyncService.shared.refreshPrimaryHostFromNetwork() }
         }
-        .onChange(of: showQRSheet) { _, isPresented in
-            if isPresented {
-                prepareDownloadAndQR()
-            }
-        }
         .alert(shortcutExportAlertTitle, isPresented: $showShortcutExportAlert) {
             Button(NSLocalizedString("好的", comment: ""), role: .cancel) {}
         } message: {
             Text(shortcutExportAlertMessage)
         }
-        .alert(NSLocalizedString("新配对码（仅本次可见）", comment: ""), isPresented: $showPairingAlert) {
-            Button(NSLocalizedString("复制", comment: "")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(pairingCodeJustGenerated, forType: .string)
-            }
-            Button(NSLocalizedString("好的", comment: ""), role: .cancel) {
-                pairingCodeJustGenerated = ""
-            }
-        } message: {
-            Text(
-                NSLocalizedString("请立即保存并填入 iPhone 快捷指令中的「配对码」操作。关闭此窗口后无法再次查看原文。", comment: "")
-                + "\n\n" + pairingCodeJustGenerated
-            )
-        }
-        .sheet(isPresented: $showQRSheet) {
-            VStack(spacing: 16) {
-                Text(NSLocalizedString("用 iPhone 相机扫描", comment: ""))
-                    .font(.headline)
-                if let msg = qrHostUnavailableMessage {
-                    Text(msg)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                } else if let img = qrImage {
-                    Image(nsImage: img)
-                        .interpolation(.none)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 220, height: 220)
-                }
-                if qrHostUnavailableMessage == nil {
-                    Text(downloadURLForQR)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                Button(NSLocalizedString("关闭", comment: "")) { showQRSheet = false }
-            }
-            .padding(24)
-            .frame(minWidth: 320)
-        }
     }
 
-    private func statusRow(title: String, value: String, showDivider: Bool = true) -> some View {
-        SettingsRow(title: title, showDivider: showDivider) {
-            Text(value)
-                .font(.system(size: SettingsMetrics.titleFontSize))
-                .foregroundStyle(SettingsColors.textSecondary)
-                .multilineTextAlignment(.trailing)
-                .textSelection(.enabled)
+    private var qrCodeRow: some View {
+        VStack(spacing: 10) {
+            if let message = qrHostUnavailableMessage {
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(SettingsColors.warning)
+                    .multilineTextAlignment(.center)
+            } else if let qrImage {
+                Image(nsImage: qrImage)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 168, height: 168)
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white))
+                Text(downloadURLForQR)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(SettingsColors.textSecondary)
+                    .textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .overlay(alignment: .bottom) { SettingsDivider() }
+    }
+
+    private func generatePairingCode() {
+        let code = IOSSyncPairingStore.generatePairingCode()
+        if IOSSyncPairingStore.saveCode(code) {
+            newPairingCode = code
+            pairingSaveFailed = false
+            pairingSaved = true
+        } else {
+            newPairingCode = nil
+            pairingSaveFailed = true
         }
     }
 

@@ -203,10 +203,11 @@ struct AIProviderRegressionTests {
         }
         try expect(hiddenTags.finish() == "<", "Flush the incomplete start tag exactly")
 
-        try expect(AIProviderConfiguration().openAIModel == "gpt-6.1-terra", "New OpenAI default")
-        try expect(AIProviderConfiguration().chatGPTModel == "gpt-6.1-terra", "New ChatGPT default")
+        try expect(AIProviderConfiguration().openAIModel.isEmpty, "New OpenAI configuration follows the provider")
+        try expect(AIProviderConfiguration().chatGPTModel.isEmpty, "New ChatGPT configuration follows the provider")
+        try expect(AIProviderConfiguration().model(for: .chatgpt) == AIProviderType.chatgpt.fallbackModel, "Fallback until the list is read")
         DeckUserDefaults.aiOpenAIModel = "gpt-5.3"
-        try expect(AIProviderConfiguration.fromUserDefaults().openAIModel == "gpt-6.1-terra", "Migrate official old default")
+        try expect(AIProviderConfiguration.fromUserDefaults().openAIModel.isEmpty, "Clear the retired official default")
         DeckUserDefaults.aiOpenAIBaseURL = "https://proxy.example/v1"
         DeckUserDefaults.aiOpenAIModel = "gpt-5.3"
         DeckUserDefaults.aiModelCatalogVersion = 0
@@ -219,7 +220,7 @@ struct AIProviderRegressionTests {
         AIKeychainService.shared.keys[.openaiAPI] = "public"
         DeckUserDefaults.aiModelCatalogVersion = 0
         let migratedZen = AIProviderConfiguration.fromUserDefaults()
-        try expect(migratedZen.openAIBaseURL == "https://api.openai.com/v1" && migratedZen.openAIModel == "gpt-6.1-terra", "Remove retired Zen profile")
+        try expect(migratedZen.openAIBaseURL == "https://api.openai.com/v1" && migratedZen.openAIModel.isEmpty, "Remove retired Zen profile")
         try expect(AIKeychainService.shared.getAPIKey(for: .openaiAPI) == nil, "Remove Zen credentials before changing host")
         DeckUserDefaults.aiLocalAIClient = ""
         try expect(AIProviderConfiguration.fromUserDefaults().localAIClient == .ollama, "Legacy local client migration")

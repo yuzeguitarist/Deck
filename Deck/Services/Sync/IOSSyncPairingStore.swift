@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import LocalAuthentication
 import Security
 
 nonisolated enum IOSSyncPairingStore {
@@ -56,8 +57,21 @@ nonisolated enum IOSSyncPairingStore {
         SecItemDelete(query as CFDictionary)
     }
 
-    static func pairingExists() -> Bool {
-        loadCode() != nil
+    /// Whether a pairing code is saved, asked without reading it, so settings never trigger a Keychain prompt.
+    static func pairingSaved() -> Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnAttributes as String: true,
+            kSecUseAuthenticationContext as String: context
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
     nonisolated static func verify(_ candidate: String) -> Bool {

@@ -1324,6 +1324,7 @@ private extension Data {
 enum AIKeychainAccount: String {
     case openaiAPIKey = "openai_api_key"
     case anthropicAPIKey = "anthropic_api_key"
+    case openRouterAPIKey = "openrouter_api_key"
     case localAPIKey = "local_api_key"
 }
 
@@ -1372,6 +1373,7 @@ final class AIKeychainService {
         ]
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary)
         if updateStatus == errSecSuccess {
+            rememberHint(of: trimmed, for: provider)
             return true
         }
         if updateStatus != errSecItemNotFound {
@@ -1387,7 +1389,24 @@ final class AIKeychainService {
             AppLogger.shared.error("AIKeychainService: 写入 keychain 失败 status=\(addStatus)")
             return false
         }
+        rememberHint(of: trimmed, for: provider)
         return true
+    }
+
+    /// Whether a key is saved, from the hint kept beside it; never reads the Keychain.
+    func hasAPIKey(for provider: AIProviderType) -> Bool {
+        DeckUserDefaults.aiAPIKeyHints[provider.rawValue] != nil
+    }
+
+    /// The last characters of the saved key, for settings to show.
+    func apiKeyHint(for provider: AIProviderType) -> String? {
+        DeckUserDefaults.aiAPIKeyHints[provider.rawValue]
+    }
+
+    private func rememberHint(of key: String, for provider: AIProviderType) {
+        var hints = DeckUserDefaults.aiAPIKeyHints
+        hints[provider.rawValue] = String(key.suffix(4))
+        DeckUserDefaults.aiAPIKeyHints = hints
     }
 
     @discardableResult
@@ -1403,6 +1422,9 @@ final class AIKeychainService {
             AppLogger.shared.error("AIKeychainService: 删除 keychain 失败 status=\(status)")
             return false
         }
+        var hints = DeckUserDefaults.aiAPIKeyHints
+        hints[provider.rawValue] = nil
+        DeckUserDefaults.aiAPIKeyHints = hints
         return true
     }
 
@@ -1412,9 +1434,11 @@ final class AIKeychainService {
             return AIKeychainAccount.openaiAPIKey.rawValue
         case .anthropic:
             return AIKeychainAccount.anthropicAPIKey.rawValue
+        case .openRouter:
+            return AIKeychainAccount.openRouterAPIKey.rawValue
         case .ollama:
             return AIKeychainAccount.localAPIKey.rawValue
-        case .chatgpt:
+        case .chatgpt, .claude, .cursor, .gemini:
             return nil
         }
     }

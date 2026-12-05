@@ -18,7 +18,6 @@ extension StorageSettingsView {
             await MainActor.run {
                 isMaintenanceRunning = false
                 maintenanceReport = report
-                showMaintenanceReport = true
             }
             await loadActiveMaintenanceSnapshot()
             refreshStorageInfo()
@@ -34,7 +33,6 @@ extension StorageSettingsView {
             await MainActor.run {
                 isMaintenanceRunning = false
                 maintenanceReport = report
-                showMaintenanceReport = true
             }
             await loadActiveMaintenanceSnapshot()
             refreshStorageInfo()
@@ -69,18 +67,6 @@ extension StorageSettingsView {
             await MainActor.run {
                 activeMaintenanceSnapshot = nil
             }
-        }
-    }
-
-    func maintenanceStep(_ symbol: String, _ text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 11))
-                .foregroundStyle(SettingsColors.textTertiary)
-                .frame(width: 16)
-            Text(text)
-                .font(.system(size: SettingsMetrics.subtitleFontSize + 1))
-                .foregroundStyle(SettingsColors.textSecondary)
         }
     }
 
@@ -187,6 +173,22 @@ extension StorageSettingsView {
         refreshStorageInfo(force: true)
     }
     
+    func switchBackToDefaultStorage() {
+        let oldStoragePath = DeckDataStore.shared.getStoragePath()
+        let defaultPath = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
+            ?? NSHomeDirectory()
+        let newStoragePath = (defaultPath as NSString).appendingPathComponent("Deck")
+        do {
+            try migrateDatabase(from: oldStoragePath, to: newStoragePath, forceOverwrite: true)
+            applyStorageSelection(useCustomStorage: false, customPath: nil, bookmark: nil)
+            DeckDataStore.shared.reinitializeStorage()
+            refreshStorageInfo(force: true)
+        } catch {
+            useCustomStorage = true
+            showStorageMigrationError(error)
+        }
+    }
+
     func openStorageFolder() {
         let path = currentStoragePath
         let url = URL(fileURLWithPath: path)

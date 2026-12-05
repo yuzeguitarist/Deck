@@ -77,10 +77,6 @@ nonisolated enum OrbitInstaller {
         }
     }
 
-    static func isOrbitInstalled() -> Bool {
-        installedAppURL() != nil
-    }
-
     static func installedAppURL() -> URL? {
         let appName = UserDefaults.standard.string(forKey: installedAppNameKey) ?? defaultAppName
         let applicationsURL = URL(fileURLWithPath: "/Applications", isDirectory: true)

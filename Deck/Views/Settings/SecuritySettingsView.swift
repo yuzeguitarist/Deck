@@ -6,128 +6,99 @@ import Darwin
 import ServiceManagement
 import SwiftUI
 
-// MARK: - Security Settings
+// MARK: - Security
 
-struct SecuritySettingsView: View {
-    @State private var securityEnabled = DeckUserDefaults.securityModeEnabled
-    @State private var authEveryTime = DeckUserDefaults.authEveryTime
-    @State private var biometricsAvailable = SecurityService.shared.canUseBiometrics
-    @State private var showingAlert = false
-    @State private var alertMessage = ""
-    @State private var isProcessing = false
-    @State private var processingMessage = ""
-    @State private var showDeleteKeyAlert = false
-    @State private var isRestoringToggle = false
-    @State private var stegoPassphrase = ""
-    @State private var hasStegoKey = SteganographyKeyStore.shared.hasSharedKey
+/// Biometric protection and the shared steganography passphrase; shown on the Privacy & Security page.
+struct SecuritySettingsSections: View {
+    @State var securityEnabled = DeckUserDefaults.securityModeEnabled
+    @State var authEveryTime = DeckUserDefaults.authEveryTime
+    @State var biometricsAvailable = SecurityService.shared.canUseBiometrics
+    @State var showingAlert = false
+    @State var alertMessage = ""
+    @State var isProcessing = false
+    @State var processingMessage = ""
+    @State var showDeleteKeyAlert = false
+    @State var isRestoringToggle = false
+    @State var stegoPassphrase = ""
+    @State var hasStegoKey = SteganographyKeyStore.shared.isSharedKeySaved
 
     var body: some View {
-        SettingsScrollPage {
-            VStack(spacing: 16) {
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("生物识别保护", comment: "Settings section: Biometric Protection")) {
-                        VStack(spacing: 0) {
-                            SettingsToggleRow(
-                                icon: "faceid",
-                                iconColor: .green,
-                                title: String(format: NSLocalizedString("启用 %@ 保护", comment: "Enable biometric protection"), SecurityService.shared.biometricType),
-                                subtitle: biometricsAvailable ? NSLocalizedString("使用生物识别验证身份", comment: "Use biometrics to verify") : NSLocalizedString("设备不支持生物识别或未设置", comment: "Biometrics not available"),
-                                isOn: $securityEnabled,
-                                showDivider: securityEnabled && !isProcessing
-                            )
-                            .disabled(!biometricsAvailable || isProcessing)
-                            .onChange(of: securityEnabled) { _, newValue in
-                                guard !isRestoringToggle else { return }
-                                handleSecurityToggle(newValue)
-                            }
-
-                            if isProcessing {
-                                HStack(spacing: 12) {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                    Text(processingMessage)
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(SettingsColors.textSecondary)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 12)
-                            }
-
-                            if securityEnabled && !isProcessing {
-                                SettingsToggleRow(
-                                    icon: "clock.badge.checkmark",
-                                    iconColor: .orange,
-                                    title: NSLocalizedString("每次打开都需要验证", comment: "Require auth every time"),
-                                    subtitle: authEveryTime ? NSLocalizedString("每次打开面板都需要验证", comment: "Auth every time subtitle") : NSLocalizedString("验证后 5 分钟内无需重复验证", comment: "Auth timeout subtitle"),
-                                    isOn: $authEveryTime,
-                                    showDivider: false
-                                )
-                                .onChange(of: authEveryTime) { _, newValue in
-                                    DeckUserDefaults.authEveryTime = newValue
-                                }
-                            }
-                        }
-                    }
+        Group {
+            SettingsSection(NSLocalizedString("生物识别保护", comment: "Settings section: Biometric Protection")) {
+                SettingsToggleRow(
+                    title: String(format: NSLocalizedString("启用 %@ 保护", comment: "Enable biometric protection"), SecurityService.shared.biometricType),
+                    subtitle: biometricsAvailable ? NSLocalizedString("使用生物识别验证身份", comment: "Use biometrics to verify") : NSLocalizedString("设备不支持生物识别或未设置", comment: "Biometrics not available"),
+                    isOn: $securityEnabled,
+                    showDivider: securityEnabled || isProcessing
+                )
+                .disabled(!biometricsAvailable || isProcessing)
+                .onChange(of: securityEnabled) { _, newValue in
+                    guard !isRestoringToggle else { return }
+                    handleSecurityToggle(newValue)
                 }
 
-                if securityEnabled && !isProcessing {
-                    SettingsCard {
-                        SettingsSection(NSLocalizedString("安全状态", comment: "Settings section: Security Status")) {
-                            SettingsRow(
-                                icon: "lock.shield.fill",
-                                iconColor: .green,
-                                title: NSLocalizedString("数据已加密保护", comment: "Data encrypted"),
-                                subtitle: NSLocalizedString("所有剪贴板历史已使用 AES-256 加密", comment: "AES-256 encryption")
-                            ) {
-                                EmptyView()
-                            }
-
-                            SettingsButtonRow(
-                                icon: "trash",
-                                iconColor: .red,
-                                title: NSLocalizedString("删除加密密钥", comment: "Delete encryption key"),
-                                subtitle: NSLocalizedString("这将解密所有数据", comment: "This will decrypt all data"),
-                                buttonTitle: NSLocalizedString("删除", comment: "Delete"),
-                                buttonStyle: .destructive,
-                                showDivider: false
-                            ) {
-                                showDeleteKeyAlert = true
-                            }
-                        }
+                if isProcessing {
+                    SettingsRow(title: processingMessage, showDivider: false) {
+                        ProgressView()
+                            .controlSize(.small)
                     }
-                }
-
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("隐写密钥", comment: "Settings section: Steganography key")) {
-                        SettingsRow(
-                            icon: "key.fill",
-                            iconColor: .teal,
-                            title: NSLocalizedString("共享口令", comment: "Shared passphrase"),
-                            subtitle: hasStegoKey
-                                ? NSLocalizedString("已设置，用于文本隐写，发送方与接收方需一致", comment: "Stego key set")
-                                : NSLocalizedString("用于文本隐写，未设置将使用本机密钥加密", comment: "Stego key not set"),
-                            showDivider: false
-                        ) {
-                            ViewThatFits(in: .horizontal) {
-                                stegoKeyRowHorizontal
-                                stegoKeyRowVertical
-                            }
-                        }
-                    }
-                }
-
-                SettingsCard {
-                    SettingsInfoContent(
-                        icon: "lock.shield",
-                        iconColor: .green,
-                        title: NSLocalizedString("安全模式说明", comment: "Security mode info title"),
-                        items: [
-                            String(format: NSLocalizedString("打开面板需要 %@ 验证", comment: "Panel requires biometric"), SecurityService.shared.biometricType),
-                            NSLocalizedString("剪贴板历史数据将被加密存储", comment: "Clipboard data encrypted"),
-                            NSLocalizedString("加密密钥由系统 Keychain 安全保管", comment: "Key stored in Keychain")
-                        ]
+                } else if securityEnabled {
+                    SettingsToggleRow(
+                        title: NSLocalizedString("每次打开都需要验证", comment: "Require auth every time"),
+                        subtitle: authEveryTime ? NSLocalizedString("每次打开面板都需要验证", comment: "Auth every time subtitle") : NSLocalizedString("验证后 5 分钟内无需重复验证", comment: "Auth timeout subtitle"),
+                        isOn: $authEveryTime
                     )
+                    .onChange(of: authEveryTime) { _, newValue in
+                        DeckUserDefaults.authEveryTime = newValue
+                    }
+
+                    SettingsRow(
+                        title: NSLocalizedString("数据已加密保护", comment: "Data encrypted"),
+                        subtitle: NSLocalizedString("所有剪贴板历史已使用 AES-256 加密", comment: "AES-256 encryption")
+                    ) {
+                        SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
+                    }
+
+                    SettingsButtonRow(
+                        title: NSLocalizedString("删除加密密钥", comment: "Delete encryption key"),
+                        subtitle: NSLocalizedString("这将解密所有数据", comment: "This will decrypt all data"),
+                        buttonTitle: NSLocalizedString("删除", comment: "Delete"),
+                        role: .destructive,
+                        showDivider: false
+                    ) {
+                        showDeleteKeyAlert = true
+                    }
+                }
+            }
+
+            SettingsSection(NSLocalizedString("隐写密钥", comment: "Settings section: Steganography key")) {
+                SettingsRow(
+                    title: NSLocalizedString("共享口令", comment: "Shared passphrase"),
+                    subtitle: hasStegoKey
+                        ? NSLocalizedString("已设置，用于文本隐写，发送方与接收方需一致", comment: "Stego key set")
+                        : NSLocalizedString("用于文本隐写，未设置将使用本机密钥加密", comment: "Stego key not set"),
+                    showDivider: false
+                ) {
+                    if hasStegoKey {
+                        Button(NSLocalizedString("清除", comment: "Clear passphrase")) {
+                            clearStegoPassphrase()
+                        }
+                        .buttonStyle(SettingsButtonStyle(role: .destructive))
+                    } else {
+                        HStack(spacing: 8) {
+                            SettingsSecureField(
+                                placeholder: NSLocalizedString("输入口令", comment: "Enter passphrase"),
+                                text: $stegoPassphrase,
+                                onSubmit: saveStegoPassphrase
+                            )
+                            .frame(width: 160)
+                            Button(NSLocalizedString("保存", comment: "Save passphrase")) {
+                                saveStegoPassphrase()
+                            }
+                            .buttonStyle(SettingsButtonStyle())
+                            .disabled(!canSaveStegoPassphrase)
+                        }
+                    }
                 }
             }
         }
@@ -148,7 +119,7 @@ struct SecuritySettingsView: View {
 }
 
 
-extension SecuritySettingsView {
+extension SecuritySettingsSections {
     private func restoreSecurityToggle(to value: Bool) {
         isRestoringToggle = true
         securityEnabled = value
@@ -157,7 +128,7 @@ extension SecuritySettingsView {
         }
     }
     
-    private func handleSecurityToggle(_ enabled: Bool) {
+    func handleSecurityToggle(_ enabled: Bool) {
         if enabled {
             Task {
                 let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以启用安全模式", comment: "Authenticate to enable security mode"))
@@ -242,7 +213,7 @@ extension SecuritySettingsView {
         }
     }
     
-    private func handleDeleteKey() {
+    func handleDeleteKey() {
         Task {
             let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以删除加密密钥", comment: "Authenticate to delete encryption key"))
 
@@ -283,113 +254,19 @@ extension SecuritySettingsView {
     }
 }
 
-extension SecuritySettingsView {
-    private var stegoKeyRowHorizontal: some View {
-        HStack(spacing: 8) {
-            stegoKeyField
-            stegoKeyActions
-        }
-    }
-
-    private var stegoKeyRowVertical: some View {
-        VStack(alignment: .trailing, spacing: 8) {
-            stegoKeyField
-            stegoKeyActions
-        }
-    }
-
-    private var stegoKeyField: some View {
-        Group {
-            if hasStegoKey {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(SettingsColors.textTertiary)
-                    Text(stegoMaskText)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(SettingsColors.textSecondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(SettingsColors.surfaceVariant)
-                .cornerRadius(6)
-                .frame(minWidth: 160, maxWidth: 200, alignment: .trailing)
-                .multilineTextAlignment(.trailing)
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "key")
-                        .font(.system(size: 10))
-                        .foregroundStyle(SettingsColors.textTertiary)
-                    SecureField(NSLocalizedString("输入口令", comment: "Enter passphrase"), text: $stegoPassphrase)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SettingsColors.textPrimary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(SettingsColors.surfaceVariant)
-                .cornerRadius(6)
-                .frame(minWidth: 160, maxWidth: 200)
-                .onSubmit {
-                    saveStegoPassphrase()
-                }
-            }
-        }
-    }
-
-    private var stegoMaskText: String {
-        String(repeating: "*", count: SteganographyKeyStore.shared.sharedKeyMaskLength)
-    }
-
-    private var stegoKeyActions: some View {
-        HStack(spacing: 8) {
-            if hasStegoKey {
-                Button {
-                    clearStegoPassphrase()
-                } label: {
-                    Text(NSLocalizedString("清除", comment: "Clear passphrase"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(Color.red.opacity(0.08))
-                        )
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button {
-                    saveStegoPassphrase()
-                } label: {
-                    Text(NSLocalizedString("保存", comment: "Save passphrase"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(canSaveStegoPassphrase ? .white : SettingsColors.textTertiary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6)
-                                .fill(canSaveStegoPassphrase ? SettingsColors.accent : SettingsColors.surfaceVariant)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSaveStegoPassphrase)
-            }
-        }
-    }
-
-    private var canSaveStegoPassphrase: Bool {
+extension SecuritySettingsSections {
+    var canSaveStegoPassphrase: Bool {
         !stegoPassphrase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func saveStegoPassphrase() {
+    func saveStegoPassphrase() {
         let trimmed = stegoPassphrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         hasStegoKey = SteganographyKeyStore.shared.storePassphrase(trimmed)
         stegoPassphrase = ""
     }
 
-    private func clearStegoPassphrase() {
+    func clearStegoPassphrase() {
         SteganographyKeyStore.shared.clearSharedKey()
         hasStegoKey = false
         stegoPassphrase = ""

@@ -92,7 +92,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Sidebar icon tile: neutral gray/white for General, colored gradient for Features/Connections (Raycast style).
+    /// Sidebar icon tile: neutral gray/white for General, colored gradient for Features/Connections.
     var tile: SettingsTabTile {
         switch self {
         case .general, .keyboard, .privacy, .storage:
@@ -127,6 +127,18 @@ struct SettingsAnchorRequest: Equatable {
     let token = UUID()
 }
 
+/// A page further in from a sidebar page, opened from a row of that page.
+enum SettingsSubpage: Hashable {
+    case smartRule(UUID?)
+    case templateLibrary(UUID)
+    case pluginGuide
+}
+
+struct SettingsLocation: Hashable {
+    var tab: SettingsTab
+    var subpage: SettingsSubpage?
+}
+
 enum SettingsSearchItem: Hashable {
     case page(SettingsTab)
     case entry(SettingsSearchEntry)
@@ -145,11 +157,15 @@ final class SettingsNavigationState: ObservableObject {
     @Published var selectedTab: SettingsTab = .general {
         didSet {
             guard oldValue != selectedTab, !isTraversingHistory else { return }
-            backStack.append(oldValue)
+            backStack.append(SettingsLocation(tab: oldValue, subpage: subpage))
             forwardStack.removeAll()
+            subpage = nil
             updateHistoryFlags()
         }
     }
+
+    /// The page further in that is open on the selected tab, if any.
+    @Published private(set) var subpage: SettingsSubpage?
 
     /// Anchor waiting to be consumed by the target page after a search jump
     @Published var pendingAnchor: SettingsAnchorRequest?
@@ -169,9 +185,13 @@ final class SettingsNavigationState: ObservableObject {
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
 
-    private var backStack: [SettingsTab] = []
-    private var forwardStack: [SettingsTab] = []
+    private var backStack: [SettingsLocation] = []
+    private var forwardStack: [SettingsLocation] = []
     private var isTraversingHistory = false
+
+    var location: SettingsLocation {
+        SettingsLocation(tab: selectedTab, subpage: subpage)
+    }
 
     var isSearching: Bool {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -194,8 +214,20 @@ final class SettingsNavigationState: ObservableObject {
     }
 
     func open(_ tab: SettingsTab, anchor: String? = nil) {
+        if tab == selectedTab, subpage != nil {
+            push(nil)
+        }
         selectedTab = tab
         pendingAnchor = anchor.map { SettingsAnchorRequest(tab: tab, anchor: $0) }
+    }
+
+    /// Opens a page further in from the selected tab; nil returns to the tab itself.
+    func push(_ page: SettingsSubpage?) {
+        guard page != subpage else { return }
+        backStack.append(location)
+        forwardStack.removeAll()
+        subpage = page
+        updateHistoryFlags()
     }
 
     func activate(_ item: SettingsSearchItem) {
@@ -224,13 +256,13 @@ final class SettingsNavigationState: ObservableObject {
 
     func goBack() {
         guard let target = backStack.popLast() else { return }
-        forwardStack.append(selectedTab)
+        forwardStack.append(location)
         traverse(to: target)
     }
 
     func goForward() {
         guard let target = forwardStack.popLast() else { return }
-        backStack.append(selectedTab)
+        backStack.append(location)
         traverse(to: target)
     }
 
@@ -241,9 +273,10 @@ final class SettingsNavigationState: ObservableObject {
         open(tabs[(index + step + tabs.count) % tabs.count])
     }
 
-    private func traverse(to tab: SettingsTab) {
+    private func traverse(to target: SettingsLocation) {
         isTraversingHistory = true
-        selectedTab = tab
+        selectedTab = target.tab
+        subpage = target.subpage
         isTraversingHistory = false
         updateHistoryFlags()
     }
@@ -399,7 +432,7 @@ private struct SettingsTabList: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: SettingsMetrics.sidebarRowSpacing) {
                 ForEach(Array(SettingsTab.Group.allCases.enumerated()), id: \.element) { index, group in
                     if index > 0 {
                         Color.clear.frame(height: SettingsMetrics.sidebarGroupGap)
@@ -427,7 +460,7 @@ private struct SettingsTabList: View {
     }
 }
 
-/// Sidebar row: neutral gray selection and light gray hover (Raycast style); does not use the system accent color.
+/// Sidebar row: neutral gray selection and light gray hover; does not use the system accent color.
 private struct SettingsSidebarRow<Label: View>: View {
     let isSelected: Bool
     let action: () -> Void
@@ -441,7 +474,7 @@ private struct SettingsSidebarRow<Label: View>: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 7)
-            .frame(minHeight: SettingsMetrics.sidebarRowHeight)
+            .frame(height: SettingsMetrics.sidebarRowHeight)
             .background {
                 RoundedRectangle(cornerRadius: SettingsMetrics.sidebarRowRadius, style: .continuous)
                     .fill(isSelected ? SettingsColors.sidebarSelected : (isHovered ? SettingsColors.sidebarHover : .clear))
@@ -457,49 +490,6 @@ private struct SettingsSidebarRow<Label: View>: View {
 private struct SettingsSidebarButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-    }
-}
-
-/// Sidebar icon: rounded-square tile + SF Symbol.
-struct SettingsTabIcon: View {
-    let tab: SettingsTab
-    let size: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        switch tab.tile {
-        case .appIcon:
-            AppIconView(size: size + 2)
-                .frame(width: size, height: size)
-        case .neutral:
-            shape
-                .fill(LinearGradient(
-                    colors: [Color(light: "FFFFFF", dark: "6A6A70"), Color(light: "E6E6E9", dark: "48484D")],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ))
-                .overlay {
-                    shape.strokeBorder(Color(lightOpacity: 0.10, darkOpacity: 0.10), lineWidth: 0.5)
-                }
-                .overlay {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: size * 0.52, weight: .semibold))
-                        .foregroundStyle(Color(light: "48484D", dark: "F2F2F7"))
-                }
-                .frame(width: size, height: size)
-        case .gradient(let top, let bottom):
-            shape
-                .fill(LinearGradient(colors: [Color(hex: top), Color(hex: bottom)], startPoint: .top, endPoint: .bottom))
-                .overlay {
-                    shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
-                }
-                .overlay {
-                    Image(systemName: tab.icon)
-                        .font(.system(size: size * 0.52, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: size, height: size)
-        }
     }
 }
 
@@ -525,7 +515,7 @@ private struct SettingsSearchResultsList: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: SettingsMetrics.sidebarRowSpacing) {
                             ForEach(Array(navigation.searchResults.enumerated()), id: \.element.id) { groupIndex, group in
                                 if groupIndex > 0 {
                                     Color.clear.frame(height: 8)
@@ -592,34 +582,43 @@ struct SettingsDetailView: View {
 
     var body: some View {
         ZStack {
-            SettingsPageRouter(tab: navigation.selectedTab)
+            SettingsPageRouter(location: navigation.location)
                 .environment(\.settingsCurrentPageTab, navigation.selectedTab)
-                .id(navigation.selectedTab)
+                .id(navigation.location)
                 .transition(.identity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .settingsMenuHost()
     }
 }
 
 private struct SettingsPageRouter: View {
-    let tab: SettingsTab
+    let location: SettingsLocation
 
     var body: some View {
+        switch location.subpage {
+        case .smartRule(let id):
+            SmartRuleEditorPage(ruleID: id)
+        case .templateLibrary(let id):
+            TemplateLibraryDetailPage(libraryID: id)
+        case .pluginGuide:
+            ScriptPluginGuidePage()
+        case nil:
+            page(for: location.tab)
+        }
+    }
+
+    @ViewBuilder
+    private func page(for tab: SettingsTab) -> some View {
         switch tab {
         case .general:
             GeneralSettingsView()
         case .keyboard:
             KeyboardSettingsView()
         case .privacy:
-            SettingsScrollPage {
-                PrivacySettingsView()
-                SecuritySettingsView()
-            }
+            PrivacySettingsView()
         case .storage:
-            SettingsScrollPage {
-                StorageSettingsView()
-                StatisticsView()
-            }
+            StorageSettingsView()
         case .about:
             AboutSettingsView()
         case .aiAssistant:

@@ -7,6 +7,13 @@ import Foundation
 final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
     static let shared = OpenAIAPIProvider()
     static let local = OpenAIAPIProvider(localMode: true)
+    static let openRouter = OpenAIAPIProvider(kind: .openRouter)
+
+    enum Kind {
+        case openAI
+        case local
+        case openRouter
+    }
 
     private struct ToolCallAccumulator {
         var id: String?
@@ -32,34 +39,54 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
     }
 
     private let session: URLSession
-    private let localMode: Bool
+    private let kind: Kind
+    private var localMode: Bool { kind == .local }
     private let responsesProvider: ChatGPTProvider
     private let requests = AIProviderRequests()
 
-    init(session: URLSession = .shared, localMode: Bool = false) {
+    convenience init(session: URLSession = .shared, localMode: Bool = false) {
+        self.init(session: session, kind: localMode ? .local : .openAI)
+    }
+
+    init(session: URLSession = .shared, kind: Kind) {
         self.session = session
-        self.localMode = localMode
+        self.kind = kind
         self.responsesProvider = ChatGPTProvider(session: session, apiMode: true)
     }
 
-    var providerType: AIProviderType { localMode ? .ollama : .openaiAPI }
-    var name: String { localMode ? AIProviderConfiguration.fromUserDefaults().localAIClient.title : "OpenAI API" }
+    var providerType: AIProviderType {
+        switch kind {
+        case .openAI: return .openaiAPI
+        case .local: return .ollama
+        case .openRouter: return .openRouter
+        }
+    }
+
+    var name: String {
+        switch kind {
+        case .openAI: return "OpenAI API"
+        case .local: return AIProviderConfiguration.fromUserDefaults().localAIClient.title
+        case .openRouter: return "OpenRouter"
+        }
+    }
 
     private var baseURL: String {
         let config = AIProviderConfiguration.fromUserDefaults()
-        return localMode ? config.ollamaBaseURL : config.openAIBaseURL
+        switch kind {
+        case .openAI: return config.openAIBaseURL
+        case .local: return config.ollamaBaseURL
+        case .openRouter: return AIProviderConfiguration.openRouterBaseURL
+        }
     }
 
     private func configuredAPIKey() throws -> String {
         let key = (AIKeychainService.shared.getAPIKey(for: providerType) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard localMode || !key.isEmpty else { throw AIProviderError.notConfigured("OpenAI API Key 未配置。") }
+        guard localMode || !key.isEmpty else { throw AIProviderError.notConfigured("\(name) API Key 未配置。") }
         return key
     }
 
     var currentModel: String {
-        let config = AIProviderConfiguration.fromUserDefaults()
-        if localMode { return config.ollamaModel }
-        return config.openAIModel.isEmpty ? AIProviderType.openaiAPI.defaultModel : config.openAIModel
+        AIProviderConfiguration.fromUserDefaults().model(for: providerType)
     }
 
     var contextWindowSize: Int { 256_000 }
@@ -77,7 +104,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         stream: Bool,
         context: AIProviderCallContext?
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
-        if !localMode && (AIProviderConfiguration.isOfficialOpenAIBaseURL(baseURL) || currentModel.hasPrefix("gpt-6")) {
+        if kind == .openAI && (AIProviderConfiguration.isOfficialOpenAIBaseURL(baseURL) || currentModel.hasPrefix("gpt-6")) {
             return responsesProvider.sendMessage(messages: messages, tools: tools, stream: stream, context: context)
         }
         return requests.stream { [self] continuation in

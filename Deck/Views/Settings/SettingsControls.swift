@@ -1,449 +1,384 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// Custom controls for the Settings window: glass floating panel, dropdown menu (neutral gray highlight instead of the system blue menu),
-// and a Raycast-style shortcut recorder.
+// Controls of the settings window: switches, buttons, fields, copy buttons, keycaps and the shortcut recorder.
 
 import AppKit
 import Combine
-import ObjectiveC
 import SwiftUI
 
-/// Records the NSView behind a SwiftUI view, used to position the floating panel.
-final class SettingsAnchorBox {
-    weak var view: NSView?
-}
+// MARK: - Switch
 
-struct SettingsAnchorReader: NSViewRepresentable {
-    let box: SettingsAnchorBox
+struct SettingsSwitch: View {
+    @Binding var isOn: Bool
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        box.view = view
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        box.view = nsView
+    var body: some View {
+        Toggle("", isOn: $isOn)
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .labelsHidden()
     }
 }
 
-// MARK: - Popover shape
+// MARK: - Buttons
 
-/// Shape of the arrowless dropdown, following Raycast 2.6:
-/// - The bubble's content area is inset by anchorSize (about 13pt) on all sides, but the default shape is drawn inside that ring, leaving a lot of empty space and letting the top edge cover the button;
-/// - Replaces the private `NSPopoverFrame._copyFrameMaskPathInRect:` so the shape hugs the content area, with an 18pt corner radius;
-/// - Also replaces `_cornerRadius` (the system returns 0 for automatic) so the glass edge matches the mask.
-/// Only applies to bubbles with an associated corner radius; arrowed bubbles keep the system default.
-enum SettingsPopoverAppearance {
-    static let menuCornerRadius: CGFloat = 18
-
-    nonisolated(unsafe) private static var radiusKey: UInt8 = 0
-    private static var isInstalled = false
-
-    static func setCornerRadius(_ radius: CGFloat, for popover: NSPopover) {
-        objc_setAssociatedObject(popover, &radiusKey, NSNumber(value: Double(radius)), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+/// Buttons of the settings window: a grey plate by default, black or white for the main action,
+/// red text for actions that remove something. Never the system blue.
+struct SettingsButtonStyle: ButtonStyle {
+    enum Role {
+        case secondary
+        case primary
+        case destructive
     }
 
-    private static func customRadius(forFrame frame: AnyObject) -> CGFloat? {
-        let popoverSelector = NSSelectorFromString("_popover")
-        guard let window = (frame as? NSView)?.window,
-              window.responds(to: popoverSelector),
-              let popover = window.perform(popoverSelector)?.takeUnretainedValue() as? NSPopover,
-              let radius = objc_getAssociatedObject(popover, &radiusKey) as? NSNumber else { return nil }
-        return CGFloat(radius.doubleValue)
+    var role: Role = .secondary
+
+    func makeBody(configuration: Configuration) -> some View {
+        SettingsButtonBody(configuration: configuration, role: role)
     }
 
-    static func installIfNeeded() {
-        guard !isInstalled else { return }
-        isInstalled = true
-        guard let frameClass = NSClassFromString("NSPopoverFrame") else { return }
+    private struct SettingsButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        let role: Role
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
 
-        let radiusSelector = NSSelectorFromString("_cornerRadius")
-        if let method = class_getInstanceMethod(frameClass, radiusSelector),
-           String(cString: method_getTypeEncoding(method)!).hasPrefix("d") {
-            typealias RadiusFunction = @convention(c) (AnyObject, Selector) -> Double
-            let original = unsafeBitCast(method_getImplementation(method), to: RadiusFunction.self)
-            let replacement: @convention(block) (AnyObject) -> Double = { frame in
-                if let radius = customRadius(forFrame: frame) { return Double(radius) }
-                return original(frame, radiusSelector)
-            }
-            method_setImplementation(method, imp_implementationWithBlock(replacement))
+        var body: some View {
+            configuration.label
+                .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(foreground)
+                .padding(.horizontal, 12)
+                .frame(height: SettingsMetrics.controlHeight)
+                .background {
+                    RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
+                        .fill(fill)
+                }
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .contentShape(RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous))
+                .onHover { isHovered = $0 }
         }
 
-        // Arrow is hidden: no longer reserve anchorSize margins for it, so the window and glass hug the content directly.
-        // NSPopover (window position/size), the bubble window and NSPopoverFrame (content area) all read anchorSize.
-        let anchorSelector = NSSelectorFromString("anchorSize")
-        typealias AnchorFunction = @convention(c) (AnyObject, Selector) -> CGSize
-        func zeroAnchor(on cls: AnyClass, when isCustom: @escaping (AnyObject) -> Bool) {
-            guard let method = class_getInstanceMethod(cls, anchorSelector),
-                  String(cString: method_getTypeEncoding(method)!).hasPrefix("{CGSize") else { return }
-            let original = unsafeBitCast(method_getImplementation(method), to: AnchorFunction.self)
-            let replacement: @convention(block) (AnyObject) -> CGSize = { object in
-                isCustom(object) ? .zero : original(object, anchorSelector)
-            }
-            method_setImplementation(method, imp_implementationWithBlock(replacement))
-        }
-        zeroAnchor(on: frameClass) { customRadius(forFrame: $0) != nil }
-        zeroAnchor(on: NSPopover.self) { objc_getAssociatedObject($0, &radiusKey) != nil }
-        if let windowClass = NSClassFromString("_NSPopoverWindow") {
-            let popoverSelector = NSSelectorFromString("_popover")
-            zeroAnchor(on: windowClass) { window in
-                guard (window as AnyObject).responds(to: popoverSelector),
-                      let popover = (window as AnyObject).perform(popoverSelector)?.takeUnretainedValue() else { return false }
-                return objc_getAssociatedObject(popover, &radiusKey) != nil
+        private var foreground: Color {
+            guard isEnabled else { return SettingsColors.textTertiary }
+            switch role {
+            case .primary: return Color(light: "FFFFFF", dark: "1C1C1E")
+            case .secondary: return SettingsColors.textPrimary
+            case .destructive: return SettingsColors.danger
             }
         }
 
-        let maskSelector = NSSelectorFromString("_copyFrameMaskPathInRect:")
-        if let method = class_getInstanceMethod(frameClass, maskSelector),
-           String(cString: method_getTypeEncoding(method)!).hasPrefix("^{CGPath") {
-            typealias MaskFunction = @convention(c) (AnyObject, Selector, CGRect) -> Unmanaged<CGPath>?
-            let original = unsafeBitCast(method_getImplementation(method), to: MaskFunction.self)
-            let replacement: @convention(block) (AnyObject, CGRect) -> Unmanaged<CGPath>? = { frame, rect in
-                guard let radius = customRadius(forFrame: frame) else { return original(frame, maskSelector, rect) }
-                let anchorHeight = ((frame as? NSObject)?.value(forKey: "anchorSize") as? NSValue)?.sizeValue.height ?? 13
-                let body = rect.insetBy(dx: anchorHeight, dy: anchorHeight)
-                let path = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
-                return Unmanaged.passRetained(path)
+        private var fill: Color {
+            switch role {
+            case .primary:
+                return isEnabled ? SettingsColors.accentButton : SettingsColors.surfaceVariant
+            case .secondary, .destructive:
+                return isHovered && isEnabled ? SettingsColors.controlPressed : SettingsColors.surfaceVariant
             }
-            method_setImplementation(method, imp_implementationWithBlock(replacement))
         }
     }
 }
 
-// MARK: - Floating popover
+/// No fill until the pointer is over it. For text controls at the end of a row.
+struct SettingsQuietButtonStyle: ButtonStyle {
+    static let horizontalPadding: CGFloat = 8
+    static let height: CGFloat = 24
+    static let cornerRadius: CGFloat = 6
 
-/// Popovers all use the native NSPopover (Liquid Glass on macOS 26+, and it does not make the Settings window inactive).
-/// Dropdown menus hide the arrow via `shouldHideAnchor` (same approach as Raycast).
-final class SettingsPopoverController: NSObject, NSPopoverDelegate {
-    private var popover: NSPopover?
-    private var onDismiss: (() -> Void)?
-    private var keyMonitor: Any?
+    var isActive = false
 
-    var isPresented: Bool { popover?.isShown == true }
+    func makeBody(configuration: Configuration) -> some View {
+        SettingsQuietButtonBody(configuration: configuration, isActive: isActive)
+    }
 
-    /// - Parameters:
-    ///   - leadingInset: offset of the popover's left edge from the anchor's left edge (aligns list text with button text)
-    ///   - keyHandler: receives key presses first while open; returning true means handled.
-    func present<Content: View>(
-        anchor: NSView,
-        size: NSSize,
-        leadingInset: CGFloat = 0,
-        hidesArrow: Bool = true,
-        keyHandler: ((NSEvent) -> Bool)? = nil,
-        onDismiss: (() -> Void)? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        dismiss()
-        guard anchor.window != nil else { return }
+    private struct SettingsQuietButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isActive: Bool
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
 
-        // On macOS 26+ the bubble content gets safe-area insets, adding an extra ring of padding inside the glass; the content manages its own insets
-        let hosting = NSHostingController(rootView: content().frame(width: size.width, height: size.height).ignoresSafeArea())
-        hosting.sizingOptions = []
-        hosting.preferredContentSize = size
-        let popover = NSPopover()
-        popover.contentViewController = hosting
-        popover.contentSize = size
-        popover.behavior = .transient
-        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        popover.delegate = self
-        if hidesArrow {
-            SettingsPopoverAppearance.installIfNeeded()
-            SettingsPopoverAppearance.setCornerRadius(SettingsPopoverAppearance.menuCornerRadius, for: popover)
+        var body: some View {
+            configuration.label
+                .font(.system(size: SettingsMetrics.titleFontSize))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(SettingsColors.textPrimary)
+                .padding(.horizontal, SettingsQuietButtonStyle.horizontalPadding)
+                .frame(height: SettingsQuietButtonStyle.height)
+                .background {
+                    RoundedRectangle(cornerRadius: SettingsQuietButtonStyle.cornerRadius, style: .continuous)
+                        .fill(configuration.isPressed || isActive ? SettingsColors.controlPressed : (isHovered ? SettingsColors.controlHover : .clear))
+                }
+                .contentShape(RoundedRectangle(cornerRadius: SettingsQuietButtonStyle.cornerRadius, style: .continuous))
+                .opacity(isEnabled ? 1 : 0.45)
+                .onHover { isHovered = $0 }
         }
-        let hideAnchorSelector = NSSelectorFromString("setShouldHideAnchor:")
-        if hidesArrow, popover.responds(to: hideAnchorSelector) {
-            popover.setValue(true, forKey: "shouldHideAnchor")
+    }
+}
+
+/// A small square symbol button, beside a section title or at the end of a row.
+struct SettingsIconButton: View {
+    let systemName: String
+    let help: String
+    var size: CGFloat = 24
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .frame(width: size, height: size)
+                .background {
+                    RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                        .fill(isHovered ? SettingsColors.controlHover : .clear)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// Copies a value and shows a check for a moment.
+struct SettingsCopyButton: View {
+    let value: String
+    var help = NSLocalizedString("复制", comment: "Copy command")
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
+
+    var body: some View {
+        SettingsIconButton(systemName: copied ? "checkmark" : "doc.on.doc", help: help) {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(value, forType: .string)
+            copied = true
+            resetTask?.cancel()
+            resetTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard !Task.isCancelled else { return }
+                copied = false
+            }
+        }
+        .onDisappear { resetTask?.cancel() }
+    }
+}
+
+// MARK: - Fields
+
+/// Grey rounded field around text inputs.
+private struct SettingsFieldChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 8)
+            .frame(height: SettingsMetrics.controlHeight)
+            .background {
+                RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
+                    .fill(SettingsColors.surfaceVariant)
+            }
+    }
+}
+
+/// A text field with no focus ring (the caret shows focus).
+struct SettingsTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    var monospaced = false
+    var alignment: NSTextAlignment = .natural
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        SettingsPlainTextField(
+            placeholder: placeholder,
+            text: $text,
+            isSecure: false,
+            monospaced: monospaced,
+            alignment: alignment,
+            onSubmit: onSubmit
+        )
+        .modifier(SettingsFieldChrome())
+    }
+}
+
+/// A password field with no focus ring.
+struct SettingsSecureField: View {
+    let placeholder: String
+    @Binding var text: String
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        SettingsPlainTextField(
+            placeholder: placeholder,
+            text: $text,
+            isSecure: true,
+            monospaced: false,
+            alignment: .natural,
+            onSubmit: onSubmit
+        )
+        .modifier(SettingsFieldChrome())
+    }
+}
+
+private struct SettingsPlainTextField: NSViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let isSecure: Bool
+    let monospaced: Bool
+    let alignment: NSTextAlignment
+    let onSubmit: (() -> Void)?
+
+    func makeNSView(context: Context) -> NSTextField {
+        let textField = isSecure ? NSSecureTextField() : NSTextField()
+        textField.placeholderString = placeholder
+        textField.stringValue = text
+        textField.delegate = context.coordinator
+        textField.isBordered = false
+        textField.drawsBackground = false
+        textField.focusRingType = .none
+        textField.font = monospaced
+            ? .monospacedSystemFont(ofSize: SettingsMetrics.titleFontSize, weight: .regular)
+            : .systemFont(ofSize: SettingsMetrics.titleFontSize)
+        textField.textColor = .labelColor
+        textField.alignment = alignment
+        textField.lineBreakMode = .byTruncatingTail
+        textField.cell?.usesSingleLineMode = true
+        textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return textField
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if nsView.placeholderString != placeholder {
+            nsView.placeholderString = placeholder
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SettingsPlainTextField
+
+        init(_ parent: SettingsPlainTextField) {
+            self.parent = parent
         }
 
-        // NSPopover centers on the midpoint of the positioning rect: put a narrow rect on the desired center line in the window content view to get left alignment
-        guard let container = anchor.window?.contentView else { return }
-        let anchorRect = anchor.convert(anchor.bounds, to: container)
-        let centerX = min(max(anchorRect.minX + leadingInset + size.width / 2, container.bounds.minX + 1), container.bounds.maxX - 1)
-        var positioningRect = NSRect(x: centerX - 1, y: anchorRect.minY, width: 2, height: anchorRect.height)
-        if hidesArrow {
-            // Keep the visible shape about 8pt below the button's bottom edge (same as Raycast)
-            let extra: CGFloat = 7
-            positioningRect.size.height += extra
-            if !container.isFlipped { positioningRect.origin.y -= extra }
-        }
-        popover.show(relativeTo: positioningRect, of: container, preferredEdge: container.isFlipped ? .maxY : .minY)
-        if popover.contentSize != size {
-            popover.contentSize = size
+        func controlTextDidChange(_ obj: Notification) {
+            if let textField = obj.object as? NSTextField {
+                parent.text = textField.stringValue
+            }
         }
 
-        self.popover = popover
-        self.onDismiss = onDismiss
-        if let keyHandler {
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                keyHandler(event) ? nil : event
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard commandSelector == #selector(NSResponder.insertNewline(_:)), let onSubmit = parent.onSubmit else {
+                return false
+            }
+            onSubmit()
+            return true
+        }
+    }
+}
+
+/// A number field with no focus ring.
+struct SettingsNumberField: View {
+    @Binding var value: Int
+
+    var body: some View {
+        SettingsPlainNumberField(value: $value)
+            .modifier(SettingsFieldChrome())
+    }
+}
+
+private struct SettingsPlainNumberField: NSViewRepresentable {
+    @Binding var value: Int
+
+    func makeNSView(context: Context) -> NSTextField {
+        let textField = NSTextField()
+        textField.stringValue = "\(value)"
+        textField.delegate = context.coordinator
+        textField.isBordered = false
+        textField.drawsBackground = false
+        textField.focusRingType = .none
+        textField.font = .monospacedDigitSystemFont(ofSize: SettingsMetrics.titleFontSize, weight: .regular)
+        textField.textColor = .labelColor
+        textField.alignment = .center
+        return textField
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if nsView.stringValue != "\(value)" {
+            nsView.stringValue = "\(value)"
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: SettingsPlainNumberField
+
+        init(_ parent: SettingsPlainNumberField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            if let textField = obj.object as? NSTextField,
+               let intValue = Int(textField.stringValue) {
+                parent.value = intValue
             }
         }
     }
-
-    func dismiss() {
-        popover?.performClose(nil)
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
-        keyMonitor = nil
-        popover = nil
-        let callback = onDismiss
-        onDismiss = nil
-        callback?()
-    }
 }
 
-// MARK: - Dropdown
-
-final class SettingsDropdownModel: ObservableObject {
-    let titles: [String]
-    let selectedIndex: Int?
-    let allowsSearch: Bool
-    @Published var query = "" {
-        didSet { highlighted = filtered.first }
-    }
-    @Published var highlighted: Int?
-    var onSelect: (Int) -> Void = { _ in }
-    var onCancel: () -> Void = {}
-
-    init(titles: [String], selectedIndex: Int?, allowsSearch: Bool) {
-        self.titles = titles
-        self.selectedIndex = selectedIndex
-        self.allowsSearch = allowsSearch
-        self.highlighted = selectedIndex ?? (titles.isEmpty ? nil : 0)
-    }
-
-    var filtered: [Int] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return Array(titles.indices) }
-        return titles.indices.filter { titles[$0].localizedCaseInsensitiveContains(trimmed) }
-    }
-
-    func move(_ delta: Int) {
-        let items = filtered
-        guard !items.isEmpty else { return }
-        let current = highlighted.flatMap { items.firstIndex(of: $0) } ?? (delta > 0 ? -1 : items.count)
-        highlighted = items[min(max(current + delta, 0), items.count - 1)]
-    }
-
-    func commit() {
-        guard let highlighted, filtered.contains(highlighted) else { return }
-        onSelect(highlighted)
-    }
-
-    /// The popover does not take focus; key presses are forwarded here by the Settings window's local monitor.
-    func handleKey(_ event: NSEvent) -> Bool {
-        switch event.keyCode {
-        case 125: move(1)
-        case 126: move(-1)
-        case 36, 76: commit()
-        case 53: onCancel()
-        case 51 where allowsSearch:
-            if !query.isEmpty { query.removeLast() }
-        default:
-            let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-            guard allowsSearch, modifiers.isEmpty,
-                  let characters = event.characters, !characters.isEmpty,
-                  characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-                // Swallow other regular keys while open, so they do not reach the text field behind
-                return modifiers.isEmpty
-            }
-            query += characters
-        }
-        return true
-    }
-}
-
-enum SettingsDropdownMetrics {
-    static let rowHeight: CGFloat = 34
-    static let rowSpacing: CGFloat = 2
-    static let listPadding: CGFloat = 6
-    static let rowHorizontalPadding: CGFloat = 12
-    static let fontSize: CGFloat = 14
-    static let searchHeight: CGFloat = 40
-    static let maxListHeight: CGFloat = 300
-
-    static func listHeight(rows: Int) -> CGFloat {
-        let natural = CGFloat(rows) * rowHeight + CGFloat(max(rows - 1, 0)) * rowSpacing + listPadding * 2
-        return min(natural, maxListHeight)
-    }
-}
-
-struct SettingsDropdownList: View {
-    @ObservedObject var model: SettingsDropdownModel
-    let listHeight: CGFloat
+/// A command in monospaced type with a copy button, for terminal instructions.
+struct SettingsCommandRow: View {
+    let command: String
+    var subtitle: String?
+    var showDivider = true
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.allowsSearch {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(SettingsColors.textTertiary)
-                    Text(model.query.isEmpty ? NSLocalizedString("搜索", comment: "Settings dropdown search placeholder") : model.query)
-                        .font(.system(size: SettingsDropdownMetrics.fontSize))
-                        .foregroundStyle(model.query.isEmpty ? SettingsColors.textTertiary : SettingsColors.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, SettingsDropdownMetrics.listPadding + SettingsDropdownMetrics.rowHorizontalPadding)
-                .frame(height: SettingsDropdownMetrics.searchHeight)
-                Rectangle()
-                    .fill(SettingsColors.divider)
-                    .frame(height: 1)
-            }
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: SettingsDropdownMetrics.rowSpacing) {
-                        ForEach(model.filtered, id: \.self) { index in
-                            row(index)
-                                .id(index)
-                        }
-                    }
-                    .padding(SettingsDropdownMetrics.listPadding)
-                }
-                .scrollIndicators(.never)
-                .frame(height: listHeight)
-                .onAppear {
-                    if let selected = model.selectedIndex {
-                        proxy.scrollTo(selected, anchor: .center)
-                    }
-                }
-                .onChange(of: model.highlighted) { _, index in
-                    guard let index else { return }
-                    proxy.scrollTo(index, anchor: nil)
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func row(_ index: Int) -> some View {
-        Button {
-            model.onSelect(index)
-        } label: {
-            HStack(spacing: 8) {
-                Text(model.titles[index])
-                    .font(.system(size: SettingsDropdownMetrics.fontSize))
-                    .foregroundStyle(SettingsColors.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                if index == model.selectedIndex {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: SettingsMetrics.rowSpacing) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(command)
+                        .font(.system(size: 12.5, design: .monospaced))
                         .foregroundStyle(SettingsColors.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: SettingsMetrics.subtitleFontSize))
+                            .foregroundStyle(SettingsColors.textSecondary)
+                    }
                 }
+                Spacer(minLength: SettingsMetrics.rowSpacing)
+                SettingsCopyButton(value: command)
             }
-            .padding(.horizontal, SettingsDropdownMetrics.rowHorizontalPadding)
-            .frame(height: SettingsDropdownMetrics.rowHeight)
-            .background {
-                // Concentric with the shape: 18 - 6
-                RoundedRectangle(cornerRadius: SettingsPopoverAppearance.menuCornerRadius - SettingsDropdownMetrics.listPadding, style: .continuous)
-                    .fill(model.highlighted == index ? SettingsColors.sidebarSelected : .clear)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if hovering {
-                model.highlighted = index
+            .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+            .padding(.vertical, SettingsMetrics.rowVerticalPadding)
+            .frame(minHeight: SettingsMetrics.rowMinHeight)
+
+            if showDivider {
+                SettingsDivider()
             }
         }
     }
 }
 
-/// Borderless menu picker: current value + up/down arrows; opens a glass popover list with gray highlight (not the system blue menu).
-struct SettingsMenuPicker<T: Hashable>: View {
-    @Binding var selection: T
-    let options: [(T, String)]
-    var unlistedSelectionTitle: String? = nil
-    @State private var anchor = SettingsAnchorBox()
-    @State private var controller = SettingsPopoverController()
-    @State private var isOpen = false
-
-    private var selectedTitle: String {
-        options.first(where: { $0.0 == selection })?.1 ?? unlistedSelectionTitle ?? ""
-    }
-
-    var body: some View {
-        Button {
-            toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Text(selectedTitle)
-                    .font(.system(size: SettingsMetrics.titleFontSize))
-                    .foregroundStyle(SettingsColors.textPrimary)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(SettingsColors.textSecondary)
-                    .accessibilityHidden(true)
-            }
-        }
-        .buttonStyle(SettingsQuietButtonStyle(isActive: isOpen))
-        .background(SettingsAnchorReader(box: anchor))
-        .fixedSize()
-        .accessibilityValue(selectedTitle)
-        .onDisappear {
-            controller.dismiss()
-        }
-    }
-
-    private func toggle() {
-        if controller.isPresented {
-            controller.dismiss()
-            return
-        }
-        guard let view = anchor.view else { return }
-
-        let titles = options.map(\.1)
-        let allowsSearch = titles.count > 8
-        let model = SettingsDropdownModel(
-            titles: titles,
-            selectedIndex: options.firstIndex { $0.0 == selection },
-            allowsSearch: allowsSearch
-        )
-        let listHeight = SettingsDropdownMetrics.listHeight(rows: titles.count)
-        let height = listHeight + (allowsSearch ? SettingsDropdownMetrics.searchHeight + 1 : 0)
-        let textWidth = titles
-            .map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: SettingsDropdownMetrics.fontSize)]).width }
-            .max() ?? 0
-        let width = min(max(textWidth + 72, view.bounds.width + 24, 200), 360)
-
-        let binding = $selection
-        let controller = controller
-        model.onSelect = { index in
-            binding.wrappedValue = options[index].0
-            controller.dismiss()
-        }
-        model.onCancel = {
-            controller.dismiss()
-        }
-
-        isOpen = true
-        // Popover row text aligns left with button text: button inset 8 - (list inset 6 + row inset 12)
-        controller.present(
-            anchor: view,
-            size: NSSize(width: width, height: height),
-            leadingInset: 8 - SettingsDropdownMetrics.listPadding - SettingsDropdownMetrics.rowHorizontalPadding,
-            keyHandler: { model.handleKey($0) },
-            onDismiss: { isOpen = false }
-        ) {
-            SettingsDropdownList(model: model, listHeight: listHeight)
-        }
-    }
-}
-
-// MARK: - Shortcut field
+// MARK: - Shortcuts
 
 enum SettingsKeySymbols {
-    /// Apple standard order: ⌃ ⌥ ⇧ ⌘
+    /// Apple's order: ⌃ ⌥ ⇧ ⌘
     static let modifierOrder: [(NSEvent.ModifierFlags, String)] = [
         (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")
     ]
@@ -453,7 +388,7 @@ enum SettingsKeySymbols {
     }
 }
 
-/// Keycap (Raycast-style light gray solid)
+/// A key on a light grey keycap.
 struct SettingsKeycap: View {
     let symbol: String
     var size: CGFloat = 13
@@ -462,17 +397,17 @@ struct SettingsKeycap: View {
         Text(symbol)
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(SettingsColors.textPrimary)
-            .padding(.horizontal, size * 0.6)
-            .frame(minWidth: size * 2.3, minHeight: size * 2)
+            .padding(.horizontal, size * 0.5)
+            .frame(minWidth: size * 1.9, minHeight: size * 1.75)
             .background {
-                RoundedRectangle(cornerRadius: size * 0.42, style: .continuous)
+                RoundedRectangle(cornerRadius: size * 0.38, style: .continuous)
                     .fill(Color(light: "E4E4E7", dark: "4A4A4F"))
                     .shadow(color: .black.opacity(0.10), radius: 0, y: 1)
             }
     }
 }
 
-/// Outlined small keycap, for Esc / ↵ in hint text
+/// An outlined small key, for Esc and ↵ in hint text.
 private struct SettingsKeyHint: View {
     let symbol: String
 
@@ -489,17 +424,17 @@ private struct SettingsKeyHint: View {
     }
 }
 
-/// Raycast-style shortcut recorder: a gray capsule shows the current combination (e.g. "⌘ P"), with a separate square reset/clear button on the right;
-/// while recording the capsule gets a darker outline and a native Liquid Glass bubble above shows the modifier keys held in real time.
-/// Recording logic (key parsing, conflict checks, saving) is the caller's responsibility.
+/// Shortcut recorder: the current combination (e.g. "⌘ P") in a grey capsule, with a square
+/// reset or clear button beside it. While recording, the capsule gets an outline and a glass
+/// bubble above it shows the modifier keys held. Parsing, conflicts and saving are the caller's.
 struct SettingsShortcutField: View {
     let modifiers: NSEvent.ModifierFlags
     let key: String
     let isRecording: Bool
     let placeholder: String
-    /// Feature name shown at the bottom of the bubble
+    /// Name of the feature, shown at the bottom of the bubble
     var title: String = ""
-    /// The right-hand button is hidden when nil
+    /// No button when nil
     let clearSystemImage: String?
     var clearDisabled = false
     let onStart: () -> Void
@@ -516,7 +451,7 @@ struct SettingsShortcutField: View {
         HStack(spacing: 6) {
             pill
             if let clearSystemImage, !isEmpty {
-                SettingsIconButton(systemName: clearSystemImage, help: clearHelp, size: 28) {
+                SettingsIconButton(systemName: clearSystemImage, help: clearHelp, size: SettingsMetrics.controlHeight) {
                     onClear()
                 }
                 .disabled(clearDisabled || isRecording)
@@ -556,23 +491,20 @@ struct SettingsShortcutField: View {
         .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
         .lineLimit(1)
         .padding(.horizontal, 12)
-        .frame(minWidth: 72, minHeight: 28)
+        .frame(minWidth: 72, minHeight: SettingsMetrics.controlHeight)
         .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered && !isRecording ? SettingsColors.sidebarSelected : SettingsColors.surfaceVariant)
+            RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
+                .fill(isHovered && !isRecording ? SettingsColors.controlPressed : SettingsColors.surfaceVariant)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
                 .strokeBorder(SettingsColors.textPrimary.opacity(isRecording ? 0.4 : 0), lineWidth: 1)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous))
         .onTapGesture {
             if !isRecording { onStart() }
         }
-        .onHover { hovering in
-            withAnimation(SettingsMotion.hover) { isHovered = hovering }
-        }
-        .animation(SettingsMotion.select, value: isRecording)
+        .onHover { isHovered = $0 }
         .fixedSize()
         .popover(
             isPresented: Binding(
@@ -612,7 +544,7 @@ struct SettingsShortcutField: View {
     }
 }
 
-/// Recording bubble content (following Raycast): hint on top, keycaps in the middle, feature name and Esc/↵ hint at the bottom.
+/// The recording bubble: a hint on top, the keys in the middle, the feature and Esc/↵ at the bottom.
 private struct SettingsShortcutPopover: View {
     let keys: [String]
     let hasShortcut: Bool
@@ -672,32 +604,5 @@ private struct SettingsShortcutPopover: View {
             .frame(height: 36)
         }
         .frame(width: 300)
-    }
-}
-
-/// Primary action button: neutral dark solid (black with white text in light mode, white with black text in dark mode), not system blue.
-struct SettingsPrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SettingsPrimaryButtonBody(configuration: configuration)
-    }
-
-    private struct SettingsPrimaryButtonBody: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
-                .foregroundStyle(isEnabled ? Color(light: "FFFFFF", dark: "1C1C1E") : SettingsColors.textTertiary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isEnabled ? Color(light: "1C1C1E", dark: "F2F2F7") : SettingsColors.surfaceVariant)
-                }
-                .opacity(configuration.isPressed ? 0.78 : 1)
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .animation(SettingsMotion.hover, value: configuration.isPressed)
-        }
     }
 }

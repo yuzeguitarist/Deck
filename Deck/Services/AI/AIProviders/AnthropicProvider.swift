@@ -37,8 +37,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
     var name: String { "Anthropic API" }
 
     var currentModel: String {
-        let config = AIProviderConfiguration.fromUserDefaults()
-        return config.anthropicModel.isEmpty ? AIProviderType.anthropic.defaultModel : config.anthropicModel
+        AIProviderConfiguration.fromUserDefaults().model(for: .anthropic)
     }
 
     var contextWindowSize: Int { 256_000 }

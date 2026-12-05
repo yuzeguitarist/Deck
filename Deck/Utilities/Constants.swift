@@ -255,6 +255,12 @@ enum DeckSupportLinks {
         URL(string: surveyPageBaseURLString())!
     }
 
+    /// A page of the user guide, e.g. "automation/cli".
+    static func docs(_ path: String) -> URL {
+        let base = prefersChineseLocalization() ? "https://deckclip.app/zh-cn/docs/" : "https://deckclip.app/docs/"
+        return URL(string: base + path)!
+    }
+
     private static func supportDevelopmentPageBaseURLString() -> String {
         if prefersChineseLocalization() {
             return "https://deckclip.app/zh-cn/support-development"

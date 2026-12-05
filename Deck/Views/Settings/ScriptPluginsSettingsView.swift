@@ -6,12 +6,161 @@ import SwiftUI
 struct ScriptPluginsSettingsView: View {
     @State private var pluginService = ScriptPluginService.shared
     @State private var timeout = DeckUserDefaults.scriptTimeout
-    @State private var maxInputLength = DeckUserDefaults.scriptMaxInputLength
-    @State private var publishingPluginId: String?
-    @State private var publishErrorMessage = ""
-    @State private var isShowingPublishError = false
-    @AppStorage("scriptPluginStoreBannerDismissed") private var storeBannerDismissed = false
+    @State private var publishError: String?
+    private let maxInputLength = DeckUserDefaults.scriptMaxInputLength
     private let pluginStoreURL = URL(string: "https://apps.deckclip.app")!
+
+    var body: some View {
+        SettingsPage {
+            SettingsPageHeader(
+                tab: .scriptPlugins,
+                subtitle: NSLocalizedString("JavaScript 自定义文本转换脚本", comment: "Script plugins description")
+            )
+
+            SettingsSection(
+                NSLocalizedString("已安装插件", comment: "Installed plugins"),
+                footer: NSLocalizedString("建议只安装来自可信来源的脚本", comment: "Only install scripts from trusted sources")
+            ) {
+                if pluginService.plugins.isEmpty {
+                    SettingsEmptyRow(title: NSLocalizedString("没有安装脚本插件", comment: "No script plugins installed"))
+                    SettingsDivider()
+                }
+                ForEach(pluginService.plugins) { plugin in
+                    ScriptPluginRow(plugin: plugin) { message in
+                        publishError = message
+                    }
+                }
+                SettingsLinkRow(
+                    title: NSLocalizedString("浏览插件商店", comment: "Script plugins: browse the store"),
+                    icon: SettingsItemIcon(source: .symbol("bag")),
+                    opensExternally: true,
+                    showDivider: false
+                ) {
+                    NSWorkspace.shared.open(pluginStoreURL)
+                }
+            } accessory: {
+                SettingsIconButton(systemName: "arrow.clockwise", help: NSLocalizedString("刷新插件列表", comment: "Reload plugins")) {
+                    pluginService.reloadPlugins()
+                }
+            }
+
+            SettingsSection(NSLocalizedString("插件目录", comment: "Script plugins: folder section")) {
+                SettingsRow(title: NSLocalizedString("打开脚本目录", comment: "Open scripts directory"), subtitle: pluginService.scriptsPath) {
+                    Button(NSLocalizedString("打开", comment: "Open")) {
+                        pluginService.openScriptsDirectory()
+                    }
+                    .buttonStyle(SettingsButtonStyle())
+                }
+                SettingsLinkRow(
+                    title: NSLocalizedString("创建脚本插件", comment: "Creating script plugins"),
+                    showDivider: false
+                ) {
+                    SettingsNavigationState.shared.push(.pluginGuide)
+                }
+            }
+
+            SettingsSection(NSLocalizedString("安全设置", comment: "Security settings")) {
+                SettingsPickerRow(
+                    title: NSLocalizedString("执行超时", comment: "Execution timeout"),
+                    subtitle: NSLocalizedString("超时后脚本会被强制终止", comment: "Scripts are terminated after timeout"),
+                    selection: $timeout,
+                    options: [1, 2, 3, 5, 10, 15, 30].map { ($0, String(format: NSLocalizedString("%d 秒", comment: "Seconds"), $0)) },
+                    unlistedSelectionTitle: String(format: NSLocalizedString("%d 秒", comment: "Seconds"), timeout)
+                )
+                .onChange(of: timeout) { _, newValue in
+                    DeckUserDefaults.scriptTimeout = newValue
+                }
+                SettingsValueRow(
+                    title: NSLocalizedString("最大输入/输出长度", comment: "Max input/output length"),
+                    subtitle: NSLocalizedString("输入/输出超过限制将被拒绝", comment: "Input/output exceeding limit will be rejected"),
+                    value: Self.formatBytes(maxInputLength),
+                    showDivider: false
+                )
+            }
+        }
+        .alert(
+            NSLocalizedString("无法打开发布页", comment: "Script plugin publish alert title"),
+            isPresented: Binding(get: { publishError != nil }, set: { if !$0 { publishError = nil } })
+        ) {
+            Button(NSLocalizedString("确定", comment: "Common: OK"), role: .cancel) {}
+        } message: {
+            Text(publishError ?? "")
+        }
+    }
+
+    static func formatBytes(_ bytes: Int) -> String {
+        if bytes >= 1_000_000 {
+            return "\(bytes / 1_000_000) MB"
+        } else if bytes >= 1_000 {
+            return "\(bytes / 1_000) KB"
+        } else {
+            return "\(bytes) B"
+        }
+    }
+}
+
+private struct ScriptPluginRow: View {
+    let plugin: ScriptPlugin
+    let onPublishError: (String) -> Void
+    @State private var isNetworkAuthorized: Bool
+
+    init(plugin: ScriptPlugin, onPublishError: @escaping (String) -> Void) {
+        self.plugin = plugin
+        self.onPublishError = onPublishError
+        _isNetworkAuthorized = State(initialValue: plugin.isNetworkAuthorized)
+    }
+
+    var body: some View {
+        SettingsItemRow(
+            icon: SettingsItemIcon(source: .tile(symbol: plugin.displayIcon, top: "FFD45C", bottom: "F2A900")),
+            title: plugin.name,
+            subtitle: subtitle
+        ) {
+            SettingsMoreButton(entries: menu)
+        }
+    }
+
+    private var subtitle: String? {
+        var parts: [String] = []
+        if let description = plugin.description, !description.isEmpty { parts.append(description) }
+        if plugin.requiresNetwork {
+            parts.append(isNetworkAuthorized
+                ? NSLocalizedString("已授权网络访问", comment: "Network access authorized")
+                : NSLocalizedString("需要网络权限", comment: "Script plugins: needs network permission"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func menu() -> [SettingsMenuEntry] {
+        var entries: [SettingsMenuEntry] = []
+        if plugin.requiresNetwork {
+            entries.append(.item(NSLocalizedString("允许联网", comment: "Script plugins: allow network"), icon: .symbol("network"), isChecked: isNetworkAuthorized) {
+                isNetworkAuthorized.toggle()
+                if isNetworkAuthorized {
+                    ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
+                } else {
+                    ScriptPluginService.shared.revokeNetworkPermission(for: plugin.id)
+                }
+            })
+        }
+        entries.append(.item(NSLocalizedString("在 Finder 中显示", comment: "Show in Finder"), icon: .symbol("folder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: plugin.scriptPath)])
+        })
+        entries.append(.item(NSLocalizedString("发布到插件商店", comment: "Script plugins: publish to the store"), icon: .symbol("bag")) {
+            Task(priority: .userInitiated) {
+                do {
+                    try ScriptPluginService.shared.openPublishPage(for: plugin.id)
+                } catch {
+                    onPublishError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+                }
+            }
+        })
+        return entries
+    }
+}
+
+/// How to write a plugin: kept on a page of its own.
+struct ScriptPluginGuidePage: View {
     private let manifestExample = """
 {
   "name": "URL 清理器",
@@ -74,248 +223,48 @@ return 必须是可转成字符串的结果
     )
 
     var body: some View {
-        SettingsScrollPage {
-            VStack(spacing: 16) {
-                if !storeBannerDismissed {
-                    SettingsCard {
-                        HStack(spacing: 12) {
-                            Image(systemName: "bag.fill")
-                                .font(.system(size: 22))
-                                .foregroundStyle(SettingsColors.textSecondary)
+        SettingsPage {
+            SettingsSubpageHeader(title: NSLocalizedString("创建脚本插件", comment: "Creating script plugins"))
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(NSLocalizedString("Deck 脚本插件商店已上线", comment: "Script plugin store banner title"))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(SettingsColors.textPrimary)
-                                Text(NSLocalizedString("浏览并下载社区创建的脚本插件，一键安装即可使用。", comment: "Script plugin store banner subtitle"))
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(SettingsColors.textSecondary)
-                                    .lineLimit(2)
-                            }
+            SettingsSection {
+                VStack(alignment: .leading, spacing: 10) {
+                    guideStep(NSLocalizedString("1. 在脚本目录里新建一个插件文件夹（建议英文短名）", comment: "1. Create a plugin folder"))
+                    CodeBlockView(text: pluginFolderExample)
 
-                            Spacer(minLength: 4)
+                    guideStep(NSLocalizedString("2. 创建 manifest.json 文件：", comment: "2. Create manifest.json file:"))
+                    CodeBlockView(text: manifestExample, language: .json)
 
-                            Button {
-                                NSWorkspace.shared.open(pluginStoreURL)
-                            } label: {
-                                Text(NSLocalizedString("前往商店", comment: "Script plugin store banner button"))
-                            }
-                            .buttonStyle(SettingsPrimaryButtonStyle())
+                    guideNote(NSLocalizedString("manifest 每一项是什么意思：", comment: "Manifest field meanings"))
+                    CodeBlockView(text: manifestFieldsGuide)
 
-                            Button {
-                                withAnimation(.easeOut(duration: 0.2)) {
-                                    storeBannerDismissed = true
-                                }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(SettingsColors.textTertiary)
-                                    .frame(width: 20, height: 20)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(NSLocalizedString("关闭", comment: "Dismiss"))
-                        }
-                        .padding(14)
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    guideStep(NSLocalizedString("3. 创建主脚本文件（文件名要和 main 对应，比如 index.js）：", comment: "3. Create main script file (index.js):"))
+                    CodeBlockView(text: scriptExample, language: .javascript)
+
+                    guideNote(NSLocalizedString("脚本函数规则与可用内置能力：", comment: "Script contract and built-ins"))
+                    CodeBlockView(text: scriptContractGuide)
+
+                    guideStep(NSLocalizedString("4. 回到这里点击「刷新插件列表」加载新插件", comment: "4. Reload plugins"))
+                    guideStep(NSLocalizedString("5. 复制一段文本做实测，确认输出符合预期", comment: "5. Copy a text sample and run a real test"))
+                    guideStep(NSLocalizedString("6. 需要联网时，把 permissions.network 设为 true，再到「已安装插件」里打开该插件的网络开关。", comment: "6. Network permission flow"))
+                    guideNote(NSLocalizedString("小建议：先把 permissions.network 设为 false，跑通后再按需开启。", comment: "Tip: keep network permission off first"))
                 }
-
-                SettingsSection(NSLocalizedString("已安装插件", comment: "Installed plugins")) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if pluginService.plugins.isEmpty {
-                            HStack {
-                                Spacer()
-                                VStack(spacing: 8) {
-                                    Image(systemName: "scroll")
-                                        .font(.system(size: 24))
-                                        .foregroundStyle(SettingsColors.textTertiary)
-                                    Text(NSLocalizedString("没有安装脚本插件", comment: "No script plugins installed"))
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(SettingsColors.textSecondary)
-                                }
-                                .padding(.vertical, 24)
-                                Spacer()
-                            }
-                        } else {
-                            ForEach(Array(pluginService.plugins.enumerated()), id: \.element.id) { index, plugin in
-                                PluginRow(
-                                    plugin: plugin,
-                                    isPublishing: publishingPluginId == plugin.id
-                                ) {
-                                    openPublishPage(for: plugin)
-                                }
-
-                                if index < pluginService.plugins.count - 1 {
-                                    SettingsDivider()
-                                }
-                            }
-                        }
-                    }
-                } accessory: {
-                    Text(String(format: NSLocalizedString("%d 个插件", comment: "Plugin count"), pluginService.plugins.count))
-                        .font(.system(size: 12))
-                        .foregroundStyle(SettingsColors.textTertiary)
-                }
-
-                SettingsCard {
-                    SettingsSection(NSLocalizedString("操作", comment: "Actions")) {
-                        SettingsButtonRow(
-                            icon: "folder",
-                            iconColor: .blue,
-                            title: NSLocalizedString("打开脚本目录", comment: "Open scripts directory"),
-                            subtitle: pluginService.scriptsPath,
-                            buttonTitle: NSLocalizedString("打开", comment: "Open")
-                        ) {
-                            pluginService.openScriptsDirectory()
-                        }
-
-                        SettingsButtonRow(
-                            icon: "arrow.clockwise",
-                            iconColor: .green,
-                            title: NSLocalizedString("刷新插件列表", comment: "Reload plugins"),
-                            subtitle: NSLocalizedString("重新扫描脚本目录", comment: "Rescan scripts directory"),
-                            buttonTitle: NSLocalizedString("刷新", comment: "Reload"),
-                            showDivider: false
-                        ) {
-                            pluginService.reloadPlugins()
-                        }
-                    }
-                }
-
-                SettingsSection(NSLocalizedString("安全设置", comment: "Security settings")) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        SettingsRow(title: NSLocalizedString("执行超时", comment: "Execution timeout")) {
-                            Stepper(String(format: NSLocalizedString("%d 秒", comment: "Seconds"), timeout), value: $timeout, in: 1...30)
-                                .font(.system(size: SettingsMetrics.titleFontSize))
-                                .foregroundStyle(SettingsColors.textSecondary)
-                                .onChange(of: timeout) { _, newValue in
-                                    DeckUserDefaults.scriptTimeout = newValue
-                                }
-                        }
-
-                        SettingsRow(icon: "arrow.left.arrow.right", iconColor: .purple, title: NSLocalizedString("最大输入/输出长度", comment: "Max input/output length"), showDivider: false) {
-                            Text(formatBytes(maxInputLength))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textSecondary)
-                        }
-                    }
-                }
-
-                SettingsCard {
-                    SettingsInfoContent(
-                        icon: "shield.checkered",
-                        iconColor: .green,
-                        title: NSLocalizedString("安全说明", comment: "Security notes"),
-                        items: [
-                            NSLocalizedString("默认脚本只能进行文本转换，无法访问文件", comment: "Scripts can only transform text"),
-                            NSLocalizedString("插件可声明网络权限，需用户手动授权", comment: "Plugins can request network permission"),
-                            NSLocalizedString("超时后脚本会被强制终止", comment: "Scripts are terminated after timeout"),
-                            NSLocalizedString("输入/输出超过限制将被拒绝", comment: "Input/output exceeding limit will be rejected"),
-                            NSLocalizedString("建议只安装来自可信来源的脚本", comment: "Only install scripts from trusted sources")
-                        ]
-                    )
-                }
-
-                SettingsSection(NSLocalizedString("创建脚本插件", comment: "Creating script plugins")) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(NSLocalizedString("1. 在脚本目录里新建一个插件文件夹（建议英文短名）", comment: "1. Create a plugin folder"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            CodeBlockView(text: pluginFolderExample)
-
-                            Text(NSLocalizedString("2. 创建 manifest.json 文件：", comment: "2. Create manifest.json file:"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            CodeBlockView(text: manifestExample, language: .json)
-
-                            Text(NSLocalizedString("manifest 每一项是什么意思：", comment: "Manifest field meanings"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textSecondary)
-
-                            CodeBlockView(text: manifestFieldsGuide)
-
-                            Text(NSLocalizedString("3. 创建主脚本文件（文件名要和 main 对应，比如 index.js）：", comment: "3. Create main script file (index.js):"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            CodeBlockView(text: scriptExample, language: .javascript)
-
-                            Text(NSLocalizedString("脚本函数规则与可用内置能力：", comment: "Script contract and built-ins"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textSecondary)
-
-                            CodeBlockView(text: scriptContractGuide)
-
-                            Text(NSLocalizedString("4. 回到这里点击「刷新插件列表」加载新插件", comment: "4. Reload plugins"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            Text(NSLocalizedString("5. 复制一段文本做实测，确认输出符合预期", comment: "5. Copy a text sample and run a real test"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            Text(NSLocalizedString("6. 需要联网时，把 permissions.network 设为 true，再到「已安装插件」里打开该插件的网络开关。", comment: "6. Network permission flow"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textPrimary)
-
-                            Text(NSLocalizedString("小建议：先把 permissions.network 设为 false，跑通后再按需开启。", comment: "Tip: keep network permission off first"))
-                                .font(.system(size: 13))
-                                .foregroundStyle(SettingsColors.textSecondary)
-                        }
-                    }
-                    .padding(16)
-                }
+                .padding(SettingsMetrics.rowHorizontalPadding)
             }
-        }
-        .alert(NSLocalizedString("无法打开发布页", comment: "Script plugin publish alert title"), isPresented: $isShowingPublishError) {
-            Button(NSLocalizedString("确定", comment: "Common: OK"), role: .cancel) {}
-        } message: {
-            Text(publishErrorMessage)
         }
     }
 
-    private func formatBytes(_ bytes: Int) -> String {
-        if bytes >= 1_000_000 {
-            return "\(bytes / 1_000_000) MB"
-        } else if bytes >= 1_000 {
-            return "\(bytes / 1_000) KB"
-        } else {
-            return "\(bytes) B"
-        }
+    private func guideStep(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: SettingsMetrics.titleFontSize))
+            .foregroundStyle(SettingsColors.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func openPublishPage(for plugin: ScriptPlugin) {
-        guard publishingPluginId == nil else { return }
-        publishingPluginId = plugin.id
-
-        Task(priority: .userInitiated) {
-            do {
-                let url = try await Task.detached(priority: .userInitiated) {
-                    try ScriptPluginService.shared.publishURL(for: plugin.id)
-                }.value
-                let opened = await MainActor.run {
-                    NSWorkspace.shared.open(url)
-                }
-                if !opened {
-                    throw ScriptPluginPublishError.failedToOpenBrowser
-                }
-            } catch {
-                await MainActor.run {
-                    publishErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    isShowingPublishError = true
-                }
-            }
-
-            await MainActor.run {
-                if publishingPluginId == plugin.id {
-                    publishingPluginId = nil
-                }
-            }
-        }
+    private func guideNote(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: SettingsMetrics.subtitleFontSize))
+            .foregroundStyle(SettingsColors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -436,96 +385,4 @@ private struct CodeBlockView: View {
             attributed.addAttribute(.foregroundColor, value: color, range: matchRange)
         }
     }
-}
-
-
-// MARK: - Plugin Row
-
-private struct PluginRow: View {
-    let plugin: ScriptPlugin
-    let isPublishing: Bool
-    let onPublish: () -> Void
-    @State private var isNetworkAuthorized: Bool
-
-    init(plugin: ScriptPlugin, isPublishing: Bool, onPublish: @escaping () -> Void) {
-        self.plugin = plugin
-        self.isPublishing = isPublishing
-        self.onPublish = onPublish
-        _isNetworkAuthorized = State(initialValue: plugin.isNetworkAuthorized)
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: plugin.displayIcon)
-                .font(.system(size: 16))
-                .foregroundStyle(SettingsColors.accent)
-                .frame(width: 24)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(plugin.name)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(SettingsColors.textPrimary)
-
-                    if plugin.requiresNetwork {
-                        HStack(spacing: 2) {
-                            Image(systemName: "network")
-                                .font(.system(size: 9))
-                            Text(NSLocalizedString("网络", comment: "Network"))
-                                .font(.system(size: 9))
-                        }
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(isNetworkAuthorized ? Color.green.opacity(0.15) : Color.orange.opacity(0.15))
-                        .foregroundStyle(isNetworkAuthorized ? .green : .orange)
-                        .clipShape(Capsule())
-                    }
-                }
-
-                if let description = plugin.description {
-                    Text(description)
-                        .font(.system(size: 12))
-                        .foregroundStyle(SettingsColors.textSecondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
-            if plugin.requiresNetwork {
-                Toggle("", isOn: $isNetworkAuthorized)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .onChange(of: isNetworkAuthorized) { _, newValue in
-                        if newValue {
-                            ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
-                        } else {
-                            ScriptPluginService.shared.revokeNetworkPermission(for: plugin.id)
-                        }
-                    }
-                    .help(isNetworkAuthorized ? NSLocalizedString("已授权网络访问", comment: "Network access authorized") : NSLocalizedString("点击授权网络访问", comment: "Click to authorize network access"))
-            }
-
-            Button(action: onPublish) {
-                if isPublishing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Text(NSLocalizedString("上传到商店", comment: "Script plugin publish button"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(SettingsColors.accent)
-                }
-            }
-            .buttonStyle(.plain)
-            .disabled(isPublishing)
-            .help(NSLocalizedString("在浏览器打开商店发布页并自动填充当前插件", comment: "Script plugin publish button help"))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-}
-
-#Preview {
-    ScriptPluginsSettingsView()
-        .frame(width: 550, height: 700)
 }

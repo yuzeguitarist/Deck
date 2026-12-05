@@ -21,7 +21,6 @@ enum PrefKey: String {
     case ignoreSensitiveContent
     case securityModeEnabled
     case encryptionKey
-    case stegoPassphraseLength
     case authEveryTime
     case hasLaunchedBefore
     case ignoredApps
@@ -81,6 +80,18 @@ enum PrefKey: String {
     case aiLocalAIClient
     case aiModelCatalogVersion
     case aiChatGPTModel
+    case aiChatGPTEffort
+    case aiClaudeModel
+    case aiClaudeEffort
+    case aiCursorModel
+    case aiGeminiModel
+    case aiGeminiEffort
+    case aiOpenRouterModel
+    case aiRulesProviderType
+    case aiRulesModel
+    case aiRulesEffort
+    case aiConnectedProviders
+    case aiAPIKeyHints
     case aiChatShortcut
     case aiMemoryEnabled
     case aiSessionContextEnabled
@@ -395,9 +406,6 @@ struct DeckUserDefaults {
         }
     }
 
-    @UserDefault(key: PrefKey.stegoPassphraseLength.rawValue, defaultValue: 0)
-    static var stegoPassphraseLength: Int
-    
     @UserDefault(key: PrefKey.authEveryTime.rawValue, defaultValue: false)
     static var authEveryTime: Bool
     
@@ -862,8 +870,48 @@ struct DeckUserDefaults {
     @UserDefault(key: PrefKey.aiModelCatalogVersion.rawValue, defaultValue: 0)
     static var aiModelCatalogVersion: Int
 
-    @UserDefault(key: PrefKey.aiChatGPTModel.rawValue, defaultValue: "gpt-6.1-terra")
+    /// Empty: the newest model of the provider's own list.
+    @UserDefault(key: PrefKey.aiChatGPTModel.rawValue, defaultValue: "")
     static var aiChatGPTModel: String
+
+    @UserDefault(key: PrefKey.aiChatGPTEffort.rawValue, defaultValue: "")
+    static var aiChatGPTEffort: String
+
+    @UserDefault(key: PrefKey.aiClaudeModel.rawValue, defaultValue: "")
+    static var aiClaudeModel: String
+
+    @UserDefault(key: PrefKey.aiClaudeEffort.rawValue, defaultValue: "")
+    static var aiClaudeEffort: String
+
+    @UserDefault(key: PrefKey.aiCursorModel.rawValue, defaultValue: "")
+    static var aiCursorModel: String
+
+    @UserDefault(key: PrefKey.aiGeminiModel.rawValue, defaultValue: "")
+    static var aiGeminiModel: String
+
+    @UserDefault(key: PrefKey.aiGeminiEffort.rawValue, defaultValue: "")
+    static var aiGeminiEffort: String
+
+    @UserDefault(key: PrefKey.aiOpenRouterModel.rawValue, defaultValue: "")
+    static var aiOpenRouterModel: String
+
+    /// Empty: smart rules use the chat model.
+    @UserDefault(key: PrefKey.aiRulesProviderType.rawValue, defaultValue: "")
+    static var aiRulesProviderType: String
+
+    @UserDefault(key: PrefKey.aiRulesModel.rawValue, defaultValue: "")
+    static var aiRulesModel: String
+
+    @UserDefault(key: PrefKey.aiRulesEffort.rawValue, defaultValue: "")
+    static var aiRulesEffort: String
+
+    /// Providers the user added in AI settings, in the order they were added.
+    @UserDefault(key: PrefKey.aiConnectedProviders.rawValue, defaultValue: [String]())
+    static var aiConnectedProviders: [String]
+
+    /// The last characters of each saved API key, so settings can show a key without reading the Keychain.
+    @UserDefault(key: PrefKey.aiAPIKeyHints.rawValue, defaultValue: [String: String]())
+    static var aiAPIKeyHints: [String: String]
 
     @UserDefault(key: PrefKey.aiMemoryEnabled.rawValue, defaultValue: true)
     static var aiMemoryEnabled: Bool

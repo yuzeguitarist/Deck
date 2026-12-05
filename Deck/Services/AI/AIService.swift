@@ -630,9 +630,9 @@ final class AIService {
     private func recordBoardPromptSection(for providerType: AIProviderType) -> String {
         let recommendation: String
         switch providerType {
-        case .openaiAPI, .ollama:
+        case .openaiAPI, .openRouter, .ollama:
             recommendation = "Provider guidance: Record board is available and recommended for harder multi-step work when temporary private notes would help."
-        case .chatgpt, .anthropic:
+        case .chatgpt, .anthropic, .claude, .cursor, .gemini:
             recommendation = "Provider guidance: Record board is available, but usually not recommended for this provider. Prefer solving directly unless you truly need temporary private notes."
         }
 
@@ -699,7 +699,8 @@ final class AIService {
             )
         }
 
-        let provider = configuredProvider()
+        let ruleChoice = AIProviderConfiguration.ruleChoice()
+        let provider = provider(for: ruleChoice.provider)
         guard provider.isConfigured else {
             return SmartRuleExecutionResult(
                 success: false,
@@ -733,12 +734,14 @@ final class AIService {
         do {
             let (finalText, toolCalls) = try await toolService.withExecutionContext(context) {
                 let wireContext = AIProviderCallContext(codexSessionID: UUID())
-                let stream = provider.sendMessage(
-                    messages: [system, user],
-                    tools: tools,
-                    stream: true,
-                    context: wireContext
-                )
+                let stream = AIModelOverride.$current.withValue(ruleChoice) {
+                    provider.sendMessage(
+                        messages: [system, user],
+                        tools: tools,
+                        stream: true,
+                        context: wireContext
+                    )
+                }
 
                 var text = ""
                 var doneText = ""
@@ -1182,28 +1185,40 @@ final class AIService {
     #endif
 
     private func configuredProvider() -> AIProviderProtocol {
+        provider(for: AIProviderConfiguration.fromUserDefaults().providerType)
+    }
+
+    private func provider(for type: AIProviderType) -> AIProviderProtocol {
         let config = AIProviderConfiguration.fromUserDefaults()
         // Local clients can change protocol without changing the persisted provider ID.
-        if config.providerType == .ollama && cachedLocalAIClient != config.localAIClient {
+        if type == .ollama && cachedLocalAIClient != config.localAIClient {
             providerCache[.ollama] = nil
             cachedLocalAIClient = config.localAIClient
         }
-        if let cached = providerCache[config.providerType] {
+        if let cached = providerCache[type] {
             return cached
         }
 
         let provider: AIProviderProtocol
-        switch config.providerType {
+        switch type {
         case .chatgpt:
             provider = ChatGPTProvider.shared
         case .openaiAPI:
             provider = OpenAIAPIProvider.shared
         case .anthropic:
             provider = AnthropicProvider.shared
+        case .openRouter:
+            provider = OpenAIAPIProvider.openRouter
         case .ollama:
             provider = config.localAIClient == .ollama ? OllamaProvider.shared : OpenAIAPIProvider.local
+        case .claude:
+            provider = AgentCLIProvider.claude
+        case .cursor:
+            provider = AgentCLIProvider.cursor
+        case .gemini:
+            provider = AgentCLIProvider.gemini
         }
-        providerCache[config.providerType] = provider
+        providerCache[type] = provider
         return provider
     }
 

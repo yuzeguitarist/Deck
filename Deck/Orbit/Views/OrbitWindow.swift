@@ -85,11 +85,6 @@ final class OrbitWindowController: NSObject {
     }
 
     @MainActor
-    func dismissImmediately() {
-        closePanel()
-    }
-
-    @MainActor
     private func createPanel(anchorPosition: CGPoint) {
         guard let screen = screenForPoint(anchorPosition) else {
             return

@@ -1,28 +1,26 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// Design system for the settings window: colors, sizes, motion tokens and reusable row/group components.
-// Visual reference is macOS 26 System Settings and Raycast: group titles outside the card, no icons in rows,
-// neutral gray selection, and separate curves for spatial motion and color effects.
+// Building blocks of the settings window: colors, sizes, motion, pages, sections and rows.
+// Every page is made of these; a page never draws its own cards, rows or headers.
 
 import AppKit
 import SwiftUI
 
 // MARK: - Colors
 
-/// Semantic colors for the settings window. All are based on dynamic system colors or neutral colors with opacity,
-/// so hierarchy stays consistent on glass sidebars, in light/dark mode and with increased contrast.
+/// Semantic colors of the settings window, built on dynamic system colors and neutral overlays
+/// so they hold up on glass, in light and dark mode and with increased contrast.
 struct SettingsColors {
-    /// Content area background (follows the window background)
     static var background: Color {
         Color(nsColor: .windowBackgroundColor)
     }
 
-    /// Group card base color
+    /// Fill of a section card
     static var surface: Color {
         Color(lightOpacity: 0.035, darkOpacity: 0.05)
     }
 
-    /// Secondary containers inside cards (inputs, badges, etc.)
+    /// Fill of fields, keycaps and filled controls inside a card
     static var surfaceVariant: Color {
         Color(lightOpacity: 0.06, darkOpacity: 0.08)
     }
@@ -43,17 +41,16 @@ struct SettingsColors {
         Color(lightOpacity: 0.08, darkOpacity: 0.09)
     }
 
-    /// Accent color: neutral (black in light mode, white in dark mode); the system blue is not used inside the settings window. Switches keep the system accent.
+    /// Neutral accent: the settings window never uses the system blue (switches keep the system accent).
     static var accent: Color {
         Color(nsColor: .labelColor)
     }
 
-    /// Solid accent button fill
+    /// Fill of a primary button
     static var accentButton: Color {
         Color(light: "1C1C1E", dark: "F2F2F7")
     }
 
-    /// Selected state for sidebar / search results: neutral gray rather than the system accent color
     static var sidebarSelected: Color {
         Color(lightOpacity: 0.085, darkOpacity: 0.11)
     }
@@ -62,13 +59,53 @@ struct SettingsColors {
         Color(lightOpacity: 0.045, darkOpacity: 0.06)
     }
 
-    /// Brief highlight of the target row after a search jump
+    static var controlHover: Color {
+        Color(lightOpacity: 0.06, darkOpacity: 0.08)
+    }
+
+    static var controlPressed: Color {
+        Color(lightOpacity: 0.1, darkOpacity: 0.13)
+    }
+
+    static var menuHighlight: Color {
+        Color(lightOpacity: 0.08, darkOpacity: 0.12)
+    }
+
+    /// Laid over the glass of a menu
+    static var menuVeil: Color {
+        Color(nsColor: .windowBackgroundColor).opacity(0.5)
+    }
+
+    static var menuHairline: Color {
+        Color(lightOpacity: 0.12, darkOpacity: 0.16)
+    }
+
+    /// Brief highlight of the row a search jumped to
     static var searchFlash: Color {
         Color(lightOpacity: 0.09, darkOpacity: 0.12)
     }
+
+    static var warning: Color {
+        Color(nsColor: .systemOrange)
+    }
+
+    static var warningFill: Color {
+        Color(nsColor: .systemOrange).opacity(0.08)
+    }
+
+    static var warningStroke: Color {
+        Color(nsColor: .systemOrange).opacity(0.35)
+    }
+
+    static var success: Color {
+        Color(nsColor: .systemGreen)
+    }
+
+    static var danger: Color {
+        Color(nsColor: .systemRed)
+    }
 }
 
-/// Color extension for hex initialization with light/dark mode
 extension Color {
     init(light: String, dark: String) {
         self.init(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
@@ -104,7 +141,7 @@ extension Color {
         )
     }
 
-    /// Neutral color: black overlay in light mode, white overlay in dark mode.
+    /// Neutral overlay: black in light mode, white in dark mode.
     init(lightOpacity: CGFloat, darkOpacity: CGFloat) {
         self.init(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
             if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
@@ -116,32 +153,41 @@ extension Color {
     }
 }
 
+// MARK: - Sizes
+
 nonisolated enum SettingsMetrics {
     static let sidebarWidth: CGFloat = 180
-    static let sidebarRowHeight: CGFloat = 30
+    static let sidebarRowHeight: CGFloat = 26
+    static let sidebarRowSpacing: CGFloat = 2
     static let sidebarRowRadius: CGFloat = 8
     static let sidebarIconSize: CGFloat = 20
     static let sidebarGroupGap: CGFloat = 14
 
-    static let contentMaxWidth: CGFloat = 760
+    static let contentMaxWidth: CGFloat = 720
     static let contentHorizontalPadding: CGFloat = 20
-    static let groupSpacing: CGFloat = 16
-    static let sectionGap: CGFloat = 18
+    static let sectionSpacing: CGFloat = 24
+    static let sectionTitleSpacing: CGFloat = 8
+    static let footerSpacing: CGFloat = 7
 
     static let groupRadius: CGFloat = 12
     static let rowHorizontalPadding: CGFloat = 16
     static let rowVerticalPadding: CGFloat = 10
     static let rowMinHeight: CGFloat = 44
+    static let rowSpacing: CGFloat = 12
 
     static let titleFontSize: CGFloat = 13
-    static let subtitleFontSize: CGFloat = 11
+    static let subtitleFontSize: CGFloat = 11.5
     static let sectionTitleFontSize: CGFloat = 13
+    static let footerFontSize: CGFloat = 11.5
+
+    static let controlHeight: CGFloat = 26
+    static let controlRadius: CGFloat = 7
+    static let fieldWidth: CGFloat = 220
+    static let itemIconSize: CGFloat = 24
+    static let headerIconSize: CGFloat = 60
 }
 
-/// Motion tokens:
-/// - Feedback / hover: short, no bounce (effects)
-/// - Selection change: effects curve, 160ms
-/// - In-screen repositioning (scroll to anchor): ease-in-out
+/// Motion: short effects with no bounce; repositioning eases in and out.
 enum SettingsMotion {
     static let hover = Animation.timingCurve(0.4, 1, 0.6, 1, duration: 0.10)
     static let select = Animation.timingCurve(0, 0.4, 0, 1, duration: 0.16)
@@ -152,8 +198,8 @@ enum SettingsMotion {
 
 // MARK: - Search anchors
 
-/// Search jump: rows and group titles use their own title as the anchor,
-/// so a same-named search index entry can locate them directly.
+/// Rows and section titles use their own title as a search anchor,
+/// so an entry of the search index with the same title can scroll to them.
 enum SettingsSearchAnchor {
     static func id(_ key: String) -> String {
         "settings-anchor:" + key
@@ -164,21 +210,11 @@ private struct SettingsFlashAnchorKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
-private struct SettingsPageEmbeddedKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
 extension EnvironmentValues {
     /// Anchor currently flashing
     var settingsFlashAnchor: String? {
         get { self[SettingsFlashAnchorKey.self] }
         set { self[SettingsFlashAnchorKey.self] = newValue }
-    }
-
-    /// The page is embedded in another (merged) page, so it does not create its own scroll view
-    var settingsPageEmbedded: Bool {
-        get { self[SettingsPageEmbeddedKey.self] }
-        set { self[SettingsPageEmbeddedKey.self] = newValue }
     }
 }
 
@@ -201,60 +237,43 @@ private struct SettingsAnchorModifier: ViewModifier {
 }
 
 extension View {
-    /// Makes the view locatable by settings search and briefly highlighted after a jump.
+    /// Lets settings search find this view and briefly highlights it after a jump.
     func settingsAnchor(_ key: String, cornerRadius: CGFloat = 8) -> some View {
         modifier(SettingsAnchorModifier(key: key, cornerRadius: cornerRadius))
     }
 }
 
-// MARK: - Page container
+// MARK: - Page
 
-/// Scroll container for each settings page: uniform margins and max width, and handles scrolling/highlighting for search jumps.
-/// When embedded in a merged page it returns the content directly.
-struct SettingsScrollPage<Content: View>: View {
-    @Environment(\.settingsPageEmbedded) private var embedded
-    private let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        if embedded {
-            content
-        } else {
-            SettingsScrollPageContainer {
-                content
-            }
-        }
-    }
-}
-
-private struct SettingsScrollPageContainer<Content: View>: View {
+/// A settings page: an optional header over its sections, with uniform margins and width.
+/// Scrolls to and highlights the row a settings search jumped to.
+struct SettingsPage<Header: View, Content: View>: View {
     @ObservedObject private var navigation = SettingsNavigationState.shared
     @Environment(\.settingsCurrentPageTab) private var pageTab
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var flashAnchor: String?
     @State private var flashTask: Task<Void, Never>?
+    private let header: Header
     private let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(@ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
+        self.header = header()
         self.content = content()
     }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: SettingsMetrics.groupSpacing) {
+                VStack(alignment: .leading, spacing: SettingsMetrics.sectionSpacing) {
+                    header
                     content
                 }
-                .environment(\.settingsPageEmbedded, true)
                 .environment(\.settingsFlashAnchor, flashAnchor)
                 .frame(maxWidth: SettingsMetrics.contentMaxWidth)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, SettingsMetrics.contentHorizontalPadding)
-                .padding(.top, 6)
-                .padding(.bottom, 28)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
             .onAppear {
                 consumePendingAnchor(proxy: proxy, delayed: true)
@@ -275,7 +294,7 @@ private struct SettingsScrollPageContainer<Content: View>: View {
 
         flashTask?.cancel()
         flashTask = Task { @MainActor in
-            // A newly appeared page waits one frame for layout before scrolling
+            // A page that just appeared waits one frame for layout before scrolling
             if delayed {
                 try? await Task.sleep(for: .milliseconds(60))
             }
@@ -293,62 +312,154 @@ private struct SettingsScrollPageContainer<Content: View>: View {
     }
 }
 
-// MARK: - Grouped containers
-
-private struct SettingsCardContainsSectionsKey: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
+extension SettingsPage where Header == EmptyView {
+    init(@ViewBuilder content: () -> Content) {
+        self.init(header: { EmptyView() }, content: content)
     }
 }
 
-nonisolated private struct SettingsIsSectionLayoutKey: LayoutValueKey {
-    static let defaultValue = false
-}
+/// Header of a feature page: its icon, name and what it does, centered over the sections.
+struct SettingsPageHeader<Icon: View>: View {
+    let title: String
+    let subtitle: String?
+    let icon: Icon
 
-/// Vertical stack: groups (`SettingsSection`) get extra spacing between them, other content stays tight.
-private struct SettingsCardStack: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width
-        var height: CGFloat = 0
-        var maxWidth: CGFloat = 0
-        for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            height += size.height + spacing(before: index, subviews: subviews)
-            maxWidth = max(maxWidth, size.width)
-        }
-        return CGSize(width: width ?? maxWidth, height: height)
+    init(title: String, subtitle: String? = nil, @ViewBuilder icon: () -> Icon) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for (index, subview) in subviews.enumerated() {
-            y += spacing(before: index, subviews: subviews)
-            let proposed = ProposedViewSize(width: bounds.width, height: nil)
-            let size = subview.sizeThatFits(proposed)
-            subview.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: size.height))
-            y += size.height
-        }
-    }
-
-    private func spacing(before index: Int, subviews: Subviews) -> CGFloat {
-        guard index > 0 else { return 0 }
-        let isSection = subviews[index][SettingsIsSectionLayoutKey.self]
-        let previousIsSection = subviews[index - 1][SettingsIsSectionLayoutKey.self]
-        return (isSection || previousIsSection) ? SettingsMetrics.sectionGap : 0
-    }
-}
-
-private struct SettingsGroupBackground: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
-            .fill(SettingsColors.surface)
+        VStack(spacing: 0) {
+            icon
+                .frame(width: SettingsMetrics.headerIconSize, height: SettingsMetrics.headerIconSize)
+                .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
+            Text(title)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(SettingsColors.textPrimary)
+                .padding(.top, 14)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(SettingsColors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 5)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 18)
+        .padding(.bottom, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-/// Settings group container.
-/// - Containing `SettingsSection`: transparent; each section brings its own title and card.
-/// - Containing custom content: draws a rounded card.
+extension SettingsPageHeader where Icon == SettingsTabIcon {
+    /// The header of a sidebar page, with its sidebar icon.
+    init(tab: SettingsTab, subtitle: String? = nil) {
+        self.init(title: tab.displayName, subtitle: subtitle) {
+            SettingsTabIcon(tab: tab, size: SettingsMetrics.headerIconSize)
+        }
+    }
+}
+
+// MARK: - Sections
+
+/// A titled group: the title above a rounded card, an optional note below it,
+/// and an optional accessory (an add button, a count) at the right of the title.
+struct SettingsSection<Content: View, Accessory: View>: View {
+    let title: String?
+    let footer: String?
+    let content: Content
+    let accessory: Accessory
+
+    init(
+        _ title: String? = nil,
+        footer: String? = nil,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder accessory: () -> Accessory
+    ) {
+        self.title = title
+        self.footer = footer
+        self.content = content()
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                SettingsSectionTitle(title: title) {
+                    accessory
+                }
+                .padding(.bottom, SettingsMetrics.sectionTitleSpacing)
+            }
+
+            SettingsCard {
+                content
+            }
+
+            if let footer, !footer.isEmpty {
+                SettingsFooterText(footer)
+                    .padding(.top, SettingsMetrics.footerSpacing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension SettingsSection where Accessory == EmptyView {
+    init(_ title: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title, footer: footer, content: content) { EmptyView() }
+    }
+}
+
+/// The title of a section, outside its card.
+struct SettingsSectionTitle<Trailing: View>: View {
+    let title: String
+    let trailing: Trailing
+
+    init(title: String, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.system(size: SettingsMetrics.sectionTitleFontSize, weight: .medium))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing
+        }
+        .frame(minHeight: 20)
+        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+        .settingsAnchor(title, cornerRadius: 6)
+    }
+}
+
+/// A note under a section card.
+struct SettingsFooterText: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: SettingsMetrics.footerFontSize))
+            .foregroundStyle(SettingsColors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+    }
+}
+
+/// A rounded card. Sections draw one around their rows; use it directly only for content that is not rows.
 struct SettingsCard<Content: View>: View {
     let content: Content
 
@@ -357,108 +468,19 @@ struct SettingsCard<Content: View>: View {
     }
 
     var body: some View {
-        SettingsCardStack {
+        VStack(alignment: .leading, spacing: 0) {
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .backgroundPreferenceValue(SettingsCardContainsSectionsKey.self) { containsSections in
-            if !containsSections {
-                SettingsGroupBackground()
-            }
+        .background {
+            RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
+                .fill(SettingsColors.surface)
         }
         .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous))
-        .transformPreference(SettingsCardContainsSectionsKey.self) { $0 = false }
     }
 }
 
-/// Titled settings group: title outside the card (left-aligned with row text), content in a rounded card.
-/// An optional `accessory` sits at the right of the title (e.g. a "+" button or a count).
-struct SettingsSection<Content: View, Accessory: View>: View {
-    let title: String?
-    let subtitle: String?
-    let content: Content
-    let accessory: Accessory
-
-    init(
-        _ title: String? = nil,
-        subtitle: String? = nil,
-        @ViewBuilder content: () -> Content,
-        @ViewBuilder accessory: () -> Accessory
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.content = content()
-        self.accessory = accessory()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let title = title {
-                SettingsSectionHeader(title: title, subtitle: subtitle) {
-                    accessory
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 0) {
-                content
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(SettingsGroupBackground())
-            .clipShape(RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .preference(key: SettingsCardContainsSectionsKey.self, value: true)
-        .layoutValue(key: SettingsIsSectionLayoutKey.self, value: true)
-    }
-}
-
-extension SettingsSection where Accessory == EmptyView {
-    init(_ title: String? = nil, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
-        self.init(title, subtitle: subtitle, content: content) { EmptyView() }
-    }
-}
-
-/// Group title (outside the card). Can also be used alone above a custom card, with a description and trailing actions.
-struct SettingsSectionHeader<Trailing: View>: View {
-    let title: String
-    let subtitle: String?
-    let trailing: Trailing
-
-    init(title: String, subtitle: String? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.subtitle = subtitle
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: SettingsMetrics.sectionTitleFontSize, weight: .semibold))
-                    .foregroundStyle(SettingsColors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.system(size: SettingsMetrics.subtitleFontSize))
-                        .foregroundStyle(SettingsColors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-            trailing
-        }
-        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
-        .settingsAnchor(title, cornerRadius: 6)
-    }
-}
-
-extension SettingsSectionHeader where Trailing == EmptyView {
-    init(title: String, subtitle: String? = nil) {
-        self.init(title: title, subtitle: subtitle) { EmptyView() }
-    }
-}
-
-/// Divider between rows inside a card (inset on both sides).
+/// Line between two rows of a card, inset on both sides.
 struct SettingsDivider: View {
     @Environment(\.displayScale) private var displayScale
 
@@ -472,26 +494,46 @@ struct SettingsDivider: View {
 
 // MARK: - Rows
 
-/// Standard settings row: title + gray description on the left, control on the right.
-/// The `icon` / `iconColor` parameters are kept for compatibility; rows no longer show icons.
+/// The text half of a row: a title with an optional grey line under it.
+struct SettingsRowText: View {
+    let title: String
+    var subtitle: String?
+    var titleFont: Font = .system(size: SettingsMetrics.titleFontSize)
+    var titleColor: Color = SettingsColors.textPrimary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(titleFont)
+                .foregroundStyle(titleColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: SettingsMetrics.subtitleFontSize))
+                    .foregroundStyle(SettingsColors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+            }
+        }
+        // However wide the control beside it, a title keeps room for a few words.
+        .frame(minWidth: 80, alignment: .leading)
+    }
+}
+
+/// A row: title and grey line on the left, a control on the right.
 struct SettingsRow<Trailing: View>: View {
-    let icon: String?
-    let iconColor: Color
     let title: String
     let subtitle: String?
-    let trailing: Trailing
     let showDivider: Bool
+    let trailing: Trailing
 
     init(
-        icon: String? = nil,
-        iconColor: Color = SettingsColors.accent,
         title: String,
         subtitle: String? = nil,
         showDivider: Bool = true,
         @ViewBuilder trailing: () -> Trailing
     ) {
-        self.icon = icon
-        self.iconColor = iconColor
         self.title = title
         self.subtitle = subtitle
         self.showDivider = showDivider
@@ -500,28 +542,10 @@ struct SettingsRow<Trailing: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: SettingsMetrics.titleFontSize))
-                        .foregroundStyle(SettingsColors.textPrimary)
-                        .lineLimit(nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-
-                    if let subtitle = subtitle {
-                        Text(subtitle)
-                            .font(.system(size: SettingsMetrics.subtitleFontSize))
-                            .foregroundStyle(SettingsColors.textSecondary)
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .multilineTextAlignment(.leading)
-                    }
-                }
-                .layoutPriority(1)
-
-                Spacer(minLength: 12)
-
+            HStack(spacing: SettingsMetrics.rowSpacing) {
+                SettingsRowText(title: title, subtitle: subtitle)
+                    .layoutPriority(1)
+                Spacer(minLength: SettingsMetrics.rowSpacing)
                 trailing
             }
             .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
@@ -537,40 +561,18 @@ struct SettingsRow<Trailing: View>: View {
 }
 
 extension SettingsRow where Trailing == EmptyView {
-    init(
-        icon: String? = nil,
-        iconColor: Color = SettingsColors.accent,
-        title: String,
-        subtitle: String? = nil,
-        showDivider: Bool = true
-    ) {
-        self.icon = icon
-        self.iconColor = iconColor
-        self.title = title
-        self.subtitle = subtitle
-        self.showDivider = showDivider
-        self.trailing = EmptyView()
+    init(title: String, subtitle: String? = nil, showDivider: Bool = true) {
+        self.init(title: title, subtitle: subtitle, showDivider: showDivider) { EmptyView() }
     }
 }
 
 struct SettingsToggleRow: View {
-    let icon: String?
-    let iconColor: Color
     let title: String
     let subtitle: String?
     @Binding var isOn: Bool
     let showDivider: Bool
 
-    init(
-        icon: String? = nil,
-        iconColor: Color = SettingsColors.accent,
-        title: String,
-        subtitle: String? = nil,
-        isOn: Binding<Bool>,
-        showDivider: Bool = true
-    ) {
-        self.icon = icon
-        self.iconColor = iconColor
+    init(title: String, subtitle: String? = nil, isOn: Binding<Bool>, showDivider: Bool = true) {
         self.title = title
         self.subtitle = subtitle
         self._isOn = isOn
@@ -579,163 +581,381 @@ struct SettingsToggleRow: View {
 
     var body: some View {
         SettingsRow(title: title, subtitle: subtitle, showDivider: showDivider) {
-            Toggle("", isOn: $isOn)
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
+            SettingsSwitch(isOn: $isOn)
+                .accessibilityLabel(title)
         }
     }
 }
 
-/// A picker row for settings (Raycast style: text + arrow, light gray background on hover)
-struct SettingsPickerRow<T: Hashable>: View {
-    let icon: String?
-    let iconColor: Color
+struct SettingsPickerRow<Value: Hashable>: View {
     let title: String
     let subtitle: String?
-    @Binding var selection: T
-    let options: [(T, String)]
+    @Binding var selection: Value
+    let options: [SettingsMenuOption<Value>]
+    var unlistedSelectionTitle: String?
     let showDivider: Bool
 
     init(
-        icon: String? = nil,
-        iconColor: Color = SettingsColors.accent,
         title: String,
         subtitle: String? = nil,
-        selection: Binding<T>,
-        options: [(T, String)],
+        selection: Binding<Value>,
+        options: [(Value, String)],
+        unlistedSelectionTitle: String? = nil,
         showDivider: Bool = true
     ) {
-        self.icon = icon
-        self.iconColor = iconColor
         self.title = title
         self.subtitle = subtitle
         self._selection = selection
-        self.options = options
+        self.options = options.map { SettingsMenuOption($0.0, $0.1) }
+        self.unlistedSelectionTitle = unlistedSelectionTitle
+        self.showDivider = showDivider
+    }
+
+    init(
+        title: String,
+        subtitle: String? = nil,
+        selection: Binding<Value>,
+        items: [SettingsMenuOption<Value>],
+        unlistedSelectionTitle: String? = nil,
+        showDivider: Bool = true
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self._selection = selection
+        self.options = items
+        self.unlistedSelectionTitle = unlistedSelectionTitle
         self.showDivider = showDivider
     }
 
     var body: some View {
         SettingsRow(title: title, subtitle: subtitle, showDivider: showDivider) {
-            SettingsMenuPicker(selection: $selection, options: options)
-        }
-    }
-}
-
-/// Subdued button style: no fill, light gray on hover, slightly darker when pressed. For menu pickers and trailing icon buttons.
-struct SettingsQuietButtonStyle: ButtonStyle {
-    /// e.g. keeps the pressed-state fill while a dropdown menu is open
-    var isActive = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        SettingsQuietButtonBody(configuration: configuration, isActive: isActive)
-    }
-
-    private struct SettingsQuietButtonBody: View {
-        let configuration: ButtonStyleConfiguration
-        let isActive: Bool
-        @State private var isHovered = false
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(configuration.isPressed || isActive ? SettingsColors.sidebarSelected : (isHovered ? SettingsColors.sidebarHover : .clear))
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .opacity(isEnabled ? 1 : 0.45)
-                .onHover { hovering in
-                    withAnimation(SettingsMotion.hover) {
-                        isHovered = hovering
-                    }
-                }
-                .animation(SettingsMotion.hover, value: configuration.isPressed)
-        }
-    }
-}
-
-/// Small square icon button at a row end / beside a group title (Raycast style gray background).
-struct SettingsIconButton: View {
-    let systemName: String
-    let help: String
-    var size: CGFloat = 24
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(SettingsColors.textPrimary)
-                .frame(width: size, height: size)
-                .background {
-                    RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
-                        .fill(isHovered ? SettingsColors.sidebarSelected : SettingsColors.surfaceVariant)
-                }
-                .contentShape(RoundedRectangle(cornerRadius: size * 0.29, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .onHover { hovering in
-            withAnimation(SettingsMotion.hover) {
-                isHovered = hovering
-            }
+            SettingsMenuPicker(selection: $selection, items: options, unlistedSelectionTitle: unlistedSelectionTitle)
+                .accessibilityLabel(title)
         }
     }
 }
 
 struct SettingsButtonRow: View {
-    let icon: String?
-    let iconColor: Color
     let title: String
     let subtitle: String?
     let buttonTitle: String
-    let buttonStyle: ButtonStyleType
+    let role: SettingsButtonStyle.Role
     let showDivider: Bool
     let action: () -> Void
 
-    enum ButtonStyleType {
-        case normal
-        case destructive
-    }
-
     init(
-        icon: String? = nil,
-        iconColor: Color = SettingsColors.accent,
         title: String,
         subtitle: String? = nil,
         buttonTitle: String,
-        buttonStyle: ButtonStyleType = .normal,
+        role: SettingsButtonStyle.Role = .secondary,
         showDivider: Bool = true,
         action: @escaping () -> Void
     ) {
-        self.icon = icon
-        self.iconColor = iconColor
         self.title = title
         self.subtitle = subtitle
         self.buttonTitle = buttonTitle
-        self.buttonStyle = buttonStyle
+        self.role = role
         self.showDivider = showDivider
         self.action = action
     }
 
     var body: some View {
         SettingsRow(title: title, subtitle: subtitle, showDivider: showDivider) {
-            Button(role: buttonStyle == .destructive ? .destructive : nil, action: action) {
-                Text(buttonTitle)
-                    .foregroundStyle(buttonStyle == .destructive ? Color.red : SettingsColors.textPrimary)
-            }
-            .buttonStyle(.bordered)
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(2)
+            Button(buttonTitle, action: action)
+                .buttonStyle(SettingsButtonStyle(role: role))
+                .fixedSize()
         }
     }
 }
 
+/// A row whose control is too wide to sit beside its title: the title, then the control under it.
+struct SettingsStackedRow<Content: View>: View {
+    let title: String
+    let subtitle: String?
+    let showDivider: Bool
+    let content: Content
+
+    init(title: String, subtitle: String? = nil, showDivider: Bool = true, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.showDivider = showDivider
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsRowText(title: title, subtitle: subtitle)
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+            .padding(.vertical, 12)
+            .settingsAnchor(title, cornerRadius: SettingsMetrics.groupRadius - 4)
+
+            if showDivider {
+                SettingsDivider()
+            }
+        }
+    }
+}
+
+/// A read-only value on the right of a row.
+struct SettingsValueRow: View {
+    let title: String
+    var subtitle: String?
+    let value: String
+    var monospaced = false
+    var showDivider = true
+
+    var body: some View {
+        SettingsRow(title: title, subtitle: subtitle, showDivider: showDivider) {
+            Text(value)
+                .font(monospaced ? .system(size: SettingsMetrics.titleFontSize, design: .monospaced) : .system(size: SettingsMetrics.titleFontSize))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// A row that opens something: a page further in (chevron) or a link (arrow out).
+struct SettingsLinkRow: View {
+    let title: String
+    var subtitle: String?
+    var value: String?
+    var icon: SettingsItemIcon?
+    var opensExternally = false
+    var showDivider = true
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: SettingsMetrics.rowSpacing) {
+                    if let icon {
+                        icon
+                    }
+                    SettingsRowText(title: title, subtitle: subtitle)
+                    Spacer(minLength: SettingsMetrics.rowSpacing)
+                    if let value {
+                        Text(value)
+                            .font(.system(size: SettingsMetrics.titleFontSize))
+                            .foregroundStyle(SettingsColors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Image(systemName: opensExternally ? "arrow.up.right" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SettingsColors.textTertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                .padding(.vertical, SettingsMetrics.rowVerticalPadding)
+                .frame(minHeight: SettingsMetrics.rowMinHeight)
+                .background {
+                    RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius - 4, style: .continuous)
+                        .fill(isHovered ? SettingsColors.sidebarHover : .clear)
+                        .padding(4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .settingsAnchor(title, cornerRadius: SettingsMetrics.groupRadius - 4)
+
+            if showDivider {
+                SettingsDivider()
+            }
+        }
+    }
+}
+
+/// A row of a list (an account, an app, a plugin, a device): icon, title and grey line, controls on the right.
+struct SettingsItemRow<Trailing: View>: View {
+    let icon: SettingsItemIcon?
+    let title: String
+    var subtitle: String?
+    var isDimmed = false
+    var showDivider = true
+    let trailing: Trailing
+
+    init(
+        icon: SettingsItemIcon?,
+        title: String,
+        subtitle: String? = nil,
+        isDimmed: Bool = false,
+        showDivider: Bool = true,
+        @ViewBuilder trailing: () -> Trailing
+    ) {
+        self.icon = icon
+        self.title = title
+        self.subtitle = subtitle
+        self.isDimmed = isDimmed
+        self.showDivider = showDivider
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: SettingsMetrics.rowSpacing) {
+                if let icon {
+                    icon
+                        .opacity(isDimmed ? 0.5 : 1)
+                }
+                SettingsRowText(
+                    title: title,
+                    subtitle: subtitle,
+                    titleColor: isDimmed ? SettingsColors.textSecondary : SettingsColors.textPrimary
+                )
+                .layoutPriority(1)
+                Spacer(minLength: SettingsMetrics.rowSpacing)
+                trailing
+            }
+            .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+            .padding(.vertical, 9)
+            .frame(minHeight: 50)
+            .settingsAnchor(title, cornerRadius: SettingsMetrics.groupRadius - 4)
+
+            if showDivider {
+                SettingsDivider()
+            }
+        }
+    }
+}
+
+extension SettingsItemRow where Trailing == EmptyView {
+    init(icon: SettingsItemIcon?, title: String, subtitle: String? = nil, isDimmed: Bool = false, showDivider: Bool = true) {
+        self.init(icon: icon, title: title, subtitle: subtitle, isDimmed: isDimmed, showDivider: showDivider) { EmptyView() }
+    }
+}
+
+/// Icon at the start of a list row.
+struct SettingsItemIcon: View {
+    enum Source {
+        /// An app's icon, found by bundle identifier or path; falls back to the symbol.
+        case app(bundleIdentifier: String?, path: String?, fallbackSymbol: String)
+        /// The icon of the first of these apps that is installed, else the fallback tile.
+        case firstApp(bundleIdentifiers: [String], fallback: SettingsItemIconFallback)
+        /// A symbol on a colored tile.
+        case tile(symbol: String, top: String, bottom: String)
+        /// A grey symbol without a tile.
+        case symbol(String)
+        case image(NSImage)
+    }
+
+    let source: Source
+    var size: CGFloat = SettingsMetrics.itemIconSize
+
+    var body: some View {
+        Group {
+            switch source {
+            case .app(let bundleIdentifier, let path, let fallbackSymbol):
+                if let image = SettingsAppIcons.icon(bundleIdentifier: bundleIdentifier, path: path) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    SettingsSymbolTile(symbol: fallbackSymbol, top: "8E8E93", bottom: "636366", size: size)
+                }
+            case .firstApp(let identifiers, let fallback):
+                if let image = identifiers.lazy.compactMap({ SettingsAppIcons.icon(bundleIdentifier: $0, path: nil) }).first {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        // App icons carry a transparent margin; scale so their tile matches the others.
+                        .scaleEffect(1.2)
+                } else {
+                    fallback.view(size: size)
+                }
+            case .tile(let symbol, let top, let bottom):
+                SettingsSymbolTile(symbol: symbol, top: top, bottom: bottom, size: size)
+            case .symbol(let name):
+                Image(systemName: name)
+                    .font(.system(size: size * 0.62, weight: .regular))
+                    .foregroundStyle(SettingsColors.textSecondary)
+            case .image(let image):
+                Image(nsImage: image)
+                    .resizable()
+                    .renderingMode(image.isTemplate ? .template : .original)
+                    .aspectRatio(contentMode: .fit)
+                    .foregroundStyle(SettingsColors.textPrimary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// What stands in for an app icon when the app is not installed.
+enum SettingsItemIconFallback {
+    case tile(symbol: String, top: String, bottom: String)
+    case asset(String, background: String)
+
+    @ViewBuilder
+    func view(size: CGFloat) -> some View {
+        switch self {
+        case .tile(let symbol, let top, let bottom):
+            SettingsSymbolTile(symbol: symbol, top: top, bottom: bottom, size: size)
+        case .asset(let name, let background):
+            let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            shape
+                .fill(Color(hex: background))
+                .overlay {
+                    Image(name)
+                        .resizable()
+                        .renderingMode(.template)
+                        .aspectRatio(contentMode: .fit)
+                        .foregroundStyle(.white)
+                        .padding(size * 0.2)
+                }
+                .overlay { shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5) }
+        }
+    }
+}
+
+/// A symbol on a small rounded tile with a vertical gradient.
+struct SettingsSymbolTile: View {
+    let symbol: String
+    let top: String
+    let bottom: String
+    var size: CGFloat = SettingsMetrics.itemIconSize
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        shape
+            .fill(LinearGradient(colors: [Color(hex: top), Color(hex: bottom)], startPoint: .top, endPoint: .bottom))
+            .overlay { shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5) }
+            .overlay {
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+    }
+}
+
+/// Shortcut reference: what a key combination does, its keys on the right.
+struct SettingsKeysRow: View {
+    let title: String
+    let keys: [String]
+    var showDivider = true
+
+    var body: some View {
+        SettingsRow(title: title, showDivider: showDivider) {
+            HStack(spacing: 4) {
+                ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                    SettingsKeycap(symbol: key, size: 11.5)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(keys.joined(separator: " "))
+        }
+    }
+}
+
+/// A short grey note inside a card.
 struct SettingsHintRow: View {
     let text: String
     let showDivider: Bool
@@ -762,176 +982,221 @@ struct SettingsHintRow: View {
     }
 }
 
-/// A content container with consistent padding for card content
-struct SettingsCardContent<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
-            .padding(.vertical, 12)
-    }
-}
-
-/// Input field appearance inside cards: light gray rounded background.
-private struct SettingsFieldChrome: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(SettingsColors.surfaceVariant)
-            }
-    }
-}
-
-/// A TextField without focus ring using NSTextField
-struct SettingsTextField: View {
-    let placeholder: String
-    @Binding var text: String
-
-    var body: some View {
-        SettingsPlainTextField(placeholder: placeholder, text: $text)
-            .modifier(SettingsFieldChrome())
-    }
-}
-
-private struct SettingsPlainTextField: NSViewRepresentable {
-    let placeholder: String
-    @Binding var text: String
-
-    func makeNSView(context: Context) -> NSTextField {
-        let textField = NSTextField()
-        textField.placeholderString = placeholder
-        textField.stringValue = text
-        textField.delegate = context.coordinator
-        textField.isBordered = false
-        textField.drawsBackground = false
-        textField.focusRingType = .none
-        textField.font = .systemFont(ofSize: 13)
-        textField.textColor = .labelColor
-        return textField
-    }
-
-    func updateNSView(_ nsView: NSTextField, context: Context) {
-        if nsView.stringValue != text {
-            nsView.stringValue = text
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-
-    class Coordinator: NSObject, NSTextFieldDelegate {
-        var parent: SettingsPlainTextField
-
-        init(_ parent: SettingsPlainTextField) {
-            self.parent = parent
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            if let textField = obj.object as? NSTextField {
-                parent.text = textField.stringValue
-            }
-        }
-    }
-}
-
-/// A number TextField without focus ring
-struct SettingsNumberField: View {
-    @Binding var value: Int
-
-    var body: some View {
-        SettingsPlainNumberField(value: $value)
-            .modifier(SettingsFieldChrome())
-    }
-}
-
-private struct SettingsPlainNumberField: NSViewRepresentable {
-    @Binding var value: Int
-
-    func makeNSView(context: Context) -> NSTextField {
-        let textField = NSTextField()
-        textField.stringValue = "\(value)"
-        textField.delegate = context.coordinator
-        textField.isBordered = false
-        textField.drawsBackground = false
-        textField.focusRingType = .none
-        textField.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        textField.textColor = .labelColor
-        textField.alignment = .center
-        return textField
-    }
-
-    func updateNSView(_ nsView: NSTextField, context: Context) {
-        if nsView.stringValue != "\(value)" {
-            nsView.stringValue = "\(value)"
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-
-    class Coordinator: NSObject, NSTextFieldDelegate {
-        var parent: SettingsPlainNumberField
-
-        init(_ parent: SettingsPlainNumberField) {
-            self.parent = parent
-        }
-
-        func controlTextDidChange(_ obj: Notification) {
-            if let textField = obj.object as? NSTextField,
-               let intValue = Int(textField.stringValue) {
-                parent.value = intValue
-            }
-        }
-    }
-}
-
-struct SettingsInfoContent: View {
-    let icon: String
-    let iconColor: Color
+/// The only row of an empty list.
+struct SettingsEmptyRow: View {
     let title: String
-    let items: [String]
+    var subtitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SettingsColors.textSecondary)
-                Text(title)
-                    .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
-                    .foregroundStyle(SettingsColors.textPrimary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(items, id: \.self) { item in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text("•")
-                            .foregroundStyle(SettingsColors.textTertiary)
-                        Text(item)
-                            .font(.system(size: 12))
-                            .foregroundStyle(SettingsColors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: SettingsMetrics.titleFontSize))
+                .foregroundStyle(SettingsColors.textSecondary)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: SettingsMetrics.subtitleFontSize))
+                    .foregroundStyle(SettingsColors.textTertiary)
+                    .multilineTextAlignment(.center)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(SettingsMetrics.rowHorizontalPadding)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+        .padding(.vertical, 18)
     }
 }
 
-// MARK: - App Icon View
+/// "+ Add …" at the end of a list.
+struct SettingsAddRowLabel: View {
+    let title: String
+    var isOpen = false
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: SettingsMetrics.rowSpacing) {
+            Image(systemName: "plus")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .frame(width: SettingsMetrics.itemIconSize, height: SettingsMetrics.itemIconSize)
+            Text(title)
+                .font(.system(size: SettingsMetrics.titleFontSize))
+                .foregroundStyle(SettingsColors.textPrimary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+        .frame(height: 44)
+        .background {
+            RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius - 4, style: .continuous)
+                .fill(isOpen ? SettingsColors.sidebarSelected : (isHovered ? SettingsColors.sidebarHover : .clear))
+                .padding(4)
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// A notice inside a card, or on its own between sections.
+struct SettingsBanner<Actions: View>: View {
+    enum Kind {
+        case warning
+        case info
+    }
+
+    let kind: Kind
+    var title: String?
+    let message: String
+    let actions: Actions
+
+    init(_ kind: Kind, title: String? = nil, message: String, @ViewBuilder actions: () -> Actions) {
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.actions = actions()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: kind == .warning ? "exclamationmark.triangle" : "info.circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(kind == .warning ? SettingsColors.warning : SettingsColors.textSecondary)
+                .frame(width: 16)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 6) {
+                if let title {
+                    Text(title)
+                        .font(.system(size: SettingsMetrics.titleFontSize, weight: .medium))
+                        .foregroundStyle(SettingsColors.textPrimary)
+                }
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(SettingsColors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                actions
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(kind == .warning ? SettingsColors.warningFill : SettingsColors.surfaceVariant)
+        }
+        .overlay {
+            if kind == .warning {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(SettingsColors.warningStroke, lineWidth: 1)
+            }
+        }
+    }
+}
+
+extension SettingsBanner where Actions == EmptyView {
+    init(_ kind: Kind, title: String? = nil, message: String) {
+        self.init(kind, title: title, message: message) { EmptyView() }
+    }
+}
+
+/// A dot and a word for the state of a service.
+struct SettingsStatusLabel: View {
+    enum State {
+        case on
+        case off
+        case working
+        case warning
+    }
+
+    let state: State
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if state == .working {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Circle()
+                    .fill(color)
+                    .frame(width: 7, height: 7)
+            }
+            Text(text)
+                .font(.system(size: SettingsMetrics.titleFontSize))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .on: return SettingsColors.success
+        case .off: return Color(nsColor: .tertiaryLabelColor)
+        case .working: return SettingsColors.textTertiary
+        case .warning: return SettingsColors.warning
+        }
+    }
+}
+
+// MARK: - Icons
+
+/// App icons for list rows, cached by bundle identifier or path.
+@MainActor
+enum SettingsAppIcons {
+    private static var cache: [String: NSImage?] = [:]
+
+    static func icon(bundleIdentifier: String?, path: String?) -> NSImage? {
+        let key = (bundleIdentifier ?? "") + "|" + (path ?? "")
+        if let cached = cache[key] { return cached }
+        var image: NSImage?
+        if let path, FileManager.default.fileExists(atPath: path) {
+            image = IconCache.shared.icon(forFile: path)
+        } else if let bundleIdentifier,
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            image = IconCache.shared.icon(forFile: url.path)
+        }
+        cache[key] = image
+        return image
+    }
+}
+
+/// Sidebar and header icon: a rounded tile with a symbol, or the app icon for About.
+struct SettingsTabIcon: View {
+    let tab: SettingsTab
+    let size: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        switch tab.tile {
+        case .appIcon:
+            AppIconView(size: size + 2)
+                .frame(width: size, height: size)
+        case .neutral:
+            shape
+                .fill(LinearGradient(
+                    colors: [Color(light: "FFFFFF", dark: "6A6A70"), Color(light: "E6E6E9", dark: "48484D")],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ))
+                .overlay {
+                    shape.strokeBorder(Color(lightOpacity: 0.10, darkOpacity: 0.10), lineWidth: 0.5)
+                }
+                .overlay {
+                    Image(systemName: tab.icon)
+                        .font(.system(size: size * 0.52, weight: .semibold))
+                        .foregroundStyle(Color(light: "48484D", dark: "F2F2F7"))
+                }
+                .frame(width: size, height: size)
+        case .gradient(let top, let bottom):
+            shape
+                .fill(LinearGradient(colors: [Color(hex: top), Color(hex: bottom)], startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5)
+                }
+                .overlay {
+                    Image(systemName: tab.icon)
+                        .font(.system(size: size * 0.52, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: size, height: size)
+        }
+    }
+}
 
 struct AppIconView: View {
     let size: CGFloat
@@ -945,7 +1210,6 @@ struct AppIconView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: size, height: size)
             } else {
-                // Fallback to system icon
                 ZStack {
                     RoundedRectangle(cornerRadius: size * 0.22)
                         .fill(LinearGradient(
@@ -964,7 +1228,6 @@ struct AppIconView: View {
     }
 
     private func loadAppIcon() -> NSImage? {
-        // Try to load from AppIconPNG directory first
         if let resourcePath = Bundle.main.resourcePath {
             let iconPath = (resourcePath as NSString).appendingPathComponent("AppIconPNG/AppIcon.png")
             if FileManager.default.fileExists(atPath: iconPath),
@@ -974,7 +1237,6 @@ struct AppIconView: View {
             }
         }
 
-        // Fallback to app icon from bundle
         if let iconName = Bundle.main.infoDictionary?["CFBundleIconFile"] as? String,
            let iconPath = Bundle.main.path(forResource: iconName, ofType: "icns"),
            let image = NSImage(contentsOfFile: iconPath) {
@@ -982,7 +1244,6 @@ struct AppIconView: View {
             return image
         }
 
-        // Try NSApp icon
         guard let appIcon = NSApp.applicationIconImage else { return nil }
         appIcon.isTemplate = false
         return appIcon

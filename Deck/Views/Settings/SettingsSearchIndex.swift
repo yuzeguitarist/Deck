@@ -10,16 +10,13 @@ struct SettingsSearchEntry: Identifiable, Hashable {
     let tab: SettingsTab
     let title: String
     let subtitle: String?
-    /// AI settings entries exist only while their provider is selected; search must not silently change the user's provider.
-    let aiProviders: Set<AIProviderType>?
 
     var id: String { tab.rawValue + "|" + title }
 
-    init(_ tab: SettingsTab, _ title: String, _ subtitle: String? = nil, aiProviders: Set<AIProviderType>? = nil) {
+    init(_ tab: SettingsTab, _ title: String, _ subtitle: String? = nil) {
         self.tab = tab
         self.title = title
         self.subtitle = subtitle
-        self.aiProviders = aiProviders
     }
 }
 
@@ -85,6 +82,14 @@ enum SettingsSearchIndex {
                   NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission")),
             .init(.keyboard, NSLocalizedString("双击 Command 显示/隐藏", comment: "Double tap Command"),
                   NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission")),
+            .init(.keyboard, NSLocalizedString("标准快捷键", comment: "Settings section: Standard Shortcuts")),
+            .init(.keyboard, NSLocalizedString("主面板数字快贴修饰键", comment: "Main panel quick paste modifier title"),
+                  NSLocalizedString("用于 Command + P 面板内 1-9 快速粘贴；队列模式下同样用于选择/取消", comment: "Main panel quick paste modifier subtitle")),
+            .init(.keyboard, NSLocalizedString("模拟键盘输入粘贴", comment: "Typing paste setting title")),
+            .init(.keyboard, NSLocalizedString("队列模式", comment: "Settings section: Queue Mode")),
+            .init(.keyboard, NSLocalizedString("数字映射起点", comment: "Queue mode quick select anchor title")),
+            .init(.keyboard, NSLocalizedString("依次粘贴快捷键", comment: "Queue paste shortcut title"),
+                  NSLocalizedString("清空即关闭；关闭后可把 ⌘⇧V 设为显示/隐藏 Deck", comment: "Queue paste shortcut subtitle")),
             .init(.keyboard, NSLocalizedString("VIM 模式", comment: "Settings section: VIM Mode")),
             .init(.keyboard, NSLocalizedString("启用 Vim 风格导航", comment: "Enable Vim navigation"),
                   NSLocalizedString("为开发者设计的高效导航方式", comment: "Vim navigation subtitle")),
@@ -92,16 +97,6 @@ enum SettingsSearchIndex {
                   NSLocalizedString("打开面板后直接输入搜索，按 Esc 回到普通模式且保留输入", comment: "Vim insert mode description")),
             .init(.keyboard, NSLocalizedString("j/k 竖版导航方向", comment: "Vim vertical direction setting title"),
                   NSLocalizedString("仅影响竖版模式中的 j/k；横版继续按应用默认逻辑", comment: "Vim vertical direction setting subtitle")),
-            .init(.keyboard, NSLocalizedString("模拟键盘输入粘贴", comment: "Typing paste setting title")),
-            .init(.keyboard, NSLocalizedString("快捷键", comment: "Shortcut")),
-            .init(.keyboard, NSLocalizedString("标准快捷键", comment: "Settings section: Standard Shortcuts")),
-            .init(.keyboard, NSLocalizedString("主面板数字快贴修饰键", comment: "Main panel quick paste modifier title"),
-                  NSLocalizedString("用于 Command + P 面板内 1-9 快速粘贴；队列模式下同样用于选择/取消", comment: "Main panel quick paste modifier subtitle")),
-            .init(.keyboard, NSLocalizedString("队列模式", comment: "Settings section: Queue Mode")),
-            .init(.keyboard, NSLocalizedString("数字映射起点", comment: "Queue mode quick select anchor title"),
-                  NSLocalizedString("只影响队列模式下 1-9 的选择/取消逻辑", comment: "Queue mode quick select anchor subtitle")),
-            .init(.keyboard, NSLocalizedString("依次粘贴快捷键", comment: "Queue paste shortcut title"),
-                  NSLocalizedString("清空即关闭；关闭后可把 ⌘⇧V 设为显示/隐藏 Deck", comment: "Queue paste shortcut subtitle")),
 
             // privacy
             .init(.privacy, NSLocalizedString("隐私选项", comment: "Settings section: Privacy Options")),
@@ -117,27 +112,29 @@ enum SettingsSearchIndex {
                   NSLocalizedString("检测到银行卡号时不保存（使用 Luhn 算法校验）", comment: "Bank card detection subtitle")),
             .init(.privacy, NSLocalizedString("证件号检测", comment: "Identity number detection"),
                   NSLocalizedString("检测身份证/护照/SSN 等证件号时不保存", comment: "Identity number detection subtitle")),
-            .init(.privacy, NSLocalizedString("分析数据", comment: "Settings section: Analytics data")),
-            .init(.privacy, NSLocalizedString("上传分析数据", comment: "Upload analytics data"),
-                  NSLocalizedString("每天 15:00 自动上传分析数据（用于定位稳定性问题）", comment: "Auto upload analytics data daily at 3 PM")),
+            .init(.privacy, NSLocalizedString("忽略应用程序", comment: "Settings section: Ignored Apps"),
+                  NSLocalizedString("不要保存从以下应用程序复制的内容。", comment: "Don't save content copied from these apps.")),
             .init(.privacy, NSLocalizedString("生物识别保护", comment: "Settings section: Biometric Protection")),
             .init(.privacy, NSLocalizedString("每次打开都需要验证", comment: "Require auth every time")),
-            .init(.privacy, NSLocalizedString("安全状态", comment: "Settings section: Security Status")),
             .init(.privacy, NSLocalizedString("数据已加密保护", comment: "Data encrypted"),
                   NSLocalizedString("所有剪贴板历史已使用 AES-256 加密", comment: "AES-256 encryption")),
             .init(.privacy, NSLocalizedString("删除加密密钥", comment: "Delete encryption key"),
                   NSLocalizedString("这将解密所有数据", comment: "This will decrypt all data")),
             .init(.privacy, NSLocalizedString("隐写密钥", comment: "Settings section: Steganography key")),
             .init(.privacy, NSLocalizedString("共享口令", comment: "Shared passphrase")),
+            .init(.privacy, NSLocalizedString("分析数据", comment: "Settings section: Analytics data")),
+            .init(.privacy, NSLocalizedString("上传分析数据", comment: "Upload analytics data"),
+                  NSLocalizedString("每天 15:00 自动上传分析数据（用于定位稳定性问题）", comment: "Auto upload analytics data daily at 3 PM")),
 
             // storage
             .init(.storage, NSLocalizedString("存储信息", comment: "Settings section: Storage Info")),
-            .init(.storage, NSLocalizedString("存储位置", comment: "Storage location")),
+            .init(.storage, NSLocalizedString("剪贴板条目", comment: "Clipboard items")),
+            .init(.storage, NSLocalizedString("占用空间", comment: "Storage used")),
             .init(.storage, NSLocalizedString("历史保留", comment: "Settings section: History Retention")),
             .init(.storage, NSLocalizedString("保留时长", comment: "Retention period")),
             .init(.storage, NSLocalizedString("整理与自检", comment: "Settings section: Maintenance")),
-            .init(.storage, NSLocalizedString("一键整理", comment: "Run maintenance")),
-            .init(.storage, NSLocalizedString("撤回上次整理", comment: "Undo maintenance")),
+            .init(.storage, NSLocalizedString("一键整理", comment: "Run maintenance"),
+                  NSLocalizedString("清理过期/失效记录并优化数据库", comment: "Maintenance summary")),
             .init(.storage, NSLocalizedString("使用自定义存储位置", comment: "Use custom storage location"),
                   NSLocalizedString("将数据存储到外置磁盘或云同步文件夹", comment: "Custom storage subtitle")),
             .init(.storage, NSLocalizedString("数据库自救备份", comment: "Settings section: Recovery backup")),
@@ -154,39 +151,25 @@ enum SettingsSearchIndex {
                   NSLocalizedString("从备份文件恢复", comment: "Restore from backup")),
             .init(.storage, NSLocalizedString("清除所有数据", comment: "Clear all data"),
                   NSLocalizedString("删除全部剪贴板历史", comment: "Delete all clipboard history")),
-            .init(.storage, NSLocalizedString("统计", comment: "Statistics title")),
-            .init(.storage, NSLocalizedString("内容类型分布", comment: "Content type distribution")),
-            .init(.storage, NSLocalizedString("常用应用", comment: "Top apps")),
-            .init(.storage, NSLocalizedString("最近 7 天活动", comment: "Last 7 days activity")),
 
             // about
-            .init(.about, NSLocalizedString("快捷键", comment: "About: Shortcuts")),
-            .init(.about, NSLocalizedString("支持作者", comment: "About: Support author section")),
-            .init(.about, NSLocalizedString("官网支持开发", comment: "About: Support on website title"),
-                  NSLocalizedString("在官网查看定价与支持选项", comment: "About: Support on website subtitle")),
-            .init(.about, NSLocalizedString("GitHub", comment: "About: GitHub repository link title"),
-                  NSLocalizedString("在 GitHub 查看源码并加星", comment: "About: GitHub repository link subtitle")),
             .init(.about, NSLocalizedString("更新与反馈", comment: "About: Updates & Feedback")),
             .init(.about, NSLocalizedString("检查更新", comment: "About: Check for updates title"),
                   NSLocalizedString("每日 20:00 自动检查更新", comment: "About: Auto update schedule")),
-            .init(.about, NSLocalizedString("问卷调查", comment: "About: Survey title"),
-                  NSLocalizedString("花 1 分钟告诉我们您的使用体验，帮助我们改进服务质量", comment: "About: Survey subtitle")),
+            .init(.about, NSLocalizedString("问卷调查", comment: "About: Survey title")),
             .init(.about, NSLocalizedString("提交反馈", comment: "About: Submit feedback title")),
+            .init(.about, NSLocalizedString("支持作者", comment: "About: Support author section")),
+            .init(.about, NSLocalizedString("官网支持开发", comment: "About: Support on website title")),
+            .init(.about, NSLocalizedString("GitHub", comment: "About: GitHub repository link title")),
 
             // aiAssistant
-            .init(.aiAssistant, NSLocalizedString("提供商", comment: "AI settings section: Providers")),
-            .init(.aiAssistant, NSLocalizedString("配置项", comment: "AI settings section: Configuration")),
-            .init(.aiAssistant, NSLocalizedString("账户状态", comment: "AI settings: account status"), aiProviders: [.chatgpt]),
-            .init(.aiAssistant, NSLocalizedString("默认模型", comment: "AI settings: default model"),
-                  NSLocalizedString("模型可用性取决于当前 ChatGPT 账户。也可手动输入模型 ID。", comment: "AI settings: ChatGPT model availability"), aiProviders: [.chatgpt]),
-            .init(.aiAssistant, NSLocalizedString("API 接口地址", comment: "AI settings: API base URL"), aiProviders: [.openaiAPI, .anthropic]),
-            .init(.aiAssistant, NSLocalizedString("API Token", comment: "AI settings: API token"), aiProviders: [.openaiAPI, .anthropic]),
-            .init(.aiAssistant, NSLocalizedString("模型名称", comment: "AI settings: model name"), aiProviders: [.openaiAPI, .anthropic, .ollama]),
-            .init(.aiAssistant, NSLocalizedString("本地客户端", comment: "AI settings: local client"), aiProviders: [.ollama]),
-            .init(.aiAssistant, NSLocalizedString("本地 API 地址", comment: "AI settings: local API URL"), aiProviders: [.ollama]),
-            .init(.aiAssistant, NSLocalizedString("API Token（可选）", comment: "AI settings: optional token"), aiProviders: [.ollama]),
-            .init(.aiAssistant, NSLocalizedString("模型探测", comment: "AI settings: model discovery"), aiProviders: [.openaiAPI, .anthropic, .ollama]),
-            .init(.aiAssistant, NSLocalizedString("快捷键", comment: "AI settings section: shortcut")),
+            .init(.aiAssistant, NSLocalizedString("账户", comment: "AI settings section: accounts"),
+                  "Claude ChatGPT Cursor Gemini OpenRouter Anthropic OpenAI Ollama LM Studio"),
+            .init(.aiAssistant, NSLocalizedString("默认模型", comment: "AI settings section: default models")),
+            .init(.aiAssistant, NSLocalizedString("对话", comment: "AI settings: chat model"),
+                  NSLocalizedString("AI 聊天窗口和命令行里的对话", comment: "AI settings: chat model subtitle")),
+            .init(.aiAssistant, NSLocalizedString("智能规则", comment: "Settings tab: Smart Rules"),
+                  NSLocalizedString("规则里的 AI 动作", comment: "AI settings: rules model subtitle")),
             .init(.aiAssistant, NSLocalizedString("AI 聊天窗口", comment: "AI settings: chat window shortcut"),
                   NSLocalizedString("默认 Option + Shift + Space", comment: "AI settings: default shortcut hint")),
             .init(.aiAssistant, NSLocalizedString("记忆", comment: "AI settings section: memory")),
@@ -194,50 +177,53 @@ enum SettingsSearchIndex {
             .init(.aiAssistant, NSLocalizedString("会话长上下文", comment: "AI settings section: session context")),
             .init(.aiAssistant, NSLocalizedString("加密长上下文", comment: "AI settings: session context toggle title")),
 
+            // smartRules
+            .init(.smartRules, NSLocalizedString("规则", comment: "Smart rules: list section")),
+            .init(.smartRules, NSLocalizedString("使用指南", comment: "Smart rules: usage guide title")),
+
+            // templateLibrary
+            .init(.templateLibrary, NSLocalizedString("模版库", comment: "Template Library")),
+
             // cursorAssistant
             .init(.cursorAssistant, NSLocalizedString("基本设置", comment: "Settings section: Basic Settings")),
-            .init(.cursorAssistant, NSLocalizedString("启用光标助手", comment: "Enable Cursor Assistant"),
-                  NSLocalizedString("快速敲击触发键三次唤起助手", comment: "Trigger by tapping key three times")),
+            .init(.cursorAssistant, NSLocalizedString("启用光标助手", comment: "Enable Cursor Assistant")),
             .init(.cursorAssistant, NSLocalizedString("触发键", comment: "Trigger key")),
             .init(.cursorAssistant, NSLocalizedString("自定义触发键", comment: "Custom trigger shortcut"),
                   NSLocalizedString("点一下后按组合键，例如 Command + K", comment: "Tap once then press a key combo")),
-            .init(.cursorAssistant, NSLocalizedString("使用说明", comment: "Settings section: Usage Instructions")),
-            .init(.cursorAssistant, NSLocalizedString("快捷键", comment: "Settings section: Shortcuts")),
+            .init(.cursorAssistant, NSLocalizedString("触发词", comment: "Trigger word")),
+            .init(.cursorAssistant, NSLocalizedString("内置触发词", comment: "Settings section: Built-in Triggers")),
 
             // contextAware
-            .init(.contextAware, NSLocalizedString("功能设置", comment: "Feature Settings")),
-            .init(.contextAware, NSLocalizedString("启用上下文感知", comment: "Enable Context Aware"),
-                  NSLocalizedString("在 Xcode 中优先显示代码，在 Photoshop 中优先显示图片和颜色", comment: "Prioritize code in Xcode, images and colors in Photoshop")),
+            .init(.contextAware, NSLocalizedString("启用上下文感知", comment: "Enable Context Aware")),
+            .init(.contextAware, NSLocalizedString("应用配置", comment: "App Preferences")),
 
             // scriptPlugins
-            .init(.scriptPlugins, NSLocalizedString("操作", comment: "Actions")),
+            .init(.scriptPlugins, NSLocalizedString("已安装插件", comment: "Installed plugins")),
+            .init(.scriptPlugins, NSLocalizedString("浏览插件商店", comment: "Script plugins: browse the store")),
             .init(.scriptPlugins, NSLocalizedString("打开脚本目录", comment: "Open scripts directory")),
-            .init(.scriptPlugins, NSLocalizedString("刷新插件列表", comment: "Reload plugins"),
-                  NSLocalizedString("重新扫描脚本目录", comment: "Rescan scripts directory")),
+            .init(.scriptPlugins, NSLocalizedString("创建脚本插件", comment: "Creating script plugins")),
+            .init(.scriptPlugins, NSLocalizedString("执行超时", comment: "Execution timeout")),
             .init(.scriptPlugins, NSLocalizedString("最大输入/输出长度", comment: "Max input/output length")),
 
             // cliBridge
-            .init(.cliBridge, NSLocalizedString("服务设置", comment: "Deck CLI settings section")),
-            .init(.cliBridge, NSLocalizedString("启用 Deck CLI", comment: "Enable Deck CLI"),
-                  NSLocalizedString("允许 deckclip 命令行工具与 Deck 通信", comment: "Deck CLI toggle subtitle")),
+            .init(.cliBridge, NSLocalizedString("启用 Deck CLI", comment: "Enable Deck CLI")),
+            .init(.cliBridge, NSLocalizedString("快速上手", comment: "Deck CLI quick start title")),
 
             // lanSharing
             .init(.lanSharing, NSLocalizedString("共享设置", comment: "Sharing settings")),
-            .init(.lanSharing, NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing"),
-                  NSLocalizedString("开启后可被附近的 Deck 设备发现", comment: "Can be discovered by nearby Deck devices")),
+            .init(.lanSharing, NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing")),
+            .init(.lanSharing, NSLocalizedString("设备名称", comment: "Device name")),
+            .init(.lanSharing, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
+            .init(.lanSharing, NSLocalizedString("手动添加设备", comment: "Manual add device")),
+            .init(.lanSharing, NSLocalizedString("本机网络", comment: "Local network")),
 
             // iosSync
-            .init(.iosSync, NSLocalizedString("功能说明", comment: "")),
             .init(.iosSync, NSLocalizedString("服务状态", comment: "")),
             .init(.iosSync, NSLocalizedString("启用 iOS 同步服务", comment: ""),
                   NSLocalizedString("关闭后 iPhone 快捷指令将无法连接", comment: "")),
             .init(.iosSync, NSLocalizedString("配对码", comment: "")),
             .init(.iosSync, NSLocalizedString("快捷指令", comment: "")),
-            .init(.iosSync, NSLocalizedString("故障排查", comment: "")),
-            .init(.iosSync, NSLocalizedString("网络", comment: ""),
-                  NSLocalizedString("iPhone 与 Mac 需在同一局域网；若 Mac IP 变化请重新显示二维码安装快捷指令。若端口均被占用，检查本机安全软件或释放 38191–38194。若上传提示「暂不支持多个文件同步」，请一次只复制单个文件。", comment: "iOS sync troubleshooting network")),
-            .init(.iosSync, NSLocalizedString("无法导入快捷指令", comment: ""),
-                  NSLocalizedString("iOS 不接受未签名文件。请用相机扫二维码在 Safari 中下载，或使用本页「保存已签名快捷指令」后用隔空投送；勿直接打开仓库里的范例文件。", comment: ""))
+            .init(.iosSync, NSLocalizedString("故障排查", comment: ""))
         ]
     }()
 
@@ -261,14 +247,12 @@ enum SettingsSearchIndex {
     static func search(_ rawQuery: String) -> [SettingsSearchGroup] {
         let query = SearchText.normalize(rawQuery)
         guard !query.isEmpty else { return [] }
-        let aiProvider = AIProviderType(rawValue: DeckUserDefaults.aiProviderType) ?? .openaiAPI
 
         var groups: [SettingsSearchGroup] = []
         for tab in SettingsTab.allCases {
             let pageScore = preparedTabNames[tab].map { $0.score(for: query, base: 110) } ?? 0
             let matches: [(SettingsSearchEntry, Int, Int)] = prepared.enumerated().compactMap { index, item in
                 guard item.entry.tab == tab else { return nil }
-                if let providers = item.entry.aiProviders, !providers.contains(aiProvider) { return nil }
                 let score = max(item.title.score(for: query, base: 100), item.subtitle?.score(for: query, base: 40) ?? 0)
                 return score > 0 ? (item.entry, score, index) : nil
             }

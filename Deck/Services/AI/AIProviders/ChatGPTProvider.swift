@@ -91,9 +91,46 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
     var name: String { apiMode ? "OpenAI API" : "ChatGPT 订阅" }
 
     var currentModel: String {
-        let config = AIProviderConfiguration.fromUserDefaults()
-        if apiMode { return config.openAIModel }
-        return config.chatGPTModel.isEmpty ? AIProviderType.chatgpt.defaultModel : config.chatGPTModel
+        AIProviderConfiguration.fromUserDefaults().model(for: apiMode ? .openaiAPI : .chatgpt)
+    }
+
+    /// The effort chosen in settings; a model id that ends in an effort still wins.
+    private var configuredEffort: String? {
+        guard !apiMode else { return nil }
+        let effort = AIProviderConfiguration.fromUserDefaults().chatGPTEffort
+        return effort.isEmpty ? nil : effort
+    }
+
+    /// The models the signed-in ChatGPT plan offers, from the same endpoint Codex reads.
+    /// Falls back to the list Codex keeps on this Mac when the endpoint can't be reached.
+    static func subscriptionModels() async throws -> [AIModelInfo] {
+        let cacheFile = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".codex/models_cache.json")
+        let cached = try? Data(contentsOf: cacheFile)
+        let clientVersion = cached
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["client_version"] as? String
+            ?? "0.173.0"
+        do {
+            let token = try await AIOAuthService.shared.validAccessToken()
+            var components = URLComponents(string: "https://chatgpt.com/backend-api/codex/models")!
+            components.queryItems = [URLQueryItem(name: "client_version", value: clientVersion)]
+            var request = URLRequest(url: components.url!)
+            request.timeoutInterval = 12
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(DeckChatGPTWireConstants.originatorValue, forHTTPHeaderField: "originator")
+            request.setValue(deckCodexUserAgent(), forHTTPHeaderField: "User-Agent")
+            if let accountID = AIOAuthService.shared.currentAccountId(), !accountID.isEmpty {
+                request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
+            }
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+                let models = AIModelCatalog.codexModels(data)
+                if !models.isEmpty { return models }
+            }
+        } catch {
+            if cached == nil { throw error }
+        }
+        return cached.map(AIModelCatalog.codexModels) ?? []
     }
 
     var contextWindowSize: Int { 256_000 }
@@ -206,7 +243,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                     "parallel_tool_calls": true
                 ]
                 payload["include"] = ["reasoning.encrypted_content"]
-                if let effort = selected.reasoningEffort {
+                if let effort = selected.reasoningEffort ?? configuredEffort {
                     payload["reasoning"] = ["effort": effort]
                     payload["include"] = ["reasoning.encrypted_content"]
                 }
@@ -323,7 +360,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                     "parallel_tool_calls": true
                 ]
                 payload["include"] = ["reasoning.encrypted_content"]
-                if let effort = selected.reasoningEffort {
+                if let effort = selected.reasoningEffort ?? configuredEffort {
                     payload["reasoning"] = ["effort": effort]
                     payload["include"] = ["reasoning.encrypted_content"]
                 }

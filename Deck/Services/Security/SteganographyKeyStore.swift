@@ -4,6 +4,7 @@
 
 import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 final class SteganographyKeyStore {
@@ -19,23 +20,23 @@ final class SteganographyKeyStore {
         getKeyData() != nil
     }
 
-    @MainActor
-    var sharedKeyMaskLength: Int {
-        let storedLength = DeckUserDefaults.stegoPassphraseLength
-        if storedLength > 0 {
-            return storedLength
-        }
-        return getKeyData()?.count ?? 0
+    /// Whether a passphrase is saved, asked without reading it, so settings never trigger a Keychain prompt.
+    nonisolated var isSharedKeySaved: Bool {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        var query = baseQuery()
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        query[kSecReturnAttributes as String] = true
+        query[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 
     func storePassphrase(_ passphrase: String) -> Bool {
         let key = deriveKey(from: passphrase)
         let keyData = key.withUnsafeBytes { Data($0) }
-        let isSaved = saveKeyData(keyData)
-        if isSaved {
-            DeckUserDefaults.stegoPassphraseLength = passphrase.count
-        }
-        return isSaved
+        return saveKeyData(keyData)
     }
 
     nonisolated func loadSharedKey() -> SymmetricKey? {
@@ -45,7 +46,6 @@ final class SteganographyKeyStore {
 
     func clearSharedKey() {
         SecItemDelete(baseQuery() as CFDictionary)
-        DeckUserDefaults.stegoPassphraseLength = 0
     }
 
     private func deriveKey(from passphrase: String) -> SymmetricKey {

@@ -10,7 +10,7 @@ struct UpdatePromptView: View {
     let onDismiss: () -> Void
 
     private var titleText: String {
-        "Deck | \(ReleaseTagHint.normalizedDisplayTag(update.tag))"
+        "Deck \(ReleaseTagHint.normalizedDisplayTag(update.tag))"
     }
 
     private var releaseNotesText: String {
@@ -18,90 +18,65 @@ struct UpdatePromptView: View {
             ?? NSLocalizedString("暂无更新说明", comment: "Update: no release notes")
     }
 
-    private var updateButtonBackground: Color {
-        Color(light: "1976D2", dark: "4C7DBA")
-    }
-
     private var isFixRelease: Bool {
         ReleaseTagHint.containsFix(update.tag)
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 10) {
-                AppIconView(size: 80)
+                AppIconView(size: 72)
                 Text(titleText)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(SettingsColors.textPrimary)
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 6)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
 
-            Text(NSLocalizedString("更新说明", comment: "Update: release notes title"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(SettingsColors.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            SettingsSectionTitle(title: NSLocalizedString("更新说明", comment: "Update: release notes title")) {
+                EmptyView()
+            }
+            .padding(.bottom, SettingsMetrics.sectionTitleSpacing)
 
             UpdateReleaseNotesView(text: releaseNotesText)
+                .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(SettingsColors.surfaceVariant)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(SettingsColors.divider, lineWidth: 1)
-                )
+                .background {
+                    RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous)
+                        .fill(SettingsColors.surface)
+                }
 
             if let error = updateService.lastError, !error.isEmpty {
                 Text(error)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.red)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(size: SettingsMetrics.footerFontSize))
+                    .foregroundStyle(SettingsColors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                    .padding(.top, SettingsMetrics.footerSpacing)
             } else if let status = updateService.statusText, !status.isEmpty {
-                Text(status)
-                    .font(.system(size: 11))
-                    .foregroundStyle(SettingsColors.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SettingsFooterText(status)
+                    .padding(.top, SettingsMetrics.footerSpacing)
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 Button(NSLocalizedString("现在不行", comment: "Update: cancel button")) {
                     onDismiss()
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(SettingsColors.textSecondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(SettingsColors.surfaceVariant)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(SettingsColors.divider, lineWidth: 1)
-                )
-
-                Spacer()
+                .buttonStyle(SettingsButtonStyle())
+                .keyboardShortcut(.cancelAction)
 
                 Button(NSLocalizedString("立即更新", comment: "Update: install button")) {
                     updateService.install(update)
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(updateButtonBackground)
-                )
-                .opacity(updateService.isInstalling ? 0.7 : 1.0)
+                .buttonStyle(SettingsButtonStyle(role: .primary))
+                .keyboardShortcut(.defaultAction)
                 .disabled(updateService.isInstalling)
             }
+            .padding(.top, 16)
         }
         .padding(24)
         .frame(width: 520, height: 620)

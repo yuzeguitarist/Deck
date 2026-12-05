@@ -22,8 +22,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     var name: String { "Ollama" }
 
     var currentModel: String {
-        let config = AIProviderConfiguration.fromUserDefaults()
-        return config.ollamaModel.isEmpty ? AIProviderType.ollama.defaultModel : config.ollamaModel
+        AIProviderConfiguration.fromUserDefaults().model(for: .ollama)
     }
 
     var contextWindowSize: Int { 64_000 }

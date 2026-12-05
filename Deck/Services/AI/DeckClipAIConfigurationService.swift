@@ -32,30 +32,34 @@ enum DeckClipAIProviderID: String, CaseIterable {
     case openaiAPI = "openai_api"
     case anthropic
     case ollama
+    case claude
+    case cursor
+    case gemini
+    case openRouter = "openrouter"
 
     init(providerType: AIProviderType) {
         switch providerType {
-        case .chatgpt:
-            self = .chatgpt
-        case .openaiAPI:
-            self = .openaiAPI
-        case .anthropic:
-            self = .anthropic
-        case .ollama:
-            self = .ollama
+        case .chatgpt: self = .chatgpt
+        case .openaiAPI: self = .openaiAPI
+        case .anthropic: self = .anthropic
+        case .ollama: self = .ollama
+        case .claude: self = .claude
+        case .cursor: self = .cursor
+        case .gemini: self = .gemini
+        case .openRouter: self = .openRouter
         }
     }
 
     var providerType: AIProviderType {
         switch self {
-        case .chatgpt:
-            return .chatgpt
-        case .openaiAPI:
-            return .openaiAPI
-        case .anthropic:
-            return .anthropic
-        case .ollama:
-            return .ollama
+        case .chatgpt: return .chatgpt
+        case .openaiAPI: return .openaiAPI
+        case .anthropic: return .anthropic
+        case .ollama: return .ollama
+        case .claude: return .claude
+        case .cursor: return .cursor
+        case .gemini: return .gemini
+        case .openRouter: return .openRouter
         }
     }
 }
@@ -99,6 +103,22 @@ final class DeckClipAIConfigurationService {
                 ),
                 DeckClipAIProviderID.ollama.rawValue: providerPayload(
                     for: .ollama,
+                    configuration: configuration
+                ),
+                DeckClipAIProviderID.claude.rawValue: providerPayload(
+                    for: .claude,
+                    configuration: configuration
+                ),
+                DeckClipAIProviderID.cursor.rawValue: providerPayload(
+                    for: .cursor,
+                    configuration: configuration
+                ),
+                DeckClipAIProviderID.gemini.rawValue: providerPayload(
+                    for: .gemini,
+                    configuration: configuration
+                ),
+                DeckClipAIProviderID.openRouter.rawValue: providerPayload(
+                    for: .openRouter,
                     configuration: configuration
                 )
             ]
@@ -323,6 +343,13 @@ final class DeckClipAIConfigurationService {
                 "model": normalizedOptional(configuration.ollamaModel)
                     ?? AIProviderType.ollama.defaultModel
             ])
+
+        case .claude, .cursor, .gemini, .openRouter:
+            return compactDictionary([
+                "configured": AIAccountStore.shared.isUsable(provider.providerType),
+                "selected": selected,
+                "model": configuration.model(for: provider.providerType)
+            ])
         }
     }
 
@@ -359,6 +386,9 @@ final class DeckClipAIConfigurationService {
                 .aiOllamaModel,
                 .aiLocalAIClient
             ])
+
+        case .claude, .cursor, .gemini, .openRouter:
+            AIAccountStore.shared.remove(provider.providerType)
         }
 
         if previousConfiguration.providerType == provider.providerType {
