@@ -141,20 +141,24 @@ struct ClipItemCardView: View {
         Int(8 * cardScale * 1.5)
     }
 
-    var horizontalCardShadowColor: Color {
-        guard isHorizontalLayout else { return .clear }
-        if #available(macOS 26.0, *) {
-            return Color.black.opacity(0.08)
-        }
-        return Color.black.opacity(0.10)
+    struct CardShadow {
+        let opacity: Double
+        let radius: CGFloat
+        let y: CGFloat
     }
 
-    var horizontalCardShadowYOffset: CGFloat {
-        guard isHorizontalLayout else { return 0 }
-        if #available(macOS 26.0, *) {
-            return 0
+    var horizontalCardShadows: [CardShadow] {
+        guard isHorizontalLayout else { return [] }
+        guard #available(macOS 26.0, *) else {
+            return [CardShadow(opacity: 0.10, radius: 2, y: -1)]
         }
-        return -1
+        let isDark = colorScheme == .dark
+        return [
+            // Tight contact shadow: marks the card's edge without drawing a stroke.
+            CardShadow(opacity: isDark ? 0.50 : 0.12, radius: isDark ? 1 : 0.75, y: isDark ? 0 : 0.5),
+            // Soft ambient shadow: lifts the card off the glass panel.
+            CardShadow(opacity: isDark ? 0.40 : 0.14, radius: 14, y: 5)
+        ]
     }
 
     init(
@@ -212,12 +216,16 @@ struct ClipItemCardView: View {
         }
         .frame(width: effectiveCardSize, height: effectiveCardSize)
         .clipShape(RoundedRectangle(cornerRadius: Const.radius, style: .continuous))
-        .shadow(
-            color: horizontalCardShadowColor,
-            radius: isHorizontalLayout ? 2 : 0,
-            x: 0,
-            y: horizontalCardShadowYOffset
-        )
+        .background {
+            // Shadows are cast by a plain shape under the card, not by the card's content.
+            ZStack {
+                ForEach(Array(horizontalCardShadows.enumerated()), id: \.offset) { _, shadow in
+                    RoundedRectangle(cornerRadius: Const.radius, style: .continuous)
+                        .fill(Const.cardContentBackground)
+                        .shadow(color: .black.opacity(shadow.opacity), radius: shadow.radius, x: 0, y: shadow.y)
+                }
+            }
+        }
         .overlay {
             if isSelected {
                 RoundedRectangle(cornerRadius: Const.radius, style: .continuous)

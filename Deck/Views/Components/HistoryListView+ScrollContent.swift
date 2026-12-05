@@ -55,6 +55,8 @@ extension HistoryListView {
             )
         }
         .scrollContentBackground(.hidden)
+        // The cards' soft shadows reach past the 4pt vertical padding; let them draw instead of cutting them off.
+        .scrollClipDisabled()
         .onChange(of: selectedId) { _, newId in
             handleSelectionChange(to: newId, proxy: proxy)
         }

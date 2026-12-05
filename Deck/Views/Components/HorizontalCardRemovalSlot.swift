@@ -29,6 +29,10 @@ struct HorizontalCardRemovalSlot<Content: View>: View {
         self.content = content
     }
 
+    private var isRemoving: Bool {
+        isBlurred || isFading || isWidthCollapsing
+    }
+
     var body: some View {
         content()
             .blur(radius: isBlurred ? 8 : 0)
@@ -36,7 +40,8 @@ struct HorizontalCardRemovalSlot<Content: View>: View {
             .scaleEffect(isFading ? 0.92 : 1)
             .frame(width: cardWidth, alignment: .leading)
             .frame(width: isWidthCollapsing ? 0 : slotWidth, alignment: .leading)
-            .clipped()
+            // Leave room for the card's shadow; clip tightly to the slot only while the card is removed.
+            .clipShape(Rectangle().inset(by: isRemoving ? 0 : -24))
             .allowsHitTesting(!isBlurred && !isFading && !isWidthCollapsing)
     }
 }
