@@ -12,6 +12,7 @@ extension ClipboardItem {
         let image: CGImage
         let sourceSize: CGSize?
         let satisfiesRequest: Bool
+        let isPreferredSavedPreview: Bool
     }
 
     struct HistoryImageThumbnailInput: Sendable {
@@ -154,7 +155,8 @@ extension ClipboardItem {
         return HistoryImageThumbnail(
             image: image,
             sourceSize: isOriginal ? properties?.size : nil,
-            satisfiesRequest: isOriginal || requiresFullSize || max(image.width, image.height) >= maxPixelSize
+            satisfiesRequest: isOriginal || requiresFullSize || max(image.width, image.height) >= maxPixelSize,
+            isPreferredSavedPreview: !isOriginal && requiresFullSize
         )
     }
 

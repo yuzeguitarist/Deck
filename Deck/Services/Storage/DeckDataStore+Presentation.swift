@@ -66,6 +66,7 @@ extension DeckDataStore {
 
         resetSearchCache()
         let resetSerial = searchSerial
+        isLoading = true
         searchTask = Task(priority: .userInitiated) {
             defer { if self.searchSerial == resetSerial { self.searchTask = nil } }
             await loadInitialData(publishesSearchReset: true)
@@ -94,37 +95,42 @@ extension DeckDataStore {
         preparedCommittedDuringPresentation = false
         preparedGeneration &+= 1
         let generation = preparedGeneration
+        let source = presentationSource
 
         preparedTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             let pageLimit = self.initialPresentationPageSize
             let rows = await self.sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
-            let loaded = await self.mapRowsToItems(rows)
-            guard !Task.isCancelled else { return }
-            guard self.preparedGeneration == generation else { return }
+            let loaded = await self.sqlManager.preparePresentationItems(rows)
+            guard !Task.isCancelled, self.preparedGeneration == generation else { return }
+            guard let loaded, self.presentationSource == source else {
+                self.retryPreparedPresentation()
+                return
+            }
             let snapshotItems = self.mergePresentationLiveInserts(into: loaded)
             let snapshotTotalCount = max(self.totalCount, snapshotItems.count)
 
             self.preparedSnapshot = PreparedSnapshot(
+                source: source,
                 items: snapshotItems,
                 totalCount: snapshotTotalCount,
                 hasMoreData: rows.count == pageLimit || snapshotTotalCount > snapshotItems.count,
                 cursor: self.sqlManager.cursor(from: rows.last)
             )
 
-            if self.preparedCommitWhenReady {
-                _ = self.commitPreparedSnapshotIfAvailable()
-            } else if self.preparedCommitArmed && self.isPanelActive {
-                _ = self.commitPreparedSnapshotIfAvailable()
+            if self.preparedCommitWhenReady || (self.preparedCommitArmed && self.isPanelActive) {
+                guard self.commitPreparedSnapshotIfAvailable() else { return }
             }
 
-            let totalCount = await self.sqlManager.count()
-            guard !Task.isCancelled else { return }
-            guard self.preparedGeneration == generation else { return }
+            let reading = await self.readHistoryCount(reusingUnchanged: true)
+            guard !Task.isCancelled, self.preparedGeneration == generation,
+                  self.presentationSource == source,
+                  self.applyHistoryCount(reading) else { return }
 
-            self.totalCount = totalCount
+            let totalCount = reading.count
             if let snapshot = self.preparedSnapshot {
                 self.preparedSnapshot = PreparedSnapshot(
+                    source: snapshot.source,
                     items: snapshot.items,
                     totalCount: max(totalCount, snapshot.items.count),
                     hasMoreData: snapshot.hasMoreData || totalCount > snapshot.items.count,
@@ -136,9 +142,23 @@ extension DeckDataStore {
         }
     }
 
+    private var presentationSource: PreparedSnapshot.Source {
+        .init(storageGeneration: sqlManager.currentStorageGeneration, encryptedScope: sqlManager.encryptedSearchScope)
+    }
+
+    private func retryPreparedPresentation() {
+        let commitWhenReady = preparedCommitWhenReady || preparedCommitArmed
+        presentationLiveInserts.removeAll(keepingCapacity: true)
+        prepareInitialData(commitWhenReady: commitWhenReady)
+    }
+
     @discardableResult
     private func commitPreparedSnapshotIfAvailable() -> Bool {
         guard let snapshot = preparedSnapshot else { return false }
+        guard snapshot.source == presentationSource else {
+            retryPreparedPresentation()
+            return false
+        }
         let committedItems = mergePresentationLiveInserts(into: snapshot.items)
         let committedTotalCount = max(snapshot.totalCount, totalCount, committedItems.count)
         preparedSnapshot = nil
@@ -184,6 +204,8 @@ extension DeckDataStore {
     /// clipboard items still need to refresh the currently appearing UI.
     func notePanelWillPresent() {
         isPanelPresenting = true
+        cancelCloseOnlySearchMemoryTrim()
+        sqlManager.cancelIdleWALCheckpoint()
         presentationLiveInserts.removeAll(keepingCapacity: true)
     }
 
@@ -198,6 +220,8 @@ extension DeckDataStore {
 
     func setPanelActive(_ active: Bool) {
         if active {
+            cancelCloseOnlySearchMemoryTrim()
+            sqlManager.cancelIdleWALCheckpoint()
             // Arm commit for prepared data; if already available, commit before observers fire.
             preparedCommitArmed = true
             let didCommitPrepared = commitPreparedSnapshotIfAvailable()
@@ -247,12 +271,8 @@ extension DeckDataStore {
         hasMoreData = totalCount > items.count || items.count == initialPresentationPageSize
         hasNewerDataBeforeCurrentWindow = false
 
-        sqlManager.clearSearchCache()
-        searchMemoryTrimTask?.cancel()
-        searchMemoryTrimTask = nil
-        Task(priority: .utility) {
-            await trimSearchDatabaseMemory()
-        }
+        sqlManager.clearSearchCache(revokingEncryptedSearch: true)
+        scheduleSearchMemoryTrim(includesWriterMap: false, onlyWhileClosed: true)
         SemanticSearchService.shared.clearCache()
         Task {
             await SmartContentCache.shared.clearAll()
@@ -260,6 +280,9 @@ extension DeckDataStore {
     }
 
     func cancelInFlightTasksForReset() {
+        historyResetSerial &+= 1
+        captureCountRefresh?.task.cancel()
+        captureCountRefresh = nil
         cancelSupersededSearch()
         cancelPreparedSnapshot()
     }
@@ -270,7 +293,7 @@ extension DeckDataStore {
         if items.count > Const.pageSize {
             items = Array(items.prefix(Const.pageSize))
         }
-        hasMoreData = totalCount > items.count || items.count >= Const.pageSize
+        hasMoreData = hasMoreData || totalCount > items.count || items.count >= Const.pageSize
         hasNewerDataBeforeCurrentWindow = false
         lastChangeType = .reset
         updateRecentItemsCache(with: savedItem)
@@ -286,9 +309,10 @@ extension DeckDataStore {
             presentationLiveInserts = Array(presentationLiveInserts.prefix(Const.pageSize))
         }
 
-        guard let snapshot = preparedSnapshot else { return }
+        guard let snapshot = preparedSnapshot, snapshot.source == presentationSource else { return }
         let mergedItems = mergePresentationLiveInserts(into: snapshot.items)
         preparedSnapshot = PreparedSnapshot(
+            source: snapshot.source,
             items: mergedItems,
             totalCount: max(snapshot.totalCount, totalCount, mergedItems.count),
             hasMoreData: snapshot.hasMoreData || totalCount > mergedItems.count,

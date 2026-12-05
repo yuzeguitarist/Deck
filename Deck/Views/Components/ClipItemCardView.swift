@@ -81,15 +81,12 @@ struct ClipItemCardView: View {
     }
 
     /// Whether the "Ask AI" context menu item should be shown.
-    var canAskAI: Bool {
+    func canAskAI(hasOCRText: Bool) -> Bool {
         switch item.itemType {
         case .text, .url, .code, .color:
             return true
         case .image:
-            if let ocr = item.ocrTextForImage, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return true
-            }
-            return false
+            return hasOCRText
         default:
             return false
         }
@@ -180,9 +177,8 @@ struct ClipItemCardView: View {
     }
 
     var body: some View {
-        let ocrText = (item.itemType == .image || item.isFileURLImage) ? item.ocrTextForImage : nil
         cardBody
-            .contextMenu { contextMenuContent(ocrText: ocrText) }
+            .contextMenu { contextMenuContent(hasOCRText: item.hasOCRTextForImage) }
             .id(contextMenuID)
             .onDrag {
                 createDragItemProvider()

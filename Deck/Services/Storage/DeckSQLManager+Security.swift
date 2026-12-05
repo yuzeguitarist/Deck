@@ -144,43 +144,13 @@ extension DeckSQLManager {
 
     // MARK: - Search Cache Helpers
 
-    /// Returns the cached search entry, decrypting and caching on a miss.
-    /// Also used in security mode, but cleared on focus loss / session switch to limit plaintext residency.
-    /// - Returns: Decrypted, lowercased cache entry
-    func getCachedSearchEntry(
-        id: Int64,
-        rawSearchText: String,
-        appName: String,
-        rawCustomTitle: String?,
-        isSecurityMode: Bool
-    ) -> SearchCacheEntry {
-        let cacheKey = NSNumber(value: id)
+    nonisolated var encryptedSearchScope: UInt64? {
+        DeckUserDefaults.securityModeEnabled ? encryptedSearchCache.scope : nil
+    }
 
-        if let cached = searchTextCache.object(forKey: cacheKey) {
-            return cached
-        }
-
-        let resolvedSearchText: String
-        let resolvedAppName: String
-        let resolvedCustomTitle: String
-        if isSecurityMode {
-            resolvedSearchText = decryptString(rawSearchText, force: true)
-            resolvedAppName = decryptString(appName, force: true)
-            resolvedCustomTitle = rawCustomTitle.map { decryptString($0, force: true) } ?? ""
-        } else {
-            resolvedSearchText = rawSearchText
-            resolvedAppName = appName
-            resolvedCustomTitle = rawCustomTitle ?? ""
-        }
-
-        let entry = SearchCacheEntry(
-            searchText: resolvedSearchText.lowercased(),
-            appName: resolvedAppName.lowercased(),
-            customTitle: resolvedCustomTitle.lowercased()
-        )
-
-        searchTextCache.setObject(entry, forKey: cacheKey, cost: entry.estimatedCost)
-        return entry
+    nonisolated func isEncryptedSearchScopeCurrent(_ scope: UInt64?) -> Bool {
+        guard let scope else { return true }
+        return scope == encryptedSearchScope
     }
 
     /// Build a lightweight, decrypted search snapshot for off-main fuzzy/mixed ranking.
@@ -225,19 +195,11 @@ extension DeckSQLManager {
 
     /// Invalidates cached search entries for `ids`, or all entries when nil.
     nonisolated func invalidateSearchCache(ids: [Int64]? = nil) {
-        if let ids = ids {
-            for id in ids {
-                searchTextCache.removeObject(forKey: NSNumber(value: id))
-            }
-            log.debug("Invalidated search cache for \(ids.count) items")
-        } else {
-            searchTextCache.removeAllObjects()
-            log.debug("Cleared all search cache")
-        }
+        encryptedSearchCache.invalidate(ids: ids)
     }
 
-    func clearSearchCache() {
-        invalidateSearchCache()
+    func clearSearchCache(revokingEncryptedSearch: Bool = false) {
+        encryptedSearchCache.invalidate(revokingScope: revokingEncryptedSearch)
         dbReadQueue.async { [weak self] in
             self?.completedLiteralSearch = nil
         }

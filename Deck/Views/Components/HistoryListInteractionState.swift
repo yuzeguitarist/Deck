@@ -19,6 +19,7 @@ final class HistoryListInteractionState {
     var lastRoutedScrollTimestamp: TimeInterval?
     weak var historyScrollView: NSScrollView?
     var scrollTask: Task<Void, Never>?
+    var pendingSearchScroll: (publication: UInt64, id: Int64, token: Int)?
     var listJumpTask: Task<Void, Never>?
     var previousPageLoadTask: Task<Void, Never>?
     var appliedSearchPublication: UInt64 = 0

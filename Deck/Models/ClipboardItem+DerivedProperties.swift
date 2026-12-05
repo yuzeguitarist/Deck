@@ -239,13 +239,22 @@ extension ClipboardItem {
         return .png
     }
 
+    nonisolated static func hasNonWhitespace(_ text: String) -> Bool {
+        let whitespace = CharacterSet.whitespacesAndNewlines
+        return text.unicodeScalars.contains { !whitespace.contains($0) }
+    }
+
+    var imageOCRFilePrefix: String? {
+        guard pasteboardType == .fileURL, let paths = filePaths, !paths.isEmpty else { return nil }
+        return Self.searchTextForFilePaths(paths).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// OCR text for image items; ignores file path tokens for fileURL images.
     var ocrTextForImage: String? {
-        guard itemType == .image || pasteboardType == .fileURL else { return nil }
-        let sourceText = searchText
+        guard itemType == .image || isFileURLImage, let sourceText = completeSearchText else { return nil }
         if let cachedImageOCRText { return cachedImageOCRText.value }
 
-        let result = imageOCRText(from: sourceText)
+        let result = Self.imageOCRText(from: sourceText, stripping: imageOCRFilePrefix ?? "")
         // Deferred file paths can still change, and large results need not retain a second copy.
         if (result?.utf8.count ?? 0) <= 16_384,
            pasteboardType != .fileURL || cachedFilePaths?.isEmpty == false {
@@ -254,21 +263,16 @@ extension ClipboardItem {
         return result
     }
 
-    private func imageOCRText(from sourceText: String) -> String? {
-        guard itemType == .image || isFileURLImage else { return nil }
+    nonisolated static func imageOCRText(from sourceText: String, stripping filePrefix: String) -> String? {
         let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        if pasteboardType == .fileURL, let paths = filePaths {
-            let fileText = Self.searchTextForFilePaths(paths)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !fileText.isEmpty {
-                if trimmed == fileText { return nil }
-                if trimmed.hasPrefix(fileText) {
-                    let remainder = trimmed.dropFirst(fileText.count)
-                    let cleaned = String(remainder).trimmingCharacters(in: .whitespacesAndNewlines)
-                    return cleaned.isEmpty ? nil : cleaned
-                }
+        if !filePrefix.isEmpty {
+            if trimmed == filePrefix { return nil }
+            if trimmed.hasPrefix(filePrefix) {
+                let remainder = trimmed.dropFirst(filePrefix.count)
+                let cleaned = String(remainder).trimmingCharacters(in: .whitespacesAndNewlines)
+                return cleaned.isEmpty ? nil : cleaned
             }
         }
 

@@ -15,13 +15,28 @@ private nonisolated final class OCRCompletionBox: @unchecked Sendable {
     }
 }
 
+nonisolated struct OCRItemIdentity: Hashable, Sendable {
+    let id: Int64
+    let uniqueId: String
+    let storageGeneration: UInt64
+    let isEncrypted: Bool
+
+    var isCurrent: Bool {
+        DeckSQLManager.shared.currentStorageGeneration == storageGeneration &&
+            DeckUserDefaults.securityModeEnabled == isEncrypted
+    }
+}
+
 private nonisolated struct OCRPendingItem: Sendable {
-    let itemId: Int64
-    let isFileURLPasteboard: Bool
-    let filePaths: [String]?
-    let blobPath: String?
-    let inlineData: Data
-    let resolvedData: Data?
+    enum Source: Sendable {
+        case filePaths([String])
+        case blob(path: String, databasePath: String, fallback: Data)
+        case inline(Data)
+        case storedInline(databasePath: String?, databaseGeneration: UUID?, timestamp: Int64, fallback: Data)
+    }
+
+    let identity: OCRItemIdentity
+    let source: Source
 }
 
 final class OCRService: @unchecked Sendable {
@@ -41,14 +56,15 @@ final class OCRService: @unchecked Sendable {
 
     private nonisolated let ocrQueue = DispatchQueue(label: "deck.ocr", qos: .utility)
 
-    /// IDs of items being processed (prevents duplicate work).
-    private nonisolated(unsafe) var processingItems = Set<Int64>()
+    private nonisolated(unsafe) var processingItems = Set<OCRItemIdentity>()
     private nonisolated let lock = NSLock()
 
     // Debounced OCR queue to avoid triggering heavy Vision work for bursts of image copies.
     private nonisolated(unsafe) var pendingItemIds: [Int64] = []
     private nonisolated(unsafe) var pendingItems: [Int64: OCRPendingItem] = [:]
     private nonisolated(unsafe) var drainWorkItem: DispatchWorkItem?
+    private nonisolated(unsafe) var isPreparingDeferredImage = false
+    private nonisolated(unsafe) var deferredDrainDeadline: DispatchTime?
     private nonisolated let drainDebounce: TimeInterval = 1.5
     private nonisolated let drainInterItemDelay: TimeInterval = 0.8
     private nonisolated let maxPendingItems: Int = 30
@@ -56,9 +72,9 @@ final class OCRService: @unchecked Sendable {
 
     private init() {}
 
-    private nonisolated func removeFromProcessing(_ itemId: Int64) {
+    private nonisolated func removeFromProcessing(_ identity: OCRItemIdentity) {
         lock.lock()
-        processingItems.remove(itemId)
+        processingItems.remove(identity)
         lock.unlock()
     }
 
@@ -139,46 +155,55 @@ final class OCRService: @unchecked Sendable {
 
     /// Runs OCR on a clipboard item and updates its searchText.
     func processImageItem(_ item: ClipboardItem) {
-        let filePathPreview = item.filePaths?.first ?? "nil"
-        log.debug(
-            "OCR: Evaluate item id=\(item.id ?? -1) type=\(item.itemType.rawValue) pasteboard=\(item.pasteboardType.rawValue) fileURLImage=\(item.isFileURLImage) filePaths=\(item.filePaths?.count ?? 0) firstPath=\(filePathPreview)"
+        guard let itemId = item.id, itemId > 0, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let isImage = switch item.itemType {
+        case .image: true
+        default: false
+        }
+        guard isImage || item.isFileURLImage else { return }
+        let manager = DeckSQLManager.shared
+        let (storageGeneration, databasePath, databaseGeneration) = manager.dbPathLock.withLock {
+            (manager.storageGeneration, manager.currentDBPath, manager.snapshotSearchGeneration)
+        }
+        let identity = OCRItemIdentity(
+            id: itemId, uniqueId: item.uniqueId, storageGeneration: storageGeneration,
+            isEncrypted: DeckUserDefaults.securityModeEnabled
         )
-        guard item.itemType == .image || item.isFileURLImage else {
-            log.debug(
-                "OCR: Skipping non-image item id=\(item.id ?? -1) type=\(item.itemType.rawValue) pasteboard=\(item.pasteboardType.rawValue)"
-            )
-            return
+        let source: OCRPendingItem.Source
+        if item.pasteboardType == .fileURL {
+            guard let paths = item.filePaths, !paths.isEmpty else { return }
+            source = .filePaths(paths)
+        } else {
+            let inline = item.data
+            if let blobPath = item.blobPath, !blobPath.isEmpty, let databasePath {
+                let fallback = inline.count <= maxImageDataBytesForOCR ? inline : Data()
+                source = .blob(path: blobPath, databasePath: databasePath, fallback: fallback)
+            } else {
+                guard inline.count <= maxImageDataBytesForOCR else { return }
+                source = item.hasFullData || item.blobPath != nil
+                    ? .inline(inline)
+                    : .storedInline(databasePath: databasePath, databaseGeneration: databaseGeneration,
+                                    timestamp: item.timestamp, fallback: inline)
+            }
         }
-        guard let itemId = item.id else {
-            log.warn("OCR: Item has no ID, skipping")
-            return
-        }
-
-        // Low Power Mode: OCR is expensive and not essential for core clipboard capture.
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else {
-            log.debug("OCR: Low Power Mode enabled - skipping OCR for item \(itemId)")
-            return
-        }
-
-        let pendingItem = OCRPendingItem(
-            itemId: itemId,
-            isFileURLPasteboard: item.pasteboardType == .fileURL,
-            filePaths: item.filePaths,
-            blobPath: item.blobPath,
-            inlineData: item.data,
-            resolvedData: item.resolvedData()
-        )
-
+        let pendingItem = OCRPendingItem(identity: identity, source: source)
         Self.enqueuePendingItem(pendingItem, itemId: itemId, on: self)
     }
 
     private nonisolated func scheduleDrain(after delay: TimeInterval) {
+        let deadline = DispatchTime.now() + delay
+        if isPreparingDeferredImage {
+            deferredDrainDeadline = deadline
+            return
+        }
+        let nextDeadline = max(deadline, deferredDrainDeadline ?? deadline)
+        deferredDrainDeadline = nil
         drainWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             self?.drainPending()
         }
         drainWorkItem = workItem
-        ocrQueue.asyncAfter(deadline: .now() + delay, execute: workItem)
+        ocrQueue.asyncAfter(deadline: nextDeadline, execute: workItem)
     }
 
     private nonisolated func drainPending() {
@@ -187,127 +212,119 @@ final class OCRService: @unchecked Sendable {
         // If Low Power Mode gets enabled after scheduling, stop draining.
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
 
-        let itemId = pendingItemIds.removeFirst()
-        guard let item = pendingItems.removeValue(forKey: itemId) else {
-            if !pendingItemIds.isEmpty {
-                scheduleDrain(after: drainInterItemDelay)
-            }
-            return
+        while !pendingItemIds.isEmpty {
+            let itemId = pendingItemIds.removeFirst()
+            guard let item = pendingItems.removeValue(forKey: itemId), item.identity.isCurrent else { continue }
+            processImageItemImmediate(item)
+            break
         }
-
-        processImageItemImmediate(item, itemId: itemId)
 
         if !pendingItemIds.isEmpty {
             scheduleDrain(after: drainInterItemDelay)
         }
     }
 
-    private nonisolated func processImageItemImmediate(_ item: OCRPendingItem, itemId: Int64) {
-        log.info("OCR: Starting processing for item \(itemId)")
-
+    private nonisolated func processImageItemImmediate(_ item: OCRPendingItem) {
+        let identity = item.identity
+        let itemId = identity.id
         lock.lock()
-        guard !processingItems.contains(itemId) else {
-            lock.unlock()
-            log.debug("OCR: Item \(itemId) already being processed")
-            return
-        }
-        processingItems.insert(itemId)
+        let inserted = processingItems.insert(identity).inserted
         lock.unlock()
+        guard inserted else { return }
 
+        let filePaths: [String]?
+        if case .filePaths(let paths) = item.source { filePaths = paths } else { filePaths = nil }
         let handleResult: (String?) -> Void = { [weak self] recognizedText in
-            defer {
-                self?.removeFromProcessing(itemId)
-            }
-
-            guard let text = recognizedText, !text.isEmpty else {
-                log.debug("OCR: No text recognized for item \(itemId)")
-                return
-            }
-
-            let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedText.isEmpty else { return }
+            defer { self?.removeFromProcessing(identity) }
+            guard identity.isCurrent, let text = recognizedText, !text.isEmpty else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
 
             let maxLength = max(1, DeckUserDefaults.ocrMaxTextLength)
-            let finalText = trimmedText.count > maxLength
-                ? String(trimmedText.prefix(maxLength))
-                : trimmedText
+            let finalText = String(trimmed.prefix(maxLength))
+            let fileText = filePaths.map(Self.searchTextForFilePaths) ?? ""
+            let searchText = fileText.isEmpty ? finalText : fileText + "\n" + finalText
+            Task {
+                await DeckDataStore.shared.updateItemSearchText(matching: identity, searchText: searchText)
+            }
+        }
 
-            log.info("OCR: Recognized \(finalText.count) characters for item \(itemId)")
-
-            var searchTextToStore = finalText
-            if item.isFileURLPasteboard, let paths = item.filePaths {
-                let fileText = Self.searchTextForFilePaths(paths)
-                if !fileText.isEmpty {
-                    searchTextToStore = fileText + "\n" + finalText
+        switch item.source {
+        case .filePaths(let paths):
+            guard let path = paths.first.flatMap(Self.normalizeFilePath),
+                  let size = Self.fileSize(at: path), size <= maxImageDataBytesForOCR else {
+                removeFromProcessing(identity)
+                return
+            }
+            recognizeText(from: URL(fileURLWithPath: path), completion: handleResult)
+        case .blob(let path, let databasePath, let fallback):
+            let url = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+            let base = URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+                .appendingPathComponent("Blobs", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+            guard url.path.hasPrefix(base.path + "/"), let size = Self.fileSize(at: url.path) else {
+                recognizeCapturedData(fallback, matching: identity, completion: handleResult)
+                return
+            }
+            guard size <= maxImageDataBytesForOCR else {
+                removeFromProcessing(identity)
+                return
+            }
+            if !path.hasSuffix(".enc") {
+                recognizeText(from: url, completion: handleResult)
+            } else {
+                recognizeDeferredCapture(matching: identity, fallback: fallback, completion: handleResult) {
+                    guard let key = await SecurityService.loadSearchKey(), identity.isCurrent,
+                          let sealed = try? Data(contentsOf: url, options: [.mappedIfSafe]),
+                          sealed.count <= self.maxImageDataBytesForOCR else { return nil }
+                    return SecurityService.decryptWithKeySilently(sealed, using: key)
                 }
             }
-
-            Task {
-                await DeckDataStore.shared.updateItemSearchText(itemId: itemId, searchText: searchTextToStore)
+        case .inline(let data):
+            recognizeCapturedData(data, matching: identity, completion: handleResult)
+        case .storedInline(let databasePath, let databaseGeneration, let timestamp, let fallback):
+            recognizeDeferredCapture(matching: identity, fallback: fallback, completion: handleResult) {
+                await DeckSQLManager.shared.fetchHistoryImageData(
+                    for: itemId, uniqueId: identity.uniqueId, timestamp: timestamp,
+                    path: databasePath, generation: databaseGeneration
+                )
             }
         }
+    }
 
-        // File-path items (an image file was copied, not image content) use ImageIO downsampling.
-        if item.isFileURLPasteboard {
-            guard let paths = item.filePaths, let firstPath = paths.first else {
-                log.warn("OCR: No file paths found for fileURL item")
-                removeFromProcessing(itemId)
-                return
-            }
+    private nonisolated static func fileSize(at path: String) -> Int? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attributes?[.size] as? NSNumber)?.intValue
+    }
 
-            guard let filePath = Self.normalizeFilePath(firstPath) else {
-                log.warn("OCR: Unable to normalize file path: \(firstPath)")
-                removeFromProcessing(itemId)
-                return
-            }
-
-            guard FileManager.default.fileExists(atPath: filePath) else {
-                log.warn("OCR: Image file not found: \(filePath)")
-                removeFromProcessing(itemId)
-                return
-            }
-
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: filePath),
-               let size = attrs[.size] as? NSNumber,
-               size.intValue > maxImageDataBytesForOCR {
-                log.debug("OCR: Skip very large image file (\(size.intValue) bytes) for item \(itemId)")
-                removeFromProcessing(itemId)
-                return
-            }
-
-            log.debug("OCR: Using image file for OCR: \(filePath)")
-            recognizeText(from: URL(fileURLWithPath: filePath), completion: handleResult)
+    private nonisolated func recognizeCapturedData(
+        _ data: Data, matching identity: OCRItemIdentity, completion: @escaping (String?) -> Void
+    ) {
+        guard !data.isEmpty, data.count <= maxImageDataBytesForOCR else {
+            removeFromProcessing(identity)
             return
         }
+        recognizeText(from: data, completion: completion)
+    }
 
-        if let blobPath = item.blobPath,
-           !blobPath.isEmpty,
-           FileManager.default.fileExists(atPath: blobPath) {
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: blobPath),
-               let size = attrs[.size] as? NSNumber,
-               size.intValue > maxImageDataBytesForOCR {
-                log.debug("OCR: Blob file too large for OCR: \(size.intValue) bytes")
-                removeFromProcessing(itemId)
-                return
-            }
-
-            if !blobPath.hasSuffix(".enc") {
-                log.debug("OCR: Using blob file for OCR: \(blobPath)")
-                recognizeText(from: URL(fileURLWithPath: blobPath), completion: handleResult)
-                return
+    private nonisolated func recognizeDeferredCapture(
+        matching identity: OCRItemIdentity, fallback: Data, completion: @escaping (String?) -> Void,
+        load: @escaping @Sendable () async -> Data?
+    ) {
+        let completion = OCRCompletionBox(completion)
+        isPreparingDeferredImage = true
+        Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            let data = identity.isCurrent ? await load() : nil
+            self.ocrQueue.async {
+                self.isPreparingDeferredImage = false
+                if identity.isCurrent, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    self.recognizeCapturedData(data ?? fallback, matching: identity, completion: completion.completion)
+                } else {
+                    self.removeFromProcessing(identity)
+                }
+                if !self.pendingItemIds.isEmpty { self.scheduleDrain(after: self.drainInterItemDelay) }
             }
         }
-
-        let imageData = item.resolvedData ?? item.inlineData
-        log.debug("OCR: Image data size: \(imageData.count) bytes")
-
-        guard imageData.count <= maxImageDataBytesForOCR else {
-            log.debug("OCR: Skip very large image data (\(imageData.count) bytes) for item \(itemId)")
-            removeFromProcessing(itemId)
-            return
-        }
-
-        recognizeText(from: imageData, completion: handleResult)
     }
 
     // MARK: - Private Methods

@@ -22,6 +22,8 @@ struct HistoryListView: View {
     @State var workspaceObserver: NSObjectProtocol?
     @State var interaction = HistoryListInteractionState()
     @State var scrollRequestToken: Int = 0
+    @State var pagingReadyPublication: UInt64?
+    @State var deferredPagingPublication: UInt64?
     @State var keyboardHandlerKey = "historyNavigation-\(UUID().uuidString)"
     @State var horizontallyBlurringItemIDs: Set<Int64> = []
     @State var horizontallyFadingItemIDs: Set<Int64> = []
@@ -104,7 +106,8 @@ struct HistoryListView: View {
         if DeckUserDefaults.contextAwareEnabled {
             // Fallback: if the synchronous refresh has not finished, use the original list.
             // If the context snapshot is stale, do not show the previous context's order, to avoid a jump on the first frame.
-            guard contextSnapshot != nil else { return dataStore.items }
+            guard contextSnapshot != nil,
+                  interaction.appliedSearchPublication == dataStore.searchPublicationSerial else { return dataStore.items }
             return orderedItems.isEmpty ? dataStore.items : orderedItems
         }
         return dataStore.items
@@ -173,23 +176,31 @@ struct HistoryListView: View {
                 resetInitialSelection(force: true)
                 resetPreviewState()
             } else {
+                orderedItems = []
                 contextSnapshot = nil
                 clearQuickPasteModifierState()
                 resetPreviewState()
             }
         }
-        .onChange(of: vm.selectedTagId) { _, _ in
-            refreshDisplayItems()
-        }
         // Keep selection updates active while the list switches to or from the empty state.
         .onChange(of: dataStore.historySelectionUpdate) { _, _ in
             handleItemsChanged()
+        }
+        .onChange(of: showPreviewId) { _, newId in
+            if let id = newId, let item = dataStore.items.first(where: { $0.id == id }) {
+                PreviewWindowController.shared.show(item: item, relativeTo: MainWindowController.shared.window)
+            } else {
+                PreviewWindowController.shared.hide()
+            }
         }
         .onDisappear {
             cleanupKeyboardHandlers()
             cleanupScrollWheelHandler()
             interaction.scrollTask?.cancel()
             interaction.scrollTask = nil
+            interaction.pendingSearchScroll = nil
+            deferredPagingPublication = nil
+            pagingReadyPublication = nil
             interaction.listJumpTask?.cancel()
             interaction.listJumpTask = nil
             interaction.previousPageLoadTask?.cancel()

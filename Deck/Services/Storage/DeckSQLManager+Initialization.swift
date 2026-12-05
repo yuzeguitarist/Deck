@@ -41,7 +41,6 @@ extension DeckSQLManager {
             vecLegacyTableCleaned = false
             ftsUsesTrigram = false
         }
-        invalidateSearchCache()
         initializeDatabase()
     }
     
@@ -511,6 +510,7 @@ extension DeckSQLManager {
         syncOnDBReadQueue {
             readerDb = nil
             completedLiteralSearch = nil
+            readerPresentationCount = nil
             dbPathLock.withLock { snapshotSearchGeneration = nil }
             do {
                 let readConnection = try Connection(dbPath, readonly: true)
@@ -527,10 +527,15 @@ extension DeckSQLManager {
     }
 
     nonisolated func closeReadOnlyDatabase() {
-        dbPathLock.withLock { snapshotSearchGeneration = nil }
+        dbPathLock.withLock {
+            snapshotSearchGeneration = nil
+            storageGeneration &+= 1
+        }
+        encryptedSearchCache.invalidate(revokingScope: true)
         syncOnDBReadQueue {
             readerDb = nil
             completedLiteralSearch = nil
+            readerPresentationCount = nil
         }
         // Backup recovery may replace the SQLite file immediately after this.
         // The vector lane only reads and never waits on the writer or reader queues.
@@ -539,6 +544,7 @@ extension DeckSQLManager {
 
     private func openDatabase(at dbPath: String) throws {
         closeReadOnlyDatabase()
+        pendingUniqueIdBackfill.removeAll(keepingCapacity: true)
         vecIndexEnabled = false
         vecReadyDimensions.removeAll()
         vecLegacyTableCleaned = false

@@ -109,7 +109,7 @@ extension ClipboardItem {
             return nil
         }
 
-        let sample = Self.sampleText(searchText, maxLength: 2_048)
+        let sample = analysisTextSource.sample(maxLength: 2_048)
         let language = SmartTextService.shared.detectCodeLanguage(in: sample)
 
         analysisLock.lock()

@@ -42,10 +42,6 @@ struct TagChipsView: View {
     @State var viewportWidth: CGFloat = 0
     @State var scrollContentFrame: CGRect = .zero
 
-    var mutationAnimationKey: TagMutationAnimationKey {
-        TagMutationAnimationKey(tagIDs: vm.tags.map(\.id).sorted())
-    }
-
     var scrollEdges: TagScrollEdges {
         guard viewportWidth > 0 else { return .clear }
 
@@ -118,10 +114,12 @@ struct TagChipsView: View {
     }
 
     var tagViewport: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        let tags = vm.tags
+        let tagIDs = tags.map(\.id)
+        return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Const.space8) {
-                ForEach(vm.tags) { tag in
-                    tagChip(for: tag)
+                ForEach(tags) { tag in
+                    tagChip(for: tag, tagIDs: tagIDs)
                 }
 
                 // Add/new-tag control lives inside tag area, directly after the last tag.
@@ -148,7 +146,7 @@ struct TagChipsView: View {
             }
             .animation(
                 draggingTagId == nil ? Self.tagMutationAnimation : nil,
-                value: mutationAnimationKey
+                value: TagMutationAnimationKey(tagIDs: tagIDs.sorted())
             )
         }
         .coordinateSpace(name: "tagScrollArea")
@@ -163,15 +161,16 @@ struct TagChipsView: View {
     }
 
     @ViewBuilder
-    func tagChip(for tag: DeckTag) -> some View {
+    func tagChip(for tag: DeckTag, tagIDs: [Int]) -> some View {
         if vm.editingTagId == tag.id {
             EditingTagChipView(tag: tag, scrollEdges: scrollEdges)
                 .background(tagFrameReader(for: tag.id))
                 .transition(Self.tagChipMutationTransition)
         } else {
-            TagChipView(tag: tag, isDragging: draggingTagId == tag.id, scrollEdges: scrollEdges)
+            let isSelected = vm.selectedTagId == tag.id
+            TagChipView(tag: tag, isSelected: isSelected, isDragging: draggingTagId == tag.id, scrollEdges: scrollEdges)
                 .anchorPreference(key: TagSelectionBoundsKey.self, value: .bounds) { bounds in
-                    vm.selectedTagId == tag.id && draggingTagId != tag.id ? bounds : nil
+                    isSelected && draggingTagId != tag.id ? bounds : nil
                 }
                 .background(tagFrameReader(for: tag.id))
                 .offset(x: draggingTagId == tag.id ? dragTranslation : 0)
@@ -187,7 +186,7 @@ struct TagChipsView: View {
                 .animation(Self.dragLiftAnimation, value: draggingTagId == tag.id)
                 .animation(
                     draggingTagId == tag.id ? nil : Self.tagSwapAnimation,
-                    value: vm.tags.map(\.id)
+                    value: tagIDs
                 )
                 .highPriorityGesture(
                     DragGesture(minimumDistance: 4)

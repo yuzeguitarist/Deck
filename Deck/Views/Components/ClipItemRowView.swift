@@ -29,6 +29,7 @@ struct ClipItemRowView: View {
     @Environment(\.displayScale) private var displayScale
 
     @State private var imageThumbnail: (item: ObjectIdentifier, maxPixelSize: Int, image: CGImage)?
+    @State private var completedThumbnailRequest: (id: AssetTaskID, dimensionsNotBefore: ContinuousClock.Instant)?
     @State private var imageDimensions: (item: ObjectIdentifier, text: String)?
     @State private var faviconImage: NSImage?
     private let rowCornerRadius: CGFloat = 16
@@ -48,12 +49,12 @@ struct ClipItemRowView: View {
     }
 
     /// Whether the "Ask AI" context menu item should be shown.
-    private func canAskAI(ocrText: String?) -> Bool {
+    private func canAskAI(hasOCRText: Bool) -> Bool {
         switch item.itemType {
         case .text, .url, .code, .color:
             return true
         case .image:
-            return ocrText != nil
+            return hasOCRText
         default:
             return false
         }
@@ -73,7 +74,7 @@ struct ClipItemRowView: View {
                 if isEditingTitle {
                     titleEditor
                 } else {
-                    rowTitle
+                    rowTitle(assetTaskID: assetTaskID)
                     rowSubtitle
                 }
             }
@@ -98,7 +99,7 @@ struct ClipItemRowView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous))
         .onHover { isHovered = $0 }
-        .contextMenu { contextMenuContent(ocrText: item.ocrTextForImage) }
+        .contextMenu { contextMenuContent(hasOCRText: item.hasOCRTextForImage) }
         .id(contextMenuID)
         .onDrag { createDragItemProvider() }
         .onChange(of: item.searchTextVersion) { _, _ in
@@ -113,6 +114,9 @@ struct ClipItemRowView: View {
             vm.isEditingItemTitle = false
         }
         .onDisappear {
+            if completedThumbnailRequest != nil {
+                completedThumbnailRequest = nil
+            }
             if isEditingTitle {
                 titleDraft = item.displayTitle ?? ""
                 isEditingTitle = false
@@ -122,7 +126,10 @@ struct ClipItemRowView: View {
         }
         .task(id: assetTaskID, priority: .utility) {
             if let imageMaxPixelSize {
+                let dimensionsNotBefore = ContinuousClock.now + .milliseconds(150)
                 await loadThumbnailIfNeeded(maxPixelSize: imageMaxPixelSize)
+                guard !Task.isCancelled else { return }
+                completedThumbnailRequest = (assetTaskID, dimensionsNotBefore)
             } else {
                 await loadFaviconIfNeeded()
             }
@@ -157,9 +164,7 @@ struct ClipItemRowView: View {
                 }
             case .file:
                 if let paths = item.filePaths, let first = paths.first {
-                    Image(nsImage: IconCache.shared.icon(forFile: first))
-                        .resizable()
-                        .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
+                    HistoryFileIcon(path: first) { iconView("doc") }
                 } else {
                     iconView("doc")
                 }
@@ -178,9 +183,7 @@ struct ClipItemRowView: View {
                         .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else if let sourceIconPath = item.sourceIconFilePath {
-                    Image(nsImage: IconCache.shared.icon(forFile: sourceIconPath))
-                        .resizable()
-                        .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
+                    HistoryFileIcon(path: sourceIconPath) { iconView("link") }
                 } else {
                     iconView("link")
                 }
@@ -188,9 +191,7 @@ struct ClipItemRowView: View {
                 iconView("chevron.left.forwardslash.chevron.right")
             default:
                 if let sourceIconPath = item.sourceIconFilePath {
-                    Image(nsImage: IconCache.shared.icon(forFile: sourceIconPath))
-                        .resizable()
-                        .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
+                    HistoryFileIcon(path: sourceIconPath) { iconView("doc.plaintext") }
                 } else {
                     iconView("doc.plaintext")
                 }
@@ -240,7 +241,7 @@ struct ClipItemRowView: View {
     // MARK: - Title & Subtitle
 
     @ViewBuilder
-    private var rowTitle: some View {
+    private func rowTitle(assetTaskID: AssetTaskID) -> some View {
         if let title = item.displayTitle {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
@@ -248,13 +249,16 @@ struct ClipItemRowView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         } else {
+            let isImage = assetTaskID.imageMaxPixelSize != nil
+            let dimensionsNotBefore = isImage && completedThumbnailRequest?.id == assetTaskID
+                ? completedThumbnailRequest?.dimensionsNotBefore : nil
             let title = Text(rowPrimaryText)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-            if item.itemType == .image {
-                title.task(id: ObjectIdentifier(item), priority: .utility) {
-                    await loadImageDimensionsIfNeeded()
+            if isImage, item.cachedHistoryImageDimensions == nil, let dimensionsNotBefore {
+                title.task(id: assetTaskID, priority: .utility) {
+                    await loadImageDimensionsIfNeeded(notBefore: dimensionsNotBefore)
                 }
             } else {
                 title
@@ -303,6 +307,9 @@ struct ClipItemRowView: View {
         case .image:
             if let dimensions = imageDimensions, dimensions.item == ObjectIdentifier(item) {
                 return dimensions.text
+            }
+            if let size = item.cachedHistoryImageDimensions {
+                return "\(Int(size.width)) × \(Int(size.height))"
             }
             return NSLocalizedString("图片", comment: "Clipboard item description: image")
         case .file:
@@ -391,6 +398,21 @@ struct ClipItemRowView: View {
         if let imageThumbnail, imageThumbnail.item == identity,
            imageThumbnail.maxPixelSize >= maxPixelSize { return }
 
+        let cacheKey: ClipItemCardCache.SavedPreviewKey?
+        if let bytes = currentItem.previewData, let generation = currentItem.plaintextPreviewStorageGeneration,
+           ClipItemCardCache.canReusePlaintextPreview(storageGeneration: generation) {
+            let key = ClipItemCardCache.SavedPreviewKey(uniqueId: currentItem.uniqueId, storageGeneration: generation,
+                                                        maxPixelSize: maxPixelSize, bytes: bytes)
+            if let cached = ClipItemCardCache.thumbnailCache.object(forKey: key) {
+                guard !Task.isCancelled else { return }
+                imageThumbnail = (identity, maxPixelSize, cached)
+                return
+            }
+            cacheKey = key
+        } else {
+            cacheKey = nil
+        }
+
         let gate = ClipItemThumbnailDecodeGate.shared
         guard await gate.acquire() else { return }
         defer { Task { await gate.release() } }
@@ -399,26 +421,34 @@ struct ClipItemRowView: View {
         // A running ImageIO decode must finish before the shared permit is released.
         let thumbnail = await currentItem.loadHistoryImageThumbnail(maxPixelSize: maxPixelSize)
         guard !Task.isCancelled, let thumbnail else { return }
+        if let cacheKey, thumbnail.isPreferredSavedPreview,
+           ClipItemCardCache.canReusePlaintextPreview(storageGeneration: cacheKey.storageGeneration) {
+            let image = thumbnail.image
+            ClipItemCardCache.thumbnailCache.setObject(image, forKey: cacheKey,
+                                                        cost: image.bytesPerRow * image.height + cacheKey.bytes.count)
+        }
         imageThumbnail = (identity, maxPixelSize, thumbnail.image)
     }
 
-    private func loadImageDimensionsIfNeeded() async {
+    private func loadImageDimensionsIfNeeded(notBefore deadline: ContinuousClock.Instant) async {
         let currentItem = item
         let identity = ObjectIdentifier(currentItem)
         guard !Task.isCancelled, imageDimensions?.item != identity else { return }
-        if let cached = currentItem.cachedHistoryImageDimensions {
-            imageDimensions = (identity, "\(Int(cached.width)) × \(Int(cached.height))")
-            return
-        }
-        do {
-            // Avoid pulling originals for rows that only pass briefly through the viewport.
-            try await Task.sleep(for: .milliseconds(150))
-        } catch { return }
+        if currentItem.cachedHistoryImageDimensions == nil {
+            do {
+                // Avoid pulling originals for rows that only pass briefly through the viewport.
+                try await Task.sleep(until: deadline, clock: .continuous)
+            } catch { return }
 
-        let gate = ClipItemThumbnailDecodeGate.shared
-        guard await gate.acquire() else { return }
-        defer { Task { await gate.release() } }
-        guard !Task.isCancelled, let size = await currentItem.loadHistoryImageDimensions(), !Task.isCancelled else { return }
+            if currentItem.cachedHistoryImageDimensions == nil {
+                let gate = ClipItemThumbnailDecodeGate.shared
+                guard await gate.acquire() else { return }
+                defer { Task { await gate.release() } }
+                guard !Task.isCancelled else { return }
+                _ = await currentItem.loadHistoryImageDimensions()
+            }
+        }
+        guard !Task.isCancelled, let size = currentItem.cachedHistoryImageDimensions else { return }
         imageDimensions = (identity, "\(Int(size.width)) × \(Int(size.height))")
     }
 
@@ -477,7 +507,7 @@ struct ClipItemRowView: View {
     // MARK: - Context Menu (shared with ClipItemCardView)
 
     @ViewBuilder
-    private func contextMenuContent(ocrText: String?) -> some View {
+    private func contextMenuContent(hasOCRText: Bool) -> some View {
         Button {
             vm.pasteItem(item)
         } label: {
@@ -504,8 +534,9 @@ struct ClipItemRowView: View {
             Label(String(localized: "重命名"), systemImage: "pencil")
         }
 
-        if let ocrText {
+        if hasOCRText {
             Button {
+                guard let ocrText = item.ocrTextForImage else { return }
                 copyOCRTextToClipboard(ocrText)
             } label: {
                 Label(String(localized: "复制图片OCR文本"), systemImage: "text.viewfinder")
@@ -719,7 +750,7 @@ struct ClipItemRowView: View {
             Label(String(localized: "系统分享"), systemImage: "square.and.arrow.up")
         }
 
-        if canAskAI(ocrText: ocrText) {
+        if canAskAI(hasOCRText: hasOCRText) {
             Divider()
             Button {
                 AIChatWindowController.shared.showForClipboardItem(item)

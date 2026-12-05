@@ -84,6 +84,7 @@ extension DeckDataStore {
         insertItem(
             workingItem,
             completion: { savedItem in
+                guard let id = savedItem.id, id > 0 else { return }
                 SmartRuleService.shared.applyActions(actions, to: savedItem)
             },
             shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
@@ -96,57 +97,95 @@ extension DeckDataStore {
         shouldSyncToCloud: Bool = true,
         shouldScheduleSemanticEmbedding: Bool = true
     ) {
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let resetSerial = historyResetSerial
         Task {
             let itemId = await sqlManager.insert(
                 item: item,
-                scheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
+                scheduleSemanticEmbedding: shouldScheduleSemanticEmbedding,
+                expectedStorageGeneration: storageGeneration
             )
+            guard itemId > 0, sqlManager.currentStorageGeneration == storageGeneration,
+                  historyResetSerial == resetSerial else {
+                item.id = -1
+                completion?(item)
+                return
+            }
             item.id = itemId
 
-            // Note: a very large image (e.g. 100MB) keeps `item.data` resident in memory.
-            // The SQL layer may already have spilled it to a blob (keeping only previewData in the DB).
-            // Fetch a slimmed ClipboardItem again with loadFullData=false,
-            // so the full Data is not stored in the `items` array and held long-term.
+            let isImage = switch item.itemType {
+            case .image: true
+            default: false
+            }
+
             var savedItem = item
-            if item.itemType == .image && savedItem.data.count > Const.largeBlobThreshold {
-                if let row = await sqlManager.fetch(id: itemId),
-                   let trimmed = sqlManager.rowToClipboardItem(row, loadFullData: false) {
-                    savedItem = trimmed
-                }
+            if isImage && item.data.count > Const.largeBlobThreshold,
+               let trimmed = await sqlManager.fetchCapturedImageHistoryItem(
+                   id: itemId, uniqueId: item.uniqueId, storageGeneration: storageGeneration
+               ) {
+                savedItem = trimmed
             }
 
-            totalCount = await sqlManager.count()
-
-            if item.itemType == .image {
-                OCRService.shared.processImageItem(savedItem)
-            }
-
-            if DeckViewModel.shared.isSearching { 
-                updateRecentItemsCache(with: savedItem)
-                recordPresentationLiveInsert(savedItem)
-                completion?(savedItem)
-                return 
-            }
-
-            if !isPanelVisibleOrPresenting {
-                updateRecentItemsCache(with: savedItem)
-                completion?(savedItem)
+            guard sqlManager.currentStorageGeneration == storageGeneration, historyResetSerial == resetSerial else {
+                item.id = -1
+                completion?(item)
                 return
             }
 
-            applyLiveInsert(savedItem)
+            let browsingFilteredHistory = isBrowsingFilteredHistory
+            let publishesLive = isPanelVisibleOrPresenting && !browsingFilteredHistory
+            if publishesLive {
+                applyLiveInsert(savedItem)
+            } else {
+                updateRecentItemsCache(with: savedItem)
+                if browsingFilteredHistory { recordPresentationLiveInsert(savedItem) }
+            }
+            scheduleCaptureCountRefresh(storageGeneration: storageGeneration)
 
-            if DeckBuildFlags.isCloudSyncCompiledIn,
+            if isImage {
+                OCRService.shared.processImageItem(savedItem)
+            }
+
+            if isPanelVisibleOrPresenting, !DeckViewModel.shared.isSearching, DeckBuildFlags.isCloudSyncCompiledIn,
                DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud {
-                if itemId > 0 {
-                    Task.detached(priority: .utility) {
-                        await CloudSyncService.shared.syncItem(id: itemId)
-                    }
+                Task.detached(priority: .utility) {
+                    await CloudSyncService.shared.syncItem(id: itemId)
                 }
             }
 
             completion?(savedItem)
         }
+    }
+
+    private var isBrowsingFilteredHistory: Bool {
+        let viewModel = DeckViewModel.shared
+        return isFiltered || isSearchCacheActive || viewModel.isSearching || viewModel.selectedTagId != 1 ||
+            (viewModel.hasPendingSearch && !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    private func scheduleCaptureCountRefresh(storageGeneration: UInt64) {
+        captureCountRequestSerial &+= 1
+        if captureCountRefresh?.storageGeneration == storageGeneration { return }
+        captureCountRefresh?.task.cancel()
+        captureCountRefresh = (storageGeneration, Task(priority: .utility) { [weak self] in
+            defer { if !Task.isCancelled { self?.captureCountRefresh = nil } }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60), tolerance: .milliseconds(10))
+                guard !Task.isCancelled, let self,
+                      self.sqlManager.currentStorageGeneration == storageGeneration else { return }
+                let request = self.captureCountRequestSerial
+                let reading = await self.readHistoryCount(reusingUnchanged: true)
+                guard !Task.isCancelled, self.sqlManager.currentStorageGeneration == storageGeneration else { return }
+                // A capture can commit while the reader is still counting its earlier snapshot.
+                guard self.captureCountRequestSerial == request else { continue }
+                if self.applyHistoryCount(reading), self.isPanelVisibleOrPresenting,
+                   self.lastChangeType == .reset, !self.isLoading, !self.hasNewerDataBeforeCurrentWindow,
+                   !self.isBrowsingFilteredHistory {
+                    self.hasMoreData = reading.count > self.items.count || self.items.count >= Const.pageSize
+                }
+                return
+            }
+        })
     }
     
     func moveItemToFirst(_ item: ClipboardItem) {
@@ -188,7 +227,7 @@ extension DeckDataStore {
         Task {
             guard let deleted = await sqlManager.delete(id: id) else { return }
 
-            totalCount = await sqlManager.count()
+            applyHistoryCount(await readHistoryCount())
             removeFromLoadedItems(id: id)
             await log.info("deleteItem: item removed from memory, remaining count=\(items.count)")
 
@@ -235,10 +274,12 @@ extension DeckDataStore {
         }
     }
     
-    func updateItem(id: Int64, item: ClipboardItem) {
-        Task {
-            await sqlManager.update(id: id, item: item)
+    func recordPaste(_ item: ClipboardItem) {
+        item.updateTimestamp()
+        if let id = item.id, id > 0 {
+            sqlManager.recordPasteTimestamp(id: id, uniqueId: item.uniqueId, timestamp: item.timestamp)
         }
+        moveItemToFirst(item)
     }
     
     func updateItemTag(itemId: Int64, tagId: Int) {
@@ -318,19 +359,20 @@ extension DeckDataStore {
     }
 
     /// Updates an item's searchText (used for OCR results)
-    func updateItemSearchText(itemId: Int64, searchText: String) async {
-        searchTextOverrides[itemId] = searchText
-        if let item = items.first(where: { $0.id == itemId }) {
+    func updateItemSearchText(matching identity: OCRItemIdentity, searchText: String) async {
+        guard identity.isCurrent, !sqlManager.encryptionMigrationInProgress else { return }
+        if let item = items.first(where: { $0.id == identity.id && $0.uniqueId == identity.uniqueId }) {
             item.searchText = searchText
-            let ocrLength = item.ocrTextForImage?.count ?? 0
-            await log.debug(
-                "OCR: In-memory update id=\(itemId) len=\(searchText.count) type=\(item.itemType.rawValue) pasteboard=\(item.pasteboardType.rawValue) fileURLImage=\(item.isFileURLImage) ocrLen=\(ocrLength)"
-            )
-            SearchService.shared.invalidatePreparedTextCache(for: item.uniqueId)
-            await SmartContentCache.shared.invalidate(id: item.uniqueId)
         }
 
-        await sqlManager.updateSearchText(id: itemId, searchText: searchText)
+        guard await sqlManager.updateSearchText(id: identity.id, searchText: searchText, matching: identity),
+              identity.isCurrent else { return }
+
+        if isSearchCacheActive {
+            searchTextOverrides[identity.id] = searchText
+        }
+        SearchService.shared.invalidatePreparedTextCache(for: identity.uniqueId)
+        await SmartContentCache.shared.invalidate(id: identity.uniqueId)
     }
 
     func clearExpiredData() {
@@ -349,17 +391,17 @@ extension DeckDataStore {
             }
             guard result.count > 0 else { return }
 
-            totalCount = await sqlManager.count()
+            applyHistoryCount(await readHistoryCount())
             items.removeAll { $0.timestamp < deadlineTimestamp && $0.tagId == -1 }
             await removeDeletedAttachments(result)
         }
     }
 
     func clearTransientVisualCachesForPanelDismiss() {
-        var visited = Set<String>()
+        var visited = Set<ObjectIdentifier>()
 
         func clear(_ item: ClipboardItem) {
-            guard visited.insert(item.uniqueId).inserted else { return }
+            guard visited.insert(ObjectIdentifier(item)).inserted else { return }
             item.clearTransientVisualCaches()
         }
 

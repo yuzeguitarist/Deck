@@ -295,33 +295,47 @@ extension DeckSQLManager {
     /// Schedule a low-priority passive WAL checkpoint after the app becomes idle.
     /// PASSIVE avoids blocking active readers/writers; TRUNCATE remains reserved for explicit maintenance.
     func scheduleIdleWALCheckpoint(reason: String) {
-        idleWALCheckpointTask?.cancel()
+        cancelIdleWALCheckpoint()
+        let generation = currentStorageGeneration
         idleWALCheckpointTask = Task(priority: .utility) { [weak self] in
+            defer {
+                if !Task.isCancelled { self?.idleWALCheckpointTask = nil }
+            }
             do {
-                try await Task.sleep(nanoseconds: 5_000_000_000)
+                try await Task.sleep(for: .seconds(5), tolerance: .milliseconds(500))
             } catch {
                 return
             }
-            guard !Task.isCancelled else { return }
-            _ = await self?.walCheckpointPassive(reason: reason)
+            guard !Task.isCancelled, let self, self.currentStorageGeneration == generation else { return }
+            await self.walCheckpointPassive(reason: reason, generation: generation)
         }
     }
 
-    private func walCheckpointPassive(reason: String) async -> Bool {
-        let didCheckpoint = await withDBAsyncBackground {
-            guard let db = self.db else { return false }
-            do {
-                try db.execute("PRAGMA wal_checkpoint(PASSIVE)")
-                return true
-            } catch {
-                return false
-            }
-        } ?? false
+    func cancelIdleWALCheckpoint() {
+        idleWALCheckpointTask?.cancel()
+        idleWALCheckpointTask = nil
+    }
+
+    private func walCheckpointPassive(reason: String, generation: UInt64) async {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let didCheckpoint = await withTaskCancellationHandler {
+            await withDBAsyncBackground {
+                guard let db = self.db, self.currentStorageGeneration == generation,
+                      !cancelled.withLock({ $0 }) else { return false }
+                do {
+                    try db.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    return true
+                } catch {
+                    return false
+                }
+            } ?? false
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
 
         if didCheckpoint {
             await log.debug("Passive WAL checkpoint completed (\(reason))")
         }
-        return didCheckpoint
     }
 
     /// Run SQLite `PRAGMA optimize`.
