@@ -1,0 +1,19 @@
+Deck/Services/Diagnostics/MemOptBenchmark.swift
+  s_62007e9dcd0660::t_442914120ad55e 62,68-75,310-619,632-633,637-640,644-646,686-742,792-820,828-911,925-929,932-934,976,1647-1657,2438-2451,2470,2494-2499,2528-2543,2547-2602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a7a2c6c975336301e51c09b7ed86ab6427e98c69",
+  "prompts": {},
+  "sessions": {
+    "s_62007e9dcd0660": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9e1d051f-6e5d-4631-83e9-f784bf1663fd",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
