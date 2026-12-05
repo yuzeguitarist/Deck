@@ -1,0 +1,143 @@
+Deck/Benchmarks/Perf50/SemanticRankBench.swift
+  s_62007e9dcd0660::t_565ace3790941b 40-41,46,52,57,59-74,88
+Deck/Controllers/MainWindowController.swift
+  s_62007e9dcd0660::t_c399f8a636d488 79,129,308,458-473,475-478,482-486,489-491,689-690,721
+Deck/Controllers/PreviewWindowContent+InfoBar.swift
+  s_62007e9dcd0660::t_71ac502e624e9d 85,87
+Deck/Models/ClipboardItem+Content.swift
+  s_62007e9dcd0660::t_f6288fee8c13ba 38-46
+Deck/Models/ClipboardItem+DerivedProperties.swift
+  s_62007e9dcd0660::t_8f3d6b8f722b9e 242-251,254,257,266,270-275
+Deck/Models/ClipboardItem+HistoryImage.swift
+  s_62007e9dcd0660::t_d8c3644ecc4cd8 15,158-159
+Deck/Models/ClipboardItem+SmartContent.swift
+  s_62007e9dcd0660::t_09fd609786a040 112
+Deck/Models/ClipboardItem.swift
+  s_62007e9dcd0660::t_f6f8187667b09a 66-67,89,104-108,110,142-156,179-197,199-211,215-232,234-236
+Deck/Models/ClipboardRepresentations.swift
+  s_62007e9dcd0660::t_aa6be7c6eadabf 56,60,70
+Deck/Models/DeckViewModel.swift
+  s_62007e9dcd0660::t_68eaa12bbe1d37 196,213,455
+Deck/Services/CLI/DeckClipSocketService.swift
+  s_62007e9dcd0660::t_3a53a495f0b72d 1105-1109,1118,1124-1134,1168-1173,1180-1187,1193,1196,1200-1209,1220,1793-1799,1807,1819,1822-1827
+Deck/Services/Clipboard/ClipboardService+Paste.swift
+  s_62007e9dcd0660::t_df65262e050ce0 113-118,165,169-170,172-178,180-182,185-187,199-204,213-228,241-247,250-253,255-267,269-271,285-286,295,298,301,307,316,318,320,327,355,360,377,394,402
+Deck/Services/Clipboard/ClipboardService+PasteboardSnapshot.swift
+  s_62007e9dcd0660::t_f07c05718ddb81 257-258,273,277,285
+Deck/Services/Content/OCRService.swift
+  s_62007e9dcd0660::t_6121ee7fe6b5c5 18-29,31-39,59,66-67,75,77,158-161,163-166,168-170,172-189,194-200,206,215-219,227-229,231,233,235-236,238-241,244-246,248,252-256,259-265,268-269,272-280,282-289,292,294-297,299-303,306-307,309-327
+Deck/Services/Context/ContextAwareService.swift
+  s_62007e9dcd0660::t_5f51c12e4ca253 633
+Deck/Services/Search/SemanticSearchService.swift
+  s_62007e9dcd0660::t_e1c23efe333df2 32-33,35,103-107,109-117,119-120,123-161,163-185,187-192,197-205,442,450,456,459,463-466,473-477,599,606,608,611-618,620-621,624-628,633
+Deck/Services/Security/SecurityService.swift
+  s_62007e9dcd0660::t_59e411500ed80c 250,259-279,302
+  s_5ee2e6c173de72::t_a67d451f16a85a 283-289
+Deck/Services/Storage/DeckDataStore+Convenience.swift
+  s_62007e9dcd0660::t_e964b396347c90 109,126,142,168-169,193,195,203-205
+Deck/Services/Storage/DeckDataStore+HybridSearch.swift
+  s_62007e9dcd0660::t_f9a85924bef1c5 4,15-16,21-32,36,51,62,68-69,72-75,83,85-89,91-109,141-200,202-211,213-226,228-233,237
+Deck/Services/Storage/DeckDataStore+Loading.swift
+  s_62007e9dcd0660::t_79871ed68a05c1 17,48-60,63-66,77,79-80,171
+Deck/Services/Storage/DeckDataStore+Mutation.swift
+  s_62007e9dcd0660::t_efcf12dc346017 87,100-101,105-106,108-113,116-118,121-126,129-132,135-139,141,143,145-147,149,151-152,159-189,230,277-280,282,362-364,368-375,394,401,404
+Deck/Services/Storage/DeckDataStore+Pagination.swift
+  s_62007e9dcd0660::t_b6fda9833e1a21 41-42,49-51,143-144,174-175,255-256,261-263,286-288,359-360,365-367,390-392
+Deck/Services/Storage/DeckDataStore+Presentation.swift
+  s_62007e9dcd0660::t_d011e93d97bcd5 69,98,104-109,114,121-122,125-128,130,133,145-154,158-161,207-208,223-224,274-275,283-285,296,312,315
+Deck/Services/Storage/DeckDataStore+Search.swift
+  s_62007e9dcd0660::t_ca9bcd86a7fcbc 126-128,130-131,141-147,159-160,168-171,194,219-221,276-301,305,312-314,336-338,348-350,383,407,415-416,418,445,458,519,530,548,564,569
+Deck/Services/Storage/DeckDataStore+SearchCache.swift
+  s_62007e9dcd0660::t_0104b207d771f8 109-112,116,126-130,135,142-148,181-182,189,198,202-207
+Deck/Services/Storage/DeckDataStore.swift
+  s_62007e9dcd0660::t_2b05586717688c 25-34,117-118,144-170
+Deck/Services/Storage/DeckSQLManager+Initialization.swift
+  s_62007e9dcd0660::t_dc03d3cefbcfdb 513,530-534,538,547
+Deck/Services/Storage/DeckSQLManager+ListQueries.swift
+  s_62007e9dcd0660::t_7de0eed2dcb83a 18-21,40,47-50,73-77,79-80,82-153,665-671,673-684,686-691,694-697,699-706,708-711,713,715-724,727-728,730-733,742,745,753,770-774,780,784,794,798-799,803-804,809-818,820,825,827-831,1169-1180,1183-1185,1188-1190,1192-1193,1308-1329
+  s_5ee2e6c173de72::t_45492aa46f0af2 1186-1187
+Deck/Services/Storage/DeckSQLManager+Maintenance.swift
+  s_62007e9dcd0660::t_de435ccfb422f8 298-299,301-303,305,309-310,314-334
+Deck/Services/Storage/DeckSQLManager+Queries.swift
+  s_62007e9dcd0660::t_6c2781664c7f22 631-636,646,651,657,754,784-800,1040-1048,1050,1054,1057-1064,1066-1068,1070,1072-1076
+Deck/Services/Storage/DeckSQLManager+Schema.swift
+  s_62007e9dcd0660::t_91f7a79b10b75c 70-72,76-77,1107-1114,1122-1128,1132-1140
+Deck/Services/Storage/DeckSQLManager+Security.swift
+  s_62007e9dcd0660::t_3a761e640fe597 147-149,151-153,198,201-202
+Deck/Services/Storage/DeckSQLManager+Statistics.swift
+  s_62007e9dcd0660::t_4ec23c4900d3a1 198-254,256-257,267-269,274-286,307,312-314,316,322,324,336-337,348,355-382,384-442,444,446-458,461,463-471,475-476,483-617
+Deck/Services/Storage/DeckSQLManager+VectorIndex.swift
+  s_62007e9dcd0660::t_b9960845afcdb5 819-820,836,906-909,923-924,931-932,934,992-994,996,1000-1018,1020-1029,1031
+Deck/Services/Storage/DeckSQLManager.swift
+  s_62007e9dcd0660::t_a10048d7ac125f 13,16,33,168-170,275-277,337,351-352,385
+Deck/Services/Storage/EncryptedSearchCache.swift
+  s_62007e9dcd0660::t_f719980c611050 1-141
+Deck/Services/Storage/PreparedSnapshot.swift
+  s_62007e9dcd0660::t_e8f9683df89c1b 9-14
+Deck/Services/Sync/SystemSharingService.swift
+  s_62007e9dcd0660::t_e827aa8df8dbc1 33-40
+Deck/Utilities/IconCache.swift
+  s_62007e9dcd0660::t_6de05aae9f564b 4,6,14,33-59
+Deck/Views/Components/ClipItemCardCache.swift
+  s_62007e9dcd0660::t_3f6c871e782765 9-45
+Deck/Views/Components/ClipItemCardView+Content.swift
+  s_62007e9dcd0660::t_61fdc5ad359e18 169-171,321-325
+Deck/Views/Components/ClipItemCardView+ContextMenu.swift
+  s_62007e9dcd0660::t_1cbdbe9c7f1910 11,38,40,269
+Deck/Views/Components/ClipItemCardView+Header.swift
+  s_62007e9dcd0660::t_d5679b1d4cd397 58
+Deck/Views/Components/ClipItemCardView+Thumbnails.swift
+  s_62007e9dcd0660::t_1fa3fc1f06a60e 91-103
+Deck/Views/Components/ClipItemCardView.swift
+  s_62007e9dcd0660::t_6151bf3f159e00 84,89,181
+Deck/Views/Components/ClipItemRowView.swift
+  s_62007e9dcd0660::t_c6b79f9ce31eea 32,52,57,77,102,117-119,129,131-132,167,186,194,244,252-254,259-261,311-313,401-415,424-429,433,437-449,451,510,537,539,753
+Deck/Views/Components/HistoryFileIcon.swift
+  s_62007e9dcd0660::t_96c7f4f0ae0f30 1-27
+Deck/Views/Components/HistoryListInteractionState.swift
+  s_62007e9dcd0660::t_89f4ee46b1b357 22
+Deck/Views/Components/HistoryListView+Content.swift
+  s_62007e9dcd0660::t_ba5bc9b9d8aecf 257-262,264-265
+Deck/Views/Components/HistoryListView+Helpers.swift
+  s_62007e9dcd0660::t_506b1276f2bc31 163,188,223
+Deck/Views/Components/HistoryListView+ItemsChange.swift
+  s_62007e9dcd0660::t_dcab60f259e4f7 17-18,26,32,39-60
+Deck/Views/Components/HistoryListView+KeyHandling.swift
+  s_62007e9dcd0660::t_63c4d612e0d65f 319,321,323,331,333,335
+Deck/Views/Components/HistoryListView+ScrollContent.swift
+  s_62007e9dcd0660::t_b5e7863b221950 11,13,41,69,71,92,112-115,117,127,159-160,167,183-200,202-231,234-239
+Deck/Views/Components/HistoryListView+ScrollWheel.swift
+  s_62007e9dcd0660::t_40dd0cf30a0656 43-46,193,202-203,233,242-243
+Deck/Views/Components/HistoryListView+Selection.swift
+  s_62007e9dcd0660::t_28709bf9c8fe6a 9-33,69,77,114-115,117,126-131,159
+Deck/Views/Components/HistoryListView.swift
+  s_62007e9dcd0660::t_503d4ab0fe7752 25-26,109-110,179,189-195,201-203
+Deck/Views/Components/PDFPreviewView.swift
+  s_62007e9dcd0660::t_28ed8a24b37b2d 241-247
+Deck/Services/Diagnostics/MemOptBenchmark.swift
+  s_62007e9dcd0660::t_442914120ad55e 62,68-75,310-619,632-633,637-640,644-646,686-742,792-820,828-911,925-929,932-934,976,1647-1657,2438-2451,2470,2494-2499,2528-2543,2547-2602
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "203320dfaa7fe3a67efaea50b7469b324da84d91",
+  "prompts": {},
+  "sessions": {
+    "s_5ee2e6c173de72": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "13999508-1add-49a7-a44c-12a9f05d55a1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    },
+    "s_62007e9dcd0660": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9e1d051f-6e5d-4631-83e9-f784bf1663fd",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
