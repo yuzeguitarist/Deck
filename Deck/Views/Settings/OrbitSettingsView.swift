@@ -14,7 +14,7 @@ struct OrbitSettingsView: View {
                 title: NSLocalizedString("Deck x Orbit", comment: "Branding: Deck x Orbit"),
                 subtitle: NSLocalizedString("长按 option ⌥ 按键，Orbit 圆环弹出后可松开", comment: "Orbit hint: long press option key")
             ) {
-                OrbitIcon()
+                SettingsTabIcon(tab: .orbit, size: SettingsMetrics.headerIconSize)
             }
 
             SettingsSection("Orbit", footer: installError) {
@@ -68,19 +68,6 @@ struct OrbitSettingsView: View {
                 installProgress = nil
                 installError = error.localizedDescription
             }
-        }
-    }
-}
-
-private struct OrbitIcon: View {
-    var body: some View {
-        if let image = OrbitResources.iconImage() {
-            Image(nsImage: image)
-                .resizable()
-                .renderingMode(.original)
-                .aspectRatio(contentMode: .fit)
-        } else {
-            SettingsTabIcon(tab: .orbit, size: SettingsMetrics.headerIconSize)
         }
     }
 }

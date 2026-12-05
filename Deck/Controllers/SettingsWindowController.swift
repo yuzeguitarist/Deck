@@ -82,11 +82,13 @@ class SettingsWindow: NSWindow {
         return !searchField.bounds.contains(searchField.convert(event.locationInWindow, from: nil))
     }
 
-    // Use the text color (black/white) for the insertion point instead of the system blue accent.
+    private lazy var settingsFieldEditor = SettingsFieldEditor.make()
+
+    // Text fields get an insertion point in the text color (black/white) instead of the system blue accent.
+    // Secure fields keep the system's own editor: it hides what is typed and turns on secure input.
     override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
-        let editor = super.fieldEditor(createFlag, for: object)
-        (editor as? NSTextView)?.insertionPointColor = .labelColor
-        return editor
+        guard object is NSTextField, !(object is NSSecureTextField) else { return super.fieldEditor(createFlag, for: object) }
+        return settingsFieldEditor
     }
 
     // Fields and the search field draw no blue focus ring (the insertion point already shows focus).
@@ -309,5 +311,36 @@ final class SettingsWindowController: NSWindowController {
     func showWindow(selecting tab: SettingsTab) {
         SettingsNavigationState.shared.selectedTab = tab
         showWindow()
+    }
+}
+
+/// The settings window's field editor. A custom insertion point color thins the system's
+/// insertion point to a hairline, so this one draws its own, as wide as the usual one.
+private final class SettingsFieldEditor: NSTextView {
+    private static let caretWidth: CGFloat = 2
+
+    static func make() -> SettingsFieldEditor {
+        let editor = SettingsFieldEditor(usingTextLayoutManager: false)
+        editor.isFieldEditor = true
+        editor.insertionPointColor = .labelColor
+        return editor
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        var caret = rect
+        caret.size.width = Self.caretWidth
+        if flag {
+            color.set()
+            NSBezierPath(roundedRect: caret, xRadius: Self.caretWidth / 2, yRadius: Self.caretWidth / 2).fill()
+        } else {
+            setNeedsDisplay(caret, avoidAdditionalLayout: true)
+        }
+    }
+
+    // Every redraw reaches the right edge of the wider insertion point, so none is left behind.
+    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        var widened = rect
+        widened.size.width += Self.caretWidth
+        super.setNeedsDisplay(widened, avoidAdditionalLayout: flag)
     }
 }

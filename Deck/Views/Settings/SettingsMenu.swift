@@ -1,6 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// Menus in the settings window: pickers, "···" actions and add menus.
+// Menus in the settings window: pickers, "···" actions and add menus, and cards of information.
 // A menu is drawn inside the view that hosts its button (`settingsMenuHost()`),
 // on Liquid Glass where the system has it. It appears and goes away at once,
 // is as wide as its longest line and never leaves the host's bounds.
@@ -88,7 +88,14 @@ enum SettingsMenuMetrics {
     static let iconSpacing: CGFloat = 8
     static let checkWidth: CGFloat = 12
     static let checkSpacing: CGFloat = 10
-    static let searchHeight: CGFloat = 34
+    /// The search field floats over the top of the list, inset like the rows so its corners
+    /// follow the menu's.
+    static let searchFieldHeight: CGFloat = 30
+    static var searchFieldRadius: CGFloat { cornerRadius - padding }
+    /// Between the search field and the first row.
+    static let searchGap: CGFloat = 4
+    /// Room for the scroll bar beside the rows of a list that scrolls.
+    static let scrollGutter: CGFloat = 10
     static let fontSize: CGFloat = 13
     static let subtitleFontSize: CGFloat = 11
     static let headerFontSize: CGFloat = 11
@@ -139,12 +146,13 @@ enum SettingsMenuMetrics {
             }
         }
         if model.searchable {
-            widest = max(widest, width(SettingsMenuModel.searchPlaceholder, titleFont) + iconSize + iconSpacing + rowHorizontalPadding * 2)
+            let caret: CGFloat = 4
+            widest = max(widest, width(SettingsMenuModel.searchPlaceholder, titleFont) + caret + iconSize + iconSpacing + rowHorizontalPadding * 2)
         }
         // SwiftUI draws text a little wider than AppKit measures it.
         let contentWidth = widest + padding * 2 + 8
         let listHeight = model.entries.reduce(CGFloat(0)) { $0 + height(of: $1) } + padding * 2
-        let searchHeight = model.searchable ? Self.searchHeight + 1 : 0
+        let searchHeight = model.searchable ? searchFieldHeight + searchGap : 0
         return CGSize(width: max(contentWidth, minimumWidth, extra), height: listHeight + searchHeight)
     }
 }
@@ -168,7 +176,6 @@ final class SettingsMenuModel: ObservableObject {
     @Published var highlighted: Int?
     /// Set by keys only, so the list follows the keyboard and never the pointer.
     @Published var scrollTarget: Int?
-    var isPointerInside = false
     var dismiss: () -> Void = {}
 
     init(entries: [SettingsMenuEntry], searchable: Bool? = nil) {
@@ -268,9 +275,15 @@ final class SettingsMenuHostState: ObservableObject {
     nonisolated static let coordinateSpace = "settings.menu.host"
 
     struct Presentation: Identifiable {
+        enum Content {
+            case menu(SettingsMenuModel)
+            /// A card of information, at the size it measured.
+            case card(AnyView, size: CGSize)
+        }
+
         let id = UUID()
         let owner: UUID
-        let model: SettingsMenuModel
+        let content: Content
         let anchor: CGRect
         let alignment: SettingsMenuLayout.Alignment
         let offset: CGFloat
@@ -278,6 +291,8 @@ final class SettingsMenuHostState: ObservableObject {
     }
 
     @Published private(set) var presentation: Presentation?
+    /// Whether the pointer is over the open menu or card; a press anywhere else closes it.
+    var isPointerInside = false
 
     private weak var window: NSWindow?
     private var monitors: [Any] = []
@@ -297,29 +312,51 @@ final class SettingsMenuHostState: ObservableObject {
         searchable: Bool?,
         entries: [SettingsMenuEntry]
     ) {
+        guard beginToggle(owner), !entries.isEmpty else { return }
+        let model = SettingsMenuModel(entries: entries, searchable: searchable)
+        model.dismiss = { [weak self] in self?.dismiss() }
+        present(Presentation(
+            owner: owner,
+            content: .menu(model),
+            anchor: anchor,
+            alignment: alignment,
+            offset: offset,
+            minimumWidth: minimumWidth
+        ))
+    }
+
+    /// Opens a card of information under `anchor`, or closes it when it is open.
+    func toggleCard<Card: View>(owner: UUID, anchor: CGRect, alignment: SettingsMenuLayout.Alignment, card: Card) {
+        guard beginToggle(owner) else { return }
+        let size = NSHostingView(rootView: card).fittingSize
+        present(Presentation(
+            owner: owner,
+            content: .card(AnyView(card), size: size),
+            anchor: anchor,
+            alignment: alignment,
+            offset: 0,
+            minimumWidth: 0
+        ))
+    }
+
+    /// Closes what is open; false when the press should not open anything.
+    private func beginToggle(_ owner: UUID) -> Bool {
         if isOpen(owner) {
             dismiss()
-            return
+            return false
         }
         // The press that closed this menu from outside is the same press that reaches its button.
         if let pointerDismissal, pointerDismissal.owner == owner,
            ProcessInfo.processInfo.systemUptime - pointerDismissal.time < 0.3 {
             self.pointerDismissal = nil
-            return
+            return false
         }
         dismiss()
-        guard !entries.isEmpty else { return }
+        return true
+    }
 
-        let model = SettingsMenuModel(entries: entries, searchable: searchable)
-        model.dismiss = { [weak self] in self?.dismiss() }
-        presentation = Presentation(
-            owner: owner,
-            model: model,
-            anchor: anchor,
-            alignment: alignment,
-            offset: offset,
-            minimumWidth: minimumWidth
-        )
+    private func present(_ newPresentation: Presentation) {
+        presentation = newPresentation
         window = NSApp.keyWindow
         installMonitors()
     }
@@ -328,6 +365,7 @@ final class SettingsMenuHostState: ObservableObject {
         guard presentation != nil else { return }
         removeMonitors()
         presentation = nil
+        isPointerInside = false
         #if DEBUG
         placedFrame = nil
         placementBounds = nil
@@ -363,7 +401,7 @@ final class SettingsMenuHostState: ObservableObject {
         let pointerEvents: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: pointerEvents, handler: { [weak self] event in
             guard let self, let presentation = self.presentation else { return event }
-            if event.window !== self.window || !presentation.model.isPointerInside {
+            if event.window !== self.window || !self.isPointerInside {
                 self.pointerDismissal = (presentation.owner, ProcessInfo.processInfo.systemUptime)
                 self.dismiss()
             }
@@ -372,15 +410,23 @@ final class SettingsMenuHostState: ObservableObject {
             monitors.append(monitor)
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
-            guard let self, let presentation = self.presentation else { return event }
-            if !presentation.model.isPointerInside { self.dismiss() }
+            guard let self, self.presentation != nil else { return event }
+            if !self.isPointerInside { self.dismiss() }
             return event
         }) {
             monitors.append(monitor)
         }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self, let presentation = self.presentation, event.window === self.window else { return event }
-            return presentation.model.handle(event) ? nil : event
+            switch presentation.content {
+            case .menu(let model):
+                return model.handle(event) ? nil : event
+            case .card:
+                // A card takes no keys: Escape closes it, anything else goes on to the window.
+                guard event.keyCode == 53 else { return event }
+                self.dismiss()
+                return nil
+            }
         }) {
             monitors.append(monitor)
         }
@@ -454,29 +500,55 @@ private struct SettingsMenuLayer: View {
             if let presentation = host.presentation {
                 let bounds = CGRect(origin: .zero, size: proxy.size)
                     .insetBy(dx: SettingsMenuMetrics.margin, dy: SettingsMenuMetrics.margin)
-                let natural = SettingsMenuMetrics.size(for: presentation.model, minimumWidth: presentation.minimumWidth)
-                let placement = SettingsMenuLayout.place(
-                    anchor: presentation.anchor,
-                    content: CGSize(width: natural.width, height: min(natural.height, SettingsMenuMetrics.maximumHeight)),
-                    bounds: bounds,
-                    gap: SettingsMenuMetrics.gap,
-                    alignment: presentation.alignment,
-                    offset: presentation.offset
-                )
-                SettingsMenuPanel(model: presentation.model, size: placement.frame.size, scrolls: placement.frame.height < natural.height)
-                    .offset(x: placement.frame.minX, y: placement.frame.minY)
-                    .id(presentation.id)
-                    #if DEBUG
-                    .onAppear {
-                        host.didPlace(placement.frame, in: bounds)
-                    }
-                    #endif
+                switch presentation.content {
+                case .menu(let model):
+                    let natural = SettingsMenuMetrics.size(for: model, minimumWidth: presentation.minimumWidth)
+                    let height = min(natural.height, SettingsMenuMetrics.maximumHeight)
+                    let first = place(presentation, CGSize(width: natural.width, height: height), in: bounds)
+                    let scrolls = first.frame.height < natural.height
+                    // A list that scrolls gets room for its scroll bar beside the rows.
+                    let placement = scrolls
+                        ? place(presentation, CGSize(width: natural.width + SettingsMenuMetrics.scrollGutter, height: height), in: bounds)
+                        : first
+                    SettingsMenuPanel(model: model, size: placement.frame.size, scrolls: scrolls) { host.isPointerInside = $0 }
+                        .offset(x: placement.frame.minX, y: placement.frame.minY)
+                        .id(presentation.id)
+                        #if DEBUG
+                        .onAppear {
+                            host.didPlace(placement.frame, in: bounds)
+                        }
+                        #endif
+                case .card(let card, let size):
+                    let placement = place(presentation, size, in: bounds)
+                    card
+                        .frame(width: placement.frame.width, height: placement.frame.height, alignment: .topLeading)
+                        .modifier(SettingsMenuSurface())
+                        .onHover { host.isPointerInside = $0 }
+                        .offset(x: placement.frame.minX, y: placement.frame.minY)
+                        .id(presentation.id)
+                        #if DEBUG
+                        .onAppear {
+                            host.didPlace(placement.frame, in: bounds)
+                        }
+                        #endif
+                }
             }
         }
         .transaction { transaction in
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
+    }
+
+    private func place(_ presentation: SettingsMenuHostState.Presentation, _ content: CGSize, in bounds: CGRect) -> SettingsMenuLayout.Placement {
+        SettingsMenuLayout.place(
+            anchor: presentation.anchor,
+            content: content,
+            bounds: bounds,
+            gap: SettingsMenuMetrics.gap,
+            alignment: presentation.alignment,
+            offset: presentation.offset
+        )
     }
 }
 
@@ -486,38 +558,49 @@ private struct SettingsMenuPanel: View {
     @ObservedObject var model: SettingsMenuModel
     let size: CGSize
     let scrolls: Bool
+    let onHover: (Bool) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.searchable {
-                searchRow
-                Rectangle()
-                    .fill(SettingsColors.divider)
-                    .frame(height: 1)
-            }
-            list
-        }
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .modifier(SettingsMenuSurface())
-        .onHover { model.isPointerInside = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
+        list
+            .frame(width: size.width, height: size.height, alignment: .top)
+            .modifier(SettingsMenuSurface())
+            .onHover(perform: onHover)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
     }
 
-    private var searchRow: some View {
-        HStack(spacing: SettingsMenuMetrics.iconSpacing) {
+    /// Floats over the list: rows scroll on under it.
+    private var searchField: some View {
+        let shape = RoundedRectangle(cornerRadius: SettingsMenuMetrics.searchFieldRadius, style: .continuous)
+        return HStack(spacing: SettingsMenuMetrics.iconSpacing) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(SettingsColors.textTertiary)
+                .foregroundStyle(SettingsColors.textSecondary)
                 .frame(width: SettingsMenuMetrics.iconSize)
-            Text(model.query.isEmpty ? SettingsMenuModel.searchPlaceholder : model.query)
-                .font(.system(size: SettingsMenuMetrics.fontSize))
-                .foregroundStyle(model.query.isEmpty ? SettingsColors.textTertiary : SettingsColors.textPrimary)
-                .lineLimit(1)
+            HStack(spacing: 1) {
+                if model.query.isEmpty {
+                    SettingsMenuCaret()
+                    Text(SettingsMenuModel.searchPlaceholder)
+                        .foregroundStyle(SettingsColors.textTertiary)
+                } else {
+                    Text(model.query)
+                        .foregroundStyle(SettingsColors.textPrimary)
+                    SettingsMenuCaret()
+                }
+            }
+            .font(.system(size: SettingsMenuMetrics.fontSize))
+            .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, SettingsMenuMetrics.textInset)
-        .frame(height: SettingsMenuMetrics.searchHeight)
+        .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
+        .frame(height: SettingsMenuMetrics.searchFieldHeight)
+        .background {
+            shape.fill(.regularMaterial)
+            shape.strokeBorder(SettingsColors.menuHairline, lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+        .padding([.horizontal, .top], SettingsMenuMetrics.padding)
+        .padding(.bottom, SettingsMenuMetrics.searchGap)
     }
 
     private var list: some View {
@@ -536,7 +619,13 @@ private struct SettingsMenuPanel: View {
                             .id(index)
                     }
                 }
-                .padding(SettingsMenuMetrics.padding)
+                .padding(.leading, SettingsMenuMetrics.padding)
+                .padding(.trailing, SettingsMenuMetrics.padding + (scrolls ? SettingsMenuMetrics.scrollGutter : 0))
+                .padding(.top, model.searchable ? 0 : SettingsMenuMetrics.padding)
+                .padding(.bottom, SettingsMenuMetrics.padding)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.searchable { searchField }
             }
             .scrollDisabled(!scrolls)
             .scrollIndicators(scrolls ? .automatic : .never)
@@ -566,10 +655,10 @@ private struct SettingsMenuPanel: View {
                 .font(.system(size: SettingsMenuMetrics.headerFontSize, weight: .semibold))
                 .foregroundStyle(SettingsColors.textTertiary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
-                .frame(height: SettingsMenuMetrics.headerHeight, alignment: .bottom)
-                .padding(.bottom, 2)
+                .padding(.bottom, 3)
+                .frame(maxWidth: .infinity, alignment: .bottomLeading)
+                .frame(height: SettingsMenuMetrics.headerHeight, alignment: .bottomLeading)
         case .item:
             SettingsMenuRow(entry: entry, model: model, index: index)
         }
@@ -664,6 +753,21 @@ private struct SettingsMenuIconView: View {
     }
 }
 
+/// The insertion point of the search field: the settings window keeps the keyboard,
+/// so the field draws its own, blinking like the system's.
+private struct SettingsMenuCaret: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { context in
+            let visible = Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(SettingsColors.textPrimary)
+                .frame(width: 2, height: 16)
+                .opacity(visible ? 1 : 0)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Liquid Glass on macOS 26 and later; a menu material with a hairline before that.
 private struct SettingsMenuSurface: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -747,6 +851,50 @@ struct SettingsMenuTrigger<Label: View>: View {
             searchable: searchable,
             entries: entries()
         )
+    }
+}
+
+/// Turns its label into a button that opens a card of information, placed and closed like a menu.
+struct SettingsCardTrigger<Label: View, Card: View>: View {
+    var alignment: SettingsMenuLayout.Alignment = .trailing
+    let card: () -> Card
+    @ViewBuilder let label: (_ isOpen: Bool) -> Label
+
+    @Environment(\.settingsMenuHost) private var host
+    @State private var owner = UUID()
+    @State private var frame = CGRect.zero
+
+    var body: some View {
+        SettingsMenuTriggerBody(host: host, owner: owner) { isOpen in
+            Button {
+                open()
+            } label: {
+                label(isOpen)
+            }
+            .buttonStyle(.plain)
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(SettingsMenuHostState.coordinateSpace))
+        } action: { newFrame in
+            frame = newFrame
+            #if DEBUG
+            host?.debugRegister(owner, frame: newFrame) { open() }
+            #endif
+        }
+        .onDisappear {
+            if host?.isOpen(owner) == true { host?.dismiss() }
+            #if DEBUG
+            host?.debugUnregister(owner)
+            #endif
+        }
+    }
+
+    private func open() {
+        guard let host else {
+            assertionFailure("Settings cards need settingsMenuHost() on an enclosing view")
+            return
+        }
+        host.toggleCard(owner: owner, anchor: frame, alignment: alignment, card: card())
     }
 }
 

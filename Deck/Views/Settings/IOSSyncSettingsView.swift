@@ -84,17 +84,26 @@ struct IOSSyncSettingsView: View {
                 }
 
                 if let code = newPairingCode {
-                    SettingsRow(
+                    SettingsStackedRow(
                         title: NSLocalizedString("新配对码（仅本次可见）", comment: ""),
                         subtitle: NSLocalizedString("请立即保存并填入 iPhone 快捷指令中的「配对码」操作。关闭此窗口后无法再次查看原文。", comment: ""),
                         showDivider: false
                     ) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Text(code)
                                 .font(.system(size: 14, weight: .medium, design: .monospaced))
                                 .foregroundStyle(SettingsColors.textPrimary)
                                 .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             SettingsCopyButton(value: code)
+                        }
+                        .padding(.leading, 10)
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 5)
+                        .background {
+                            RoundedRectangle(cornerRadius: SettingsMetrics.controlRadius, style: .continuous)
+                                .fill(SettingsColors.surfaceVariant)
                         }
                     }
                 } else if pairingSaveFailed {

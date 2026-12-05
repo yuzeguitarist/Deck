@@ -144,6 +144,13 @@ enum SettingsWindowCheck {
                 }
                 if let folder {
                     try capture(window, to: folder.appendingPathComponent("\(page)-menu-\(checked.count).png"))
+                    // A list that scrolls is pictured again partway down, its rows passing under the search field.
+                    if let list = menuScrollView(in: window, width: frame.width), let document = list.documentView,
+                       document.frame.height > list.contentView.bounds.height + 1 {
+                        setScroll(list, document: document, y: 60)
+                        try await settle(milliseconds: 200)
+                        try capture(window, to: folder.appendingPathComponent("\(page)-menu-\(checked.count)-scrolled.png"))
+                    }
                 }
                 host.dismiss()
                 try await settle(milliseconds: 60)
@@ -220,6 +227,21 @@ enum SettingsWindowCheck {
         }
         visit(root)
         return found.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+    }
+
+    /// The list of the open menu: the smallest scroll view as wide as the menu.
+    private static func menuScrollView(in window: NSWindow, width: CGFloat) -> NSScrollView? {
+        guard let root = window.contentView else { return nil }
+        var found: [NSScrollView] = []
+        func visit(_ view: NSView) {
+            if let scrollView = view as? NSScrollView,
+               abs(scrollView.convert(scrollView.bounds, to: nil).width - width) <= 2 {
+                found.append(scrollView)
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(root)
+        return found.min { $0.frame.height < $1.frame.height }
     }
 
     /// A picture of one of this app's own windows, as the window server composites it.

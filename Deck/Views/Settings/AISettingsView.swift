@@ -696,7 +696,7 @@ extension AIProviderType {
         case .openaiAPI:
             return .tile(symbol: "key.fill", top: "4A4A4F", bottom: "1C1C1E")
         case .openRouter:
-            return .tile(symbol: "point.3.connected.trianglepath.dotted", top: "7B8794", bottom: "4B5563")
+            return .mark("AIProviderOpenRouter", background: "7624F4")
         case .ollama:
             return LocalAIClient.configured.iconSource
         }
@@ -713,7 +713,7 @@ extension AIProviderType {
         case .ollama: return LocalAIClient.configured.mark
         case .cursor: return .symbol("cube")
         case .gemini: return .symbol("sparkle")
-        case .openRouter: return .symbol("point.3.connected.trianglepath.dotted")
+        case .openRouter: return .asset("AIProviderOpenRouter")
         }
     }
 }

@@ -106,7 +106,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .contextAware: return .gradient(top: "8A93FF", bottom: "5A5FE6")
         case .scriptPlugins: return .gradient(top: "FFD45C", bottom: "F2A900")
         case .cliBridge: return .gradient(top: "62626A", bottom: "2E2E33")
-        case .orbit: return .gradient(top: "5ED8EE", bottom: "14A3C7")
+        case .orbit: return .orbitIcon
         case .lanSharing: return .gradient(top: "56B8FF", bottom: "0A7AF0")
         case .iosSync: return .gradient(top: "5EDB7E", bottom: "26B04A")
         }
@@ -116,6 +116,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 enum SettingsTabTile {
     case neutral
     case appIcon
+    /// Orbit's own app icon.
+    case orbitIcon
     case gradient(top: String, bottom: String)
 }
 
