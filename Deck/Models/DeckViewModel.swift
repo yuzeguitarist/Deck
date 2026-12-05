@@ -193,7 +193,7 @@ final class DeckViewModel {
     }
     
     // MARK: - Search
-    func onSearchChanged() {
+    func onSearchChanged(debounceInput: Bool = true) {
         let parsed = SearchRuleParser.parse(query)
         let request = SearchRequest(
             keyword: parsed.keyword,
@@ -210,7 +210,7 @@ final class DeckViewModel {
 
         let total = dataStore.totalCount
         let delay: Duration
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !debounceInput || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             delay = .zero
         } else if DeckUserDefaults.securityModeEnabled || total > 50_000 {
             delay = .milliseconds(240)
@@ -452,7 +452,7 @@ final class DeckViewModel {
     
     func selectTag(_ tag: DeckTag) {
         selectedTagId = tag.id
-        onSearchChanged()
+        onSearchChanged(debounceInput: false)
     }
 
     func beginTagReordering() {

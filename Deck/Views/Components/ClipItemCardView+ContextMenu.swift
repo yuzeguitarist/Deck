@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 extension ClipItemCardView {
     
     @ViewBuilder
-    func contextMenuContent(ocrText: String?) -> some View {
+    func contextMenuContent(hasOCRText: Bool) -> some View {
         Button {
             vm.pasteItem(item)
         } label: {
@@ -35,8 +35,9 @@ extension ClipItemCardView {
             Label(ClipItemContextMenuText.rename, systemImage: "pencil")
         }
 
-        if let ocrText {
+        if hasOCRText {
             Button {
+                guard let ocrText = item.ocrTextForImage else { return }
                 copyOCRTextToClipboard(ocrText)
             } label: {
                 Label(ClipItemContextMenuText.copyOCRText, systemImage: "text.viewfinder")
@@ -265,7 +266,7 @@ extension ClipItemCardView {
             Label(ClipItemContextMenuText.systemShare, systemImage: "square.and.arrow.up")
         }
 
-        if canAskAI {
+        if canAskAI(hasOCRText: hasOCRText) {
             Divider()
             Button {
                 AIChatWindowController.shared.showForClipboardItem(item)

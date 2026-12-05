@@ -238,11 +238,13 @@ struct PDFThumbnailView: View {
     @ViewBuilder
     private func placeholderVisual(iconSize: CGFloat) -> some View {
         if let path = item.firstPDFPath {
-            Image(nsImage: IconCache.shared.icon(forFile: path))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: iconSize, height: iconSize)
-                .foregroundStyle(.secondary)
+            HistoryFileIcon(path: path) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: iconSize * 0.7))
+            }
+            .aspectRatio(contentMode: .fit)
+            .frame(width: iconSize, height: iconSize)
+            .foregroundStyle(.secondary)
         } else {
             Image(systemName: "doc.text")
                 .font(.system(size: iconSize * 0.7))

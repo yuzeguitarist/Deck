@@ -160,7 +160,7 @@ extension HistoryListView {
                 return
             }
             MainActor.assumeIsolated {
-                guard DeckUserDefaults.contextAwareEnabled else { return }
+                guard dataStore.isPanelVisibleOrPresenting, DeckUserDefaults.contextAwareEnabled else { return }
                 let snapshot = ContextAwareService.shared.makeRankingSnapshot(for: app)
                 refreshDisplayItems(snapshotOverride: snapshot)
                 resetInitialSelection(force: true)
@@ -185,6 +185,7 @@ extension HistoryListView {
     }
 
     func handleTap(on item: ClipboardItem) {
+        allowPagingForCurrentPublication()
         if vm.focusArea != .history {
             vm.focusArea = .history
         }
@@ -219,7 +220,7 @@ extension HistoryListView {
     }
     
     func shouldLoadMore(at index: Int) -> Bool {
-        guard dataStore.hasMoreData else { return false }
+        guard dataStore.hasMoreData, dataStore.items.indices.contains(index) else { return false }
         let triggerIndex = dataStore.items.count - 5
         return index >= triggerIndex
     }

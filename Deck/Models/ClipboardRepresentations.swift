@@ -53,10 +53,11 @@ nonisolated struct ClipboardRepresentations: Codable {
 
     @MainActor
     func write(to pasteboard: NSPasteboard, primaryType: PasteboardType,
-               primaryData: () -> Data?, asPlainText: Bool) -> Bool {
+               primaryData: () -> Data?, asPlainText: Bool, beforeWrite: () -> Void) -> Bool {
         if asPlainText {
             guard let entry = entries.first(where: { $0.type == PasteboardType.string.rawValue }),
                   let data = entry.data ?? (primaryType == .string ? primaryData() : nil) else { return false }
+            beforeWrite()
             return pasteboard.setData(data, forType: .string)
         }
 
@@ -66,6 +67,7 @@ nonisolated struct ClipboardRepresentations: Codable {
             guard let data = entry.data ?? (type == primaryType ? primaryData() : nil),
                   item.setData(data, forType: type) else { return false }
         }
+        beforeWrite()
         return pasteboard.writeObjects([item])
     }
 }

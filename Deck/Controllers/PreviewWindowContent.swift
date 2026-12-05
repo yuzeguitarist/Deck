@@ -31,12 +31,6 @@ struct PreviewWindowContent: View {
         }
     }
 
-    var imageOCRTextForCopy: String? {
-        guard item.itemType == .image || item.isFileURLImage else { return nil }
-        let trimmed = item.ocrTextForImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     var standaloneCodeViewportHeight: CGFloat {
         heightMode.contentHeight + PreviewChromeMetrics.infoBarHeight
     }

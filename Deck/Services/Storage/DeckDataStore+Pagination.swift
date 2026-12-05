@@ -38,13 +38,17 @@ extension DeckDataStore {
 
             let end = min(currentOffset + Const.pageSize, searchResultOrder.count)
             let ids = Array(searchResultOrder[currentOffset..<end])
+            let storageGeneration = sqlManager.currentStorageGeneration
+            let encryptedScope = sqlManager.encryptedSearchScope
             isLoading = true
             paginationTask?.cancel()
             paginationTask = Task { [weak self] in
                 guard let self else { return }
                 defer { if !Task.isCancelled { self.isLoading = false } }
                 let nextItems = await self.materializeSearchItems(ids)
-                guard !Task.isCancelled, self.isPanelActive else { return }
+                guard !Task.isCancelled, self.isPanelActive,
+                      self.sqlManager.currentStorageGeneration == storageGeneration,
+                      self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
                 let loadedIDs = Set(nextItems.compactMap(\.id))
                 let missingIDs = Set(ids).subtracting(loadedIDs)
                 self.searchResultOrder.removeAll { missingIDs.contains($0) }
@@ -136,6 +140,8 @@ extension DeckDataStore {
         }
 
         if isSearchCacheActive {
+            let storageGeneration = sqlManager.currentStorageGeneration
+            let encryptedScope = sqlManager.encryptedSearchScope
             let firstIndex: Int?
             if searchResultOrder.isEmpty {
                 firstIndex = searchResultsCache.firstIndex(where: { $0.uniqueId == firstItem.uniqueId })
@@ -165,6 +171,8 @@ extension DeckDataStore {
                 nextWindow = await materializeSearchItems(ids)
             }
             guard !Task.isCancelled, isPanelActive, searchSerial == pageSearchSerial,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope),
                   items.first?.uniqueId == firstItem.uniqueId else { return false }
             guard !nextWindow.isEmpty else {
                 hasNewerDataBeforeCurrentWindow = false
@@ -244,11 +252,15 @@ extension DeckDataStore {
         if isSearchCacheActive,
            let ctx = lastSearchContext,
            !ctx.keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let storageGeneration = sqlManager.currentStorageGeneration
+            let encryptedScope = sqlManager.encryptedSearchScope
             let isExplicitRegex = ctx.keyword.hasPrefix("/") && ctx.keyword.hasSuffix("/") && ctx.keyword.count > 2
             let searchPattern = isExplicitRegex ? String(ctx.keyword.dropFirst().dropLast()) : ctx.keyword
 
             let dbRows = await sqlManager.count()
-            guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
+            guard !Task.isCancelled, isPanelActive, searchSerial == generation,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return false }
             let cappedLimit: Int
             if dbRows > 80_000 {
                 cappedLimit = min(searchMaxCap, max(Const.semanticCandidateLimit, Const.pageSize * 16))
@@ -271,7 +283,9 @@ extension DeckDataStore {
                 return false
             }
 
-            guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
+            guard !Task.isCancelled, isPanelActive, searchSerial == generation,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return false }
 
             let results = matches.items
             let tail: [ClipboardItem]
@@ -342,11 +356,15 @@ extension DeckDataStore {
         if isSearchCacheActive,
            let ctx = lastSearchContext,
            !ctx.keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let storageGeneration = sqlManager.currentStorageGeneration
+            let encryptedScope = sqlManager.encryptedSearchScope
             let isExplicitRegex = ctx.keyword.hasPrefix("/") && ctx.keyword.hasSuffix("/") && ctx.keyword.count > 2
             let searchPattern = isExplicitRegex ? String(ctx.keyword.dropFirst().dropLast()) : ctx.keyword
 
             let dbRows = await sqlManager.count()
-            guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
+            guard !Task.isCancelled, isPanelActive, searchSerial == generation,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return false }
             let cappedLimit: Int
             if dbRows > 80_000 {
                 cappedLimit = min(searchMaxCap, max(Const.semanticCandidateLimit, Const.pageSize * 16))
@@ -369,7 +387,9 @@ extension DeckDataStore {
                 return false
             }
 
-            guard !Task.isCancelled, isPanelActive, searchSerial == generation else { return false }
+            guard !Task.isCancelled, isPanelActive, searchSerial == generation,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return false }
 
             let results = matches.items
             let head: [ClipboardItem]

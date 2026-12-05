@@ -254,21 +254,15 @@ extension HistoryListView {
     
     var scrollContent: some View {
         ScrollViewReader { proxy in
-            if vm.layoutMode == .vertical {
-                verticalScrollContent(proxy: proxy)
-            } else {
-                horizontalScrollContent(proxy: proxy)
+            Group {
+                if vm.layoutMode == .vertical {
+                    verticalScrollContent()
+                } else {
+                    horizontalScrollContent()
+                }
             }
-        }
-        .onChange(of: showPreviewId) { _, newId in
-            if let id = newId,
-               let item = dataStore.items.first(where: { $0.id == id }) {
-                PreviewWindowController.shared.show(
-                    item: item,
-                    relativeTo: MainWindowController.shared.window
-                )
-            } else {
-                PreviewWindowController.shared.hide()
+            .onChange(of: selectionScrollUpdate, initial: true) { old, update in
+                handleSelectionScrollUpdate(from: old, to: update, proxy: proxy)
             }
         }
     }

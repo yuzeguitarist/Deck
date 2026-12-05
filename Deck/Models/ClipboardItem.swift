@@ -63,6 +63,8 @@ final class ClipboardItem: Identifiable, Equatable {
     @ObservationIgnored
     var inlineDataIsSearchText = false
     let previewData: Data?
+    @ObservationIgnored
+    var plaintextPreviewStorageGeneration: UInt64?
     let blobPath: String?
     private(set) var timestamp: Int64
     let appPath: String
@@ -84,6 +86,7 @@ final class ClipboardItem: Identifiable, Equatable {
         let head: String
         let tail: String
         let load: () -> String?
+        let hasImageOCRText: Bool?
         var isLoaded: Bool
     }
 
@@ -98,8 +101,13 @@ final class ClipboardItem: Identifiable, Equatable {
     /// False when a deferred long text could not be read back. Writing or pasting such
     /// an item would store or paste only its head.
     var isSearchTextComplete: Bool {
+        completeSearchText != nil
+    }
+
+    var completeSearchText: String? {
+        access(keyPath: \.searchText)
         _ = resolvedSearchText()
-        return searchTextLock.withLock { deferredSearchText?.isLoaded ?? true }
+        return searchTextLock.withLock { deferredSearchText?.isLoaded == false ? nil : storedSearchText }
     }
 
     /// Texts longer than this many UTF-8 bytes are deferred in list rows.
@@ -131,6 +139,21 @@ final class ClipboardItem: Identifiable, Equatable {
         return searchTextLock.withLock { storedSearchText }
     }
 
+    var hasOCRTextForImage: Bool {
+        guard itemType == .image || isFileURLImage else { return false }
+        access(keyPath: \.searchText)
+        searchTextLock.lock()
+        if let available = deferredSearchText?.hasImageOCRText {
+            searchTextLock.unlock()
+            return available
+        }
+        let text = storedSearchText
+        searchTextLock.unlock()
+        // Legacy file images may still be waiting for their paths to be loaded.
+        if pasteboardType == .fileURL { return ocrTextForImage != nil }
+        return Self.hasNonWhitespace(text)
+    }
+
     private func resolvedSearchText() -> String {
         // The database read runs outside the lock so it can never wait on a queue
         // that is itself waiting for this item.
@@ -153,23 +176,64 @@ final class ClipboardItem: Identifiable, Equatable {
     /// Keeps only the head of a long text that is already stored in the database.
     /// Call right after creating an item from a database row.
     func deferLongSearchText(loader: @escaping () -> String?) {
+        guard let input = deferredTextInput(), let sample = Self.prepareDeferredText(input) else { return }
+        installDeferredText(sample, loader: loader)
+    }
+
+    nonisolated struct DeferredTextInput: Sendable {
+        let text: String
+        let resolveURL: Bool
+        var imageOCRFilePrefix: String? = nil
+    }
+
+    nonisolated struct DeferredTextSample: Sendable {
+        let head: String
+        let tail: String
+        let url: URL?
+        let hasImageOCRText: Bool?
+    }
+
+    func deferredTextInput() -> DeferredTextInput? {
+        guard !inlineDataIsSearchText else { return nil }
         let text = searchTextLock.withLock { storedSearchText }
+        guard text.utf8.count > Self.deferredSearchTextThreshold else { return nil }
+        let resolveURL = (pasteboardType == .string || itemType == .url) && analysisLock.withLock { !urlChecked }
+        let imageOCRFilePrefix: String?
+        if pasteboardType == .fileURL {
+            imageOCRFilePrefix = (itemType == .image || isFileURLImage) ? self.imageOCRFilePrefix : nil
+        } else {
+            imageOCRFilePrefix = itemType == .image ? "" : nil
+        }
+        return DeferredTextInput(text: text, resolveURL: resolveURL, imageOCRFilePrefix: imageOCRFilePrefix)
+    }
+
+    nonisolated static func prepareDeferredText(_ input: DeferredTextInput) -> DeferredTextSample? {
+        let text = input.text
         // More than 2 * listTextLength characters: every sample of up to that many
         // characters is then exactly "first half + marker + last half", which the head
         // and tail reproduce (see AnalysisTextSource).
-        // Walking 2 * listTextLength + 1 characters answers that without counting the
-        // whole text, which would block the main thread for multi-megabyte clips.
-        guard !inlineDataIsSearchText,
-              text.utf8.count > Self.deferredSearchTextThreshold,
-              let limit = text.index(text.startIndex, offsetBy: Self.listTextLength * 2, limitedBy: text.endIndex),
-              limit != text.endIndex else { return }
-        // URL detection looks at the whole text, so resolve it while the text is in hand.
-        _ = url
-        let head = String(text.prefix(Self.listTextLength))
-        let tail = String(text.suffix(Self.listTextLength))
+        guard let headEnd = text.index(text.startIndex, offsetBy: listTextLength, limitedBy: text.endIndex),
+              let tailStart = text.index(text.endIndex, offsetBy: -listTextLength, limitedBy: headEnd),
+              tailStart != headEnd else { return nil }
+        // Resolve facts that depend on the full text while it is in hand.
+        return DeferredTextSample(head: String(text[..<headEnd]), tail: String(text[tailStart...]),
+                                  url: input.resolveURL ? text.asCompleteURL() : nil,
+                                  hasImageOCRText: input.imageOCRFilePrefix.map { filePrefix in
+                                      filePrefix.isEmpty ? hasNonWhitespace(text) : imageOCRText(from: text, stripping: filePrefix) != nil
+                                  })
+    }
+
+    func installDeferredText(_ sample: DeferredTextSample, loader: @escaping () -> String?) {
+        analysisLock.withLock {
+            if !urlChecked {
+                cachedURL = sample.url
+                urlChecked = true
+            }
+        }
         searchTextLock.withLock {
-            storedSearchText = head
-            deferredSearchText = DeferredSearchText(head: head, tail: tail, load: loader, isLoaded: false)
+            storedSearchText = sample.head
+            deferredSearchText = DeferredSearchText(head: sample.head, tail: sample.tail, load: loader,
+                                                    hasImageOCRText: sample.hasImageOCRText, isLoaded: false)
         }
     }
 

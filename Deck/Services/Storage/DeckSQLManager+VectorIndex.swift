@@ -816,8 +816,8 @@ extension DeckSQLManager {
     }
 
     @discardableResult
-    private nonisolated func updateVecIndex(id: Int64, vector: [Float]) -> Bool {
-        guard !vector.isEmpty else { return false }
+    private nonisolated func updateVecIndex(id: Int64, vector: [Float], isCurrent: @Sendable () -> Bool = { true }) -> Bool {
+        guard isCurrent(), !vector.isEmpty else { return false }
         let canIndex = syncOnDBQueue { vecIndexEnabled } && !DeckUserDefaults.securityModeEnabled
         guard canIndex else { return false }
 
@@ -833,7 +833,7 @@ extension DeckSQLManager {
         let payload = vectorToFloat32Blob(normalized)
 
         let outcome = withDB { () -> (succeeded: Bool, shouldLogFailure: Bool) in
-            guard vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return (false, false) }
+            guard isCurrent(), vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return (false, false) }
             guard let db = self.db else { return (false, false) }
             guard self.isVecDimensionUsable(dimension) else { return (false, false) }
             ensureVecTable(dimension: dimension)
@@ -903,7 +903,10 @@ extension DeckSQLManager {
         return succeeded
     }
 
-    nonisolated func storeSemanticEmbedding(id: Int64, textHash: String, vector: [Float]) {
+    nonisolated func storeSemanticEmbedding(
+        id: Int64, textHash: String, vector: [Float], isCurrent: @Sendable () -> Bool = { true }
+    ) {
+        guard isCurrent() else { return }
         let encoded = encodeEmbedding(vector)
         let storedData: Data
         if DeckUserDefaults.securityModeEnabled {
@@ -917,17 +920,18 @@ extension DeckSQLManager {
             storedData = encoded
         }
 
-        withDB {
-            guard let db = self.db else { return }
+        let stored = withDB {
+            guard isCurrent(), let db = self.db else { return false }
             let tab = Table("ClipboardHistory_embedding")
             let insert = tab.insert(or: .replace,
                                     EmbeddingCol.id <- id,
                                     EmbeddingCol.textHash <- textHash,
                                     EmbeddingCol.embedding <- storedData)
             try db.run(insert)
-        }
+            return true
+        } ?? false
 
-        updateVecIndex(id: id, vector: vector)
+        if stored { updateVecIndex(id: id, vector: vector, isCurrent: isCurrent) }
     }
 
     nonisolated func storeSemanticEmbeddingSkipMarker(id: Int64, normalizedText: String, reason: String) {
@@ -985,44 +989,46 @@ extension DeckSQLManager {
         }
     }
 
-    nonisolated func scheduleSemanticEmbeddingStore(id: Int64, textHash: String, vector: [Float]) {
+    nonisolated func scheduleSemanticEmbeddingStore(
+        id: Int64, textHash: String, vector: [Float], isCurrent: @escaping @Sendable () -> Bool
+    ) {
         embeddingQueue.async { [weak self] in
-            self?.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector)
+            self?.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector, isCurrent: isCurrent)
         }
     }
 
-    func fetchSemanticEmbeddings(for items: [ClipboardItem]) async -> [Int64: [Float]] {
-        let ids = items.compactMap { $0.id }
-        guard !ids.isEmpty else { return [:] }
-
-        var expectedHashes: [Int64: String] = [:]
-        expectedHashes.reserveCapacity(ids.count)
-        for item in items {
-            if let id = item.id {
-                let normalized = SemanticSearchService.normalizedSemanticText(item.searchText)
-                guard !normalized.isEmpty else { continue }
-                expectedHashes[id] = SemanticSearchService.semanticTextHash(normalizedText: normalized)
+    @concurrent
+    nonisolated func fetchSemanticEmbeddings(
+        expectedHashes: [Int64: String], securityMode: Bool, isCurrent: @escaping @Sendable () -> Bool,
+        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
+    ) async -> [Int64: [Float]] {
+        guard !expectedHashes.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
+        let raw: [(Int64, Data)] = await withReadDBAsync { db, _ in
+            let query = Table("ClipboardHistory_embedding").select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
+            var matches: [(Int64, Data)] = []
+            matches.reserveCapacity(expectedHashes.count)
+            for ids in Array(expectedHashes.keys).chunked(into: 900) {
+                guard isCurrent() else { return [] }
+                let rows = try db.prepareRowIterator(query.filter(ids.contains(EmbeddingCol.id)))
+                while let row = try rows.failableNext() {
+                    let id = try row.get(EmbeddingCol.id)
+                    if try expectedHashes[id] == row.get(EmbeddingCol.textHash) {
+                        matches.append((id, try row.get(EmbeddingCol.embedding)))
+                    }
+                }
             }
+            return matches
+        } ?? []
+        guard !raw.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
+        let key = securityMode ? await loadKey() : nil
+        var result: [Int64: [Float]] = [:]
+        result.reserveCapacity(raw.count)
+        for (id, data) in raw {
+            guard !Task.isCancelled, isCurrent() else { return [:] }
+            let decoded = key.flatMap { SecurityService.decryptWithKeySilently(data, using: $0) } ?? data
+            result[id] = decodeEmbedding(decoded)
         }
-
-        let tab = Table("ClipboardHistory_embedding")
-        let query = tab.select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
-            .filter(ids.contains(EmbeddingCol.id))
-
-        return await withReadDBAsync { db, _ in
-            var result: [Int64: [Float]] = [:]
-            let rows = Array(try db.prepare(query))
-            for row in rows {
-                let id = try row.get(EmbeddingCol.id)
-                let storedHash = try row.get(EmbeddingCol.textHash)
-                guard let expectedHash = expectedHashes[id], expectedHash == storedHash else { continue }
-                let rawData = try row.get(EmbeddingCol.embedding)
-                let decodedData = DeckUserDefaults.securityModeEnabled ? self.decryptData(rawData) : rawData
-                guard let vector = self.decodeEmbedding(decodedData) else { continue }
-                result[id] = vector
-            }
-            return result
-        } ?? [:]
+        return result
     }
 
     nonisolated var vecSearchAllowed: Bool {

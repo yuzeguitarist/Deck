@@ -10,10 +10,10 @@
 //    (512KB) go to BlobStorage with `blob_path`. `unique_id` UPSERT falls back to delete+insert.
 //  - Search: FTS5 (optional trigram, minimum query length), structured filters, sqlite-vec semantic
 //    vectors (per-dimension tables, disabled in security mode), and in-memory fallbacks
-//    (`searchWithLike`, `searchWithRegexInMemory`; keyset batches of 500 rows).
+//    (`searchEncrypted`, `searchWithRegexInMemory`; keyset batches of 500 rows).
 //  - Security mode (`DeckUserDefaults.securityModeEnabled`): `data`, `search_text`, `app_name`,
 //    `custom_title` and `embedding` are encrypted at rest, so FTS5 and vector similarity are
-//    unavailable and in-memory search is used. `searchTextCache` (NSCache, 300 entries / 4MB) limits
+//    unavailable and in-memory search is used. The encrypted search cache limits
 //    repeated decryption and is cleared on app/session focus loss (`handleSensitiveCacheInvalidation`).
 //  - List mode projects `data` in SQL so large blobs are not materialized in Swift.
 //
@@ -30,7 +30,7 @@
 //
 //  Security-mode scan caps (approximate; the code is authoritative)
 //  - `searchWithRegexInMemory`: maxScan = min(5000, max(limit * 50, 1000)), batch 500
-//  - `searchWithLike`: maxScan = min(max(5000, limit * 200), 20000); unlimited outside security mode
+//  - `searchEncrypted`: maxScan = min(max(5000, limit * 200), 20000)
 //  - Vector backfill batch: 300 rows in security mode, 1000 otherwise
 //
 //  Storage and schema (PRAGMA user_version, currently 10; history at `currentSchemaVersion`)
@@ -80,23 +80,6 @@ enum EmbeddingCol {
     nonisolated static let id = Expression<Int64>("id")
     nonisolated static let textHash = Expression<String>("text_hash")
     nonisolated static let embedding = Expression<Data>("embedding")
-}
-
-// MARK: - Search Cache Entry
-
-/// Search cache entry: decrypted, lowercased search text and app name
-final class SearchCacheEntry: NSObject {
-    let searchText: String
-    let appName: String
-    let customTitle: String
-    let estimatedCost: Int
-
-    init(searchText: String, appName: String, customTitle: String) {
-        self.searchText = searchText
-        self.appName = appName
-        self.customTitle = customTitle
-        self.estimatedCost = (searchText.utf16.count + appName.utf16.count + customTitle.utf16.count) * 2
-    }
 }
 
 nonisolated struct DatabaseQueues: @unchecked Sendable {
@@ -182,6 +165,9 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     // Protected by dbPathLock and published only after a real readonly open.
     nonisolated(unsafe) var snapshotSearchGeneration: UUID?
+    // Protected by dbPathLock. Also tracks replacement when reads fall back to the writer.
+    nonisolated(unsafe) var storageGeneration: UInt64 = 0
+    nonisolated var currentStorageGeneration: UInt64 { dbPathLock.withLock { storageGeneration } }
     nonisolated(unsafe) var vecReadsSuspendedForEncryption = false
     var encryptionMigrationInProgress = false
 
@@ -286,6 +272,9 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Guards the semantic backfill flag
     nonisolated let semanticEmbeddingBackfillStateQueue = DispatchQueue(label: "com.deck.semantic.backfill.state")
 
+    // Writer queue only. A complete scan applies to one connection and one database version.
+    nonisolated(unsafe) var completedSemanticBackfillCheck: (connection: WeakWriterConnection, version: UInt32)?
+
     nonisolated struct SemanticEmbeddingBackfillResult: Sendable {
         let attempted: Int
         let advanced: Int
@@ -345,17 +334,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     // MARK: - Search Cache (security mode)
     
-    /// Search cache: avoids repeated decryption and lowercasing (cleared on focus loss in security mode).
-    /// - Key: row.id (NSNumber)
-    /// - Value: SearchCacheEntry (decrypted, lowercased searchText + appName + customTitle)
-    /// - Limit: 300 entries / 4MB cost (balances speed and memory)
-    /// - Invalidated by `reinitialize()` / `invalidateSearchCache()`
-    nonisolated(unsafe) let searchTextCache: NSCache<NSNumber, SearchCacheEntry> = {
-        let cache = NSCache<NSNumber, SearchCacheEntry>()
-        cache.countLimit = 300
-        cache.totalCostLimit = 4 * 1024 * 1024
-        return cache
-    }()
+    nonisolated let encryptedSearchCache = EncryptedSearchCache()
 
     nonisolated struct CompletedLiteralSearch {
         let keyword: String
@@ -369,6 +348,8 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     // Access only on dbReadQueue. data_version only compares on the same connection.
     nonisolated(unsafe) var completedLiteralSearch: CompletedLiteralSearch?
+    // Confined to dbReadQueue and cleared whenever its connection changes.
+    nonisolated(unsafe) var readerPresentationCount: (dataVersion: Int64, count: Int)?
 
     /// Backfill cache for legacy rows with empty unique_id values.
     /// Keeps a stable generated UUID per row until the DB update succeeds.
@@ -401,7 +382,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     @objc private func handleSensitiveCacheInvalidation() {
         guard DeckUserDefaults.securityModeEnabled else { return }
-        invalidateSearchCache()
+        encryptedSearchCache.invalidate(revokingScope: true)
     }
     
     deinit {

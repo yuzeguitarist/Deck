@@ -30,8 +30,14 @@ enum SystemSharingService {
         return services
     }
 
-    static func prewarmCachedServices() {
-        _ = cachedServices
+    private static let delayedPrewarm: Void = {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
+            _ = cachedServices
+        }
+    }()
+
+    static func scheduleCachedServicesPrewarm() {
+        _ = delayedPrewarm
     }
 
     /// Prepare shareable items and perform the sharing service.

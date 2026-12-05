@@ -123,8 +123,12 @@ extension DeckDataStore {
         if isPanelActive, preparedTask != nil {
             cancelPreparedSnapshot()
         }
-        searchMemoryTrimDeadline = .now + .seconds(1)
+        if searchMemoryTrimTask != nil {
+            searchMemoryTrimDeadline = .now + .seconds(1)
+        }
         let searchSerial = self.searchSerial
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let encryptedScope = keyword.isEmpty ? nil : sqlManager.encryptedSearchScope
         isLoading = true
         #if DEBUG
         benchmarkHybridProjectionCount = 0
@@ -134,6 +138,13 @@ extension DeckDataStore {
             var published = false
             defer {
                 if !Task.isCancelled, self.searchSerial == searchSerial {
+                    if !published, lastSearchContext?.keyword == keyword,
+                       sqlManager.currentStorageGeneration != storageGeneration ||
+                           !sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) {
+                        resetSearchCache()
+                        hasMoreData = false
+                        hasNewerDataBeforeCurrentWindow = false
+                    }
                     self.searchTask = nil
                     #if DEBUG
                     self.appliedSearchSerial = searchSerial
@@ -145,6 +156,8 @@ extension DeckDataStore {
                 #endif
             }
             try Task.checkCancellation()
+            guard sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
             currentPage = 0
             paginationCursor = nil
             currentFilter = nil
@@ -152,6 +165,10 @@ extension DeckDataStore {
 
             let isKeywordSearch = !keyword.isEmpty
             let hasRuleFilters = !ruleFilters.isEmpty
+            // Context-aware ordering scores the first page, so keep its candidate window.
+            let usesPresentationPage = !isKeywordSearch && !hasRuleFilters &&
+                (typeFilter?.isEmpty == false || tagId != -1) && !DeckUserDefaults.contextAwareEnabled
+            let firstPageLimit = usesPresentationPage ? initialPresentationPageSize : Const.pageSize
             let needsInMemoryRuleFiltering = ruleFilters.requiresInMemoryFiltering ||
                 (DeckUserDefaults.securityModeEnabled && (!ruleFilters.appNames.isEmpty || !ruleFilters.appNamesExclude.isEmpty))
             let inMemoryRuleScanLimit = max(Const.pageSize * 200, 2000)
@@ -174,6 +191,7 @@ extension DeckDataStore {
             var results: [ClipboardItem]
             var orderedSearchIDs: [Int64]?
             var nextCursor: DeckSQLManager.RowCursor? = nil
+            var fetchedListRowCount = 0
             var canExpandFilteredListCache = false
             if isKeywordSearch {
                 let candidateLimit = defaultCandidateLimit(mode: mode, isExplicitRegex: isExplicitRegex)
@@ -198,7 +216,9 @@ extension DeckDataStore {
                     projectFirstPage: !hasRuleFilters
                 ) else {
                     try Task.checkCancellation()
-                    guard isPanelActive, self.searchSerial == searchSerial else { return }
+                    guard isPanelActive, self.searchSerial == searchSerial,
+                          sqlManager.currentStorageGeneration == storageGeneration,
+                          sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
                     published = true
                     isLoading = false
                     lastSearchContext = nil
@@ -253,27 +273,45 @@ extension DeckDataStore {
                 }
 
                 currentFilter = filter
-                let scanLimit = needsInMemoryRuleFiltering ? inMemoryRuleScanLimit : Const.pageSize
-                let rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: nil)
-                nextCursor = sqlManager.cursor(from: rows.last)
-                canExpandFilteredListCache = needsInMemoryRuleFiltering &&
-                    rows.count == scanLimit &&
-                    nextCursor != nil
-                results = await mapRowsToItems(rows)
-                await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
-                if !ruleFilters.isEmpty {
-                    results = ruleFilters.apply(to: results)
+                let scanLimit = needsInMemoryRuleFiltering ? inMemoryRuleScanLimit : firstPageLimit
+                while true {
+                    try Task.checkCancellation()
+                    guard self.searchSerial == searchSerial,
+                          sqlManager.currentStorageGeneration == storageGeneration else { return }
+                    let rows: [Row]
+                    if !hasRuleFilters, tagId == -1, let types = typeFilter, types.count > 1 {
+                        rows = await sqlManager.fetchFirstListPage(forTypes: types, limit: scanLimit)
+                    } else {
+                        rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: nil)
+                    }
+                    fetchedListRowCount = rows.count
+                    nextCursor = sqlManager.cursor(from: rows.last)
+                    canExpandFilteredListCache = needsInMemoryRuleFiltering &&
+                        rows.count == scanLimit &&
+                        nextCursor != nil
+                    if hasRuleFilters {
+                        results = await mapRowsToItems(rows)
+                        await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
+                        results = ruleFilters.apply(to: results)
+                        break
+                    }
+                    if let prepared = await sqlManager.preparePresentationItems(rows) {
+                        results = prepared
+                        break
+                    }
                 }
             }
 
-            let finalResults = Array(results.prefix(Const.pageSize))
+            let finalResults = Array(results.prefix(firstPageLimit))
 
             #if DEBUG
             await benchmarkBeforeSearchPublication?(searchSerial)
             #endif
             try Task.checkCancellation()
 
-            guard isPanelActive, self.searchSerial == searchSerial else { return }
+            guard isPanelActive, self.searchSerial == searchSerial,
+                  sqlManager.currentStorageGeneration == storageGeneration,
+                  sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
             published = true
             isLoading = false
             items = finalResults
@@ -295,7 +333,9 @@ extension DeckDataStore {
                 hasMoreData = totalHits > finalResults.count ||
                     (!isKeywordSearch && canExpandFilteredListCache && results.count == finalResults.count)
             } else {
-                hasMoreData = results.count == Const.pageSize
+                hasMoreData = usesPresentationPage
+                    ? fetchedListRowCount == firstPageLimit
+                    : results.count == Const.pageSize
                 paginationCursor = nextCursor
             }
             results.removeAll(keepingCapacity: false)
@@ -305,7 +345,9 @@ extension DeckDataStore {
             #if DEBUG
             benchmarkSearchEvent?(.published, searchSerial)
             #endif
-            scheduleSearchMemoryTrim(includesWriterMap: mode == .semantic && !isExplicitRegex)
+            if isKeywordSearch || hasRuleFilters {
+                scheduleSearchMemoryTrim(includesWriterMap: isKeywordSearch && mode == .semantic && !isExplicitRegex)
+            }
             if isKeywordSearch, log.isEnabled(.debug), !Task.isCancelled {
                 let preview = finalResults.prefix(10).compactMap { $0.id }.map(String.init).joined(separator: ", ")
                 if !preview.isEmpty {
@@ -338,6 +380,7 @@ extension DeckDataStore {
         projectFirstPage: Bool = false
     ) async -> KeywordResults? {
         guard !keyword.isEmpty else { return KeywordResults(items: []) }
+        let encryptedScope = sqlManager.encryptedSearchScope
 
         let useRegex = isExplicitRegex || mode == .regex
         let useFuzzy = mode == .fuzzy || mode == .mixed
@@ -361,6 +404,7 @@ extension DeckDataStore {
                 tagId: tagId != -1 ? tagId : nil,
                 limit: candidateLimit
             )
+            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
             results = await mapRowsToItems(rows)
         } else if mode == .semantic {
             let matches = await semanticSearchResults(
@@ -368,8 +412,10 @@ extension DeckDataStore {
                 typeFilter: typeFilter,
                 tagId: tagId,
                 limit: candidateLimit,
-                projectFirstPage: projectFirstPage
+                projectFirstPage: projectFirstPage,
+                encryptedScope: encryptedScope
             )
+            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
             if matches.orderedIDs != nil { return matches }
             results = matches.items
         } else if mode == .exact {
@@ -396,6 +442,7 @@ extension DeckDataStore {
                     limit: candidateLimit
                 )
             }
+            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
             results = await mapRowsToItems(rows)
         } else {
             // Fetch lightweight rows first. In fuzzy/mixed mode we rank snapshots and only
@@ -408,6 +455,7 @@ extension DeckDataStore {
                 limit: candidateLimit
             )
             guard !Task.isCancelled else { return KeywordResults(items: []) }
+            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
 
             if useFuzzy {
                 let exactIds: [String]
@@ -468,6 +516,7 @@ extension DeckDataStore {
                             query: keyword, mode: mode, filter: allFilter, scanLimit: scanLimit
                         )
                         guard !Task.isCancelled else { return KeywordResults(items: []) }
+                        guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
                         if let rankedRows {
                             results = await mapRowsToItems(rankedRows)
                         } else {
@@ -478,6 +527,7 @@ extension DeckDataStore {
 
                             while allRows.count < scanLimit {
                                 guard !Task.isCancelled else { return KeywordResults(items: []) }
+                                guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
 
                                 let remaining = scanLimit - allRows.count
                                 let limit = min(batchSize, remaining)
@@ -495,6 +545,7 @@ extension DeckDataStore {
                                 await Task.yield()
                             }
 
+                            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
                             results = await runInMemorySearchRows(query: keyword, rows: allRows, mode: mode)
                         }
                     } else if !candidateRows.isEmpty {
@@ -510,10 +561,12 @@ extension DeckDataStore {
         }
 
         guard !Task.isCancelled else { return KeywordResults(items: []) }
+        guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
         if mode != .exact {
             results = Self.prioritizeTitleMatches(results, keyword: searchPattern, useRegex: useRegex) { $0.displayTitle }
         }
         await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
+        guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
         if !ruleFilters.isEmpty {
             results = ruleFilters.apply(to: results)
         }

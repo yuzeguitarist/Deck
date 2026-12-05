@@ -67,11 +67,14 @@ extension DeckSQLManager {
             )
         }
 
+        // SQLite.swift binds String as a NUL-terminated buffer.
+        guard !pattern.utf8.contains(0) else { return [] }
+
         return await withReadDBAsync { db, table in
-            let escapedPattern = pattern.replacingOccurrences(of: "'", with: "''")
             var query = self.listModeBaseQuery(table: table).filter(
                 Expression<Bool>(
-                    literal: "regexp('\(escapedPattern)', search_text) OR regexp('\(escapedPattern)', custom_title) OR regexp('\(escapedPattern)', app_name)"
+                    "(regexp(?, search_text) OR regexp(?, custom_title) OR regexp(?, app_name))",
+                    [pattern, pattern, pattern]
                 )
             )
 
@@ -1101,6 +1104,14 @@ extension DeckSQLManager {
     private nonisolated func shouldScheduleSemanticEmbeddingBackfill() -> Bool {
         syncOnDBBackgroundQueue {
             guard let db = db else { return false }
+            let version = semanticBackfillDataVersion(db)
+            if let version, let completedSemanticBackfillCheck,
+               completedSemanticBackfillCheck.connection.value === db,
+               completedSemanticBackfillCheck.version == version {
+                return false
+            }
+            completedSemanticBackfillCheck = nil
+
             let sql = """
                 SELECT 1
                 FROM ClipboardHistory ch
@@ -1108,8 +1119,23 @@ extension DeckSQLManager {
                 WHERE e.id IS NULL
                 LIMIT 1
             """
-            return (try? db.scalar(sql) as? Int64) != nil
+            guard let hasMissingEmbeddings = try? db.prepare(sql).step() else {
+                return false
+            }
+            if !hasMissingEmbeddings, let version, semanticBackfillDataVersion(db) == version {
+                completedSemanticBackfillCheck = (WeakWriterConnection(db), version)
+            }
+            return hasMissingEmbeddings
         }
+    }
+
+    private nonisolated func semanticBackfillDataVersion(_ db: Connection) -> UInt32? {
+        guard sqlite3_get_autocommit(db.handle) != 0,
+              sqlite3_txn_state(db.handle, "main") == SQLITE_TXN_NONE,
+              (try? db.scalar("PRAGMA main.data_version")) != nil else { return nil }
+        // The PRAGMA refreshes the pager for external commits. The file control also sees commits on this connection.
+        var version: UInt32 = 0
+        return sqlite3_file_control(db.handle, "main", SQLITE_FCNTL_DATA_VERSION, &version) == SQLITE_OK ? version : nil
     }
 
     private nonisolated func performSemanticEmbeddingBackfill() async -> SemanticEmbeddingBackfillResult {
