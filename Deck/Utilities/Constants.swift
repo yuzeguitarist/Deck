@@ -138,16 +138,33 @@ enum Const {
     )
 
     /// Card header background; higher contrast
-    static let cardHeaderBackground: Color = adaptiveColor(
-        light: NSColor(red: 0.92, green: 0.92, blue: 0.94, alpha: 0.98),
-        dark: NSColor(red: 0.22, green: 0.22, blue: 0.24, alpha: 0.95)
-    )
+    static let cardHeaderBackground: Color = {
+        if #available(macOS 26.0, *) {
+            // Close to the white card body so the header doesn't melt into the glass panel.
+            return adaptiveColor(
+                light: NSColor(red: 0.955, green: 0.955, blue: 0.97, alpha: 1.0),
+                dark: NSColor(red: 0.27, green: 0.27, blue: 0.285, alpha: 1.0)
+            )
+        }
+        return adaptiveColor(
+            light: NSColor(red: 0.92, green: 0.92, blue: 0.94, alpha: 0.98),
+            dark: NSColor(red: 0.22, green: 0.22, blue: 0.24, alpha: 0.95)
+        )
+    }()
 
     /// Card content background; Material Design style surface color
-    static let cardContentBackground: Color = adaptiveColor(
-        light: NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98),
-        dark: NSColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 0.98)
-    )
+    static let cardContentBackground: Color = {
+        if #available(macOS 26.0, *) {
+            return adaptiveColor(
+                light: NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0),
+                dark: NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0)
+            )
+        }
+        return adaptiveColor(
+            light: NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98),
+            dark: NSColor(red: 0.17, green: 0.17, blue: 0.18, alpha: 0.98)
+        )
+    }()
 
     /// Button/element background; higher contrast
     static let elementBackground: Color = adaptiveColor(
