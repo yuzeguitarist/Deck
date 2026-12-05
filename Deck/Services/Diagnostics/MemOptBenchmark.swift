@@ -59,12 +59,20 @@ enum MemOptBenchmark {
             try await checkSearchQuality(manager: manager, dbPath: dbPath)
         case "search-relevance":
             try await measureSearchRelevance(manager: manager, dbPath: dbPath, fixture: active.fixture, storage: storage)
-        case "hybrid-paging":
+        case "hybrid-paging", "hybrid-fallback-paging":
             try await checkHybridPaging(manager: manager, dbPath: dbPath, active: active)
         case "paging":
             try await checkPaging(manager: manager, dbPath: dbPath)
         case "deferred-text":
             try await checkDeferredSearchText(manager: manager)
+        case "semantic-backfill-check":
+            try await checkSemanticBackfill(manager: manager, dbPath: dbPath)
+        case "semantic-projection":
+            try await checkSemanticProjection(manager: manager)
+        case "semantic-lexical":
+            try await checkSemanticLexicalRanking(manager: manager)
+        case "encrypted-search-cache":
+            try await checkEncryptedSearchCache()
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
         case "settings":
@@ -300,6 +308,316 @@ private func runSuite(manager: DeckSQLManager, dbPath: String, active: MemOptIso
 }
 
 @MainActor
+private func checkSemanticBackfill(manager: DeckSQLManager, dbPath: String) async throws {
+    guard dbCounts(dbPath).items == 0 else { throw BenchError("semantic backfill check requires an empty database") }
+    let item = ClipboardItem(
+        pasteboardType: .string, data: Data(" ".utf8), previewData: nil, timestamp: 1,
+        appPath: "", appName: "", searchText: " ", contentLength: 1,
+        uniqueId: "semantic-backfill-check", itemType: .text
+    )
+    let id = await manager.insert(item: item, scheduleSemanticEmbedding: false)
+    guard id > 0 else { throw BenchError("could not insert backfill fixture") }
+    manager.storeSemanticEmbeddingSkipMarker(id: id, normalizedText: "", reason: "empty")
+
+    func completedCheck() -> WeakWriterConnection? {
+        manager.syncOnDBQueue {
+            guard let db = manager.db, let check = manager.completedSemanticBackfillCheck?.connection,
+                  check.value === db else { return nil }
+            return check
+        }
+    }
+
+    func resume(after previous: WeakWriterConnection) async throws -> WeakWriterConnection {
+        manager.resumeDeferredSemanticEmbeddings()
+        guard await wait(5, {
+            completedCheck().map { $0 !== previous } == true &&
+                manager.semanticEmbeddingBackfillStateQueue.sync { !manager.semanticEmbeddingBackfillInProgress }
+        }),
+              let current = completedCheck() else { throw BenchError("semantic backfill did not renew the check") }
+        let counts = dbCounts(dbPath)
+        guard counts.items == 1, counts.embedded == 1 else { throw BenchError("semantic backfill did not restore the embedding") }
+        return current
+    }
+
+    let initial = try manager.syncOnDBQueue {
+        manager.scheduleSemanticEmbeddingBackfillIfNeeded()
+        guard let check = manager.completedSemanticBackfillCheck?.connection else { throw BenchError("no completed semantic backfill check") }
+        manager.scheduleSemanticEmbeddingBackfillIfNeeded()
+        guard manager.completedSemanticBackfillCheck?.connection === check else {
+            throw BenchError("unchanged database repeated the semantic backfill scan")
+        }
+        return check
+    }
+    let delete = "DELETE FROM ClipboardHistory_embedding WHERE id = ?"
+    try manager.syncOnDBQueue { _ = try manager.db?.run(delete, id) }
+    let afterLocal = try await resume(after: initial)
+    do {
+        let external = try Connection(dbPath)
+        external.busyTimeout = 1
+        try external.run(delete, id)
+    }
+    let afterExternal = try await resume(after: afterLocal)
+    manager.reinitialize()
+    _ = try await resume(after: afterExternal)
+    print("MEMOPT_SEMANTIC_BACKFILL_OK")
+}
+
+@MainActor
+private func checkSemanticProjection(manager: DeckSQLManager) async throws {
+    let key = SymmetricKey(size: .bits256)
+    func seal(_ bytes: Data) throws -> Data {
+        guard let combined = try AES.GCM.seal(bytes, using: key).combined else {
+            throw BenchError("missing semantic fixture ciphertext")
+        }
+        return combined
+    }
+
+    let scope = manager.encryptedSearchCache.scope
+    let isCurrent: @Sendable () -> Bool = { manager.encryptedSearchCache.scope == scope }
+    let loadKey: @Sendable () async -> SymmetricKey? = { pthread_main_np() == 0 ? key : nil }
+    let vector: [Float] = [1, 0, 0]
+    let encryptedVector = try seal(vector.withUnsafeBufferPointer { Data(buffer: $0) })
+    let count = Const.pageSize * 2 + 3
+    let expectedText: [Int64: String] = try manager.syncOnDBQueue {
+        guard let db = manager.db else { throw BenchError("missing semantic fixture database") }
+        let history = Table("ClipboardHistory")
+        let embeddings = Table("ClipboardHistory_embedding")
+        var expected: [Int64: String] = [:]
+        // Publish each candidate and its fixture embedding in the same commit.
+        try db.transaction {
+            for index in 0..<count {
+                let text = index == 0
+                    ? String(repeating: " ", count: ClipboardItem.deferredSearchTextThreshold + 1) + "long semantic text"
+                    : "Semantic text \(index)"
+                let bytes = Data(text.utf8)
+                let ciphertext = try seal(bytes).base64EncodedString()
+                let id = try db.run(history.insert(
+                    Col.uniqueId <- "semantic-projection-\(index)", Col.type <- PasteboardType.string.rawValue,
+                    Col.itemType <- ClipItemType.text.rawValue, Col.data <- Data(), Col.ts <- 1,
+                    Col.appPath <- "", Col.appName <- "", Col.searchText <- ciphertext, Col.length <- bytes.count,
+                    Col.isEncrypted <- true
+                ))
+                let normalized = SemanticSearchService.normalizedSemanticText(text)
+                expected[id] = normalized
+                let hash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
+                try db.run(embeddings.insert(
+                    EmbeddingCol.id <- id, EmbeddingCol.textHash <- hash, EmbeddingCol.embedding <- encryptedVector
+                ))
+            }
+        }
+        return expected
+    }
+
+    let rows = await manager.fetchListPage(limit: count)
+    let candidates = await manager.prepareSemanticCandidates(
+        in: rows, securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    )
+    let expectedOrder = expectedText.keys.sorted(by: >)
+    guard candidates.map(\.id) == expectedOrder,
+          candidates.allSatisfy({ $0.normalizedText == expectedText[$0.id] }) else {
+        throw BenchError("semantic projection changed the normalized text or candidate order")
+    }
+    let hashes = expectedText.mapValues { SemanticSearchService.semanticTextHash(normalizedText: $0) }
+    var staleHashes = hashes
+    staleHashes[expectedOrder[0]] = "stale"
+    let cached = await manager.fetchSemanticEmbeddings(
+        expectedHashes: staleHashes, securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    )
+    guard cached.keys.sorted(by: >) == Array(expectedOrder.dropFirst()),
+          cached.values.allSatisfy({ $0 == vector }) else {
+        throw BenchError("semantic embedding loader accepted stale data or failed to decrypt a match")
+    }
+
+    let ranked = await SemanticSearchService.shared.rank(
+        normalizedQuery: "semantic query", queryVector: vector, candidates: candidates, limit: count,
+        loadEmbeddings: { requested in
+            await manager.fetchSemanticEmbeddings(
+                expectedHashes: requested, securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+            )
+        },
+        isCurrent: isCurrent,
+        storeEmbedding: { _, _, _ in }
+    )
+    guard ranked == expectedOrder else { throw BenchError("semantic ranking changed tie order") }
+    let revoked = await SemanticSearchService.shared.rank(
+        normalizedQuery: "semantic query", queryVector: vector, candidates: candidates, limit: count,
+        loadEmbeddings: { _ in
+            manager.encryptedSearchCache.invalidate(revokingScope: true)
+            return cached
+        },
+        isCurrent: isCurrent,
+        storeEmbedding: { _, _, _ in }
+    )
+    guard revoked.isEmpty else { throw BenchError("revoked semantic search returned matches") }
+    print("MEMOPT_SEMANTIC_PROJECTION_OK")
+}
+
+@MainActor
+private func checkSemanticLexicalRanking(manager: DeckSQLManager) async throws {
+    enum Storage { case plain, sealed, corrupt }
+    let db = try Connection(.inMemory)
+    let key = SymmetricKey(size: .bits256)
+    let longText = String(repeating: "x", count: ClipboardItem.deferredSearchTextThreshold + 1) + " Café Needle"
+    let corruptBox = String(repeating: "AQID", count: 16)
+    let fixtures: [(id: Int64, text: String, app: String, title: String?, storage: Storage)] = [
+        (99, "Corrupt envelope: café needle", "", nil, .corrupt),
+        (65, " \tCAFE NEEDLE ", "", nil, .plain),
+        (90, corruptBox, "", nil, .corrupt),
+        (10, "unrelated", "Café Needle Search", nil, .sealed),
+        (4, "prefix café needle suffix", "", nil, .sealed),
+        (7, "unrelated", "", "Bóost outside cap", .plain),
+        (20, "unrelated", "", "  CAFÉ\r\nNEEDLE  ", .sealed),
+        (70, longText, "", nil, .sealed),
+        (50, "unrelated", "", "Boost Édition Café Needle", .plain)
+    ]
+
+    func readRows(_ table: Table) throws -> [Row] {
+        try fixtures.map { record in
+            guard let row = try db.pluck(table.filter(Col.id == record.id)) else {
+                throw BenchError("missing lexical fixture row \(record.id)")
+            }
+            return row
+        }
+    }
+
+    func fixtureRows(_ table: Table, encrypted: Bool) throws -> [Row] {
+        try db.run(table.create { columns in
+            columns.column(Col.id, primaryKey: true)
+            columns.column(Col.uniqueId)
+            columns.column(Col.type)
+            columns.column(Col.itemType)
+            columns.column(Col.data)
+            columns.column(Col.previewData)
+            columns.column(Col.ts)
+            columns.column(Col.appPath)
+            columns.column(Col.appName)
+            columns.column(Col.customTitle)
+            columns.column(Col.searchText)
+            columns.column(Col.length)
+            columns.column(Col.tagId)
+            columns.column(Col.blobPath)
+            columns.column(Col.isEncrypted)
+        })
+        for record in fixtures {
+            func encode(_ text: String) throws -> String {
+                guard encrypted, record.storage == .sealed else { return text }
+                guard let combined = try AES.GCM.seal(Data(text.utf8), using: key).combined else {
+                    throw BenchError("missing lexical fixture ciphertext")
+                }
+                return combined.base64EncodedString()
+            }
+            try db.run(table.insert(
+                Col.id <- record.id, Col.uniqueId <- "lexical-\(record.id)", Col.type <- PasteboardType.string.rawValue,
+                Col.itemType <- ClipItemType.text.rawValue, Col.data <- Data(), Col.ts <- 1,
+                Col.appPath <- "", Col.appName <- encode(record.app), Col.customTitle <- record.title.map(encode),
+                Col.searchText <- encode(record.text), Col.length <- record.text.utf8.count, Col.tagId <- -1,
+                Col.isEncrypted <- (encrypted && record.storage != .plain)
+            ))
+        }
+        return try readRows(table)
+    }
+
+    let fixture = Table("fixture")
+    let originalRows = try fixtureRows(fixture, encrypted: true)
+    let originalByID = Dictionary(uniqueKeysWithValues: zip(fixtures.map(\.id), originalRows))
+    guard let malformed = try db.pluck(fixture.select(Col.id, Col.ts, Col.searchText).filter(Col.id == 99)) else {
+        throw BenchError("could not project malformed lexical row")
+    }
+    let rows = [malformed] + originalRows
+    let plaintext = try fixtureRows(Table("plaintext"), encrypted: false)
+    let semanticCandidates = await manager.prepareSemanticCandidates(
+        in: [malformed] + plaintext, securityMode: false, isCurrent: { true }, loadKey: { nil }
+    )
+    guard semanticCandidates.map(\.id) == fixtures.map(\.id) else {
+        throw BenchError("a malformed row entered the semantic candidate window")
+    }
+    let items = await manager.mapRowsToClipboardItems(plaintext, loadFullData: true)
+    let query = "caFe neEdLe"
+    let expected: [Int64] = [65, 20, 50, 99, 4, 70, 10, 90, 7]
+    let semantic = SemanticSearchService.shared
+    guard items.map(\.id) == fixtures.map({ Optional($0.id) }),
+          items.map(\.searchText) == fixtures.map(\.text),
+          items.first(where: { $0.id == 20 })?.displayTitle == "CAFÉ NEEDLE",
+          items.map({ semantic.lexicalMatchStrength(query: query, text: $0.searchText, title: $0.displayTitle,
+                                                     appName: $0.appName) }) == [2, 4, 0, 1, 2, 0, 4, 2, 3],
+          semantic.rerankByLexicalMatch(items, keyword: query, fields: { ($0.searchText, $0.displayTitle, $0.appName) })
+              .compactMap(\.id) == expected else {
+        throw BenchError("plaintext lexical oracle did not match the fixture scores")
+    }
+
+    func rawTextFields(_ row: Row) throws -> [Data?] {
+        let fields: [String?] = [try row.get(Col.searchText), try row.get(Col.appName), try row.get(Col.customTitle)]
+        return fields.map { $0.map { Data($0.utf8) } }
+    }
+
+    func check(_ ranked: [(id: Int64, row: Row)]?, expected: [Int64]) throws {
+        guard let ranked, ranked.map(\.id) == expected else {
+            throw BenchError("semantic lexical order was \(ranked?.map(\.id) ?? []), expected \(expected)")
+        }
+        for (id, row) in ranked {
+            guard let original = originalByID[id], try row.get(Col.id) == id,
+                  try rawTextFields(row) == rawTextFields(original),
+                  try row.get(Col.isEncrypted) == original.get(Col.isEncrypted) else {
+                throw BenchError("semantic lexical ranking changed the returned row \(id)")
+            }
+        }
+    }
+
+    let cache = EncryptedSearchCache()
+    let scope = cache.scope
+    let isCurrent: @Sendable () -> Bool = { cache.scope == scope }
+    let loadKey: @Sendable () async -> SymmetricKey? = { pthread_main_np() == 0 ? key : nil }
+    try await check(DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: nil, limit: expected.count + 1,
+        securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    ), expected: expected)
+    // The title below the cutoff cannot displace a row inside the cutoff.
+    try await check(DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: "boost", limit: 3,
+        securityMode: false, isCurrent: isCurrent, loadKey: loadKey
+    ), expected: [50, 65, 20])
+    try await check(DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: query, limit: 3,
+        securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    ), expected: [20, 50, 65])
+    try await check(DeckDataStore.rankHybridRows(
+        rows, keyword: corruptBox, titleKeyword: nil, limit: 1,
+        securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    ), expected: [90])
+
+    let updatedText = String(repeating: "x", count: longText.utf8.count)
+    guard let updatedCiphertext = try AES.GCM.seal(Data(updatedText.utf8), using: key).combined else {
+        throw BenchError("missing updated lexical fixture ciphertext")
+    }
+    try db.run(fixture.filter(Col.id == 70).update(Col.searchText <- updatedCiphertext.base64EncodedString()))
+    try await check(DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: nil, limit: expected.count + 1,
+        securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    ), expected: expected)
+    let refreshed = await DeckDataStore.rankHybridRows(
+        try readRows(fixture), keyword: query, titleKeyword: nil, limit: expected.count,
+        securityMode: true, isCurrent: isCurrent, loadKey: loadKey
+    )
+    guard refreshed?.map(\.id) == [65, 20, 50, 99, 4, 10, 90, 7, 70] else {
+        throw BenchError("semantic lexical ranking did not distinguish old and fresh reads")
+    }
+
+    let unavailable = await DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: nil, limit: 3, securityMode: true, isCurrent: isCurrent, loadKey: { nil }
+    )
+    let revoked = await DeckDataStore.rankHybridRows(
+        rows, keyword: query, titleKeyword: nil, limit: 3, securityMode: true, isCurrent: isCurrent
+    ) {
+        cache.invalidate(revokingScope: true)
+        return key
+    }
+    guard unavailable == nil, revoked == nil, !isCurrent() else {
+        throw BenchError("semantic lexical ranking survived unavailable or revoked key access")
+    }
+    print("MEMOPT_SEMANTIC_LEXICAL_OK")
+}
+
+@MainActor
 private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
     guard dbCounts(dbPath).items == 0 else { throw BenchError("paging requires an empty database") }
     let count = Const.pageSize * 3 + 8
@@ -311,14 +629,21 @@ private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
     let itemIDs = displayOrder.map { "paging-\($0)" }
     let safariIDs = displayOrder.filter { $0.isMultiple(of: 2) }.map { "paging-\($0)" }
     let withoutNotesIDs = displayOrder.filter { $0 % rowsPerTimestamp != 3 }.map { "paging-\($0)" }
+    let tagId = 12
+    let taggedIDs = displayOrder.filter { $0.isMultiple(of: 3) }.map { "paging-\($0)" }
     for index in 0..<count {
         let text = "deckpaging result \(index)"
         let uniqueId = "paging-\(index)"
-        let appName = index.isMultiple(of: 2) ? "Safari" : (index % rowsPerTimestamp == 3 ? "Notes" : "TextEdit")
+        let isSafari = index.isMultiple(of: 2)
+        let isNotes = index % rowsPerTimestamp == 3
+        let appName = isSafari ? "Safari" : (isNotes ? "Notes" : "TextEdit")
+        let itemType: ClipItemType = isSafari ? .text : (isNotes ? .richText : .code)
         let item = ClipboardItem(
             pasteboardType: .string, data: Data(text.utf8), previewData: nil,
             timestamp: 1_700_000_000_000 - Int64(index / rowsPerTimestamp), appPath: "", appName: appName,
-            searchText: text, contentLength: text.utf8.count, uniqueId: uniqueId, itemType: .text
+            searchText: text, contentLength: text.utf8.count,
+            tagId: index.isMultiple(of: 3) ? tagId : -1, uniqueId: uniqueId,
+            itemType: itemType
         )
         guard await manager.insert(item: item, scheduleSemanticEmbedding: false) > 0 else {
             throw BenchError("could not insert paging row \(index)")
@@ -356,6 +681,63 @@ private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
     }
     guard store.items.map(\.uniqueId) == itemIDs else {
         throw BenchError("history backward pages changed order")
+    }
+
+    let filters: [(types: [String]?, tagId: Int, expectedIDs: [String])] = [
+        (["text"], -1, safariIDs),
+        (["code", "text", "text"], -1, withoutNotesIDs),
+        (nil, tagId, taggedIDs),
+    ]
+    let firstPageSize = DeckUserDefaults.contextAwareEnabled ? Const.pageSize : store.initialPresentationPageSize
+    for (types, tagId, expectedIDs) in filters {
+        store.search(keyword: "", typeFilter: types, tagId: tagId, ruleFilters: .init(), searchMode: .semantic)
+        guard await wait(10, { store.appliedSearchSerial == store.searchSerial }),
+              store.items.map(\.uniqueId) == Array(expectedIDs.prefix(firstPageSize)),
+              store.hasMoreData else {
+            throw BenchError("type or tag filter did not return the initial presentation page")
+        }
+        guard store.searchMemoryTrimTask == nil else {
+            throw BenchError("type or tag filter scheduled search memory maintenance")
+        }
+        if tagId != -1 {
+            let incomingTag = DeckTag(id: tagId + 1, name: "Paging Fixture Group", colorIndex: 0, isSystem: false)
+            let defaults = UserDefaults.standard
+            let originalArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            var arguments = originalArguments
+            arguments[PrefKey.userTags.rawValue] = try JSONEncoder().encode([incomingTag])
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            defer {
+                defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+                defaults.setVolatileDomain(originalArguments, forName: UserDefaults.argumentDomain)
+            }
+            guard DeckUserDefaults.userTags == [incomingTag] else {
+                throw BenchError("could not isolate paging fixture tag preferences")
+            }
+            let text = "shared group item"
+            let incoming = ClipboardItem(
+                pasteboardType: .string, data: Data(text.utf8), previewData: nil,
+                timestamp: 1_700_000_000_001, appPath: "", appName: "MemOpt",
+                searchText: text, contentLength: text.utf8.count
+            )
+            await store.receiveGroup(name: incomingTag.name, colorHex: incomingTag.colorHex, items: [incoming])
+            guard let incomingID = incoming.id, incomingID > 0,
+                  store.hasMoreData, store.items.map(\.uniqueId) == Array(expectedIDs.prefix(firstPageSize)),
+                  await manager.delete(id: incomingID) != nil else {
+                throw BenchError("receiving a separate group broke filtered paging")
+            }
+        }
+        while store.hasMoreData && store.items.count < expectedIDs.count {
+            let generation = store.historyLoadGeneration
+            let previousCount = store.items.count
+            store.loadNextPage()
+            guard await wait(5, { store.historyLoadGeneration != generation }), store.items.count > previousCount else {
+                throw BenchError("type or tag filter paging did not complete")
+            }
+        }
+        guard store.items.map(\.uniqueId) == expectedIDs, !store.hasMoreData else {
+            throw BenchError("type or tag filter paging lost, duplicated or reordered rows")
+        }
     }
 
     var excludeNotes = SearchRuleFilters()
@@ -407,11 +789,124 @@ private func checkPaging(manager: DeckSQLManager, dbPath: String) async throws {
         throw BenchError("an old page replaced the new search")
     }
 
+    let taggedIDSet = Set(taggedIDs)
+    let taggedSafariIDs = safariIDs.filter(taggedIDSet.contains)
+    let quotedRegex = await manager.searchWithRegex(pattern: "[']?deckpaging", typeFilter: ["text"], tagId: tagId, limit: count)
+    let nulRegex = await manager.searchWithRegex(pattern: "deckpaging\u{0} result", typeFilter: ["text"], tagId: tagId, limit: count)
+    guard quotedRegex.compactMap({ try? $0.get(Col.uniqueId) }) == taggedSafariIDs, nulRegex.isEmpty else {
+        throw BenchError("quoted or NUL-containing regex changed the type-and-tag result")
+    }
+    try await checkTagSwitching(store: store, tagId: tagId, allIDs: safariIDs, taggedIDs: taggedSafariIDs)
+    store.setPanelActive(false)
+    guard let trim = store.searchMemoryTrimTask else {
+        throw BenchError("closing the panel did not schedule SQLite memory maintenance")
+    }
+    for _ in 0..<7 {
+        store.notePanelWillPresent()
+        store.setPanelActive(true)
+        store.setPanelActive(false)
+    }
+    store.notePanelWillPresent()
+    let deadline = store.searchMemoryTrimDeadline
+    guard await wait(4, { store.searchMemoryTrimDeadline > deadline && store.searchMemoryTrimTask != nil }) else {
+        throw BenchError("SQLite memory maintenance was not deferred while presenting")
+    }
+    store.setPanelActive(true)
+    await trim.value
+    guard store.searchMemoryTrimTask == nil else {
+        throw BenchError("the panel close burst replaced the scheduled maintenance task")
+    }
+    print("MEMOPT_PANEL_TRIM_OK closes=8")
+
     guard await manager.vacuumNow(reason: "memopt-paging"),
           try RawSQLite.integrityDescription(path: dbPath) == "ok", dbCounts(dbPath).items == count else {
         throw BenchError("vacuum changed paging fixture rows")
     }
     print("MEMOPT_PAGING_OK history=\(count) filtered=\(safariIDs.count) ruleOnly=\(withoutNotesIDs.count)")
+}
+
+@MainActor
+private func checkTagSwitching(store: DeckDataStore, tagId: Int, allIDs: [String], taggedIDs: [String]) async throws {
+    let viewModel = DeckViewModel.shared
+    let originalTags = viewModel.tags
+    guard let all = originalTags.first(where: { $0.id == 1 }) else { throw BenchError("missing All tag") }
+    let custom = DeckTag(id: tagId, name: "Paging Fixture Tag", colorIndex: 0, isSystem: false)
+    let appRule = "\(SearchRuleToken.marker)app:Safari"
+    let query = "/deckpaging/ \(appRule)"
+    var parked: CheckedContinuation<Void, Never>?
+    var parkedSerial: UInt64?
+    var oldSearchFinished = false
+    var publications: [UInt64] = []
+    var started: UInt64?
+    store.benchmarkSearchEvent = { event, serial in
+        switch event {
+        case .started: started = DispatchTime.now().uptimeNanoseconds
+        case .published: publications.append(serial)
+        case .finished: if serial == parkedSerial { oldSearchFinished = true }
+        }
+    }
+    defer {
+        parked?.resume()
+        store.benchmarkBeforeSearchPublication = nil
+        store.benchmarkSearchEvent = nil
+        viewModel.resetSearchState()
+        viewModel.tags = originalTags
+    }
+    viewModel.resetSearchState()
+    viewModel.tags.append(custom)
+    viewModel.query = query
+    viewModel.onSearchChanged()
+    viewModel.flushPendingSearch()
+    guard await wait(10, { !viewModel.hasPendingSearch }) else { throw BenchError("initial tag query did not finish") }
+
+    let switches = [(custom, taggedIDs, false), (all, allIDs, true), (custom, taggedIDs, true), (all, allIDs, false)]
+    var explicitSamples: [Double] = []
+    var debouncedSamples: [Double] = []
+    for _ in 0..<4 {
+        for (tag, expected, explicit) in switches {
+            started = nil
+            publications.removeAll(keepingCapacity: true)
+            let input = DispatchTime.now().uptimeNanoseconds
+            if explicit {
+                viewModel.selectTag(tag)
+            } else {
+                viewModel.selectedTagId = tag.id
+                viewModel.onSearchChanged()
+            }
+            guard await wait(10, { !viewModel.hasPendingSearch }), let started,
+                  publications == [store.searchSerial], viewModel.query == query, viewModel.selectedTagId == tag.id,
+                  store.lastSearchContext?.ruleFilters.appNames == ["Safari"],
+                  store.items.map(\.uniqueId) == Array(expected.prefix(Const.pageSize)) else {
+                throw BenchError("tag \(tag.id) selected \(store.items.count) rows and published \(publications.count) times")
+            }
+            let elapsed = Double(started - input) / 1_000_000
+            if explicit { explicitSamples.append(elapsed) } else { debouncedSamples.append(elapsed) }
+        }
+    }
+
+    publications.removeAll(keepingCapacity: true)
+    store.benchmarkBeforeSearchPublication = { serial in
+        guard parkedSerial == nil else { return }
+        parkedSerial = serial
+        await withCheckedContinuation { parked = $0 }
+    }
+    viewModel.selectTag(custom)
+    guard await wait(10, { parked != nil }) else { throw BenchError("old tag search did not reach publication") }
+    viewModel.query = "/deckpaging result/ \(appRule)"
+    viewModel.onSearchChanged()
+    viewModel.selectTag(all)
+    guard await wait(10, { !viewModel.hasPendingSearch }), store.lastSearchContext?.keyword == "/deckpaging result/",
+          store.items.map(\.uniqueId) == Array(allIDs.prefix(Const.pageSize)) else {
+        throw BenchError("latest tag switch did not use the edited query")
+    }
+    parked?.resume()
+    parked = nil
+    guard await wait(10, { oldSearchFinished }), publications == [store.searchSerial] else {
+        throw BenchError("a superseded tag search published after the latest selection")
+    }
+    let explicit = explicitSamples.sorted()[4]
+    let debounced = debouncedSamples.sorted()[4]
+    print("MEMOPT_TAG_SWITCH explicit_start_p50_ms=\(explicit) debounced_start_p50_ms=\(debounced)")
 }
 
 @MainActor
@@ -427,10 +922,16 @@ private func checkHybridPaging(
     guard let vector = await semantic.queryVector(for: keyword) else {
         throw BenchError("hybrid paging requires a query embedding")
     }
+    let usesIndex = active.scenario == "hybrid-paging"
+    if !usesIndex { manager.dbPathLock.withLock { manager.vecReadsSuspendedForEncryption = true } }
+    defer {
+        if !usesIndex { manager.dbPathLock.withLock { manager.vecReadsSuspendedForEncryption = false } }
+    }
     let candidates = await manager.searchVecCandidates(queryVector: vector, limit: pageCount)
     let distanceLimit = semantic.maxDistance(for: keyword)
-    guard candidates.filter({ $0.distance <= distanceLimit }).count == pageCount else {
-        throw BenchError("hybrid paging requires two pages of indexed vector matches")
+    let indexedCount = candidates.filter { $0.distance <= distanceLimit }.count
+    guard indexedCount == (usesIndex ? pageCount : 0) else {
+        throw BenchError("hybrid paging did not enter the requested vector path")
     }
 
     let store = DeckDataStore.shared
@@ -472,7 +973,7 @@ private func checkHybridPaging(
     guard normal.total == eager.total, normal.rows == eager.rows else {
         throw BenchError("hybrid search changed the eager ordering or metadata across pages")
     }
-    print("MEMOPT_HYBRID_PAGING_OK displayed=\(pageCount) hits=\(normal.total) sha256=\(SHA256Hex(normal.rows))")
+    print("MEMOPT_HYBRID_PAGING_OK indexed=\(usesIndex) displayed=\(pageCount) hits=\(normal.total) sha256=\(SHA256Hex(normal.rows))")
 }
 
 @MainActor
@@ -1142,6 +1643,17 @@ private func runPublicationRace(manager: DeckSQLManager, dbPath: String, active:
             }
             guard try persistenceDigest(dbPath: dbPath) == marker.persistence else {
                 throw BenchError("publication race changed fixture persistence")
+            }
+            let generation = manager.currentStorageGeneration
+            store.benchmarkBeforeSearchPublication = { _ in manager.reinitialize() }
+            store.search(keyword: previousKeyword, typeFilter: nil, tagId: -1, ruleFilters: .init(), searchMode: .semantic)
+            let staleSerial = store.searchSerial
+            guard await wait(10, { store.appliedSearchSerial == staleSerial }),
+                  manager.currentStorageGeneration != generation,
+                  !published.contains(staleSerial),
+                  store.lastSearchContext == nil, !store.isSearchCacheActive, !store.hasMoreData,
+                  SHA256Hex(canonicalText(store.items)) == firstPage else {
+                throw BenchError("a search from before database reopen replaced the published page")
             }
             print("MEMOPT_PUBLICATION_RACE_OK previous=\(previous) latest=\(latest) page=\(firstPage)")
             return
@@ -1923,6 +2435,20 @@ private extension JSONEncoder {
 /// head, and reports how many text bytes the list keeps resident.
 @MainActor
 private func checkDeferredSearchText(manager: DeckSQLManager) async throws {
+    let boundary = String(repeating: "e\u{301}", count: ClipboardItem.listTextLength * 2)
+    guard ClipboardItem.prepareDeferredText(.init(text: boundary, resolveURL: true)) == nil else {
+        throw BenchError("a string at the grapheme boundary was deferred")
+    }
+    let url = "https://example.com/" + String(repeating: "x", count: ClipboardItem.listTextLength * 2)
+    for text in [boundary + "\r\n", url] {
+        guard let sample = ClipboardItem.prepareDeferredText(.init(text: text, resolveURL: true)),
+              sample.head.utf8.elementsEqual(text.prefix(ClipboardItem.listTextLength).utf8),
+              sample.tail.utf8.elementsEqual(text.suffix(ClipboardItem.listTextLength).utf8),
+              sample.url == text.asCompleteURL() else {
+            throw BenchError("deferred preparation changed the exact grapheme cuts or full URL")
+        }
+    }
+
     var originals: [String: String] = [:]
     let base = Int64(Date().timeIntervalSince1970 * 1000)
     for index in 0..<40 {
@@ -1941,7 +2467,7 @@ private func checkDeferredSearchText(manager: DeckSQLManager) async throws {
     }
 
     let rows = await manager.fetchListPage(limit: 50, cursor: nil)
-    let items = await manager.mapRowsToClipboardItems(rows, loadFullData: false)
+    guard let items = await manager.preparePresentationItems(rows) else { throw BenchError("presentation was superseded") }
     guard items.count == originals.count else { throw BenchError("expected \(originals.count) rows, got \(items.count)") }
 
     var deferred = 0
@@ -1964,6 +2490,12 @@ private func checkDeferredSearchText(manager: DeckSQLManager) async throws {
             guard item.analysisTextSource.sample(maxLength: length) == ClipboardItem.sampleText(original, maxLength: length) else {
                 throw BenchError("analysis sample (\(length)) differs from the full-text sample")
             }
+        }
+        let expectedLanguage = SmartTextService.shared.detectCodeLanguage(
+            in: ClipboardItem.sampleText(original, maxLength: 2_048)
+        )
+        guard item.contextAwareCodeLanguage == expectedLanguage, item.listText == head else {
+            throw BenchError("context-aware language detection changed or loaded the deferred text")
         }
         guard item.searchText == original else { throw BenchError("full text mismatch") }
         item.clearTransientVisualCaches()
@@ -1993,7 +2525,79 @@ private func checkDeferredSearchText(manager: DeckSQLManager) async throws {
     guard !unreadable.isSearchTextComplete else { throw BenchError("failed load reported as complete") }
     await manager.update(id: largeId, item: unreadable)
     guard manager.fetchSearchText(for: largeId) == original else { throw BenchError("incomplete item overwrote stored text") }
+
+    let store = DeckDataStore.shared
+    store.notePanelWillPresent()
+    store.prepareInitialData()
+    await store.preparedTask?.value
+    guard store.preparedSnapshot != nil else { throw BenchError("panel did not prepare a deferred first page") }
+    manager.reinitialize()
+    store.setPanelActive(true)
+    guard store.preparedSnapshot == nil, !store.preparedCommittedDuringPresentation else {
+        throw BenchError("panel published a page prepared before database reopen")
+    }
+    await store.preparedTask?.value
+    guard store.preparedCommittedDuringPresentation,
+          store.items.map(\.uniqueId) == Array(items.prefix(store.initialPresentationPageSize)).map(\.uniqueId) else {
+        throw BenchError("panel did not publish the same first page after database reopen")
+    }
     print("MEMOPT_DEFERRED rows=\(items.count) deferred=\(deferred) resident_text_bytes=\(residentBytes) full_text_bytes=\(fullBytes)")
+}
+
+@MainActor
+private func checkEncryptedSearchCache() async throws {
+    let db = try Connection(.inMemory)
+    let key = SymmetricKey(size: .bits256)
+    func seal(_ text: String) throws -> String {
+        guard let data = try AES.GCM.seal(Data(text.utf8), using: key).combined else {
+            throw BenchError("missing combined ciphertext")
+        }
+        return data.base64EncodedString()
+    }
+
+    try db.run("CREATE TABLE fixture (id INTEGER PRIMARY KEY, search_text TEXT, app_name TEXT, custom_title TEXT)")
+    try db.run("INSERT INTO fixture VALUES (1, ?, 'legacy app', NULL)", "legacy Needle!")
+    try db.run("INSERT INTO fixture VALUES (2, ?, '', ?)", seal("different text"), seal("Needle in title"))
+    try db.run("INSERT INTO fixture VALUES (3, ?, ?, NULL)", seal("different text"), seal("Needle in app"))
+    let rows = Array(try db.prepare(Table("fixture").order(Col.id.desc)))
+    let cache = EncryptedSearchCache()
+    let scope = cache.scope
+    guard let revision = cache.revision(in: scope) else { throw BenchError("missing encrypted search revision") }
+    let cold = await cache.matchingIDs(
+        in: rows, keyword: "needle", limit: 3, scope: scope, revision: revision, firstRowIndex: 0
+    ) { pthread_main_np() == 0 ? key : nil }
+    let warm = await cache.matchingIDs(
+        in: rows, keyword: "needle", limit: 2, scope: scope, revision: revision, firstRowIndex: 0
+    ) { nil }
+    guard cold == [3, 2, 1], warm == [3, 2] else {
+        throw BenchError("encrypted search changed ordered results or ran its key lookup on the main thread")
+    }
+
+    cache.invalidate()
+    guard let freshRevision = cache.revision(in: scope) else { throw BenchError("routine eviction revoked the search") }
+    let evicted = await cache.matchingIDs(
+        in: rows, keyword: "needle", limit: 3, scope: scope, revision: freshRevision, firstRowIndex: 0
+    ) {
+        cache.invalidate()
+        return key
+    }
+    guard let postEviction = cache.revision(in: scope) else { throw BenchError("routine eviction revoked the search") }
+    let unavailable = await cache.matchingIDs(
+        in: rows, keyword: "needle", limit: 3, scope: scope, revision: postEviction, firstRowIndex: 0
+    ) { nil }
+    guard evicted == [3, 2, 1], unavailable == [1] else {
+        throw BenchError("eviction altered matches or allowed an old batch to refill the cache")
+    }
+    let revoked = await cache.matchingIDs(
+        in: rows, keyword: "needle", limit: 3, scope: scope, revision: postEviction, firstRowIndex: 0
+    ) {
+        cache.invalidate(revokingScope: true)
+        return key
+    }
+    guard revoked == nil, cache.revision(in: scope) == nil else {
+        throw BenchError("revoked search returned matches")
+    }
+    print("MEMOPT_ENCRYPTED_SEARCH_CACHE_OK")
 }
 
 // MARK: - Filter switch
