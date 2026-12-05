@@ -1,0 +1,34 @@
+# The website (yuzeguitarist/DeckWebsite) shows these files as pages (/eula, /license, /cla and
+# /security, and the Chinese copies once there are any) and reads them at build time, so a change
+# that reaches main asks it to rebuild. The guide (docs.yml) and the changelog (the release bot) ask
+# the same way.
+
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - EULA.md
+      - EULA_CN.md
+      - LICENSE.md
+      - LICENSE_CN.md
+      - CLA.md
+      - CLA_CN.md
+      - SECURITY.md
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  redeploy:
+    name: Redeploy the website
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask DeckWebsite to rebuild with the new documents
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+        run: |
+          gh api repos/yuzeguitarist/DeckWebsite/dispatches \
+            -f event_type=deck-docs-updated
