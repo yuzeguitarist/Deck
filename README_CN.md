@@ -189,7 +189,7 @@ Deck 是**源码公开（source-available）项目，不是开源软件**。你�
 
 与 AI 相关的规则（包括 AI 编程助手可以怎样使用这些代码）见 [AI_USAGE.md](AI_USAGE.md)。欢迎贡献代码，提交前需同意[贡献者协议](CLA.md)。
 
-如有疑问或授权需求，请联系：hi@deckclip.app
+如有疑问或授权需求，请联系：legal@deckclip.app
 
 ## 支持
 

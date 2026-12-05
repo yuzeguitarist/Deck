@@ -43,4 +43,4 @@ You may use AI tools to prepare a contribution. You remain responsible for it:
 ## Reporting misuse
 
 If you believe this repository was used to train or evaluate a model, write to
-hi@deckclip.app.
+legal@deckclip.app.

@@ -13,7 +13,7 @@
 Use [GitHub's Report a vulnerability form](https://github.com/yuzeguitarist/Deck/security/advisories/new)
 to submit a private report to the Deck maintainers. You can also find the form
 under **Security → Advisories → Report a vulnerability**. If you cannot use
-GitHub, email [report@deckclip.app](mailto:report@deckclip.app).
+GitHub, email [security@deckclip.app](mailto:security@deckclip.app).
 
 ### Please do not
 
@@ -70,7 +70,7 @@ GitHub, email [report@deckclip.app](mailto:report@deckclip.app).
 
 请使用 [GitHub 的 Report a vulnerability 表单](https://github.com/yuzeguitarist/Deck/security/advisories/new)
 向 Deck 维护者私下报告漏洞。你也可从仓库的 **Security → Advisories → Report a vulnerability**
-打开表单。如果无法使用 GitHub，请发送邮件至 [report@deckclip.app](mailto:report@deckclip.app)。
+打开表单。如果无法使用 GitHub，请发送邮件至 [security@deckclip.app](mailto:security@deckclip.app)。
 
 ### 请勿
 
