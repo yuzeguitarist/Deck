@@ -1,0 +1,42 @@
+Deck/Services/AI/Agents/ACPAgentSession.swift
+  s_b44de01fc54cf1::t_db3c7e59a15d11 237-240
+  s_b44de01fc54cf1::t_2cce8976a85340 133-136,157,236
+Deck/Benchmarks/Agents/SessionTests.swift
+  s_b44de01fc54cf1::t_620ef66e9fa249 67-71,212-213
+Deck/Benchmarks/Agents/StandInAgents.swift
+  s_b44de01fc54cf1::t_2accb137e3fee4 220-221,224
+Deck/Core/AI/Agents/ACPProtocol.swift
+  s_b44de01fc54cf1::t_6429d5bc67a381 172-177,179
+Deck/Services/AI/AIProviders/AgentCLIProvider.swift
+  s_b44de01fc54cf1::t_3e3a3bbab79423 74,131
+Deck/Services/AI/Agents/ACPAgentProfiles.swift
+  s_b44de01fc54cf1::t_3b769915343a7a 21-23,70,74,80
+Deck/Services/AI/Agents/AgentProcess.swift
+  s_b44de01fc54cf1::t_641fef4ad79da2 19-20,37,39,141-148,222-235
+Deck/Services/AI/Agents/AgentSession.swift
+  s_b44de01fc54cf1::t_54b1904e53dc37 8-15,23-24
+Deck/Services/AI/Agents/AgentToolBridge.swift
+  s_b44de01fc54cf1::t_403cccf6402e71 42-44,46,56,101-105,112-115
+Deck/Services/AI/Agents/ClaudeCodeSession.swift
+  s_b44de01fc54cf1::t_5be133e630e428 113,117,129-132
+Deck/Services/CLI/DeckClipSocketService.swift
+  s_b44de01fc54cf1::t_1be92826991993 1082,1098
+Deck/Tests/Unit/ACPProtocolTests.swift
+  s_b44de01fc54cf1::t_dc6f67eba61aa6 130,133,135-138,140,142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "03950f0624915cccfd23cd5496760741040f45eb",
+  "prompts": {},
+  "sessions": {
+    "s_b44de01fc54cf1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4997c27b-1062-4622-b4f9-edc9b29c99c7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
