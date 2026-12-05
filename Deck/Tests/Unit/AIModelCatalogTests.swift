@@ -73,8 +73,22 @@ struct AIModelCatalogTests {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         let identity = AIModelCatalog.chatGPTIdentity(idToken: "header.\(payload).signature")
-        #expect(identity == AIAccountIdentity(signedIn: true, email: "a@example.com", plan: "Pro"))
+        #expect(identity == AIAccountIdentity(signedIn: true, email: "a@example.com", plan: "Pro 200"))
         #expect(AIModelCatalog.chatGPTIdentity(idToken: nil) == AIAccountIdentity(signedIn: false, email: nil, plan: nil))
+    }
+
+    @Test("ChatGPT plans go by their price tier", arguments: [
+        ("prolite", "Pro 100"), ("pro", "Pro 200"), ("promax", "Pro 500"), ("plus", "Plus"),
+        ("team", "Business"), ("ent26", "Enterprise"), ("edu_plus", "Edu Plus")
+    ])
+    func chatGPTPlanName(raw: String, expected: String) {
+        #expect(AIModelCatalog.chatGPTPlanName(raw) == expected)
+    }
+
+    @Test("An unknown ChatGPT plan has no name")
+    func unknownChatGPTPlan() {
+        #expect(AIModelCatalog.chatGPTPlanName("unknown") == nil)
+        #expect(AIModelCatalog.chatGPTPlanName(nil) == nil)
     }
 
     // MARK: Cursor

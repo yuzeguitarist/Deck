@@ -235,6 +235,63 @@ nonisolated enum AgentCLI {
         }
     }
 
+    /// Starts a tool, writes `input` to it and waits for the first line of output that satisfies
+    /// `isAnswer`, then stops the tool. Nil when it could not start, ended first, or took past `timeout`.
+    static func converse(
+        _ executable: URL,
+        _ arguments: [String],
+        input: Data,
+        timeout: TimeInterval,
+        isAnswer: @escaping @Sendable (Data) -> Bool
+    ) async -> Data? {
+        let environment = await self.environment()
+        let directory = workspace
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = arguments
+                process.environment = environment
+                process.currentDirectoryURL = directory
+                let stdout = Pipe()
+                let stdin = Pipe()
+                process.standardOutput = stdout
+                process.standardError = FileHandle.nullDevice
+                process.standardInput = stdin
+                let buffer = LockedData()
+                let answer = LockedData()
+                let done = DispatchSemaphore(value: 0)
+                stdout.fileHandleForReading.readabilityHandler = { handle in
+                    let chunk = handle.availableData
+                    guard !chunk.isEmpty else {
+                        handle.readabilityHandler = nil
+                        done.signal()
+                        return
+                    }
+                    for line in buffer.appendLines(chunk) where isAnswer(line) && answer.value.isEmpty {
+                        answer.append(line)
+                        done.signal()
+                    }
+                }
+                do {
+                    try process.run()
+                    try stdin.fileHandleForWriting.write(contentsOf: input)
+                } catch {
+                    stdout.fileHandleForReading.readabilityHandler = nil
+                    if process.isRunning { process.terminate() }
+                    continuation.resume(returning: nil)
+                    return
+                }
+                _ = done.wait(timeout: .now() + timeout)
+                stdout.fileHandleForReading.readabilityHandler = nil
+                try? stdin.fileHandleForWriting.close()
+                if process.isRunning { process.terminate() }
+                let line = answer.value
+                continuation.resume(returning: line.isEmpty ? nil : line)
+            }
+        }
+    }
+
     /// Opens Terminal running `executable arguments`, for sign-ins that need a person.
     @MainActor
     static func openInTerminal(_ executable: URL, _ arguments: [String]) throws {
@@ -264,5 +321,18 @@ nonisolated final class LockedData: @unchecked Sendable {
 
     var value: Data {
         lock.withLock { data }
+    }
+
+    /// Adds `chunk` and returns the lines it completed, without their newlines.
+    func appendLines(_ chunk: Data) -> [Data] {
+        lock.withLock {
+            data.append(chunk)
+            var lines: [Data] = []
+            while let newline = data.firstIndex(of: 0x0A) {
+                lines.append(Data(data[data.startIndex..<newline]))
+                data.removeSubrange(data.startIndex...newline)
+            }
+            return lines
+        }
     }
 }

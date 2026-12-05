@@ -37,12 +37,16 @@ final class AIAccountStore: ObservableObject {
     @Published private(set) var accounts: [AIProviderType: Account] = [:]
     @Published private(set) var models: [AIProviderType: [AIModelInfo]] = [:]
     @Published private(set) var refreshingModels: Set<AIProviderType> = []
+    /// How much of each plan is used, as last read from it.
+    @Published private(set) var usage: [AIProviderType: AIPlanUsage] = [:]
     /// The provider whose sign-in is waiting for the person.
     @Published private(set) var signingIn: AIProviderType?
 
     private var signInTask: Task<Void, Never>?
     private var refreshTasks: [AIProviderType: Task<Void, Never>] = [:]
+    private var usageTasks: [AIProviderType: Task<Void, Never>] = [:]
     private static let modelListLifetime: TimeInterval = 6 * 60 * 60
+    private static let usageLifetime: TimeInterval = 5 * 60
     private static let migrationKey = "aiAccountsMigrated"
 
     private init() {
@@ -142,6 +146,9 @@ final class AIAccountStore: ObservableObject {
         DeckUserDefaults.aiConnectedProviders = providers.map(\.rawValue)
         accounts[provider] = nil
         models[provider] = nil
+        usageTasks[provider]?.cancel()
+        usageTasks[provider] = nil
+        usage[provider] = nil
         AIModelCatalogCache.remove(provider)
         switch provider {
         case .chatgpt:
@@ -271,10 +278,25 @@ final class AIAccountStore: ObservableObject {
                     account.detail = identity.detail
                 }
             }
+            if self.account(provider).status == .ready {
+                self.refreshUsage(provider, force: forceModels)
+            }
             let stale = AIModelCatalogCache.updatedAt(for: provider).map { -$0.timeIntervalSinceNow > Self.modelListLifetime } ?? true
             guard forceModels || stale || (self.models[provider] ?? []).isEmpty,
                   self.account(provider).status == .ready else { return }
             await self.refreshModels(provider)
+        }
+    }
+
+    /// Reads how much of the plan is used, unless it was read in the last few minutes.
+    func refreshUsage(_ provider: AIProviderType, force: Bool = false) {
+        guard AIUsageFetcher.reads(provider), usageTasks[provider] == nil else { return }
+        if !force, let known = usage[provider], -known.readAt.timeIntervalSinceNow < Self.usageLifetime { return }
+        usageTasks[provider] = Task { [weak self] in
+            let read = await AIUsageFetcher.read(provider)
+            guard let self, !Task.isCancelled else { return }
+            self.usageTasks[provider] = nil
+            if let read { self.usage[provider] = read }
         }
     }
 
@@ -457,5 +479,40 @@ enum AIModelLister {
             throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))
         }
         return data
+    }
+}
+
+/// Reads how much of a plan is used from the provider, without running a model.
+enum AIUsageFetcher {
+    static func reads(_ provider: AIProviderType) -> Bool {
+        provider == .claude || provider == .chatgpt || provider == .gemini
+    }
+
+    static func read(_ provider: AIProviderType) async -> AIPlanUsage? {
+        switch provider {
+        case .claude:
+            guard let executable = await AgentCLI.locate(.claudeCode) else { return nil }
+            let request = #"{"type":"control_request","request_id":"deck-usage","request":{"subtype":"get_usage","skip_behaviors":true}}"#
+            let arguments = [
+                "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--safe-mode",
+                "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#, "--tools", "", "--no-session-persistence"
+            ]
+            guard let line = await AgentCLI.converse(
+                executable,
+                arguments,
+                input: Data((request + "\n").utf8),
+                timeout: 20,
+                isAnswer: { AIPlanUsageReader.isControlResponse($0) }
+            ) else { return nil }
+            return AIPlanUsageReader.claude(line, readAt: Date())
+        case .chatgpt:
+            return try? await ChatGPTProvider.subscriptionUsage()
+        case .gemini:
+            guard let executable = await AgentCLI.locate(.antigravity),
+                  let output = await AgentCLI.run(executable, ["-p", "/usage", "--output-format", "json"], timeout: 45) else { return nil }
+            return AIPlanUsageReader.antigravity(output.text, readAt: Date())
+        case .cursor, .anthropic, .openaiAPI, .openRouter, .ollama:
+            return nil
+        }
     }
 }

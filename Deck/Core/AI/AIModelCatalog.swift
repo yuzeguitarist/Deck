@@ -109,8 +109,22 @@ nonisolated enum AIModelCatalog {
         return AIAccountIdentity(
             signedIn: true,
             email: nonEmpty(claims["email"] as? String),
-            plan: planName(auth?["chatgpt_plan_type"] as? String)
+            plan: chatGPTPlanName(auth?["chatgpt_plan_type"] as? String)
         )
+    }
+
+    /// A ChatGPT plan by the name its price tier goes by; the plan id says "prolite" for the $100 Pro.
+    static func chatGPTPlanName(_ raw: String?) -> String? {
+        guard let id = nonEmpty(raw)?.lowercased(), id != "unknown" else { return nil }
+        switch id {
+        case "prolite": return "Pro 100"
+        case "pro": return "Pro 200"
+        case "promax": return "Pro 500"
+        case "team", "self_serve_business_prolite", "self_serve_business_usage_based": return "Business"
+        case "business", "enterprise", "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based": return "Enterprise"
+        case "edu", "education": return "Edu"
+        default: return planName(id)
+        }
     }
 
     // MARK: Cursor

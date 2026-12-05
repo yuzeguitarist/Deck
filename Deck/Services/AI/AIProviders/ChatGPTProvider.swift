@@ -110,18 +110,9 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["client_version"] as? String
             ?? "0.173.0"
         do {
-            let token = try await AIOAuthService.shared.validAccessToken()
             var components = URLComponents(string: "https://chatgpt.com/backend-api/codex/models")!
             components.queryItems = [URLQueryItem(name: "client_version", value: clientVersion)]
-            var request = URLRequest(url: components.url!)
-            request.timeoutInterval = 12
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            request.setValue(DeckChatGPTWireConstants.originatorValue, forHTTPHeaderField: "originator")
-            request.setValue(deckCodexUserAgent(), forHTTPHeaderField: "User-Agent")
-            if let accountID = AIOAuthService.shared.currentAccountId(), !accountID.isEmpty {
-                request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
-            }
+            let request = try await backendRequest(components.url!)
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 let models = AIModelCatalog.codexModels(data)
@@ -131,6 +122,29 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
             if cached == nil { throw error }
         }
         return cached.map(AIModelCatalog.codexModels) ?? []
+    }
+
+    /// How much of the signed-in plan is used, from the endpoint Codex reads it from.
+    static func subscriptionUsage() async throws -> AIPlanUsage? {
+        let request = try await backendRequest(URL(string: "https://chatgpt.com/backend-api/wham/usage")!)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        return AIPlanUsageReader.chatGPT(data, readAt: Date())
+    }
+
+    /// A GET to the ChatGPT backend, signed in as the plan.
+    private static func backendRequest(_ url: URL) async throws -> URLRequest {
+        let token = try await AIOAuthService.shared.validAccessToken()
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(DeckChatGPTWireConstants.originatorValue, forHTTPHeaderField: "originator")
+        request.setValue(deckCodexUserAgent(), forHTTPHeaderField: "User-Agent")
+        if let accountID = AIOAuthService.shared.currentAccountId(), !accountID.isEmpty {
+            request.setValue(accountID, forHTTPHeaderField: "ChatGPT-Account-ID")
+        }
+        return request
     }
 
     var contextWindowSize: Int { 256_000 }
