@@ -19,8 +19,14 @@ defaults:
     shell: bash
 
 jobs:
+  changes:
+    if: github.event_name != 'workflow_dispatch'
+    uses: ./.github/workflows/ci-changes.yml
+
   macos:
     name: macOS build and headless tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -77,6 +83,8 @@ jobs:
 
   workers:
     name: Worker contract tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -91,6 +99,8 @@ jobs:
 
   workflows:
     name: Workflow lint
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -108,6 +118,8 @@ jobs:
 
   proofs:
     name: Lean invariant proofs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

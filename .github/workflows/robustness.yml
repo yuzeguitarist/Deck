@@ -22,8 +22,14 @@ defaults:
     working-directory: deckclip
 
 jobs:
+  changes:
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    uses: ./.github/workflows/ci-changes.yml
+
   swift-fuzz:
     name: Swift coverage-guided fuzz
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -55,6 +61,8 @@ jobs:
 
   fuzz:
     name: DeckClip coverage-guided fuzz
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -88,6 +96,8 @@ jobs:
 
   mutation:
     name: DeckClip mutation tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
