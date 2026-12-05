@@ -1,6 +1,6 @@
 # Deck License
 
-Copyright © 2024–2026 Yuze Pan. Contact: hi@deckclip.app
+Copyright © 2024–2026 Yuze Pan. Contact: legal@deckclip.app
 
 Deck is **source-available, not open source**. The software in this repository is
 licensed under the PolyForm Strict License 1.0.0, reproduced in full below, together

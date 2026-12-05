@@ -187,7 +187,7 @@ AI rules, including what AI coding assistants may do with the code, are in
 [AI_USAGE.md](AI_USAGE.md). Contributions are welcome under the
 [Contributor License Agreement](CLA.md).
 
-Licensing questions → hi@deckclip.app
+Licensing questions → legal@deckclip.app
 
 ## Support
 

@@ -19,4 +19,4 @@ yuzeguitarist/homebrew-deck. The source code is covered by [LICENSE.md](LICENSE.
 5. **Changes.** The licensor may publish different terms for later builds. A build
    stays under the terms published with it.
 
-Contact: hi@deckclip.app
+Contact: legal@deckclip.app
