@@ -1,0 +1,38 @@
+Deck/Core/AI/AIPlanUsage.swift
+  s_b44de01fc54cf1::t_dc678a746437b0 1-140
+Deck/Tests/Unit/AIPlanUsageTests.swift
+  s_b44de01fc54cf1::t_4d69938d4b8fe1 20,44,68,84
+  s_b44de01fc54cf1::t_c01e33b9a15171 1-19,21-43,45-67,69-83,85-88
+Deck/Benchmarks/AIProviders/run.sh
+  s_b44de01fc54cf1::t_0c921ec964b84b 8
+Deck/Core/AI/AIModelCatalog.swift
+  s_b44de01fc54cf1::t_22a77b8b2894d9 112,116-129
+Deck/Resources/Localizable.xcstrings
+  s_b44de01fc54cf1::t_e46cc34cb77851 98-193,241-288,1053-1100,1629-1676,2349-2444,3693-3740
+Deck/Services/AI/AIAccountStore.swift
+  s_b44de01fc54cf1::t_6f8f7868397821 40-41,47,49,149-151,281-283,291-302,484-518
+Deck/Services/AI/AIProviders/ChatGPTProvider.swift
+  s_b44de01fc54cf1::t_29024ac8abc107 115,127-149
+Deck/Services/AI/AgentCLI.swift
+  s_b44de01fc54cf1::t_4411eab560b198 238-294,325-337
+Deck/Tests/Unit/AIModelCatalogTests.swift
+  s_b44de01fc54cf1::t_8e22b91b9794bf 76,80-93
+Deck/Views/Settings/AISettingsView.swift
+  s_b44de01fc54cf1::t_956273afe1d6e7 354-356,422-569
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "98f4c7ef7105a24a7d97a2020d0c26a8f6081959",
+  "prompts": {},
+  "sessions": {
+    "s_b44de01fc54cf1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4997c27b-1062-4622-b4f9-edc9b29c99c7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
