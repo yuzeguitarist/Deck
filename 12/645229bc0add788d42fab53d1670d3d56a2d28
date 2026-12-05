@@ -1,0 +1,55 @@
+Deck/Tests/Unit/AgentSessionLedgerTests.swift
+  s_b44de01fc54cf1::t_36a1974a333de0 1-46
+Deck/Tests/Unit/AgentTurnTextTests.swift
+  s_b44de01fc54cf1::t_36a1974a333de0 1-75
+Deck/Services/AI/Agents/AgentLaunch.swift
+  s_b44de01fc54cf1::t_e8e2b620ab0979 1-33
+Deck/Benchmarks/Agents/SessionTests.swift
+  s_b44de01fc54cf1::t_e1ccce90c28ede 91,165,194,206,208
+Deck/Services/AI/Agents/AgentChatTurn.swift
+  s_b44de01fc54cf1::t_68098c06c15240 1-82
+Deck/Core/AI/Agents/AgentLines.swift
+  s_b44de01fc54cf1::t_7847da4e7ca16d 1-51
+Deck/Benchmarks/Agents/run.sh
+  s_b44de01fc54cf1::t_68098c06c15240 9-14
+Deck/Tests/Unit/AgentLinesTests.swift
+  s_b44de01fc54cf1::t_36a1974a333de0 1-22
+Deck/Services/AI/Agents/AgentSession.swift
+  s_b44de01fc54cf1::t_e1ccce90c28ede 43,45
+  s_b44de01fc54cf1::t_e8e2b620ab0979 3-5,31-36,39,41
+Deck/Services/AI/Agents/AgentCLI.swift
+  s_b44de01fc54cf1::t_e8e2b620ab0979 3-4
+Deck/Services/AI/Agents/AgentCLITool.swift
+  s_b44de01fc54cf1::t_e8e2b620ab0979 1-73
+Deck/Services/AI/Agents/AgentTurnQueue.swift
+  s_b44de01fc54cf1::t_e8e2b620ab0979 1-31
+Deck/Services/AI/Agents/ACPAgent.swift
+  s_b44de01fc54cf1::t_ac1a7e7252aa9c 23
+  s_b44de01fc54cf1::t_e1ccce90c28ede 1-22,24-60
+Deck/Services/AI/Agents/AgentTurnRunner.swift
+  s_b44de01fc54cf1::t_68098c06c15240 1-148
+Deck/Services/AI/Agents/ACPSession.swift
+  s_b44de01fc54cf1::t_e1ccce90c28ede 1-276
+Deck/Services/AI/Agents/AgentSessionPool.swift
+  s_b44de01fc54cf1::t_e1ccce90c28ede 234-235
+Deck/Services/AI/Agents/AgentSessionError.swift
+  s_b44de01fc54cf1::t_e8e2b620ab0979 1-44
+Deck/Services/AI/Agents/CursorWorkspace.swift
+  s_b44de01fc54cf1::t_e1ccce90c28ede 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "12645229bc0add788d42fab53d1670d3d56a2d28",
+  "prompts": {},
+  "sessions": {
+    "s_b44de01fc54cf1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4997c27b-1062-4622-b4f9-edc9b29c99c7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
