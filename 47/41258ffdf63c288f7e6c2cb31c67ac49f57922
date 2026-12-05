@@ -1,0 +1,139 @@
+.github/workflows/engineering-quality.yml
+  s_b44de01fc54cf1::t_44ab70768fee5d 70-71
+Deck/Services/AI/AIService.swift
+  s_b44de01fc54cf1::t_1c81c773f1d4f6 674-675
+  s_b44de01fc54cf1::t_bb9f05e85cd957 668-669,676,975
+  s_b44de01fc54cf1::t_b14c6522d9a034 667,670-673,976
+  s_b44de01fc54cf1::t_b5adc36be398eb 682-685,851,1026-1031,1141-1144
+  s_b44de01fc54cf1::t_d1af6717494225 681,686-696
+  s_b44de01fc54cf1::t_a7410b7a66a8a5 852
+Deck/Core/AI/Agents/ACPProtocol.swift
+  s_b44de01fc54cf1::t_ce654a97b4965f 1-193
+Deck/Core/AI/Agents/AgentEvent.swift
+  s_b44de01fc54cf1::t_162fdaac07e5d1 1-72
+Deck/Views/Settings/CLIBridgeSettingsView.swift
+  s_b44de01fc54cf1::t_3ab200ae1d04d5 24
+Deck/Core/AI/Agents/ClaudeCodeProtocol.swift
+  s_b44de01fc54cf1::t_eb9c8f7d30fa4a 1-136
+Deck/Resources/Localizable.xcstrings
+  s_b44de01fc54cf1::t_8bc103a9a4f434 98-289,577-624,1485-1580,2253-2300,2733-2780
+Deck/Tests/Unit/AgentSessionTests.swift
+  s_b44de01fc54cf1::t_b00e6703cac125 1-55,57,61,76-119
+  s_b44de01fc54cf1::t_c7ccd2db831c1b 56,58-60,62-75
+Deck/Services/AI/Agents/AgentProcess.swift
+  s_b44de01fc54cf1::t_924b0360f2f3ba 110-121
+  s_b44de01fc54cf1::t_3bae43ead32b0d 1-109,122-234
+Deck/Controllers/AIChatWindowController.swift
+  s_b44de01fc54cf1::t_d1af6717494225 152
+Deck/Tests/Unit/ACPProtocolTests.swift
+  s_b44de01fc54cf1::t_1ec6db49e9d7ad 1-136,138-143
+  s_b44de01fc54cf1::t_07b7ac25665a7b 137
+Deck/Core/AI/Agents/AgentSessionLedger.swift
+  s_b44de01fc54cf1::t_5247560a46a950 1-45
+Deck/Core/AI/AIPlanUsage.swift
+  s_b44de01fc54cf1::t_1c77cac9c6da85 64-80
+  s_b44de01fc54cf1::t_ea70a79d1a4916 62-63
+Deck/Models/AIMessage.swift
+  s_b44de01fc54cf1::t_3fa2d09d60a7eb 643-644
+Deck/Services/AI/Agents/ACPAgentSession.swift
+  s_b44de01fc54cf1::t_a7546ef0776f1b 1-15,17-27,29-54,59-76,78-84,86,89-102,104-139,141-152,154-167,170-260,262-283
+  s_b44de01fc54cf1::t_847962e8baecc6 16,28,77,85,87-88,103,140,153,261
+  s_b44de01fc54cf1::t_d8ccdeca651c6d 168-169
+  s_b44de01fc54cf1::t_afdc5d386645f6 55-58
+Deck/Views/AIChat/AIChatViewModel.swift
+  s_b44de01fc54cf1::t_377540a9972fb8 419
+Deck/Core/AI/Agents/AgentPrompt.swift
+  s_b44de01fc54cf1::t_0d732db24597cd 1-27,31,34-43,49-51,53-59,61-62,65-66,68-73,88-94
+  s_b44de01fc54cf1::t_e1a47096d703bd 28-30,32-33,44-48,52,60,63-64,67,74-87
+Deck/Services/AI/Agents/ACPAgentProfiles.swift
+  s_b44de01fc54cf1::t_8322a0bbe13ffd 1-51,62-91
+  s_b44de01fc54cf1::t_d8ccdeca651c6d 55-57,60-61
+  s_b44de01fc54cf1::t_a7410b7a66a8a5 52-54,58-59
+Deck/Services/AI/Agents/ClaudeCodeSession.swift
+  s_b44de01fc54cf1::t_316e5e9e5ceb17 16,22,25-28,36-37,51,57,77,79,87-90,95-96,103-108,117,120,137-138,152-155,159,167,172-173,186-188,190-194,221,225-226,229
+  s_b44de01fc54cf1::t_3fd430ca234a87 44-48
+  s_b44de01fc54cf1::t_f9180a520f1174 1-15,17-19,21,23-24,29-35,38-43,49-50,52-56,58-62,67-76,78,80-86,91-94,97-102,109-116,118-119,121-136,139-151,156-158,160-166,168-171,174-185,189,195-220,222-224,227-228,230-236
+  s_b44de01fc54cf1::t_87b3bb484ab893 20
+  s_b44de01fc54cf1::t_afdc5d386645f6 63-66
+Deck/Services/AI/Agents/AgentCLI.swift
+  s_16ac235c8e4f01::t_edf6331a815b1c 1-47,57-89,99-130,132-158,160-179,181-189,191-349
+  s_b44de01fc54cf1::t_18a755fdfcdb2b 180,190
+  s_b44de01fc54cf1::t_f11344ed65099a 90-98,131,159
+  s_b44de01fc54cf1::t_e1a47096d703bd 48-56
+Deck/Services/AI/AIToolService.swift
+  s_b44de01fc54cf1::t_ee49c49fba0170 13,34
+  s_b44de01fc54cf1::t_2ac243041c857f 504-512
+  s_b44de01fc54cf1::t_7139ac1fb2a0cd 11-12,14-33,35-36
+  s_b44de01fc54cf1::t_db4851c102f02a 513
+Deck/Benchmarks/Agents/run.sh
+  s_b44de01fc54cf1::t_47da687bb86dd8 1-15
+Deck/Services/AI/AIAccountStore.swift
+  s_b44de01fc54cf1::t_2ac243041c857f 291-298
+  s_b44de01fc54cf1::t_f11344ed65099a 414
+Deck/Services/CLI/DeckClipSocketService.swift
+  s_b44de01fc54cf1::t_3ab200ae1d04d5 79,94-111,579-591,1073-1104
+  s_b44de01fc54cf1::t_2009255300d024 1105
+Deck/Tests/Unit/ClaudeCodeProtocolTests.swift
+  s_b44de01fc54cf1::t_22ba3ee4aa4fb3 1-146
+Deck/Services/AI/AIProviders/AgentCLIProvider.swift
+  s_b44de01fc54cf1::t_d1af6717494225 113-129,131-140,204,208-210
+  s_b44de01fc54cf1::t_a7410b7a66a8a5 60-61,73,91,93,130,154-155
+  s_b44de01fc54cf1::t_6e938c4611f5b6 92,146,158,268,271,276-277,279,287,289
+  s_b44de01fc54cf1::t_21447b27aa3bf8 51,317-318,320
+  s_b44de01fc54cf1::t_7129378fc7f542 312,327-328,330,334-337,361,363-367
+  s_b44de01fc54cf1::t_e1a47096d703bd 220-221
+  s_b44de01fc54cf1::t_7f051ab0c11ffa 3-6,42-44,53-55,59,65,68-69,74-75,78-79,82-86,88-90,94-96,99,141,143,145,147-149,152-153,156-157,159-160,162,164-183,186-188,190-195,198-203,205,213-219,222-223,225-234,239-244,246,248,250-254,257-267,270,273-274,280,282-283,288,290-311,313-316,321-323,329,331-333,340-353,357-359,368-376
+  s_b44de01fc54cf1::t_7da6f1e41b5f12 269,272,275,278,281
+  s_b44de01fc54cf1::t_626419a3893bd9 142
+Deck/Services/AI/Agents/AgentSession.swift
+  s_b44de01fc54cf1::t_28a4744db4ee38 1-80,84-95,122-129
+  s_b44de01fc54cf1::t_c214b63b1e7ea3 96-121
+  s_b44de01fc54cf1::t_afdc5d386645f6 81-83
+Deck/Benchmarks/Agents/SessionTests.swift
+  s_b44de01fc54cf1::t_f29c3ead4b1a5a 173-174
+  s_b44de01fc54cf1::t_b4ad96c283457a 1-172,175-211
+Deck/App/AppDelegate.swift
+  s_b44de01fc54cf1::t_15bb0c9e595e57 218
+Deck/Services/AI/Agents/AgentSessionPool.swift
+  s_b44de01fc54cf1::t_d4298036020c49 233,265
+  s_b44de01fc54cf1::t_469e29e04a32ef 13-14,16,18,20
+  s_b44de01fc54cf1::t_6e938c4611f5b6 38-40,42-43,81,86,100,109-111,116,123,127,130-136,249,255
+  s_b44de01fc54cf1::t_7da6f1e41b5f12 112-113,120-122,147-153,227-228
+  s_b44de01fc54cf1::t_4ead6cfa482c33 58-59,65-71,159-172,174,179,188
+  s_b44de01fc54cf1::t_afdc5d386645f6 19,47-54,56,88-99,155-158,173,175-178,180-187,189-200
+  s_b44de01fc54cf1::t_a71bba131c0861 1-12,15,17,21-37,41,44-46,55,57,60-64,72-76,80,82-85,87,101-108,114-115,117-119,124-126,128-129,137-146,154,201-226,229-232,234-248,250-254,256-264,266-291
+  s_b44de01fc54cf1::t_d739e8023dcef4 77-79
+Deck/Benchmarks/Agents/StandInAgents.swift
+  s_b44de01fc54cf1::t_13909a7942896c 1-261
+Deck/Services/AI/Agents/AgentToolBridge.swift
+  s_b44de01fc54cf1::t_8a09bca82dbc47 1-8,10-67,71-126,128-135,137-143
+  s_b44de01fc54cf1::t_7139ac1fb2a0cd 127,136
+  s_b44de01fc54cf1::t_71bb0405f34c11 9
+  s_b44de01fc54cf1::t_21447b27aa3bf8 68-70
+Deck/Services/AI/AIProviders/AIProviderProtocol.swift
+  s_b44de01fc54cf1::t_88b361b60c6dfd 12-14,17-22,24,26-28,47-49,53-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4741258ffdf63c288f7e6c2cb31c67ac49f57922",
+  "prompts": {},
+  "sessions": {
+    "s_16ac235c8e4f01": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "87bce41c-edf1-41d5-b728-ccb9682d1d4a",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    },
+    "s_b44de01fc54cf1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4997c27b-1062-4622-b4f9-edc9b29c99c7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
