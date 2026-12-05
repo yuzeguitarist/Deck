@@ -231,8 +231,8 @@ actor AgentSessionPool {
     // MARK: - Running agents
 
     nonisolated private static func makeSession(_ launch: AgentLaunch) -> AgentSession {
-        if let profile = ACPAgentProfiles.profile(for: launch.tool) {
-            return ACPAgentSession(launch: launch, profile: profile)
+        if let agent = ACPAgent(tool: launch.tool) {
+            return ACPSession(launch: launch, agent: agent)
         }
         return ClaudeCodeSession(launch: launch)
     }

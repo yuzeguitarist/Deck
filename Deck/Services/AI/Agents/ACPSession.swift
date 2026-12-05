@@ -6,7 +6,7 @@
 
 import Foundation
 
-actor ACPAgentSession: AgentSession {
+actor ACPSession: AgentSession {
     nonisolated let tool: AgentCLITool
 
     private struct Turn {
@@ -22,7 +22,7 @@ actor ACPAgentSession: AgentSession {
     }
 
     private let launch: AgentLaunch
-    private let profile: ACPAgentProfile
+    private let agent: ACPAgent
     private let turns = AgentTurnQueue()
     private var process: AgentProcess?
     private var workspace: URL?
@@ -37,10 +37,10 @@ actor ACPAgentSession: AgentSession {
     private var runningModel = ""
     private var turn: Turn?
 
-    init(launch: AgentLaunch, profile: ACPAgentProfile) {
+    init(launch: AgentLaunch, agent: ACPAgent) {
         tool = launch.tool
         self.launch = launch
-        self.profile = profile
+        self.agent = agent
         agentSessionID = launch.resume
     }
 
@@ -103,7 +103,7 @@ actor ACPAgentSession: AgentSession {
     private func open(model modelID: String) async throws {
         if let process, process.isRunning, sessionOpen {
             guard modelID != runningModel else { return }
-            if profile.choosesModelInSession, let agentSessionID {
+            if agent.choosesModelInSession, let agentSessionID {
                 let reply = try await send("session/set_model", ACP.setModelParams(sessionID: agentSessionID, modelID: modelID), timeout: AgentTimeouts.control)
                 if reply.error == nil {
                     runningModel = modelID
@@ -125,11 +125,11 @@ actor ACPAgentSession: AgentSession {
     private func start(modelID: String) async throws {
         let prepared: (workspace: URL, environment: [String: String])
         do {
-            prepared = try await profile.prepare(launch)
+            prepared = try await agent.prepare(launch)
         } catch {
             throw AgentSessionError.couldNotStart(tool, error.localizedDescription)
         }
-        let arguments = profile.arguments(profile.choosesModelInSession ? "" : modelID)
+        let arguments = agent.arguments(agent.choosesModelInSession ? "" : modelID)
         let process = AgentProcess(
             executable: launch.executable, arguments: arguments, environment: prepared.environment,
             directory: prepared.workspace, toolKey: launch.tools?.key
@@ -142,7 +142,7 @@ actor ACPAgentSession: AgentSession {
         self.process = process
         workspace = prepared.workspace
         sessionOpen = false
-        runningModel = profile.choosesModelInSession ? "" : modelID
+        runningModel = agent.choosesModelInSession ? "" : modelID
         Task { await self.readLines(of: process) }
 
         let reply = try await send("initialize", ACP.initializeParams(clientVersion: Self.clientVersion), timeout: AgentTimeouts.handshake)
@@ -165,9 +165,9 @@ actor ACPAgentSession: AgentSession {
                 throw AgentSessionError.cannotResume
             }
         } else {
-            let params = ACP.newSessionParams(cwd: cwd, servers: servers, systemPrompt: profile.takesSystemPrompt ? launch.instructions : nil)
+            let params = ACP.newSessionParams(cwd: cwd, servers: servers, systemPrompt: agent.takesSystemPrompt ? launch.instructions : nil)
             var reply = try await send("session/new", params, timeout: AgentTimeouts.handshake)
-            if let error = reply.error, error.needsSignIn, let method = profile.authMethod {
+            if let error = reply.error, error.needsSignIn, let method = agent.authMethod {
                 // Signing in needs a person, in Terminal; an agent that waits for one is signed out.
                 let auth = try await send("authenticate", ["methodId": method], timeout: AgentTimeouts.control)
                 if auth.error != nil { throw AgentSessionError.signedOut(tool) }
@@ -183,7 +183,7 @@ actor ACPAgentSession: AgentSession {
             agentSessionID = id
         }
         sessionOpen = true
-        if profile.choosesModelInSession, !modelID.isEmpty, let agentSessionID {
+        if agent.choosesModelInSession, !modelID.isEmpty, let agentSessionID {
             let reply = try await send("session/set_model", ACP.setModelParams(sessionID: agentSessionID, modelID: modelID), timeout: AgentTimeouts.control)
             if reply.error == nil { runningModel = modelID }
         }
@@ -273,18 +273,4 @@ actor ACPAgentSession: AgentSession {
         guard turn?.cancelRequested == true else { return }
         process?.stop(grace: 1)
     }
-}
-
-/// What differs between the agents Deck speaks ACP with.
-nonisolated struct ACPAgentProfile: Sendable {
-    /// Launch arguments for `model` (empty when the session chooses it), ending with the ACP command.
-    var arguments: @Sendable (_ model: String) -> [String]
-    /// The sign-in method to call when the agent asks for one.
-    var authMethod: String?
-    /// Whether Deck's instructions go into the session's system prompt; otherwise they lead the first prompt.
-    var takesSystemPrompt: Bool
-    /// Whether the model is chosen in the session; otherwise it is a launch argument.
-    var choosesModelInSession: Bool
-    /// Gets the agent's folder ready; returns it and the agent's environment.
-    var prepare: @Sendable (_ launch: AgentLaunch) async throws -> (workspace: URL, environment: [String: String])
 }

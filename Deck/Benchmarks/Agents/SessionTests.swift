@@ -88,7 +88,7 @@ struct AgentSessionTests {
         return (end, events)
     }
 
-    static let standInProfile = ACPAgentProfile(
+    static let standIn = ACPAgent(
         arguments: { _ in [] },
         authMethod: "stand_in_login",
         takesSystemPrompt: true,
@@ -162,7 +162,7 @@ struct AgentSessionTests {
 
     static func acpTurns() async throws {
         let folder = try folder()
-        let session = ACPAgentSession(launch: launch(.antigravity, kind: "acp", folder: folder), profile: standInProfile)
+        let session = ACPSession(launch: launch(.antigravity, kind: "acp", folder: folder), agent: standIn)
         var (end, events) = try await turn(session, "hello", model: "m-low")
         try expect(end == .completed && events.text == "echo: hello (model m-low, turn 1)", "first ACP turn: \(events.text)")
         try expect(events.all.contains(.contextUsage(used: 100, size: 1000)), "context usage reported")
@@ -191,7 +191,7 @@ struct AgentSessionTests {
         }
         await session.close()
 
-        let lost = ACPAgentSession(launch: launch(.antigravity, kind: "acp", folder: try Self.folder(), resume: "gone"), profile: standInProfile)
+        let lost = ACPSession(launch: launch(.antigravity, kind: "acp", folder: try Self.folder(), resume: "gone"), agent: standIn)
         do {
             _ = try await turn(lost, "hello")
             try expect(false, "a missing ACP session cannot be continued")
@@ -203,9 +203,9 @@ struct AgentSessionTests {
 
     static func acpSignInAndPermissions() async throws {
         let folder = try folder()
-        let session = ACPAgentSession(
+        let session = ACPSession(
             launch: launch(.cursor, kind: "acp", folder: folder, extra: ["DECK_STAND_IN_SIGN_IN": "1"]),
-            profile: standInProfile
+            agent: standIn
         )
         let (end, events) = try await turn(session, "permission")
         try expect(log(folder).contains("acp authenticate stand_in_login"), "the agent's sign-in method is called when it asks")
