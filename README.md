@@ -177,7 +177,7 @@ More shortcuts and Vim mode are in Settings.
 
 ## License
 
-Deck is **source-available, not open source**. You can read the code, build it and
+Deck is **source-available**. You can read the code, build it and
 change it for your own noncommercial use. You may not distribute Deck or any changed
 version, use it commercially, or use it to train AI models. The official app is free
 for everyone, including at work. See [LICENSE.md](LICENSE.md) and

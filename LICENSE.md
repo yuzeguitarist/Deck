@@ -2,7 +2,7 @@
 
 Copyright © 2024–2026 Yuze Pan. Contact: legal@deckclip.app
 
-Deck is **source-available, not open source**. The software in this repository is
+Deck is **source-available**. The software in this repository is
 licensed under the PolyForm Strict License 1.0.0, reproduced in full below, together
 with the Additional Terms in this file. The Additional Terms are part of the license.
 Where they conflict with the PolyForm Strict License, the Additional Terms control.
