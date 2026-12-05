@@ -119,6 +119,10 @@ pub mod cmd {
     pub const AI_CHAT_HISTORY_LOAD: &str = "ai.chat.history.load";
     pub const AI_CHAT_COMPACT: &str = "ai.chat.compact";
     pub const AI_CHAT_CLOSE: &str = "ai.chat.close";
+    /// The tools Deck offers the agent of one AI chat, for the MCP server that agent started.
+    pub const AI_AGENT_TOOLS: &str = "ai.agent.tools";
+    /// Runs one of those tools within the turn the chat is answering.
+    pub const AI_AGENT_CALL: &str = "ai.agent.call";
 }
 
 pub mod event {

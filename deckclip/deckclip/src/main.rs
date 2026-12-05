@@ -150,6 +150,7 @@ fn localize_command(cmd: clap::Command) -> clap::Command {
         .mut_subcommand("mcp", |s| {
             s.about(t("cmd.mcp"))
                 .mut_subcommand("serve", |ss| ss.hide(true).about(t("cmd.mcp.serve")))
+                .mut_subcommand("agent", |ss| ss.hide(true).about(t("cmd.mcp.agent")))
                 .mut_subcommand("tools", |ss| ss.about(t("cmd.mcp.tools")))
                 .mut_subcommand("doctor", |ss| ss.about(t("cmd.mcp.doctor")))
                 .mut_subcommand("cleanup", |ss| {

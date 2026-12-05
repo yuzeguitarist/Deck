@@ -53,6 +53,7 @@ fn zh_hans() -> Map {
 
         // MCP subcommands
         ("cmd.mcp.serve", "以前台 stdio 方式运行 Deck MCP bridge"),
+        ("cmd.mcp.agent", "运行 Deck AI 对话中的 agent 用来调用 Deck 工具的 MCP 服务"),
         ("cmd.mcp.tools", "列出 MCP tools 与参数"),
         ("cmd.mcp.doctor", "检查 Deck App、本地 socket/token 与客户端配置路径"),
         ("cmd.mcp.cleanup", "清理疑似空闲的 Deck MCP serve 进程"),
@@ -838,6 +839,7 @@ fn mcp_en() -> Map {
     HashMap::from([
         ("cmd.mcp", "Detect and configure installed Deck MCP clients"),
         ("cmd.mcp.serve", "Run the Deck MCP bridge over stdio in the foreground"),
+        ("cmd.mcp.agent", "Run the MCP server a Deck AI chat's agent uses to reach Deck's tools"),
         ("cmd.mcp.tools", "List MCP tools and their parameters"),
         ("cmd.mcp.doctor", "Check Deck App health, local socket/token paths, and MCP client targets"),
         ("cmd.mcp.cleanup", "Clean up likely idle Deck MCP serve processes"),
@@ -974,6 +976,7 @@ fn mcp_de() -> Map {
     map.extend(HashMap::from([
         ("cmd.mcp", "Installierte Deck-MCP-Clients erkennen und konfigurieren"),
         ("cmd.mcp.serve", "Die Deck MCP-Bridge im Vordergrund über stdio ausführen"),
+        ("cmd.mcp.agent", "Den MCP-Server ausführen, über den der Agent eines Deck-KI-Chats Decks Werkzeuge nutzt"),
         ("cmd.mcp.tools", "Die verfügbaren MCP-Tools und ihre Parameter auflisten"),
         ("cmd.mcp.doctor", "Deck App, lokalen Socket/Token und MCP-Zielpfade prüfen"),
         ("cmd.mcp.setup", "Konfigurationsausschnitte für einen bestimmten Client ausgeben oder schreiben (fortgeschritten)"),
@@ -1056,6 +1059,7 @@ fn mcp_fr() -> Map {
     map.extend(HashMap::from([
         ("cmd.mcp", "Détecter et configurer les clients Deck MCP installés"),
         ("cmd.mcp.serve", "Exécuter le bridge MCP de Deck au premier plan via stdio"),
+        ("cmd.mcp.agent", "Exécuter le serveur MCP par lequel l'agent d'une discussion IA de Deck utilise les outils de Deck"),
         ("cmd.mcp.tools", "Lister les outils MCP disponibles et leurs paramètres"),
         ("cmd.mcp.doctor", "Vérifier Deck App, le socket/token local et les chemins de configuration MCP"),
         ("cmd.mcp.setup", "Afficher ou écrire les extraits de configuration pour un client précis (avancé)"),
@@ -1138,6 +1142,7 @@ fn mcp_ja() -> Map {
     map.extend(HashMap::from([
         ("cmd.mcp", "インストール済みの Deck MCP クライアントを検出して設定"),
         ("cmd.mcp.serve", "Deck MCP ブリッジを stdio で前景実行"),
+        ("cmd.mcp.agent", "Deck の AI チャットのエージェントが Deck のツールを使うための MCP サーバーを実行"),
         ("cmd.mcp.tools", "利用可能な MCP ツールとそのパラメータを一覧表示"),
         ("cmd.mcp.doctor", "Deck App、ローカル socket/token、MCP クライアント設定先を確認"),
         ("cmd.mcp.setup", "特定クライアント向けの設定スニペットを表示または書き込み（上級者向け）"),
@@ -1220,6 +1225,7 @@ fn mcp_ko() -> Map {
     map.extend(HashMap::from([
         ("cmd.mcp", "설치된 Deck MCP 클라이언트 감지 및 설정"),
         ("cmd.mcp.serve", "Deck MCP 브리지를 stdio로 포그라운드 실행"),
+        ("cmd.mcp.agent", "Deck AI 채팅의 에이전트가 Deck 도구를 사용하는 MCP 서버 실행"),
         ("cmd.mcp.tools", "사용 가능한 MCP 도구와 매개변수 목록 표시"),
         ("cmd.mcp.doctor", "Deck App, 로컬 socket/token, MCP 클라이언트 대상 경로 점검"),
         ("cmd.mcp.setup", "특정 클라이언트용 설정 스니펫 출력 또는 기록(고급)"),
@@ -1311,6 +1317,7 @@ fn mcp_zh_hant() -> Map {
     HashMap::from([
         ("cmd.mcp", "偵測並設定已安裝的 Deck MCP 客戶端"),
         ("cmd.mcp.serve", "以前景 stdio 方式執行 Deck MCP bridge"),
+        ("cmd.mcp.agent", "執行 Deck AI 對話中的 agent 用來呼叫 Deck 工具的 MCP 服務"),
         ("cmd.mcp.tools", "列出 MCP tools 與參數"),
         ("cmd.mcp.doctor", "檢查 Deck App、本地 socket/token 與客戶端設定路徑"),
         ("cmd.mcp.cleanup", "清理疑似空閒的 Deck MCP serve 程序"),

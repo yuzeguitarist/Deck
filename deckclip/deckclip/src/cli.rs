@@ -155,6 +155,10 @@ pub enum McpAction {
 
     /// Print or write MCP client configuration snippets
     Setup(McpSetupArgs),
+
+    #[command(hide = true)]
+    /// Run the MCP server a Deck AI chat's agent uses to reach Deck's tools
+    Agent,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
