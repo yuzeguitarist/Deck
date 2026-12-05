@@ -37,10 +37,18 @@ jobs:
 
             const signature = process.env.CLA_SIGNATURE;
             const marker = '<!-- deck-cla -->';
-            const exempt = pr.user.type === 'Bot' && pr.user.login === 'dependabot[bot]';
-            const comments = exempt ? [] : await github.paginate(github.rest.issues.listComments, {
+            // The repository owner holds the copyright the agreement licenses, so has nothing to sign;
+            // Dependabot only bumps dependencies.
+            const owner = pr.user.id === pr.base.repo.owner.id;
+            const exempt = owner || (pr.user.type === 'Bot' && pr.user.login === 'dependabot[bot]');
+            const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
             });
+            // A reminder posted before the author was exempt is taken back.
+            const stale = exempt && comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
+            );
+            if (stale) await github.rest.issues.deleteComment({ ...repo, comment_id: stale.id });
             const signed = comments.find(comment =>
               comment.user?.id === pr.user.id &&
               comment.created_at === comment.updated_at && comment.body === signature
@@ -74,6 +82,7 @@ jobs:
               context: 'CLA',
               state: signed || exempt ? 'success' : 'pending',
               description: signed ? 'Signed by the pull request author'
+                : owner ? 'The repository owner holds the copyright'
                 : exempt ? 'Dependabot is exempt from signing'
                 : 'Waiting for the pull request author to sign',
               target_url: target,
