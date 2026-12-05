@@ -185,7 +185,7 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 <a id="许可证"></a>
 ## 许可证
 
-Deck 是**源码公开（source-available）项目，不是开源软件**。你可以阅读代码，也可以为自己的非商业用途编译和修改；但不得分发 Deck 或任何修改版，不得商用，不得用于训练 AI 模型。官方发布的 App 对所有人免费，包括在工作中使用。具体以 [LICENSE.md](LICENSE.md) 和 [EULA.md](EULA.md) 的英文原文为准。
+Deck 是**源码公开（source-available）项目**。你可以阅读代码，也可以为自己的非商业用途编译和修改；但不得分发 Deck 或任何修改版，不得商用，不得用于训练 AI 模型。官方发布的 App 对所有人免费，包括在工作中使用。具体以 [LICENSE.md](LICENSE.md) 和 [EULA.md](EULA.md) 的英文原文为准。
 
 与 AI 相关的规则（包括 AI 编程助手可以怎样使用这些代码）见 [AI_USAGE.md](AI_USAGE.md)。欢迎贡献代码，提交前需同意[贡献者协议](CLA.md)。
 
