@@ -1,0 +1,19 @@
+README_CN.md
+  s_5f85a62bca526d::t_a5c59856bb0e6c 188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ab3695bd0dc2f76902760332c597ee0ad4791d5a",
+  "prompts": {},
+  "sessions": {
+    "s_5f85a62bca526d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ae0cc92b-dd6d-483a-ac29-1f348972b6de",
+        "model": "unknown"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
