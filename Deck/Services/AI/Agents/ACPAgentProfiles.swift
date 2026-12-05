@@ -18,9 +18,9 @@ nonisolated enum ACPAgentProfiles {
 
     // MARK: Antigravity
 
-    /// Denies the agent's own tools for this run only; every MCP call is put to Deck, which allows
-    /// only its own.
-    static let antigravityPolicy = #"{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","invoke_subagent(*)"],"allow":[],"ask":["mcp(*)"]}}"#
+    /// Denies the agent's own file, command, web and subagent tools for this run only; any other
+    /// tool is put to Deck, which allows only its own.
+    static let antigravityPolicy = #"{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)","invoke_subagent(*)"],"allow":[],"ask":["*"]}}"#
 
     static let antigravity = ACPAgentProfile(
         arguments: { _ in ["--settings", antigravityPolicy, "acp"] },
@@ -67,17 +67,17 @@ nonisolated enum CursorWorkspace {
         try FileManager.default.createDirectory(at: configuration, withIntermediateDirectories: true)
 
         var servers: [String: Any] = [:]
-        if let server = launch.toolServer {
+        if let server = launch.tools?.server {
             servers[server.name] = ["command": server.command, "args": server.arguments, "env": server.environment]
         }
         let denied = ["Shell(*)", "Read(**)", "Write(**)", "WebFetch(*)"]
-        let allowed = launch.toolServer.map { ["Mcp(\($0.name):*)"] } ?? []
+        let allowed = launch.tools.map { ["Mcp(\($0.server.name):*)"] } ?? []
         try write(["mcpServers": servers], to: settings.appendingPathComponent("mcp.json"))
         try write(["permissions": ["allow": allowed, "deny": denied]], to: settings.appendingPathComponent("cli.json"))
 
         var environment = launch.environment
         environment["CURSOR_CONFIG_DIR"] = configuration.path
-        if let server = launch.toolServer {
+        if let server = launch.tools?.server {
             // Cursor starts a workspace's MCP server only once it is approved.
             _ = await AgentCLI.run(launch.executable, ["mcp", "enable", server.name], environment: environment, directory: folder, timeout: 30)
         }

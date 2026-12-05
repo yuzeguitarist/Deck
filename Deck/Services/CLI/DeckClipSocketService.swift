@@ -1079,7 +1079,7 @@ private final class DeckClipConnection: @unchecked Sendable {
         switch cmd {
         case "ai.agent.tools":
             Task {
-                guard let tools = await AgentToolBridge.shared.tools(key: key) else {
+                guard let tools = await AgentToolBridge.shared.tools(key: key, peer: self.pid) else {
                     self.sendError(id: id, code: "UNKNOWN_SESSION", message: "This Deck chat has ended.")
                     return
                 }
@@ -1095,7 +1095,7 @@ private final class DeckClipConnection: @unchecked Sendable {
             }
             let arguments = (args["arguments"] as? [String: Any] ?? [:]).mapValues(AIJSONValue.from(any:))
             Task {
-                let result = await AgentToolBridge.shared.call(key: key, name: name, arguments: arguments)
+                let result = await AgentToolBridge.shared.call(key: key, name: name, arguments: arguments, peer: self.pid)
                 self.sendOk(id: id, data: ["text": result.text, "isError": result.isError])
             }
         default:

@@ -16,6 +16,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
 
     /// Output lines in order; finishes when the agent closes its output.
     let lines: AsyncStream<Data>
+    /// The key of the session whose Deck tools this agent reaches, if any.
+    let toolKey: String?
 
     private static let errorTailLimit = 8 * 1024
     private static let live = LiveProcesses()
@@ -32,8 +34,9 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private var exit: Exit?
     private var exitWaiters: [CheckedContinuation<Exit, Never>] = []
 
-    init(executable: URL, arguments: [String], environment: [String: String], directory: URL) {
+    init(executable: URL, arguments: [String], environment: [String: String], directory: URL, toolKey: String? = nil) {
         (lines, linesContinuation) = AsyncStream.makeStream(of: Data.self)
+        self.toolKey = toolKey
         process.executableURL = executable
         process.arguments = arguments
         process.environment = environment
@@ -135,6 +138,14 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         lock.withLock { String(decoding: errorTail, as: UTF8.self) }
     }
 
+    /// Whether the process `pid` runs under a live agent started with Deck's tools for `key`: only
+    /// the MCP server that agent started may use them.
+    static func serves(key: String, pid: pid_t) -> Bool {
+        let agents = Set(live.all().filter { $0.toolKey == key }.map(\.processIdentifier))
+        guard !agents.isEmpty else { return false }
+        return ProcessTree.ancestors(of: pid).contains { agents.contains($0) }
+    }
+
     /// Stops every agent still running, for when Deck quits.
     static func stopAll() {
         for agent in live.all() {
@@ -206,6 +217,20 @@ nonisolated enum ProcessTree {
             kill(pid, signal)
         }
         kill(root, signal)
+    }
+
+    /// The parent of `pid`, its parent and so on, nearest first.
+    static func ancestors(of pid: pid_t) -> [pid_t] {
+        var chain: [pid_t] = []
+        var current = pid
+        while chain.count < 32 {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard current > 1, proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
+            current = pid_t(info.pbi_ppid)
+            chain.append(current)
+        }
+        return chain
     }
 
     /// Every process below `root`, parents before their children.

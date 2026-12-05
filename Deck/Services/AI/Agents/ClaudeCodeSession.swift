@@ -110,11 +110,11 @@ actor ClaudeCodeSession: AgentSession {
         var arguments = [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--tools", "", "--strict-mcp-config",
-            "--mcp-config", Self.mcpConfig(launch.toolServer),
+            "--mcp-config", Self.mcpConfig(launch.tools?.server),
             "--setting-sources", "", "--disable-slash-commands",
             "--system-prompt-file", file.path
         ]
-        if let server = launch.toolServer { arguments += ["--allowedTools", "mcp__\(server.name)"] }
+        if let server = launch.tools?.server { arguments += ["--allowedTools", "mcp__\(server.name)"] }
         if !model.isEmpty { arguments += ["--model", model] }
         if !effort.isEmpty { arguments += ["--effort", effort] }
         arguments += sessionSaved ? ["--resume", claudeSessionID] : ["--session-id", claudeSessionID]
@@ -126,7 +126,10 @@ actor ClaudeCodeSession: AgentSession {
         // A tool waiting for the user's approval must not time out.
         environment["MCP_TOOL_TIMEOUT"] = "1800000"
 
-        let process = AgentProcess(executable: launch.executable, arguments: arguments, environment: environment, directory: launch.workspace)
+        let process = AgentProcess(
+            executable: launch.executable, arguments: arguments, environment: environment,
+            directory: launch.workspace, toolKey: launch.tools?.key
+        )
         do {
             try process.start()
         } catch {

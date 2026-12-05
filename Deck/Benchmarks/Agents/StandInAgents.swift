@@ -217,10 +217,11 @@ struct ACPStandIn {
         }
         if text.contains("permission") {
             var outcomes: [String] = []
-            for name in ["mcp_deck_lookup", "read_file"] {
+            let asks = [("mcp_deck_lookup", session), ("read_file", session), ("mcp_deck_lookup", "another-session")]
+            for (name, askingSession) in asks {
                 nextRequest += 1
                 channel.send(["jsonrpc": "2.0", "id": nextRequest, "method": "session/request_permission", "params": [
-                    "sessionId": session,
+                    "sessionId": askingSession,
                     "toolCall": ["toolCallId": "c\(nextRequest)", "name": name, "title": "Run \(name)"],
                     "options": [["optionId": "yes", "kind": "allow_once"], ["optionId": "no", "kind": "reject_once"]]
                 ]])

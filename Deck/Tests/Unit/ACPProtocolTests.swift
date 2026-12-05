@@ -127,17 +127,18 @@ struct ACPProtocolTests {
         #expect(ACP.permissionResult(onlyAlways, allow: false)["outcome"] as? [String: String] == ["outcome": "cancelled"])
     }
 
-    @Test("Only the tools of Deck's server count as Deck's", arguments: [
+    @Test("Only a session's own Deck tools, named exactly, are allowed", arguments: [
         (#"{"toolCall":{"name":"mcp_deck_lookup"}}"#, true),
-        (#"{"toolCall":{"title":"Run mcp_deck_lookup"}}"#, true),
         (#"{"toolCall":{"name":"mcp__deck__search_clipboard"}}"#, true),
-        (#"{"toolCall":{"name":"call_mcp_tool","rawInput":{"serverName":"deck"}}}"#, true),
-        (#"{"toolCall":{"name":"read_file","title":"File /etc/hosts"}}"#, false),
+        (#"{"toolCall":{"name":"mcp_deck_delete_everything"}}"#, false),
         (#"{"toolCall":{"name":"mcp_decks_lookup"}}"#, false),
-        (#"{"toolCall":{"name":"call_mcp_tool","rawInput":{"serverName":"notes"}}}"#, false)
+        (#"{"toolCall":{"title":"Run mcp_deck_lookup"}}"#, false),
+        (#"{"toolCall":{"name":"read_file","title":"File /tmp/a mcp_deck_lookup"}}"#, false),
+        (#"{"toolCall":{"name":"run_command","rawInput":{"serverName":"deck"}}}"#, false),
+        (#"{"name":"mcp_deck_lookup"}"#, false)
     ])
-    func deckTools(json: String, isDeck: Bool) {
+    func deckTools(json: String, allowed: Bool) {
         let params = AgentJSONLine.decode(Data(json.utf8)) ?? [:]
-        #expect(ACP.isTool(of: "deck", params) == isDeck)
+        #expect(ACP.asksForTool(params, server: "deck", tools: ["lookup", "search_clipboard"]) == allowed)
     }
 }

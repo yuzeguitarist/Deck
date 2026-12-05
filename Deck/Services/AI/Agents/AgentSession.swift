@@ -5,6 +5,14 @@
 
 import Foundation
 
+/// Deck's tools for one session: the MCP server the agent starts to reach them, the key that names
+/// the session to Deck, and the tools' names.
+nonisolated struct AgentToolAccess: Sendable {
+    var server: ACPServer
+    var key: String
+    var names: Set<String>
+}
+
 /// What starts an agent's process for a session. Fixed for the life of the process.
 nonisolated struct AgentLaunch: Sendable {
     var tool: AgentCLITool
@@ -12,8 +20,8 @@ nonisolated struct AgentLaunch: Sendable {
     var environment: [String: String]
     /// The folder the agent runs in, empty of project files.
     var workspace: URL
-    /// Deck's MCP server, which the agent starts to reach Deck's tools; nil when there is none.
-    var toolServer: ACPServer?
+    /// Deck's tools; nil when the session has none.
+    var tools: AgentToolAccess?
     /// Deck's standing instructions, given as the system prompt where the agent takes one.
     var instructions: String
     var model: String

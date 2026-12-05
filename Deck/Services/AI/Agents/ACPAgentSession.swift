@@ -130,7 +130,10 @@ actor ACPAgentSession: AgentSession {
             throw AgentSessionError.couldNotStart(tool, error.localizedDescription)
         }
         let arguments = profile.arguments(profile.choosesModelInSession ? "" : modelID)
-        let process = AgentProcess(executable: launch.executable, arguments: arguments, environment: prepared.environment, directory: prepared.workspace)
+        let process = AgentProcess(
+            executable: launch.executable, arguments: arguments, environment: prepared.environment,
+            directory: prepared.workspace, toolKey: launch.tools?.key
+        )
         do {
             try process.start()
         } catch {
@@ -151,7 +154,7 @@ actor ACPAgentSession: AgentSession {
 
     private func openSession(modelID: String) async throws {
         let cwd = (workspace ?? launch.workspace).path
-        let servers = launch.toolServer.map { [$0] } ?? []
+        let servers = launch.tools.map { [$0.server] } ?? []
         if let resume = agentSessionID {
             guard canLoad else { throw AgentSessionError.cannotResume }
             loading = true
@@ -230,7 +233,11 @@ actor ACPAgentSession: AgentSession {
             turn?.onEvent(event)
         case .request(let id, let method, let params):
             if method == "session/request_permission" {
-                let allow = launch.toolServer.map { ACP.isTool(of: $0.name, params) } ?? false
+                // Only a call of one of this session's Deck tools, in this session, is allowed.
+                var allow = false
+                if params["sessionId"] as? String == agentSessionID, let tools = launch.tools {
+                    allow = ACP.asksForTool(params, server: tools.server.name, tools: tools.names)
+                }
                 process.write(ACP.reply(to: id, result: ACP.permissionResult(params, allow: allow)))
             } else {
                 process.write(ACP.reply(to: id, errorCode: -32601, message: "Deck does not offer \(method)"))

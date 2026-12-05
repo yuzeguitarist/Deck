@@ -169,19 +169,14 @@ nonisolated enum ACP {
         return ["outcome": ["outcome": "selected", "optionId": optionID]]
     }
 
-    /// Whether a tool call an agent asks about belongs to the MCP server named `server`.
-    static func isTool(of server: String, _ params: [String: Any]) -> Bool {
-        let call = params["toolCall"] as? [String: Any] ?? params
-        let input = call["rawInput"] as? [String: Any] ?? [:]
-        for key in ["server", "serverName", "server_name"] where input[key] as? String == server {
-            return true
+    /// Whether the tool call an agent asks about is one of `tools` of the MCP server `server`,
+    /// told by the call's exact name alone: its title and arguments come from the model.
+    static func asksForTool(_ params: [String: Any], server: String, tools: Set<String>) -> Bool {
+        guard let name = (params["toolCall"] as? [String: Any])?["name"] as? String else { return false }
+        for prefix in ["mcp_\(server)_", "mcp__\(server)__"] where name.hasPrefix(prefix) {
+            return tools.contains(String(name.dropFirst(prefix.count)))
         }
-        let names = [call["name"] as? String, call["title"] as? String].compactMap { $0?.lowercased() }
-        let prefixes = ["mcp_\(server)_", "mcp__\(server)__", "\(server)__", "\(server)/", "\(server):", "\(server)-"]
-        return names.contains { name in
-            let words = name.split(separator: " ").map(String.init)
-            return words.contains { word in prefixes.contains(where: word.hasPrefix) }
-        }
+        return false
     }
 
     private static func errorMessage(_ error: [String: Any]) -> String {

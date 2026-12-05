@@ -64,7 +64,11 @@ struct AgentSessionTests {
             executable: Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]),
             environment: environment,
             workspace: folder,
-            toolServer: ACPServer(name: "deck", command: "/usr/bin/true", arguments: [], environment: [:]),
+            tools: AgentToolAccess(
+                server: ACPServer(name: "deck", command: "/usr/bin/true", arguments: [], environment: [:]),
+                key: "test-key",
+                names: ["lookup"]
+            ),
             instructions: "Standing instructions",
             model: "",
             effort: "",
@@ -205,7 +209,8 @@ struct AgentSessionTests {
         )
         let (end, events) = try await turn(session, "permission")
         try expect(log(folder).contains("acp authenticate stand_in_login"), "the agent's sign-in method is called when it asks")
-        try expect(end == .completed && events.text == "mcp_deck_lookup=yes read_file=no", "Deck's tool allowed, the agent's own refused: \(events.text)")
+        try expect(end == .completed && events.text == "mcp_deck_lookup=yes read_file=no mcp_deck_lookup=no",
+                   "Deck's tool allowed in its own session only, the agent's own refused: \(events.text)")
         await session.close()
     }
 }

@@ -39,10 +39,11 @@ actor AgentToolBridge {
 
     private var sessions: [String: Session] = [:]
 
-    /// The MCP server an agent starts for the session `key`; nil when this copy of Deck has no deckclip.
-    nonisolated static func server(key: String) -> ACPServer? {
+    /// Deck's tools for the session `key`: the MCP server its agent starts, run by deckclip; nil
+    /// when this copy of Deck has no deckclip.
+    nonisolated static func access(key: String, tools: [AIToolDefinition]) -> AgentToolAccess? {
         guard let command = deckclipPath else { return nil }
-        return ACPServer(
+        let server = ACPServer(
             name: serverName,
             command: command,
             arguments: ["mcp", "agent"],
@@ -52,6 +53,7 @@ actor AgentToolBridge {
                 "DECKCLIP_TOKEN": DeckClipAuth.tokenFileURL.path
             ]
         )
+        return AgentToolAccess(server: server, key: key, names: Set(tools.map(\.name)))
     }
 
     nonisolated private static var deckclipPath: String? {
@@ -96,18 +98,21 @@ actor AgentToolBridge {
         sessions[key]?.turn = nil
     }
 
-    /// The tools of session `key`, as MCP lists them; nil for a key Deck does not know.
-    func tools(key: String) -> [AgentToolDescriptor]? {
-        sessions[key]?.tools.map { definition in
+    /// The tools of session `key`, as MCP lists them, for the process `peer`; nil when Deck does not
+    /// know the key or the process does not run under that session's agent.
+    func tools(key: String, peer: pid_t) -> [AgentToolDescriptor]? {
+        guard AgentProcess.serves(key: key, pid: peer) else { return nil }
+        return sessions[key]?.tools.map { definition in
             let payload = definition.openAIToolPayload()
             let parameters = (payload["function"] as? [String: Any])?["parameters"] ?? payload["parameters"] ?? ["type": "object"]
             return AgentToolDescriptor(name: definition.name, description: definition.description, inputSchema: .from(any: parameters))
         }
     }
 
-    /// Runs `name` for session `key` within the turn it is answering.
-    func call(key: String, name: String, arguments: [String: AIJSONValue]) async -> AgentToolResult {
-        guard let session = sessions[key] else {
+    /// Runs `name` for session `key` within the turn it is answering. Only a process that runs
+    /// under that session's agent, its MCP server, may call.
+    func call(key: String, name: String, arguments: [String: AIJSONValue], peer: pid_t) async -> AgentToolResult {
+        guard let session = sessions[key], AgentProcess.serves(key: key, pid: peer) else {
             return AgentToolResult(text: "This Deck chat has ended.", isError: true)
         }
         guard session.tools.contains(where: { $0.name == name }) else {
