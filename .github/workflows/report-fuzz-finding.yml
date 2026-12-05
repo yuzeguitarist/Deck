@@ -1,0 +1,50 @@
+name: Report nightly fuzz finding
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      finding:
+        type: string
+        required: true
+
+jobs:
+  report:
+    name: Open fuzz issue
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Notify the maintainer about a new finding
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ inputs.target }}
+          FINDING: ${{ inputs.finding }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          if [[ ! "$FINDING" =~ ^(crash|timeout|oom|leak)-[0-9a-f]{40}$ ]]; then
+            echo 'Invalid libFuzzer finding name.' >&2
+            exit 1
+          fi
+
+          title="Nightly fuzz finding in $TARGET ($FINDING)"
+          open_titles=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null) | .title')
+          if grep -Fxq -- "$title" <<< "$open_titles"; then
+            echo 'This finding already has an open issue.'
+            exit 0
+          fi
+
+          gh issue create --title "$title" --body-file - <<EOF
+          @yuzeguitarist, nightly fuzzing found a problem in $TARGET.
+
+          - Finding: $FINDING
+          - Commit: $COMMIT_SHA
+          - [GitHub Actions run]($RUN_URL)
+          EOF

@@ -7,13 +7,14 @@ on:
   merge_group:
   schedule:
     - cron: '23 4 * * *'
+    - cron: '0 17 * * *' # 01:00 Asia/Taipei (UTC+8)
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: robustness-${{ github.event_name }}-${{ github.ref }}
+  group: robustness-${{ github.event.schedule || github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -29,12 +30,15 @@ jobs:
   swift-fuzz:
     name: Swift coverage-guided fuzz
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '0 17 * * *') }}
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'schedule' && 360 || 20 }}
+    outputs:
+      finding: ${{ steps.finding.outputs.finding }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
-      FUZZ_RUNS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '250000' || '25000' }}
+      FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && '250000' || '25000' }}
+      NIGHTLY_FUZZ: ${{ github.event_name == 'schedule' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -47,13 +51,31 @@ jobs:
             HOMEBREW_NO_AUTO_UPDATE=1 brew install llvm@21
           fi
       - name: Fuzz Swift text and byte handling
+        id: fuzz
         working-directory: .
         run: |
           mkdir -p "$RUNNER_TEMP/swift-fuzz"
-          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" \
-            2>&1 | tee "$RUNNER_TEMP/swift-fuzz/fuzz.log"
+          log="$RUNNER_TEMP/swift-fuzz/fuzz.log"
+          if [[ "$NIGHTLY_FUZZ" == true ]]; then
+            # Leave time for runner setup and failure detection within the six-hour limit.
+            echo 'Running libFuzzer for up to 20700 seconds.'
+            status=0
+            verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" -seed=0 -runs=-1 -max_total_time=20700 \
+              > "$log" 2>&1 || status=$?
+            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
+            echo "Nightly fuzzer exit status: $status"
+            exit "$status"
+          fi
+          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" 2>&1 | tee "$log"
+      - name: Identify nightly fuzz finding
+        id: finding
+        if: failure() && steps.fuzz.outcome == 'failure' && env.NIGHTLY_FUZZ == 'true'
+        working-directory: .
+        run: |
+          finding=$(bash verification/fuzz-finding.sh "$RUNNER_TEMP/swift-fuzz")
+          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && env.NIGHTLY_FUZZ != 'true'
         with:
           name: swift-fuzz-reproducers
           path: ${{ runner.temp }}/swift-fuzz
@@ -62,11 +84,14 @@ jobs:
   fuzz:
     name: DeckClip coverage-guided fuzz
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '0 17 * * *') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'schedule' && 360 || 20 }}
+    outputs:
+      finding: ${{ steps.finding.outputs.finding }}
     env:
       FUZZ_TOOLCHAIN: nightly-2026-06-17
+      NIGHTLY_FUZZ: ${{ github.event_name == 'schedule' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -76,28 +101,67 @@ jobs:
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           cargo +stable install cargo-fuzz --version '=0.13.2' --locked
       - name: Fuzz Unicode input layout
+        id: fuzz
         env:
-          EXTENDED_FUZZ: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          EXTENDED_FUZZ: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           cargo +"$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
           export CARGO_NET_OFFLINE=true
-          if [[ "$EXTENDED_FUZZ" == true ]]; then
+          if [[ "$NIGHTLY_FUZZ" == true ]]; then
+            log="$RUNNER_TEMP/deckclip-fuzz.log"
+            echo 'Running libFuzzer for up to 20700 seconds.'
+            status=0
+            cargo +"$FUZZ_TOOLCHAIN" fuzz run input_layout -- -max_total_time=20700 -max_len=512 -timeout=5 \
+              > "$log" 2>&1 || status=$?
+            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
+            echo "Nightly fuzzer exit status: $status"
+            if (( status != 0 )); then
+              exit "$status"
+            fi
+          elif [[ "$EXTENDED_FUZZ" == true ]]; then
             cargo +"$FUZZ_TOOLCHAIN" fuzz run input_layout -- -max_total_time=300 -max_len=512 -timeout=5
           else
             cargo +"$FUZZ_TOOLCHAIN" fuzz run input_layout -- -seed=12345 -runs=10000 -max_len=512 -timeout=5
           fi
           git diff --exit-code -- fuzz/Cargo.lock
+      - name: Identify nightly fuzz finding
+        id: finding
+        if: failure() && steps.fuzz.outcome == 'failure' && env.NIGHTLY_FUZZ == 'true'
+        working-directory: .
+        run: |
+          finding=$(bash verification/fuzz-finding.sh deckclip/fuzz/artifacts/input_layout)
+          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && env.NIGHTLY_FUZZ != 'true'
         with:
           name: deckclip-fuzz-reproducers
           path: deckclip/fuzz/artifacts
           retention-days: 7
 
+  report-swift-fuzz:
+    needs: swift-fuzz
+    if: ${{ !cancelled() && needs.swift-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-fuzz-finding.yml
+    with:
+      target: Swift
+      finding: ${{ needs.swift-fuzz.outputs.finding }}
+
+  report-deckclip-fuzz:
+    needs: fuzz
+    if: ${{ !cancelled() && needs.fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-fuzz-finding.yml
+    with:
+      target: DeckClip
+      finding: ${{ needs.fuzz.outputs.finding }}
+
   mutation:
     name: DeckClip mutation tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '23 4 * * *') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
