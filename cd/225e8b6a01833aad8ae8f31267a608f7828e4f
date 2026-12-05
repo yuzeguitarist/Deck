@@ -1,0 +1,21 @@
+Deck/.release-protection/scripts/macho_swift_scrub.py
+  s_62007e9dcd0660::t_b4374272191cc5 216-226,229-230,243,246-258,276
+Deck/.release-protection/scripts/test_macho_swift_scrub.py
+  s_62007e9dcd0660::t_325c33c075a736 10,12,130-149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd225e8b6a01833aad8ae8f31267a608f7828e4f",
+  "prompts": {},
+  "sessions": {
+    "s_62007e9dcd0660": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9e1d051f-6e5d-4631-83e9-f784bf1663fd",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
