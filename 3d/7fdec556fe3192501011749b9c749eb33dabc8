@@ -1,0 +1,25 @@
+Deck/Views/Components/TagChipContextMenuHostView.swift
+  s_62007e9dcd0660::t_bcf07bc37f0409 9,32-33,96
+Deck/Views/Components/TagChipContextMenuInstaller.swift
+  s_62007e9dcd0660::t_c6473032738903 8,15
+Deck/Views/Components/TagChipView.swift
+  s_62007e9dcd0660::t_6b41b29ea06708 11,33,40,80,100,120-122,206
+Deck/Views/Components/TagChipsView.swift
+  s_62007e9dcd0660::t_6fb1ca1e91d5e3 117-119,121-122,149,164,170-171,173,189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3d7fdec556fe3192501011749b9c749eb33dabc8",
+  "prompts": {},
+  "sessions": {
+    "s_62007e9dcd0660": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9e1d051f-6e5d-4631-83e9-f784bf1663fd",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
