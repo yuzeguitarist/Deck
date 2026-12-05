@@ -67,6 +67,8 @@ jobs:
           grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/settings.log"
       - name: Run offline AI provider integration tests
         run: sh Deck/Benchmarks/AIProviders/run.sh
+      - name: Run agent session tests against stand-in agents
+        run: sh Deck/Benchmarks/Agents/run.sh
       - name: Report executed line coverage
         if: always() && !cancelled()
         run: |

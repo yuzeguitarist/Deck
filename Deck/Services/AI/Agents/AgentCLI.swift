@@ -1,76 +1,10 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// The command-line tools that carry the user's AI plans: finding them, running them
-// with a clean environment, and opening their sign-in in Terminal.
+// Finding the command-line tools that carry the user's AI plans, running them with a clean
+// environment, and opening their sign-in in Terminal.
 
 import AppKit
 import Foundation
-
-nonisolated enum AgentCLITool: String, CaseIterable, Sendable {
-    case claudeCode
-    case cursor
-    case antigravity
-
-    init?(provider: AIProviderType) {
-        switch provider {
-        case .claude: self = .claudeCode
-        case .cursor: self = .cursor
-        case .gemini: self = .antigravity
-        default: return nil
-        }
-    }
-
-    var provider: AIProviderType {
-        switch self {
-        case .claudeCode: return .claude
-        case .cursor: return .cursor
-        case .antigravity: return .gemini
-        }
-    }
-
-    var flavor: AgentCLIFlavor {
-        switch self {
-        case .claudeCode: return .claudeCode
-        case .cursor: return .cursor
-        case .antigravity: return .antigravity
-        }
-    }
-
-    /// The name people know the tool by.
-    var displayName: String {
-        switch self {
-        case .claudeCode: return "Claude Code"
-        case .cursor: return "Cursor CLI"
-        case .antigravity: return "Antigravity CLI"
-        }
-    }
-
-    var executableNames: [String] {
-        switch self {
-        case .claudeCode: return ["claude"]
-        case .cursor: return ["cursor-agent", "agent"]
-        case .antigravity: return ["agy"]
-        }
-    }
-
-    /// The vendor's documented install command.
-    var installCommand: String {
-        switch self {
-        case .claudeCode: return "curl -fsSL https://claude.ai/install.sh | bash"
-        case .cursor: return "curl -fsSL https://cursor.com/install | bash"
-        case .antigravity: return "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-        }
-    }
-
-    /// The command that signs in, run in Terminal so the tool can open its own browser page.
-    var signInArguments: [String] {
-        switch self {
-        case .claudeCode: return ["auth", "login", "--claudeai"]
-        case .cursor: return ["login"]
-        case .antigravity: return []
-        }
-    }
-}
 
 nonisolated enum AgentCLI {
     struct Output: Sendable {
@@ -85,6 +19,15 @@ nonisolated enum AgentCLI {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cachedSearchPath: String?
     nonisolated(unsafe) private static var cachedLocations: [AgentCLITool: URL] = [:]
+
+    /// The user's own home folder, where the tools keep their sign-ins and settings, even when
+    /// Deck itself runs with another home folder.
+    static var userHome: String {
+        if let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir {
+            return String(cString: directory)
+        }
+        return NSHomeDirectory()
+    }
 
     /// An empty folder the tools run in, so no project files or instructions are picked up.
     static var workspace: URL {
@@ -118,7 +61,7 @@ nonisolated enum AgentCLI {
     /// The usual install folders first, then the login shell's PATH (read once).
     static func searchPath() async -> String {
         if let cached = lock.withLock({ cachedSearchPath }) { return cached }
-        let home = NSHomeDirectory()
+        let home = userHome
         let usual = [
             "\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin",
             "\(home)/.bun/bin", "\(home)/.npm-global/bin", "\(home)/.volta/bin", "\(home)/.cursor/bin"
@@ -146,7 +89,7 @@ nonisolated enum AgentCLI {
     static func baseEnvironment(path: String) -> [String: String] {
         let inherited = ProcessInfo.processInfo.environment
         var environment: [String: String] = [
-            "HOME": NSHomeDirectory(),
+            "HOME": userHome,
             "PATH": path,
             "LANG": inherited["LANG"] ?? "en_US.UTF-8",
             "TERM": "dumb",
@@ -167,6 +110,7 @@ nonisolated enum AgentCLI {
         _ executable: URL,
         _ arguments: [String],
         environment: [String: String]? = nil,
+        directory: URL? = nil,
         input: Data? = nil,
         timeout: TimeInterval = 30
     ) async -> Output? {
@@ -176,7 +120,7 @@ nonisolated enum AgentCLI {
         } else {
             resolvedEnvironment = await self.environment()
         }
-        let directory = workspace
+        let directory = directory ?? workspace
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()

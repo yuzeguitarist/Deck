@@ -61,6 +61,25 @@ nonisolated enum AIPlanUsageReader {
         return AIPlanUsage(windows: windows, plan: nonEmpty(body["subscription_type"] as? String), readAt: readAt)
     }
 
+    /// The limits Claude Code reports while it answers (a `rate_limit_event`). Utilization is a
+    /// fraction here, where the usage request gives a percentage.
+    static func claudeRateLimits(_ event: [String: Any], readAt: Date) -> AIPlanUsage? {
+        guard let info = event["rate_limit_info"] as? [String: Any] else { return nil }
+        let spans: [(String, AIPlanUsage.Span)] = [("five_hour", .fiveHours), ("seven_day", .weekly)]
+        var reported: [(key: String, window: [String: Any])] = []
+        if let unified = info["unifiedWindows"] as? [String: Any] {
+            reported = spans.compactMap { key, _ in (unified[key] as? [String: Any]).map { (key, $0) } }
+        } else if let type = info["rateLimitType"] as? String {
+            reported = [(type, info)]
+        }
+        let windows = reported.compactMap { key, window -> AIPlanUsage.Window? in
+            guard let span = spans.first(where: { $0.0 == key })?.1, let used = number(window["utilization"]) else { return nil }
+            return AIPlanUsage.Window(span: span, used: fraction(used), resetsAt: date(window["resetsAt"]))
+        }
+        guard !windows.isEmpty else { return nil }
+        return AIPlanUsage(windows: windows.sorted { $0.span < $1.span }, plan: nil, readAt: readAt)
+    }
+
     /// Whether a line of Claude Code's stream output answers a control request.
     static func isControlResponse(_ line: Data) -> Bool {
         json(line).map(isControlResponse) ?? false

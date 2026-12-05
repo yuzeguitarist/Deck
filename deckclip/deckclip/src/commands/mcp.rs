@@ -36,6 +36,8 @@ use tokio::time::timeout;
 use unicode_width::UnicodeWidthStr;
 
 use crate::cli::{McpAction, McpCleanupArgs, McpCommand, McpSetupArgs, McpSetupClient};
+
+mod agent;
 use crate::i18n;
 use crate::output::{render_error_message, OutputMode};
 
@@ -62,6 +64,7 @@ pub async fn run(command: McpCommand, output: OutputMode) -> Result<()> {
         Some(McpAction::Doctor) => run_doctor(output).await,
         Some(McpAction::Cleanup(args)) => run_cleanup(args, output),
         Some(McpAction::Setup(args)) => run_setup_entry(args, output),
+        Some(McpAction::Agent) => agent::serve().await,
         None => run_default_setup(output),
     }
 }

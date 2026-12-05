@@ -377,6 +377,32 @@ impl DeckClient {
         self.execute(deckclip_protocol::cmd::AI_RUN, args, 0).await
     }
 
+    /// The tools Deck offers the agent session `session`.
+    pub async fn agent_tools(&mut self, session: &str) -> Result<Response, DeckError> {
+        self.execute(
+            deckclip_protocol::cmd::AI_AGENT_TOOLS,
+            json!({ "session": session }),
+            QUICK_COMMAND_TIMEOUT_MS,
+        )
+        .await
+    }
+
+    /// Runs `name` for the agent session `session`. No client-side timeout: a tool can wait for
+    /// the user's approval in Deck.
+    pub async fn agent_call(
+        &mut self,
+        session: &str,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Response, DeckError> {
+        self.execute(
+            deckclip_protocol::cmd::AI_AGENT_CALL,
+            json!({ "session": session, "name": name, "arguments": arguments }),
+            0,
+        )
+        .await
+    }
+
     pub async fn ai_search(
         &mut self,
         query: &str,

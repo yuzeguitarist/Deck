@@ -8,6 +8,32 @@ import AppKit
 struct AIToolExecutionResult: Sendable {
     var toolCall: AIToolCall
     var outputText: String
+
+    /// What a model reads back: the structured result as JSON when there is one, else the text.
+    nonisolated var modelText: String {
+        guard let result = toolCall.result else { return outputText }
+        switch result {
+        case .string(let value):
+            return value
+        case .number(let value):
+            return value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
+        case .bool(let value):
+            return value ? "true" : "false"
+        case .null:
+            return "null"
+        case .object, .array:
+            let object = result.foundationObject
+            guard JSONSerialization.isValidJSONObject(object),
+                  let data = try? JSONSerialization.data(withJSONObject: object),
+                  let text = String(data: data, encoding: .utf8) else { return outputText }
+            return text
+        }
+    }
+
+    /// Whether the call was refused or reported failure.
+    nonisolated var failed: Bool {
+        toolCall.approved == false || toolCall.result?.objectValue?["ok"] == .bool(false)
+    }
 }
 
 enum AISearchToolMode: String, Equatable {
@@ -473,6 +499,16 @@ final class AIToolService: @unchecked Sendable {
         try await AIToolExecutionContextScope.$current.withValue(context) {
             try await operation()
         }
+    }
+
+    /// The context tools run in from the current task, for work that runs them later elsewhere.
+    static var currentExecutionContext: AIToolExecutionContext? {
+        AIToolExecutionContextScope.current
+    }
+
+    /// Whether calls of `toolName` only read, so several can run at once.
+    func runsConcurrently(_ toolName: String) -> Bool {
+        executionStrategy(for: AIToolCall(tool: toolName, parameters: [:])) == .concurrentReadOnly
     }
 
     static func parseSearchRequestParameters(_ parameters: [String: AIJSONValue]) throws -> ParsedAISearchRequest {

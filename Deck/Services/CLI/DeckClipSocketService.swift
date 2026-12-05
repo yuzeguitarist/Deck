@@ -76,7 +76,7 @@ final class DeckClipSocketService {
     @ObservationIgnored
     private nonisolated let connectionsLock = NSLock()
 
-    static var socketPath: String {
+    nonisolated static var socketPath: String {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
@@ -90,6 +90,24 @@ final class DeckClipSocketService {
     private init() {}
 
     // MARK: - Lifecycle
+
+    /// Whether an AI chat's agent is reaching Deck's tools through the socket.
+    @ObservationIgnored
+    private var neededByAgents = false
+
+    func setNeededByAgents(_ needed: Bool) {
+        neededByAgents = needed
+        updateRunning()
+    }
+
+    /// Runs the socket while the Deck CLI is on or an AI chat's agent needs it.
+    func updateRunning() {
+        if DeckUserDefaults.cliBridgeEnabled || neededByAgents {
+            start()
+        } else {
+            stop()
+        }
+    }
 
     func start() {
         guard serverFD == -1 else { return }
@@ -558,6 +576,19 @@ private final class DeckClipConnection: @unchecked Sendable {
     // MARK: - Command Dispatch
 
     private func dispatchCommand(id: String, cmd: String, args: [String: Any]) {
+        if cmd.hasPrefix("ai.agent.") {
+            dispatchAgentCommand(id: id, cmd: cmd, args: args)
+            return
+        }
+        // While the Deck CLI is off, the socket serves only the agents of AI chats.
+        guard DeckUserDefaults.cliBridgeEnabled else {
+            sendError(
+                id: id,
+                code: "CLI_DISABLED",
+                message: NSLocalizedString("Deck CLI is turned off in Deck's settings", comment: "DeckClip socket error: the Deck CLI is turned off")
+            )
+            return
+        }
         switch cmd {
         case "health":
             sendOk(id: id, data: ["status": "ok"])
@@ -1036,6 +1067,39 @@ private final class DeckClipConnection: @unchecked Sendable {
                     cmd
                 )
             )
+        }
+    }
+
+    /// Calls from the MCP server an AI chat's agent started, to list and run Deck's tools for that chat.
+    private func dispatchAgentCommand(id: String, cmd: String, args: [String: Any]) {
+        guard let key = nonEmpty(args["session"] as? String) else {
+            sendError(id: id, code: "BAD_REQUEST", message: "session is required")
+            return
+        }
+        switch cmd {
+        case "ai.agent.tools":
+            Task {
+                guard let tools = await AgentToolBridge.shared.tools(key: key, peer: self.pid) else {
+                    self.sendError(id: id, code: "UNKNOWN_SESSION", message: "This Deck chat has ended.")
+                    return
+                }
+                let listed = tools.map { tool -> [String: Any] in
+                    ["name": tool.name, "description": tool.description, "inputSchema": tool.inputSchema.foundationObject]
+                }
+                self.sendOk(id: id, data: ["tools": listed])
+            }
+        case "ai.agent.call":
+            guard let name = nonEmpty(args["name"] as? String) else {
+                sendError(id: id, code: "BAD_REQUEST", message: "name is required")
+                return
+            }
+            let arguments = (args["arguments"] as? [String: Any] ?? [:]).mapValues(AIJSONValue.from(any:))
+            Task {
+                let result = await AgentToolBridge.shared.call(key: key, name: name, arguments: arguments, peer: self.pid)
+                self.sendOk(id: id, data: ["text": result.text, "isError": result.isError])
+            }
+        default:
+            sendError(id: id, code: "UNKNOWN_COMMAND", message: cmd)
         }
     }
 

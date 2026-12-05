@@ -640,7 +640,8 @@ nonisolated struct AIMessage: Codable, Sendable, Identifiable, Equatable {
         }
     }
 
-    private func serializedTextForProvider() -> String {
+    /// What a user message says to a model, its attachments written into the text.
+    func serializedTextForProvider() -> String {
         guard role == .user, !content.attachments.isEmpty else {
             return content.text
         }

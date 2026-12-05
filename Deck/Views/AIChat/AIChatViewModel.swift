@@ -416,6 +416,7 @@ final class AIChatViewModel: ObservableObject {
         // A new chat stays expanded and only clears the content area, avoiding a collapse back to the capsule.
         chatState = .resolved
         scheduleContextUsageRefresh(for: nil)
+        aiService.prepareAgentForNewChat()
     }
 
     func setAttachment(_ att: AIMessageAttachment?) {

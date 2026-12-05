@@ -21,11 +21,7 @@ struct CLIBridgeSettingsView: View {
                 )
                 .onChange(of: cliBridgeEnabled) { _, newValue in
                     DeckUserDefaults.cliBridgeEnabled = newValue
-                    if newValue {
-                        DeckClipSocketService.shared.start()
-                    } else {
-                        DeckClipSocketService.shared.stop()
-                    }
+                    DeckClipSocketService.shared.updateRunning()
                 }
             }
 

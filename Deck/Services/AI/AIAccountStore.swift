@@ -288,6 +288,14 @@ final class AIAccountStore: ObservableObject {
         }
     }
 
+    /// Usage an agent reported while answering. It names no plan, so the plan already known stays.
+    func record(_ reported: AIPlanUsage, for provider: AIProviderType) {
+        if let known = usage[provider], known.readAt > reported.readAt { return }
+        var reading = reported
+        reading.plan = reading.plan ?? usage[provider]?.plan
+        usage[provider] = reading
+    }
+
     /// Reads how much of the plan is used, unless it was read in the last few minutes.
     func refreshUsage(_ provider: AIProviderType, force: Bool = false) {
         guard AIUsageFetcher.reads(provider), usageTasks[provider] == nil else { return }
@@ -403,7 +411,7 @@ final class AIAccountStore: ObservableObject {
     }
 
     private static func claudeRememberedAccount() -> AIAccountIdentity? {
-        let file = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude.json")
+        let file = URL(fileURLWithPath: AgentCLI.userHome).appendingPathComponent(".claude.json")
         guard let data = try? Data(contentsOf: file) else { return nil }
         return AIModelCatalog.claudeConfigAccount(data)
     }

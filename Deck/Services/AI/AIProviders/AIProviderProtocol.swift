@@ -9,12 +9,23 @@ enum DeckChatGPTWireConstants {
     static let originatorValue = "deck_macos"
 }
 
-/// Optional per-call metadata for providers that share wire behavior with codex-rs (e.g. ChatGPT subscription).
+/// Optional per-call metadata: the session id ChatGPT's backend groups requests by, and for a turn
+/// of a chat, which chat it is and the system prompt in two parts, so providers that keep a session
+/// per chat can send the part that stays once and the part that changes with each turn.
 struct AIProviderCallContext: Sendable {
     var codexSessionID: UUID?
+    /// The chat this call is a turn of; nil for requests outside a chat, such as summaries.
+    var conversationID: UUID?
+    /// The part of the system prompt that stays the same through the chat.
+    var standingInstructions: String?
+    /// The part that can change from turn to turn: skills, memories, saved notes.
+    var turnContext: String?
 
-    init(codexSessionID: UUID?) {
+    init(codexSessionID: UUID?, conversationID: UUID? = nil, standingInstructions: String? = nil, turnContext: String? = nil) {
         self.codexSessionID = codexSessionID
+        self.conversationID = conversationID
+        self.standingInstructions = standingInstructions
+        self.turnContext = turnContext
     }
 }
 
@@ -33,9 +44,14 @@ protocol AIProviderProtocol {
     ) -> AsyncThrowingStream<AIStreamEvent, Error>
 
     func cancelCurrentRequest()
+
+    /// Whether the provider keeps the conversation itself, so Deck sends no compacted history.
+    var managesOwnContext: Bool { get }
 }
 
 extension AIProviderProtocol {
+    var managesOwnContext: Bool { false }
+
     func sendMessage(
         messages: [AIMessage],
         tools: [AIToolDefinition],
