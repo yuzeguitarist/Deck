@@ -1,0 +1,21 @@
+.github/workflows/legal-documents.yml
+  s_5f85a62bca526d::t_53edc7cbeeed0b 33
+.github/workflows/website.yml
+  s_5f85a62bca526d::t_53edc7cbeeed0b 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b9a54bb77ee7ecaabf4cbe4d92bd982c59fb07d",
+  "prompts": {},
+  "sessions": {
+    "s_5f85a62bca526d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ae0cc92b-dd6d-483a-ac29-1f348972b6de",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Yuze Pan <145409865+yuzeguitarist@users.noreply.github.com>"
+    }
+  }
+}
