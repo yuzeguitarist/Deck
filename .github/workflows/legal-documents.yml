@@ -30,7 +30,7 @@ jobs:
             const pr = await getPull();
             if (pr.state !== 'open' || pr.base.ref !== 'main') return;
 
-            const legalPaths = ['AI_USAGE.md', 'CLA.md', 'CLA_CN.md', 'EULA.md', 'EULA_CN.md', 'LICENSE.md', 'LICENSE_CN.md', 'THIRD_PARTY_NOTICES.md'];
+            const legalPaths = ['AI_USAGE.md', 'CLA.md', 'CLA_CN.md', 'EULA.md', 'EULA_CN.md', 'LICENSE.md', 'LICENSE_CN.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md'];
             const workflow = 'legal-documents.yml';
             const workflowPath = `.github/workflows/${workflow}`;
             const getTree = async sha => {
