@@ -215,7 +215,7 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
     private var pendingReloadWorkItem: DispatchWorkItem?
     private var lastReloadTime = Date.distantPast
     private let minReloadInterval: TimeInterval = 0.3
-    private let pluginPublishBaseURLString = "https://apps.deckclip.app/publish/"
+    private let pluginPublishBaseURLString = "https://deckclip.app/plugins/publish"
     private let watchQueue = DispatchQueue(label: "deck.script.watch", qos: .utility)
     private let watchLock = NSLock()
     private var scriptsDirectoryWatcher: FileSystemWatcher?
