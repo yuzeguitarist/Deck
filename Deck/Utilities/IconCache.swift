@@ -1,8 +1,9 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import os.lock
 
-final class IconCache: @unchecked Sendable {
+nonisolated final class IconCache: @unchecked Sendable {
     static let shared = IconCache()
 
     /// Base icons keyed by file path.
@@ -10,6 +11,7 @@ final class IconCache: @unchecked Sendable {
 
     /// Sized copies keyed by file path + size.
     private let sizedCache: NSCache<NSString, NSImage>
+    private let loadingQueue = DispatchQueue(label: "com.deck.file-icons", qos: .utility)
 
     private init() {
         let base = NSCache<NSString, NSImage>()
@@ -26,6 +28,33 @@ final class IconCache: @unchecked Sendable {
     /// - Important: Do not mutate the returned image (e.g. `.size`). Use `icon(forFile:size:)` instead.
     func icon(forFile path: String) -> NSImage {
         baseIcon(forFile: path)
+    }
+
+    func cachedIcon(forFile path: String) -> NSImage? {
+        baseCache.object(forKey: path as NSString)
+    }
+
+    func loadIcon(forFile path: String) async -> NSImage? {
+        guard !Task.isCancelled else { return nil }
+        if let cached = cachedIcon(forFile: path) { return cached }
+
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let icon: NSImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                loadingQueue.async {
+                    guard !cancelled.withLock({ $0 }) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    // The serial lane rechecks the shared cache before asking AppKit.
+                    let icon = autoreleasepool { self.baseIcon(forFile: path) }
+                    continuation.resume(returning: icon)
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+        return Task.isCancelled ? nil : icon
     }
 
     func icon(forFile path: String, size: NSSize) -> NSImage {

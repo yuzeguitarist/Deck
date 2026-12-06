@@ -110,8 +110,12 @@ extension ClipboardService {
     }
 
     private struct PasteboardRestoreSnapshotItem {
-        let dataByType: [(NSPasteboard.PasteboardType, Data)]
-        let stringByType: [(NSPasteboard.PasteboardType, String)]
+        enum Value {
+            case data(Data)
+            case string(String)
+        }
+
+        let representations: [(type: NSPasteboard.PasteboardType, value: Value)]
     }
 
     func playSound() {
@@ -158,34 +162,29 @@ extension ClipboardService {
         snapshot.reserveCapacity(items.count)
 
         for item in items {
-            var dataByType: [(NSPasteboard.PasteboardType, Data)] = []
-            var stringByType: [(NSPasteboard.PasteboardType, String)] = []
-
+            var representations: [(NSPasteboard.PasteboardType, PasteboardRestoreSnapshotItem.Value)] = []
             for type in item.types {
                 if remainingBudget <= 0 { break }
 
-                if let string = item.string(forType: type) {
-                    let approxBytes = string.utf8.count
-                    guard approxBytes <= maxPerTypeBytes, approxBytes <= remainingBudget else { continue }
-                    stringByType.append((type, string))
-                    remainingBudget -= approxBytes
+                let value: PasteboardRestoreSnapshotItem.Value
+                let byteCount: Int
+                if let data = item.data(forType: type) {
+                    value = .data(data)
+                    byteCount = data.count
+                } else if let string = item.string(forType: type) {
+                    value = .string(string)
+                    byteCount = string.utf8.count
+                } else {
                     continue
                 }
-
-                if let data = item.data(forType: type) {
-                    guard data.count <= maxPerTypeBytes, data.count <= remainingBudget else { continue }
-                    dataByType.append((type, data))
-                    remainingBudget -= data.count
-                }
+                guard byteCount <= maxPerTypeBytes, byteCount <= remainingBudget else { continue }
+                representations.append((type, value))
+                remainingBudget -= byteCount
             }
 
-            guard !dataByType.isEmpty || !stringByType.isEmpty else { continue }
-            snapshot.append(
-                PasteboardRestoreSnapshotItem(
-                    dataByType: dataByType,
-                    stringByType: stringByType
-                )
-            )
+            if !representations.isEmpty {
+                snapshot.append(PasteboardRestoreSnapshotItem(representations: representations))
+            }
         }
 
         return snapshot
@@ -197,8 +196,12 @@ extension ClipboardService {
 
         let items: [NSPasteboardItem] = snapshot.map { itemSnapshot in
             let item = NSPasteboardItem()
-            itemSnapshot.dataByType.forEach { item.setData($0.1, forType: $0.0) }
-            itemSnapshot.stringByType.forEach { item.setString($0.1, forType: $0.0) }
+            for (type, value) in itemSnapshot.representations {
+                switch value {
+                case .data(let data): item.setData(data, forType: type)
+                case .string(let string): item.setString(string, forType: type)
+                }
+            }
             return item
         }
 
@@ -207,9 +210,22 @@ extension ClipboardService {
             return true
         }
 
-        if let fallback = snapshot.compactMap({ $0.stringByType.first?.1 }).first {
-            pasteboard.clearContents()
-            return pasteboard.setString(fallback, forType: .string)
+        for itemSnapshot in snapshot {
+            for (type, value) in itemSnapshot.representations {
+                let fallback: String?
+                switch value {
+                case .string(let string):
+                    fallback = string
+                case .data(let data):
+                    let item = NSPasteboardItem()
+                    guard item.setData(data, forType: type) else { continue }
+                    fallback = item.string(forType: type)
+                }
+                if let fallback {
+                    pasteboard.clearContents()
+                    return pasteboard.setString(fallback, forType: .string)
+                }
+            }
         }
         return false
     }
@@ -222,30 +238,39 @@ extension ClipboardService {
             NSSound.beep()
             return false
         }
-        item.updateTimestamp()
-        
-        if let itemId = item.id {
-            DeckDataStore.shared.updateItem(id: itemId, item: item)
-        }
-        DeckDataStore.shared.moveItemToFirst(item)
+        DeckDataStore.shared.recordPaste(item)
 
-        let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
-        pasteboard.clearContents()
+        var restoreSnapshot: [PasteboardRestoreSnapshotItem]?
+        func beginWrite() {
+            guard restoreSnapshot == nil else { return }
+            restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
+            pasteboard.clearContents()
+        }
+
+        func writeData(_ data: Data, forType type: NSPasteboard.PasteboardType) -> Bool {
+            beginWrite()
+            return pasteboard.setData(data, forType: type)
+        }
+
+        func writeText(_ text: String) -> Bool {
+            beginWrite()
+            return pasteboard.setString(text, forType: .string)
+        }
+
+        // A failed read is also a result for this paste, including when a fallback tries the same source.
+        var resolvedData: Data??
+        func loadResolvedData() -> Data? {
+            if let resolvedData { return resolvedData }
+            let data = autoreleasepool { item.resolvedData() }
+            resolvedData = .some(data)
+            return data
+        }
 
         var didWrite = false
-
-        if item.isUnsupported, restoreUnsupportedPasteboard(from: item) {
+        if item.isUnsupported, let data = loadResolvedData(),
+           restoreUnsupportedPasteboard(from: data, beforeWrite: beginWrite) {
             didWrite = true
         } else {
-            // Lazy load large payload only when needed to avoid temporary OOM spikes.
-            var cachedResolvedData: Data?
-            func loadResolvedData() -> Data? {
-                if let cachedResolvedData { return cachedResolvedData }
-                let data = autoreleasepool { item.resolvedData() }
-                cachedResolvedData = data
-                return data
-            }
-
             // Only richText needs target-app smart paste decisions. For everything else we only care about
             // the explicit "asPlainText" flag.
             var smartPaste = SmartPasteDecision(forcePlainText: asPlainText, shouldSanitize: false, sanitizedData: nil)
@@ -257,7 +282,8 @@ extension ClipboardService {
                let archive = item.resolvedRepresentationData(),
                let representations = ClipboardRepresentations.decode(archive) {
                 didWrite = representations.write(to: pasteboard, primaryType: item.pasteboardType,
-                                                 primaryData: loadResolvedData, asPlainText: smartPaste.forcePlainText)
+                                                 primaryData: loadResolvedData, asPlainText: smartPaste.forcePlainText,
+                                                 beforeWrite: beginWrite)
             }
             let shouldPastePlain = smartPaste.forcePlainText || (item.itemType == .text || item.itemType == .code)
 
@@ -266,19 +292,19 @@ extension ClipboardService {
                 break
             case .text, .code, .color, .url:
                 if shouldPastePlain {
-                    didWrite = pasteboard.setString(item.searchText, forType: .string)
+                    didWrite = writeText(item.searchText)
                 } else {
                     if let data = loadResolvedData() {
-                        didWrite = pasteboard.setData(data, forType: item.pasteboardType)
+                        didWrite = writeData(data, forType: item.pasteboardType)
                     } else {
                         // Fallback: avoid losing content when data is unavailable
-                        didWrite = pasteboard.setString(item.searchText, forType: .string)
+                        didWrite = writeText(item.searchText)
                     }
                 }
 
             case .richText:
                 if shouldPastePlain {
-                    didWrite = pasteboard.setString(item.searchText, forType: .string)
+                    didWrite = writeText(item.searchText)
                 } else {
                     if smartPaste.shouldSanitize, smartPaste.sanitizedData == nil,
                        let data = loadResolvedData(),
@@ -287,18 +313,18 @@ extension ClipboardService {
                     }
 
                     if let sanitized = smartPaste.sanitizedData {
-                        didWrite = pasteboard.setData(sanitized, forType: item.pasteboardType)
+                        didWrite = writeData(sanitized, forType: item.pasteboardType)
                     } else if let data = loadResolvedData() {
-                        didWrite = pasteboard.setData(data, forType: item.pasteboardType)
+                        didWrite = writeData(data, forType: item.pasteboardType)
                     } else {
-                        didWrite = pasteboard.setString(item.searchText, forType: .string)
+                        didWrite = writeText(item.searchText)
                     }
                 }
 
             case .image:
                 var wroteFileURLs = false
                 if item.pasteboardType == .fileURL, let filePaths = item.filePaths {
-                    wroteFileURLs = writeFileURLs(filePaths)
+                    wroteFileURLs = writeFileURLs(filePaths, beforeWrite: beginWrite)
                     didWrite = wroteFileURLs || didWrite
                 }
 
@@ -326,12 +352,12 @@ extension ClipboardService {
                 }
 
                 if let data = loadResolvedData() {
-                    didWrite = pasteboard.setData(data, forType: item.imagePasteboardType) || didWrite
+                    didWrite = writeData(data, forType: item.imagePasteboardType) || didWrite
                 }
 
             case .file:
                 if let filePaths = item.filePaths {
-                    didWrite = writeFileURLs(filePaths) || didWrite
+                    didWrite = writeFileURLs(filePaths, beforeWrite: beginWrite) || didWrite
                 }
             }
         }
@@ -348,7 +374,7 @@ extension ClipboardService {
         } else {
             lastPastedItem = nil
             lastPastedChangeCount = nil
-            if !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
+            if let restoreSnapshot, !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
                 log.error("Paste failed and pasteboard snapshot restore failed")
             }
         }
@@ -365,7 +391,7 @@ extension ClipboardService {
         return stripped.removingPercentEncoding ?? stripped
     }
 
-    private func writeFileURLs(_ filePaths: [String]) -> Bool {
+    private func writeFileURLs(_ filePaths: [String], beforeWrite: () -> Void) -> Bool {
         let validURLs = filePaths
             .map { normalizeFilePath($0) }
             .filter { FileManager.default.fileExists(atPath: $0) }
@@ -373,6 +399,7 @@ extension ClipboardService {
 
         guard !validURLs.isEmpty else { return false }
 
+        beforeWrite()
         var didWrite = pasteboard.writeObjects(validURLs as [NSURL])
         let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
         _ = pasteboard.setPropertyList(validURLs.map(\.path), forType: filenamesType)

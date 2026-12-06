@@ -22,6 +22,16 @@ final class DeckDataStore {
     var historyLoadGeneration: UInt64 = 0
     #endif
     var totalCount: Int = 0
+    @ObservationIgnored
+    var historyResetSerial: UInt64 = 0
+    @ObservationIgnored
+    private var historyCountRequestSerial: UInt64 = 0
+    @ObservationIgnored
+    private var historyCountAppliedSerial: UInt64 = 0
+    @ObservationIgnored
+    var captureCountRefresh: (storageGeneration: UInt64, task: Task<Void, Never>)?
+    @ObservationIgnored
+    var captureCountRequestSerial: UInt64 = 0
     var currentPage: Int = 0
     @ObservationIgnored
     var paginationCursor: DeckSQLManager.RowCursor? = nil
@@ -104,6 +114,8 @@ final class DeckDataStore {
     @ObservationIgnored
     var searchMemoryTrimDeadline = ContinuousClock.now
     @ObservationIgnored
+    var searchMemoryTrimIsCloseOnly = false
+    @ObservationIgnored
     var searchWriterMapNeedsTrim = false
     let sqlManager = DeckSQLManager.shared
     @ObservationIgnored
@@ -129,6 +141,33 @@ final class DeckDataStore {
     var memoryPressureSource: DispatchSourceMemoryPressure?
     let memoryPressurePresentationCacheLimit = 12
     let initialPresentationPageSize = 24
+
+    struct HistoryCountReading {
+        let count: Int
+        fileprivate let requestSerial: UInt64
+        fileprivate let resetSerial: UInt64
+        fileprivate let storageGeneration: UInt64
+    }
+
+    func readHistoryCount(reusingUnchanged: Bool = false) async -> HistoryCountReading {
+        historyCountRequestSerial &+= 1
+        let requestSerial = historyCountRequestSerial
+        let resetSerial = historyResetSerial
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let count = reusingUnchanged ? await sqlManager.countHistoryForPresentation() : await sqlManager.count()
+        return HistoryCountReading(count: count, requestSerial: requestSerial, resetSerial: resetSerial,
+                                   storageGeneration: storageGeneration)
+    }
+
+    @discardableResult
+    func applyHistoryCount(_ reading: HistoryCountReading) -> Bool {
+        guard reading.requestSerial > historyCountAppliedSerial,
+              reading.resetSerial == historyResetSerial,
+              reading.storageGeneration == sqlManager.currentStorageGeneration else { return false }
+        historyCountAppliedSerial = reading.requestSerial
+        totalCount = reading.count
+        return true
+    }
     
     private init() {
         startMemoryPressureMonitoring()

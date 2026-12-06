@@ -6,7 +6,7 @@ import SwiftUI
 
 final class TagChipContextMenuHostView: NSView {
     private weak var hostView: NSView?
-    private var currentMenu: NSMenu?
+    private var makeMenu: (@MainActor () -> NSMenu?)?
     private var rightClickMonitor: Any?
     private var controlClickMonitor: Any?
 
@@ -29,8 +29,8 @@ final class TagChipContextMenuHostView: NSView {
         attachHostViewIfPossible()
     }
 
-    func updateMenu(_ menu: NSMenu?) {
-        currentMenu = menu
+    func updateMenuFactory(_ makeMenu: @escaping @MainActor () -> NSMenu?) {
+        self.makeMenu = makeMenu
         attachHostViewIfPossible()
     }
 
@@ -93,7 +93,7 @@ final class TagChipContextMenuHostView: NSView {
     }
 
     private func popUpMenu(at pointInHost: NSPoint) {
-        guard let hostView, let menu = currentMenu else { return }
+        guard let hostView, let menu = makeMenu?() else { return }
         menu.popUp(positioning: nil, at: pointInHost, in: hostView)
     }
 

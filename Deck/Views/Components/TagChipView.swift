@@ -8,18 +8,11 @@ import SwiftUI
 
 struct TagChipView: View {
     let tag: DeckTag
+    let isSelected: Bool
     var isDragging: Bool = false
     let scrollEdges: TagScrollEdges
-    @State private var vm = DeckViewModel.shared
-    @State private var dataStore = DeckDataStore.shared
-    @State private var multipeerService = MultipeerService.shared
-    @State private var directConnectService = DirectConnectService.shared
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
-
-    private var isSelected: Bool {
-        vm.selectedTagId == tag.id
-    }
 
     private var dotColor: Color {
         // "All" uses a fixed light gray in dark mode so it does not blend into the selected background
@@ -37,14 +30,14 @@ struct TagChipView: View {
     var body: some View {
         Button {
             guard !isDragging else { return }
-            vm.selectTag(tag)
+            DeckViewModel.shared.selectTag(tag)
         } label: {
             label
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .onHover { isHovered = $0 }
-        .background(TagChipContextMenuInstaller(menu: makeTagContextMenu()))
+        .background(TagChipContextMenuInstaller(makeMenu: makeTagContextMenu))
         .animation(.easeOut(duration: 0.16), value: isHovered)
     }
 
@@ -84,7 +77,7 @@ struct TagChipView: View {
                 systemImage: "pencil",
                 retainedBy: menu
             ) {
-                vm.startEditingTag(tag)
+                DeckViewModel.shared.startEditingTag(tag)
             }
         )
 
@@ -104,7 +97,7 @@ struct TagChipView: View {
             systemImage: "trash",
             retainedBy: menu
         ) {
-            vm.removeTag(tag)
+            DeckViewModel.shared.removeTag(tag)
         }
         menu.addItem(deleteItem)
 
@@ -124,6 +117,9 @@ struct TagChipView: View {
 
     private func makeShareSubmenu(retainedBy menu: DeckContextMenu) -> NSMenu {
         let submenu = NSMenu()
+        let dataStore = DeckDataStore.shared
+        let multipeerService = MultipeerService.shared
+        let directConnectService = DirectConnectService.shared
         let multipeerPeers = multipeerService.connectedPeers
         let directPeers = directConnectService.manualPeers.filter(\.isConnected)
 
@@ -207,6 +203,6 @@ struct TagChipView: View {
 
     private func updateTagColor(_ colorIndex: Int) {
         guard DeckTag.colorPalette.indices.contains(colorIndex) else { return }
-        vm.updateTag(tag, color: DeckTag.colorPalette[colorIndex])
+        DeckViewModel.shared.updateTag(tag, color: DeckTag.colorPalette[colorIndex])
     }
 }

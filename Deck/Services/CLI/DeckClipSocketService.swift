@@ -632,7 +632,6 @@ private final class DeckClipConnection: @unchecked Sendable {
             let mode = nonEmpty(args["mode"] as? String)
             let limit = boundedLimit(args["limit"], defaultValue: 10)
             Task {
-                guard await self.authenticateClipboardHistoryAccessIfNeeded(id: id) else { return }
                 await self.handleClipboardSearch(id: id, query: query, mode: mode, limit: limit)
             }
 
@@ -1103,8 +1102,11 @@ private final class DeckClipConnection: @unchecked Sendable {
         }
     }
 
-    private func authenticateClipboardHistoryAccessIfNeeded(id: String) async -> Bool {
-        guard DeckUserDefaults.securityModeEnabled else { return true }
+    private func authenticateClipboardHistoryAccessIfNeeded(
+        id: String,
+        required: Bool = DeckUserDefaults.securityModeEnabled
+    ) async -> Bool {
+        guard required else { return true }
 
         let authenticated = await SecurityService.shared.authenticate(
             reason: NSLocalizedString(
@@ -1113,17 +1115,21 @@ private final class DeckClipConnection: @unchecked Sendable {
             )
         )
         guard authenticated else {
-            sendError(
-                id: id,
-                code: "AUTHENTICATION_REQUIRED",
-                message: NSLocalizedString(
-                    "需要验证身份后才能读取剪贴板历史",
-                    comment: "DeckClip socket error: clipboard history read requires authentication"
-                )
-            )
+            sendClipboardHistoryAuthenticationRequired(id: id)
             return false
         }
         return true
+    }
+
+    private nonisolated func sendClipboardHistoryAuthenticationRequired(id: String?) {
+        sendError(
+            id: id,
+            code: "AUTHENTICATION_REQUIRED",
+            message: NSLocalizedString(
+                "需要验证身份后才能读取剪贴板历史",
+                comment: "DeckClip socket error: clipboard history read requires authentication"
+            )
+        )
     }
 
     private func handleClipboardLatest(id: String) async {
@@ -1159,26 +1165,48 @@ private final class DeckClipConnection: @unchecked Sendable {
         ])
     }
 
+    private nonisolated struct ClipboardSearchAuthorization: Sendable {
+        let scope: UInt64?
+
+        var isCurrent: Bool { scope == DeckSQLManager.shared.encryptedSearchScope }
+    }
+
     private func handleClipboardSearch(
         id: String,
         query: String,
         mode: String?,
         limit: Int
     ) async {
+        let sqlManager = DeckSQLManager.shared
+        let authorization = ClipboardSearchAuthorization(scope: sqlManager.encryptedSearchScope)
+        guard await authenticateClipboardHistoryAccessIfNeeded(id: id, required: authorization.scope != nil) else { return }
+        guard authorization.isCurrent else {
+            sendClipboardHistoryAuthenticationRequired(id: id)
+            return
+        }
+
         let normalizedMode = mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let rows: [Row]
         let usedMode: String
 
         if normalizedMode == "regex" {
-            rows = await DeckSQLManager.shared.searchWithRegex(pattern: query, limit: limit)
+            rows = await sqlManager.searchWithRegex(pattern: query, limit: limit)
             usedMode = "regex"
         } else {
-            rows = await DeckSQLManager.shared.searchWithFTS(keyword: query, limit: limit)
+            rows = await sqlManager.searchWithFTS(keyword: query, limit: limit)
             usedMode = "fts"
         }
 
-        let items = await DeckSQLManager.shared.mapRowsToClipboardItems(rows, loadFullData: false)
-        sendOk(id: id, data: [
+        guard authorization.isCurrent else {
+            sendClipboardHistoryAuthenticationRequired(id: id)
+            return
+        }
+        let items = await sqlManager.mapRowsToClipboardItems(rows, loadFullData: false)
+        guard authorization.isCurrent else {
+            sendClipboardHistoryAuthenticationRequired(id: id)
+            return
+        }
+        sendResponse(id: id, ok: true, data: [
             "query": query,
             "count": items.count,
             "limit": limit,
@@ -1189,7 +1217,7 @@ private final class DeckClipConnection: @unchecked Sendable {
                     textLimit: DeckClipClipboardLimits.itemSnippetCharacters
                 ) as NSDictionary
             } as NSArray
-        ])
+        ], error: nil, clipboardSearch: authorization)
     }
 
     private func fetchClipboardItems(limit: Int) async -> [ClipboardItem] {
@@ -1762,7 +1790,13 @@ private final class DeckClipConnection: @unchecked Sendable {
         sendFrame(dict: dict)
     }
 
-    private nonisolated func sendResponse(id: String, ok: Bool, data: [String: Any]?, error: [String: Any]?) {
+    private nonisolated func sendResponse(
+        id: String,
+        ok: Bool,
+        data: [String: Any]?,
+        error: [String: Any]?,
+        clipboardSearch: ClipboardSearchAuthorization? = nil
+    ) {
         var dict: [String: Any] = [
             "v": DeckClipProtocol.protocolVersion,
             "id": id,
@@ -1770,7 +1804,7 @@ private final class DeckClipConnection: @unchecked Sendable {
         ]
         if let d = data { dict["data"] = d }
         if let e = error { dict["error"] = e }
-        sendFrame(dict: dict)
+        sendFrame(dict: dict, clipboardSearch: clipboardSearch)
     }
 
     private nonisolated func sendChatEvent(id: String, event: String, data: [String: Any]) {
@@ -1782,10 +1816,15 @@ private final class DeckClipConnection: @unchecked Sendable {
         ])
     }
 
-    private nonisolated func sendFrame(dict: [String: Any]) {
+    private nonisolated func sendFrame(dict: [String: Any], clipboardSearch: ClipboardSearchAuthorization? = nil) {
         let boxedDict = UncheckedSendable(dict)
         queue.async { [weak self, boxedDict] in
-            self?.sendFrameOnQueue(dict: boxedDict.value)
+            guard let self else { return }
+            if let clipboardSearch, !clipboardSearch.isCurrent {
+                self.sendClipboardHistoryAuthenticationRequired(id: boxedDict.value["id"] as? String)
+                return
+            }
+            self.sendFrameOnQueue(dict: boxedDict.value)
         }
     }
 

@@ -6,6 +6,12 @@ import Observation
 @preconcurrency import SQLite
 
 struct PreparedSnapshot: @unchecked Sendable {
+    struct Source: Equatable, Sendable {
+        let storageGeneration: UInt64
+        let encryptedScope: UInt64?
+    }
+
+    let source: Source
     let items: [ClipboardItem]
     let totalCount: Int
     let hasMoreData: Bool

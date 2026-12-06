@@ -11,9 +11,6 @@ import os.lock
 final class SemanticSearchService: @unchecked Sendable {
     nonisolated static let shared = SemanticSearchService()
     nonisolated static let embeddingModelVersion = "nl-embedding-v3-cjk-word-space"
-#if DEBUG
-    nonisolated(unsafe) static var lexicalKeyInputObserver: (@Sendable (_ byteCount: Int) -> Void)?
-#endif
 
     private nonisolated enum EmbeddingStrategy: String {
         case englishSentence = "sentence-en"
@@ -32,20 +29,10 @@ final class SemanticSearchService: @unchecked Sendable {
         }
     }
 
-    private nonisolated struct RankCandidate: @unchecked Sendable {
-        let item: ClipboardItem
-        let id: Int64?
-        let uniqueId: String
-        let searchText: String
+    nonisolated struct RankCandidate: Sendable {
+        let id: Int64
         let timestamp: Int64
-    }
-
-    private nonisolated final class StoreEmbeddingBox: @unchecked Sendable {
-        let store: ((Int64, String, [Float]) -> Void)?
-
-        init(_ store: ((Int64, String, [Float]) -> Void)?) {
-            self.store = store
-        }
+        let normalizedText: String
     }
 
     private nonisolated final class CacheBox: @unchecked Sendable {
@@ -77,7 +64,6 @@ final class SemanticSearchService: @unchecked Sendable {
     private nonisolated(unsafe) var loggedEmbeddingKeys = Set<String>()
     private nonisolated(unsafe) var embeddingReleaseWorkItem: DispatchWorkItem?
     private nonisolated(unsafe) var embeddingReleaseGeneration: UInt64 = 0
-    private nonisolated(unsafe) var pendingPanelCloseRelease = false
     private nonisolated let embeddingReleaseLock = NSLock()
     private nonisolated let embeddingReleaseDelay: TimeInterval = 30.0
 
@@ -114,156 +100,109 @@ final class SemanticSearchService: @unchecked Sendable {
         return SHA256HexDigits.encode(hasher.finalize())
     }
 
-    func rank(
-        query: String,
-        items: [ClipboardItem],
-        limit: Int,
-        precomputedEmbeddings: [Int64: [Float]] = [:],
-        storeEmbedding: ((Int64, String, [Float]) -> Void)? = nil
-    ) async -> [ClipboardItem] {
-        guard !Task.isCancelled else { return [] }
-        cancelEmbeddingRelease()
-        let normalizedQuery = Self.normalizedSemanticText(query)
-        guard normalizedQuery.count >= minQueryLength else { return [] }
-        guard let queryBox = await queryEmbedding(for: normalizedQuery) else { return [] }
-        let queryVector = queryBox.vector
-        let queryNorm = queryBox.norm
-        guard queryNorm > 0, !queryVector.isEmpty else { return [] }
-        let queryStrategy = embeddingStrategy(for: normalizedQuery)
-        let scoreThreshold = minimumScore(for: normalizedQuery)
-        let candidates = items.map {
-            RankCandidate(item: $0, id: $0.id, uniqueId: $0.uniqueId, searchText: $0.searchText, timestamp: $0.timestamp)
-        }
-        let storeEmbeddingBox = StoreEmbeddingBox(storeEmbedding)
-        let cancellation = OSAllocatedUnfairLock(initialState: false)
-
-        return await withTaskCancellationHandler {
-            await rankCandidatesOffMain(
-                candidates: candidates,
-                limit: limit,
-                queryVector: queryVector,
-                queryNorm: queryNorm,
-                queryStrategy: queryStrategy,
-                scoreThreshold: scoreThreshold,
-                precomputedEmbeddings: precomputedEmbeddings,
-                storeEmbeddingBox: storeEmbeddingBox,
-                cancellation: cancellation
-            )
-        } onCancel: {
-            cancellation.withLock { $0 = true }
-        }
-    }
-
-    private nonisolated func rankCandidatesOffMain(
+    @concurrent
+    nonisolated func rank(
+        normalizedQuery: String,
+        queryVector: [Float],
         candidates: [RankCandidate],
         limit: Int,
-        queryVector: [Float],
-        queryNorm: Float,
-        queryStrategy: EmbeddingStrategy,
-        scoreThreshold: Double,
-        precomputedEmbeddings: [Int64: [Float]],
-        storeEmbeddingBox: StoreEmbeddingBox,
-        cancellation: OSAllocatedUnfairLock<Bool>
-    ) async -> [ClipboardItem] {
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                var results: [ClipboardItem] = []
-                defer {
-                    self.scheduleEmbeddingRelease()
-                    continuation.resume(returning: results)
+        loadEmbeddings: @Sendable ([Int64: String]) async -> [Int64: [Float]],
+        isCurrent: @Sendable () -> Bool,
+        storeEmbedding: @Sendable (Int64, String, [Float]) -> Void
+    ) async -> [Int64] {
+        func canContinue() -> Bool { !Task.isCancelled && isCurrent() }
+
+        guard canContinue(), normalizedQuery.count >= minQueryLength else { return [] }
+        let queryNorm = vectorNorm(queryVector)
+        guard queryNorm > 0 else { return [] }
+        cancelEmbeddingRelease()
+        defer { scheduleEmbeddingRelease() }
+
+        let queryStrategy = embeddingStrategy(for: normalizedQuery)
+        let scoreThreshold = minimumScore(for: normalizedQuery)
+        var prepared: [(candidate: RankCandidate, textHash: String)] = []
+        prepared.reserveCapacity(candidates.count)
+        var expectedHashes: [Int64: String] = [:]
+        expectedHashes.reserveCapacity(candidates.count)
+        for candidate in candidates {
+            guard canContinue() else { return [] }
+            guard !candidate.normalizedText.isEmpty,
+                  embeddingStrategy(for: candidate.normalizedText) == queryStrategy else { continue }
+            let textHash = Self.semanticTextHash(normalizedText: candidate.normalizedText)
+            prepared.append((candidate, textHash))
+            expectedHashes[candidate.id] = textHash
+        }
+        guard !prepared.isEmpty, canContinue() else { return [] }
+        let precomputedEmbeddings = await loadEmbeddings(expectedHashes)
+        guard canContinue() else { return [] }
+
+        typealias RankedRow = (id: Int64, timestamp: Int64)
+        var scored: [(row: RankedRow, score: Double)] = []
+        scored.reserveCapacity(min(prepared.count, limit))
+        let dim = queryVector.count
+        let invQueryNorm = 1.0 / Double(queryNorm)
+
+        var blockMatrix: [Float] = []
+        blockMatrix.reserveCapacity(matrixBlockSize * dim)
+        var blockNorms: [Float] = []
+        blockNorms.reserveCapacity(matrixBlockSize)
+        var blockRows: [RankedRow] = []
+        blockRows.reserveCapacity(matrixBlockSize)
+        var dotBuffer = [Float](repeating: 0, count: matrixBlockSize)
+
+        func flushBlock() {
+            let rowCount = blockRows.count
+            guard rowCount > 0 else { return }
+            sgemvRowMajor(
+                matrix: blockMatrix,
+                rows: rowCount,
+                cols: dim,
+                vector: queryVector,
+                result: &dotBuffer
+            )
+            for i in 0..<rowCount {
+                let candNorm = blockNorms[i]
+                guard candNorm > 0 else { continue }
+                let score = Double(dotBuffer[i]) * invQueryNorm / Double(candNorm)
+                guard score >= scoreThreshold else { continue }
+                scored.append((blockRows[i], score))
+            }
+            blockMatrix.removeAll(keepingCapacity: true)
+            blockNorms.removeAll(keepingCapacity: true)
+            blockRows.removeAll(keepingCapacity: true)
+        }
+
+        for (candidate, textHash) in prepared {
+            guard canContinue() else { return [] }
+            let cacheKey = "i:\(candidate.id)-\(textHash)"
+            let box: EmbeddingBox?
+            if let precomputed = precomputedEmbeddings[candidate.id] {
+                box = cachePrecomputedBox(vector: precomputed, cacheKey: cacheKey)
+            } else {
+                box = embeddingBox(for: candidate.normalizedText, cacheKey: cacheKey)
+                guard canContinue() else { return [] }
+                if let vector = box?.vector {
+                    storeEmbedding(candidate.id, textHash, vector)
                 }
-                guard !cancellation.withLock({ $0 }) else { return }
-
-                var scored: [(RankCandidate, Double)] = []
-                scored.reserveCapacity(min(candidates.count, limit))
-
-                let dim = queryVector.count
-                let invQueryNorm = 1.0 / Double(queryNorm)
-
-                var blockMatrix: [Float] = []
-                blockMatrix.reserveCapacity(self.matrixBlockSize * dim)
-
-                var blockNorms: [Float] = []
-                blockNorms.reserveCapacity(self.matrixBlockSize)
-
-                var blockItems: [RankCandidate] = []
-                blockItems.reserveCapacity(self.matrixBlockSize)
-
-                var dotBuffer: [Float] = Array(repeating: 0, count: self.matrixBlockSize)
-
-                func flushBlock() {
-                    let rowCount = blockItems.count
-                    guard rowCount > 0 else { return }
-
-                    self.sgemvRowMajor(
-                        matrix: blockMatrix,
-                        rows: rowCount,
-                        cols: dim,
-                        vector: queryVector,
-                        result: &dotBuffer
-                    )
-
-                    for i in 0..<rowCount {
-                        let candNorm = blockNorms[i]
-                        guard candNorm > 0 else { continue }
-                        let score = Double(dotBuffer[i]) * invQueryNorm / Double(candNorm)
-                        guard score >= scoreThreshold else { continue }
-                        scored.append((blockItems[i], score))
-                    }
-
-                    blockMatrix.removeAll(keepingCapacity: true)
-                    blockNorms.removeAll(keepingCapacity: true)
-                    blockItems.removeAll(keepingCapacity: true)
-                }
-
-                for candidate in candidates {
-                    guard !cancellation.withLock({ $0 }) else { return }
-                    let normalizedText = Self.normalizedSemanticText(candidate.searchText)
-                    guard !normalizedText.isEmpty,
-                          self.embeddingStrategy(for: normalizedText) == queryStrategy else { continue }
-
-                    let textHash = Self.semanticTextHash(normalizedText: normalizedText)
-                    let cacheId = candidate.id.map(String.init) ?? candidate.uniqueId
-                    let cacheKey = "i:\(cacheId)-\(textHash)"
-                    let box: EmbeddingBox?
-                    if let id = candidate.id, let precomputed = precomputedEmbeddings[id] {
-                        box = self.cachePrecomputedBox(vector: precomputed, cacheKey: cacheKey)
-                    } else {
-                        box = self.embeddingBox(for: normalizedText, cacheKey: cacheKey)
-                        guard !cancellation.withLock({ $0 }) else { return }
-                        if let id = candidate.id, let vector = box?.vector {
-                            storeEmbeddingBox.store?(id, textHash, vector)
-                        }
-                    }
-                    guard let box else { continue }
-                    guard box.vector.count == dim else { continue }
-                    guard box.norm > 0 else { continue }
-
-                    blockItems.append(candidate)
-                    blockNorms.append(box.norm)
-                    blockMatrix.append(contentsOf: box.vector)
-
-                    if blockItems.count >= self.matrixBlockSize {
-                        flushBlock()
-                    }
-                }
-
-                guard !cancellation.withLock({ $0 }) else { return }
+            }
+            guard let box, box.vector.count == dim, box.norm > 0 else { continue }
+            blockRows.append((candidate.id, candidate.timestamp))
+            blockNorms.append(box.norm)
+            blockMatrix.append(contentsOf: box.vector)
+            if blockRows.count >= matrixBlockSize {
                 flushBlock()
-
-                scored.sort { lhs, rhs in
-                    if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
-                    if lhs.0.timestamp != rhs.0.timestamp { return lhs.0.timestamp > rhs.0.timestamp }
-                    return (lhs.0.id ?? Int64.min) > (rhs.0.id ?? Int64.min)
-                }
-                results = scored.prefix(limit).map { $0.0.item }
             }
         }
-    }
 
-    @concurrent
-    private nonisolated func queryEmbedding(for normalizedQuery: String) async -> EmbeddingBox? {
-        embeddingBox(for: normalizedQuery, cacheKey: "q:\(normalizedQuery)")
+        guard canContinue() else { return [] }
+        flushBlock()
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.row.timestamp != rhs.row.timestamp { return lhs.row.timestamp > rhs.row.timestamp }
+            return lhs.row.id > rhs.row.id
+        }
+        guard canContinue() else { return [] }
+        return scored.prefix(limit).map(\.row.id)
     }
 
     @concurrent
@@ -379,19 +318,6 @@ final class SemanticSearchService: @unchecked Sendable {
         if becameActive {
             DeckSQLManager.shared.resumeDeferredSemanticEmbeddings()
         }
-        let shouldRelease = embeddingReleaseLock.withLock {
-            cancelEmbeddingReleaseLocked()
-            guard !active, !pendingPanelCloseRelease else { return false }
-            pendingPanelCloseRelease = true
-            return true
-        }
-        guard shouldRelease else { return }
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            guard let self else { return }
-            self.embeddingLock.withLock {
-                self.releaseAfterPanelCloseLocked()
-            }
-        }
     }
 
     private nonisolated func embeddingBox(for text: String, cacheKey: String) -> EmbeddingBox? {
@@ -405,8 +331,6 @@ final class SemanticSearchService: @unchecked Sendable {
 
         let strategy = embeddingStrategy(for: clipped)
         return embeddingLock.withLock {
-            // A new lookup must observe a close even if the release worker is still queued.
-            releaseAfterPanelCloseLocked()
             if let cached = cacheBox.cache.object(forKey: key), cached.inferredModelGeneration == modelGeneration {
                 return cached
             }
@@ -515,7 +439,7 @@ final class SemanticSearchService: @unchecked Sendable {
     }
 
     private nonisolated func chineseWordVector(for text: String, embedding: NLEmbedding) -> [Float]? {
-        if embedding.contains(text), let vector = embedding.vector(for: text) {
+        if let vector = embedding.vector(for: text) {
             return Self.floatVector(from: vector)
         }
 
@@ -523,28 +447,34 @@ final class SemanticSearchService: @unchecked Sendable {
         tokenizer.string = text
 
         var sum: [Float] = []
+        var floats: [Float] = []
         var tokenCount = 0
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
             guard tokenCount < maxWordEmbeddingTokens else { return false }
             let token = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !token.isEmpty, token.contains(where: { $0.isChineseCharacter }) else { return true }
-            guard embedding.contains(token), let vector = embedding.vector(for: token) else { return true }
+            guard let vector = embedding.vector(for: token) else { return true }
             if sum.isEmpty {
                 sum = Array(repeating: 0, count: vector.count)
+                floats = Array(repeating: 0, count: vector.count)
             }
             guard sum.count == vector.count else { return true }
-            var floats = [Float](repeating: 0, count: vector.count)
             vDSP_vdpsp(vector, 1, &floats, 1, vDSP_Length(vector.count))
-            vDSP_vadd(sum, 1, floats, 1, &sum, 1, vDSP_Length(sum.count))
+            sum.withUnsafeMutableBufferPointer { buffer in
+                guard let sum = buffer.baseAddress else { return }
+                vDSP_vadd(sum, 1, floats, 1, sum, 1, vDSP_Length(buffer.count))
+            }
             tokenCount += 1
             return true
         }
 
         guard tokenCount > 0, !sum.isEmpty else { return nil }
         var divisor = Float(tokenCount)
-        var averaged = sum
-        vDSP_vsdiv(sum, 1, &divisor, &averaged, 1, vDSP_Length(sum.count))
-        return averaged
+        sum.withUnsafeMutableBufferPointer { buffer in
+            guard let sum = buffer.baseAddress else { return }
+            vDSP_vsdiv(sum, 1, &divisor, sum, 1, vDSP_Length(buffer.count))
+        }
+        return sum
     }
 
     private nonisolated func minimumScore(for query: String) -> Double {
@@ -587,9 +517,6 @@ final class SemanticSearchService: @unchecked Sendable {
     }
 
     private nonisolated static func lexicalKey(_ text: String) -> String {
-#if DEBUG
-        lexicalKeyInputObserver?(text.utf8.count)
-#endif
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         if let ascii = asciiLexicalKey(trimmed) { return ascii }
@@ -669,31 +596,41 @@ final class SemanticSearchService: @unchecked Sendable {
     }
 
     private nonisolated func releaseIdleEmbeddings(generation: UInt64) {
-        embeddingLock.withLock {
+        let models = embeddingLock.withLock {
             // A canceled work item can already be waiting on the model lock.
             let shouldRelease = embeddingReleaseLock.withLock {
                 guard embeddingReleaseGeneration == generation else { return false }
                 embeddingReleaseWorkItem = nil
                 return true
             }
-            if shouldRelease { unloadEmbeddingsLocked() }
+            return shouldRelease ? takeEmbeddingsLocked() : nil
         }
+        withExtendedLifetime(models) {}
     }
 
-    private nonisolated func releaseAfterPanelCloseLocked() {
-        let shouldRelease = embeddingReleaseLock.withLock {
-            let pending = pendingPanelCloseRelease
-            pendingPanelCloseRelease = false
-            return pending
+    nonisolated func releaseEmbeddingsForClosedPanel() {
+        // An inference already using the models schedules its own idle release.
+        guard !Task.isCancelled, defersItemEmbedding, embeddingLock.try() else { return }
+        let models: LoadedEmbeddings? = embeddingReleaseLock.withLock {
+            guard !Task.isCancelled, defersItemEmbedding,
+                  let models = takeEmbeddingsLocked() else { return nil }
+            cancelEmbeddingReleaseLocked()
+            return models
         }
-        if shouldRelease { unloadEmbeddingsLocked() }
+        embeddingLock.unlock()
+        withExtendedLifetime(models) {}
     }
 
-    private nonisolated func unloadEmbeddingsLocked() {
+    private typealias LoadedEmbeddings = (NLEmbedding?, NLEmbedding?, NLEmbedding?)
+
+    private nonisolated func takeEmbeddingsLocked() -> LoadedEmbeddings? {
+        guard englishEmbedding != nil || chineseEmbedding != nil || chineseWordEmbedding != nil else { return nil }
+        let models = (englishEmbedding, chineseEmbedding, chineseWordEmbedding)
         modelGeneration &+= 1
         englishEmbedding = nil
         chineseEmbedding = nil
         chineseWordEmbedding = nil
+        return models
     }
 
     private nonisolated func vectorNorm(_ v: [Float]) -> Float {

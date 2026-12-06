@@ -106,7 +106,7 @@ extension DeckDataStore {
     func deleteItemById(id: Int64) async {
         let rowItem = items.first(where: { $0.id == id })
         guard let deleted = await sqlManager.delete(id: id) else { return }
-        totalCount = await sqlManager.count()
+        applyHistoryCount(await readHistoryCount())
         removeFromLoadedItems(id: id)
         await removeDeletedAttachments(deleted, lanItem: rowItem)
     }
@@ -123,7 +123,7 @@ extension DeckDataStore {
 
             guard let deleted = await sqlManager.delete(id: id) else { return false }
 
-            totalCount = await sqlManager.count()
+            applyHistoryCount(await readHistoryCount())
             removeFromLoadedItems(id: id)
 
             if DeckBuildFlags.isCloudSyncCompiledIn,
@@ -139,7 +139,7 @@ extension DeckDataStore {
         }
 
         guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed) else { return false }
-        totalCount = await sqlManager.count()
+        applyHistoryCount(await readHistoryCount())
         items.removeAll { $0.uniqueId == trimmed }
         await removeDeletedAttachments(deleted)
         return true
@@ -165,7 +165,8 @@ extension DeckDataStore {
     func receiveGroup(name groupName: String, colorHex: String, items receivedItems: [ClipboardItem]) async {
         // 1. Find or create the group on the main thread (cheap)
         let targetTag = ensureTagExists(name: groupName, colorHex: colorHex)
-        let shouldUpdateMemory = !DeckViewModel.shared.isSearching
+        let receivingSearchSerial = searchSerial
+        let shouldUpdateMemory = !isFiltered && !DeckViewModel.shared.isSearching
         let tagId = targetTag.id
 
         // 2. Set tagId on the main thread (ClipboardItem is MainActor-isolated)
@@ -189,9 +190,9 @@ extension DeckDataStore {
             item.id = idMap[item.uniqueId]
         }
 
-        totalCount = await sqlManager.count()
+        applyHistoryCount(await readHistoryCount())
 
-        if shouldUpdateMemory {
+        if shouldUpdateMemory, searchSerial == receivingSearchSerial {
             let newIds = Set(receivedItems.map(\.uniqueId))
             var merged = self.items.filter { !newIds.contains($0.uniqueId) }
             merged.insert(contentsOf: receivedItems, at: 0)
@@ -199,11 +200,10 @@ extension DeckDataStore {
                 merged = Array(merged.prefix(Const.pageSize))
             }
             self.items = merged
+            hasMoreData = merged.count >= Const.pageSize
+            hasNewerDataBeforeCurrentWindow = false
+            lastChangeType = .reset
         }
-
-        hasMoreData = self.items.count >= Const.pageSize
-        hasNewerDataBeforeCurrentWindow = false
-        lastChangeType = .reset
 
         await log.info("Received group '\(groupName)' with \(receivedItems.count) items")
     }

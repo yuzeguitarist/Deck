@@ -55,8 +55,7 @@ extension ClipItemCardView {
     var defaultHeaderContent: some View {
         HStack(spacing: Const.space8) {
             if let sourceIconPath = item.sourceIconFilePath {
-                Image(nsImage: cachedIcon(for: sourceIconPath))
-                    .resizable()
+                HistoryFileIcon(path: sourceIconPath) { Color.clear }
                     .frame(width: headerAppIconSize, height: headerAppIconSize)
             }
 

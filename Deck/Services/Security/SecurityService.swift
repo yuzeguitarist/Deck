@@ -247,7 +247,7 @@ final class SecurityService {
     }
 
     // MARK: - In-Memory Key Cache
-    private func cachedKeyIfValid(now: Date = Date()) -> SymmetricKey? {
+    private func cachedKeyIfValid(now: Date = Date(), refreshAccess: Bool = true) -> SymmetricKey? {
         encryptionKeyLock.lock()
         defer { encryptionKeyLock.unlock() }
         guard let key = cachedEncryptionKey,
@@ -256,7 +256,34 @@ final class SecurityService {
             return nil
         }
         // Touch access time so bursts of encrypt/decrypt keep the key warm.
-        cachedEncryptionKeyLastAccess = now
+        if refreshAccess { cachedEncryptionKeyLastAccess = now }
+        return key
+    }
+
+    nonisolated static func loadSearchKey() async -> SymmetricKey? {
+        guard !Task.isCancelled else { return nil }
+        if let key = await shared.cachedKeyIfValid(refreshAccess: false) { return key }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: BackgroundCrypto.currentKey())
+            }
+        }
+    }
+
+    func loadPresentationKey() async -> SymmetricKey? {
+        if let key = cachedKeyIfValid() { return key }
+        let scope = DeckSQLManager.shared.encryptedSearchCache.scope
+        guard let key = await Self.loadSearchKey(), !Task.isCancelled,
+              DeckSQLManager.shared.encryptedSearchCache.scope == scope else { return nil }
+        if let cached = cachedKeyIfValid() { return cached }
+        cacheKey(key)
+        return key
+    }
+
+    func existingEncryptionKey() -> SymmetricKey? {
+        if let key = cachedKeyIfValid() { return key }
+        guard let key = BackgroundCrypto.currentKey() else { return nil }
+        cacheKey(key)
         return key
     }
 
@@ -272,6 +299,7 @@ final class SecurityService {
         cachedEncryptionKey = nil
         cachedEncryptionKeyLastAccess = nil
         encryptionKeyLock.unlock()
+        DeckSQLManager.shared.encryptedSearchCache.invalidate(revokingScope: true)
     }
     
     func getOrCreateEncryptionKey() -> SymmetricKey? {

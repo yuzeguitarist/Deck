@@ -35,7 +35,15 @@ extension ClipboardItem {
 
     /// Keep plain-text payloads that are exactly the search text UTF-8 as one string.
     func adoptPayloadData(_ data: Data) {
-        if !searchText.isEmpty, data == Data(searchText.utf8) {
+        let count = data.count
+        var text = count > 0 ? searchText : ""
+        let sharesSearchText = count > 0 && text.utf8.count == count && text.withUTF8 { textBytes in
+            data.withUnsafeBytes { payloadBytes in
+                // Both buffers have the same nonzero length.
+                memcmp(textBytes.baseAddress!, payloadBytes.baseAddress!, count) == 0
+            }
+        }
+        if sharesSearchText {
             inlineData = Data()
             inlineDataIsSearchText = true
         } else {

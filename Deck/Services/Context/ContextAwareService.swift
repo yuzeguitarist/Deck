@@ -630,7 +630,7 @@ final class ContextAwareService {
         let sourcePath = item.sourceAnchor?.filePath.lowercased()
         let displayTitle = item.displayTitle?.lowercased()
         let appName = sourceAppName(for: item)?.lowercased()
-        let searchPrefix = String(item.searchText.prefix(400)).lowercased()
+        let searchPrefix = String(item.listText.prefix(400)).lowercased()
         let urlHost = item.url?.host?.lowercased()
         let urlText = item.url?.absoluteString.lowercased()
 

@@ -254,9 +254,8 @@ extension ClipboardService {
         return try? encoder.encode(payload)
     }
 
-    func restoreUnsupportedPasteboard(from item: ClipboardItem) -> Bool {
-        guard let payloadData = item.resolvedData(),
-              let payload = UnsupportedPasteboardPayload.decode(from: payloadData) else { return false }
+    func restoreUnsupportedPasteboard(from data: Data, beforeWrite: () -> Void) -> Bool {
+        guard let payload = UnsupportedPasteboardPayload.decode(from: data) else { return false }
 
         let restoredItems = payload.items.compactMap { payloadItem -> NSPasteboardItem? in
             let pasteboardItem = NSPasteboardItem()
@@ -271,13 +270,11 @@ extension ClipboardService {
             for type in typeOrder {
                 let pasteboardType = NSPasteboard.PasteboardType(type)
                 if let data = payloadItem.dataByType[type] {
-                    pasteboardItem.setData(data, forType: pasteboardType)
-                    didSet = true
+                    didSet = pasteboardItem.setData(data, forType: pasteboardType) || didSet
                     continue
                 }
                 if let string = payloadItem.stringByType[type] {
-                    pasteboardItem.setString(string, forType: pasteboardType)
-                    didSet = true
+                    didSet = pasteboardItem.setString(string, forType: pasteboardType) || didSet
                 }
             }
 
@@ -285,6 +282,7 @@ extension ClipboardService {
         }
 
         guard !restoredItems.isEmpty else { return false }
+        beforeWrite()
         return pasteboard.writeObjects(restoredItems)
     }
 
