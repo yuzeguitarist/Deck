@@ -12,13 +12,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		C4F3C9522EDD839F0085AD91 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = C4F3C93A2EDD839E0085AD91 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = C4F3C9412EDD839E0085AD91;
-			remoteInfo = Deck;
-		};
 		C4F3C95C2EDD839F0085AD91 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = C4F3C93A2EDD839E0085AD91 /* Project object */;
@@ -236,7 +229,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2600;
-				LastUpgradeCheck = 2630;
+				LastUpgradeCheck = 2710;
 				TargetAttributes = {
 					C4F3C9412EDD839E0085AD91 = {
 						CreatedOnToolsVersion = 26.0;
@@ -348,11 +341,6 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		C4F3C9532EDD839F0085AD91 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = C4F3C9412EDD839E0085AD91 /* Deck */;
-			targetProxy = C4F3C9522EDD839F0085AD91 /* PBXContainerItemProxy */;
-		};
 		C4F3C95D2EDD839F0085AD91 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = C4F3C9412EDD839E0085AD91 /* Deck */;
@@ -633,9 +621,9 @@
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Tests/DeckTests-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
@@ -657,9 +645,9 @@
 				STRING_CATALOG_GENERATE_SYMBOLS = NO;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Tests/DeckTests-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = complete;
-				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;
 			};

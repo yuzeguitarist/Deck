@@ -215,7 +215,7 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
     private var pendingReloadWorkItem: DispatchWorkItem?
     private var lastReloadTime = Date.distantPast
     private let minReloadInterval: TimeInterval = 0.3
-    private let pluginPublishBaseURLString = "https://apps.deckclip.app/publish/"
+    private let pluginPublishBaseURLString = "https://deckclip.app/plugins/publish"
     private let watchQueue = DispatchQueue(label: "deck.script.watch", qos: .utility)
     private let watchLock = NSLock()
     private var scriptsDirectoryWatcher: FileSystemWatcher?
@@ -552,10 +552,47 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
                 permissions: nil
             ),
             script: """
+            function stripBracketLinks(text, opener, minLabel) {
+                // Same result as text.replace(/!?\\[([^\\]]*)\\]\\([^\\)]+\\)/g, "$1"), but each
+                // unclosed "[" no longer rescans the text up to the next "]".
+                let out = "";
+                let copied = 0;
+                let from = 0;
+                let start;
+                while ((start = text.indexOf(opener, from)) >= 0) {
+                    const labelStart = start + opener.length;
+                    const close = text.indexOf("]", labelStart);
+                    if (close < 0) {
+                        break;
+                    }
+                    if (close - labelStart >= minLabel && text.charAt(close + 1) === "(") {
+                        const end = text.indexOf(")", close + 2);
+                        if (end < 0) {
+                            break;
+                        }
+                        if (end > close + 2) {
+                            out += text.slice(copied, start) + text.slice(labelStart, close);
+                            copied = end + 1;
+                            from = copied;
+                            continue;
+                        }
+                    }
+                    from = close;
+                }
+                return out + text.slice(copied);
+            }
+
             function transform(input) {
                 if (!input) {
                     return "";
                 }
+
+                // "^\\s*" also swallows the blank lines before a marker. Every line start inside
+                // one whitespace run sees the same text after the run, so it is tried only where
+                // the previous line is not blank, and where at most one line break is left before
+                // the next non-space character (a match can stop just before the last break of
+                // the run). Retrying every line start made the work quadratic.
+                const lineStart = /^(?:(?<!^[^\\S\\n\\u2028\\u2029]*[\\n\\u2028\\u2029])|(?=[^\\S\\n\\u2028\\u2029]*(?:[\\n\\u2028\\u2029][^\\S\\n\\u2028\\u2029]*)?\\S))/;
 
                 let text = input.replace(/\\r\\n?/g, "\\n");
 
@@ -564,23 +601,32 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
                 });
                 text = text.replace(/`([^`]+)`/g, "$1");
 
-                text = text.replace(/!\\[([^\\]]*)\\]\\([^\\)]+\\)/g, "$1");
-                text = text.replace(/\\[([^\\]]+)\\]\\([^\\)]+\\)/g, "$1");
-                text = text.replace(/<((?:https?:\\/\\/|mailto:)[^>]+)>/g, "$1");
+                text = stripBracketLinks(text, "![", 0);
+                text = stripBracketLinks(text, "[", 1);
+                const lastAngle = text.lastIndexOf(">") + 1;
+                text = text.slice(0, lastAngle).replace(/<((?:https?:\\/\\/|mailto:)[^>]+)>/g, "$1") + text.slice(lastAngle);
 
                 text = text.replace(/^\\s{0,3}#{1,6}\\s+/gm, "");
                 text = text.replace(/^\\s{0,3}>\\s?/gm, "");
-                text = text.replace(/^\\s*([-*+]|\\d+\\.)\\s+/gm, "");
-                text = text.replace(/^\\s*([-*_])(?:\\s*\\1){2,}\\s*$/gm, "");
+                text = text.replace(new RegExp(lineStart.source + /\\s*([-*+]|\\d+\\.)\\s+/.source, "gm"), "");
+                text = text.replace(new RegExp(lineStart.source + /\\s*([-*_])(?:\\s*\\1){2,}\\s*$/.source, "gm"), "");
 
                 text = text.replace(/~~(.*?)~~/g, "$1");
                 text = text.replace(/(\\*\\*|__)(.*?)\\1/g, "$2");
                 text = text.replace(/(\\*|_)(.*?)\\1/g, "$2");
 
-                text = text.replace(/^\\s*\\|?(\\s*:?-+:?\\s*\\|)+\\s*$/gm, "");
+                // Table separator rows. When a run of "-|" cells does not end the line, the
+                // second alternative skips the whole run so later rows are not rescanned.
+                const cells = /\\s*(?:\\|\\s*)?:?-+:?\\s*\\|(?:\\s*:?-+:?\\s*\\|)*/.source;
+                text = text.replace(new RegExp(lineStart.source + "(?:(" + cells + /\\s*$/.source + ")|" + cells + ")", "gm"), function(match, separator) {
+                    return separator === undefined ? match : "";
+                });
                 text = text.replace(/\\|/g, " ");
 
-                text = text.replace(/<\\/?.*?>/g, "");
+                text = text.replace(/[^\\n\\u2028\\u2029]+/g, function(line) {
+                    const lastClose = line.lastIndexOf(">") + 1;
+                    return line.slice(0, lastClose).replace(/<\\/?.*?>/g, "") + line.slice(lastClose);
+                });
                 text = text.replace(/\\\\([\\\\`*_{}\\[\\]()#+\\-.!])/g, "$1");
 
                 return text;

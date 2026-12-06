@@ -8,7 +8,7 @@ struct ScriptPluginsSettingsView: View {
     @State private var timeout = DeckUserDefaults.scriptTimeout
     @State private var publishError: String?
     private let maxInputLength = DeckUserDefaults.scriptMaxInputLength
-    private let pluginStoreURL = URL(string: "https://apps.deckclip.app")!
+    private let pluginStoreURL = URL(string: "https://deckclip.app/plugins")!
 
     var body: some View {
         SettingsPage {
