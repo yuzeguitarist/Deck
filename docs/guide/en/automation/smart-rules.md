@@ -63,12 +63,12 @@ These 18 transforms are available as a rule action and in the item menu. To use 
 
 | Transform | What it does |
 |---|---|
-| **JSON Format** | Pretty-prints JSON with sorted keys. |
-| **JSON Minify** | Removes whitespace from JSON. |
+| **JSON Format** | Pretty-prints JSON with two-space indentation. Keys, numbers and strings stay as written. |
+| **JSON Minify** | Removes whitespace from JSON. Keys, numbers and strings stay as written. |
 | **URL Encode** | Percent-encodes text. |
-| **URL Decode** | Decodes percent-encoded text. |
+| **URL Decode** | Decodes percent-encoded text. Escapes that are malformed or not UTF-8 stay as written. |
 | **Base64 Encode** | Encodes UTF-8 text as Base64. |
-| **Base64 Decode** | Decodes Base64 into text. |
+| **Base64 Decode** | Decodes Base64 into text. Accepts URL-safe characters, missing padding and line breaks. |
 | **Camel to Snake Case** | `userName` becomes `user_name`. |
 | **Snake to Camel Case** | `user_name` becomes `userName`. |
 | **Timestamp to Date** | Turns a Unix timestamp in seconds or milliseconds into `yyyy-MM-dd HH:mm:ss` in your time zone. |
@@ -76,9 +76,9 @@ These 18 transforms are available as a rule action and in the item menu. To use 
 | **Lowercase** | Converts to lowercase. |
 | **Trim Whitespace** | Removes whitespace at both ends. |
 | **Escape HTML** | Replaces HTML special characters with entities. |
-| **Unescape HTML** | Turns HTML entities back into characters. |
+| **Unescape HTML** | Turns named and numeric HTML entities back into characters. |
 | **MD5 Hash** | Returns the MD5 hash in lowercase hexadecimal. |
-| **Sort Lines** | Sorts the lines. |
+| **Sort Lines** | Sorts the lines, ignoring case and accents. |
 | **Remove Duplicate Lines** | Removes repeated lines. |
 | **Reverse Text** | Reverses the text. |
 

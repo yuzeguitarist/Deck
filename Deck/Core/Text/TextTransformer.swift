@@ -131,13 +131,11 @@ final class TextTransformer {
             allowed.remove(charactersIn: "&=?+")
             return text.addingPercentEncoding(withAllowedCharacters: allowed)
         case .urlDecode:
-            return text.removingPercentEncoding
+            return percentDecode(text)
         case .base64Encode:
             return text.data(using: .utf8)?.base64EncodedString()
         case .base64Decode:
-            guard let data = Data(base64Encoded: text),
-                  let decoded = String(data: data, encoding: .utf8) else { return nil }
-            return decoded
+            return decodeBase64(text)
         case .camelToSnake:
             return camelToSnake(text)
         case .snakeToCamel:
@@ -157,79 +155,213 @@ final class TextTransformer {
         case .md5Hash:
             return md5(text)
         case .lineSort:
-            return text.components(separatedBy: "\n").sorted().joined(separator: "\n")
+            return sortLines(text)
         case .lineDedupe:
-            let lines = text.components(separatedBy: "\n")
-            var seen = Set<String>()
-            return lines.filter { seen.insert($0).inserted }.joined(separator: "\n")
+            return dedupeLines(text)
         case .reverseText:
             return String(text.reversed())
         }
     }
     
     // MARK: - JSON
-    
+
     private func formatJSON(_ text: String) -> String? {
-        guard let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-            return nil
-        }
-        if JSONSerialization.isValidJSONObject(json),
-           let formatted = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]),
-           let result = String(data: formatted, encoding: .utf8) {
-            return result
-        }
-        return serializeJSONFragment(json, prettyPrinted: true)
-    }
-    
-    private func minifyJSON(_ text: String) -> String? {
-        guard let data = text.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-            return nil
-        }
-        if JSONSerialization.isValidJSONObject(json),
-           let minified = try? JSONSerialization.data(withJSONObject: json),
-           let result = String(data: minified, encoding: .utf8) {
-            return result
-        }
-        return serializeJSONFragment(json, prettyPrinted: false)
+        JSONReformatter.reformat(text, pretty: true)
     }
 
-    private func serializeJSONFragment(_ json: Any, prettyPrinted: Bool) -> String? {
-        let options: JSONSerialization.WritingOptions = prettyPrinted ? [.prettyPrinted, .sortedKeys] : []
-        guard let data = try? JSONSerialization.data(withJSONObject: [json], options: options),
-              var result = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-        guard result.first == "[", result.last == "]" else {
-            return nil
-        }
-        result.removeFirst()
-        result.removeLast()
-        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func minifyJSON(_ text: String) -> String? {
+        JSONReformatter.reformat(text, pretty: false)
     }
-    
+
+    // MARK: - Base64 and percent-encoding
+
+    /// Accepts the standard and URL-safe alphabets, with or without padding, and ignores spaces and
+    /// line breaks. Text that no encoder would produce, or that is not UTF-8, gives nil.
+    private func decodeBase64(_ text: String) -> String? {
+        if text.isEmpty { return "" }
+        var body: [UInt8] = []
+        var padding = 0
+        for byte in text.utf8 {
+            switch byte {
+            case 0x20, 0x09, 0x0A, 0x0C, 0x0D:
+                continue
+            case UInt8(ascii: "="):
+                padding += 1
+                continue
+            default:
+                break
+            }
+            guard padding == 0 else { return nil }
+            switch byte {
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "a")...UInt8(ascii: "z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "+"), UInt8(ascii: "/"):
+                body.append(byte)
+            case UInt8(ascii: "-"):
+                body.append(UInt8(ascii: "+"))
+            case UInt8(ascii: "_"):
+                body.append(UInt8(ascii: "/"))
+            default:
+                return nil
+            }
+        }
+        let remainder = body.count % 4
+        guard !body.isEmpty, remainder != 1, padding == 0 || (remainder != 0 && remainder + padding == 4) else { return nil }
+        body.append(contentsOf: repeatElement(UInt8(ascii: "="), count: (4 - remainder) % 4))
+        let canonical = String(decoding: body, as: UTF8.self)
+        // Comparing the re-encoded bytes rejects text whose unused trailing bits are not zero.
+        guard let data = Data(base64Encoded: canonical), data.base64EncodedString() == canonical else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Decodes every `%XX` run that is valid UTF-8. A stray `%`, a bad hex pair or a byte that is not
+    /// UTF-8 stays as written, so the rest of the text is still decoded.
+    private func percentDecode(_ text: String) -> String {
+        let bytes = Array(text.utf8)
+        guard bytes.contains(UInt8(ascii: "%")) else { return text }
+        func hexValue(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"): return byte - UInt8(ascii: "0")
+            case UInt8(ascii: "a")...UInt8(ascii: "f"): return byte - UInt8(ascii: "a") + 10
+            case UInt8(ascii: "A")...UInt8(ascii: "F"): return byte - UInt8(ascii: "A") + 10
+            default: return nil
+            }
+        }
+        func escapedByte(at index: Int) -> UInt8? {
+            guard bytes[index] == UInt8(ascii: "%"), index + 2 < bytes.count,
+                  let high = hexValue(bytes[index + 1]), let low = hexValue(bytes[index + 2]) else { return nil }
+            return high << 4 | low
+        }
+
+        var output: [UInt8] = []
+        output.reserveCapacity(bytes.count)
+        var index = 0
+        while index < bytes.count {
+            guard escapedByte(at: index) != nil else {
+                output.append(bytes[index])
+                index += 1
+                continue
+            }
+            var run: [UInt8] = []
+            let start = index
+            while let byte = index < bytes.count ? escapedByte(at: index) : nil {
+                run.append(byte)
+                index += 3
+            }
+            var parser = Unicode.UTF8.ForwardParser()
+            var iterator = run.makeIterator()
+            var consumed = 0
+            parsing: while true {
+                switch parser.parseScalar(from: &iterator) {
+                case .valid(let scalar):
+                    output.append(contentsOf: scalar)
+                    consumed += scalar.count
+                case .error(let length):
+                    let from = start + consumed * 3
+                    output.append(contentsOf: bytes[from..<(from + length * 3)])
+                    consumed += length
+                case .emptyInput:
+                    break parsing
+                }
+            }
+        }
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    /// An underscore goes where a word starts: after a lower-case letter or digit, and before the last
+    /// capital of an acronym (`HTTPServer` is `http_server`, not `h_t_t_p_server`).
     private func camelToSnake(_ text: String) -> String {
+        let characters = Array(text)
         var result = ""
-        for (index, char) in text.enumerated() {
-            if char.isUppercase {
-                if index > 0 {
+        for (index, char) in characters.enumerated() {
+            guard char.isUppercase else {
+                result.append(char)
+                continue
+            }
+            if index > 0 {
+                let previous = characters[index - 1]
+                let startsWord = previous.isLowercase || previous.isNumber
+                let endsAcronym = previous.isUppercase && index + 1 < characters.count && characters[index + 1].isLowercase
+                if startsWord || endsAcronym {
                     result += "_"
                 }
-                result += char.lowercased()
-            } else {
-                result += String(char)
             }
+            result += char.lowercased()
         }
         return result
     }
-    
+
+    /// Works line by line. Empty parts are dropped, and a first word that is all capitals is lowered
+    /// (`MAX_RETRY_COUNT` is `maxRetryCount`).
     private func snakeToCamel(_ text: String) -> String {
-        let parts = text.components(separatedBy: "_")
-        guard let first = parts.first else { return text }
-        return first + parts.dropFirst().map { $0.capitalized }.joined()
+        let split = LineSplit(text)
+        return split.joined(split.lines.map { line in
+            let words = line.split(separator: "_")
+            guard let first = words.first.map(String.init) else { return line }
+            let head = first == first.uppercased() ? first.lowercased() : first
+            return head + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }.joined()
+        })
     }
-    
+
+    // MARK: - Lines
+
+    /// Lines come apart at CRLF, LF or CR. Putting them back together uses the first line break of the
+    /// text, and a final line break stays final.
+    private struct LineSplit {
+        private(set) var lines: [String] = []
+        private var terminator: String?
+        private var endsWithTerminator = false
+
+        init(_ text: String) {
+            let scalars = Array(text.unicodeScalars)
+            var current = String.UnicodeScalarView()
+            var index = 0
+            while index < scalars.count {
+                let scalar = scalars[index]
+                index += 1
+                guard scalar == "\n" || scalar == "\r" else {
+                    current.append(scalar)
+                    endsWithTerminator = false
+                    continue
+                }
+                var lineBreak = String(scalar)
+                if scalar == "\r", index < scalars.count, scalars[index] == "\n" {
+                    lineBreak = "\r\n"
+                    index += 1
+                }
+                terminator = terminator ?? lineBreak
+                lines.append(String(current))
+                current = String.UnicodeScalarView()
+                endsWithTerminator = true
+            }
+            if !endsWithTerminator { lines.append(String(current)) }
+        }
+
+        func joined(_ lines: [String]) -> String {
+            let separator = terminator ?? "\n"
+            return lines.joined(separator: separator) + (endsWithTerminator ? separator : "")
+        }
+    }
+
+    /// Ignores case and accents; lines that compare equal keep their order.
+    private func sortLines(_ text: String) -> String {
+        let split = LineSplit(text)
+        let keys = split.lines.map { line -> String in
+            var key = String.UnicodeScalarView()
+            for scalar in line.decomposedStringWithCanonicalMapping.unicodeScalars where !(0x300...0x36F).contains(scalar.value) {
+                key.append(scalar)
+            }
+            return String(key).lowercased()
+        }
+        let order = split.lines.indices.sorted { keys[$0] == keys[$1] ? $0 < $1 : keys[$0] < keys[$1] }
+        return split.joined(order.map { split.lines[$0] })
+    }
+
+    private func dedupeLines(_ text: String) -> String {
+        let split = LineSplit(text)
+        var seen = Set<String>()
+        return split.joined(split.lines.filter { seen.insert($0).inserted })
+    }
+
     private func timestampToDate(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let timestamp = Double(trimmed) else { return nil }
@@ -260,24 +392,60 @@ final class TextTransformer {
         return formatter
     }
 
+    /// Goes scalar by scalar: a bulk replace skips a character that is followed by a combining mark.
     private func escapeHTML(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
+        var result = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "&": result.append(contentsOf: "&amp;".unicodeScalars)
+            case "<": result.append(contentsOf: "&lt;".unicodeScalars)
+            case ">": result.append(contentsOf: "&gt;".unicodeScalars)
+            case "\"": result.append(contentsOf: "&quot;".unicodeScalars)
+            case "'": result.append(contentsOf: "&#39;".unicodeScalars)
+            default: result.append(scalar)
+            }
+        }
+        return String(result)
     }
-    
+
+    /// One pass, so `&amp;lt;` becomes `&lt;` and no further. A reference that is unknown or invalid
+    /// stays as written.
     private func unescapeHTML(_ text: String) -> String {
-        // Decode ampersands last so escaped entity text is decoded only once.
-        text.replacingOccurrences(of: "&lt;", with: "<")
-            .replacingOccurrences(of: "&gt;", with: ">")
-            .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&nbsp;", with: " ")
-            .replacingOccurrences(of: "&amp;", with: "&")
+        let bytes = Array(text.utf8)
+        guard bytes.contains(UInt8(ascii: "&")) else { return text }
+        func isReferenceByte(_ byte: UInt8) -> Bool {
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "#"):
+                return true
+            default:
+                return false
+            }
+        }
+
+        var output: [UInt8] = []
+        output.reserveCapacity(bytes.count)
+        var index = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            index += 1
+            guard byte == UInt8(ascii: "&") else {
+                output.append(byte)
+                continue
+            }
+            var end = index
+            while end < bytes.count, isReferenceByte(bytes[end]) { end += 1 }
+            if end < bytes.count, bytes[end] == UInt8(ascii: ";"),
+               let scalar = HTMLEntities.scalar(forReferenceBody: bytes[index..<end]) {
+                output.append(contentsOf: String(scalar).utf8)
+                index = end + 1
+            } else {
+                output.append(byte)
+            }
+        }
+        return String(decoding: output, as: UTF8.self)
     }
-    
+
     private func md5(_ text: String) -> String? {
         guard let data = text.data(using: .utf8) else { return nil }
         let digest = Insecure.MD5.hash(data: data)
