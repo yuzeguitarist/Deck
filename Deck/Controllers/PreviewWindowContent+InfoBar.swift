@@ -82,8 +82,9 @@ extension PreviewWindowContent {
                 .buttonStyle(PreviewInfoActionButtonStyle())
             }
 
-            if let ocrText = imageOCRTextForCopy {
+            if item.hasOCRTextForImage {
                 Button {
+                    guard let ocrText = item.ocrTextForImage else { return }
                     copyOCRTextToClipboard(ocrText)
                 } label: {
                     HStack(spacing: Const.space4) {

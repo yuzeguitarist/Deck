@@ -84,22 +84,23 @@ extension ClipItemCardView {
         }
 
         guard !isImageFileSizeLoading else { return }
-        isImageFileSizeLoading = true
-
         let targetId = item.uniqueId
         let isFileURL = item.pasteboardType == .fileURL
-        let filePaths = item.normalizedFilePaths
         let blobPath = item.blobPath
-        let inlineDataSize = item.data.count
         let isMissingFile = item.isMissingFile
-
-        let bytes = await Task.detached(priority: .utility) { () -> Int? in
-            if isMissingFile { return nil }
-            if isFileURL { return Self.totalFileSize(for: filePaths) }
-            if let blobPath { return Self.fileSize(at: blobPath) }
-            if inlineDataSize > 0 { return inlineDataSize }
-            return nil
-        }.value
+        let bytes: Int?
+        if isMissingFile {
+            bytes = nil
+        } else if isFileURL {
+            isImageFileSizeLoading = true
+            let paths = item.normalizedFilePaths
+            bytes = await Task.detached(priority: .utility) { Self.totalFileSize(for: paths) }.value
+        } else if let blobPath {
+            isImageFileSizeLoading = true
+            bytes = await Task.detached(priority: .utility) { Self.fileSize(at: blobPath) }.value
+        } else {
+            bytes = item.data.count
+        }
 
         guard targetId == imageStateItemID else { return }
         isImageFileSizeLoading = false
@@ -467,13 +468,4 @@ extension ClipItemCardView {
         downsampledImage(from: url, maxPixelSize: maxPixelSize)?.image
     }
 
-    func cachedIcon(for path: String) -> NSImage {
-        let key = path as NSString
-        if let cached = ClipItemCardCache.iconCache.object(forKey: key) {
-            return cached
-        }
-        let icon = IconCache.shared.icon(forFile: path)
-        ClipItemCardCache.iconCache.setObject(icon, forKey: key)
-        return icon
-    }
 }

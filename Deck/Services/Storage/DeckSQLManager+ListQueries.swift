@@ -15,8 +15,10 @@ extension DeckSQLManager {
     /// Lightweight list-mode query:
     /// - projects `data` (large content as empty BLOB) so large blobs are not materialized into Swift Data
     /// - keeps the UI ordering: timestamp DESC, id DESC
-    nonisolated func listModeBaseQuery(table: Table) -> Table {
-        table.select(
+    nonisolated func listModeBaseQuery(table: Table, includeRepresentations: Bool = false) -> Table {
+        let representations: any Expressible =
+            includeRepresentations ? Col.clipboardRepresentations : Col.hasClipboardRepresentations
+        return table.select(
             Col.id,
             Col.uniqueId,
             Col.type,
@@ -35,13 +37,17 @@ extension DeckSQLManager {
             Col.isTemporary,
             Col.isEncrypted,
             Col.receivedFromLan,
-            Col.hasClipboardRepresentations
+            representations
         )
     }
 
     struct RowCursor: Sendable, Equatable {
         let timestamp: Int64
         let id: Int64
+
+        fileprivate nonisolated var olderRows: SQLite.Expression<Bool> {
+            SQLite.Expression<Bool>("(timestamp, id) < (?, ?)", [timestamp, id])
+        }
     }
 
     nonisolated func cursor(from row: Row?) -> RowCursor? {
@@ -64,18 +70,87 @@ extension DeckSQLManager {
     ) async -> [Row] {
         guard !Task.isCancelled else { return [] }
 
-        return await withReadDBAsync { db, table in
-            var query = self.listModeBaseQuery(table: table)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let rows: [Row] = await withTaskCancellationHandler {
+            await withReadDBAsync { db, table in
+                guard !cancelled.withLock({ $0 }) else { return [] }
+                var query = self.listModeBaseQuery(table: table)
 
-            if let f = filter { query = query.filter(f) }
-            if let cursor {
-                let cursorFilter = (Col.ts < cursor.timestamp) || (Col.ts == cursor.timestamp && Col.id < cursor.id)
-                query = query.filter(cursorFilter)
+                if let f = filter { query = query.filter(f) }
+                if let cursor { query = query.filter(cursor.olderRows) }
+
+                query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
+                return Array(try db.prepare(query))
+            } ?? []
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+        return Task.isCancelled ? [] : rows
+    }
+
+    nonisolated func fetchFirstListPage(forTypes types: [String], limit: Int) async -> [Row] {
+        let distinctTypes = Set(types)
+        guard distinctTypes.count > 1, limit > 0,
+              distinctTypes.allSatisfy({ ClipItemType(rawValue: $0) != nil }) else {
+            return await fetchListPage(filter: types.contains(Col.itemType), limit: limit)
+        }
+
+        // A row after the first `limit` of its own type cannot reach the first `limit` overall.
+        // Sort only indexed IDs and timestamps, then project payloads for the winners.
+        let candidates = Array(repeating: """
+            SELECT id, timestamp FROM (
+                SELECT id, timestamp FROM ClipboardHistory
+                WHERE item_type = ? ORDER BY timestamp DESC, id DESC LIMIT ?
+            )
+            """, count: distinctTypes.count).joined(separator: " UNION ALL ")
+        var bindings: [Binding?] = []
+        bindings.reserveCapacity(distinctTypes.count * 2 + 1)
+        for type in distinctTypes {
+            bindings.append(type)
+            bindings.append(Int64(limit))
+        }
+        bindings.append(Int64(limit))
+        let filter = SQLite.Expression<Bool>("""
+            id IN (
+                SELECT id FROM (\(candidates)) ORDER BY timestamp DESC, id DESC LIMIT ?
+            )
+            """, bindings)
+        return await fetchListPage(filter: filter, limit: limit)
+    }
+
+    @concurrent
+    nonisolated func prepareSemanticCandidates(
+        in rows: [Row], securityMode: Bool,
+        isCurrent: @Sendable () -> Bool,
+        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
+    ) async -> [SemanticSearchService.RankCandidate] {
+        var candidates: [SemanticSearchService.RankCandidate] = []
+        candidates.reserveCapacity(rows.count)
+        var key: SymmetricKey?
+        var requestedKey = false
+        for row in rows {
+            guard !Task.isCancelled, isCurrent() else { return [] }
+            guard let fields = try? ClipboardRowFields(row) else { continue }
+            let raw = fields.searchText
+            var text = raw
+            if securityMode || (try? row.get(Col.isEncrypted)) == true,
+               let data = Data(base64Encoded: raw), data.count >= 28 {
+                if !requestedKey {
+                    requestedKey = true
+                    key = await loadKey()
+                    guard !Task.isCancelled, isCurrent() else { return [] }
+                }
+                if let key, let decrypted = SecurityService.decryptWithKeySilently(data, using: key),
+                   let plaintext = String(data: decrypted, encoding: .utf8) {
+                    text = plaintext
+                }
             }
-
-            query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
-            return Array(try db.prepare(query))
-        } ?? []
+            let normalized = SemanticSearchService.normalizedSemanticText(text)
+            if !normalized.isEmpty {
+                candidates.append(.init(id: fields.id, timestamp: fields.timestamp, normalizedText: normalized))
+            }
+        }
+        return candidates
     }
 
     private nonisolated struct SearchProjection: Sendable {
@@ -369,21 +444,6 @@ extension DeckSQLManager {
         }
     }
 
-    private func canExpandFTSCandidateWindow(for keyword: String) -> Bool {
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        guard !DeckUserDefaults.securityModeEnabled else { return false }
-        guard syncOnDBQueue({ db != nil }) else { return false }
-
-        let usesTrigram = syncOnDBQueue { ftsUsesTrigram }
-        if usesTrigram {
-            return !buildFTSQuery(from: trimmed, useTrigram: true).isEmpty
-        }
-
-        guard !containsCJKCharacters(trimmed) else { return false }
-        return !buildFTSQuery(from: trimmed, useTrigram: false).isEmpty
-    }
-
     private func runFTSQuery(_ ftsQuery: String, limit: Int) async -> [Int64] {
         await runFTSQuery(ftsQuery, typeFilter: nil, tagId: nil, limit: limit)
     }
@@ -602,61 +662,87 @@ extension DeckSQLManager {
         tagId: Int? = nil,
         limit: Int = 50
     ) async -> [Int64] {
-        guard !Task.isCancelled else { return [] }
-        guard !keyword.isEmpty else { return [] }
-        guard syncOnDBQueue({ db != nil }) else { return [] }
-
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // In security mode the FTS index holds ciphertext and cannot match; use the in-memory decrypted search.
-        if DeckUserDefaults.securityModeEnabled {
-            return await searchWithLike(keyword: trimmed, typeFilter: typeFilter, tagId: tagId, limit: limit)
+        while let plan = await prepareFTSSearch(keyword) {
+            let ids = await searchFTS(plan, typeFilter: typeFilter, tagId: tagId, limit: limit)
+            if let scope = plan.encryptedScope, encryptedSearchCache.scope != scope { return [] }
+            if plan.isEncrypted == DeckUserDefaults.securityModeEnabled { return ids }
         }
-
-        let usesTrigram = syncOnDBQueue { ftsUsesTrigram }
-        if usesTrigram {
-            let ftsQuery = buildFTSQuery(from: trimmed, useTrigram: true)
-            guard !ftsQuery.isEmpty else {
-                return await searchWithSQLLikeIds(keyword: trimmed, typeFilter: typeFilter, tagId: tagId, limit: limit)
-            }
-            return await runFTSQuery(ftsQuery, typeFilter: typeFilter, tagId: tagId, limit: limit)
-        }
-
-        // CJK text: the default FTS5 tokenizer handles it poorly, so keep the in-memory fallback
-        if containsCJKCharacters(trimmed) {
-            return await searchWithSQLLikeIds(keyword: trimmed, typeFilter: typeFilter, tagId: tagId, limit: limit)
-        }
-
-        let ftsQuery = buildFTSQuery(from: trimmed, useTrigram: false)
-        guard !ftsQuery.isEmpty else { return [] }
-        return await runFTSQuery(ftsQuery, typeFilter: typeFilter, tagId: tagId, limit: limit)
+        return []
     }
 
-    /// In-memory fallback search (security mode or CJK without trigram support)
-    /// Used in security mode or without trigram, where FTS5 cannot match.
-    /// The cache avoids repeated decryption and lowercasing, which speeds up frequent searches.
-    /// Scans in batches to cover all data.
-    private func searchWithLike(
+    private enum FTSSearchPlan: Equatable {
+        case indexed(String)
+        case literal(String)
+        case encrypted(String, scope: UInt64)
+
+        var encryptedScope: UInt64? {
+            if case .encrypted(_, let scope) = self { return scope }
+            return nil
+        }
+
+        var isEncrypted: Bool { encryptedScope != nil }
+    }
+
+    private func prepareFTSSearch(_ keyword: String) async -> FTSSearchPlan? {
+        guard !Task.isCancelled, !keyword.isEmpty else { return nil }
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = encryptedSearchScope
+        if let scope, dbPathLock.withLock({ snapshotSearchGeneration != nil }) {
+            return .encrypted(trimmed, scope: scope)
+        }
+
+        guard let usesTrigram = await ftsTokenizerMode(), !Task.isCancelled,
+              isEncryptedSearchScopeCurrent(scope) else { return nil }
+        if let currentScope = encryptedSearchScope {
+            return .encrypted(trimmed, scope: currentScope)
+        }
+        if !usesTrigram, containsCJKCharacters(trimmed) {
+            return .literal(trimmed)
+        }
+
+        let query = buildFTSQuery(from: trimmed, useTrigram: usesTrigram)
+        if !query.isEmpty { return .indexed(query) }
+        return usesTrigram ? .literal(trimmed) : nil
+    }
+
+    private nonisolated func ftsTokenizerMode() async -> Bool? {
+        try? await asyncOnDBQueue { () -> Bool? in
+            guard self.db != nil else { return nil }
+            return self.ftsUsesTrigram
+        }
+    }
+
+    private func searchFTS(_ plan: FTSSearchPlan, typeFilter: [String]?, tagId: Int?, limit: Int) async -> [Int64] {
+        guard !Task.isCancelled, plan.isEncrypted == DeckUserDefaults.securityModeEnabled else { return [] }
+        switch plan {
+        case .indexed(let query):
+            return await runFTSQuery(query, typeFilter: typeFilter, tagId: tagId, limit: limit)
+        case .literal(let keyword):
+            return await searchWithSQLLikeIds(keyword: keyword, typeFilter: typeFilter, tagId: tagId, limit: limit)
+        case .encrypted(let keyword, let scope):
+            return await searchEncrypted(keyword: keyword, typeFilter: typeFilter, tagId: tagId, limit: limit, scope: scope)
+        }
+    }
+
+    /// Search ciphertext fields in recency order using bounded batches.
+    private func searchEncrypted(
         keyword: String,
-        typeFilter: [String]? = nil,
-        tagId: Int? = nil,
-        limit: Int
+        typeFilter: [String]?,
+        tagId: Int?,
+        limit: Int,
+        scope: UInt64
     ) async -> [Int64] {
         var matchingIds: [Int64] = []
         let lowercasedKeyword = keyword.lowercased()
-        let isSecurityMode = DeckUserDefaults.securityModeEnabled
 
         let batchSize = 500
         // Keyset pagination on a (timestamp,id) cursor; OFFSET gets slower on large tables (SQLite scans and discards the offset rows).
         var cursor: RowCursor? = nil
         var scanned = 0
-        // Security mode caps the scan (decryption is costly); otherwise scan everything
-        let maxScan = isSecurityMode
-            ? min(max(5000, limit * 200), 20000)
-            : Int.max
+        let maxScan = min(max(5000, limit * 200), 20000)
 
         while matchingIds.count < limit && scanned < maxScan {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, let revision = encryptedSearchCache.revision(in: scope) else { return [] }
 
             let rows: [Row] = await withReadDBAsync { db, table in
                 var query = table
@@ -664,10 +750,7 @@ extension DeckSQLManager {
                     .order(Col.ts.desc, Col.id.desc)
                     .limit(batchSize)
 
-                if let cursor {
-                    let cursorFilter = (Col.ts < cursor.timestamp) || (Col.ts == cursor.timestamp && Col.id < cursor.id)
-                    query = query.filter(cursorFilter)
-                }
+                if let cursor { query = query.filter(cursor.olderRows) }
 
                 if let types = typeFilter, !types.isEmpty {
                     query = query.filter(types.contains(Col.itemType))
@@ -684,48 +767,21 @@ extension DeckSQLManager {
 
             cursor = self.cursor(from: rows.last)
 
-            for row in rows {
-                guard matchingIds.count < limit else { break }
-
-                guard !Task.isCancelled else { break }
-
-                do {
-                    let id = try row.get(Col.id)
-                    let rawSearchText = try row.get(Col.searchText)
-                    let appName = try row.get(Col.appName)
-                    let rawCustomTitle = (try? row.get(Col.customTitle)) ?? nil
-
-                    // Cached decrypted+lowercased text avoids repeated decryption on the hot path
-                    let cached = getCachedSearchEntry(
-                        id: id,
-                        rawSearchText: rawSearchText,
-                        appName: appName,
-                        rawCustomTitle: rawCustomTitle,
-                        isSecurityMode: isSecurityMode
-                    )
-
-                    if cached.searchText.contains(lowercasedKeyword) ||
-                       cached.appName.contains(lowercasedKeyword) ||
-                       cached.customTitle.contains(lowercasedKeyword) {
-                        matchingIds.append(id)
-                    }
-                } catch {
-                    continue
-                }
-            }
+            guard let matches = await encryptedSearchCache.matchingIDs(
+                in: rows, keyword: lowercasedKeyword, limit: limit - matchingIds.count,
+                scope: scope, revision: revision, firstRowIndex: scanned, loadKey: SecurityService.loadSearchKey
+            ) else { return [] }
+            matchingIds.append(contentsOf: matches)
 
             scanned += rows.count
             if rows.count < batchSize { break }
-
-            // Yield between batches so long scans do not hog the thread.
-            await Task.yield()
         }
 
-        if isSecurityMode && scanned >= maxScan && matchingIds.count < limit {
+        if scanned >= maxScan && matchingIds.count < limit {
             await log.info("Security mode search reached scan limit (\(maxScan) items), results may be incomplete")
         }
 
-        return matchingIds
+        return !Task.isCancelled && encryptedSearchCache.scope == scope ? matchingIds : []
     }
 
     /// Search using FTS5 and return full ClipboardItem objects
@@ -735,32 +791,44 @@ extension DeckSQLManager {
         tagId: Int? = nil,
         limit: Int = 50
     ) async -> [Row] {
-        guard !Task.isCancelled else { return [] }
-
+        guard !Task.isCancelled, !keyword.isEmpty else { return [] }
         let hasFilters = (typeFilter?.isEmpty == false) || (tagId != nil && tagId != -1)
-        let shouldExpandCandidateWindow = hasFilters && canExpandFTSCandidateWindow(for: keyword)
-        let initialLimit = shouldExpandCandidateWindow ? max(limit * 2, limit) : max(1, limit)
         let maxLimit = min(max(limit * 20, 2000), 5000)
 
-        var searchLimit = initialLimit
+        var previousPlan: FTSSearchPlan?
+        var searchLimit = 0
         var matchingIds: [Int64] = []
         var rows: [Row] = []
         while true {
+            guard let plan = await prepareFTSSearch(keyword) else { return [] }
+
             // Only expand the candidate window for real FTS searches. Fallback paths
             // (security-mode in-memory search and SQL LIKE) already apply type/tag
             // filters while scanning, so increasing the limit just repeats expensive
             // work without discovering a later FTS candidate page.
+            let shouldExpandCandidateWindow: Bool
+            if case .indexed = plan {
+                shouldExpandCandidateWindow = hasFilters
+            } else {
+                shouldExpandCandidateWindow = false
+            }
+            if plan != previousPlan {
+                searchLimit = shouldExpandCandidateWindow ? max(limit * 2, limit) : max(1, limit)
+                previousPlan = plan
+            }
             matchingIds = await searchFTS(
-                keyword: keyword,
+                plan,
                 typeFilter: shouldExpandCandidateWindow ? nil : typeFilter,
                 tagId: shouldExpandCandidateWindow ? nil : tagId,
                 limit: searchLimit
             )
-            if matchingIds.isEmpty {
-                return []
-            }
-
+            if let scope = plan.encryptedScope, encryptedSearchCache.scope != scope { return [] }
             rows = await fetchRowsForIds(matchingIds, typeFilter: typeFilter, tagId: tagId)
+            if let scope = plan.encryptedScope, encryptedSearchCache.scope != scope { return [] }
+            if plan.isEncrypted != DeckUserDefaults.securityModeEnabled {
+                previousPlan = nil
+                continue
+            }
 
             if !shouldExpandCandidateWindow ||
                 rows.count >= limit ||
@@ -1098,15 +1166,31 @@ extension DeckSQLManager {
         return resolvedUniqueId
     }
 
-    /// Fetch raw data payload for a single item (used for lazy loading).
-    func fetchSearchText(for id: Int64, isEncrypted: Bool? = nil) -> String? {
-        return withReadDB { db, table in
-            let query = table.select(Col.searchText).filter(Col.id == id).limit(1)
+    /// Fetch the search text for a single item, including deferred list text.
+    func fetchSearchText(
+        for id: Int64, isEncrypted: Bool? = nil,
+        expectedItem: (uniqueId: String, timestamp: Int64, generation: UInt64)? = nil
+    ) -> String? {
+        if let expectedItem, expectedItem.generation != currentStorageGeneration { return nil }
+        let text: String? = withReadDB { db, table in
+            var filter = Col.id == id
+            if let expectedItem {
+                filter = filter && (Col.uniqueId == expectedItem.uniqueId || (Col.uniqueId == "" && Col.ts == expectedItem.timestamp))
+            }
+            let query = table.select(Col.searchText, Col.isEncrypted).filter(filter).limit(1)
             guard let row = try db.pluck(query) else { return nil }
             let rawText = try row.get(Col.searchText)
-            let shouldDecrypt = isEncrypted ?? DeckUserDefaults.securityModeEnabled
-            return self.decryptString(rawText, force: shouldDecrypt)
+            let encrypted = try row.get(Col.isEncrypted)
+            // Legacy rows may carry plaintext under the encrypted flag, including Base64 text.
+            if expectedItem != nil, encrypted, let sealed = Data(base64Encoded: rawText), sealed.count >= 28 {
+                guard let key = SecurityService.shared.existingEncryptionKey() else { return nil }
+                guard let plaintext = SecurityService.decryptWithKeySilently(sealed, using: key) else { return rawText }
+                return String(data: plaintext, encoding: .utf8)
+            }
+            return self.decryptString(rawText, force: encrypted || isEncrypted == true)
         } ?? nil
+        if let expectedItem, expectedItem.generation != currentStorageGeneration { return nil }
+        return text
     }
 
     func fetchData(for id: Int64, isEncrypted: Bool? = nil) -> Data? {
@@ -1219,6 +1303,28 @@ extension DeckSQLManager {
                 query = query.filter(types.contains(Col.itemType))
             }
             return try db.scalar(query.count)
+        } ?? 0
+    }
+
+    func countHistoryForPresentation() async -> Int {
+        await withReadDBAsync { db, table in
+            // data_version is local to this connection and omits its own commits.
+            guard DispatchQueue.getSpecific(key: self.dbReadQueueKey) != nil,
+                  self.readerDb === db,
+                  sqlite3_get_autocommit(db.handle) != 0,
+                  sqlite3_txn_state(db.handle, "main") == SQLITE_TXN_NONE,
+                  let version = try? db.scalar("PRAGMA main.data_version") as? Int64 else {
+                return try db.scalar(table.count)
+            }
+            if let cached = self.readerPresentationCount, cached.dataVersion == version {
+                return cached.count
+            }
+
+            let count = try db.scalar(table.count)
+            if (try? db.scalar("PRAGMA main.data_version") as? Int64) == version {
+                self.readerPresentationCount = (version, count)
+            }
+            return count
         } ?? 0
     }
 }

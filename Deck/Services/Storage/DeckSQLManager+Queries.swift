@@ -628,7 +628,12 @@ extension DeckSQLManager {
         return (rowIds, previousBlobPaths)
     }
 
-    func insert(item: ClipboardItem, scheduleSemanticEmbedding: Bool = true) async -> Int64 {
+    func insert(
+        item: ClipboardItem,
+        scheduleSemanticEmbedding: Bool = true,
+        expectedStorageGeneration: UInt64? = nil
+    ) async -> Int64 {
+        if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
         let requiresLease = needsBlobLease(for: item)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
         guard item.blobPath == nil || lease != nil else { return -1 }
@@ -638,15 +643,18 @@ extension DeckSQLManager {
         let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
             guard let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return (-1, false) }
+            if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return (-1, false) }
             return try self.insertPreparedPayload(payload, using: db, table: table)
         }
 
         guard let result, result.rowId > 0 else { return -1 }
+        if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
 
         // Invalidate only this id in the search cache (cheaper than nuking everything).
         invalidateSearchCache(ids: [result.rowId])
 
         await log.debug("Inserted item with id: \(result.rowId)")
+        if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
         if scheduleSemanticEmbedding,
            shouldScheduleSemanticEmbedding(for: payload) {
             scheduleSemanticEmbeddingUpdate(id: result.rowId, searchText: payload.searchTextPlain)
@@ -743,6 +751,7 @@ extension DeckSQLManager {
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
             try db.run(table.delete())
+            dbPathLock.withLock { storageGeneration &+= 1 }
             return directory
         } ?? nil
         if storageDirectory != nil {
@@ -770,6 +779,23 @@ extension DeckSQLManager {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }
         return result
+    }
+
+    nonisolated func recordPasteTimestamp(id: Int64, uniqueId: String, timestamp: Int64) {
+        let generation = currentStorageGeneration
+        // Submit timestamps in the same order as the paste calls.
+        dbQueue.async { [weak self] in
+            guard let self, self.currentStorageGeneration == generation else { return }
+            self.withDB {
+                guard let db = self.db, let table = self.table else { return }
+                var identity = Col.uniqueId == uniqueId
+                if self.pendingUniqueIdBackfill[id] == uniqueId {
+                    identity = identity || Col.uniqueId == ""
+                }
+                let query = table.filter(Col.id == id && identity && Col.ts != timestamp)
+                _ = try db.run(query.update(Col.ts <- timestamp))
+            }
+        }
     }
 
     func update(id: Int64, item: ClipboardItem) async {
@@ -1011,44 +1037,43 @@ extension DeckSQLManager {
     /// Updates an item's searchText (mainly from OCR / file-index backfill).
     /// The FTS index follows automatically via the ClipboardHistory_au trigger.
     /// Uses the background DB queue by default so it does not compete with user interaction for CPU.
-    func updateSearchText(id: Int64, searchText: String, useBackgroundQueue: Bool = true) async {
-        let isReady: Bool = useBackgroundQueue
-            ? syncOnDBBackgroundQueue({ db != nil && table != nil })
-            : syncOnDBQueue({ db != nil && table != nil })
-
-        guard isReady else {
-            await log.error("OCR DB: Database not initialized")
-            return
+    @discardableResult
+    func updateSearchText(
+        id: Int64, searchText: String, useBackgroundQueue: Bool = true,
+        matching identity: OCRItemIdentity? = nil
+    ) async -> Bool {
+        let isCurrent: @Sendable () -> Bool = {
+            guard let identity else { return true }
+            return identity.id == id && identity.storageGeneration == self.currentStorageGeneration &&
+                identity.isEncrypted == DeckUserDefaults.securityModeEnabled
         }
-
-        await log.info("OCR DB: Updating searchText for item \(id), text length: \(searchText.count)")
+        guard isCurrent(), identity == nil || !encryptionMigrationInProgress else { return false }
 
         guard let textToStore = encryptString(searchText) else {
             await log.error("OCR DB: Failed to encrypt searchText for item \(id)")
-            return
+            return false
         }
 
+        let update: () throws -> Int = {
+            guard isCurrent(), let db = self.db, let table = self.table else { return 0 }
+            var filter = Col.id == id
+            if let identity {
+                filter = filter && (Col.uniqueId == identity.uniqueId) && (Col.isEncrypted == identity.isEncrypted)
+            }
+            return try db.run(table.filter(filter).update(Col.searchText <- textToStore))
+        }
         let count: Int? = useBackgroundQueue
-            ? await withDBAsyncBackground({
-                guard let db = self.db, let table = self.table else { return 0 }
-                let query = table.filter(Col.id == id)
-                let update = query.update(Col.searchText <- textToStore)
-                return try db.run(update)
-            })
-            : await withDBAsync({
-                guard let db = self.db, let table = self.table else { return 0 }
-                let query = table.filter(Col.id == id)
-                let update = query.update(Col.searchText <- textToStore)
-                return try db.run(update)
-            })
-
-        if let count {
-            await log.info("OCR DB: Successfully updated searchText for \(count) items (FTS auto-synced via trigger)")
-            invalidateSearchCache(ids: [id])
-            scheduleSemanticEmbeddingUpdate(id: id, searchText: searchText)
-        } else {
+            ? await withDBAsyncBackground(update)
+            : await withDBAsync(update)
+        guard let count else {
             await log.error("OCR DB: Failed to update searchText for item \(id)")
+            return false
         }
+        guard count > 0, isCurrent(), identity == nil || !encryptionMigrationInProgress else { return false }
+
+        invalidateSearchCache(ids: [id])
+        scheduleSemanticEmbeddingUpdate(id: id, searchText: searchText)
+        return true
     }
 
     func search(

@@ -8,8 +8,9 @@ import Carbon
 extension HistoryListView {
     // MARK: - Horizontal Scroll Content
 
-    func horizontalScrollContent(proxy: ScrollViewProxy) -> some View {
+    func horizontalScrollContent() -> some View {
         let items = displayItems
+        let publication = dataStore.searchPublicationSerial
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
 
         return ScrollView(.horizontal, showsIndicators: false) {
@@ -37,6 +38,7 @@ extension HistoryListView {
                     horizontalCard(
                         for: item,
                         at: index,
+                        publication: publication,
                         quickPasteNumbers: quickPasteNumbers,
                         trailingSpacing: isLast ? 0 : Const.cardSpace
                     )
@@ -57,12 +59,6 @@ extension HistoryListView {
         .scrollContentBackground(.hidden)
         // The cards' soft shadows reach past the 4pt vertical padding; let them draw instead of cutting them off.
         .scrollClipDisabled()
-        .onChange(of: selectedId) { _, newId in
-            handleSelectionChange(to: newId, proxy: proxy)
-        }
-        .onChange(of: scrollRequestToken) { _, _ in
-            scrollToItem(id: selectedId, proxy: proxy)
-        }
         .onChange(of: pasteQueue.isQueueMode) { _, _ in
             refreshDisplayItems()
         }
@@ -70,8 +66,9 @@ extension HistoryListView {
 
     // MARK: - Vertical Scroll Content
 
-    func verticalScrollContent(proxy: ScrollViewProxy) -> some View {
+    func verticalScrollContent() -> some View {
         let items = displayItems
+        let publication = dataStore.searchPublicationSerial
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
 
         return ScrollView(.vertical, showsIndicators: false) {
@@ -92,7 +89,7 @@ extension HistoryListView {
                 }
 
                 ForEach(IndexedCollection(items), id: \.element.id) { index, item in
-                    verticalRow(for: item, at: index, quickPasteNumbers: quickPasteNumbers)
+                    verticalRow(for: item, at: index, publication: publication, quickPasteNumbers: quickPasteNumbers)
                 }
 
                 Color.clear
@@ -112,13 +109,12 @@ extension HistoryListView {
                 }
             )
         }
+        .transaction(value: publication) { transaction in
+            if #available(macOS 15.0, *) {
+                transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            }
+        }
         .scrollContentBackground(.hidden)
-        .onChange(of: selectedId) { _, newId in
-            handleSelectionChange(to: newId, proxy: proxy)
-        }
-        .onChange(of: scrollRequestToken) { _, _ in
-            scrollToItem(id: selectedId, proxy: proxy)
-        }
         .onChange(of: pasteQueue.isQueueMode) { _, _ in
             refreshDisplayItems()
         }
@@ -128,6 +124,7 @@ extension HistoryListView {
     func horizontalCard(
         for item: ClipboardItem,
         at index: Int,
+        publication: UInt64,
         quickPasteNumbers: [ClipboardItem.ID: Int],
         trailingSpacing: CGFloat
     ) -> some View {
@@ -159,17 +156,15 @@ extension HistoryListView {
                 handleTap(on: item)
             }
         }
-        .onAppear {
-            if shouldLoadMore(at: index) {
-                dataStore.loadNextPage()
-            }
-        }
+        .background { paginationVisibility(at: index, axis: .horizontal, publication: publication) }
+        .onAppear { requestAutomaticPage(at: index, publication: publication) }
     }
 
     @ViewBuilder
     func verticalRow(
         for item: ClipboardItem,
         at index: Int,
+        publication: UInt64,
         quickPasteNumbers: [ClipboardItem.ID: Int]
     ) -> some View {
         let isItemSelected = selectedId == item.id
@@ -185,10 +180,61 @@ extension HistoryListView {
         .onTapGesture {
             handleTap(on: item)
         }
-        .onAppear {
-            if shouldLoadMore(at: index) {
-                dataStore.loadNextPage()
-            }
+        .background { paginationVisibility(at: index, axis: .vertical, publication: publication) }
+        .onAppear { requestAutomaticPage(at: index, publication: publication) }
+    }
+
+    func allowPagingForCurrentPublication() {
+        let publication = dataStore.searchPublicationSerial
+        if pagingReadyPublication != publication {
+            pagingReadyPublication = publication
+            deferredPagingPublication = dataStore.hasMoreData ? publication : nil
         }
+    }
+
+    func requestAutomaticPage(at index: Int, publication: UInt64) {
+        guard publication == dataStore.searchPublicationSerial, pagingReadyPublication == publication,
+              shouldLoadMore(at: index) else { return }
+        guard dataStore.isPanelActive, !dataStore.isLoading else {
+            if deferredPagingPublication != publication {
+                deferredPagingPublication = publication
+            }
+            return
+        }
+        if deferredPagingPublication != nil {
+            deferredPagingPublication = nil
+        }
+        dataStore.loadNextPage()
+    }
+
+    @ViewBuilder
+    func paginationVisibility(at index: Int, axis: Axis, publication: UInt64) -> some View {
+        // Lazy rows can appear at the old offset before the first item of a new result is visible.
+        if index == 0, pagingReadyPublication != publication {
+            Color.clear
+                .onGeometryChange(for: UInt64?.self) { geometry in
+                    Self.isVisibleInHistoryViewport(geometry, axis: axis) ? publication : nil
+                } action: { visiblePublication in
+                    if visiblePublication == dataStore.searchPublicationSerial {
+                        allowPagingForCurrentPublication()
+                    }
+                }
+        } else if deferredPagingPublication == publication, shouldLoadMore(at: index) {
+            let ready = pagingReadyPublication == publication && dataStore.isPanelActive && !dataStore.isLoading
+            Color.clear
+                .onGeometryChange(for: Bool.self) { geometry in
+                    ready && Self.isVisibleInHistoryViewport(geometry, axis: axis)
+                } action: { visible in
+                    if visible, deferredPagingPublication == publication {
+                        requestAutomaticPage(at: index, publication: publication)
+                    }
+                }
+        }
+    }
+
+    nonisolated static func isVisibleInHistoryViewport(_ geometry: GeometryProxy, axis: Axis) -> Bool {
+        guard let bounds = geometry.bounds(of: .scrollView(axis: axis)) else { return false }
+        let frame = geometry.frame(in: .scrollView(axis: axis))
+        return frame.intersects(CGRect(origin: .zero, size: bounds.size))
     }
 }

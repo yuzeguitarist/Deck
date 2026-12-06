@@ -213,13 +213,21 @@ def alias(value, salt):
                  for i, char in enumerate(value))
 
 
-def type_aliases(names, salt):
+def alias_candidates(value, salt):
+    yield alias(value, salt)
+    for attempt in range(1, 1024):
+        yield alias(value, salt + b"\0retry" + attempt.to_bytes(4, "big"))
+
+
+def reflection_base(value):
+    return value.decode("utf-8").removeprefix("$__lazy_storage_$_").lstrip("_")
+
+
+def type_aliases(names, salt, fields=()):
     aliases, used = {}, set(names)
     for name in sorted(names):
-        for attempt in range(1024):
-            candidate_salt = salt if attempt == 0 else salt + b"\0retry" + attempt.to_bytes(4, "big")
-            candidate = alias(name, candidate_salt)
-            if candidate not in used:
+        for candidate in alias_candidates(name, salt):
+            if candidate not in used and reflection_base(candidate) not in fields:
                 aliases[name] = candidate
                 used.add(candidate)
                 break
@@ -232,10 +240,22 @@ def plan(data, types, fields, ivars=()):
     edits, stats = {}, {}
     type_bytes = {name.encode() for name in types}
     for image in images(data):
-        aliases = type_aliases(type_bytes, image.uuid)
+        aliases = type_aliases(type_bytes, image.uuid, fields)
 
         def replace(off, value, category):
-            replacement = aliases.get(value, alias(value, image.uuid))
+            replacement = aliases.get(value)
+            if replacement is None:
+                if reflection_base(value) in fields:
+                    # Preserve a common alias for the same raw label across sections.
+                    for candidate in alias_candidates(value, image.uuid):
+                        if reflection_base(candidate) not in fields:
+                            replacement = candidate
+                            break
+                    else:
+                        raise ValueError("unable to generate private reflection alias")
+                    aliases[value] = replacement
+                else:
+                    replacement = alias(value, image.uuid)
             if replacement == value:
                 raise ValueError("unchanged private name")
             for index, byte in enumerate(replacement):
@@ -253,9 +273,7 @@ def plan(data, types, fields, ivars=()):
             if section == b"__swift5_reflstr":
                 cursor = 0
                 for value in segment.split(b"\0"):
-                    decoded = value.decode("utf-8")
-                    base = decoded.removeprefix("$__lazy_storage_$_").lstrip("_")
-                    if base in fields:
+                    if reflection_base(value) in fields:
                         replace(off + cursor, value, "reflection_labels")
                     cursor += len(value) + 1
             elif section == b"__objc_methname":

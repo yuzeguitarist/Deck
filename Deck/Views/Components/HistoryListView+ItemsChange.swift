@@ -14,7 +14,8 @@ extension HistoryListView {
         if interaction.suppressNextItemsChangeSelection {
             interaction.suppressNextItemsChangeSelection = false
         }
-        defer { interaction.appliedSearchPublication = searchPublication }
+        interaction.appliedSearchPublication = searchPublication
+        guard dataStore.isPanelVisibleOrPresenting else { return }
 
         pruneHorizontalRemovalState()
 
@@ -22,19 +23,41 @@ extension HistoryListView {
         let isListTail = dataStore.lastChangeType == .listTail
         let isListHead = dataStore.lastChangeType == .listHead
         let isTailWindow = isListTail || dataStore.lastChangeType == .loadPrevious
+        let selectsFirstItem = didPublishSearch || dataStore.lastChangeType == .reset
         let shouldReorder = DeckUserDefaults.contextAwareEnabled &&
             trimmedQuery.isEmpty &&
             !pasteQueue.isQueueMode &&
             !isTailWindow
         if shouldReorder {
-            refreshDisplayItems(allowSelectionRepair: !suppressAutomaticSelection)
+            refreshDisplayItems(allowSelectionRepair: !suppressAutomaticSelection && !selectsFirstItem)
         } else if !orderedItems.isEmpty || contextSnapshot != nil {
             orderedItems = []
             contextSnapshot = nil
         }
         guard !suppressAutomaticSelection else { return }
 
-        if didPublishSearch || dataStore.lastChangeType == .search || dataStore.lastChangeType == .reset {
+        if didPublishSearch {
+            interaction.scrollTask?.cancel()
+            interaction.previousPageLoadTask?.cancel()
+            interaction.listJumpTask?.cancel()
+            interaction.lastSelectionWasRepeating = false
+            interaction.pendingSelectionScrollDelay = nil
+            interaction.suppressNextSelectionScroll = false
+            interaction.lastTapId = nil
+            let firstId = displayItems.first?.id
+            let selection = firstId.map(Optional.some)
+            interaction.pendingSearchScroll = firstId.map { (searchPublication, $0, scrollRequestToken + 1) }
+            if selectedId != selection {
+                selectedId = selection
+            }
+            if firstId != nil {
+                requestScrollToSelection()
+            }
+            syncPreviewWithSelection(selection)
+            return
+        }
+
+        if selectsFirstItem {
             let firstId = displayItems.first?.id
             if selectedId == firstId {
                 requestScrollToSelection()

@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import CryptoKit
 import Dispatch
 import Observation
 @preconcurrency import SQLite
@@ -11,19 +12,30 @@ extension DeckDataStore {
         typeFilter: [String]?,
         tagId: Int,
         limit: Int,
-        projectFirstPage: Bool
+        projectFirstPage: Bool,
+        encryptedScope: UInt64?
     ) async -> KeywordResults {
         let semantic = SemanticSearchService.shared
         let normalizedQuery = SemanticSearchService.normalizedSemanticText(keyword)
         let tag = tagId == -1 ? nil : tagId
-        guard let queryVector = await semantic.queryVector(for: normalizedQuery) else {
-            guard !Task.isCancelled else { return KeywordResults(items: []) }
+        let securityMode = encryptedScope != nil
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let isCurrent: @Sendable () -> Bool = { [sqlManager] in
+            sqlManager.currentStorageGeneration == storageGeneration &&
+                DeckUserDefaults.securityModeEnabled == securityMode &&
+                sqlManager.isEncryptedSearchScopeCurrent(encryptedScope)
+        }
+        let queryVector = await semantic.queryVector(for: normalizedQuery)
+        guard !Task.isCancelled, isCurrent() else {
+            return KeywordResults(items: [])
+        }
+        guard let queryVector else {
             let rows = await sqlManager.searchWithFTS(
                 keyword: keyword, typeFilter: typeFilter, tagId: tag, limit: Const.pageSize * 2
             )
+            guard isCurrent() else { return KeywordResults(items: []) }
             return KeywordResults(items: await mapRowsToItems(rows))
         }
-        guard !Task.isCancelled else { return KeywordResults(items: []) }
 
         var filter: Expression<Bool>?
         if let types = typeFilter, !types.isEmpty {
@@ -36,7 +48,7 @@ extension DeckDataStore {
 
         let effectiveLimit = max(limit, Const.pageSize)
         let literalIDs: [Int64]
-        if !DeckUserDefaults.securityModeEnabled {
+        if !securityMode {
             let candidateLimit = semantic.vectorCandidateLimit(for: effectiveLimit, query: normalizedQuery)
             // The vector and text reads use independent database readers.
             async let neighbors = sqlManager.searchVecCandidates(
@@ -47,17 +59,20 @@ extension DeckDataStore {
             )
             let (candidates, matches) = await (neighbors, literals)
             literalIDs = matches
-            guard !Task.isCancelled else { return KeywordResults(items: []) }
+            guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
             if !candidates.isEmpty {
                 let maxDistance = semantic.maxDistance(for: normalizedQuery)
                 let vectorIDs = candidates.filter { $0.distance <= maxDistance }.map(\.id)
                 let orderedIDs = fuseSemanticCandidates(vectorIDs: vectorIDs, literalIDs: literalIDs)
                 if projectFirstPage, orderedIDs.count > Const.pageSize,
-                   let window = await projectHybridWindow(orderedIDs, keyword: keyword, filter: filter, limit: effectiveLimit) {
+                   let window = await projectHybridWindow(orderedIDs, keyword: keyword, filter: filter, limit: effectiveLimit),
+                   isCurrent() {
                     return window
                 }
-                let items = await hydrateHybridResults(orderedIDs, filter: filter, keyword: keyword, limit: effectiveLimit)
-                return KeywordResults(items: items)
+                return await hydrateHybridResults(
+                    orderedIDs, filter: filter, keyword: keyword, titleKeyword: projectFirstPage ? keyword : nil,
+                    limit: effectiveLimit, securityMode: securityMode, isCurrent: isCurrent
+                )
             }
         } else {
             literalIDs = await sqlManager.searchFTS(
@@ -65,23 +80,34 @@ extension DeckDataStore {
             )
         }
 
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
         let rows = await sqlManager.fetchListPage(filter: filter, limit: effectiveLimit, cursor: nil)
-        let candidates = await mapRowsToItems(rows)
-        let embeddingMap = await sqlManager.fetchSemanticEmbeddings(for: candidates)
-        let ranked = await semantic.rank(
-            query: keyword,
-            items: candidates,
-            limit: effectiveLimit,
-            precomputedEmbeddings: embeddingMap
-        ) { [weak sqlManager] id, textHash, vector in
-            sqlManager?.scheduleSemanticEmbeddingStore(id: id, textHash: textHash, vector: vector)
-        }
-        guard !literalIDs.isEmpty else { return KeywordResults(items: ranked) }
-        let orderedIDs = fuseSemanticCandidates(vectorIDs: ranked.compactMap(\.id), literalIDs: literalIDs)
-        let items = await hydrateHybridResults(
-            orderedIDs, filter: filter, keyword: keyword, limit: effectiveLimit, prepared: ranked
+        let candidates = await sqlManager.prepareSemanticCandidates(
+            in: rows, securityMode: securityMode, isCurrent: isCurrent
         )
-        return KeywordResults(items: items)
+        let vectorIDs = await semantic.rank(
+            normalizedQuery: normalizedQuery, queryVector: queryVector, candidates: candidates,
+            limit: effectiveLimit,
+            loadEmbeddings: { [sqlManager] expectedHashes in
+                await sqlManager.fetchSemanticEmbeddings(
+                    expectedHashes: expectedHashes, securityMode: securityMode, isCurrent: isCurrent
+                )
+            },
+            isCurrent: isCurrent,
+            storeEmbedding: { [sqlManager] id, textHash, vector in
+                sqlManager.scheduleSemanticEmbeddingStore(id: id, textHash: textHash, vector: vector, isCurrent: isCurrent)
+            }
+        )
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+        let orderedIDs = fuseSemanticCandidates(vectorIDs: vectorIDs, literalIDs: literalIDs)
+        let prepared = Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (Int64, Row)? in
+            (try? row.get(Col.id)).map { ($0, row) }
+        })
+        return await hydrateHybridResults(
+            orderedIDs, filter: filter, keyword: literalIDs.isEmpty ? nil : keyword,
+            titleKeyword: projectFirstPage ? keyword : nil, limit: effectiveLimit,
+            securityMode: securityMode, isCurrent: isCurrent, prepared: prepared
+        )
     }
 
     private func projectHybridWindow(
@@ -112,27 +138,103 @@ extension DeckDataStore {
         return prioritizeTitleMatches(Array(ranked.prefix(limit)), keyword: keyword, useRegex: false) { $0.title }.map(\.id)
     }
 
+    @concurrent
+    nonisolated static func rankHybridRows(
+        _ rows: [Row], keyword: String?, titleKeyword: String?, limit: Int, securityMode: Bool,
+        isCurrent: @Sendable () -> Bool,
+        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
+    ) async -> [(id: Int64, row: Row)]? {
+        let semantic = SemanticSearchService.shared
+        let rawQuery = keyword?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let queryKey = rawQuery.isEmpty || rows.count < 2 ? "" : semantic.lexicalMatchKey(for: rawQuery)
+        let ranksBody = !queryKey.isEmpty
+        typealias RankedRow = (id: Int64, row: Row, title: String?)
+        var matches = [[RankedRow]](repeating: [], count: 5)
+        var key: SymmetricKey?
+
+        func ciphertext(_ text: String?) -> Data? {
+            guard let text, text.utf8.count >= 38,
+                  let data = Data(base64Encoded: text), data.count >= 28 else { return nil }
+            return data
+        }
+
+        func decrypt(_ raw: String, _ encrypted: Data?) -> String {
+            guard let key, let encrypted, let data = SecurityService.decryptWithKeySilently(encrypted, using: key),
+                  let decoded = String(data: data, encoding: .utf8) else { return raw }
+            return decoded
+        }
+
+        for row in rows {
+            guard !Task.isCancelled, isCurrent() else { return nil }
+            guard let fields = try? DeckSQLManager.ClipboardRowFields(row) else { continue }
+            var title = (ranksBody || titleKeyword != nil) ? (try? row.get(Col.customTitle)) ?? nil : nil
+            var text = fields.searchText
+            var appName = fields.appName
+            if securityMode || (try? row.get(Col.isEncrypted)) == true {
+                let encryptedTitle = ciphertext(title)
+                let encryptedText = ranksBody ? ciphertext(text) : nil
+                let encryptedApp = ranksBody ? ciphertext(appName) : nil
+                if key == nil, encryptedTitle != nil || encryptedText != nil || encryptedApp != nil {
+                    key = await loadKey()
+                    guard !Task.isCancelled, isCurrent(), key != nil else { return nil }
+                }
+                title = title.map { decrypt($0, encryptedTitle) }
+                text = decrypt(text, encryptedText)
+                appName = decrypt(appName, encryptedApp)
+            }
+            title = ClipboardItem.normalizedCustomTitle(title)
+            let strength = ranksBody
+                ? semantic.lexicalMatchStrength(queryKey: queryKey, rawQuery: rawQuery, text: text,
+                                                title: title, appName: appName)
+                : 0
+            matches[strength].append((fields.id, row, titleKeyword == nil ? nil : title))
+        }
+        guard !Task.isCancelled, isCurrent() else { return nil }
+        // Scores are integers from 0 to 4. Each bucket preserves fusion order for ties.
+        var ranked = Array(matches.reversed().joined().prefix(limit))
+        if let titleKeyword {
+            ranked = prioritizeTitleMatches(ranked, keyword: titleKeyword, useRegex: false) { $0.title }
+        }
+        return ranked.map { ($0.id, $0.row) }
+    }
+
     private func hydrateHybridResults(
-        _ orderedIDs: [Int64], filter: Expression<Bool>?,
-        keyword: String, limit: Int, prepared: [ClipboardItem] = []
-    ) async -> [ClipboardItem] {
-        guard !Task.isCancelled else { return [] }
-        var itemsByID: [Int64: ClipboardItem] = [:]
-        itemsByID.reserveCapacity(orderedIDs.count)
-        for item in prepared {
-            if let id = item.id { itemsByID[id] = item }
+        _ orderedIDs: [Int64], filter: Expression<Bool>?, keyword: String?, titleKeyword: String?,
+        limit: Int, securityMode: Bool, isCurrent: @Sendable () -> Bool, prepared: [Int64: Row] = [:]
+    ) async -> KeywordResults {
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+        let missing = orderedIDs.filter { prepared[$0] == nil }
+        let rows = await sqlManager.fetchRowsByIdsUnordered(ids: missing, filter: filter)
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+        var rowsByID = prepared
+        for row in rows {
+            if let id = try? row.get(Col.id) { rowsByID[id] = row }
         }
-        let missingIDs = orderedIDs.filter { itemsByID[$0] == nil }
-        let rows = await sqlManager.fetchRowsByIdsUnordered(ids: missingIDs, filter: filter)
-        for item in await mapRowsToItems(rows) {
-            if let id = item.id { itemsByID[id] = item }
+        let orderedRows = orderedIDs.compactMap { rowsByID[$0] }
+        if keyword != nil || titleKeyword != nil,
+           let ranked = await Self.rankHybridRows(
+               orderedRows, keyword: keyword, titleKeyword: titleKeyword, limit: limit,
+               securityMode: securityMode, isCurrent: isCurrent
+           ) {
+            guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+            let projectsWindow = titleKeyword != nil && ranked.count > Const.pageSize
+            let visible = projectsWindow ? ranked.prefix(Const.pageSize) : ranked[...]
+            let items = await mapRowsToItems(visible.map(\.row))
+            guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+            if items.count == visible.count {
+                return KeywordResults(items: items, orderedIDs: projectsWindow ? ranked.map(\.id) : nil)
+            }
         }
-        guard !Task.isCancelled else { return [] }
-        let ordered = orderedIDs.compactMap { itemsByID[$0] }
+
+        // If a read-only key lookup failed, keep the mapper's existing key behavior.
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+        let ordered = await mapRowsToItems(orderedRows)
+        guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
+        guard let keyword else { return KeywordResults(items: Array(ordered.prefix(limit))) }
         let ranked = SemanticSearchService.shared.rerankByLexicalMatch(ordered, keyword: keyword) {
             ($0.searchText, $0.displayTitle, $0.appName)
         }
-        return Array(ranked.prefix(limit))
+        return KeywordResults(items: Array(ranked.prefix(limit)))
     }
 
     private func fuseSemanticCandidates(vectorIDs: [Int64], literalIDs: [Int64]) -> [Int64] {

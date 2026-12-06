@@ -6,6 +6,31 @@ import AppKit
 import Carbon
 
 extension HistoryListView {
+    struct SelectionScrollUpdate: Equatable {
+        let id: ClipboardItem.ID?
+        let token: Int
+    }
+
+    var selectionScrollUpdate: SelectionScrollUpdate {
+        SelectionScrollUpdate(id: selectedId, token: scrollRequestToken)
+    }
+
+    func handleSelectionScrollUpdate(from old: SelectionScrollUpdate, to update: SelectionScrollUpdate,
+                                     proxy: ScrollViewProxy) {
+        guard update == selectionScrollUpdate else { return }
+        if let reset = interaction.pendingSearchScroll {
+            interaction.pendingSearchScroll = nil
+            if reset.publication == dataStore.searchPublicationSerial, reset.id == update.id, reset.token == update.token {
+                scrollToItem(id: reset.id, proxy: proxy, resettingSearch: true)
+                return
+            }
+        }
+        if old.id != update.id {
+            handleSelectionChange(to: update.id, proxy: proxy)
+        } else if old.token != update.token {
+            scrollToItem(id: update.id, proxy: proxy)
+        }
+    }
     
     func handleVimDKey() -> NSEvent? {
         guard vm.focusArea == .history else { return nil }
@@ -41,7 +66,7 @@ extension HistoryListView {
         return nil
     }
 
-    func scrollToItem(id: ClipboardItem.ID?, proxy: ScrollViewProxy) {
+    func scrollToItem(id: ClipboardItem.ID?, proxy: ScrollViewProxy, resettingSearch: Bool = false) {
         guard let id = id else {
             interaction.lastSelectionWasRepeating = false
             return
@@ -49,7 +74,7 @@ extension HistoryListView {
         let items = displayItems
         guard let first = items.first?.id,
               let last = items.last?.id,
-              items.contains(where: { $0.id == id }) else {
+              id == first || id == last || items.contains(where: { $0.id == id }) else {
             interaction.lastSelectionWasRepeating = false
             return
         }
@@ -86,9 +111,10 @@ extension HistoryListView {
             }
         }
 
-        let shouldAnimate = !interaction.lastSelectionWasRepeating
+        let publication = dataStore.searchPublicationSerial
+        let shouldAnimate = !resettingSearch && !interaction.lastSelectionWasRepeating
         interaction.lastSelectionWasRepeating = false
-        let scrollDelay = interaction.pendingSelectionScrollDelay
+        let scrollDelay = resettingSearch ? nil : interaction.pendingSelectionScrollDelay
         interaction.pendingSelectionScrollDelay = nil
 
         interaction.scrollTask?.cancel()
@@ -97,8 +123,12 @@ extension HistoryListView {
             if let scrollDelay {
                 try? await Task.sleep(nanoseconds: UInt64(scrollDelay * 1_000_000_000))
             }
-            guard !Task.isCancelled, selectedId == id else { return }
-            if shouldAnimate {
+            guard !Task.isCancelled, selectedId == id, dataStore.searchPublicationSerial == publication else { return }
+            if resettingSearch {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction, performScroll)
+            } else if shouldAnimate {
                 withAnimation(.easeOut(duration: 0.2)) {
                     performScroll()
                 }
@@ -126,7 +156,7 @@ extension HistoryListView {
 
     func syncPreviewWithSelection(_ id: ClipboardItem.ID?) {
         guard isPreviewOpen else { return }
-        guard interaction.deferredPreviewSelectionId != id else { return }
+        guard id == nil || interaction.deferredPreviewSelectionId != id else { return }
 
         cancelPreviewUpdateTask()
 

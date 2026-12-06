@@ -166,7 +166,9 @@ extension ClipItemCardView {
             nextState.isMarkdown = cached.isMarkdown
             nextState.containsLaTeX = cached.containsLaTeX
             nextState.calculationResult = cached.calculationResult
-            smartState = nextState
+            if nextState.hasSmartContent || smartState.hasSmartContent || smartState.isLoading {
+                smartState = nextState
+            }
         }
     }
 
@@ -316,9 +318,11 @@ extension ClipItemCardView {
                     if let paths = item.filePaths {
                         ForEach(paths.prefix(3), id: \.self) { path in
                             HStack(spacing: Const.space8) {
-                                Image(nsImage: cachedIcon(for: path))
-                                    .resizable()
-                                    .frame(width: 24, height: 24)
+                                HistoryFileIcon(path: path) {
+                                    Image(systemName: "doc")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(width: 24, height: 24)
 
                                 Text(URL(fileURLWithPath: path).lastPathComponent)
                                     .font(.system(size: 11 + contentFontIncrease))

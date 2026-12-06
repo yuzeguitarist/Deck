@@ -316,9 +316,11 @@ extension HistoryListView {
             case KeyCode.a:
                 // Emacs: line start -> the true newest page in the database (mirrors Ctrl+E; after Ctrl+E the DB head page must be reloaded, or the list stays stuck in a tail slice)
                 interaction.listJumpTask?.cancel()
+                let searchSerial = dataStore.searchSerial
                 interaction.listJumpTask = Task { @MainActor in
+                    guard !Task.isCancelled, dataStore.searchSerial == searchSerial else { return }
                     let ok = await dataStore.jumpToTrueListHead()
-                    if ok, !Task.isCancelled {
+                    if ok, !Task.isCancelled, dataStore.searchSerial == searchSerial {
                         handleItemsChanged()
                     }
                 }
@@ -326,9 +328,11 @@ extension HistoryListView {
             case KeyCode.e:
                 // Emacs: line end -> the true last page in the database (single query, no intermediate pages scanned)
                 interaction.listJumpTask?.cancel()
+                let searchSerial = dataStore.searchSerial
                 interaction.listJumpTask = Task { @MainActor in
+                    guard !Task.isCancelled, dataStore.searchSerial == searchSerial else { return }
                     let ok = await dataStore.jumpToTrueListTail()
-                    if ok, !Task.isCancelled {
+                    if ok, !Task.isCancelled, dataStore.searchSerial == searchSerial {
                         // `onChange(items)` may not fire when the content is unchanged, so refresh orderedItems and move selection to the end explicitly
                         handleItemsChanged()
                     }

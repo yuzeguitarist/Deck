@@ -106,12 +106,14 @@ extension DeckDataStore {
         return ordered
     }
 
-    func scheduleSearchMemoryTrim(includesWriterMap: Bool) {
+    func scheduleSearchMemoryTrim(includesWriterMap: Bool, onlyWhileClosed: Bool = false) {
+        if searchMemoryTrimTask == nil || !onlyWhileClosed {
+            searchMemoryTrimIsCloseOnly = onlyWhileClosed
+        }
         searchWriterMapNeedsTrim = searchWriterMapNeedsTrim || includesWriterMap
         searchMemoryTrimDeadline = .now + .seconds(1)
         guard searchMemoryTrimTask == nil else { return }
-        // Keep one sleeper across queries. Cancelling and replacing it on each
-        // result wakes the old task even though it has no maintenance to do.
+        // Keep one sleeper across queries and panel closes.
         searchMemoryTrimTask = Task(priority: .utility) { [weak self] in
             while let deadline = self?.searchMemoryTrimDeadline {
                 do {
@@ -121,15 +123,27 @@ extension DeckDataStore {
                 }
                 guard !Task.isCancelled, let self else { return }
                 guard self.searchMemoryTrimDeadline == deadline else { continue }
-                if self.isLoading {
+                if self.searchMemoryTrimIsCloseOnly && self.isPanelVisibleOrPresenting {
+                    self.cancelCloseOnlySearchMemoryTrim()
+                    return
+                }
+                if self.isLoading || self.isPanelPresenting {
                     self.searchMemoryTrimDeadline = .now + .seconds(1)
                     continue
                 }
                 self.searchMemoryTrimTask = nil
+                self.searchMemoryTrimIsCloseOnly = false
                 await self.trimSearchDatabaseMemory()
                 return
             }
         }
+    }
+
+    func cancelCloseOnlySearchMemoryTrim() {
+        guard searchMemoryTrimIsCloseOnly else { return }
+        searchMemoryTrimTask?.cancel()
+        searchMemoryTrimTask = nil
+        searchMemoryTrimIsCloseOnly = false
     }
 
     func trimSearchDatabaseMemory() async {
@@ -164,13 +178,15 @@ extension DeckDataStore {
             return
         }
 
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let encryptedScope = sqlManager.encryptedSearchScope
         isLoading = true
         searchCacheTask?.cancel()
         searchCacheTask = Task { [weak self] in
             guard let self else { return }
             defer { if !Task.isCancelled { self.isLoading = false } }
 
-            guard let matches = await self.searchKeywordResults(
+            let matches = await self.searchKeywordResults(
                 keyword: context.keyword,
                 searchPattern: searchPattern,
                 isExplicitRegex: isExplicitRegex,
@@ -179,14 +195,16 @@ extension DeckDataStore {
                 ruleFilters: context.ruleFilters,
                 mode: context.mode,
                 candidateLimit: nextLimit
-            ) else {
-                self.hasMoreData = false
-                return
-            }
+            )
 
             guard !Task.isCancelled else { return }
             guard self.isPanelActive else { return }
-            guard self.lastSearchContext == context else { return }
+            guard self.lastSearchContext == context, self.sqlManager.currentStorageGeneration == storageGeneration,
+                  self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
+            guard let matches else {
+                self.hasMoreData = false
+                return
+            }
 
             let results = matches.items
             guard results.count >= self.searchResultCount, results.count > currentOffset else {

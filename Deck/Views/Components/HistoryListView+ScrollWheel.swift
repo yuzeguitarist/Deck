@@ -40,6 +40,10 @@ extension HistoryListView {
             interaction.resetRoutedScroll()
             return event
         }
+        if pagingReadyPublication != dataStore.searchPublicationSerial,
+           event.momentumPhase.isEmpty, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+            allowPagingForCurrentPublication()
+        }
 
         // Vertical mode: let the ScrollView handle vertical scrolling naturally; do not intercept.
         if vm.layoutMode == .vertical {
@@ -186,6 +190,7 @@ extension HistoryListView {
         guard currentOriginX <= prefetchThreshold else { return }
 
         let oldDocumentWidth = documentView.bounds.width
+        let searchSerial = dataStore.searchSerial
         interaction.previousPageLoadTask = Task { @MainActor in
             defer { interaction.previousPageLoadTask = nil }
             let didLoad = await dataStore.loadNewerPageBeforeCurrentWindow()
@@ -194,7 +199,8 @@ extension HistoryListView {
             await Task.yield()
             try? await Task.sleep(nanoseconds: 16_000_000)
 
-            guard let activeScrollView = interaction.historyScrollView,
+            guard !Task.isCancelled, dataStore.searchSerial == searchSerial,
+                  let activeScrollView = interaction.historyScrollView,
                   activeScrollView === scrollView,
                   let activeDocumentView = activeScrollView.documentView else {
                 return
@@ -224,6 +230,7 @@ extension HistoryListView {
         guard scrollView.contentView.bounds.origin.y <= prefetchThreshold else { return }
 
         let oldDocumentHeight = documentView.bounds.height
+        let searchSerial = dataStore.searchSerial
         interaction.previousPageLoadTask = Task { @MainActor in
             defer { interaction.previousPageLoadTask = nil }
             let didLoad = await dataStore.loadNewerPageBeforeCurrentWindow()
@@ -232,7 +239,8 @@ extension HistoryListView {
             await Task.yield()
             try? await Task.sleep(nanoseconds: 16_000_000)
 
-            guard let activeScrollView = interaction.historyScrollView,
+            guard !Task.isCancelled, dataStore.searchSerial == searchSerial,
+                  let activeScrollView = interaction.historyScrollView,
                   activeScrollView === scrollView,
                   let activeDocumentView = activeScrollView.documentView else {
                 return

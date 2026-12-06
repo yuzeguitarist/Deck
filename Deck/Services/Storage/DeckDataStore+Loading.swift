@@ -14,7 +14,7 @@ extension DeckDataStore {
     func setup() {
         sqlManager.setup()
         Task {
-            totalCount = await sqlManager.count()
+            applyHistoryCount(await readHistoryCount())
             if isPanelActive {
                 await loadInitialData()
             }
@@ -45,12 +45,25 @@ extension DeckDataStore {
         resetSearchCache()
 
         let pageLimit = initialPresentationPageSize
-        let rows = await sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
-        let loaded = await mapRowsToItems(rows)
-        guard !Task.isCancelled, searchSerial == startingSearchSerial else { return }
+        var rows: [Row]
+        var loaded: [ClipboardItem]
+        while true {
+            let captureSerial = captureCountRequestSerial
+            rows = await sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
+            let prepared = await sqlManager.preparePresentationItems(rows)
+            guard !Task.isCancelled, searchSerial == startingSearchSerial else { return }
+            // A capture or encryption change can invalidate this snapshot during preparation.
+            if let prepared, captureCountRequestSerial == captureSerial {
+                loaded = prepared
+                break
+            }
+        }
         paginationCursor = sqlManager.cursor(from: rows.last)
         cacheRecentItems(loaded)
-        guard isPanelActive else { return }
+        guard isPanelActive else {
+            if publishesSearchReset { isLoading = false }
+            return
+        }
 
         isLoading = false
         items = loaded
@@ -61,11 +74,10 @@ extension DeckDataStore {
             searchPublicationSerial = startingSearchSerial
         }
 
-        let count = await sqlManager.count()
+        let reading = await readHistoryCount(reusingUnchanged: publishesSearchReset)
         guard !Task.isCancelled, searchSerial == startingSearchSerial else { return }
-        totalCount = count
-        if isPanelActive, lastChangeType == .reset {
-            hasMoreData = count > items.count
+        if applyHistoryCount(reading), isPanelActive, lastChangeType == .reset {
+            hasMoreData = reading.count > items.count
         }
     }
 
@@ -156,7 +168,7 @@ extension DeckDataStore {
 
     /// iOS sync push: after the SQL insert finished off the main thread, refresh observable state (does not write to the pasteboard); branch semantics match `insertItem`.
     func applyIOSSyncInsertAfterSave(savedItem: ClipboardItem, shouldSyncToCloud: Bool) async {
-        totalCount = await sqlManager.count()
+        applyHistoryCount(await readHistoryCount())
 
         if DeckViewModel.shared.isSearching {
             updateRecentItemsCache(with: savedItem)

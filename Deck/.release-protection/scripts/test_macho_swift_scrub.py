@@ -7,7 +7,9 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import macho_swift_scrub as tool
 from macho_ivar_scrub import parse_ivar_labels
@@ -125,6 +127,26 @@ class ProtectionTests(unittest.TestCase):
         self.assertEqual(len(set(aliases.values())), len(names))
         self.assertFalse(set(aliases.values()) & names)
         self.assertTrue(all(len(name) == len(value) for name, value in aliases.items()))
+        reserved = tool.reflection_base(aliases[b"PrivateType"])
+        revised = tool.type_aliases(names, salt, {reserved})
+        self.assertNotIn(reserved, {tool.reflection_base(value) for value in revised.values()})
+
+    def test_reflection_alias_does_not_create_protected_name(self):
+        salt = b"panel-alias!" + (553_527).to_bytes(4, "big")
+        self.assertEqual(tool.alias(b"peer", salt), b"snap")
+        label = b"peer\0"
+        data = label * 2
+        image = SimpleNamespace(uuid=salt, descriptors=lambda: (), sections=(
+            (b"__swift5_reflstr", b"__TEXT", 0, len(label), 0, 0),
+            (b"__objc_methname", b"__TEXT", 0, len(label), len(label), 0),
+        ))
+        fields = {"peer", "snap"}
+        with patch.object(tool, "images", return_value=[image]):
+            edits, _ = tool.plan(data, set(), fields, fields)
+            updated = bytes(edits.get(off, byte) for off, byte in enumerate(data))
+            self.assertEqual(updated[:len(label)], updated[len(label):])
+            self.assertNotIn(tool.reflection_base(updated[:len(label) - 1]), fields)
+            self.assertEqual(tool.plan(updated, set(), fields, fields), ({}, {}))
 
     def test_support_and_benchmarks_are_not_shipping_sources(self):
         root = self.root / "source-policy"

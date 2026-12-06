@@ -76,8 +76,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private let toggleThrottleInterval: CFTimeInterval = 0.22
 
     // Defer heavier cleanup until the panel stays closed for a short moment.
-    private var deferredCleanupWorkItem: DispatchWorkItem?
-    private let deferredCleanupDelay: TimeInterval = 0.6
+    private var deferredCleanupTask: Task<Void, Never>?
 
     private var lastFocusArea: FocusArea?
     private var lastVimInsertMode: Bool?
@@ -127,7 +126,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         win.isMovableByWindowBackground = false
         win.hidesOnDeactivate = false
         win.isReleasedWhenClosed = false
-        updateCollectionBehavior(preferActiveSpace: false)
+        updateCollectionBehavior()
         win.ignoresMouseEvents = true
         win.delegate = self
         applyWindowLevelPreference()
@@ -306,43 +305,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         true
     }
 
-    private func frontmostAppLooksFullScreen(_ app: NSRunningApplication) -> Bool {
-        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
-            return false
-        }
-
-        let screenFrames = NSScreen.screens.map { $0.frame }
-        let tolerance: CGFloat = 1.0
-
-        for info in infoList {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                  pid == app.processIdentifier else { continue }
-            let layer = info[kCGWindowLayer as String] as? Int ?? 0
-            guard layer == 0 else { continue }
-            guard let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-
-            let bounds = CGRect(
-                x: boundsDict["X"] ?? 0,
-                y: boundsDict["Y"] ?? 0,
-                width: boundsDict["Width"] ?? 0,
-                height: boundsDict["Height"] ?? 0
-            )
-
-            if screenFrames.contains(where: { frame in
-                abs(frame.minX - bounds.minX) <= tolerance &&
-                abs(frame.minY - bounds.minY) <= tolerance &&
-                abs(frame.width - bounds.width) <= tolerance &&
-                abs(frame.height - bounds.height) <= tolerance
-            }) {
-                return true
-            }
-        }
-
-        return false
-    }
-
-    private func updateCollectionBehavior(preferActiveSpace _: Bool) {
+    private func updateCollectionBehavior() {
         guard let win = window else { return }
         // Keep desktop and full-screen paths consistent to reduce compositor work.
         win.collectionBehavior = [.fullScreenAuxiliary, .stationary, .moveToActiveSpace]
@@ -492,48 +455,40 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     // MARK: - Deferred Cleanup
 
     private func scheduleDeferredCleanup() {
-        deferredCleanupWorkItem?.cancel()
-
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            // Only run when the panel is still closed. This prevents heavy work from stealing frames
-            // when the user is rapidly toggling the panel.
-            guard let win = self.window, !win.isVisible else { return }
-            self.viewController.releasePanelContentForMemory()
-            ClipItemCardView.clearPanelVisualCaches()
-            PreviewOverlayView.clearPanelVisualCaches()
-            LinkMetadataService.shared.clearArtworkCaches()
-            self.dataStore.clearTransientVisualCachesForPanelDismiss()
-            PreviewWindowController.shared.releaseResources()
-            self.dataStore.purgeMissingFileItems()
-            Task { @MainActor [weak self] in
-                self?.dataStore.clearExpiredData()
-                // Return freed heap pages to the system so the closed-panel footprint
-                // actually drops; without this malloc keeps them mapped.
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard let win = self?.window, !win.isVisible else { return }
-                malloc_zone_pressure_relief(nil, 0)
+        cancelDeferredCleanup()
+        deferredCleanupTask = Task(priority: .utility) { [weak self] in
+            defer { if !Task.isCancelled { self?.deferredCleanupTask = nil } }
+            try? await Task.sleep(for: .milliseconds(600), tolerance: .milliseconds(75))
+            do {
+                guard !Task.isCancelled, let self, self.window?.isVisible == false else { return }
+                self.viewController.releasePanelContentForMemory()
+                ClipItemCardView.clearPanelVisualCaches()
+                PreviewOverlayView.clearPanelVisualCaches()
+                LinkMetadataService.shared.clearArtworkCaches()
+                self.dataStore.clearTransientVisualCachesForPanelDismiss()
+                PreviewWindowController.shared.releaseResources()
+                if !self.isAuthenticating {
+                    self.dataStore.purgeMissingFileItems()
+                    self.dataStore.clearExpiredData()
+                }
             }
+            // Return freed heap pages after the panel has stayed closed.
+            try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
+            guard !Task.isCancelled, self?.window?.isVisible == false else { return }
+            await Self.releaseAllocatorMemory()
         }
+    }
 
-        deferredCleanupWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + deferredCleanupDelay, execute: work)
+    @concurrent nonisolated private static func releaseAllocatorMemory() async {
+        guard !Task.isCancelled else { return }
+        SemanticSearchService.shared.releaseEmbeddingsForClosedPanel()
+        guard !Task.isCancelled else { return }
+        malloc_zone_pressure_relief(nil, 0)
     }
 
     private func cancelDeferredCleanup() {
-        deferredCleanupWorkItem?.cancel()
-        deferredCleanupWorkItem = nil
-    }
-
-    private func shouldPreferActiveSpace() -> Bool {
-        if let preApp, preApp.bundleIdentifier != Bundle.main.bundleIdentifier {
-            return frontmostAppLooksFullScreen(preApp)
-        }
-        if let frontmost = NSWorkspace.shared.frontmostApplication,
-           frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
-            return frontmostAppLooksFullScreen(frontmost)
-        }
-        return false
+        deferredCleanupTask?.cancel()
+        deferredCleanupTask = nil
     }
     
     func toggleWindow(_ completionHandler: (() -> Void)? = nil) {
@@ -600,12 +555,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
         
         if presented {
-            cancelDeferredCleanup()
-            // Share extensions are discovered on first use of the panel, not at launch,
-            // so an app that only sits in the menu bar never loads them.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                SystemSharingService.prewarmCachedServices()
-            }
             if let frontmost = NSWorkspace.shared.frontmostApplication,
                frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
                 pendingPreApp = frontmost
@@ -737,6 +686,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
     
     private func showPanel(win: NSWindow, animated: Bool, completionHandler: (() -> Void)?) {
+        cancelDeferredCleanup()
+        SystemSharingService.scheduleCachedServicesPrewarm()
         let startInInsertMode = DeckUserDefaults.vimNavigationEnabled && DeckUserDefaults.vimStartInInsertMode
 
         vm.resetSearchState()
@@ -767,7 +718,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // Committing updates DeckDataStore.items on the main actor and can trigger heavy SwiftUI diff/layout
         // which shows up as dropped frames on the panel's CA transform animation.
         dataStore.prepareInitialData(commitWhenReady: !animated)
-        updateCollectionBehavior(preferActiveSpace: shouldPreferActiveSpace())
+        updateCollectionBehavior()
         layoutPanel(screen: targetScreenForPanel())
         updateShadowForCurrentAppearance(on: win)
         viewController.prepareForPresentationAnimation(animated: animated)
