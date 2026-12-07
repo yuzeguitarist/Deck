@@ -61,6 +61,23 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `Updates/` | Update checks and installation |
 | `Welcome/` | First-launch guide |
 
+### Rules
+
+- Code lives in the feature it belongs to, and other features may use it. Code that
+  belongs to no feature goes to the lowest layer that can hold it.
+- Logic that needs neither UI nor app state goes to `Core/<subject>/`, with its tests in
+  `DeckTests/Unit/<subject>/`.
+- Folders are named after a subject, never after a kind of code such as `Views`,
+  `Models`, `Services` or `Helpers`. A subject has the same name in every layer:
+  `Core/AI` and `Features/AI`.
+- A file has one main type and is named after it. Extensions that cover a topic are in
+  `Type+Topic.swift`.
+- A file has at most 1,000 lines and starts with the copyright line.
+- A new feature is a new folder in `Deck/Features/` and a row in the table above.
+
+`python3 scripts/check_layout.py` checks the rules. CI and the pre-commit hook run it.
+Its `KNOWN_REFERENCES` are the remaining calls to a higher layer.
+
 ## Build
 
 Optional: copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig` to
@@ -106,6 +123,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 | Area | Check |
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| Source layout | `python3 scripts/check_layout.py` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
 | Dependency advisories | `bash scripts/dependency_audit.sh` with OSV-Scanner 2.7.1 checks tracked lockfiles and the vendored sqlite-vec upstream identity. |
@@ -143,6 +161,7 @@ cargo mutants --cargo-arg=--locked -p deckclip \
 
 ## Tools
 
+- `scripts/check_layout.py`: checks the source layout rules above.
 - `scripts/check_move_only.py`: proves a file split only moved code.
 - `scripts/check_comment_only_changes.py`: proves an edit touched comments only
   (code tokens and string literals unchanged); `--han` lists non-English comments.
