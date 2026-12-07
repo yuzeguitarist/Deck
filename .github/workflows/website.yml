@@ -1,5 +1,5 @@
-# The website (yuzeguitarist/DeckWebsite) shows these files as pages (/eula, /license, /cla and
-# /security, and the Chinese copies once there are any) and reads them at build time, so a change
+# The website (yuzeguitarist/DeckWebsite) shows these files as pages (/eula, /license, /cla,
+# /security and /press, and the Chinese copies once there are any) and reads them at build time, so a change
 # that reaches main asks it to rebuild. The guide (docs.yml) and the changelog (the release bot) ask
 # the same way.
 
@@ -16,6 +16,7 @@ on:
       - CLA.md
       - CLA_CN.md
       - SECURITY.md
+      - press/**
   workflow_dispatch:
 
 permissions: {}
@@ -26,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Ask DeckWebsite to rebuild with the new documents
+      - name: Ask DeckWebsite to rebuild with the new files
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
         run: |

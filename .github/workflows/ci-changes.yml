@@ -40,6 +40,8 @@ jobs:
                ':(top,exclude,glob)*.md' \
                ':(top,exclude,glob)docs/**' \
                ':(top,exclude,glob)photos/**' \
+               ':(top,exclude,glob)press/**' \
+               ':(top,exclude,glob)scripts/press-kit/**' \
                ':(top,exclude,glob).github/ISSUE_TEMPLATE/**' \
                ':(top,exclude).github/FUNDING.yml' \
                ':(top,exclude)background.jpg' \

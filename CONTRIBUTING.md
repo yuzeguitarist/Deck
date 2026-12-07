@@ -40,8 +40,9 @@ git config --local core.hooksPath .githooks
 
 The hook requires Python 3. It checks the
 [source layout](DEVELOPMENT.md#source-layout) and scans staged Git blobs for
-credentials, prohibited files and files over 10 MiB. GitHub Actions also
-checks the resulting tree and every incoming commit. If a check fails, remove
+credentials, personal details (home folder paths, personal email addresses,
+metadata in `press/` pictures), prohibited files and files over 10 MiB. GitHub
+Actions also checks the resulting tree and every incoming commit. If a check fails, remove
 the reported file from the index or replace the credential with a reference
 to local configuration or a GitHub Actions secret. Stage the correction and
 retry. Keep shared environment templates limited to placeholder values. To

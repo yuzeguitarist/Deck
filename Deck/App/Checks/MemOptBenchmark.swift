@@ -73,6 +73,9 @@ enum MemOptBenchmark {
             await measureFilterSwitch(manager: manager)
         case "settings":
             try await SettingsWindowCheck.run(output: active.output)
+        case "panel-picture":
+            guard #available(macOS 26.0, *) else { throw BenchError("panel-picture needs macOS 26 or later") }
+            try await PanelPicture.run(manager: manager, scene: active.fixture, output: active.output)
         default:
             throw BenchError("unknown scenario \(active.scenario)")
         }

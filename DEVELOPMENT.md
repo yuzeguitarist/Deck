@@ -14,6 +14,7 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `verification/` | Lean proofs and fuzzing |
 | `scripts/` | Repository checks, maintenance scripts and release binary protection |
 | `docs/`, `photos/` | User guide and README images |
+| `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
 
 ## Source layout
 
@@ -165,6 +166,8 @@ cargo mutants --cargo-arg=--locked -p deckclip \
 - `scripts/check_move_only.py`: proves a file split only moved code.
 - `scripts/check_comment_only_changes.py`: proves an edit touched comments only
   (code tokens and string literals unchanged); `--han` lists non-English comments.
+- `scripts/press-kit/render.swift`: renders the [press kit](press/README.md) and the README
+  pictures from the app.
 - `scripts/measure_footprint.sh`: samples the running app's memory footprint.
 - `scripts/release-protection/`: scrubs and audits Release binary metadata.
 - `benchmarks/micro/run-*.sh`: microbenchmarks; each checks its output against the
