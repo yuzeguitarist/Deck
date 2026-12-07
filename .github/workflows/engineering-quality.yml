@@ -91,6 +91,15 @@ jobs:
             LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
             | tee "$RUNNER_TEMP/deck-results/settings.log"
           grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/settings.log"
+      - name: Take the chat window through its states
+        run: |
+          app="$RUNNER_TEMP/deck-build/Build/Products/Debug/Deck.app/Contents/MacOS/Deck"
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home"
+          env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=ai-chat \
+            LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
+            | tee "$RUNNER_TEMP/deck-results/ai-chat.log"
+          grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/ai-chat.log"
       - name: Run offline AI provider integration tests
         run: sh DeckTests/Integration/AIProviders/run.sh
       - name: Run agent session tests against stand-in agents

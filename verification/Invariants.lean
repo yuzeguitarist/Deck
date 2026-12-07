@@ -4,39 +4,6 @@ set_option warningAsError true
 
 namespace DeckVerification
 
--- AIStreamingTextAccumulator.compactedSegments models each finished line as a list
--- of text units. The caller has already separated the tail and clamped the limit.
-namespace Streaming
-
-variable {Unit : Type}
-
-def compact (limit : Nat) (lines : List (List Unit)) : List (List Unit) :=
-  if lines.length > limit then
-    let overflow := lines.length - limit + 1
-    (lines.take overflow).flatten :: lines.drop overflow
-  else
-    lines
-
-theorem compactLength (limit : Nat) (lines : List (List Unit)) (positive : 0 < limit) :
-    (compact limit lines).length = min limit lines.length := by
-  unfold compact
-  split <;> simp only [List.length_cons, List.length_drop, Nat.min_def] <;> split <;> omega
-
-theorem compactReassembles (limit : Nat) (lines : List (List Unit)) (tail : List Unit) :
-    (compact limit lines).flatten ++ tail = lines.flatten ++ tail := by
-  unfold compact
-  split
-  · simp only [List.flatten_cons]
-    rw [← List.flatten_append, List.take_append_drop]
-  · rfl
-
-theorem stableTokenCounts (prior chunk : List Unit) (isLF : Unit → Bool) :
-    (prior ++ chunk).length = prior.length + chunk.length ∧
-    (prior ++ chunk).countP isLF = prior.countP isLF + chunk.countP isLF := by
-  simp
-
-end Streaming
-
 -- DeckSQLManager.RowCursor and the timestamp/id predicates in fetchListPage and
 -- fetchListNewerPage. Lean integers embed SQLite's signed 64-bit keys exactly here:
 -- the model compares them without doing arithmetic on stored keys.

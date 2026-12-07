@@ -113,6 +113,20 @@ Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text
 `publication-race` and `hybrid-paging` (pass `-searchMode mixed`; copy the fixture
 database into `$STORE/Deck/` first).
 
+`settings` and `ai-chat` open the settings window and the chat window and fail when a
+page, a menu or a state of the chat is wrong. They save files under the home folder, so
+they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they
+also write pictures. `ai-chat` answers from a script instead of a model, keeps its window
+behind the desktop and never takes the keyboard. `DECK_MEMOPT_RUN` picks a part of it:
+
+| `DECK_MEMOPT_RUN` | What it does |
+| --- | --- |
+| `behavior` | Checks what the window does, with few pictures. |
+| `look` | Takes a few pictures over light, white, grey and dark backgrounds. |
+| `film` | Saves every frame of the window's animations. |
+| `measure` | Prints what a long answer costs the main thread. |
+| `try` | Opens the window in front, with sample chats, to be used by hand. The command-line agents of this Mac answer. |
+
 ## Engineering checks
 
 GitHub Actions runs the headless Xcode build and tests, Rust CI, offline Worker

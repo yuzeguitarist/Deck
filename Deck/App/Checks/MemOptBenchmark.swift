@@ -71,6 +71,8 @@ enum MemOptBenchmark {
             try await checkEncryptedSearchCache()
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
+        case "ai-chat":
+            try await AIChatWindowCheck.run(output: active.output)
         case "settings":
             try await SettingsWindowCheck.run(output: active.output)
         case "panel-picture":
