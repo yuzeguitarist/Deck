@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,22 @@ BLOCKED_SUFFIXES = (
     ".swp", ".tar", ".tfstate", ".tfstate.backup", ".xcarchive",
     ".xcuserstate", ".xz", ".zip",
 )
+
+
+# Placeholder names that examples and tests may use in a home folder path.
+PERSONAL = (
+    ("home folder path", re.compile(
+        rb"(?:/Users|/home|[A-Za-z]:\\{1,2}Users)(?:/|\\{1,2})(?!(?:example|me|runner|Shared|username)\b)[A-Za-z0-9][\w.-]*")),
+    ("temporary folder of a user", re.compile(rb"/var/folders/[a-z0-9_]{2}/[a-z0-9_]{20,}")),
+    ("personal email address", re.compile(
+        rb"(?i)[a-z0-9._%+-]+@(?:gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|proton|protonmail|qq|foxmail|163|126)"
+        rb"\.(?:com|me|cn)\b")),
+)
+# Pictures made for others to publish carry pixels and a color profile, nothing else.
+PUBLISHED_PICTURES = "press/"
+PNG_METADATA = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
+JPEG_METADATA = {0xE1: "EXIF or XMP", 0xED: "Photoshop data", 0xFE: "comment"}
+WEBP_METADATA = {b"EXIF", b"XMP "}
 
 
 def git(*args):
@@ -149,6 +166,42 @@ def credential_findings(content, empty):
         yield revision, path, file["line"], detector
 
 
+def image_metadata(data):
+    """Names of the blocks in a PNG, JPEG or WebP that describe its origin instead of its pixels."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        offset = 8
+        while offset + 8 <= len(data):
+            kind = data[offset + 4:offset + 8]
+            if kind in PNG_METADATA:
+                yield kind.decode()
+            offset += 12 + int.from_bytes(data[offset:offset + 4], "big")
+    elif data.startswith(b"\xff\xd8"):
+        offset = 2
+        while offset + 4 <= len(data) and data[offset] == 0xFF and data[offset + 1] != 0xDA:
+            if data[offset + 1] in JPEG_METADATA:
+                yield JPEG_METADATA[data[offset + 1]]
+            offset += 2 + int.from_bytes(data[offset + 2:offset + 4], "big")
+    elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        offset = 12
+        while offset + 8 <= len(data):
+            kind, size = data[offset:offset + 4], int.from_bytes(data[offset + 4:offset + 8], "little")
+            if kind in WEBP_METADATA:
+                yield kind.decode().strip()
+            offset += 8 + size + size % 2
+
+
+def personal_findings(content):
+    """Personal details are reported by line only; the report must not repeat them."""
+    for file in sorted(path for path in content.rglob("*") if path.is_file()):
+        data = file.read_bytes()
+        revision, path = report_path(file, content)
+        for rule, pattern in PERSONAL:
+            for match in pattern.finditer(data):
+                yield revision, path, data.count(b"\n", 0, match.start()) + 1, rule
+        for block in image_metadata(data) if path.startswith(PUBLISHED_PICTURES) else ():
+            yield revision, path, 1, f"image metadata ({block})"
+
+
 def check(args):
     for tool in ("gitleaks", "trufflehog"):
         if shutil.which(tool) is None:
@@ -181,7 +234,7 @@ def check(args):
                     print(f"{revision} {ascii(path)}: {reason}", file=sys.stderr)
                     failures += 1
         if content.exists():
-            for revision, path, line, rule in credential_findings(content, empty):
+            for revision, path, line, rule in (*personal_findings(content), *credential_findings(content, empty)):
                 print(f"{revision} {ascii(path)}:{line}: {ascii(rule)}", file=sys.stderr)
                 failures += 1
     if failures:
