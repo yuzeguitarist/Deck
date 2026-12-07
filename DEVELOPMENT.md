@@ -1,31 +1,65 @@
 # Developing Deck
 
 Deck is a clipboard manager for macOS 14+. `Deck.xcodeproj` uses file-system
-synchronized groups: new files under `Deck/` are part of the app target.
+synchronized groups: a file added under `Deck/` is part of the app target.
 
-## Layout
-
-Repository root: `Deck.xcodeproj`, `Config/` (Info.plist and build settings),
-`Deck/` (app sources, below), `deckclip/` (the DeckClip command line tool, Rust),
-`workers/` (Cloudflare Workers, each folder named after its Worker:
-`deck-update-proxy` proxies update checks and downloads from GitHub Releases,
-`diagnostics-ingest` stores diagnostics reports uploaded by the app in R2; deploy each
-with `wrangler deploy` from its folder), `scripts/`, `photos/` and documentation.
-
-| Folder under `Deck/` | Contents |
+| Folder | Contents |
 |---|---|
-| `App/` | App delegate and menu bar entry point |
-| `Core/` | UI-free logic shared with the unit tests: text detection and syntax scanning, Markdown and LaTeX rendering, fuzzy search, SQLite integrity checks, DeckClip signing, link cleanup, network policy |
-| `Models/` | Clipboard items, tags, AI conversation models |
-| `Services/` | Grouped by domain: `AI`, `CLI`, `Clipboard`, `Content`, `Context`, `Diagnostics`, `Migration`, `Plugins`, `Search`, `Security`, `Storage`, `Sync`, `Update` |
-| `Controllers/`, `Views/` | AppKit window controllers and SwiftUI views |
-| `Orbit/`, `Intents/` | Orbit ring launcher and App Intents |
-| `Resources/`, `Assets.xcassets/` | Bundled resources and localization |
-| `ThirdParty/` | `sqlite-vec` (vector search, NEON kernels on arm64) |
-| `Tests/` | Headless unit tests (Swift Testing) |
-| `Benchmarks/` | Standalone performance benchmarks with golden-output checks |
-| `Tools/` | Maintenance scripts |
-| `.release-protection/` | Release binary metadata scrubbing and audit |
+| `Deck/` | The app. Everything in it ships in `Deck.app`. |
+| `DeckTests/` | App tests. `Unit/` is the `DeckTests` target, `Integration/` holds programs that run app sources against stand-in providers and agents. |
+| `Config/` | Info.plist, build settings and bridging headers |
+| `deckclip/` | DeckClip, the command line tool (Rust) |
+| `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
+| `benchmarks/` | Performance benchmarks that check their output against known results |
+| `verification/` | Lean proofs and fuzzing |
+| `scripts/` | Repository checks, maintenance scripts and release binary protection |
+| `docs/`, `photos/` | User guide and README images |
+
+## Source layout
+
+Each source folder in `Deck/` is a layer. Code uses its own layer and the layers below
+it. `UI/` and `Clipboard/` are on the same level and do not use each other.
+
+| Folder in `Deck/` | Contents |
+|---|---|
+| `App/` | Entry point, app delegate, menu bar item and the headless checks of the Debug build |
+| `Features/` | One folder per feature with its logic, views, settings page and preferences |
+| `UI/` | Controls and layout constants that several features draw with |
+| `Clipboard/` | The clipboard engine: items, pasteboard, search, storage and encryption |
+| `Support/` | Preferences, keyboard events, caches, files, local network and links |
+| `Core/` | Logic without UI or app state, also compiled into `DeckTests` |
+| `Resources/` | Assets, strings and bundled files |
+| `ThirdParty/` | Vendored sources, one folder per library |
+
+| Folder in `Deck/Features/` | Feature |
+|---|---|
+| `AI/` | AI assistant: accounts, providers, agent sessions, conversations, chat window, tools and memory |
+| `AppIntents/` | Actions for the Shortcuts app |
+| `CLI/` | Local server for the `deckclip` command line tool |
+| `CloudSync/` | iCloud sync, compiled out by `DeckBuildFlags` |
+| `ContextAware/` | History order by the app in front |
+| `CursorAssistant/` | Suggestions at the text cursor |
+| `Diagnostics/` | Optional diagnostics upload |
+| `Feedback/` | Feedback dialog and survey card |
+| `HotKeys/` | Global shortcuts, their recorder and settings page |
+| `IOSSync/` | Sync with iPhone through the Shortcuts app |
+| `LANSharing/` | Sharing between Macs over Multipeer Connectivity and direct IP connections |
+| `Links/` | Link metadata, previews and link cards |
+| `Migration/` | Import from other clipboard managers |
+| `OCR/` | Text recognition in images |
+| `Orbit/` | Orbit installer and bridge |
+| `Panel/` | The clipboard panel: window, top bar, history, cards, tags and search field |
+| `PasteQueue/` | Queue mode and typing paste |
+| `Plugins/` | JavaScript plugins: loading, running, checking and publishing |
+| `Preview/` | Item previews: window, text, files, images and Figma |
+| `QRCode/` | QR code of an item |
+| `Settings/` | Settings window and the pages that belong to no feature |
+| `SmartRules/` | Rules that act on new items |
+| `SourceAnchors/` | The file and line an item was copied from |
+| `Steganography/` | Hidden messages in images and text |
+| `Templates/` | Template library |
+| `Updates/` | Update checks and installation |
+| `Welcome/` | First-launch guide |
 
 ## Build
 
@@ -38,8 +72,8 @@ xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug build
 
 ## Test
 
-The `DeckTests` target compiles only `Deck/Core/` and `Deck/Tests/`; it never launches the
-app or touches user data.
+The `DeckTests` target compiles only `Deck/Core/` and `DeckTests/Unit/`; it never launches
+the app or touches user data.
 
 ```sh
 xcodebuild test -project Deck.xcodeproj -scheme Deck -destination 'platform=macOS'
@@ -71,7 +105,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 
 | Area | Check |
 |---|---|
-| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh Deck/Benchmarks/AIProviders/run.sh` for offline provider integration. |
+| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
 | Dependency advisories | `bash scripts/dependency_audit.sh` with OSV-Scanner 2.7.1 checks tracked lockfiles and the vendored sqlite-vec upstream identity. |
@@ -109,9 +143,10 @@ cargo mutants --cargo-arg=--locked -p deckclip \
 
 ## Tools
 
-- `Deck/Tools/check_comment_only_changes.py`: proves an edit touched comments only
+- `scripts/check_move_only.py`: proves a file split only moved code.
+- `scripts/check_comment_only_changes.py`: proves an edit touched comments only
   (code tokens and string literals unchanged); `--han` lists non-English comments.
-- `Deck/Tools/check_move_only.py`: proves a file split only moved code.
-- `Deck/Tools/measure_footprint.sh`: samples the running app's memory footprint.
-- `Deck/Benchmarks/Perf50/run-*.sh`: microbenchmarks; each checks its output against
-  the previous implementation.
+- `scripts/measure_footprint.sh`: samples the running app's memory footprint.
+- `scripts/release-protection/`: scrubs and audits Release binary metadata.
+- `benchmarks/micro/run-*.sh`: microbenchmarks; each checks its output against the
+  previous implementation.

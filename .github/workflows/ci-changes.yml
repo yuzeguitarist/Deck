@@ -45,7 +45,7 @@ jobs:
                ':(top,exclude)background.jpg' \
                ':(top,exclude)llms.txt' \
                ':(top,exclude)llms-full.txt' \
-               ':(top,exclude)Deck/.release-protection/README.md' \
+               ':(top,exclude)scripts/release-protection/README.md' \
                ':(top,exclude)verification/README.md'; then
             docs_only=true
           fi

@@ -34,8 +34,8 @@ deckclip/target/
 background.png
 
 # Benchmark and memory-check output
-Deck/.benchmarks/
-Deck/Benchmarks/**/results/
+.benchmarks/
+benchmarks/**/results/
 run-*.json
 
 # Private notes, drafts and local backups

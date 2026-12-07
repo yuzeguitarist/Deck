@@ -35,28 +35,26 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "Deck-Bridging-Header.h"; path = "Deck/Deck-Bridging-Header.h"; sourceTree = "<group>"; };
+		C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Deck-Bridging-Header.h"; sourceTree = "<group>"; };
 		C4E0378B2F17B05700E26187 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		C4F3C9422EDD839E0085AD91 /* Deck.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Deck.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C4F3C9512EDD839F0085AD91 /* DeckTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeckTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C4F3C95B2EDD839F0085AD91 /* DeckUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DeckUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		D3C0A1B20000000000000010 /* Deck.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Deck.xcconfig; path = Config/Deck.xcconfig; sourceTree = "<group>"; };
+		D3C0A1B20000000000000010 /* Deck.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Deck.xcconfig; sourceTree = "<group>"; };
+		D3C0A1B20000000000000011 /* DeckTests-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "DeckTests-Bridging-Header.h"; sourceTree = "<group>"; };
+		D3C0A1B20000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D3C0A1B20000000000000013 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		C4B485F82F4EC8820017E5C7 /* Exceptions for "Deck" folder in "Deck" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			additionalCompilerFlagsByRelativePath = {
-				"ThirdParty/sqlite-vec.c" = "-w -DSQLITE_CORE";
+				"ThirdParty/sqlite-vec/sqlite-vec.c" = "-w -DSQLITE_CORE";
 			};
 			membershipExceptions = (
-				.benchmarks,
-				".release-protection",
-				Benchmarks,
 				default.profraw,
-				Tests,
-				ThirdParty/sqlite_vec_amalgamation.c,
-				Tools,
+				"ThirdParty/sqlite-vec/sqlite_vec_amalgamation.c",
 			);
 			target = C4F3C9412EDD839E0085AD91 /* Deck */;
 		};
@@ -68,13 +66,6 @@
 			exceptions = (
 				C4B485F82F4EC8820017E5C7 /* Exceptions for "Deck" folder in "Deck" target */,
 			);
-			explicitFolders = (
-				.benchmarks,
-				".release-protection",
-				Benchmarks,
-				Tests,
-				Tools,
-			);
 			path = Deck;
 			sourceTree = "<group>";
 		};
@@ -84,10 +75,10 @@
 			path = Deck/Core;
 			sourceTree = "<group>";
 		};
-		D3C0A1B20000000000000003 /* Tests */ = {
+		D3C0A1B20000000000000003 /* DeckTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			name = Tests;
-			path = Deck/Tests;
+			name = DeckTests;
+			path = DeckTests/Unit;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -130,11 +121,10 @@
 		C4F3C9392EDD839E0085AD91 = {
 			isa = PBXGroup;
 			children = (
-				C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */,
-				D3C0A1B20000000000000010 /* Deck.xcconfig */,
 				C4F3C9442EDD839E0085AD91 /* Deck */,
+				D3C0A1B20000000000000003 /* DeckTests */,
 				D3C0A1B20000000000000002 /* Core */,
-				D3C0A1B20000000000000003 /* Tests */,
+				D3C0A1B20000000000000004 /* Config */,
 				C4E0378A2F17B05700E26187 /* Frameworks */,
 				C4F3C9432EDD839E0085AD91 /* Products */,
 			);
@@ -148,6 +138,18 @@
 				C4F3C95B2EDD839F0085AD91 /* DeckUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D3C0A1B20000000000000004 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */,
+				D3C0A1B20000000000000010 /* Deck.xcconfig */,
+				D3C0A1B20000000000000011 /* DeckTests-Bridging-Header.h */,
+				D3C0A1B20000000000000012 /* Info.plist */,
+				D3C0A1B20000000000000013 /* Secrets.example.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -192,7 +194,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				D3C0A1B20000000000000002 /* Core */,
-				D3C0A1B20000000000000003 /* Tests */,
+				D3C0A1B20000000000000003 /* DeckTests */,
 			);
 			name = DeckTests;
 			packageProductDependencies = (
@@ -305,14 +307,14 @@
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/Deck/.release-protection/scripts/protect_release.sh",
+				"$(SRCROOT)/scripts/release-protection/protect_release.sh",
 			);
 			name = "Protect Release Metadata";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "/bin/sh \"${SRCROOT}/Deck/.release-protection/scripts/protect_release.sh\"\n";
+			shellScript = "/bin/sh \"${SRCROOT}/scripts/release-protection/protect_release.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -502,7 +504,7 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				EXCLUDED_SOURCE_FILE_NAMES = Info.plist;
 				GENERATE_INFOPLIST_FILE = NO;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Deck/ThirdParty";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Deck/ThirdParty/sqlite-vec";
 				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -526,7 +528,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Deck-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/Deck-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -566,7 +568,7 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				EXCLUDED_SOURCE_FILE_NAMES = Info.plist;
 				GENERATE_INFOPLIST_FILE = NO;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Deck/ThirdParty";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Deck/ThirdParty/sqlite-vec";
 				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -596,7 +598,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Deck-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/Deck-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_REFLECTION_METADATA_LEVEL = all;
 				SWIFT_SERIALIZE_DEBUGGING_OPTIONS = NO;
@@ -622,7 +624,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Tests/DeckTests-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/DeckTests-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -646,7 +648,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_OBJC_BRIDGING_HEADER = "Deck/Tests/DeckTests-Bridging-Header.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "Config/DeckTests-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = complete;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 6.0;

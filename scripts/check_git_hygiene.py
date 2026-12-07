@@ -96,8 +96,8 @@ def prohibited(path):
             "deck.xcodeproj/xcshareddata/xcdebugger/breakpoints_v2.xcbkptlist",
         }
         or parts[:2] == ("deckclip", "target")
-        or parts[:2] == ("deck", ".benchmarks")
-        or parts[:2] == ("deck", "benchmarks") and "results" in parts[2:-1]
+        or ".benchmarks" in parts[:-1]
+        or parts[0] == "benchmarks" and "results" in parts[1:-1]
         or name.startswith("cursor-") and name.endswith(".md")
         or name.startswith(("orbit-bridge-53129", "orbitbridge-53129"))
     )
@@ -141,7 +141,7 @@ def credential_findings(content, empty):
         # The URL rejection test contains one fixed, deliberately fake credential.
         if (
             detector == "URI"
-            and path == "Deck/Benchmarks/AIProviders/RegressionTests.swift"
+            and path == "DeckTests/Integration/AIProviders/RegressionTests.swift"
             and hashlib.sha256(finding["Raw"].encode()).hexdigest()
             == "8e78b54b59e620e093abb7d075e5f900bfa9d4f97dd120f9f241a0d75d631300"
         ):

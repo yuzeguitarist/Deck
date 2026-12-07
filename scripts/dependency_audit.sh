@@ -27,7 +27,7 @@ from pathlib import Path
 import re
 import sys
 
-header = Path("Deck/ThirdParty/sqlite-vec.h").read_text(encoding="utf-8")
+header = Path("Deck/ThirdParty/sqlite-vec/sqlite-vec.h").read_text(encoding="utf-8")
 version = re.search(r'^#define SQLITE_VEC_VERSION "v?([^"]+)"$', header, re.MULTILINE)
 revision = re.search(r'^#define SQLITE_VEC_SOURCE "([0-9a-f]{40})"$', header, re.MULTILINE)
 if version is None or revision is None:
