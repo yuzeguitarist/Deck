@@ -17,12 +17,11 @@ struct SettingsMenuPanel: View {
             .accessibilityAddTraits(.isModal)
     }
 
-    /// Floats over the list: rows scroll on under it.
-    private var searchField: some View {
-        let shape = RoundedRectangle(cornerRadius: SettingsMenuMetrics.searchFieldRadius, style: .continuous)
-        return HStack(spacing: SettingsMenuMetrics.iconSpacing) {
+    /// What is searched for, on a line of its own. The list ends at the line below it.
+    private var search: some View {
+        HStack(spacing: SettingsMenuMetrics.iconSpacing) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(SettingsColors.textSecondary)
                 .frame(width: SettingsMenuMetrics.iconSize)
             HStack(spacing: 1) {
@@ -40,50 +39,48 @@ struct SettingsMenuPanel: View {
             .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
-        .frame(height: SettingsMenuMetrics.searchFieldHeight)
-        .background {
-            shape.fill(.regularMaterial)
-            shape.strokeBorder(SettingsColors.menuHairline, lineWidth: 0.5)
+        .padding(.horizontal, SettingsMenuMetrics.textInset)
+        .frame(height: SettingsMenuMetrics.searchHeight)
+        .overlay(alignment: .bottom) {
+            SettingsColors.divider
+                .frame(height: 1)
+                .padding(.horizontal, SettingsMenuMetrics.textInset)
         }
-        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-        .padding([.horizontal, .top], SettingsMenuMetrics.padding)
-        .padding(.bottom, SettingsMenuMetrics.searchGap)
     }
 
     private var list: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    let visible = model.visibleIndices
-                    if visible.isEmpty {
-                        Text(NSLocalizedString("没有结果", comment: "Settings menu: no matching entries"))
-                            .font(.system(size: SettingsMenuMetrics.fontSize))
-                            .foregroundStyle(SettingsColors.textTertiary)
-                            .frame(maxWidth: .infinity, minHeight: SettingsMenuMetrics.rowHeight)
+        VStack(spacing: 0) {
+            if model.searchable { search }
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        let visible = model.visibleIndices
+                        if visible.isEmpty {
+                            Text(NSLocalizedString("没有结果", comment: "Settings menu: no matching entries"))
+                                .font(.system(size: SettingsMenuMetrics.fontSize))
+                                .foregroundStyle(SettingsColors.textTertiary)
+                                .frame(maxWidth: .infinity, minHeight: SettingsMenuMetrics.rowHeight)
+                        }
+                        ForEach(visible, id: \.self) { index in
+                            row(index)
+                                .id(index)
+                        }
                     }
-                    ForEach(visible, id: \.self) { index in
-                        row(index)
-                            .id(index)
+                    .padding(SettingsMenuMetrics.padding)
+                    .padding(.trailing, scrolls ? SettingsMenuMetrics.scrollGutter : 0)
+                }
+                // A search can find more than the menu has room for.
+                .scrollDisabled(!scrolls && model.query.isEmpty)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(scrolls ? .automatic : .never)
+                .onAppear {
+                    if scrolls, let target = model.scrollTarget {
+                        proxy.scrollTo(target, anchor: .center)
                     }
                 }
-                .padding(.leading, SettingsMenuMetrics.padding)
-                .padding(.trailing, SettingsMenuMetrics.padding + (scrolls ? SettingsMenuMetrics.scrollGutter : 0))
-                .padding(.top, model.searchable ? 0 : SettingsMenuMetrics.padding)
-                .padding(.bottom, SettingsMenuMetrics.padding)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if model.searchable { searchField }
-            }
-            .scrollDisabled(!scrolls)
-            .scrollIndicators(scrolls ? .automatic : .never)
-            .onAppear {
-                if scrolls, let target = model.scrollTarget {
-                    proxy.scrollTo(target, anchor: .center)
+                .onChange(of: model.scrollTarget) { _, target in
+                    if let target { proxy.scrollTo(target) }
                 }
-            }
-            .onChange(of: model.scrollTarget) { _, target in
-                if let target { proxy.scrollTo(target) }
             }
         }
     }
@@ -98,13 +95,21 @@ struct SettingsMenuPanel: View {
                 .frame(height: 1)
                 .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
                 .frame(height: SettingsMenuMetrics.separatorHeight)
+        case .note:
+            Text(entry.title)
+                .font(.system(size: SettingsMenuMetrics.noteFontSize))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
+                .frame(height: SettingsMenuMetrics.height(of: entry, in: size.width))
         case .header:
             Text(entry.title)
                 .font(.system(size: SettingsMenuMetrics.headerFontSize, weight: .semibold))
                 .foregroundStyle(SettingsColors.textTertiary)
                 .lineLimit(1)
                 .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
-                .padding(.bottom, 3)
+                .padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)
                 .frame(height: SettingsMenuMetrics.headerHeight, alignment: .bottomLeading)
         case .item:
@@ -138,7 +143,28 @@ private struct SettingsMenuRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if model.showsChecks {
+            if entry.submenu != nil {
+                HStack(spacing: SettingsMenuMetrics.valueSpacing) {
+                    if let value = entry.value {
+                        Text(value)
+                            .font(.system(size: SettingsMenuMetrics.fontSize))
+                            .foregroundStyle(SettingsColors.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(SettingsColors.textTertiary)
+                        .frame(width: SettingsMenuMetrics.chevronWidth)
+                }
+            } else if let value = entry.value {
+                Text(value)
+                    .font(.system(size: SettingsMenuMetrics.fontSize))
+                    .foregroundStyle(SettingsColors.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            if entry.submenu == nil, model.showsChecks {
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(SettingsColors.textPrimary)
@@ -148,21 +174,22 @@ private struct SettingsMenuRow: View {
             }
         }
         .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
-        .frame(height: SettingsMenuMetrics.height(of: entry))
+        .frame(height: entry.subtitle == nil ? SettingsMenuMetrics.rowHeight : SettingsMenuMetrics.rowWithSubtitleHeight)
         .background {
             RoundedRectangle(cornerRadius: SettingsMenuMetrics.rowRadius, style: .continuous)
                 .fill(highlighted ? SettingsColors.menuHighlight : .clear)
         }
+        .background { if entry.submenu != nil { SettingsMenuRowAnchor(model: model, index: index) } }
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering, entry.isSelectable { model.highlighted = index }
+            if hovering { model.pointerEntered(index) }
         }
         .onTapGesture {
             model.choose(index)
         }
         .opacity(entry.isEnabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(entry.subtitle.map { entry.title + ", " + $0 } ?? entry.title)
+        .accessibilityLabel([entry.title, entry.subtitle, entry.value].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(entry.isChecked ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { model.choose(index) }
     }
@@ -170,6 +197,18 @@ private struct SettingsMenuRow: View {
     private var titleColor: Color {
         if entry.isDestructive { return Color(nsColor: .systemRed) }
         return SettingsColors.textPrimary
+    }
+}
+
+/// Tells the menu where an entry is, to open its submenu beside it.
+private struct SettingsMenuRowAnchor: NSViewRepresentable {
+    let model: SettingsMenuModel
+    let index: Int
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        model.anchors.setObject(view, forKey: index as NSNumber)
     }
 }
 
@@ -222,20 +261,20 @@ struct SettingsMenuSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: SettingsMenuMetrics.cornerRadius, style: .continuous)
-        content
-            .clipShape(shape)
-            .background {
-                if #available(macOS 26.0, *), !reduceTransparency {
-                    // A veil over the glass keeps what lies under the menu from showing through its text.
-                    Color.clear
-                        .glassEffect(.regular, in: shape)
-                        .overlay(shape.fill(SettingsColors.menuVeil))
-                } else {
+        if #available(macOS 26.0, *), !reduceTransparency {
+            content
+                .clipShape(shape)
+                .modifier(GlassSheet(color: SettingsColors.menuSheet, shape: shape))
+                .background(BackdropBlur(radius: 10, cornerRadius: SettingsMenuMetrics.cornerRadius))
+        } else {
+            content
+                .clipShape(shape)
+                .background {
                     shape
                         .fill(reduceTransparency ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial))
                         .overlay(shape.strokeBorder(SettingsColors.menuHairline, lineWidth: 0.5))
                 }
-            }
-            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+                .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+        }
     }
 }

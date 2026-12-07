@@ -81,7 +81,7 @@ final class PasteQueueHUDController {
         window.level = .popUpMenu
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = false  // Disable the window shadow; SwiftUI draws its own.
+        window.hasShadow = true
         window.isMovableByWindowBackground = true
         window.isMovable = true
         window.hidesOnDeactivate = false
@@ -203,7 +203,7 @@ final class PasteQueueHUDController {
 }
 
 /// NSPanel subclass that never becomes key, to avoid a focus ring.
-private final class DraggableHUDPanel: NSPanel {
+private final class DraggableHUDPanel: ClearGlassPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }

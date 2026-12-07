@@ -171,11 +171,7 @@ struct ClipboardImagePreviewView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(.quaternary, lineWidth: 1)
-        )
+        .modifier(PopupGlass(cornerRadius: 15))
     }
 
     private func toggleQuickZoom() {

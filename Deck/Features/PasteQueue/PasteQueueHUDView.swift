@@ -1,6 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import AppKit
 import SwiftUI
 
 @Observable
@@ -53,8 +52,7 @@ struct PasteQueueHUDView: View {
         }
         .padding(.horizontal, Const.space16)
         .padding(.vertical, Const.space12)
-        .background { HUDVisualEffectBackground() }
-        .clipShape(Capsule())
+        .modifier(PopupGlass(cornerRadius: 27))
         .frame(maxWidth: 280)
     }
 
@@ -78,19 +76,4 @@ struct PasteQueueHUDView: View {
             return preview.count < text.count ? "\(preview)..." : preview
         }
     }
-}
-
-private struct HUDVisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 22
-        view.layer?.masksToBounds = true
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

@@ -44,12 +44,7 @@ struct CursorAssistantView: View {
             }
         }
         .frame(width: 420)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .modifier(PopupGlass(cornerRadius: 12))
     }
 }
 

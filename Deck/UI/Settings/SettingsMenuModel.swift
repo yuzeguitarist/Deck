@@ -21,39 +21,78 @@ final class SettingsMenuModel: ObservableObject {
     /// Set by keys only, so the list follows the keyboard and never the pointer.
     @Published var scrollTarget: Int?
     var dismiss: () -> Void = {}
+    /// Takes the pointer's coming to an entry. Without it the entry is highlighted, whatever the pointer is on its way to.
+    var onPointer: ((Int) -> Void)?
+    /// Opens what an entry with a submenu leads to.
+    var onSubmenu: ((Int) -> Void)?
+    /// Where the entries with submenus are.
+    let anchors = NSMapTable<NSNumber, NSView>.strongToWeakObjects()
 
-    init(entries: [SettingsMenuEntry], searchable: Bool? = nil) {
+    init(entries shown: [SettingsMenuEntry], searchable: Bool? = nil) {
+        let entries = shown + Self.entries(behind: shown)
         self.entries = entries
         let items = entries.filter { $0.kind == .item }
-        self.searchable = searchable ?? (items.count > 8)
+        self.searchable = searchable ?? (items.filter { !$0.isBehind }.count > 8)
         self.showsChecks = items.contains { $0.isChecked || $0.keepsMenuOpen }
         self.hasIcons = items.contains { $0.icon != nil }
-        let start = entries.firstIndex { $0.isChecked && $0.isSelectable } ?? entries.firstIndex { $0.isSelectable }
+        let start = shown.firstIndex { $0.isChecked && $0.isSelectable } ?? shown.firstIndex { $0.isSelectable }
         self.highlighted = start
         self.scrollTarget = start
     }
 
+    /// What the submenus hold, for the search, each entry with the name of what it is behind.
+    private static func entries(behind shown: [SettingsMenuEntry]) -> [SettingsMenuEntry] {
+        shown.flatMap { entry -> [SettingsMenuEntry] in
+            guard case .entries(let make)? = entry.submenu else { return [] }
+            let others = make().filter { item in
+                item.kind == .item && (entry.searchName == nil || !shown.contains { $0.submenu == nil && $0.title == item.title })
+            }
+            return others.map { item in
+                var item = item
+                item.value = entry.searchName ?? entry.title
+                item.isBehind = true
+                return item
+            }
+        }
+    }
+
+    /// Every entry that shows, or those with all the words that are searched for. What leads to a
+    /// submenu makes way for what is in it, and that comes first which is behind what was named.
     var visibleIndices: [Int] {
         let words = query.lowercased().split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return Array(entries.indices) }
-        return entries.indices.filter { index in
+        guard !words.isEmpty else { return entries.indices.filter { !entries[$0].isBehind } }
+        let found = entries.indices.filter { index in
             let entry = entries[index]
+            if case .entries? = entry.submenu { return false }
             guard entry.kind == .item else { return false }
-            let text = (entry.title + " " + (entry.subtitle ?? "")).lowercased()
+            let text = [entry.title, entry.subtitle, entry.value].compactMap { $0 }.joined(separator: " ").lowercased()
             return words.allSatisfy { text.contains($0) }
         }
+        func rank(_ index: Int) -> Int {
+            guard entries[index].isBehind else { return 0 }
+            let value = entries[index].value?.lowercased() ?? ""
+            return words.contains(where: value.contains) ? 1 : 2
+        }
+        return found.sorted { (rank($0), $0) < (rank($1), $1) }
     }
 
     func choose(_ index: Int) {
         guard entries.indices.contains(index), entries[index].isSelectable else { return }
         let entry = entries[index]
-        if entry.keepsMenuOpen {
+        if entry.submenu != nil {
+            onSubmenu?(index)
+        } else if entry.keepsMenuOpen {
             entries[index].isChecked.toggle()
             entry.action()
         } else {
             dismiss()
             entry.action()
         }
+    }
+
+    func pointerEntered(_ index: Int) {
+        guard entries[index].isSelectable else { return }
+        if let onPointer { onPointer(index) } else { highlighted = index }
     }
 
     func move(_ delta: Int) {
@@ -100,7 +139,7 @@ final class SettingsMenuModel: ObservableObject {
 
     private func jump(to prefix: String) {
         let lowered = prefix.lowercased()
-        let order = entries.indices.filter { entries[$0].isSelectable }
+        let order = visibleIndices.filter { entries[$0].isSelectable }
         let start = (highlighted.flatMap { order.firstIndex(of: $0) } ?? -1) + 1
         let rotated = Array(order[min(start, order.count)...] + order[..<min(start, order.count)])
         if let next = rotated.first(where: { entries[$0].title.lowercased().hasPrefix(lowered) }) {
