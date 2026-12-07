@@ -1,0 +1,358 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import AppKit
+
+extension DeckDataStore {
+    func startMemoryPressureMonitoring() {
+        let queue = DispatchQueue.global(qos: .utility)
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+        source.setEventHandler(handler: Self.makeMemoryPressureEventHandler(source: source))
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private nonisolated static func makeMemoryPressureEventHandler(
+        source: DispatchSourceMemoryPressure
+    ) -> () -> Void {
+        { [weak source] in
+            let event = source?.data ?? []
+            Task { @MainActor in
+                Self.shared.handleMemoryPressure(event)
+            }
+        }
+    }
+
+    private func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        // Only drop UI items when panel is not active to avoid breaking the visible UI.
+        if !isPanelActive && (event.contains(.warning) || event.contains(.critical)) {
+            releaseMemory()
+        } else if event.contains(.critical) {
+            // Under critical pressure, at least reset in-memory search results to reduce footprint.
+            resetSearchCache()
+        }
+
+        sqlManager.clearSearchCache()
+        SearchRuleFilters.clearLanguageCache()
+        SemanticSearchService.shared.clearCache()
+        SearchService.shared.clearPreparedTextCache()
+        searchMemoryTrimTask?.cancel()
+        searchMemoryTrimTask = nil
+        Task(priority: .utility) {
+            await SmartContentCache.shared.clearAll()
+            await trimSearchDatabaseMemory()
+        }
+    }
+
+    func resetToDefault() {
+        cancelSupersededSearch()
+
+        // Already on the default list with no search state: avoid a redundant full reload (clearing the search field etc. triggers this often).
+        if !isFiltered,
+           !isSearchCacheActive,
+           lastSearchContext == nil,
+           currentPage == 0,
+           !isLoading,
+           !hasNewerDataBeforeCurrentWindow,
+           lastChangeType != .listTail,
+           lastChangeType != .loadPrevious,
+           currentFilter == nil,
+           currentRuleFilters.isEmpty {
+            resetSearchCache()
+            return
+        }
+
+        resetSearchCache()
+        let resetSerial = searchSerial
+        isLoading = true
+        searchTask = Task(priority: .userInitiated) {
+            defer { if self.searchSerial == resetSerial { self.searchTask = nil } }
+            await loadInitialData(publishesSearchReset: true)
+        }
+    }
+
+    func cancelSupersededSearch() {
+        searchSerial &+= 1
+        searchTask?.cancel()
+        searchTask = nil
+        paginationTask?.cancel()
+        paginationTask = nil
+        searchCacheTask?.cancel()
+        searchCacheTask = nil
+    }
+
+    /// Prepare initial data without touching published state.
+    /// The prepared snapshot can be committed once the panel animation completes.
+    func prepareInitialData(commitWhenReady: Bool = false) {
+        setPreparingInitialPresentation(items.isEmpty)
+        preparedTask?.cancel()
+        preparedTask = nil
+        preparedSnapshot = nil
+        preparedCommitArmed = false
+        preparedCommitWhenReady = commitWhenReady
+        preparedCommittedDuringPresentation = false
+        preparedGeneration &+= 1
+        let generation = preparedGeneration
+        let source = presentationSource
+
+        preparedTask = Task(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let pageLimit = self.initialPresentationPageSize
+            let rows = await self.sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
+            let loaded = await self.sqlManager.preparePresentationItems(rows)
+            guard !Task.isCancelled, self.preparedGeneration == generation else { return }
+            guard let loaded, self.presentationSource == source else {
+                self.retryPreparedPresentation()
+                return
+            }
+            let snapshotItems = self.mergePresentationLiveInserts(into: loaded)
+            let snapshotTotalCount = max(self.totalCount, snapshotItems.count)
+
+            self.preparedSnapshot = PreparedSnapshot(
+                source: source,
+                items: snapshotItems,
+                totalCount: snapshotTotalCount,
+                hasMoreData: rows.count == pageLimit || snapshotTotalCount > snapshotItems.count,
+                cursor: self.sqlManager.cursor(from: rows.last)
+            )
+
+            if self.preparedCommitWhenReady || (self.preparedCommitArmed && self.isPanelActive) {
+                guard self.commitPreparedSnapshotIfAvailable() else { return }
+            }
+
+            let reading = await self.readHistoryCount(reusingUnchanged: true)
+            guard !Task.isCancelled, self.preparedGeneration == generation,
+                  self.presentationSource == source,
+                  self.applyHistoryCount(reading) else { return }
+
+            let totalCount = reading.count
+            if let snapshot = self.preparedSnapshot {
+                self.preparedSnapshot = PreparedSnapshot(
+                    source: snapshot.source,
+                    items: snapshot.items,
+                    totalCount: max(totalCount, snapshot.items.count),
+                    hasMoreData: snapshot.hasMoreData || totalCount > snapshot.items.count,
+                    cursor: snapshot.cursor
+                )
+            } else if self.isPanelActive && self.lastChangeType == .reset {
+                self.hasMoreData = totalCount > self.items.count
+            }
+        }
+    }
+
+    private var presentationSource: PreparedSnapshot.Source {
+        .init(storageGeneration: sqlManager.currentStorageGeneration, encryptedScope: sqlManager.encryptedSearchScope)
+    }
+
+    private func retryPreparedPresentation() {
+        let commitWhenReady = preparedCommitWhenReady || preparedCommitArmed
+        presentationLiveInserts.removeAll(keepingCapacity: true)
+        prepareInitialData(commitWhenReady: commitWhenReady)
+    }
+
+    @discardableResult
+    private func commitPreparedSnapshotIfAvailable() -> Bool {
+        guard let snapshot = preparedSnapshot else { return false }
+        guard snapshot.source == presentationSource else {
+            retryPreparedPresentation()
+            return false
+        }
+        let committedItems = mergePresentationLiveInserts(into: snapshot.items)
+        let committedTotalCount = max(snapshot.totalCount, totalCount, committedItems.count)
+        preparedSnapshot = nil
+        preparedCommitArmed = false
+        preparedCommitWhenReady = false
+        preparedCommittedDuringPresentation = true
+        presentationLiveInserts.removeAll(keepingCapacity: true)
+
+        cancelSupersededSearch()
+        resetSearchCache()
+        isLoading = false
+        currentPage = 0
+        paginationCursor = nil
+        currentFilter = nil
+        currentRuleFilters = .init()
+        isFiltered = false
+        lastChangeType = .reset
+
+        items = committedItems
+        paginationCursor = sqlManager.cursor(from: committedItems.last) ?? snapshot.cursor
+        totalCount = committedTotalCount
+        cacheRecentItems(committedItems)
+        hasMoreData = snapshot.hasMoreData || committedTotalCount > committedItems.count
+        hasNewerDataBeforeCurrentWindow = false
+        setPreparingInitialPresentation(false)
+        return true
+    }
+
+    func cancelPreparedSnapshot() {
+        preparedCommitArmed = false
+        preparedCommitWhenReady = false
+        preparedCommittedDuringPresentation = false
+        preparedTask?.cancel()
+        preparedTask = nil
+        preparedSnapshot = nil
+        presentationLiveInserts.removeAll(keepingCapacity: true)
+        setPreparingInitialPresentation(false)
+    }
+
+    /// Mark the panel as already visible to the data pipeline as soon as the
+    /// presentation starts. During the slide animation `isPanelActive` remains
+    /// false to avoid arming every active-panel behavior, but newly saved
+    /// clipboard items still need to refresh the currently appearing UI.
+    func notePanelWillPresent() {
+        isPanelPresenting = true
+        cancelCloseOnlySearchMemoryTrim()
+        sqlManager.cancelIdleWALCheckpoint()
+        presentationLiveInserts.removeAll(keepingCapacity: true)
+    }
+
+    /// Preload the last lightweight history snapshot before the panel becomes visible.
+    /// Doing this before the animation starts avoids the "blank first, then cards" flash
+    /// without forcing a fresh DB snapshot to commit during the animation.
+    func primePresentationCacheIfNeeded() {
+        guard !isPanelActive else { return }
+        guard items.isEmpty else { return }
+        _ = applyRecentItemsCacheIfNeeded()
+    }
+
+    func setPanelActive(_ active: Bool) {
+        if active {
+            cancelCloseOnlySearchMemoryTrim()
+            sqlManager.cancelIdleWALCheckpoint()
+            // Arm commit for prepared data; if already available, commit before observers fire.
+            preparedCommitArmed = true
+            let didCommitPrepared = commitPreparedSnapshotIfAvailable()
+
+            isPanelPresenting = false
+            isPanelActive = true
+            SemanticSearchService.shared.setPanelActive(active)
+            if !didCommitPrepared && !preparedCommittedDuringPresentation {
+                let appliedCache = applyRecentItemsCacheIfNeeded()
+                if appliedCache || !items.isEmpty {
+                    setPreparingInitialPresentation(false)
+                }
+            }
+        } else {
+            isPanelPresenting = false
+            isPanelActive = false
+            SemanticSearchService.shared.setPanelActive(active)
+            cancelPreparedSnapshot()
+            trimForInactivePanel()
+            sqlManager.scheduleIdleWALCheckpoint(reason: "panel inactive")
+        }
+    }
+
+    /// Keep a small warm cache when the panel closes to avoid full cold rebuilds on next open.
+    private func trimForInactivePanel() {
+        let shouldCache = !isFiltered && !isSearchCacheActive && currentRuleFilters.isEmpty
+            && lastChangeType != .search && lastChangeType != .listTail && lastChangeType != .loadPrevious
+        // Keep only the first screen warm: list rows carry their full text, so a
+        // closed panel holding a whole page kept tens of MB of history in memory.
+        if shouldCache && !items.isEmpty {
+            cacheRecentItems(items, limit: initialPresentationPageSize)
+        }
+
+        cancelSupersededSearch()
+        resetSearchCache()
+        isLoading = false
+        currentPage = 0
+        paginationCursor = nil
+        currentFilter = nil
+        currentRuleFilters = .init()
+        isFiltered = false
+        lastChangeType = .reset
+
+        if items.count > initialPresentationPageSize {
+            items = Array(items.prefix(initialPresentationPageSize))
+        }
+        hasMoreData = totalCount > items.count || items.count == initialPresentationPageSize
+        hasNewerDataBeforeCurrentWindow = false
+
+        sqlManager.clearSearchCache(revokingEncryptedSearch: true)
+        scheduleSearchMemoryTrim(includesWriterMap: false, onlyWhileClosed: true)
+        SemanticSearchService.shared.clearCache()
+        Task {
+            await SmartContentCache.shared.clearAll()
+        }
+    }
+
+    func cancelInFlightTasksForReset() {
+        historyResetSerial &+= 1
+        captureCountRefresh?.task.cancel()
+        captureCountRefresh = nil
+        cancelSupersededSearch()
+        cancelPreparedSnapshot()
+    }
+
+    func applyLiveInsert(_ savedItem: ClipboardItem) {
+        items.removeAll { $0.uniqueId == savedItem.uniqueId }
+        items.insert(savedItem, at: 0)
+        if items.count > Const.pageSize {
+            items = Array(items.prefix(Const.pageSize))
+        }
+        hasMoreData = hasMoreData || totalCount > items.count || items.count >= Const.pageSize
+        hasNewerDataBeforeCurrentWindow = false
+        lastChangeType = .reset
+        updateRecentItemsCache(with: savedItem)
+        recordPresentationLiveInsert(savedItem)
+    }
+
+    func recordPresentationLiveInsert(_ savedItem: ClipboardItem) {
+        guard isPanelPresenting || isPreparingInitialPresentation || preparedSnapshot != nil else { return }
+
+        presentationLiveInserts.removeAll { $0.uniqueId == savedItem.uniqueId }
+        presentationLiveInserts.insert(savedItem, at: 0)
+        if presentationLiveInserts.count > Const.pageSize {
+            presentationLiveInserts = Array(presentationLiveInserts.prefix(Const.pageSize))
+        }
+
+        guard let snapshot = preparedSnapshot, snapshot.source == presentationSource else { return }
+        let mergedItems = mergePresentationLiveInserts(into: snapshot.items)
+        preparedSnapshot = PreparedSnapshot(
+            source: snapshot.source,
+            items: mergedItems,
+            totalCount: max(snapshot.totalCount, totalCount, mergedItems.count),
+            hasMoreData: snapshot.hasMoreData || totalCount > mergedItems.count,
+            cursor: snapshot.cursor
+        )
+    }
+
+    private func mergePresentationLiveInserts(into baseItems: [ClipboardItem]) -> [ClipboardItem] {
+        guard !presentationLiveInserts.isEmpty else { return baseItems }
+
+        var seen = Set<String>()
+        var merged: [ClipboardItem] = []
+        merged.reserveCapacity(min(Const.pageSize, presentationLiveInserts.count + baseItems.count))
+
+        for item in presentationLiveInserts {
+            guard seen.insert(item.uniqueId).inserted else { continue }
+            merged.append(item)
+            if merged.count >= Const.pageSize { return merged }
+        }
+
+        for item in baseItems {
+            guard seen.insert(item.uniqueId).inserted else { continue }
+            merged.append(item)
+            if merged.count >= Const.pageSize { break }
+        }
+
+        return merged
+    }
+
+    private func releaseMemory() {
+        cancelSupersededSearch()
+        resetSearchCache()
+        isLoading = false
+        currentPage = 0
+        paginationCursor = nil
+        currentFilter = nil
+        currentRuleFilters = .init()
+        isFiltered = false
+        hasMoreData = false
+        hasNewerDataBeforeCurrentWindow = false
+        lastChangeType = .reset
+        let preservedPresentationCache = !recentItemsCache.isEmpty ? recentItemsCache : items
+        cacheRecentItems(preservedPresentationCache, limit: memoryPressurePresentationCacheLimit)
+        items.removeAll(keepingCapacity: false)
+    }
+}

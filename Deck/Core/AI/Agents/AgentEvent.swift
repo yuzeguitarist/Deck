@@ -3,8 +3,6 @@
 // What the command-line agents that carry an AI plan (Claude Code, Cursor CLI, Antigravity CLI)
 // report during a turn, in one vocabulary for all of them.
 
-import Foundation
-
 nonisolated enum AgentEvent: Equatable, Sendable {
     /// Answer text as it arrives.
     case text(String)

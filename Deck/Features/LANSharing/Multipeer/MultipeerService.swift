@@ -1,0 +1,409 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+@preconcurrency import MultipeerConnectivity
+import CryptoKit
+
+// MARK: - MultipeerService
+
+@Observable
+@MainActor
+final class MultipeerService: NSObject {
+    static let shared = MultipeerService()
+
+    private let serviceType = "deck-share"
+    let currentProtocolVersion = 2
+    let minimumSupportedProtocolVersion = 1
+    var peerID: MCPeerID?
+    /// Keep the Bonjour advertiser/browser lightweight while idle. `MCSession`
+    /// owns the hot gcksession send/recv workers, so create it only when an
+    /// actual invitation/connection/send path needs it.
+    var session: MCSession?
+    var advertiser: MCNearbyServiceAdvertiser?
+    var browser: MCNearbyServiceBrowser?
+    var peerMetadata: [MCPeerID: PeerRuntimeMetadata] = [:]
+
+    var discoveredPeers: [PeerDevice] = []
+    var connectedPeers: [PeerDevice] = []
+    var rememberedPeers: [RememberedLANPeer] = []
+    private(set) var isRunning = false
+    @ObservationIgnored private let menuSnapshotLock = NSLock()
+    @ObservationIgnored private var connectedPeersMenuCache: [PeerDevice] = []
+
+    var connectingPeers: Set<MCPeerID> = []
+    /// Next time a manual retry is allowed after a rejection/timeout.
+    var rejectedPeersRetryAt: [MCPeerID: Date] = [:]
+    let rejectedRetryDelay: TimeInterval = 60.0
+
+    /// Heavy payload encode/decode + crypto should never run on the main actor.
+    nonisolated let payloadQueue = DispatchQueue(label: "deck.multipeer.payload", qos: .utility)
+
+    /// Prefer streaming resources for large payloads (MCSession.send is best-effort for small data).
+    let inlinePayloadThresholdBytes: Int = 1_048_576  // 1MB
+
+    struct IncomingResourceManifest: Sendable {
+        enum Role: String, Sendable {
+            case data
+            case archive
+        }
+
+        let role: Role
+        let transferId: String
+        let pasteboardType: String
+        let itemType: String
+        let searchText: String
+        let contentLength: Int
+        let timestamp: Int64
+        let appName: String
+        let isEncrypted: Bool
+        let tagName: String?
+        let tagColor: String?
+        let receivedAt: Date
+    }
+
+    struct PendingReceivedResource: Sendable {
+        let claimedURL: URL
+        let receivedAt: Date
+    }
+
+    /// Keyed by "<peerDisplayName>|<transferId>" to avoid collisions.
+    var incomingResourceManifests: [String: IncomingResourceManifest] = [:]
+    var pendingReceivedResources: [String: PendingReceivedResource] = [:]
+
+
+    // Discovery power management (sleep/wake)
+    var lifecycleObservers: [NSObjectProtocol] = []
+    var isDiscoverySuspended = false
+    var isNetworkingSuspendedForInactivity = false
+    var isAdvertising = false
+    var isBrowsing = false
+
+    var refreshDiscoveryTask: Task<Void, Never>?
+    var wakeRecoveryTask: Task<Void, Never>?
+    var idleSuspensionTask: Task<Void, Never>?
+    var pendingAutoReconnectTasks: [MCPeerID: Task<Void, Never>] = [:]
+
+    /// V1 hotfix: avoid frequent Multipeer/Bonjour stop-start churn.
+    /// Stability first; LAN sharing is opt-in, so we accept keeping discovery alive while enabled.
+    let lifecyclePowerManagementEnabled = false
+    let browsingPauseWhenConnectedEnabled = false
+
+    let wakeRecoveryDelayNanoseconds: UInt64 = 1_500_000_000
+    let autoReconnectDebounceNanoseconds: UInt64 = 1_000_000_000
+    let idleSuspensionCheckIntervalNanoseconds: UInt64 = 5_000_000_000
+    let idleSuspensionUserIdleThreshold: TimeInterval = 8.0
+    let minimumIdleSuspensionDelayNanoseconds: UInt64 = 1_000_000_000
+
+    var pendingVerification: PeerDevice?
+    var totpGenerator: TOTPGenerator?
+    var isWaitingForCode = false
+    var activeVerificationPeerID: MCPeerID?
+    var waitingCodePeerID: MCPeerID?
+    var currentTOTPCode: String? {
+        guard isWaitingForCode, let generator = totpGenerator else { return nil }
+        return generator.currentCode
+    }
+    var verificationTimeoutTask: Task<Void, Never>?
+    let verificationTimeout: TimeInterval = 60  // 60-second timeout
+
+    var pendingInvitation: PendingInvitation?
+    var invitationTimeoutTask: Task<Void, Never>?
+    let invitationTimeout: TimeInterval = 30  // 30-second timeout
+
+    var onCodeRequired: ((String) -> Void)?  // Receiver: shows the TOTP code to the user
+    var onTOTPInputRequired: ((PeerDevice) -> Void)?  // Sender: needs the user to enter the peer's TOTP
+    var onDataReceived: ((ClipboardItem, PeerDevice) -> Void)?
+    var onGroupReceived: ((String, String, [ClipboardItem], PeerDevice) -> Void)?  // (groupName, colorHex, items, peer)
+    var onVerificationSuccess: (() -> Void)?
+    var onVerificationFailed: (() -> Void)?
+    var onInvitationReceived: ((PendingInvitation) -> Void)?  // Incoming connection invitation awaiting user confirmation
+
+    // Shared key (established after TOTP verification)
+    var sharedKeys: [MCPeerID: SymmetricKey] = [:]
+
+    // Continuation waiting for verification
+    var verificationContinuation: CheckedContinuation<Bool, Never>?
+
+    private override init() {
+        super.init()
+        loadRememberedPeers()
+    }
+
+    /// Local IP address list (only RFC1918 addresses usable as LAN endpoints are shown)
+    var localIPAddresses: [String] {
+        LANNetwork.displayablePrivateIPv4Addresses()
+    }
+
+    /// Detects a likely VPN / proxy virtual NIC environment
+    var isLikelyOnVPN: Bool {
+        LANNetwork.isLikelyVPNOrProxyPresent()
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        guard !isRunning else { return }
+
+        // Start discovery unless it is explicitly suspended (e.g. system sleep).
+        isRunning = true
+        isDiscoverySuspended = false
+        isNetworkingSuspendedForInactivity = false
+        isAdvertising = false
+        isBrowsing = false
+        if lifecyclePowerManagementEnabled {
+            registerLifecycleObserversIfNeeded()
+        } else {
+            unregisterLifecycleObservers()
+        }
+        ensureNetworkingStack()
+        applyDiscoveryState()
+        if lifecyclePowerManagementEnabled {
+            scheduleIdleSuspensionIfNeeded(reason: "service start")
+        }
+
+        log.info("MultipeerService started as '\(DeckUserDefaults.lanSharingDeviceName)'")
+    }
+
+    func stop() {
+        wakeRecoveryTask?.cancel()
+        wakeRecoveryTask = nil
+        idleSuspensionTask?.cancel()
+        idleSuspensionTask = nil
+        refreshDiscoveryTask?.cancel()
+        refreshDiscoveryTask = nil
+        cancelAllPendingAutoReconnects()
+        unregisterLifecycleObservers()
+
+        // Cancel pending flows to avoid hanging continuations.
+        rejectInvitation()
+        cancelVerification()
+
+        // Stop discovery & tear down networking.
+        isDiscoverySuspended = true
+        isNetworkingSuspendedForInactivity = false
+        tearDownNetworkingStack(preservePeerIdentity: false)
+        clearTransientPeerState()
+
+        incomingResourceManifests.removeAll()
+        for pending in pendingReceivedResources.values {
+            try? LANFileArchiver.cleanupTempArtifact(at: pending.claimedURL)
+        }
+        pendingReceivedResources.removeAll()
+        isRunning = false
+        isAdvertising = false
+        isBrowsing = false
+        isDiscoverySuspended = false
+
+        log.info("MultipeerService stopped")
+    }
+
+    func restart() {
+        stop()
+        // Restart after a short delay so resources are fully released
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self?.start()
+        }
+    }
+
+    func ensureNetworkingStack() {
+        if peerID == nil {
+            peerID = MCPeerID(displayName: DeckUserDefaults.lanSharingDeviceName)
+        }
+
+        guard let peerID else { return }
+
+        if advertiser == nil {
+            let advertiser = MCNearbyServiceAdvertiser(
+                peer: peerID,
+                discoveryInfo: makeDiscoveryInfo(),
+                serviceType: serviceType
+            )
+            advertiser.delegate = self
+            self.advertiser = advertiser
+        }
+
+        if browser == nil {
+            let browser = MCNearbyServiceBrowser(peer: peerID, serviceType: serviceType)
+            browser.delegate = self
+            self.browser = browser
+        }
+    }
+
+    func ensureSession() -> MCSession? {
+        if let session {
+            return session
+        }
+        guard let peerID else { return nil }
+
+        let session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .required)
+        session.delegate = self
+        self.session = session
+        return session
+    }
+
+    func releaseSessionIfIdle() {
+        guard connectedPeers.isEmpty,
+              connectingPeers.isEmpty,
+              pendingInvitation == nil,
+              pendingVerification == nil,
+              verificationContinuation == nil,
+              !isWaitingForCode,
+              waitingCodePeerID == nil else {
+            return
+        }
+
+        session?.disconnect()
+        session?.delegate = nil
+        session = nil
+    }
+
+    #if DEBUG
+    struct LifecycleDebugSnapshotForTests {
+        let isRunning: Bool
+        let isAdvertising: Bool
+        let isBrowsing: Bool
+        let lifecycleObserverCount: Int
+        let advertiserID: ObjectIdentifier?
+        let browserID: ObjectIdentifier?
+        let sessionID: ObjectIdentifier?
+    }
+
+    func lifecycleDebugSnapshotForTests() -> LifecycleDebugSnapshotForTests {
+        LifecycleDebugSnapshotForTests(
+            isRunning: isRunning,
+            isAdvertising: isAdvertising,
+            isBrowsing: isBrowsing,
+            lifecycleObserverCount: lifecycleObservers.count,
+            advertiserID: advertiser.map(ObjectIdentifier.init),
+            browserID: browser.map(ObjectIdentifier.init),
+            sessionID: session.map(ObjectIdentifier.init)
+        )
+    }
+
+    @discardableResult
+    func ensureSessionForLifecycleTest() -> Bool {
+        ensureSession() != nil
+    }
+
+    func releaseIdleSessionForLifecycleTest() {
+        releaseSessionIfIdle()
+    }
+
+    func holdSessionForLifecycleTest() {
+        let peerID = MCPeerID(displayName: "DeckLifecycleTest-\(UUID().uuidString)")
+        connectingPeers.insert(peerID)
+        _ = ensureSession()
+    }
+
+    func clearLifecycleTestHolds() {
+        connectingPeers = Set(connectingPeers.filter { !$0.displayName.hasPrefix("DeckLifecycleTest-") })
+    }
+    #endif
+
+    func tearDownNetworkingStack(preservePeerIdentity: Bool) {
+        if isAdvertising {
+            advertiser?.stopAdvertisingPeer()
+        }
+        if isBrowsing {
+            browser?.stopBrowsingForPeers()
+        }
+
+        session?.disconnect()
+        advertiser?.delegate = nil
+        browser?.delegate = nil
+        session?.delegate = nil
+        advertiser = nil
+        browser = nil
+        session = nil
+        isAdvertising = false
+        isBrowsing = false
+
+        if !preservePeerIdentity {
+            peerID = nil
+        }
+    }
+
+    func clearTransientPeerState() {
+        discoveredPeers.removeAll()
+        connectedPeers.removeAll()
+        refreshConnectedPeersMenuCache()
+        peerMetadata.removeAll()
+        connectingPeers.removeAll()
+        rejectedPeersRetryAt.removeAll()
+        sharedKeys.removeAll()
+    }
+
+    func connectedPeersMenuSnapshot() -> [PeerDevice] {
+        menuSnapshotLock.lock()
+        defer { menuSnapshotLock.unlock() }
+        return connectedPeersMenuCache
+    }
+
+    func refreshConnectedPeersMenuCache() {
+        menuSnapshotLock.lock()
+        connectedPeersMenuCache = connectedPeers
+        menuSnapshotLock.unlock()
+    }
+
+    // MARK: - Tag & Resource Helpers
+
+    func resourceManifestKey(peerID: MCPeerID, transferId: String) -> String {
+        "\(peerID.displayName)|\(transferId)"
+    }
+
+    func currentAppVersionString() -> String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let trimmed = version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "unknown" : trimmed
+    }
+
+    func cleanupStaleResourceManifests(olderThan seconds: TimeInterval = 600) {
+        guard !incomingResourceManifests.isEmpty else { return }
+        let cutoff = Date().addingTimeInterval(-seconds)
+        incomingResourceManifests = incomingResourceManifests.filter { $0.value.receivedAt >= cutoff }
+    }
+
+    func cleanupStalePendingReceivedResources(olderThan seconds: TimeInterval = 600) {
+        guard !pendingReceivedResources.isEmpty else { return }
+        let cutoff = Date().addingTimeInterval(-seconds)
+        let staleKeys = pendingReceivedResources.compactMap { key, pending in
+            pending.receivedAt < cutoff ? key : nil
+        }
+        guard !staleKeys.isEmpty else { return }
+
+        for key in staleKeys {
+            if let pending = pendingReceivedResources.removeValue(forKey: key) {
+                try? LANFileArchiver.cleanupTempArtifact(at: pending.claimedURL)
+            }
+        }
+    }
+
+    /// Ensure the tag exists locally and return its id.
+    /// This mirrors DeckDataStore.receiveGroup’s tag-create logic but is safe to call from sharing services.
+    func ensureTagExistsAndReturnId(name: String, colorHex: String) -> Int {
+        // System + user tags. (User tags are stored in UserDefaults.)
+        let allTags = DeckTag.systemTags + DeckUserDefaults.userTags
+        if let existing = allTags.first(where: { $0.name == name }) {
+            return existing.id
+        }
+
+        var userTags = DeckUserDefaults.userTags
+        let maxUserId = userTags.map(\.id).max() ?? 4
+        let colorIndex = DeckTag.colorIndex(from: colorHex)
+        let newTag = DeckTag(id: maxUserId + 1, name: name, colorIndex: colorIndex, isSystem: false)
+        userTags.append(newTag)
+        DeckUserDefaults.userTags = userTags
+
+        var order = DeckUserDefaults.tagDisplayOrder
+        if !order.contains(newTag.id) {
+            order.append(newTag.id)
+            DeckUserDefaults.tagDisplayOrder = order
+        }
+
+        // Refresh the tab bar immediately, avoiding "a new tab arrived but the UI doesn't show it".
+        DeckViewModel.shared.reloadTags()
+
+        return newTag.id
+    }
+}

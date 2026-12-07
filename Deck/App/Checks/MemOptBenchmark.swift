@@ -1,0 +1,81 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+#if DEBUG
+// Memory benchmark for lossless optimization rounds.
+// Debug only. Runs when this process sets DECK_MEMOPT_ACTIVE_FILE or
+// DECK_MEMOPT_STORAGE. Never reads or writes the user's real Deck library.
+
+import Foundation
+
+enum MemOptBenchmark {
+    struct StartupProbe {
+        let callbackStarted: UInt64
+        let setupStarted: UInt64
+        let usage: SearchProcessUsage
+
+        init(callbackStarted: UInt64) throws {
+            self.callbackStarted = callbackStarted
+            usage = try SearchProcessUsage.sample()
+            setupStarted = DispatchTime.now().uptimeNanoseconds
+        }
+    }
+
+    @MainActor
+    static func run(startup: StartupProbe?, setupFinished: UInt64?) async throws {
+        guard let active = MemOptIsolation.active, let storage = MemOptIsolation.storageRoot else {
+            throw BenchError("memopt active file missing")
+        }
+        let manager = DeckSQLManager.shared
+        let dbDirectory = (manager.getStorageDirectory() as NSString).standardizingPath
+        let expectedDirectory = (storage as NSString).appendingPathComponent("Deck")
+        guard dbDirectory == expectedDirectory else {
+            throw BenchError("database path escaped isolation")
+        }
+        let dbPath = (dbDirectory as NSString).appendingPathComponent("Deck.sqlite3")
+        print("MEMOPT_DB \(dbPath)")
+
+        switch active.scenario {
+        case "build":
+            try await buildFixture(manager: manager, dbPath: dbPath, active: active)
+        case "suite":
+            try await runSuite(manager: manager, dbPath: dbPath, active: active)
+        case "interactive":
+            try await runInteractive(manager: manager, dbPath: dbPath, active: active, storage: storage)
+        case "submitted-search":
+            try await runSubmittedSearch(manager: manager, dbPath: dbPath, active: active, storage: storage)
+        case "cold-open-load":
+            guard let startup, let setupFinished else { throw BenchError("isolated startup sample unavailable") }
+            try await runColdOpenLoad(
+                manager: manager, dbPath: dbPath, active: active, storage: storage,
+                startup: startup, setupFinished: setupFinished
+            )
+        case "publication-race":
+            try await runPublicationRace(manager: manager, dbPath: dbPath, active: active)
+        case "search-quality":
+            try await checkSearchQuality(manager: manager, dbPath: dbPath)
+        case "search-relevance":
+            try await measureSearchRelevance(manager: manager, dbPath: dbPath, fixture: active.fixture, storage: storage)
+        case "hybrid-paging", "hybrid-fallback-paging":
+            try await checkHybridPaging(manager: manager, dbPath: dbPath, active: active)
+        case "paging":
+            try await checkPaging(manager: manager, dbPath: dbPath)
+        case "deferred-text":
+            try await checkDeferredSearchText(manager: manager)
+        case "semantic-backfill-check":
+            try await checkSemanticBackfill(manager: manager, dbPath: dbPath)
+        case "semantic-projection":
+            try await checkSemanticProjection(manager: manager)
+        case "semantic-lexical":
+            try await checkSemanticLexicalRanking(manager: manager)
+        case "encrypted-search-cache":
+            try await checkEncryptedSearchCache()
+        case "filter-switch":
+            await measureFilterSwitch(manager: manager)
+        case "settings":
+            try await SettingsWindowCheck.run(output: active.output)
+        default:
+            throw BenchError("unknown scenario \(active.scenario)")
+        }
+    }
+}
+#endif

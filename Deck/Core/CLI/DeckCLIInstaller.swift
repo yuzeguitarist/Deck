@@ -3,7 +3,6 @@
 // Automatically installs the bundled deckclip CLI binary on app launch.
 // Creates a symlink in /usr/local/bin or ~/.local/bin as fallback.
 
-import Darwin
 import Foundation
 
 nonisolated enum DeckCLIInstaller {

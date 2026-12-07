@@ -30,7 +30,7 @@ nonisolated enum DeckClipAuth {
     // MARK: - Auth
 
     /// Canonical JSON used for HMAC signing material — mirrors Rust `deckclip_core::auth::canonical_json`.
-    /// See `DeckTests/canonical_json_vectors.json` / `deckclip-protocol/tests/fixtures/canonical_json_vectors.json`.
+    /// See `DeckTests/Unit/CLI/Fixtures/canonical_json_vectors.json` / `deckclip-protocol/tests/fixtures/canonical_json_vectors.json`.
     internal static func canonicalJSONForSigning(from value: Any) -> String? {
         canonicalJSONString(from: value)
     }

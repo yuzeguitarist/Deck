@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
-import AppKit
 
 /// Thread-safe: the regex cache is an NSCache, which is internally synchronized and evicts automatically.
 /// `@unchecked Sendable` allows use across concurrency domains.

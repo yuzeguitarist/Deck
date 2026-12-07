@@ -1,0 +1,840 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import AppKit
+
+@Observable
+final class MainWindowController: NSWindowController, @unchecked Sendable {
+    static let shared = MainWindowController()
+    
+    private var windowHeight: CGFloat { DeckViewModel.shared.horizontalPanelHeight }
+    private let panelScreenEdgeGutter: CGFloat = Const.verticalWindowInset
+    private(set) var preApp: NSRunningApplication?
+    private var pendingPreApp: NSRunningApplication?
+    
+    private let viewController = MainViewController()
+    private let vm = DeckViewModel.shared
+    private let dataStore = DeckDataStore.shared
+    
+    // Prevent window from closing during/after authentication
+    private var isAuthenticating = false
+    private var justAuthenticated = false
+    
+    // Block panel opening during encryption/decryption
+    private var isProcessingData = false
+    
+    // Debounce rapid toggles to prevent state inconsistency
+    private var isAnimating = false
+    private var pendingToggle: Bool?
+    private var restoreFocusAfterDismiss = false
+    private var pendingDismissRestoreCompletions: [() -> Void] = []
+
+    // Coalesce hotkey spamming: keep UX responsive under key-repeat / rapid presses.
+    private var lastToggleRequestAt: CFTimeInterval = 0
+    private let toggleThrottleInterval: CFTimeInterval = 0.22
+
+    // Defer heavier cleanup until the panel stays closed for a short moment.
+    private var deferredCleanupTask: Task<Void, Never>?
+
+    private var lastFocusArea: FocusArea?
+    private var lastVimInsertMode: Bool?
+    private var isOverlayActive = false
+
+    // Ignore transient focus churn right after showing the panel.
+    private var ignoreResignUntil: CFTimeInterval = 0
+    private let resignIgnoreIntervalAfterPresent: CFTimeInterval = 0.35
+
+    private var globalMouseMonitor: Any?
+    private var dragEndGlobalMonitor: Any?
+    private var dragEndLocalMonitor: Any?
+    private var previousPresentationOptions: NSApplication.PresentationOptions?
+    private var dockWorkItem: DispatchWorkItem?
+    private let dockHideDelay: TimeInterval = -1
+    private let dockShowDelay: TimeInterval = 0.10
+    private var isClipItemDragLevelRelaxed = false
+
+    // MARK: - Panel Resize (horizontal mode top-edge drag)
+    private var isResizing = false
+    private var resizeDragStartY: CGFloat = 0
+    private var resizeDragStartHeight: CGFloat = 0
+    private var localResizeMouseMonitor: Any?
+    
+    private init() {
+        let panel = DeckPanel(contentViewController: viewController)
+        super.init(window: panel)
+        setupWindow()
+        layoutPanel()
+    }
+    
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        return nil
+    }
+    
+    private func setupWindow() {
+        guard let win = window as? NSPanel else { return }
+        
+        win.styleMask = [.borderless]
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        updateShadowForCurrentAppearance(on: win)
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovable = false
+        win.isMovableByWindowBackground = false
+        win.hidesOnDeactivate = false
+        win.isReleasedWhenClosed = false
+        updateCollectionBehavior()
+        win.ignoresMouseEvents = true
+        win.delegate = self
+        applyWindowLevelPreference()
+        
+        configureWindowSharing()
+    }
+
+    func applyWindowLevelPreference() {
+        guard let win = window else { return }
+        win.level = resolvedWindowLevel()
+    }
+
+    private func resolvedWindowLevel() -> NSWindow.Level {
+        guard DeckUserDefaults.keepPanelAboveOtherApps else { return .normal }
+        return isClipItemDragLevelRelaxed ? .statusBar : .screenSaver
+    }
+
+    func beginClipItemDragWindowLevelRelaxation() {
+        guard DeckUserDefaults.keepPanelAboveOtherApps else { return }
+
+        if !isClipItemDragLevelRelaxed {
+            isClipItemDragLevelRelaxed = true
+            applyWindowLevelPreference()
+            PreviewWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+        }
+
+        startClipItemDragEndMonitoring()
+    }
+
+    func endClipItemDragWindowLevelRelaxation() {
+        stopClipItemDragEndMonitoring()
+
+        guard isClipItemDragLevelRelaxed else { return }
+        isClipItemDragLevelRelaxed = false
+        applyWindowLevelPreference()
+        PreviewWindowController.shared.endClipItemDragWindowLevelRelaxation()
+    }
+    
+    func configureWindowSharing() {
+        guard let win = window else { return }
+        
+        if DeckUserDefaults.showDuringScreenShare {
+            win.sharingType = .readOnly
+        } else {
+            win.sharingType = .none
+        }
+    }
+    
+    func layoutPanel(screen: NSScreen? = nil) {
+        if vm.layoutMode == .vertical {
+            layoutToSide(screen: screen)
+        } else {
+            layoutToBottom(screen: screen)
+        }
+    }
+
+    func layoutToBottom(screen: NSScreen? = nil) {
+        let targetScreen = screen ?? activeScreen()
+        guard let screen = targetScreen else { return }
+        let frame = screen.frame
+        let horizontalInset = panelScreenEdgeGutter
+        let verticalOffset = panelScreenEdgeGutter
+        let adjustedWidth = max(frame.width - horizontalInset * 2, 1)
+        viewController.updatePanelContentInsets(
+            NSEdgeInsets(top: 0, left: 0, bottom: verticalOffset, right: 0)
+        )
+        let rect = NSRect(
+            x: round(frame.minX + horizontalInset),
+            y: round(frame.minY),
+            width: round(adjustedWidth),
+            height: round(windowHeight + verticalOffset)
+        )
+        window?.setFrame(rect, display: true)
+        PreviewWindowController.shared.syncPosition(relativeTo: window)
+    }
+
+    func layoutToSide(screen: NSScreen? = nil) {
+        let targetScreen = screen ?? activeScreen()
+        guard let screen = targetScreen else { return }
+        let frame = screen.visibleFrame
+        let inset = Const.verticalWindowInset
+        let panelWidth = Const.verticalWindowWidth
+        let panelHeight = max(frame.height - inset * 2, 200)
+        let x: CGFloat
+        let contentInsets: NSEdgeInsets
+        if vm.verticalPanelSide == .left {
+            x = frame.minX
+            contentInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
+        } else {
+            x = frame.maxX - panelWidth - inset
+            contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: inset)
+        }
+        viewController.updatePanelContentInsets(contentInsets)
+        let rect = NSRect(
+            x: round(x),
+            y: round(frame.minY + inset),
+            width: round(panelWidth + inset),
+            height: round(panelHeight)
+        )
+        window?.setFrame(rect, display: true)
+        PreviewWindowController.shared.syncPosition(relativeTo: window)
+    }
+
+    private func activeScreen() -> NSScreen? {
+        let mouseLocation = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
+            return screen
+        }
+        return NSScreen.main
+    }
+
+    private func targetScreenForPanel() -> NSScreen? {
+        activeScreen()
+    }
+
+    private func screenForApplication(_ app: NSRunningApplication) -> NSScreen? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+
+        var bestScreen: NSScreen?
+        var bestArea: CGFloat = 0
+
+        for info in infoList {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  pid == app.processIdentifier else { continue }
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            guard layer == 0 else { continue }
+            guard let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+
+            let bounds = CGRect(
+                x: boundsDict["X"] ?? 0,
+                y: boundsDict["Y"] ?? 0,
+                width: boundsDict["Width"] ?? 0,
+                height: boundsDict["Height"] ?? 0
+            )
+
+            for screen in NSScreen.screens {
+                let intersection = bounds.intersection(screen.frame)
+                guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { continue }
+                let area = intersection.width * intersection.height
+                if area > bestArea {
+                    bestArea = area
+                    bestScreen = screen
+                }
+            }
+        }
+
+        return bestScreen
+    }
+
+    private func isPanelVisible(_ win: NSWindow) -> Bool {
+        win.isVisible
+    }
+
+    private func visiblePanelFrame(in win: NSWindow) -> NSRect {
+        var frame = win.frame
+        let inset = panelScreenEdgeGutter
+
+        if vm.layoutMode == .vertical {
+            frame.size.width = max(frame.width - inset, 1)
+            if vm.verticalPanelSide == .left {
+                frame.origin.x += inset
+            }
+        } else {
+            frame.origin.y += inset
+            frame.size.height = max(frame.height - inset, 1)
+        }
+
+        return frame
+    }
+
+    private func shouldActivateForPanel() -> Bool {
+        // Always activate to ensure the panel receives focus and keyboard events.
+        true
+    }
+
+    private func updateCollectionBehavior() {
+        guard let win = window else { return }
+        // Keep desktop and full-screen paths consistent to reduce compositor work.
+        win.collectionBehavior = [.fullScreenAuxiliary, .stationary, .moveToActiveSpace]
+    }
+
+    private func setDockSuppressed(_ suppressed: Bool) {
+        if suppressed {
+            guard previousPresentationOptions == nil else { return }
+            previousPresentationOptions = NSApp.presentationOptions
+            var options = NSApp.presentationOptions
+            options.insert(.hideDock)
+            NSApp.presentationOptions = options
+        } else {
+            guard let previous = previousPresentationOptions else { return }
+            NSApp.presentationOptions = previous
+            previousPresentationOptions = nil
+        }
+    }
+
+    private func scheduleDockSuppression(_ suppressed: Bool, delay: TimeInterval) {
+        dockWorkItem?.cancel()
+        if suppressed, !DeckUserDefaults.hideDockWhenPanelActive {
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, let win = self.window else { return }
+            if suppressed {
+                guard win.isVisible else { return }
+            } else {
+                guard !win.isVisible else { return }
+            }
+            self.setDockSuppressed(suppressed)
+        }
+        dockWorkItem = work
+        if delay <= 0 {
+            work.perform()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    // MARK: - Panel Resize (Horizontal Mode)
+
+    func startResizeMonitoring() {
+        guard localResizeMouseMonitor == nil else { return }
+        localResizeMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return event }
+            return self.handleResizeEvent(event)
+        }
+    }
+
+    func stopResizeMonitoring() {
+        if let monitor = localResizeMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localResizeMouseMonitor = nil
+        }
+        if isResizing {
+            isResizing = false
+            NSCursor.arrow.set()
+        }
+    }
+
+    private func isMouseInResizeZone(_ mouseLocation: NSPoint) -> Bool {
+        guard let win = window, vm.layoutMode == .horizontal else { return false }
+        let frame = visiblePanelFrame(in: win)
+        let topEdge = frame.maxY
+        let handleHeight = Const.resizeHandleHeight
+        return mouseLocation.x >= frame.minX &&
+               mouseLocation.x <= frame.maxX &&
+               mouseLocation.y >= (topEdge - handleHeight) &&
+               mouseLocation.y <= (topEdge + handleHeight)
+    }
+
+    private func handleResizeEvent(_ event: NSEvent) -> NSEvent? {
+        guard vm.layoutMode == .horizontal else { return event }
+
+        let mouseLocation = NSEvent.mouseLocation
+
+        switch event.type {
+        case .mouseMoved:
+            if isMouseInResizeZone(mouseLocation) {
+                NSCursor.resizeUpDown.set()
+            } else if !isResizing {
+                NSCursor.arrow.set()
+            }
+
+        case .leftMouseDown:
+            if isMouseInResizeZone(mouseLocation) {
+                isResizing = true
+                resizeDragStartY = mouseLocation.y
+                resizeDragStartHeight = windowHeight
+                NSCursor.resizeUpDown.set()
+                return nil
+            }
+
+        case .leftMouseDragged:
+            if isResizing {
+                // Mouse moves up → deltaY positive → height increases
+                let deltaY = mouseLocation.y - resizeDragStartY
+                let newHeight = min(
+                    max(resizeDragStartHeight + deltaY, Const.minHorizontalPanelHeight),
+                    Const.maxHorizontalPanelHeight
+                )
+                if let screen = activeScreen() {
+                    let maxScreenHeight = screen.frame.height * 0.85
+                    let clampedHeight = min(newHeight, maxScreenHeight)
+                    applyResizedHeight(clampedHeight)
+                } else {
+                    applyResizedHeight(newHeight)
+                }
+                NSCursor.resizeUpDown.set()
+                return nil
+            }
+
+        case .leftMouseUp:
+            if isResizing {
+                isResizing = false
+                let finalHeight = vm.horizontalPanelHeight
+                DeckUserDefaults.horizontalPanelHeight = Double(finalHeight)
+                NSCursor.arrow.set()
+                return nil
+            }
+
+        default:
+            break
+        }
+
+        return event
+    }
+
+    private func applyResizedHeight(_ newHeight: CGFloat) {
+        guard let win = window else { return }
+        let currentFrame = win.frame
+        // Grow upward: keep the bottom edge fixed (origin.y unchanged), only increase height
+        let newFrame = NSRect(
+            x: currentFrame.origin.x,
+            y: currentFrame.origin.y,
+            width: currentFrame.width,
+            height: newHeight + panelScreenEdgeGutter
+        )
+        vm.horizontalPanelHeight = newHeight
+        win.setFrame(newFrame, display: true)
+        PreviewWindowController.shared.syncPosition(relativeTo: win)
+    }
+
+
+    // MARK: - Deferred Cleanup
+
+    private func scheduleDeferredCleanup() {
+        cancelDeferredCleanup()
+        deferredCleanupTask = Task(priority: .utility) { [weak self] in
+            defer { if !Task.isCancelled { self?.deferredCleanupTask = nil } }
+            try? await Task.sleep(for: .milliseconds(600), tolerance: .milliseconds(75))
+            do {
+                guard !Task.isCancelled, let self, self.window?.isVisible == false else { return }
+                self.viewController.releasePanelContentForMemory()
+                ClipItemCardView.clearPanelVisualCaches()
+                PreviewOverlayView.clearPanelVisualCaches()
+                LinkMetadataService.shared.clearArtworkCaches()
+                self.dataStore.clearTransientVisualCachesForPanelDismiss()
+                PreviewWindowController.shared.releaseResources()
+                if !self.isAuthenticating {
+                    self.dataStore.purgeMissingFileItems()
+                    self.dataStore.clearExpiredData()
+                }
+            }
+            // Return freed heap pages after the panel has stayed closed.
+            try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
+            guard !Task.isCancelled, self?.window?.isVisible == false else { return }
+            await Self.releaseAllocatorMemory()
+        }
+    }
+
+    @concurrent nonisolated private static func releaseAllocatorMemory() async {
+        guard !Task.isCancelled else { return }
+        SemanticSearchService.shared.releaseEmbeddingsForClosedPanel()
+        guard !Task.isCancelled else { return }
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    private func cancelDeferredCleanup() {
+        deferredCleanupTask?.cancel()
+        deferredCleanupTask = nil
+    }
+    
+    func toggleWindow(_ completionHandler: (() -> Void)? = nil) {
+        guard window != nil else { return }
+
+        // Throttle rapid hotkey repeats / spam. This avoids piling up show/hide work on the main thread,
+        // which otherwise manifests as jank + "flash" (show then immediately hide).
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastToggleRequestAt < toggleThrottleInterval {
+            completionHandler?()
+            return
+        }
+        lastToggleRequestAt = now
+
+        // Avoid toggling while a transition animation is running.
+        // (During animations the window can already be visible, so win.isVisible-based toggles feel "laggy".)
+        if isAnimating {
+            completionHandler?()
+            return
+        }
+
+        let shouldPresent = !viewController.isPresented
+        if shouldPresent {
+            setPresented(true, animated: true, completionHandler)
+        } else {
+            dismissPanelAndRestoreFocus(completionHandler)
+        }
+    }
+
+
+    func dismissPanelAndRestoreFocus(_ completionHandler: (() -> Void)? = nil) {
+        guard let win = window, isPanelVisible(win) else {
+            completionHandler?()
+            return
+        }
+        // If we're still animating (usually opening), queue a real dismiss first.
+        // Focus restore must happen after the panel is actually hidden.
+        if isAnimating {
+            restoreFocusAfterDismiss = true
+            pendingToggle = false
+            if let completionHandler {
+                pendingDismissRestoreCompletions.append(completionHandler)
+            }
+            return
+        }
+        setPresented(false, animated: true) { [weak self] in
+            self?.restorePreviousAppFocus()
+            self?.flushPendingDismissRestoreCompletions()
+            completionHandler?()
+        }
+    }
+    
+    func setProcessingMode(_ processing: Bool) {
+        isProcessingData = processing
+    }
+    
+    func setPresented(_ presented: Bool, animated: Bool, _ completionHandler: (() -> Void)? = nil) {
+        guard let win = window else { return }
+        
+        if isAnimating {
+            pendingToggle = presented
+            completionHandler?()
+            return
+        }
+        
+        if presented {
+            if let frontmost = NSWorkspace.shared.frontmostApplication,
+               frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
+                pendingPreApp = frontmost
+            } else {
+                pendingPreApp = nil
+            }
+            if isProcessingData {
+                pendingPreApp = nil
+                completionHandler?()
+                return
+            }
+            
+            if DeckUserDefaults.securityModeEnabled {
+                isAuthenticating = true
+                Task {
+                    let authenticated = await SecurityService.shared.authenticate()
+                    
+                    await MainActor.run {
+                        self.isAuthenticating = false
+                        if authenticated {
+                            self.justAuthenticated = true
+                            self.showPanel(win: win, animated: animated, completionHandler: completionHandler)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                self.justAuthenticated = false
+                            }
+                        } else {
+                            self.pendingPreApp = nil
+                            completionHandler?()
+                        }
+                    }
+                }
+            } else {
+                showPanel(win: win, animated: animated, completionHandler: completionHandler)
+            }
+        } else {
+            endClipItemDragWindowLevelRelaxation()
+            PreviewWindowController.shared.hide()
+            vm.resetTitleEditing()
+
+            let pendingRestore = vm.consumePendingRestore(maxAge: 5.0)
+            if let pendingFocus = pendingRestore.0, pendingFocus == vm.focusArea {
+                lastFocusArea = pendingFocus
+            } else {
+                lastFocusArea = vm.focusArea
+            }
+            if let pendingInsertMode = pendingRestore.1 {
+                lastVimInsertMode = pendingInsertMode
+            } else {
+                lastVimInsertMode = vm.isVimInsertModeActive
+            }
+
+            isAnimating = true
+            dockWorkItem?.cancel()
+            stopDismissMonitoring()
+            stopResizeMonitoring()
+            win.ignoresMouseEvents = true
+            discardMarkedTextIfNeeded(in: win)
+            win.endEditing(for: nil)
+            win.makeFirstResponder(nil)
+            vm.cancelPendingSearch()
+            dataStore.cancelSupersededSearch()
+            viewController.setPresented(false, animated: animated) { [weak self] in
+                guard let self = self else { return }
+                self.window?.orderOut(nil)
+                self.scheduleDockSuppression(false, delay: self.dockShowDelay)
+                self.dataStore.setPanelActive(false)
+                self.scheduleDeferredCleanup()
+                self.isAnimating = false
+
+                if self.restoreFocusAfterDismiss {
+                    self.restoreFocusAfterDismiss = false
+                    self.restorePreviousAppFocus()
+                    self.flushPendingDismissRestoreCompletions()
+                }
+
+                completionHandler?()
+                
+                if let pending = self.pendingToggle {
+                    self.pendingToggle = nil
+                    if pending != self.viewController.isPresented {
+                        self.setPresented(pending, animated: true, nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func restorePreviousAppFocus() {
+        guard let preApp,
+              preApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return
+        }
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
+            return
+        }
+        if NSApp.keyWindow != nil {
+            return
+        }
+        _ = preApp.activate(options: [.activateAllWindows])
+    }
+
+    private func flushPendingDismissRestoreCompletions() {
+        guard !pendingDismissRestoreCompletions.isEmpty else { return }
+        let completions = pendingDismissRestoreCompletions
+        pendingDismissRestoreCompletions.removeAll()
+        completions.forEach { $0() }
+    }
+
+    private func discardMarkedTextIfNeeded(in win: NSWindow) {
+        if let textView = win.firstResponder as? NSTextView {
+            textView.inputContext?.discardMarkedText()
+
+            let markedRange = textView.markedRange()
+            guard markedRange.location != NSNotFound, markedRange.length > 0 else { return }
+
+            if textView.shouldChangeText(in: markedRange, replacementString: "") {
+                textView.textStorage?.replaceCharacters(in: markedRange, with: "")
+                textView.didChangeText()
+            }
+
+            let clampedLocation = min(markedRange.location, (textView.string as NSString).length)
+            textView.setSelectedRange(NSRange(location: clampedLocation, length: 0))
+            textView.unmarkText()
+            return
+        }
+
+        NSTextInputContext.current?.discardMarkedText()
+    }
+    
+    private func showPanel(win: NSWindow, animated: Bool, completionHandler: (() -> Void)?) {
+        cancelDeferredCleanup()
+        SystemSharingService.scheduleCachedServicesPrewarm()
+        let startInInsertMode = DeckUserDefaults.vimNavigationEnabled && DeckUserDefaults.vimStartInInsertMode
+
+        vm.resetSearchState()
+        vm.focusArea = .history
+        vm.isVimInsertModeActive = startInInsertMode
+        vm.pendingSearchCharacter = nil
+        vm.suppressSearchFocus(for: 0.15)
+        vm.notePanelWillPresent()
+        dataStore.notePanelWillPresent()
+        discardMarkedTextIfNeeded(in: win)
+        win.makeFirstResponder(nil)
+
+        let capturedPreApp = pendingPreApp
+        pendingPreApp = nil
+        if let capturedPreApp {
+            preApp = capturedPreApp
+        } else if let frontmost = NSWorkspace.shared.frontmostApplication,
+                  frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
+            preApp = frontmost
+        } else {
+            preApp = nil
+        }
+        ContextAwareService.shared.primeContext(with: preApp)
+        // If we still have a tiny warm cache, apply it before the window becomes visible.
+        // This avoids reopening into a blank panel without committing a fresh DB snapshot mid-animation.
+        dataStore.primePresentationCacheIfNeeded()
+        // Prepare initial data, but avoid committing during the slide animation.
+        // Committing updates DeckDataStore.items on the main actor and can trigger heavy SwiftUI diff/layout
+        // which shows up as dropped frames on the panel's CA transform animation.
+        dataStore.prepareInitialData(commitWhenReady: !animated)
+        updateCollectionBehavior()
+        layoutPanel(screen: targetScreenForPanel())
+        updateShadowForCurrentAppearance(on: win)
+        viewController.prepareForPresentationAnimation(animated: animated)
+        win.ignoresMouseEvents = false
+        startDismissMonitoring()
+        startResizeMonitoring()
+
+        // Activate + key before animating, to avoid the "panel shows but doesn't have focus yet" stall.
+        ignoreResignUntil = ProcessInfo.processInfo.systemUptime + resignIgnoreIntervalAfterPresent
+        activateApp()
+        win.makeKeyAndOrderFront(nil)
+
+        // Keep this for fullscreen/Space edge cases.
+        win.orderFrontRegardless()
+
+        isAnimating = true
+        viewController.setPresented(true, animated: animated) { [weak self] in
+            guard let self = self else { return }
+            self.isAnimating = false
+            self.scheduleDockSuppression(true, delay: self.dockHideDelay)
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+
+                // Mark panel active only once the panel is fully presented.
+                self.dataStore.setPanelActive(true)
+                self.vm.flushPendingSearch()
+
+                // Only re-activate if needed; redundant activation calls can feel like a micro-stall.
+                if !NSApp.isActive {
+                    self.activateApp()
+                }
+                if !win.isKeyWindow {
+                    win.makeKeyAndOrderFront(nil)
+                }
+
+                if self.vm.focusArea != .search {
+                    win.makeFirstResponder(nil)
+                } else {
+                    self.vm.refreshSearchFocus()
+                }
+            }
+
+            completionHandler?()
+
+            if let pending = self.pendingToggle {
+                self.pendingToggle = nil
+                if pending != self.viewController.isPresented {
+                    self.setPresented(pending, animated: true, nil)
+                }
+            }
+        }
+    }
+
+    private func activateApp() {
+        if #available(macOS 14.0, *) {
+            _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
+        } else {
+            _ = NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func updateShadowForCurrentAppearance(on win: NSWindow) {
+        if #available(macOS 26.0, *) {
+            let isDark = win.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            win.hasShadow = !isDark
+        } else {
+            win.hasShadow = false
+        }
+    }
+
+    private func startDismissMonitoring() {
+        guard globalMouseMonitor == nil else { return }
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            // Use global mouse location to avoid mixed window/screen coordinates on multi-display setups.
+            let clickPoint = NSEvent.mouseLocation
+            Task { @MainActor [weak self] in
+                self?.handleOutsideClick(at: clickPoint)
+            }
+        }
+    }
+
+    private func stopDismissMonitoring() {
+        if let monitor = globalMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMonitor = nil
+        }
+    }
+
+    private func startClipItemDragEndMonitoring() {
+        if dragEndGlobalMonitor == nil {
+            dragEndGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.endClipItemDragWindowLevelRelaxation()
+                }
+            }
+        }
+
+        if dragEndLocalMonitor == nil {
+            dragEndLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyDown]) { [weak self] event in
+                if event.type == .leftMouseUp || (event.type == .keyDown && event.keyCode == 53) {
+                    self?.endClipItemDragWindowLevelRelaxation()
+                }
+                return event
+            }
+        }
+    }
+
+    private func stopClipItemDragEndMonitoring() {
+        if let monitor = dragEndGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            dragEndGlobalMonitor = nil
+        }
+
+        if let monitor = dragEndLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            dragEndLocalMonitor = nil
+        }
+    }
+
+    @MainActor
+    private func handleOutsideClick(at clickPoint: NSPoint) {
+        guard let win = window, win.isVisible else { return }
+        if isAuthenticating || justAuthenticated { return }
+        if isOverlayActive { return }
+        if vm.isShowingDeleteConfirm { return }
+
+        guard !visiblePanelFrame(in: win).contains(clickPoint) else { return }
+        if PreviewWindowController.shared.isPointInside(clickPoint) {
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.dismissPanelAndRestoreFocus()
+        }
+    }
+}
+
+extension MainWindowController: NSWindowDelegate {
+    func windowDidResignKey(_ notification: Notification) {
+        if isAuthenticating || justAuthenticated { return }
+        if isOverlayActive { return }
+        if vm.isShowingDeleteConfirm { return }
+        // Ignore transient focus switches while opening.
+        if isAnimating { return }
+        if NSApp.isActive, ProcessInfo.processInfo.systemUptime < ignoreResignUntil { return }
+        // Ignore resign events while we are already dismissing.
+        // (MainViewController.isPresented flips to false at dismiss start.)
+        if !viewController.isPresented { return }
+        // Use the same dismiss path as ESC/history close so focus can be restored
+        // when Deck remains frontmost after an ultra-fast close sequence.
+        dismissPanelAndRestoreFocus()
+    }
+}
+
+extension MainWindowController {
+    func setOverlayActive(_ active: Bool) {
+        isOverlayActive = active
+    }
+}

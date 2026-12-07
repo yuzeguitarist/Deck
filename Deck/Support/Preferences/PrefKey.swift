@@ -1,0 +1,154 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+enum PrefKey: String {
+    case historyRetentionDays
+    case launchAtLogin
+    case soundEnabled
+    case showInMenuBar
+    case pasteDirectly
+    case customStoragePath
+    case useCustomStorage
+    case storageBookmark
+    case databaseAutoBackupEnabled
+    case userTags
+    case tagDisplayOrder
+    case appColorCache
+    case globalHotKeys
+    case appearance
+    case ignoreSensitiveContent
+    case securityModeEnabled
+    case encryptionKey
+    case authEveryTime
+    case hasLaunchedBefore
+    case ignoredApps
+    case enableLinkPreview
+    case showDuringScreenShare
+    case hideDockWhenPanelActive
+    case keepPanelAboveOtherApps
+    case deleteConfirmation
+    // Smart URL Cleaner
+    case cleanTrackingParams
+    // Instant Calculation
+    case instantCalculation
+    // Smart Line Break Removal
+    case smartLineBreakRemoval
+    // Smart Pure Paste
+    case smartPurePaste
+    // Focus Mode / Pause
+    case isPaused
+    case pauseEndTime
+    // Smart Window Title Detection
+    case smartWindowTitleDetection
+    // Context Aware
+    case userAppTypePreferences
+    // Vim Navigation
+    case vimNavigationEnabled
+    case vimStartInInsertMode
+    case vimVerticalDirection
+    // Script Safety
+    case scriptTimeout
+    case scriptMaxInputLength
+    case authorizedNetworkPlugins  // IDs of plugins granted network access
+    case authorizedNetworkPluginHashes  // Script hash bound to each network-authorized plugin
+    // OCR
+    case ocrRecognitionLevel
+    case ocrUsesLanguageCorrection
+    case ocrRecognitionLanguages
+    case ocrMaxTextLength
+    // LAN Sharing
+    case lanSharingEnabled
+    case lanSharingDeviceName
+    case lanSharingDeviceIdentifier
+    case lanSharingRememberedPeers
+    case directConnectPortHints
+    // Cursor Assistant
+    case cursorAssistantEnabled
+    case cursorAssistantTriggers
+    case cursorAssistantTriggerKey  // Trigger key: shift / option / control / command
+    case cursorAssistantCustomShortcut  // Custom trigger shortcut
+    // AI Assistant
+    case aiProviderType
+    case aiOpenAIBaseURL
+    case aiOpenAIModel
+    case aiAnthropicBaseURL
+    case aiAnthropicModel
+    case aiOllamaBaseURL
+    case aiOllamaModel
+    case aiLocalAIClient
+    case aiModelCatalogVersion
+    case aiChatGPTModel
+    case aiChatGPTEffort
+    case aiClaudeModel
+    case aiClaudeEffort
+    case aiCursorModel
+    case aiGeminiModel
+    case aiGeminiEffort
+    case aiOpenRouterModel
+    case aiRulesProviderType
+    case aiRulesModel
+    case aiRulesEffort
+    case aiConnectedProviders
+    case aiAPIKeyHints
+    case aiChatShortcut
+    case aiMemoryEnabled
+    case aiSessionContextEnabled
+    // Double Modifier Hotkey
+    case doubleOptionToToggle
+    case doubleCommandToToggle
+    // Typing Paste
+    case typingPasteEnabled
+    case typingPasteShortcut
+    // Queue paste (paste next / link card), default ⌘⇧V for existing installs
+    case queuePasteShortcut
+    // Quick Paste (Panel 1-9)
+    case quickPasteNumberModifier
+    case queueQuickSelectAnchor
+    // Search
+    case searchMode  // exact, fuzzy, regex, mixed
+    // iCloud Sync
+    case iCloudSyncEnabled
+    case iCloudEncryptionEnabled
+    case iCloudLastSyncDate
+    // Diagnostics Upload
+    case diagnosticsUploadEnabled
+    case diagnosticsLastUploadAt
+    case diagnosticsClientId
+    // Bank Card Detection
+    case ignoreBankCardNumbers
+    // Identity Number Detection
+    case ignoreIdentityNumbers
+    // Template Library
+    case templateLibraries
+    case templateItems
+    /// Template item metadata (payload lives in Application Support files)
+    case templateItemIndices
+    /// 0 = legacy whole blob in UserDefaults; 1 = filesystem payload
+    case templateItemsStorageVersion
+    case cursorAssistantTemplateBindings
+    // Data maintenance
+    case fileSearchTextBackfillVersion
+    case autoScanRedundantBinaryOnLaunch
+    case includeBinarySlimInOneClickMaintenance
+    // CLI Bridge
+    case cliBridgeEnabled
+    case cliBridgePort
+    // iOS Sync (Shortcuts)
+    case iosSyncEnabled
+    case iosSyncPortHints
+    case iosSyncLastSuccessfulPort
+    case iosSyncLastSyncAt
+    case iosSyncOnboardingCompleted
+    // Paste Queue HUD
+    case pasteQueueHUDPositionX
+    case pasteQueueHUDPositionY
+    // Ambient Bar
+    case showAmbientBar
+    // Feedback survey card
+    case feedbackSurveyCardPermanentlyHidden
+    // Layout Mode
+    case layoutMode
+    // Vertical Panel Side
+    case verticalPanelSide
+    // Horizontal Panel Height (user-resizable)
+    case horizontalPanelHeight
+}

@@ -1,7 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import Foundation
-
 /// Little-endian IEEE-754 binary32 bytes. Matches the previous per-element
 /// `bitPattern.littleEndian` encoding on this platform.
 nonisolated enum Float32LittleEndian {

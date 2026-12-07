@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import SwiftUI
-import AppKit
 import Combine
 
 /// Shared state updated by AppDelegate; drives the menu bar icon view.
@@ -16,7 +15,7 @@ final class StatusBarIconState: ObservableObject {
 }
 
 /// Menu bar icon: doc.on.clipboard, monochrome/layered, bounces on copy.
-struct StatusBarIconSwiftUIView: View {
+struct StatusBarIconView: View {
     @ObservedObject var state: StatusBarIconState
 
     var body: some View {

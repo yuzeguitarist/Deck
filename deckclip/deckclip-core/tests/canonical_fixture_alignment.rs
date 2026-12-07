@@ -1,4 +1,4 @@
-//! Shared vectors with `DeckTests/canonical_json_vectors.json` (keep paths in sync).
+//! Shared vectors with `DeckTests/Unit/CLI/Fixtures/canonical_json_vectors.json` (keep paths in sync).
 
 use deckclip_core::auth::canonical_json;
 use serde::Deserialize;

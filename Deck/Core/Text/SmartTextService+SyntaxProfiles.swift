@@ -1,8 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import Foundation
-import AppKit
-
 extension SmartTextService {
     struct IdentifierClassification {
         let kind: SyntaxTokenKind

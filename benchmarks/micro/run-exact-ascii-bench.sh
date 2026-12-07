@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
+OUT="${TMPDIR:-/tmp}/deck-exact-ascii-bench"
+swiftc -O -framework AppKit -o "$OUT" \
+  "$ROOT/Deck/Core/Search/FuseSearch.swift" \
+  "$ROOT/Deck/Clipboard/Search/SearchMode.swift" \
+  "$ROOT/Deck/Clipboard/Search/SearchService.swift" \
+  "$ROOT/benchmarks/micro/ExactAsciiBench.swift"
+exec "$OUT" "$@"

@@ -1,0 +1,224 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import SwiftUI
+import Foundation
+import AppKit
+
+struct HistoryListView: View {
+    @State var vm = DeckViewModel.shared
+    @State var dataStore = DeckDataStore.shared
+    @State var selectedId: ClipboardItem.ID?
+    @State var showPreviewId: ClipboardItem.ID?
+    @State var isPreviewOpen: Bool = false  // Track if preview was manually opened
+    @State var itemToDelete: ClipboardItem?
+    /// Context-aware reordered snapshot.
+    ///
+    /// IMPORTANT: Do not keep this as a mirror of `dataStore.items` when reordering is disabled.
+    /// If `orderedItems` shares the same storage with `dataStore.items`, every pagination append
+    /// can trigger an expensive Copy-on-Write full-buffer copy, spiking CPU and peak memory.
+    @State var orderedItems: [ClipboardItem] = []
+    @State var contextSnapshot: ContextAwareService.RankingSnapshot?
+    @State var workspaceObserver: NSObjectProtocol?
+    @State var interaction = HistoryListInteractionState()
+    @State var scrollRequestToken: Int = 0
+    @State var pagingReadyPublication: UInt64?
+    @State var deferredPagingPublication: UInt64?
+    @State var keyboardHandlerKey = "historyNavigation-\(UUID().uuidString)"
+    @State var horizontallyBlurringItemIDs: Set<Int64> = []
+    @State var horizontallyFadingItemIDs: Set<Int64> = []
+    @State var horizontallyCollapsingItemIDs: Set<Int64> = []
+    @State var isFeedbackSurveyCardBlurring = false
+    @State var isFeedbackSurveyCardFading = false
+    @State var isFeedbackSurveyCardCollapsing = false
+    
+    let doubleTapInterval: TimeInterval = 0.25
+    let previewUpdateInterval: TimeInterval = 0.12
+    @State var pasteQueue = PasteQueueService.shared
+    @State var isQuickPasteModifierHeld = false
+    @State var feedbackSurveyCard = FeedbackSurveyCardController.shared
+    
+    /// Non-precise wheel devices (most mice) send deltas in line-based steps.
+    /// Map those steps to a reasonable pixel distance for a horizontal card list.
+    let wheelLineToPointMultiplier: CGFloat = 28
+
+    /// Trackpads / Magic Mouse send precise deltas already in points.
+    /// A slight boost feels more consistent with the card density.
+    let preciseScrollMultiplier: CGFloat = 1.15
+    
+    // MARK: - Enhanced Vim Mode (dd delete)
+    let vimDoubleKeyInterval: TimeInterval = 0.5  // Time window for dd command
+    let bottomBarHeight: CGFloat = 50
+    let verticalBottomPreFadeHeight: CGFloat = 56
+    let verticalTopSpacerID = "history-list-vertical-top-spacer"
+
+    var verticalBottomOverlayHeight: CGFloat {
+        bottomBarHeight + verticalBottomPreFadeHeight
+    }
+
+    var verticalBottomToolbarStartLocation: CGFloat {
+        verticalBottomPreFadeHeight / verticalBottomOverlayHeight
+    }
+
+    var verticalListTopInset: CGFloat {
+        Const.verticalFloatingTopBarReservedHeight
+    }
+
+    var verticalListBottomInset: CGFloat {
+        bottomBarHeight
+    }
+
+    var quickPasteNumberShortcutText: String {
+        "\(DeckUserDefaults.quickPasteNumberModifier.symbol)1-9"
+    }
+
+    var queueQuickSelectBarHintText: String {
+        switch DeckUserDefaults.queueQuickSelectAnchor {
+        case .leftmost:
+            return String.localizedStringWithFormat(
+                NSLocalizedString("%@ 从最左侧开始", comment: "Queue quick select hint: leftmost"),
+                quickPasteNumberShortcutText
+            )
+        case .focused:
+            return String.localizedStringWithFormat(
+                NSLocalizedString("%@ 从聚焦卡片开始", comment: "Queue quick select hint: focused"),
+                quickPasteNumberShortcutText
+            )
+        }
+    }
+
+    var queueSelectedCountText: String {
+        String.localizedStringWithFormat(
+            NSLocalizedString("%lld 项已选", comment: "Queue selected count"),
+            Int64(pasteQueue.queue.count)
+        )
+    }
+    
+    /// Items with context-aware reordering applied
+    var displayItems: [ClipboardItem] {
+        // In queue mode keep chronological order so switching apps does not disturb quick-number / queue selection.
+        if pasteQueue.isQueueMode {
+            return dataStore.items
+        }
+        if dataStore.lastChangeType == .listTail || dataStore.lastChangeType == .loadPrevious {
+            return dataStore.items
+        }
+        if DeckUserDefaults.contextAwareEnabled {
+            // Fallback: if the synchronous refresh has not finished, use the original list.
+            // If the context snapshot is stale, do not show the previous context's order, to avoid a jump on the first frame.
+            guard contextSnapshot != nil,
+                  interaction.appliedSearchPublication == dataStore.searchPublicationSerial else { return dataStore.items }
+            return orderedItems.isEmpty ? dataStore.items : orderedItems
+        }
+        return dataStore.items
+    }
+
+    func quickPasteOverlayMap(for items: [ClipboardItem]) -> [ClipboardItem.ID: Int] {
+        guard isQuickPasteModifierHeld else { return [:] }
+        return DeckQuickPasteResolver.quickPasteNumbers(in: items, selectedItemId: selectedId)
+    }
+
+    var shouldShowInitialLoadingState: Bool {
+        dataStore.items.isEmpty && dataStore.isPreparingInitialPresentation
+    }
+
+    var shouldShowFeedbackSurveyCard: Bool {
+        guard !dataStore.hasNewerDataBeforeCurrentWindow else { return false }
+        return feedbackSurveyCard.shouldShowCard(
+            itemCount: max(dataStore.totalCount, dataStore.items.count),
+            query: vm.query,
+            selectedTagId: vm.selectedTagId,
+            isSearching: vm.isSearching,
+            isQueueMode: pasteQueue.isQueueMode
+        )
+    }
+    
+    var body: some View {
+        Group {
+            // Bottom bar:
+            // - Vertical mode: queue bar and action bar are mutually exclusive (same slot)
+            // - Horizontal mode: queue bar has priority, otherwise ambient bar
+            if vm.layoutMode == .vertical {
+                contentSection
+                    .overlay(alignment: .bottom) {
+                        verticalBottomOverlay
+                    }
+            } else {
+                VStack(spacing: 0) {
+                    contentSection
+
+                    if pasteQueue.isQueueMode {
+                        queueStatusBar
+                    } else if !dataStore.items.isEmpty && DeckUserDefaults.showAmbientBar {
+                        ASCIIArtBarView()
+                    }
+                }
+            }
+        }
+        .onAppear {
+            setupKeyboardHandlers()
+            setupScrollWheelHandler()
+            resetPreviewState()
+            interaction.lastSelectionWasRepeating = false
+
+            // Refresh context-aware ordering based on the app before Deck was activated
+            refreshDisplayItems(usePreAppContext: true)
+            observeFrontmostAppChanges()
+
+            // Always select first item when panel appears to ensure focus ring is visible
+            resetInitialSelection(force: interaction.appliedSearchPublication != dataStore.searchPublicationSerial)
+            interaction.appliedSearchPublication = dataStore.searchPublicationSerial
+        }
+        .onChange(of: dataStore.isPanelActive) { _, isActive in
+            if isActive {
+                // Force refresh using the app before Deck was activated.
+                refreshDisplayItems(usePreAppContext: true)
+                resetInitialSelection(force: true)
+                resetPreviewState()
+            } else {
+                orderedItems = []
+                contextSnapshot = nil
+                clearQuickPasteModifierState()
+                resetPreviewState()
+            }
+        }
+        // Keep selection updates active while the list switches to or from the empty state.
+        .onChange(of: dataStore.historySelectionUpdate) { _, _ in
+            handleItemsChanged()
+        }
+        .onChange(of: showPreviewId) { _, newId in
+            if let id = newId, let item = dataStore.items.first(where: { $0.id == id }) {
+                PreviewWindowController.shared.show(item: item, relativeTo: MainWindowController.shared.window)
+            } else {
+                PreviewWindowController.shared.hide()
+            }
+        }
+        .onDisappear {
+            cleanupKeyboardHandlers()
+            cleanupScrollWheelHandler()
+            interaction.scrollTask?.cancel()
+            interaction.scrollTask = nil
+            interaction.pendingSearchScroll = nil
+            deferredPagingPublication = nil
+            pagingReadyPublication = nil
+            interaction.listJumpTask?.cancel()
+            interaction.listJumpTask = nil
+            interaction.previousPageLoadTask?.cancel()
+            interaction.previousPageLoadTask = nil
+            clearQuickPasteModifierState()
+            if let observer = workspaceObserver {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+                workspaceObserver = nil
+            }
+            resetPreviewState()
+            itemToDelete = nil
+            vm.isShowingDeleteConfirm = false
+        }
+    }
+
+}
+
+#Preview {
+    HistoryListView()
+        .frame(width: 800, height: 250)
+        .background(Color.black.opacity(0.3))
+}

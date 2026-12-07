@@ -1,0 +1,173 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import AppKit
+@preconcurrency import SQLite
+
+typealias Expression = SQLite.Expression
+
+/// DeckDataStore is @MainActor so all reads and writes of observable state happen on the main thread,
+/// avoiding data races and state flicker.
+@Observable
+@MainActor
+final class DeckDataStore {
+    static let shared = DeckDataStore()
+    
+    var items: [ClipboardItem] = []
+    @ObservationIgnored
+    var recentItemsCache: [ClipboardItem] = []
+    #if DEBUG
+    @ObservationIgnored
+    var historyLoadGeneration: UInt64 = 0
+    #endif
+    var totalCount: Int = 0
+    @ObservationIgnored
+    var historyResetSerial: UInt64 = 0
+    @ObservationIgnored
+    private var historyCountRequestSerial: UInt64 = 0
+    @ObservationIgnored
+    private var historyCountAppliedSerial: UInt64 = 0
+    @ObservationIgnored
+    var captureCountRefresh: (storageGeneration: UInt64, task: Task<Void, Never>)?
+    @ObservationIgnored
+    var captureCountRequestSerial: UInt64 = 0
+    var currentPage: Int = 0
+    @ObservationIgnored
+    var paginationCursor: DeckSQLManager.RowCursor? = nil
+    var isLoading: Bool = false
+    var hasMoreData: Bool = false
+    var hasNewerDataBeforeCurrentWindow: Bool = false
+    var isPanelActive: Bool = false
+    var isPreparingInitialPresentation: Bool = false
+    @ObservationIgnored
+    var isPanelPresenting: Bool = false
+    
+    enum ChangeType {
+        case loadMore
+        case loadPrevious
+        case search
+        case reset
+        /// Fetches the last page from the database in one query and replaces the list (no intermediate pages).
+        case listTail
+        /// Fetches the newest page from the database in one query and replaces the list (mirrors listTail; used by Ctrl+A to truly return to the newest).
+        case listHead
+    }
+    var lastChangeType: ChangeType = .reset
+    var isFiltered: Bool = false
+    
+    var currentFilter: Expression<Bool>?
+    var currentRuleFilters: SearchRuleFilters = .init()
+    var searchTask: Task<Void, Error>?
+    var isSearchResultPending: Bool { searchTask != nil }
+    struct HistorySelectionUpdate: Equatable {
+        let searchPublication: UInt64
+        let items: [ClipboardItem]
+    }
+    var searchPublicationSerial: UInt64 = 0
+    var historySelectionUpdate: HistorySelectionUpdate {
+        HistorySelectionUpdate(searchPublication: searchPublicationSerial, items: items)
+    }
+    /// Generation of the current search and list-navigation work.
+    @ObservationIgnored
+    var searchSerial: UInt64 = 0
+    #if DEBUG
+    @ObservationIgnored
+    var appliedSearchSerial: UInt64 = 0
+    enum BenchmarkSearchEvent {
+        case started(keyword: String)
+        case published, finished
+    }
+    @ObservationIgnored
+    var benchmarkSearchEvent: ((BenchmarkSearchEvent, UInt64) -> Void)?
+    @ObservationIgnored
+    var benchmarkBeforeSearchPublication: ((UInt64) async -> Void)?
+    @ObservationIgnored
+    var benchmarkHybridProjectionCount = 0
+    #endif
+    var paginationTask: Task<Void, Never>?
+    var searchResultsCache: [ClipboardItem] = []
+    /// Full hit order without retaining every `ClipboardItem`. Pages are materialized on demand.
+    var searchResultOrder: [Int64] = []
+    struct SearchTitleOverride {
+        var value: String?
+    }
+    var searchTitleOverrides: [Int64: SearchTitleOverride] = [:]
+    var searchTextOverrides: [Int64: String] = [:]
+    var isSearchCacheActive: Bool = false
+    struct SearchContext: Equatable {
+        let keyword: String
+        let typeFilter: [String]?
+        let tagId: Int
+        let ruleFilters: SearchRuleFilters
+        let mode: SearchMode
+    }
+    struct KeywordResults {
+        let items: [ClipboardItem]
+        var orderedIDs: [Int64]? = nil
+    }
+    var lastSearchContext: SearchContext?
+    var searchCacheCandidateLimit: Int = 0
+    var searchCacheTask: Task<Void, Never>?
+    @ObservationIgnored
+    var searchMemoryTrimTask: Task<Void, Never>?
+    @ObservationIgnored
+    var searchMemoryTrimDeadline = ContinuousClock.now
+    @ObservationIgnored
+    var searchMemoryTrimIsCloseOnly = false
+    @ObservationIgnored
+    var searchWriterMapNeedsTrim = false
+    let sqlManager = DeckSQLManager.shared
+    @ObservationIgnored
+    var preparedSnapshot: PreparedSnapshot?
+    @ObservationIgnored
+    var preparedTask: Task<Void, Never>?
+    @ObservationIgnored
+    var preparedCommitArmed: Bool = false
+    @ObservationIgnored
+    var preparedCommitWhenReady: Bool = false
+    @ObservationIgnored
+    var preparedCommittedDuringPresentation: Bool = false
+    @ObservationIgnored
+    var presentationLiveInserts: [ClipboardItem] = []
+    @ObservationIgnored
+    var pendingMissingFileUniqueIds: Set<String> = []
+    @ObservationIgnored
+    var preparedGeneration: UInt = 0
+    var isPanelVisibleOrPresenting: Bool {
+        isPanelActive || isPanelPresenting
+    }
+
+    var memoryPressureSource: DispatchSourceMemoryPressure?
+    let memoryPressurePresentationCacheLimit = 12
+    let initialPresentationPageSize = 24
+
+    struct HistoryCountReading {
+        let count: Int
+        fileprivate let requestSerial: UInt64
+        fileprivate let resetSerial: UInt64
+        fileprivate let storageGeneration: UInt64
+    }
+
+    func readHistoryCount(reusingUnchanged: Bool = false) async -> HistoryCountReading {
+        historyCountRequestSerial &+= 1
+        let requestSerial = historyCountRequestSerial
+        let resetSerial = historyResetSerial
+        let storageGeneration = sqlManager.currentStorageGeneration
+        let count = reusingUnchanged ? await sqlManager.countHistoryForPresentation() : await sqlManager.count()
+        return HistoryCountReading(count: count, requestSerial: requestSerial, resetSerial: resetSerial,
+                                   storageGeneration: storageGeneration)
+    }
+
+    @discardableResult
+    func applyHistoryCount(_ reading: HistoryCountReading) -> Bool {
+        guard reading.requestSerial > historyCountAppliedSerial,
+              reading.resetSerial == historyResetSerial,
+              reading.storageGeneration == sqlManager.currentStorageGeneration else { return false }
+        historyCountAppliedSerial = reading.requestSerial
+        totalCount = reading.count
+        return true
+    }
+    
+    private init() {
+        startMemoryPressureMonitoring()
+    }
+}

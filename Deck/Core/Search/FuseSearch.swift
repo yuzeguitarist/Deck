@@ -1,10 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#endif
-
 /// A Swift implementation of fuzzy string matching algorithm
 /// Based on the Bitap algorithm with modifications for better fuzzy matching
 final class FuseSearch {
