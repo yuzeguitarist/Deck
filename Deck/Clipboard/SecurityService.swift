@@ -3,7 +3,6 @@
 import Foundation
 import LocalAuthentication
 import CryptoKit
-import Security
 
 final class SecurityService {
     static let shared = SecurityService()

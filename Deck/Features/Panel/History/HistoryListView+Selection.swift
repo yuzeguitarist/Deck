@@ -3,9 +3,72 @@
 import SwiftUI
 import Foundation
 import AppKit
-import Carbon
 
 extension HistoryListView {
+    func handleTap(on item: ClipboardItem) {
+        allowPagingForCurrentPublication()
+        if vm.focusArea != .history {
+            vm.focusArea = .history
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let isDoubleTap = interaction.lastTapId == item.id &&
+            now - interaction.lastTapTime <= doubleTapInterval
+
+        if isDoubleTap {
+            interaction.scrollTask?.cancel()
+            interaction.pendingSelectionScrollDelay = nil
+            vm.pasteItem(item)
+            interaction.lastTapId = nil
+            interaction.lastTapTime = 0
+            return
+        }
+
+        interaction.pendingSelectionScrollDelay = doubleTapInterval
+        
+        if selectedId != item.id {
+            selectedId = item.id
+        } else {
+            requestScrollToSelection()
+        }
+
+        if isPreviewOpen, selectedId == item.id {
+            updatePreviewNow(for: item.id)
+        }
+
+        interaction.lastTapId = item.id
+        interaction.lastTapTime = now
+    }
+
+    func resetInitialSelection(force: Bool = false) {
+        if !force, selectedId != nil {
+            return
+        }
+
+        if let firstId = displayItems.first?.id {
+            if selectedId != firstId {
+                selectedId = firstId
+            } else if force {
+                requestScrollToSelection()
+            }
+            return
+        }
+
+        if force {
+            selectedId = nil
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            guard let firstId = displayItems.first?.id else { return }
+            if force || selectedId == nil {
+                if selectedId != firstId {
+                    selectedId = firstId
+                } else if force {
+                    requestScrollToSelection()
+                }
+            }
+        }
+    }
+
     struct SelectionScrollUpdate: Equatable {
         let id: ClipboardItem.ID?
         let token: Int
@@ -31,7 +94,7 @@ extension HistoryListView {
             scrollToItem(id: update.id, proxy: proxy)
         }
     }
-    
+
     func handleVimDKey() -> NSEvent? {
         guard vm.focusArea == .history else { return nil }
         
@@ -48,7 +111,7 @@ extension HistoryListView {
         interaction.lastVimKeyTime = now
         return nil
     }
-    
+
     func deleteSelectedItems() -> NSEvent? {
         return deleteSelectedItem()
     }

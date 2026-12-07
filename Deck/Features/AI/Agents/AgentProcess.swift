@@ -4,7 +4,6 @@
 // its input in order, the end of its error output kept for messages, and the agent stopped together
 // with the processes it started (its MCP servers among them).
 
-import Darwin
 import Foundation
 
 nonisolated final class AgentProcess: @unchecked Sendable {

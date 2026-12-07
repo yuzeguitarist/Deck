@@ -6,7 +6,6 @@ import Foundation
 import NaturalLanguage
 import Accelerate
 import CryptoKit
-import os.lock
 
 final class SemanticSearchService: @unchecked Sendable {
     nonisolated static let shared = SemanticSearchService()

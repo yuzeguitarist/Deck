@@ -9,8 +9,6 @@
 // they save are put back when the run ends.
 
 import AppKit
-import Darwin
-import SwiftUI
 
 @MainActor
 enum SettingsWindowCheck {

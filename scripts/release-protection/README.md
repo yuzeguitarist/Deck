@@ -13,7 +13,8 @@ This folder keeps the tools together with two patches that hook them into
 /usr/bin/python3 -B scripts/release-protection/install.py
 ```
 
-The installer works on this repository by default (`--project-root` selects another). It validates every patch on a temporary copy before replacing files,
+The installer works on this repository by default (`--project-root` selects
+another). It validates every patch on a temporary copy before replacing files,
 recognises patches that are already applied, and refuses to overwrite files that
 changed incompatibly.
 

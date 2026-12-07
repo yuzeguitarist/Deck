@@ -1,8 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import Combine
-import Darwin
 import ServiceManagement
 import SwiftUI
 
@@ -533,10 +531,4 @@ struct GeneralSettingsView: View {
         permissionTimer?.invalidate()
         permissionTimer = nil
     }
-}
-
-#Preview {
-    SettingsView()
-        .environmentObject(SettingsNavigationState.shared)
-        .frame(width: 780, height: 560)
 }

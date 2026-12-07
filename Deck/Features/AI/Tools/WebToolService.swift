@@ -2,7 +2,6 @@
 
 // Web search (Exa AI MCP) and web fetch (URLSession + HTML→Markdown)
 
-import Darwin
 import Foundation
 
 enum WebToolError: LocalizedError {
@@ -537,22 +536,5 @@ final class WebToolService: Sendable {
         }
 
         return result
-    }
-}
-
-nonisolated final class DeckOutboundHTTPRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        guard let url = request.url,
-              DeckOutboundNetworkPolicy.isAllowedPublicHTTPURL(url) else {
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
     }
 }

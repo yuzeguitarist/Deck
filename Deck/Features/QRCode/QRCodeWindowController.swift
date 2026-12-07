@@ -2,10 +2,6 @@
 
 import AppKit
 import SwiftUI
-import PDFKit
-import CoreImage
-import ImageIO
-import UniformTypeIdentifiers
 
 final class QRCodeWindowController {
     static let shared = QRCodeWindowController()

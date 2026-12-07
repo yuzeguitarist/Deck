@@ -3,7 +3,6 @@
 //  Lightweight runtime loader for libzstd (for development use).
 
 import Foundation
-import Darwin
 
 final class ZstdDynamic {
     static let shared = ZstdDynamic()

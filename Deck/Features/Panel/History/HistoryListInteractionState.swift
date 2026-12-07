@@ -1,9 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import SwiftUI
 import Foundation
 import AppKit
-import Carbon
 
 /// Interaction state that does not affect UI rendering but must outlive body evaluations.
 /// Kept in @State, these fields would make body recompute on every wheel/key event and drop frames.

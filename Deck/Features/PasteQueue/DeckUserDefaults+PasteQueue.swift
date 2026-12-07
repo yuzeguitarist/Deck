@@ -1,0 +1,49 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+
+extension DeckUserDefaults {
+    @UserDefault(key: PrefKey.typingPasteEnabled.rawValue, defaultValue: true)
+    static var typingPasteEnabled: Bool
+
+    static var typingPasteShortcut: KeyboardShortcut {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: PrefKey.typingPasteShortcut.rawValue),
+                  let shortcut = try? JSONDecoder().decode(KeyboardShortcut.self, from: data),
+                  !shortcut.isEmpty else {
+                return .defaultTypingPaste
+            }
+            return shortcut
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: PrefKey.typingPasteShortcut.rawValue)
+            }
+        }
+    }
+
+    static var hasQueuePasteShortcutPreference: Bool {
+        UserDefaults.standard.object(forKey: PrefKey.queuePasteShortcut.rawValue) != nil
+    }
+
+    /// Shortcut for queue "paste in sequence" / link-card paste. Defaults to Cmd+Shift+V when unset; empty disables it.
+    static var queuePasteShortcut: KeyboardShortcut {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: PrefKey.queuePasteShortcut.rawValue) else {
+                return .defaultQueuePaste
+            }
+            return (try? JSONDecoder().decode(KeyboardShortcut.self, from: data)) ?? .defaultQueuePaste
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: PrefKey.queuePasteShortcut.rawValue)
+            }
+        }
+    }
+
+    @UserDefault(key: PrefKey.pasteQueueHUDPositionX.rawValue, defaultValue: -1)
+    static var pasteQueueHUDPositionX: Double
+
+    @UserDefault(key: PrefKey.pasteQueueHUDPositionY.rawValue, defaultValue: -1)
+    static var pasteQueueHUDPositionY: Double
+}

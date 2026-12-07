@@ -3,8 +3,6 @@
 // SF Symbols enrichment (MVP): only 4 symbols are supported
 
 import AppKit
-import SwiftUI
-import UniformTypeIdentifiers
 
 enum SFSymbolService {
     /// MVP: only 4 common symbols are supported.

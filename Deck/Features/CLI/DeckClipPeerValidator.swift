@@ -5,7 +5,6 @@
 
 import Foundation
 import CommonCrypto
-import Darwin
 
 /// Maximum path size for proc_pidpath (4 * MAXPATHLEN = 4096).
 nonisolated private let PROC_PIDPATHINFO_MAXSIZE: Int32 = 4 * 1024

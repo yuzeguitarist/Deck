@@ -1,7 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import Foundation
-
 /// Re-lays out JSON text without parsing it into values: keys keep their order, duplicate keys stay,
 /// and strings and numbers are copied exactly as written (`1.10`, `1e5`, `12345678901234567890`,
 /// `é` and `\/` come out unchanged). Returns nil for text that is not JSON.

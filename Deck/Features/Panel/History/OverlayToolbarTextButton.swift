@@ -2,8 +2,6 @@
 
 import SwiftUI
 import Foundation
-import AppKit
-import Carbon
 
 struct OverlayToolbarTextButton: View {
     let title: String

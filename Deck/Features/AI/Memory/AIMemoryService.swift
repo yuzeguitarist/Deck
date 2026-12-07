@@ -4,7 +4,6 @@
 
 import Foundation
 import CryptoKit
-import Security
 
 struct AIMemoryRecord: Codable, Sendable, Identifiable, Equatable {
     var id: UUID

@@ -6,7 +6,6 @@
 // chat is answering, with the turn's approvals.
 
 import Foundation
-import Security
 
 nonisolated struct AgentToolDescriptor: Sendable {
     var name: String

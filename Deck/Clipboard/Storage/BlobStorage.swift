@@ -4,8 +4,6 @@
 //  Supports encryption in security mode
 
 import Foundation
-import CryptoKit
-import Darwin
 import os.lock
 
 final class BlobStorage: Sendable {

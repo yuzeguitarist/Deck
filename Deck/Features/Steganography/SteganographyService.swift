@@ -2,7 +2,6 @@
 
 // AES-GCM + LSB/Zero-width steganography
 
-import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO

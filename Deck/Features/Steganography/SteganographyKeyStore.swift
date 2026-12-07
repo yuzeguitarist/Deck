@@ -5,7 +5,6 @@
 import CryptoKit
 import Foundation
 import LocalAuthentication
-import Security
 
 final class SteganographyKeyStore {
     nonisolated static let shared = SteganographyKeyStore()

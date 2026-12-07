@@ -2,10 +2,14 @@
 
 import SwiftUI
 import Foundation
-import AppKit
-import Carbon
 
 extension HistoryListView {
+    func shouldLoadMore(at index: Int) -> Bool {
+        guard dataStore.hasMoreData, dataStore.items.indices.contains(index) else { return false }
+        let triggerIndex = dataStore.items.count - 5
+        return index >= triggerIndex
+    }
+
     // MARK: - Horizontal Scroll Content
 
     func horizontalScrollContent() -> some View {

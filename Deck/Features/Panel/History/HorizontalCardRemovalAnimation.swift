@@ -2,8 +2,6 @@
 
 import SwiftUI
 import Foundation
-import AppKit
-import Carbon
 
 enum HorizontalCardRemovalAnimation {
     static let blurDuration: TimeInterval = 0.09

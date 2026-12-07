@@ -3,7 +3,6 @@
 import SwiftUI
 import Foundation
 import AppKit
-import Carbon
 
 struct HistoryListView: View {
     @State var vm = DeckViewModel.shared

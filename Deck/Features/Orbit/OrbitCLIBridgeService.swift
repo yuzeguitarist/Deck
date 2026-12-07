@@ -7,7 +7,6 @@
 import AppKit
 import Foundation
 import Network
-import Observation
 
 @Observable
 final class OrbitCLIBridgeService {

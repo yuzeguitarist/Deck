@@ -4,6 +4,18 @@
 
 import Foundation
 
+extension Int64 {
+    func formattedDate() -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(self))
+        return DeckFormatters.shortDateTime().string(from: date)
+    }
+    
+    func relativeDate() -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(self))
+        return DeckFormatters.relativeDate().localizedString(for: date, relativeTo: Date())
+    }
+}
+
 enum DeckFormatters {
     private enum Key {
         static let decimalNumber = "com.deck.formatter.decimalNumber"

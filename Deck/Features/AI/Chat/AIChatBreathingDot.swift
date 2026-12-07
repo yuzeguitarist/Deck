@@ -4,7 +4,6 @@
 
 import SwiftUI
 import AppKit
-import QuartzCore
 
 struct AIChatBreathingDot: View {
     @Environment(\.colorScheme) private var colorScheme

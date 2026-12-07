@@ -9,7 +9,7 @@ import Testing
 struct StripMarkdownScriptTests {
     private static let serviceSource = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Deck/Features/Plugins/ScriptPluginService.swift")
+        .appendingPathComponent("Deck/Features/Plugins/ScriptPluginService+ExampleScripts.swift")
 
     /// The script text of the `strip-markdown` entry in `createExampleScripts`, with the Swift
     /// string escapes and indentation undone.

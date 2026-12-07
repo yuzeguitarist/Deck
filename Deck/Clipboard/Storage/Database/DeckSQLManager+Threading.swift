@@ -1,13 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import AppKit
 import Foundation
 @preconcurrency import SQLite
-import SQLite3
-import Darwin
-import Accelerate
-import CryptoKit
-import os.lock
 
 extension DeckSQLManager {
     /// Runs `work` synchronously on the writer queue; runs inline if already on it (avoids deadlock).

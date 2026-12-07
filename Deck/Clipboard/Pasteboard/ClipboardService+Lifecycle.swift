@@ -2,8 +2,6 @@
 
 import AppKit
 import AVFoundation
-import Carbon
-import CoreGraphics
 
 extension ClipboardService {
     @MainActor

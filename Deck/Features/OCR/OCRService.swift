@@ -4,7 +4,6 @@
 // Automatically extracts text from images in the background
 
 import AppKit
-import ImageIO
 import Vision
 
 private nonisolated final class OCRCompletionBox: @unchecked Sendable {
@@ -12,18 +11,6 @@ private nonisolated final class OCRCompletionBox: @unchecked Sendable {
 
     init(_ completion: @escaping (String?) -> Void) {
         self.completion = completion
-    }
-}
-
-nonisolated struct OCRItemIdentity: Hashable, Sendable {
-    let id: Int64
-    let uniqueId: String
-    let storageGeneration: UInt64
-    let isEncrypted: Bool
-
-    var isCurrent: Bool {
-        DeckSQLManager.shared.currentStorageGeneration == storageGeneration &&
-            DeckUserDefaults.securityModeEnabled == isEncrypted
     }
 }
 

@@ -2,7 +2,6 @@
 // Thread-safe cache of smart-content analysis; analysis runs on a background thread.
 
 import Foundation
-import Dispatch
 
 struct CachedAnalysis: Sendable {
     let analysis: SmartTextService.DetectionResult

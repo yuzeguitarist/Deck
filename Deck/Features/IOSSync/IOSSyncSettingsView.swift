@@ -2,7 +2,6 @@
 
 import AppKit
 import Combine
-import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -249,7 +248,7 @@ struct IOSSyncSettingsView: View {
 
     private func prepareDownloadAndQR() {
         let token = IOSSyncService.shared.rotateDownloadToken()
-        guard let host = service.primaryHostIPv4 ?? IOSSyncLANNetwork.anyPrivateIPv4Address() else {
+        guard let host = service.primaryHostIPv4 ?? LANNetwork.anyPrivateIPv4Address() else {
             downloadURLForQR = ""
             qrImage = nil
             qrHostUnavailableMessage = NSLocalizedString(

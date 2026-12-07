@@ -1,0 +1,176 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import AppKit
+
+extension AppDelegate {
+    func handleOpenURL(_ url: URL) {
+        if url.scheme == "deck" {
+            handleDeckURL(url)
+            return
+        }
+
+        if url.pathExtension == "deckrule" {
+            handleDeckRuleFile(url)
+        }
+    }
+
+    private func handleDeckURL(_ url: URL) {
+        if PluginStoreDeepLinkInstaller.shared.handleIfNeeded(url) {
+            return
+        }
+
+        if handleDeckBridgeDeepLink(url) {
+            return
+        }
+
+        guard url.host == "install-rule" else {
+            log.warn("Unknown deck:// URL: \(url)")
+            return
+        }
+
+        guard let rules = SmartRuleService.shared.parseShareURL(url) else {
+            showAlert(
+                title: "无法导入规则",
+                message: "链接格式无效或已损坏。",
+                style: .warning
+            )
+            return
+        }
+
+        let ruleNames = rules.map { $0.name }.joined(separator: ", ")
+        let message = "是否导入以下规则？\n\n\(ruleNames)"
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "导入智能规则"
+        alert.informativeText = message
+        alert.addButton(withTitle: "导入")
+        alert.addButton(withTitle: "取消")
+
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            SmartRuleService.shared.addImportedRules(rules)
+            showAlert(
+                title: "导入成功",
+                message: "已成功导入 \(rules.count) 条规则。",
+                style: .informational
+            )
+        }
+    }
+
+    /// `deck://panel/toggle` · `deck://paste?index=1` (same behavior as the CLI Bridge HTTP API; see `Resources/CLI_BRIDGE.md`)
+    private func handleDeckBridgeDeepLink(_ url: URL) -> Bool {
+        guard url.scheme == "deck" else { return false }
+
+        let host = url.host?.lowercased() ?? ""
+        let path = url.path.trimmingCharacters(in: .whitespaces)
+
+        if host == "panel" {
+            let isToggle = path == "/toggle" || path == "/toggle/"
+            guard isToggle else { return false }
+            DeckCLIBridgeActions.togglePanel()
+            return true
+        }
+
+        if host == "paste" {
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let queryItems = comps?.queryItems ?? []
+            var queryValues: [String: String?] = [:]
+            var seenQueryNames = Set<String>()
+            queryValues.reserveCapacity(queryItems.count)
+            seenQueryNames.reserveCapacity(queryItems.count)
+            for item in queryItems {
+                let key = item.name.lowercased()
+                guard seenQueryNames.insert(key).inserted else { continue }
+                queryValues.updateValue(item.value, forKey: key)
+            }
+            func first(_ name: String) -> String? {
+                guard let value = queryValues[name.lowercased()] else { return nil }
+                return value
+            }
+            guard let indexStr = first("index") ?? first("n"), let index = Int(indexStr), (1...9).contains(index) else {
+                log.warn("deck://paste missing index=1...9: \(url)")
+                return true
+            }
+
+            let asPlainText = (first("asPlainText")).flatMap { parseDeckBridgeBool($0) } ?? false
+            let pasteboardOnly = (first("pasteboardOnly")).flatMap { parseDeckBridgeBool($0) } ?? false
+            let targetBundleId: String? = {
+                guard let t = first("targetBundleId")?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                return t
+            }()
+            let selectedItemId: Int64? = (first("selectedItemId")).flatMap { Int64($0) }
+            // A deck:// URL does not reliably identify the app that invoked it. Without an
+            // explicit targetBundleId, keep the action safe and deterministic: authenticate,
+            // copy the resolved item to the pasteboard, and never jump to a stale preApp.
+            let shouldPasteboardOnly = pasteboardOnly || targetBundleId == nil
+
+            Task { @MainActor in
+                _ = await DeckCLIBridgeActions.quickPaste(
+                    index: index,
+                    selectedItemId: selectedItemId,
+                    asPlainText: asPlainText,
+                    pasteboardOnly: shouldPasteboardOnly,
+                    targetBundleId: targetBundleId,
+                    requiresAuthentication: true,
+                    authenticationReason: NSLocalizedString(
+                        "验证身份以允许 deck:// 链接粘贴剪贴板内容",
+                        comment: "deck deep link paste authentication reason"
+                    )
+                )
+            }
+            return true
+        }
+
+        return false
+    }
+
+    private func parseDeckBridgeBool(_ raw: String) -> Bool? {
+        switch raw.lowercased() {
+        case "1", "true", "yes", "on": return true
+        case "0", "false", "no", "off": return false
+        default: return nil
+        }
+    }
+
+    private func handleDeckRuleFile(_ url: URL) {
+        do {
+            let rules = try SmartRuleService.shared.importRules(from: url)
+
+            let ruleNames = rules.map { $0.name }.joined(separator: ", ")
+            let message = "是否导入以下规则？\n\n\(ruleNames)"
+
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "导入智能规则"
+            alert.informativeText = message
+            alert.addButton(withTitle: "导入")
+            alert.addButton(withTitle: "取消")
+
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                SmartRuleService.shared.addImportedRules(rules)
+                showAlert(
+                    title: "导入成功",
+                    message: "已成功导入 \(rules.count) 条规则。",
+                    style: .informational
+                )
+            }
+        } catch {
+            showAlert(
+                title: "导入失败",
+                message: "无法读取规则文件: \(error.localizedDescription)",
+                style: .warning
+            )
+        }
+    }
+
+    private func showAlert(title: String, message: String, style: NSAlert.Style) {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "确定")
+        alert.runModal()
+    }
+}

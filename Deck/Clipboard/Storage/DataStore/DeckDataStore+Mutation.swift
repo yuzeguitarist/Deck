@@ -1,21 +1,90 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import Dispatch
-import Observation
 @preconcurrency import SQLite
 
 extension DeckDataStore {
+    /// Migrates the database encryption state
+    /// - Parameter encrypt: true to encrypt, false to decrypt
+    /// - Returns: whether the migration succeeded. securityModeEnabled is updated only on success
+    func resaveWithCurrentEncryption(encrypt: Bool) async -> Bool {
+        let success = await sqlManager.migrateEncryption(encrypt: encrypt)
+
+        guard success else {
+            await log.error("Encryption migration failed, flag and key will not be changed")
+            return false
+        }
+
+        // Important: update the security-mode flag only when the migration succeeded
+        // Update the flag first, then reload data; otherwise loadInitialData would try to decrypt/encrypt using the old securityModeEnabled value
+        DeckUserDefaults.securityModeEnabled = encrypt
+
+        await loadInitialData()
+        return true
+    }
+
+    func isDataEncrypted() -> Bool {
+        return DeckUserDefaults.securityModeEnabled
+    }
+
+    func deleteItemByUniqueId(_ uniqueId: String, shouldSyncToCloud: Bool = true) async -> Bool {
+        let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+
+        if let item = items.first(where: { $0.uniqueId == trimmed }) {
+            guard let id = item.id else {
+                await log.warn("deleteItemByUniqueId: missing id for uniqueId=\(trimmed)")
+                return false
+            }
+
+            guard let deleted = await sqlManager.delete(id: id) else { return false }
+
+            applyHistoryCount(await readHistoryCount())
+            removeFromLoadedItems(id: id)
+
+            if DeckBuildFlags.isCloudSyncCompiledIn,
+               DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud {
+                let uniqueId = item.uniqueId
+                Task.detached(priority: .utility) {
+                    await CloudSyncService.shared.deleteItem(uniqueId: uniqueId)
+                }
+            }
+
+            await removeDeletedAttachments(deleted, lanItem: item)
+            return true
+        }
+
+        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed) else { return false }
+        applyHistoryCount(await readHistoryCount())
+        items.removeAll { $0.uniqueId == trimmed }
+        await removeDeletedAttachments(deleted)
+        return true
+    }
+
+    func removeDeletedAttachments(_ deletion: DeckSQLManager.DeletionResult, lanItem: ClipboardItem? = nil) async {
+        guard deletion.count > 0 else { return }
+
+        if let paths = lanItem?.normalizedFilePaths, !paths.isEmpty {
+            await Task.detached(priority: .utility) {
+                LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: paths)
+            }.value
+        }
+
+        if let directory = deletion.storageDirectory {
+            _ = await BlobStorage.shared.removeUnreferenced(paths: deletion.blobPaths, in: directory)
+        }
+    }
+
     func addNewItem(_ pasteboard: NSPasteboard) {
         guard let item = ClipboardItem(with: pasteboard) else { return }
         insertItem(item)
     }
-    
+
     func addNewItemWithRules(_ pasteboard: NSPasteboard) {
         guard let item = ClipboardItem(with: pasteboard) else { return }
         addParsedItemWithRules(item)
     }
-    
+
     /// Adds an already-parsed item and applies rules (avoids parsing twice)
     func addParsedItemWithRules(_ item: ClipboardItem, shouldScheduleSemanticEmbedding: Bool = true) {
         Task { [weak self] in
@@ -90,7 +159,7 @@ extension DeckDataStore {
             shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
         )
     }
-    
+
     func insertItem(
         _ item: ClipboardItem,
         completion: ((ClipboardItem) -> Void)? = nil,
@@ -187,7 +256,7 @@ extension DeckDataStore {
             }
         })
     }
-    
+
     func moveItemToFirst(_ item: ClipboardItem) {
         // Keep recent cache in sync with panel ordering so Cursor Assistant
         // (which reads recentItemsCache first) stays consistent after paste.
@@ -206,7 +275,7 @@ extension DeckDataStore {
 
         updateRecentItemsCache(with: cacheTarget)
     }
-    
+
     func removeFromLoadedItems(id: Int64) {
         items.removeAll { $0.id == id }
         searchResultsCache.removeAll { $0.id == id }
@@ -262,7 +331,7 @@ extension DeckDataStore {
             }
         }
     }
-    
+
     func removeTagFromItems(_ tagId: Int) {
         guard tagId != -1 else { return }
         items
@@ -273,7 +342,7 @@ extension DeckDataStore {
             await sqlManager.clearTagFromItems(tagId: tagId)
         }
     }
-    
+
     func recordPaste(_ item: ClipboardItem) {
         item.updateTimestamp()
         if let id = item.id, id > 0 {
@@ -281,7 +350,7 @@ extension DeckDataStore {
         }
         moveItemToFirst(item)
     }
-    
+
     func updateItemTag(itemId: Int64, tagId: Int) {
         if let item = items.first(where: { $0.id == itemId }) {
             if tagId == DeckTag.importantTagId && item.isTemporary {
@@ -411,7 +480,7 @@ extension DeckDataStore {
         preparedSnapshot?.items.forEach(clear)
         presentationLiveInserts.forEach(clear)
     }
-    
+
     func clearAllData(completion: (@MainActor () -> Void)? = nil) {
         guard let directory = clearHistoryAndReset() else {
             completion?()

@@ -2,10 +2,6 @@
 
 import AppKit
 import SwiftUI
-import PDFKit
-import CoreImage
-import ImageIO
-import UniformTypeIdentifiers
 
 struct ImageFilePreviewView: View {
     let path: String

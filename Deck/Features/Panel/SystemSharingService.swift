@@ -3,8 +3,6 @@
 //  macOS system sharing service bridge for ClipboardItem.
 
 import AppKit
-import ObjectiveC.runtime
-import UniformTypeIdentifiers
 
 enum SystemSharingService {
 

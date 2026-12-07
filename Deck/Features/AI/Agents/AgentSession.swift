@@ -4,8 +4,6 @@
 // turn asks of it, and how long Deck waits on it. Claude Code and the agents spoken to over ACP
 // each implement it.
 
-import Foundation
-
 nonisolated protocol AgentSession: AnyObject, Sendable {
     nonisolated var tool: AgentCLITool { get }
 

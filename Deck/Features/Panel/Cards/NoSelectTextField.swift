@@ -1,8 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import Combine
-import SwiftUI
 
 /// Custom NSTextField that doesn't select all text when focused
 class NoSelectTextField: NSTextField {

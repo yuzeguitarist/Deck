@@ -2,8 +2,6 @@
 
 import SwiftUI
 import Foundation
-import AppKit
-import Carbon
 
 struct HorizontalCardRemovalSlot<Content: View>: View {
     let cardWidth: CGFloat

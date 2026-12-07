@@ -1,0 +1,227 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Compression
+import Foundation
+
+extension StorageMaintenanceService {
+    // MARK: - Snapshot Management
+
+    func setActiveSnapshot(_ snapshot: SnapshotMetadata) {
+        let previous = cachedSnapshot
+        cachedSnapshot = snapshot
+
+        // The new snapshot is on disk and the deletion transaction has committed.
+        if let previous, previous.id != snapshot.id {
+            let previousDir = URL(fileURLWithPath: previous.snapshotDirectory, isDirectory: true)
+            try? FileManager.default.removeItem(at: previousDir)
+        }
+
+        scheduleExpiry(for: snapshot)
+    }
+
+    private func scheduleExpiry(for snapshot: SnapshotMetadata) {
+        expiryTask?.cancel()
+        let snapshotId = snapshot.id
+        let delay = snapshot.expiresAt.timeIntervalSinceNow
+        guard delay > 0 else { return }
+
+        expiryTask = Task.detached(priority: .utility) {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            } catch {
+                return
+            }
+
+            if Task.isCancelled { return }
+            await StorageMaintenanceService.shared.expireSnapshotIfCurrent(snapshotId: snapshotId)
+        }
+    }
+
+    private func expireSnapshotIfCurrent(snapshotId: String) {
+        guard !isSnapshotExpirySuspended, let snapshot = cachedSnapshot, snapshot.id == snapshotId else { return }
+        clearSnapshotAndDeleteFiles(snapshot)
+    }
+
+    func resumeSnapshotExpiry() {
+        guard let snapshot = cachedSnapshot else { return }
+        if snapshot.expiresAt <= Date() {
+            clearSnapshotAndDeleteFiles(snapshot)
+        } else {
+            scheduleExpiry(for: snapshot)
+        }
+    }
+
+    func cleanupExpiredSnapshotIfNeeded(defaultsKey: String) async {
+        guard !isSnapshotExpirySuspended else { return }
+        guard let snapshot = cachedSnapshot else {
+            await cleanupDanglingSnapshotDirectories()
+            return
+        }
+        guard snapshot.expiresAt > Date(),
+              FileManager.default.fileExists(atPath: snapshot.snapshotDirectory) else {
+            clearSnapshotAndDeleteFiles(snapshot)
+            await cleanupDanglingSnapshotDirectories()
+            return
+        }
+        scheduleExpiry(for: snapshot)
+    }
+
+    private func cleanupDanglingSnapshotDirectories() async {
+        let storagePath = await MainActor.run { DeckSQLManager.shared.getStorageDirectory() }
+        let root = URL(fileURLWithPath: storagePath, isDirectory: true)
+            .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: root.path) else { return }
+
+        let keepId = cachedSnapshot?.id
+        let contents = (try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+
+        for url in contents {
+            guard url.hasDirectoryPath else { continue }
+            let id = url.lastPathComponent
+            if id == keepId || id == stagedSnapshotId { continue }
+            // Only delete directories older than 24 hours to be safe.
+            guard let modDate = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { continue }
+            if modDate < Date().addingTimeInterval(-24 * 60 * 60) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    func clearSnapshotAndDeleteFiles(_ snapshot: SnapshotMetadata) {
+        expiryTask?.cancel()
+        expiryTask = nil
+
+        let snapshotDir = URL(fileURLWithPath: snapshot.snapshotDirectory, isDirectory: true)
+        try? FileManager.default.removeItem(at: snapshotDir)
+        cachedSnapshot = nil
+        UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+    }
+
+    static func loadSnapshotFromDefaults(key: String) -> SnapshotMetadata? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        do {
+            return try JSONDecoder().decode(SnapshotMetadata.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Core Steps
+
+    func createSnapshot(
+        for deleteIds: [Int64],
+        snapshotDir: URL,
+        lease: BlobStorage.LifecycleLease
+    ) async throws -> (SnapshotMetadata, [DeckSQLManager.BlobRecord]) {
+        try FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+        let blobsDir = snapshotDir.appendingPathComponent("blobs", isDirectory: true)
+        try FileManager.default.createDirectory(at: blobsDir, withIntermediateDirectories: true)
+
+        // 1) DB diff (selected rows) -> sqlite file
+        let rawDB = snapshotDir.appendingPathComponent("snapshot.sqlite3")
+        try? FileManager.default.removeItem(at: rawDB)
+        let blobRecords = try await DeckSQLManager.shared.exportSnapshotDatabase(
+            ids: deleteIds, to: rawDB.path, lease: lease
+        )
+
+        // Compress snapshot DB (and keep the smaller one).
+        let compressedDB = snapshotDir.appendingPathComponent("snapshot.sqlite3.lzfse")
+        try? FileManager.default.removeItem(at: compressedDB)
+        try Self.transcodeFile(source: rawDB, destination: compressedDB, operation: COMPRESSION_STREAM_ENCODE, algorithm: COMPRESSION_LZFSE)
+        let rawBytes = Self.fileSize(at: rawDB)
+        let compressedBytes = Self.fileSize(at: compressedDB)
+
+        let keepCompressed = compressedBytes > 0 && compressedBytes < rawBytes
+        let dbFilename: String
+        let dbCompressed: Bool
+        if keepCompressed {
+            try? FileManager.default.removeItem(at: rawDB)
+            dbFilename = compressedDB.lastPathComponent
+            dbCompressed = true
+        } else {
+            try? FileManager.default.removeItem(at: compressedDB)
+            dbFilename = rawDB.lastPathComponent
+            dbCompressed = false
+        }
+
+        // 2) Blob diffs
+        var snapshotBlobs: [SnapshotBlob] = []
+        snapshotBlobs.reserveCapacity(blobRecords.count)
+        let liveBlobsDir = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
+
+        for record in blobRecords {
+            let path = record.blobPath
+            guard !path.isEmpty else { continue }
+            let storedURL = URL(fileURLWithPath: path)
+            let src = FileManager.default.fileExists(atPath: storedURL.path)
+                ? storedURL
+                : liveBlobsDir.appendingPathComponent(storedURL.lastPathComponent)
+            guard FileManager.default.fileExists(atPath: src.path) else { continue }
+
+            let filename = src.lastPathComponent
+            let originalBytes = Self.fileSize(at: src)
+
+            // Decide whether to attempt compression.
+            let mayCompress = Self.shouldCompressBlob(at: src)
+
+            if mayCompress {
+                let dstCompressedName = filename + ".lzfse"
+                let dstCompressed = blobsDir.appendingPathComponent(dstCompressedName)
+                try? FileManager.default.removeItem(at: dstCompressed)
+                do {
+                    try Self.transcodeFile(source: src, destination: dstCompressed, operation: COMPRESSION_STREAM_ENCODE, algorithm: COMPRESSION_LZFSE)
+                    let storedBytes = Self.fileSize(at: dstCompressed)
+                    if storedBytes > 0 && storedBytes < originalBytes {
+                        snapshotBlobs.append(SnapshotBlob(
+                            filename: filename,
+                            storedFilename: dstCompressedName,
+                            isCompressed: true,
+                            originalBytes: originalBytes,
+                            storedBytes: storedBytes
+                        ))
+                        continue
+                    } else {
+                        // Compression not worth it.
+                        try? FileManager.default.removeItem(at: dstCompressed)
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at: dstCompressed)
+                }
+            }
+
+            let dst = blobsDir.appendingPathComponent(filename)
+            try? FileManager.default.removeItem(at: dst)
+            try FileManager.default.copyItem(at: src, to: dst)
+            snapshotBlobs.append(SnapshotBlob(
+                filename: filename,
+                storedFilename: filename,
+                isCompressed: false,
+                originalBytes: originalBytes,
+                storedBytes: Self.fileSize(at: dst)
+            ))
+        }
+
+        // Snapshot window: 5 minutes.
+        let createdAt = Date()
+        let expiresAt = createdAt.addingTimeInterval(5 * 60)
+
+        let snapshotBytes = Self.directorySize(at: snapshotDir)
+
+        let metadata = SnapshotMetadata(
+            id: snapshotDir.lastPathComponent,
+            createdAt: createdAt,
+            expiresAt: expiresAt,
+            snapshotDirectory: snapshotDir.path,
+            snapshotDBFilename: dbFilename,
+            snapshotDBCompressed: dbCompressed,
+            blobs: snapshotBlobs,
+            affectedItemCount: deleteIds.count,
+            snapshotBytes: snapshotBytes
+        )
+        return (metadata, blobRecords)
+    }
+}

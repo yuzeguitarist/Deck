@@ -2,10 +2,6 @@
 
 import AppKit
 import SwiftUI
-import PDFKit
-import CoreImage
-import ImageIO
-import UniformTypeIdentifiers
 
 struct FullScreenBlurView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {

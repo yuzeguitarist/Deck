@@ -6,9 +6,13 @@ trap 'rm -rf "$test_dir"' EXIT
 cd "$project_root"
 swiftc -swift-version 5 -parse-as-library \
     Deck/Core/AI/AIModelCatalog.swift Deck/Core/AI/AIPlanUsage.swift \
-    Deck/Features/AI/Accounts/AIProvider.swift Deck/Features/AI/Conversations/AIMessage.swift \
-    Deck/Core/AI/Agents/AgentEvent.swift Deck/Core/AI/Agents/AgentLineBuffer.swift \
-    Deck/Core/AI/Agents/ClaudeCodeProtocol.swift Deck/Core/AI/Agents/ACP.swift \
+    Deck/Core/AI/Agents/ACP.swift Deck/Core/AI/Agents/AgentEvent.swift Deck/Core/AI/Agents/AgentLineBuffer.swift \
+    Deck/Core/AI/Agents/ClaudeCodeInput.swift Deck/Core/AI/Agents/ClaudeCodeOutput.swift \
+    Deck/Features/AI/Accounts/AIModelCatalogCache.swift Deck/Features/AI/Accounts/AIModelChoice.swift \
+    Deck/Features/AI/Accounts/AIProviderConfiguration.swift Deck/Features/AI/Accounts/AIProviderType.swift \
+    Deck/Features/AI/Conversations/AIJSONValue.swift Deck/Features/AI/Conversations/AIMessage.swift \
+    Deck/Features/AI/Conversations/AIMessageAttachment.swift \
+    Deck/Features/AI/Conversations/AIToolCall.swift Deck/Features/AI/Conversations/AIToolDefinition.swift \
     Deck/Features/AI/Agents/AgentCLITool.swift Deck/Features/AI/Agents/AgentCLI.swift Deck/Features/AI/Agents/AgentProcess.swift \
     Deck/Features/AI/Agents/AgentLaunch.swift Deck/Features/AI/Agents/AgentSession.swift Deck/Features/AI/Agents/AgentSessionError.swift \
     Deck/Features/AI/Agents/AgentTurnQueue.swift Deck/Features/AI/Agents/ClaudeCodeSession.swift \

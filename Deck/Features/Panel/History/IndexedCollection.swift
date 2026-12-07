@@ -1,10 +1,5 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import SwiftUI
-import Foundation
-import AppKit
-import Carbon
-
 nonisolated struct IndexedCollection<Base: RandomAccessCollection>: RandomAccessCollection {
     typealias Index = Base.Index
     typealias Element = (index: Base.Index, element: Base.Element)

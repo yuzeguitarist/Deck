@@ -41,7 +41,10 @@ struct SyntaxViewportTests {
         let core = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Deck/Core")
-        let files = ["Text/MarkdownPreviewRenderer.swift", "Storage/SQLiteIntegrity.swift", "Support/Float32LittleEndian.swift"]
+        let files = [
+            "Text/MarkdownPreviewRenderer.swift", "Text/MarkdownPreviewRenderer+Inline.swift", "Text/MarkdownPreviewRenderer+Tables.swift",
+            "Storage/SQLiteIntegrity.swift", "Support/Float32LittleEndian.swift"
+        ]
         let sources = files.compactMap { try? String(contentsOf: core.appendingPathComponent($0), encoding: .utf8) }
         return ([adversarial] + sources + [adversarial]).joined(separator: "\n")
     }()

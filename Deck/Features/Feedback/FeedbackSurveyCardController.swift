@@ -2,7 +2,6 @@
 
 import AppKit
 import Foundation
-import Observation
 
 @MainActor
 @Observable

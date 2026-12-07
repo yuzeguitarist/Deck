@@ -57,7 +57,7 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func registerStaticVec(on db: Connection, role: String) -> Bool {
+    nonisolated func registerStaticVec(on db: Connection, role: String) -> Bool {
         var error: UnsafeMutablePointer<Int8>?
         defer { if let error { sqlite3_free(error) } }
         // sqlite-vec is compiled with SQLITE_CORE, so pApi can be nil.
@@ -282,7 +282,7 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func resolveVecActiveTableName(dimension: Int, db: Connection) -> String {
+    nonisolated func resolveVecActiveTableName(dimension: Int, db: Connection) -> String {
         let defaultName = vecDefaultTableName(for: dimension)
         let recoveryPrefix = "\(vecTableBaseName)_recovery_\(dimension)_"
         let tables = listVecTables(for: dimension, db: db)
@@ -440,7 +440,7 @@ extension DeckSQLManager {
         return Int(dimensionPart)
     }
 
-    private nonisolated func isVecInternalSQLiteError(_ error: Error) -> Bool {
+    nonisolated func isVecInternalSQLiteError(_ error: Error) -> Bool {
         let nsError = error as NSError
         let merged = "\(nsError.localizedDescription) \(String(reflecting: error))".lowercased()
         return merged.contains("sqlite-vec") ||
@@ -451,7 +451,7 @@ extension DeckSQLManager {
                merged.contains("vector blob")
     }
 
-    private nonisolated func isVecDimensionUsable(_ dimension: Int) -> Bool {
+    nonisolated func isVecDimensionUsable(_ dimension: Int) -> Bool {
         guard dimension > 0 else { return false }
         guard !vecBrokenDimensions.contains(dimension) else {
             if vecBrokenDimensionLogged.insert(dimension).inserted {
@@ -579,14 +579,14 @@ extension DeckSQLManager {
     }
 
     @discardableResult
-    private nonisolated func rebuildVecTable(dimension: Int, db: Connection, reason: String) -> Bool {
+    nonisolated func rebuildVecTable(dimension: Int, db: Connection, reason: String) -> Bool {
         guard dimension > 0 else { return false }
         scheduleVecRecoveryBackfill(dimension: dimension, db: db, reason: reason)
         // Recovery is asynchronous; caller should not retry vec write in current call.
         return false
     }
 
-    private nonisolated func ensureVecTable(dimension: Int) {
+    nonisolated func ensureVecTable(dimension: Int) {
         syncOnDBQueue {
             guard vecIndexEnabled, dimension > 0 else { return }
             guard isVecDimensionUsable(dimension) else { return }
@@ -743,440 +743,5 @@ extension DeckSQLManager {
         } else {
             await log.debug("Vec index backfill completed: attempted=0, indexed=0")
         }
-    }
-
-    // MARK: - Semantic Embedding Helpers
-
-    func semanticTextHash(_ text: String) -> String {
-        SemanticSearchService.semanticTextHash(text)
-    }
-
-    private nonisolated func bindingToData(_ binding: Binding?) -> Data? {
-        if let blob = binding as? Blob {
-            return Data(blob.bytes)
-        }
-        return nil
-    }
-
-    nonisolated func bindingToInt64(_ binding: Binding?) -> Int64? {
-        if let value = binding as? Int64 {
-            return value
-        }
-        if let value = binding as? Int {
-            return Int64(value)
-        }
-        if let value = binding as? NSNumber {
-            return value.int64Value
-        }
-        return nil
-    }
-
-    private nonisolated func bindingToDouble(_ binding: Binding?) -> Double? {
-        if let value = binding as? Double {
-            return value
-        }
-        if let value = binding as? Int64 {
-            return Double(value)
-        }
-        if let value = binding as? Int {
-            return Double(value)
-        }
-        if let value = binding as? NSNumber {
-            return value.doubleValue
-        }
-        return nil
-    }
-
-    private nonisolated func encodeEmbedding(_ vector: [Float]) -> Data {
-        vector.withUnsafeBufferPointer { Data(buffer: $0) }
-    }
-
-    private nonisolated func decodeEmbedding(_ data: Data) -> [Float]? {
-        guard data.count % MemoryLayout<Float>.size == 0 else { return nil }
-        return data.withUnsafeBytes { rawBuffer in
-            let buffer = rawBuffer.bindMemory(to: Float.self)
-            return Array(buffer)
-        }
-    }
-
-    private nonisolated func normalizeVector(_ vector: [Float]) -> [Float] {
-        guard !vector.isEmpty else { return vector }
-        var sumSquares: Float = 0
-        vDSP_svesq(vector, 1, &sumSquares, vDSP_Length(vector.count))
-        let norm = sqrt(sumSquares)
-        guard norm > 0 else { return vector }
-        var normalized = vector
-        var scale = Float(1.0) / norm
-        vDSP_vsmul(normalized, 1, &scale, &normalized, 1, vDSP_Length(normalized.count))
-        return normalized
-    }
-
-    private nonisolated func vectorToFloat32Blob(_ vector: [Float]) -> SQLite.Blob {
-        SQLite.Blob(bytes: Float32LittleEndian.bytes(vector))
-    }
-
-    @discardableResult
-    private nonisolated func updateVecIndex(id: Int64, vector: [Float], isCurrent: @Sendable () -> Bool = { true }) -> Bool {
-        guard isCurrent(), !vector.isEmpty else { return false }
-        let canIndex = syncOnDBQueue { vecIndexEnabled } && !DeckUserDefaults.securityModeEnabled
-        guard canIndex else { return false }
-
-        let normalized = normalizeVector(vector)
-        guard !normalized.isEmpty else { return false }
-        let dimension = normalized.count
-
-        // Broken dimension should short-circuit early (avoid withDB and failure logs in hot path).
-        let dimensionUsable = syncOnDBQueue { self.isVecDimensionUsable(dimension) }
-        guard dimensionUsable else { return false }
-
-        // sqlite-vec accepts raw float32 BLOBs; avoid hot-path JSON formatting/parsing.
-        let payload = vectorToFloat32Blob(normalized)
-
-        let outcome = withDB { () -> (succeeded: Bool, shouldLogFailure: Bool) in
-            guard isCurrent(), vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return (false, false) }
-            guard let db = self.db else { return (false, false) }
-            guard self.isVecDimensionUsable(dimension) else { return (false, false) }
-            ensureVecTable(dimension: dimension)
-            guard vecReadyDimensions.contains(dimension) else {
-                if vecMissingDimensionLogged.insert(dimension).inserted {
-                    log.debug("Vec table not ready for dimension \(dimension); skipping updates")
-                }
-                let shouldLogFailure = !self.vecBrokenDimensions.contains(dimension)
-                return (false, shouldLogFailure)
-            }
-
-            var tableName = self.resolveVecActiveTableName(dimension: dimension, db: db)
-            let upsertRow = { (targetTableName: String) in
-                try db.run(
-                    "INSERT OR REPLACE INTO \(targetTableName)(rowid, embedding) VALUES (?, ?)",
-                    id,
-                    payload
-                )
-            }
-            do {
-                _ = try upsertRow(tableName)
-            } catch {
-                let resolvedTableName = self.resolveVecActiveTableName(dimension: dimension, db: db)
-                if resolvedTableName != tableName {
-                    do {
-                        _ = try upsertRow(resolvedTableName)
-                        return (true, false)
-                    } catch {
-                        tableName = resolvedTableName
-                    }
-                }
-                if self.isVecInternalSQLiteError(error) {
-                    let rebuilt = self.rebuildVecTable(dimension: dimension, db: db, reason: "vec upsert internal error")
-                    guard rebuilt else { return (false, false) }
-                    do {
-                        _ = try upsertRow(tableName)
-                        return (true, false)
-                    } catch {
-                        log.debug("Vec upsert still failed after rebuild: \(error.localizedDescription)")
-                        let shouldLogFailure = !self.vecBrokenDimensions.contains(dimension)
-                        return (false, shouldLogFailure)
-                    }
-                }
-                do {
-                    try db.run("DELETE FROM \(tableName) WHERE rowid = ?", id)
-                    try db.run(
-                        "INSERT INTO \(tableName)(rowid, embedding) VALUES (?, ?)",
-                        id,
-                        payload
-                    )
-                } catch {
-                    log.debug("Vec upsert failed on table \(tableName): \(error.localizedDescription)")
-                    let shouldLogFailure = !self.vecBrokenDimensions.contains(dimension)
-                    return (false, shouldLogFailure)
-                }
-            }
-            return (true, false)
-        }
-
-        let succeeded = (outcome?.succeeded == true)
-        if !succeeded {
-            let shouldLog = outcome?.shouldLogFailure ?? false
-            if shouldLog {
-                log.debug("Vec index update failed for id=\(id), dim=\(dimension)")
-            }
-        }
-        return succeeded
-    }
-
-    nonisolated func storeSemanticEmbedding(
-        id: Int64, textHash: String, vector: [Float], isCurrent: @Sendable () -> Bool = { true }
-    ) {
-        guard isCurrent() else { return }
-        let encoded = encodeEmbedding(vector)
-        let storedData: Data
-        if DeckUserDefaults.securityModeEnabled {
-            guard let encrypted = SecurityService.backgroundEncryptSilently(encoded) else {
-                log.error("Security mode enabled but semantic embedding encryption failed; rejecting plaintext write")
-                notifyEncryptionFailureIfNeeded()
-                return
-            }
-            storedData = encrypted
-        } else {
-            storedData = encoded
-        }
-
-        let stored = withDB {
-            guard isCurrent(), let db = self.db else { return false }
-            let tab = Table("ClipboardHistory_embedding")
-            let insert = tab.insert(or: .replace,
-                                    EmbeddingCol.id <- id,
-                                    EmbeddingCol.textHash <- textHash,
-                                    EmbeddingCol.embedding <- storedData)
-            try db.run(insert)
-            return true
-        } ?? false
-
-        if stored { updateVecIndex(id: id, vector: vector, isCurrent: isCurrent) }
-    }
-
-    nonisolated func storeSemanticEmbeddingSkipMarker(id: Int64, normalizedText: String, reason: String) {
-        let textHash = "skip:\(reason):\(SemanticSearchService.semanticTextHash(normalizedText: normalizedText))"
-        let storedData: Data
-        if DeckUserDefaults.securityModeEnabled {
-            guard let encrypted = SecurityService.backgroundEncryptSilently(Data()) else {
-                log.error("Security mode enabled but semantic embedding skip marker encryption failed; rejecting plaintext write")
-                notifyEncryptionFailureIfNeeded()
-                return
-            }
-            storedData = encrypted
-        } else {
-            storedData = Data()
-        }
-
-        withDB {
-            guard let db = self.db else { return }
-            let tab = Table("ClipboardHistory_embedding")
-            let insert = tab.insert(or: .replace,
-                                    EmbeddingCol.id <- id,
-                                    EmbeddingCol.textHash <- textHash,
-                                    EmbeddingCol.embedding <- storedData)
-            try db.run(insert)
-        }
-    }
-
-    nonisolated func resumeDeferredSemanticEmbeddings() {
-        embeddingQueue.async { [weak self] in
-            self?.scheduleSemanticEmbeddingBackfillIfNeeded()
-        }
-    }
-
-    nonisolated func scheduleSemanticEmbeddingUpdate(id: Int64, searchText: String) {
-        if SemanticSearchService.shared.defersItemEmbedding {
-            // The backfill embeds every row without an embedding when the panel opens.
-            // Remove a stale vector so an edited item is re-embedded too.
-            embeddingQueue.async { [weak self] in
-                self?.withDB {
-                    guard let db = self?.db else { return }
-                    try db.run("DELETE FROM ClipboardHistory_embedding WHERE id = ?", id)
-                }
-            }
-            return
-        }
-        embeddingQueue.async { [weak self] in
-            guard let self else { return }
-            let normalized = SemanticSearchService.normalizedSemanticText(searchText)
-            guard !normalized.isEmpty else { return }
-            let textHash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
-            guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(id)-\(textHash)") else {
-                return
-            }
-            self.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector)
-        }
-    }
-
-    nonisolated func scheduleSemanticEmbeddingStore(
-        id: Int64, textHash: String, vector: [Float], isCurrent: @escaping @Sendable () -> Bool
-    ) {
-        embeddingQueue.async { [weak self] in
-            self?.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector, isCurrent: isCurrent)
-        }
-    }
-
-    @concurrent
-    nonisolated func fetchSemanticEmbeddings(
-        expectedHashes: [Int64: String], securityMode: Bool, isCurrent: @escaping @Sendable () -> Bool,
-        loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
-    ) async -> [Int64: [Float]] {
-        guard !expectedHashes.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
-        let raw: [(Int64, Data)] = await withReadDBAsync { db, _ in
-            let query = Table("ClipboardHistory_embedding").select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
-            var matches: [(Int64, Data)] = []
-            matches.reserveCapacity(expectedHashes.count)
-            for ids in Array(expectedHashes.keys).chunked(into: 900) {
-                guard isCurrent() else { return [] }
-                let rows = try db.prepareRowIterator(query.filter(ids.contains(EmbeddingCol.id)))
-                while let row = try rows.failableNext() {
-                    let id = try row.get(EmbeddingCol.id)
-                    if try expectedHashes[id] == row.get(EmbeddingCol.textHash) {
-                        matches.append((id, try row.get(EmbeddingCol.embedding)))
-                    }
-                }
-            }
-            return matches
-        } ?? []
-        guard !raw.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
-        let key = securityMode ? await loadKey() : nil
-        var result: [Int64: [Float]] = [:]
-        result.reserveCapacity(raw.count)
-        for (id, data) in raw {
-            guard !Task.isCancelled, isCurrent() else { return [:] }
-            let decoded = key.flatMap { SecurityService.decryptWithKeySilently(data, using: $0) } ?? data
-            result[id] = decodeEmbedding(decoded)
-        }
-        return result
-    }
-
-    nonisolated var vecSearchAllowed: Bool {
-        !DeckUserDefaults.securityModeEnabled && dbPathLock.withLock { !vecReadsSuspendedForEncryption }
-    }
-
-    var isVecSearchAvailable: Bool {
-        vecSearchAllowed && syncOnDBQueue { vecIndexEnabled }
-    }
-
-    // Queue work and the nested DB-state lock closures must be formed outside
-    // MainActor isolation before Dispatch runs them on SQLite's lanes.
-    @concurrent
-    nonisolated func searchVecCandidates(
-        queryVector: [Float],
-        limit: Int,
-        typeFilter: [String]? = nil,
-        tagId: Int? = nil
-    ) async -> [(id: Int64, distance: Double)] {
-        guard !Task.isCancelled, !queryVector.isEmpty, vecSearchAllowed else { return [] }
-
-        let normalized = normalizeVector(queryVector)
-        let dimension = normalized.count
-        var filters: [String] = []
-        var bindings: [Binding?] = [vectorToFloat32Blob(normalized)]
-        if let types = typeFilter, !types.isEmpty {
-            let placeholders = Array(repeating: "?", count: types.count).joined(separator: ",")
-            filters.append("item_type IN (\(placeholders))")
-            for type in types { bindings.append(type) }
-        }
-        if let tagId, tagId != -1 {
-            filters.append("tag_id = ?")
-            bindings.append(tagId)
-        }
-        bindings.append(limit)
-        // Restrict vec0's input before it selects neighbors. Filtering hydrated rows
-        // would miss valid matches below the global top K.
-        let filterSQL = filters.isEmpty ? "" :
-            "AND rowid IN (SELECT id FROM ClipboardHistory WHERE \(filters.joined(separator: " AND ")))"
-
-        // GCD closures are outside the submitting Swift task. Share the flag so
-        // an obsolete queued search can return before touching either connection.
-        let cancelled = OSAllocatedUnfairLock(initialState: false)
-        let results: [(id: Int64, distance: Double)] = await withTaskCancellationHandler {
-            let target = try? await asyncOnDBQueue { () -> (name: String, generation: UUID?)? in
-                guard !cancelled.withLock({ $0 }), let db = self.db,
-                      let name = self.prepareVecTableForSearch(dimension: dimension, db: db) else { return nil }
-                return (name, self.dbPathLock.withLock { self.snapshotSearchGeneration })
-            }
-            guard let target, !cancelled.withLock({ $0 }) else { return [] }
-
-            if let generation = target.generation {
-                let readerResult = try? await asyncOnDBReadQueue(vectorSearch: true) { () throws -> [(id: Int64, distance: Double)]? in
-                    guard !cancelled.withLock({ $0 }), self.vecSearchAllowed,
-                          let db = try self.openVectorReader(for: generation),
-                          !cancelled.withLock({ $0 }) else { return nil }
-                    do {
-                        return try self.fetchVecCandidates(db: db, name: target.name, filterSQL: filterSQL, bindings: bindings)
-                    } catch {
-                        self.vectorReader = nil
-                        throw error
-                    }
-                }
-                if let readerResult {
-                    guard dbPathLock.withLock({ snapshotSearchGeneration }) == generation else { return [] }
-                    syncOnErrorStateQueue { consecutiveErrorCount = 0 }
-                    return readerResult
-                }
-            }
-
-            guard !cancelled.withLock({ $0 }) else { return [] }
-            // A schema change or unavailable reader falls back to the current
-            // writer table. Only the writer can schedule corruption recovery.
-            let writerResult = await withDBAsync { () throws -> [(id: Int64, distance: Double)] in
-                guard !cancelled.withLock({ $0 }),
-                      self.dbPathLock.withLock({ self.snapshotSearchGeneration }) == target.generation,
-                      let db = self.db,
-                      let name = self.prepareVecTableForSearch(dimension: dimension, db: db) else { return [] }
-                do {
-                    return try self.fetchVecCandidates(db: db, name: name, filterSQL: filterSQL, bindings: bindings)
-                } catch {
-                    guard !cancelled.withLock({ $0 }) else { return [] }
-                    if self.isVecInternalSQLiteError(error) {
-                        self.rebuildVecTable(dimension: dimension, db: db, reason: "vec search internal error")
-                        return []
-                    }
-                    throw error
-                }
-            }
-            guard dbPathLock.withLock({ snapshotSearchGeneration }) == target.generation else { return [] }
-            return writerResult ?? []
-        } onCancel: {
-            cancelled.withLock { $0 = true }
-        }
-        return Task.isCancelled || !vecSearchAllowed ? [] : results
-    }
-
-    private nonisolated func openVectorReader(for generation: UUID) throws -> Connection? {
-        guard let path = dbPathLock.withLock({ snapshotSearchGeneration == generation ? currentDBPath : nil }),
-              isDatabaseFileValid() else { return nil }
-        if let vectorReader, vectorReader.generation == generation { return vectorReader.connection }
-        vectorReader = nil
-        let connection = try Connection(path, readonly: true)
-        configureSQLiteConnection(connection, role: "vector reader", readOnly: true)
-        guard registerStaticVec(on: connection, role: "vector reader") else { return nil }
-        vectorReader = (generation, connection)
-        return connection
-    }
-
-    nonisolated func releaseVectorReader() async {
-        try? await asyncOnDBReadQueue(vectorSearch: true) {
-            self.vectorReader = nil
-        }
-    }
-
-    private nonisolated func prepareVecTableForSearch(dimension: Int, db: Connection) -> String? {
-        guard vecIndexEnabled, vecSearchAllowed, isVecDimensionUsable(dimension) else {
-            return nil
-        }
-        ensureVecTable(dimension: dimension)
-        guard vecReadyDimensions.contains(dimension) else {
-            if vecMissingDimensionLogged.insert(dimension).inserted {
-                log.debug("Vec table not ready for dimension \(dimension); search fallback")
-            }
-            return nil
-        }
-        return resolveVecActiveTableName(dimension: dimension, db: db)
-    }
-
-    private nonisolated func fetchVecCandidates(
-        db: Connection,
-        name: String,
-        filterSQL: String,
-        bindings: [Binding?]
-    ) throws -> [(id: Int64, distance: Double)] {
-        let sql = """
-            SELECT rowid, distance FROM \(name)
-            WHERE embedding MATCH ? \(filterSQL)
-            ORDER BY distance
-            LIMIT ?
-        """
-        let stmt = try db.prepare(sql).bind(bindings)
-        var rows: [(id: Int64, distance: Double)] = []
-        while let row = try stmt.failableNext() {
-            if let id = bindingToInt64(row[0]), let distance = bindingToDouble(row[1]) {
-                rows.append((id: id, distance: distance))
-            }
-        }
-        return rows
     }
 }

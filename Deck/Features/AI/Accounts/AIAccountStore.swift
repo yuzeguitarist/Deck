@@ -3,11 +3,9 @@
 // The AI accounts added in settings: who is signed in to each, and the models each one offers,
 // read from the provider itself (its command-line tool or its models endpoint).
 
-import AppKit
 import Combine
 import Foundation
 import LocalAuthentication
-import Security
 
 @MainActor
 final class AIAccountStore: ObservableObject {
@@ -420,107 +418,5 @@ final class AIAccountStore: ObservableObject {
         var account = accounts[provider] ?? Account()
         change(&account)
         accounts[provider] = account
-    }
-}
-
-/// Reads a provider's model list from the provider.
-enum AIModelLister {
-    static func models(for provider: AIProviderType) async throws -> [AIModelInfo] {
-        switch provider {
-        case .claude:
-            return AIModelCatalog.claudeCode
-        case .chatgpt:
-            return try await ChatGPTProvider.subscriptionModels()
-        case .cursor:
-            guard let executable = await AgentCLI.locate(.cursor),
-                  let output = await AgentCLI.run(executable, ["models"], timeout: 30) else { return [] }
-            return AIModelCatalog.cursorModels(output.text)
-        case .gemini:
-            guard let executable = await AgentCLI.locate(.antigravity),
-                  let output = await AgentCLI.run(executable, ["models"], timeout: 45) else { return [] }
-            return AIModelCatalog.antigravityModels(output.text)
-        case .anthropic:
-            let configuration = AIProviderConfiguration.fromUserDefaults()
-            let key = AIKeychainService.shared.getAPIKey(for: .anthropic) ?? ""
-            let base = try AIProviderHTTP.makeAnthropicMessagesURL(baseURL: configuration.anthropicBaseURL).deletingLastPathComponent()
-            var components = URLComponents(url: base.appendingPathComponent("models"), resolvingAgainstBaseURL: false)
-            components?.queryItems = [URLQueryItem(name: "limit", value: "1000")]
-            guard let url = components?.url else { throw AIProviderError.invalidBaseURL(configuration.anthropicBaseURL) }
-            var request = URLRequest(url: url)
-            request.setValue(key, forHTTPHeaderField: "x-api-key")
-            request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            return AIModelCatalog.anthropicModels(try await fetch(request))
-        case .openaiAPI:
-            let configuration = AIProviderConfiguration.fromUserDefaults()
-            var request = URLRequest(url: try AIEndpoint.url(baseURL: configuration.openAIBaseURL, path: "models"))
-            if let key = AIKeychainService.shared.getAPIKey(for: .openaiAPI), !key.isEmpty {
-                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            }
-            return AIModelCatalog.openAICompatibleModels(
-                try await fetch(request),
-                chatOnly: AIProviderConfiguration.isOfficialOpenAIBaseURL(configuration.openAIBaseURL)
-            )
-        case .openRouter:
-            let request = URLRequest(url: URL(string: AIProviderConfiguration.openRouterBaseURL + "/models")!)
-            return AIModelCatalog.openRouterModels(try await fetch(request))
-        case .ollama:
-            let configuration = AIProviderConfiguration.fromUserDefaults()
-            let native = configuration.localAIClient == .ollama
-            var request = URLRequest(url: try AIEndpoint.url(baseURL: configuration.ollamaBaseURL, path: native ? "api/tags" : "models", ollama: native))
-            if let key = AIKeychainService.shared.getAPIKey(for: .ollama), !key.isEmpty {
-                request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            }
-            let data = try await fetch(request)
-            return native ? AIModelCatalog.ollamaModels(data) : AIModelCatalog.openAICompatibleModels(data, chatOnly: false)
-        }
-    }
-
-    private static func fetch(_ request: URLRequest) async throws -> Data {
-        var request = request
-        request.timeoutInterval = 12
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw AIProviderError.invalidResponse("无效的 HTTP 响应")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))
-        }
-        return data
-    }
-}
-
-/// Reads how much of a plan is used from the provider, without running a model.
-enum AIUsageFetcher {
-    static func reads(_ provider: AIProviderType) -> Bool {
-        provider == .claude || provider == .chatgpt || provider == .gemini
-    }
-
-    static func read(_ provider: AIProviderType) async -> AIPlanUsage? {
-        switch provider {
-        case .claude:
-            guard let executable = await AgentCLI.locate(.claudeCode) else { return nil }
-            let request = #"{"type":"control_request","request_id":"deck-usage","request":{"subtype":"get_usage","skip_behaviors":true}}"#
-            let arguments = [
-                "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--safe-mode",
-                "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#, "--tools", "", "--no-session-persistence"
-            ]
-            guard let line = await AgentCLI.converse(
-                executable,
-                arguments,
-                input: Data((request + "\n").utf8),
-                timeout: 20,
-                isAnswer: { AIPlanUsageReader.isControlResponse($0) }
-            ) else { return nil }
-            return AIPlanUsageReader.claude(line, readAt: Date())
-        case .chatgpt:
-            return try? await ChatGPTProvider.subscriptionUsage()
-        case .gemini:
-            guard let executable = await AgentCLI.locate(.antigravity),
-                  let output = await AgentCLI.run(executable, ["-p", "/usage", "--output-format", "json"], timeout: 45) else { return nil }
-            return AIPlanUsageReader.antigravity(output.text, readAt: Date())
-        case .cursor, .anthropic, .openaiAPI, .openRouter, .ollama:
-            return nil
-        }
     }
 }

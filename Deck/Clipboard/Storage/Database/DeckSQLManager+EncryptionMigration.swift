@@ -1,13 +1,8 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import AppKit
 import Foundation
 @preconcurrency import SQLite
-import SQLite3
-import Darwin
-import Accelerate
 import CryptoKit
-import os.lock
 
 extension DeckSQLManager {
     // MARK: - Encryption Migration

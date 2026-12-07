@@ -2,8 +2,6 @@
 
 import SwiftUI
 import AppKit
-import ImageIO
-import UniformTypeIdentifiers
 
 struct InlineTitleEditorField: NSViewRepresentable {
     @Binding var text: String

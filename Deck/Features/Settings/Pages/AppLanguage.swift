@@ -1,10 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import Combine
-import Darwin
-import ServiceManagement
-import SwiftUI
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system = "system"

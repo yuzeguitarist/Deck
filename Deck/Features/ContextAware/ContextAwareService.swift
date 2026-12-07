@@ -917,12 +917,3 @@ final class ContextAwareService {
         return nil
     }
 }
-
-extension DeckUserDefaults {
-    private static let contextAwareKey = "contextAwareEnabled"
-
-    static var contextAwareEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: contextAwareKey) }
-        set { UserDefaults.standard.set(newValue, forKey: contextAwareKey) }
-    }
-}

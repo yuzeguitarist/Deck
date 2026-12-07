@@ -3,7 +3,6 @@
 import SwiftUI
 import Foundation
 import AppKit
-import Carbon
 
 // MARK: - NSScrollView Introspection
 

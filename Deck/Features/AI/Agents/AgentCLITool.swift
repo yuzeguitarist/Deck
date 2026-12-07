@@ -3,8 +3,6 @@
 // The command-line tools that carry the user's AI plans, and what Deck knows about each: its
 // names, how it is installed and signed in, and how much of one message it reads.
 
-import Foundation
-
 nonisolated enum AgentCLITool: String, CaseIterable, Sendable {
     case claudeCode
     case cursor

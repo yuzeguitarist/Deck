@@ -2,7 +2,6 @@
 
 import Foundation
 import LocalAuthentication
-import Security
 
 nonisolated enum IOSSyncPairingStore {
     private nonisolated static let service = "com.deck.ios-sync.pairing"

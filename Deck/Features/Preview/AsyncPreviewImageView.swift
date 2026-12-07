@@ -2,8 +2,6 @@
 
 import SwiftUI
 import AppKit
-import ImageIO
-import UniformTypeIdentifiers
 
 // MARK: - Async Preview Image
 

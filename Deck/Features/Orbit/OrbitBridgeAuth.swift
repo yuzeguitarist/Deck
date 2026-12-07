@@ -3,7 +3,6 @@
 // Per-install shared-token auth for the Orbit CLI bridge.
 
 import Foundation
-import Security
 
 enum OrbitBridgeAuth {
     static let tokenHeader = "x-orbit-token"
