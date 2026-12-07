@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+unicode-segmentation = "1"
 unicode-width = "0.2"
 
 [workspace]

@@ -1,7 +1,9 @@
 use std::sync::OnceLock;
 
-use crate::output::OutputMode;
 use serde_json::json;
+
+use crate::output;
+use crate::term::colors;
 
 const LOGO: &str = include_str!("../logo.ans");
 const LOGO_SCALE: f32 = 0.75;
@@ -21,6 +23,7 @@ struct LogoCell {
     fg: Option<RgbColor>,
 }
 
+/// `None` when the output leads somewhere else than to a terminal.
 fn terminal_width() -> Option<u16> {
     unsafe {
         let mut ws: libc::winsize = std::mem::zeroed();
@@ -32,21 +35,22 @@ fn terminal_width() -> Option<u16> {
     }
 }
 
-pub fn run(output: OutputMode) {
+pub fn run(as_json: bool) {
     let version = env!("CARGO_PKG_VERSION");
-    match output {
-        OutputMode::Text => {
-            if terminal_width().unwrap_or(80) >= 50 {
-                print!("{}", scaled_logo());
-            }
-            println!("deckclip {}", version);
-            println!("\x1b]8;;https://deckclip.app\x07DeckClip@Deck\x1b]8;;\x07");
-            println!("© 2024-2026 Yuze Pan. All rights reserved.");
-        }
-        OutputMode::Json => {
-            println!("{}", json!({ "version": version }));
-        }
+    if as_json {
+        output::print_json(&json!({ "version": version }));
+        return;
     }
+    let Some(width) = terminal_width() else {
+        output::put(&format!("deckclip {version}\n"));
+        return;
+    };
+    if width >= 50 && colors() {
+        output::put(scaled_logo());
+    }
+    output::put(&format!("deckclip {version}\n"));
+    output::put("\x1b]8;;https://deckclip.app\x07DeckClip@Deck\x1b]8;;\x07\n");
+    output::put("© 2024-2026 Yuze Pan. All rights reserved.\n");
 }
 
 fn scaled_logo() -> &'static str {

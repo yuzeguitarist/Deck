@@ -1,158 +1,321 @@
-use owo_colors::OwoColorize;
-use serde_json::json;
+//! Printing: for people at a terminal, or for the program that reads what deckclip prints.
 
-use crate::i18n;
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::time::Duration;
+
 use deckclip_core::DeckError;
+use serde_json::{json, Value};
 
-/// Output formatting mode.
-#[derive(Debug, Clone, Copy)]
-pub enum OutputMode {
-    Text,
-    Json,
+use crate::term::{colors, harmless, Color, Line, Style};
+use crate::text::{app, Text};
+
+/// How deckclip ends. Scripts can tell the reasons apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Exit {
+    Failed = 1,
+    /// What was typed makes no sense.
+    Usage = 2,
+    /// Deck is not running, or its command line is off.
+    NoDeck = 3,
+    /// No AI account can be used.
+    NoAccount = 4,
+    /// Something needed a yes and did not get it.
+    Denied = 5,
+    Interrupted = 130,
 }
 
-impl OutputMode {
-    /// Print a success message.
-    pub fn print_success(&self, message: &str) {
-        match self {
-            OutputMode::Text => println!("{}", message.green()),
-            OutputMode::Json => {
-                println!("{}", json!({ "ok": true, "message": message }));
-            }
-        }
+/// An error that says how deckclip ends.
+#[derive(Debug)]
+pub struct Ending {
+    pub exit: Exit,
+    message: String,
+}
+
+impl Ending {
+    pub fn because(exit: Exit, message: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            exit,
+            message: message.into(),
+        })
     }
 
-    /// Print data — in text mode prints the string, in JSON mode prints the value.
-    pub fn print_data(&self, text: &str, json_value: &serde_json::Value) {
-        match self {
-            OutputMode::Text => println!("{}", text),
-            OutputMode::Json => println!("{}", json_value),
-        }
-    }
-
-    /// Print a raw JSON response.
-    pub fn print_response(&self, response: &deckclip_protocol::Response) {
-        match self {
-            OutputMode::Text => {
-                if let Some(data) = &response.data {
-                    if let Some(text) = data.get("text").and_then(|v| v.as_str()) {
-                        println!("{}", text);
-                    } else {
-                        println!("{}", serde_json::to_string_pretty(data).unwrap_or_default());
-                    }
-                }
-            }
-            OutputMode::Json => {
-                let out = json!({
-                    "ok": response.ok,
-                    "data": response.data,
-                });
-                println!("{}", serde_json::to_string(&out).unwrap_or_default());
-            }
-        }
-    }
-
-    /// Print an error.
-    pub fn print_error(&self, err: &anyhow::Error) {
-        let message = render_error_message(err);
-        match self {
-            OutputMode::Text => {
-                eprintln!("{} {}", i18n::t("label.error").red().bold(), message)
-            }
-            OutputMode::Json => {
-                eprintln!("{}", json!({ "ok": false, "error": message }));
-            }
-        }
+    /// Ends deckclip without a word; what there is to say has been said.
+    pub fn quiet(exit: Exit) -> anyhow::Error {
+        Self::because(exit, "")
     }
 }
 
-pub fn render_error_message(err: &anyhow::Error) -> String {
-    if let Some(deck_err) = err.downcast_ref::<DeckError>() {
-        return format_deck_error(deck_err);
-    }
-    err.to_string()
-}
-
-fn format_deck_error(err: &DeckError) -> String {
-    match err {
-        DeckError::NotRunning => i18n::t("err.not_running"),
-        DeckError::Connection(message) => {
-            if message == "连接已关闭" {
-                i18n::t("err.conn_closed")
-            } else {
-                format_template("err.connection", &[message])
-            }
-        }
-        DeckError::Auth(message) => {
-            if message == "token 文件为空" {
-                i18n::t("err.token_empty")
-            } else if message == "认证被拒绝" {
-                i18n::t("err.auth_rejected")
-            } else if message == "无 session token" {
-                i18n::t("err.no_session")
-            } else if let Some((path, reason)) = parse_token_read_error(message) {
-                format_template("err.token_read", &[&path, &reason])
-            } else {
-                format_template("err.auth", &[message])
-            }
-        }
-        DeckError::TokenNotFound { path } => format_template("err.token_not_found", &[path]),
-        DeckError::Timeout => i18n::t("err.timeout"),
-        DeckError::Protocol(message) => {
-            if let Some((expected, got)) = parse_id_mismatch_error(message) {
-                format_template("err.id_mismatch", &[&expected, &got])
-            } else if message == "接收缓冲区过大" {
-                i18n::t("err.recv_buffer_too_large")
-            } else {
-                format_template("err.protocol", &[message])
-            }
-        }
-        DeckError::Server { code, message } => format_template("err.server", &[code, message]),
-        DeckError::Io(error) => format_template("err.io", &[&error.to_string()]),
-        DeckError::Other(error) => error.to_string(),
+impl std::fmt::Display for Ending {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
 
-fn format_template(key: &str, values: &[&str]) -> String {
-    let mut rendered = i18n::t(key);
-    for value in values {
-        rendered = rendered.replacen("{}", value, 1);
+impl std::error::Error for Ending {}
+
+pub fn usage(text: &Text) -> anyhow::Error {
+    Ending::because(Exit::Usage, text.get())
+}
+
+pub fn exit_of(error: &anyhow::Error) -> Exit {
+    if let Some(ending) = error.downcast_ref::<Ending>() {
+        return ending.exit;
     }
-    rendered
+    match error.downcast_ref::<DeckError>() {
+        Some(
+            DeckError::NotRunning
+            | DeckError::Token { .. }
+            | DeckError::Untrusted
+            | DeckError::Closed
+            | DeckError::Timeout,
+        ) => Exit::NoDeck,
+        Some(refused) => match refused.code() {
+            "CLI_DISABLED" => Exit::NoDeck,
+            "NO_ACCOUNT" => Exit::NoAccount,
+            "AUTHENTICATION_REQUIRED" => Exit::Denied,
+            "BAD_REQUEST" => Exit::Usage,
+            "CANCELLED" => Exit::Interrupted,
+            _ => Exit::Failed,
+        },
+        None => Exit::Failed,
+    }
 }
 
-fn parse_token_read_error(message: &str) -> Option<(String, String)> {
-    message
-        .strip_prefix("无法读取 token 文件 ")
-        .and_then(|rest| rest.rsplit_once(": "))
-        .map(|(path, reason)| (path.to_string(), reason.to_string()))
+/// What went wrong, in a word that scripts can rely on.
+fn code(error: &anyhow::Error) -> &str {
+    match (error.downcast_ref::<DeckError>(), exit_of(error)) {
+        (Some(error), _) => error.code(),
+        (None, Exit::Usage) => "USAGE",
+        (None, Exit::Denied) => "DENIED",
+        (None, Exit::Interrupted) => "INTERRUPTED",
+        (None, _) => "FAILED",
+    }
 }
 
-fn parse_id_mismatch_error(message: &str) -> Option<(String, String)> {
-    let rest = message.strip_prefix("响应 ID 不匹配: expected ")?;
-    let (expected, got) = rest.split_once(", got ")?;
-    Some((expected.to_string(), got.to_string()))
+/// What went wrong, for people.
+pub fn explain(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<DeckError>() {
+        Some(DeckError::NotRunning) => app::NOT_RUNNING.to_string(),
+        Some(DeckError::Token { path, source }) => app::NO_TOKEN.fill(&[&path.display(), source]),
+        Some(DeckError::Untrusted) => app::UNTRUSTED.to_string(),
+        Some(DeckError::Closed) => app::CLOSED.to_string(),
+        Some(DeckError::Timeout) => app::TIMEOUT.to_string(),
+        Some(DeckError::Protocol(_)) => app::DIFFERENT_VERSION.to_string(),
+        Some(DeckError::Refused { message, .. }) => message.clone(),
+        None => format!("{error:#}"),
+    }
 }
 
-/// Read text from an optional argument or stdin.
-pub fn read_text_or_stdin(text: Option<String>) -> anyhow::Result<String> {
+/// Reports an error on standard error: as JSON for scripts that asked for it, else as text.
+pub fn report(error: &anyhow::Error, as_json: bool) {
+    let message = explain(error);
+    if message.is_empty() {
+        return;
+    }
+    if as_json {
+        let error = json!({ "ok": false, "error": message, "code": code(error) });
+        eprintln!("{error}");
+    } else {
+        let mut line = Line::styled("✗ ", Style::color(Color::Red));
+        line.push(message, Style::PLAIN);
+        note(&line);
+    }
+}
+
+/// Prints a line to standard error, where it does not get into what a pipe carries on.
+pub fn note(line: &Line) {
+    let mut out = String::new();
+    line.write(&mut out, colors() && io::stderr().is_terminal());
+    eprintln!("{out}");
+}
+
+pub fn print(line: &Line) {
+    let mut out = String::new();
+    line.write(&mut out, colors() && io::stdout().is_terminal());
+    put(&(out + "\n"));
+}
+
+pub fn print_json(value: &Value) {
+    put(&format!("{value}\n"));
+}
+
+/// What a command returns, as scripts get it with `--json`.
+pub fn print_data(data: &Value) {
+    print_json(&json!({ "ok": true, "data": data }));
+}
+
+/// Says that something is done: on standard error, so that pipes stay clean.
+pub fn done(text: &str, data: &Value, as_json: bool) {
+    if as_json {
+        print_data(data);
+    } else if io::stderr().is_terminal() {
+        let mut line = Line::styled("✓ ", Style::color(Color::Green));
+        line.push(text, Style::PLAIN);
+        note(&line);
+    }
+}
+
+/// Prints text as it is. At a terminal it cannot contain anything the terminal would obey.
+pub fn print_text(text: &str) {
+    if io::stdout().is_terminal() {
+        for line in text.split('\n') {
+            put(&format!("{}\n", harmless(line)));
+        }
+    } else {
+        put(text);
+        if !text.ends_with('\n') {
+            put("\n");
+        }
+    }
+}
+
+/// Writes to standard output. The reader having closed it, as `head` does, is no error.
+pub fn put(text: &str) {
+    put_bytes(text.as_bytes());
+}
+
+pub fn put_bytes(bytes: &[u8]) {
+    let mut out = io::stdout().lock();
+    if let Err(error) = out.write_all(bytes).and_then(|()| out.flush()) {
+        if error.kind() == io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+    }
+}
+
+/// What was piped in, without the line break most commands end with; `None` at a terminal.
+pub fn piped_input() -> io::Result<Option<String>> {
+    let mut input = io::stdin();
+    if input.is_terminal() {
+        return Ok(None);
+    }
+    if !has_input(Duration::from_secs(3)) {
+        note(&Line::styled(app::WAITING_FOR_INPUT.get(), Style::DIM));
+    }
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes)?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    if text.ends_with('\r') {
+        text.pop();
+    }
+    Ok(Some(text))
+}
+
+/// Whether there is something to read at standard input, or its end, within this time.
+fn has_input(time: Duration) -> bool {
+    let mut input = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid entry, which poll only writes to before it returns.
+    unsafe { libc::poll(&mut input, 1, time.as_millis() as libc::c_int) != 0 }
+}
+
+/// The text given as an argument, or what was piped in.
+pub fn text_or_input(text: Option<String>) -> anyhow::Result<String> {
     match text {
-        Some(t) => Ok(t),
-        None => {
-            use std::io::{IsTerminal, Read};
-            if std::io::stdin().is_terminal() {
-                anyhow::bail!("{}", crate::i18n::t("err.stdin_hint"));
-            }
-            let mut buf = String::new();
-            std::io::stdin().read_to_string(&mut buf)?;
-            // Trim trailing newline from pipe
-            if buf.ends_with('\n') {
-                buf.pop();
-                if buf.ends_with('\r') {
-                    buf.pop();
-                }
-            }
-            Ok(buf)
+        Some(text) => Ok(text),
+        None => piped_input()?.ok_or_else(|| usage(&app::NEEDS_TEXT)),
+    }
+}
+
+/// Asks a yes-or-no question at the terminal, also when standard input is a pipe. Where nobody can
+/// see the question the answer is no.
+pub fn confirm(question: &str) -> bool {
+    if !io::stderr().is_terminal() {
+        return false;
+    }
+    let Ok(terminal) = std::fs::File::open("/dev/tty") else {
+        return false;
+    };
+    eprint!("{question} [y/N] ");
+    let mut answer = String::new();
+    io::BufReader::new(terminal).read_line(&mut answer).is_ok()
+        && matches!(
+            answer.trim().to_lowercase().as_str(),
+            "y" | "yes" | "j" | "o"
+        )
+}
+
+/// Seconds since a moment, as people say it.
+pub fn ago(timestamp: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |it| it.as_secs() as i64);
+    let seconds = (now - timestamp).max(0);
+    match seconds {
+        0..60 => app::JUST_NOW.to_string(),
+        60..3600 => app::MINUTES_AGO.fill(&[&(seconds / 60)]),
+        3600..86_400 => app::HOURS_AGO.fill(&[&(seconds / 3600)]),
+        86_400..2_592_000 => app::DAYS_AGO.fill(&[&(seconds / 86_400)]),
+        _ => date(timestamp),
+    }
+}
+
+/// A moment as a date and time in the Mac's time zone.
+pub fn date_and_time(timestamp: i64) -> String {
+    formatted(timestamp, c"%Y-%m-%d %H:%M:%S")
+}
+
+pub fn date(timestamp: i64) -> String {
+    formatted(timestamp, c"%Y-%m-%d")
+}
+
+/// The time of day, with the weekday when it is not today.
+pub fn soon(timestamp: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |it| it.as_secs() as i64);
+    if date(now) == date(timestamp) {
+        formatted(timestamp, c"%H:%M")
+    } else {
+        formatted(timestamp, c"%m-%d %H:%M")
+    }
+}
+
+fn formatted(timestamp: i64, format: &std::ffi::CStr) -> String {
+    let mut buffer = [0u8; 64];
+    // SAFETY: `time` is filled in before it is read, and `buffer` is as large as it says.
+    let length = unsafe {
+        let seconds = timestamp as libc::time_t;
+        let mut time: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&raw const seconds, &raw mut time).is_null() {
+            return timestamp.to_string();
         }
+        libc::strftime(
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            format.as_ptr(),
+            &raw const time,
+        )
+    };
+    String::from_utf8_lossy(&buffer[..length]).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_can_tell_why_it_failed() {
+        let refused = |code: &str| {
+            anyhow::Error::new(DeckError::Refused {
+                code: code.into(),
+                message: String::new(),
+            })
+        };
+        assert_eq!(
+            exit_of(&anyhow::Error::new(DeckError::NotRunning)),
+            Exit::NoDeck
+        );
+        assert_eq!(exit_of(&refused("CLI_DISABLED")), Exit::NoDeck);
+        assert_eq!(exit_of(&refused("NO_ACCOUNT")), Exit::NoAccount);
+        assert_eq!(exit_of(&refused("NOT_FOUND")), Exit::Failed);
+        assert_eq!(exit_of(&Ending::quiet(Exit::Denied)), Exit::Denied);
+        assert_eq!(exit_of(&anyhow::anyhow!("other")), Exit::Failed);
     }
 }

@@ -1,15 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// Unix Domain Socket listener for the DeckClip CLI protocol.
-// Replaces TCP/HTTP CLI Bridge with a more secure UDS-based approach.
-//
-// Protocol framing:
-//   [0xDE 0xCC] [4-byte big-endian length] [JSON payload]
-//
-// Auth flow:
-//   1. CLI connects → server validates PID binary hash
-//   2. CLI sends auth frame with token → server returns session_token
-//   3. All subsequent requests signed with HMAC-SHA256
+// The socket deckclip connects to. Only the deckclip inside this app, run by the same person, gets a
+// connection; each then proves that it knows Deck's token (DeckClipHandshake).
 
 import Foundation
 
@@ -21,13 +13,11 @@ final class DeckClipSocketService {
     private(set) var lastError: String?
 
     @ObservationIgnored
-    private nonisolated(unsafe) var serverFD: Int32 = -1
-    @ObservationIgnored
     private nonisolated let ioQueue = DispatchQueue(label: "deck.deckclip.socket", qos: .utility)
     @ObservationIgnored
-    private nonisolated(unsafe) var acceptSource: DispatchSourceRead?
+    private var acceptSource: DispatchSourceRead?
     @ObservationIgnored
-    private nonisolated(unsafe) var connections: [Int32: DeckClipConnection] = [:]
+    private nonisolated(unsafe) var connections: [ObjectIdentifier: DeckClipConnection] = [:]
     @ObservationIgnored
     private nonisolated let connectionsLock = NSLock()
 
@@ -65,7 +55,9 @@ final class DeckClipSocketService {
     }
 
     func start() {
-        guard serverFD == -1 else { return }
+        guard acceptSource == nil else { return }
+        // deckclip needs the token before it can say anything.
+        _ = DeckClipAuth.token
 
         let path = Self.socketPath
 
@@ -108,21 +100,18 @@ final class DeckClipSocketService {
             return
         }
 
-        // Restrict socket file to owner only (rwx------)
-        Darwin.chmod(path, 0o700)
+        Darwin.chmod(path, 0o600)
 
-        guard Darwin.listen(fd, 5) == 0 else {
+        guard Darwin.listen(fd, 64) == 0 else {
             Darwin.close(fd)
             unlink(path)
             updateState(false, error: "listen() failed: \(errnoString())")
             return
         }
 
-        serverFD = fd
-
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
-        source.setEventHandler(handler: Self.makeAcceptEventHandler(for: self))
-        source.setCancelHandler(handler: Self.makeAcceptCancelHandler(for: self, socketPath: path))
+        source.setEventHandler(handler: Self.makeAcceptEventHandler(for: self, socket: fd))
+        source.setCancelHandler(handler: Self.makeAcceptCancelHandler(socket: fd))
         source.resume()
         acceptSource = source
 
@@ -130,34 +119,20 @@ final class DeckClipSocketService {
         log.info("DeckClip socket listening at \(path)")
     }
 
-    private nonisolated static func makeAcceptEventHandler(
-        for service: DeckClipSocketService
-    ) -> () -> Void {
-        { [weak service] in
-            service?.acceptConnection()
-        }
+    private nonisolated static func makeAcceptEventHandler(for service: DeckClipSocketService, socket: Int32) -> () -> Void {
+        { [weak service] in service?.acceptConnection(from: socket) }
     }
 
-    private nonisolated static func makeAcceptCancelHandler(
-        for service: DeckClipSocketService,
-        socketPath path: String
-    ) -> () -> Void {
-        { [weak service] in
-            guard let service else {
-                unlink(path)
-                return
-            }
-            if service.serverFD >= 0 {
-                Darwin.close(service.serverFD)
-                service.serverFD = -1
-            }
-            unlink(path)
-        }
+    /// Closes the source's own socket only: by now the service may listen at another one.
+    private nonisolated static func makeAcceptCancelHandler(socket: Int32) -> () -> Void {
+        { Darwin.close(socket) }
     }
 
     func stop() {
-        acceptSource?.cancel()
-        acceptSource = nil
+        guard let acceptSource else { return }
+        acceptSource.cancel()
+        self.acceptSource = nil
+        unlink(Self.socketPath)
 
         connectionsLock.lock()
         let conns = Array(connections.values)
@@ -166,52 +141,38 @@ final class DeckClipSocketService {
 
         for conn in conns { conn.close() }
 
-        if serverFD >= 0 {
-            Darwin.close(serverFD)
-            serverFD = -1
-        }
-        unlink(Self.socketPath)
-
         updateState(false, error: nil)
     }
 
     // MARK: - Accept
 
-    private nonisolated func acceptConnection() {
-        var addr = sockaddr_un()
-        var len = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let clientFD = withUnsafeMutablePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.accept(serverFD, sockPtr, &len)
+    private nonisolated static let maxConnections = 64
+
+    private nonisolated func acceptConnection(from server: Int32) {
+        let client = Darwin.accept(server, nil, nil)
+        guard client >= 0 else { return }
+        // Checking a signature takes a moment; the next deckclip does not wait for it.
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard let peer = DeckClipPeer(socket: client), peer.isDeckclip else {
+                log.error("DeckClip: refused a connection that is not from this app's deckclip")
+                Darwin.close(client)
+                return
             }
+            let connection = DeckClipConnection(socket: client, peer: peer) { [weak self] connection in
+                guard let self else { return }
+                connectionsLock.withLock { connections[ObjectIdentifier(connection)] = nil }
+            }
+            let isRoom = connectionsLock.withLock {
+                guard connections.count < Self.maxConnections else { return false }
+                connections[ObjectIdentifier(connection)] = connection
+                return true
+            }
+            guard isRoom else {
+                Darwin.close(client)
+                return
+            }
+            connection.start()
         }
-        guard clientFD >= 0 else { return }
-
-        var pid: pid_t = 0
-        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
-        getsockopt(clientFD, 0 /* SOL_LOCAL */, 0x002 /* LOCAL_PEERPID */, &pid, &pidLen)
-
-        if !DeckClipPeerValidator.shared.validate(pid: pid) {
-            Darwin.close(clientFD)
-            log.error("DeckClip: rejected PID \(pid) — binary hash mismatch")
-            return
-        }
-
-        let conn = DeckClipConnection(fd: clientFD, pid: pid, queue: ioQueue) { [weak self] fd in
-            self?.removeConnection(fd: fd)
-        }
-
-        connectionsLock.lock()
-        connections[clientFD] = conn
-        connectionsLock.unlock()
-
-        conn.start()
-    }
-
-    private nonisolated func removeConnection(fd: Int32) {
-        connectionsLock.lock()
-        connections.removeValue(forKey: fd)
-        connectionsLock.unlock()
     }
 
     private func updateState(_ listening: Bool, error: String?) {

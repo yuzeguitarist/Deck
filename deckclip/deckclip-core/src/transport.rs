@@ -1,98 +1,128 @@
+//! Frames over Deck's socket, each signed once the handshake is done.
+
 use std::path::Path;
 
-use deckclip_protocol::codec::{self, CodecError};
+use deckclip_protocol::codec::{self, HEADER_SIZE, MAX_FRAME_SIZE, MAX_HANDSHAKE_SIZE};
+use deckclip_protocol::{Hello, Proof, Reply, Welcome, PROTOCOL_VERSION};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
-use tracing::debug;
 
+use crate::auth::{FrameKey, Handshake, MAC_SIZE, NONCE_SIZE};
 use crate::error::DeckError;
 
-/// Soft buffer ceiling. Allows a single full-size frame (16 MB) plus a small
-/// margin without allowing pathological growth.
-const MAX_BUFFER_SIZE: usize = 16 * 1024 * 1024 + 6;
-
-/// Read chunk size used when pulling bytes off the UDS. 64 KiB amortises the
-/// per-syscall overhead for large clipboard payloads and AI streaming events
-/// while staying small enough to minimise wasted memory for tiny replies.
-const READ_CHUNK_SIZE: usize = 64 * 1024;
-
-/// Initial read-side buffer capacity. Sized to fit one chunk so the common
-/// "small reply" case never re-allocates.
-const INITIAL_BUFFER_CAPACITY: usize = READ_CHUNK_SIZE;
-
-/// A transport connection over Unix Domain Socket with frame codec.
-pub struct Transport {
-    stream: UnixStream,
-    buf: Vec<u8>,
+pub struct Reader {
+    stream: OwnedReadHalf,
+    buffer: Vec<u8>,
+    key: Option<FrameKey>,
 }
 
-impl Transport {
-    /// Connect to the Deck App's UDS.
-    pub async fn connect(path: &Path) -> Result<Self, DeckError> {
-        let stream = UnixStream::connect(path)
-            .await
-            .map_err(DeckError::from_socket_io)?;
-        debug!("connected to {}", path.display());
-        Ok(Self {
-            stream,
-            buf: Vec::with_capacity(INITIAL_BUFFER_CAPACITY),
-        })
-    }
+pub struct Writer {
+    stream: OwnedWriteHalf,
+    key: Option<FrameKey>,
+}
 
-    /// Send a framed message.
-    ///
-    /// `encode_frame` builds the entire frame (magic + length + payload) in a
-    /// single buffer, so a single `write_all` is enough — no extra `flush()`
-    /// is required because Tokio's `UnixStream` does not buffer writes
-    /// internally.
-    pub async fn send<T: serde::Serialize>(&mut self, msg: &T) -> Result<(), DeckError> {
-        let frame = codec::encode_frame(msg)?;
+/// Connects to the socket at `path`, checks that Deck is behind it and proves deckclip to it.
+pub async fn connect(path: &Path, token: &str) -> Result<(Reader, Writer), DeckError> {
+    let stream = UnixStream::connect(path).await.map_err(|error| {
+        tracing::debug!("cannot connect to {}: {error}", path.display());
+        DeckError::NotRunning
+    })?;
+    #[cfg(target_os = "macos")]
+    if !crate::peer::is_deck(&stream) {
+        return Err(DeckError::Untrusted);
+    }
+    let (read, write) = stream.into_split();
+    let mut reader = Reader {
+        stream: read,
+        buffer: Vec::new(),
+        key: None,
+    };
+    let mut writer = Writer {
+        stream: write,
+        key: None,
+    };
+
+    let client: [u8; NONCE_SIZE] = rand::random();
+    writer
+        .send(&Hello {
+            v: PROTOCOL_VERSION,
+            nonce: hex::encode(client),
+        })
+        .await?;
+    let welcome: Welcome = reader.next().await?.ok_or(DeckError::Untrusted)?;
+    let server: [u8; NONCE_SIZE] = hex::decode(&welcome.nonce)
+        .ok()
+        .and_then(|nonce| nonce.try_into().ok())
+        .ok_or(DeckError::Untrusted)?;
+    let handshake = Handshake::new(token, &client, &server);
+    if welcome.v != PROTOCOL_VERSION
+        || !hex::decode(&welcome.proof).is_ok_and(|proof| handshake.server_is_genuine(&proof))
+    {
+        return Err(DeckError::Untrusted);
+    }
+    writer
+        .send(&Proof {
+            proof: hex::encode(handshake.client_proof()),
+        })
+        .await?;
+    let (outgoing, incoming) = handshake.frame_keys();
+    writer.key = Some(outgoing);
+    reader.key = Some(incoming);
+    // Deck confirms, or hangs up on a proof that is wrong.
+    reader.next::<Reply>().await?.ok_or(DeckError::Untrusted)?;
+    tracing::debug!("connected to Deck {}", welcome.app);
+    Ok((reader, writer))
+}
+
+impl Reader {
+    /// The next frame; `None` when Deck closed the connection.
+    pub async fn next<T: DeserializeOwned>(&mut self) -> Result<Option<T>, DeckError> {
+        let limit = if self.key.is_some() {
+            MAX_FRAME_SIZE
+        } else {
+            MAX_HANDSHAKE_SIZE
+        };
+        loop {
+            if let Some(length) = codec::length(&self.buffer, limit)? {
+                let end = HEADER_SIZE + length;
+                if self.buffer.len() >= end {
+                    let frame = &self.buffer[HEADER_SIZE..end];
+                    let body = match &mut self.key {
+                        None => frame,
+                        Some(key) => match frame.split_at_checked(MAC_SIZE) {
+                            Some((mac, body)) if key.check(mac, body) => body,
+                            _ => return Err(DeckError::Untrusted),
+                        },
+                    };
+                    let message = serde_json::from_slice(body)?;
+                    self.buffer.drain(..end);
+                    return Ok(Some(message));
+                }
+                self.buffer.reserve(end - self.buffer.len());
+            }
+            match self.stream.read_buf(&mut self.buffer).await {
+                Ok(0) | Err(_) => return Ok(None),
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
+impl Writer {
+    pub async fn send<T: Serialize>(&mut self, message: &T) -> Result<(), DeckError> {
+        let body = serde_json::to_vec(message)?;
+        let mac = self.key.as_mut().map(|key| key.sign(&body));
+        let mac = mac.as_ref().map_or(&[][..], |mac| &mac[..]);
+        let mut frame = Vec::with_capacity(HEADER_SIZE + mac.len() + body.len());
+        frame.extend(codec::header(mac.len() + body.len(), MAX_FRAME_SIZE)?);
+        frame.extend(mac);
+        frame.extend(body);
         self.stream
             .write_all(&frame)
             .await
-            .map_err(DeckError::from_socket_io)?;
-        Ok(())
-    }
-
-    /// Receive a framed message. Blocks until a complete frame is available.
-    pub async fn recv<T: serde::de::DeserializeOwned>(&mut self) -> Result<T, DeckError> {
-        let mut chunk = [0u8; READ_CHUNK_SIZE];
-        loop {
-            // Try decoding from existing buffer
-            match codec::decode_frame::<T>(&self.buf) {
-                Ok((msg, consumed)) => {
-                    if consumed == self.buf.len() {
-                        // Full buffer consumed — clear in O(1) instead of
-                        // copying any remainder to the front.
-                        self.buf.clear();
-                    } else {
-                        self.buf.drain(..consumed);
-                    }
-                    return Ok(msg);
-                }
-                Err(CodecError::Incomplete { .. }) => {
-                    // Need more data
-                }
-                Err(CodecError::Io(io)) => return Err(DeckError::from_socket_io(io)),
-                Err(e) => return Err(e.into()),
-            }
-
-            if self.buf.len() >= MAX_BUFFER_SIZE {
-                return Err(DeckError::Protocol("接收缓冲区过大".into()));
-            }
-
-            let n = self
-                .stream
-                .read(&mut chunk)
-                .await
-                .map_err(DeckError::from_socket_io)?;
-            if n == 0 {
-                // Peer closed the socket cleanly. Keep the existing user-facing
-                // message ("连接已关闭") so output.rs can map it to the
-                // localised err.conn_closed string.
-                return Err(DeckError::Connection("连接已关闭".into()));
-            }
-            self.buf.extend_from_slice(&chunk[..n]);
-        }
+            .map_err(|_| DeckError::Closed)
     }
 }

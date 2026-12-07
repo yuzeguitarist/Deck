@@ -1,8 +1,11 @@
 use std::process::{Command, Output};
 
+/// Runs deckclip where no Deck answers, whatever runs on this Mac.
 fn run_deckclip(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_deckclip"))
         .args(args)
+        .env("DECKCLIP_SOCKET", "/nonexistent/deck.sock")
+        .stdin(std::process::Stdio::null())
         .output()
         .expect("failed to run deckclip")
 }
@@ -55,9 +58,30 @@ fn help_lists_login_subcommand() {
 }
 
 #[test]
-fn login_rejects_json_mode() {
-    let output = run_deckclip(&["--json", "login"]);
+fn scripts_learn_that_deck_is_not_there() {
+    for args in [
+        &["--json", "login"][..],
+        &["list", "--json"],
+        &["-p", "hi", "--json"],
+    ] {
+        let output = run_deckclip(args);
+        assert_eq!(output.status.code(), Some(3), "{args:?}");
+        assert!(stdout(&output).is_empty(), "{args:?}");
+        let error: serde_json::Value = serde_json::from_str(&stderr(&output)).expect("JSON");
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["code"], "NOT_RUNNING", "{args:?}");
+    }
+}
 
-    assert!(!output.status.success());
-    assert!(stderr(&output).contains("login") || stderr(&output).contains("--json"));
+#[test]
+fn mistakes_end_with_2() {
+    for args in [
+        &["lits"][..],
+        &["list", "--nothing"],
+        &["get", "x"],
+        &["-p"],
+    ] {
+        let output = run_deckclip(args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+    }
 }

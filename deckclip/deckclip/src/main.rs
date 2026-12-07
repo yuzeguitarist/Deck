@@ -1,218 +1,286 @@
 mod cli;
 mod commands;
 mod completion_sound;
-mod i18n;
+mod deck;
+mod markdown;
 mod output;
+mod term;
+mod text;
+mod ui;
+
+use std::io::IsTerminal;
+use std::process::ExitCode;
 
 use anyhow::Result;
+use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
-use std::io::IsTerminal;
+use deckclip_protocol::cmd;
+use serde_json::json;
 use tracing_subscriber::EnvFilter;
 
-use cli::{Cli, Commands};
-use deckclip_core::{Config, DeckClient};
-use output::OutputMode;
+use cli::{ChatArgs, Cli, Command, PanelAction};
+use commands::{accounts, ask, chat, chats, clips, mcp, transform, version};
+use output::{Ending, Exit};
+use text::{app, help};
 
-#[tokio::main]
-async fn main() {
-    // Initialize i18n before anything else (so -h shows the correct language)
-    i18n::init();
-
-    // Initialize tracing
+fn main() -> ExitCode {
     tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_env("DECKCLIP_LOG").unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
-        )
-        .with_target(false)
         .init();
 
-    // Build & localize clap command, then parse
-    let matches = match localize_command(Cli::command()).try_get_matches() {
-        Ok(matches) => matches,
-        Err(err) if err.kind() == clap::error::ErrorKind::DisplayVersion => {
-            let output = if std::env::args().any(|arg| arg == "--json") {
-                OutputMode::Json
+    let cli = match parse() {
+        Ok(cli) => cli,
+        Err(error) if error.kind() == ErrorKind::DisplayVersion => {
+            version::run(std::env::args().any(|argument| argument == "--json"));
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(if error.use_stderr() {
+                Exit::Usage as u8
             } else {
-                OutputMode::Text
-            };
-            commands::version::run(output);
-            return;
-        }
-        Err(err) => err.exit(),
-    };
-
-    // Handle our custom "help" subcommand by re-invoking with --help
-    if let Some(("help", sub)) = matches.subcommand() {
-        let subcmd_names: Vec<&str> = sub
-            .get_many::<String>("command")
-            .map(|vals| vals.map(|s| s.as_str()).collect())
-            .unwrap_or_default();
-        // Build: ["deckclip", ...subcmd_names, "--help"]
-        let mut args: Vec<&str> = vec!["deckclip"];
-        args.extend(subcmd_names);
-        args.push("--help");
-        // This will print help and exit
-        let _ = localize_command(Cli::command()).get_matches_from(args);
-        return;
-    }
-
-    let cli = Cli::from_arg_matches(&matches).expect("Failed to parse CLI args");
-
-    let output = if cli.json {
-        OutputMode::Json
-    } else {
-        OutputMode::Text
-    };
-
-    let config = Config::default();
-    let mut client = DeckClient::new(config);
-
-    let command = match cli.command {
-        Some(command) => command,
-        None if !cli.json && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            Commands::Chat
-        }
-        None => {
-            let _ = localize_command(Cli::command()).print_help();
-            println!();
-            return;
+                0
+            });
         }
     };
-
-    let result = run(command, &mut client, output).await;
-
-    if let Err(e) = result {
-        output.print_error(&e);
-        std::process::exit(1);
+    let as_json = cli.json;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build();
+    let result = match runtime {
+        Ok(runtime) => {
+            let result = runtime.block_on(run(cli));
+            // A question nobody answers any more does not keep deckclip from ending.
+            runtime.shutdown_background();
+            result
+        }
+        Err(error) => Err(error.into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            output::report(&error, as_json);
+            ExitCode::from(output::exit_of(&error) as u8)
+        }
     }
 }
 
-/// Override clap help text with translations for the current locale.
-fn localize_command(cmd: clap::Command) -> clap::Command {
-    use i18n::t;
+fn parse() -> Result<Cli, clap::Error> {
+    let mut words: Vec<_> = std::env::args_os().collect();
+    // Behind an option clap sees a prompt, not a command, which `deckclip --json list` has all the same.
+    let begins_with_json = words.get(1).is_some_and(|word| word == "--json");
+    if begins_with_json {
+        words.remove(1);
+    }
+    let mut cli = Cli::from_arg_matches(&localized(Cli::command()).try_get_matches_from(words)?)?;
+    cli.json |= begins_with_json;
+    Ok(cli)
+}
 
-    // Use custom help/version templates to localize built-in text
-    let help_short = t("help.short");
-    let help_long = t("help.long");
-    let ver_short = t("version.short");
-    let help_sub = t("help.subcommand");
-
-    cmd.about(t("cli.about"))
-        .long_about(t("cli.long_about"))
+/// The words clap adds to a command's help, in the language of the rest.
+fn localized(command: clap::Command) -> clap::Command {
+    let bold = anstyle::Style::new().bold();
+    let usage = format!("{bold}{}:{bold:#}", help::USAGE);
+    let template = format!("{{about}}\n\n{usage}\n  {{usage}}\n\n{{all-args}}{{after-help}}");
+    let names = command
+        .get_subcommands()
+        .map(|it| it.get_name().to_string());
+    let names: Vec<String> = names.collect();
+    let flag = |name: &'static str, short: char, action, text: &'static text::Text| {
+        clap::Arg::new(name)
+            .short(short)
+            .long(name)
+            .action(action)
+            .help(text.get())
+            .help_heading(help::GENERAL.get())
+    };
+    let is_root = command.get_version().is_some();
+    let mut command = command
+        .help_template(template)
         .disable_help_flag(true)
-        .disable_version_flag(true)
         .disable_help_subcommand(true)
-        .subcommand(
-            clap::Command::new("help")
-                .about(help_sub)
-                .arg(clap::Arg::new("command").num_args(..)),
-        )
-        .arg(
-            clap::Arg::new("help")
-                .short('h')
-                .long("help")
-                .help(help_short)
-                .long_help(help_long)
-                .action(clap::ArgAction::Help)
-                .global(true),
-        )
-        .arg(
-            clap::Arg::new("version")
-                .short('V')
-                .long("version")
-                .help(ver_short)
-                .action(clap::ArgAction::Version)
-                .global(true),
-        )
-        .mut_arg("json", |a| a.help(t("arg.json")))
-        .mut_subcommand("health", |s| s.about(t("cmd.health")))
-        .mut_subcommand("write", |s| {
-            s.about(t("cmd.write"))
-                .mut_arg("text", |a| a.help(t("arg.write.text")))
-                .mut_arg("tag", |a| a.help(t("arg.write.tag")))
-                .mut_arg("tag_id", |a| a.help(t("arg.write.tag_id")))
-                .mut_arg("raw", |a| a.help(t("arg.write.raw")))
+        .disable_version_flag(true)
+        .subcommand_help_heading(help::COMMANDS.get())
+        .mut_args(|argument| match argument.get_help_heading() {
+            Some(_) => argument,
+            None if argument.is_positional() => argument.help_heading(help::ARGUMENTS.get()),
+            None => argument.help_heading(help::OPTIONS.get()),
         })
-        .mut_subcommand("read", |s| s.about(t("cmd.read")))
-        .mut_subcommand("paste", |s| {
-            s.about(t("cmd.paste"))
-                .mut_arg("index", |a| a.help(t("arg.paste.index")))
-                .mut_arg("plain", |a| a.help(t("arg.paste.plain")))
-                .mut_arg("target", |a| a.help(t("arg.paste.target")))
-        })
-        .mut_subcommand("panel", |s| {
-            s.about(t("cmd.panel"))
-                .mut_subcommand("toggle", |ss| ss.about(t("cmd.panel.toggle")))
-        })
-        .mut_subcommand("chat", |s| s.about(t("cmd.chat")))
-        .mut_subcommand("login", |s| s.about(t("cmd.login")))
-        .mut_subcommand("mcp", |s| {
-            s.about(t("cmd.mcp"))
-                .mut_subcommand("serve", |ss| ss.hide(true).about(t("cmd.mcp.serve")))
-                .mut_subcommand("agent", |ss| ss.hide(true).about(t("cmd.mcp.agent")))
-                .mut_subcommand("tools", |ss| ss.about(t("cmd.mcp.tools")))
-                .mut_subcommand("doctor", |ss| ss.about(t("cmd.mcp.doctor")))
-                .mut_subcommand("cleanup", |ss| {
-                    ss.about(t("cmd.mcp.cleanup"))
-                        .mut_arg("idle_hours", |a| a.help(t("arg.mcp.cleanup.idle_hours")))
-                        .mut_arg("dry_run", |a| a.help(t("arg.mcp.cleanup.dry_run")))
-                })
-                .mut_subcommand("setup", |ss| {
-                    ss.about(t("cmd.mcp.setup"))
-                        .mut_arg("client", |a| a.help(t("arg.mcp.setup.client")))
-                        .mut_arg("write", |a| a.help(t("arg.mcp.setup.write")))
-                        .mut_arg("path", |a| a.help(t("arg.mcp.setup.path")))
-                        .mut_arg("command", |a| a.help(t("arg.mcp.setup.command")))
-                })
-        })
-        .mut_subcommand("ai", |s| {
-            s.about(t("cmd.ai"))
-                .mut_subcommand("run", |ss| {
-                    ss.about(t("cmd.ai.run"))
-                        .mut_arg("prompt", |a| a.help(t("arg.ai.prompt")))
-                        .mut_arg("text", |a| a.help(t("arg.ai.text")))
-                        .mut_arg("save", |a| a.help(t("arg.ai.save")))
-                        .mut_arg("tag_id", |a| a.help(t("arg.ai.tag_id")))
-                })
-                .mut_subcommand("search", |ss| {
-                    ss.about(t("cmd.ai.search"))
-                        .mut_arg("query", |a| a.help(t("arg.ai.query")))
-                        .mut_arg("mode", |a| a.help(t("arg.ai.mode")))
-                        .mut_arg("limit", |a| a.help(t("arg.ai.limit")))
-                })
-                .mut_subcommand("transform", |ss| {
-                    ss.about(t("cmd.ai.transform"))
-                        .mut_arg("prompt", |a| a.help(t("arg.ai.prompt")))
-                        .mut_arg("text", |a| a.help(t("arg.ai.transform_text")))
-                        .mut_arg("plugin", |a| a.help(t("arg.ai.plugin")))
-                })
-        })
-        .mut_subcommand("completion", |s| {
-            s.about(t("cmd.completion"))
-                .mut_arg("shell", |a| a.help(t("arg.completion.shell")))
-        })
-        .mut_subcommand("version", |s| s.about(t("cmd.version")))
+        .arg(flag("help", 'h', clap::ArgAction::Help, &help::HELP));
+    if is_root {
+        command = command.arg(flag(
+            "version",
+            'V',
+            clap::ArgAction::Version,
+            &help::VERSION,
+        ));
+    }
+    for name in names {
+        command = command.mut_subcommand(name, localized);
+    }
+    command
 }
 
-async fn run(command: Commands, client: &mut DeckClient, output: OutputMode) -> Result<()> {
+async fn run(cli: Cli) -> Result<()> {
+    let deck = deck::connect();
+    let as_json = cli.json;
+    let Some(command) = cli.command else {
+        return talk(&deck, cli.chat, as_json).await;
+    };
     match command {
-        Commands::Health => commands::health::run(client, output).await,
-        Commands::Write(args) => commands::write::run(client, output, args).await,
-        Commands::Read => commands::read::run(client, output).await,
-        Commands::Paste(args) => commands::paste::run(client, output, args).await,
-        Commands::Panel { action } => commands::panel::run(client, output, action).await,
-        Commands::Ai(sub) => commands::ai::run(client, output, sub).await,
-        Commands::Chat => commands::chat::run(output).await,
-        Commands::Login => commands::login::run(output).await,
-        Commands::Mcp(sub) => commands::mcp::run(sub, output).await,
-        Commands::Completion { shell } => {
-            commands::completion::run(shell);
+        Command::List(args) => clips::list(&deck, args, as_json).await,
+        Command::Search(args) => clips::search(&deck, args, as_json).await,
+        Command::Get(args) => clips::get(&deck, args, as_json).await,
+        Command::Pick(args) => clips::pick(&deck, args, as_json).await,
+        Command::Copy(args) => clips::copy(&deck, args, as_json).await,
+        Command::Write(args) => clips::write(&deck, args, as_json).await,
+        Command::Read => clips::read(&deck, as_json).await,
+        Command::Watch(args) => clips::watch(&deck, args, as_json).await,
+        Command::Tag(args) => clips::tag(&deck, args, as_json).await,
+        Command::Tags => clips::tags(&deck, as_json).await,
+        Command::Delete(args) => clips::delete(&deck, args, as_json).await,
+        Command::Paste(args) => clips::paste(&deck, args, as_json).await,
+        Command::Transform(args) => transform::run(&deck, args, as_json).await,
+        Command::Panel(args) => {
+            let PanelAction::Toggle = args.action;
+            let data = deck
+                .request(cmd::PANEL, json!({ "action": "toggle" }))
+                .await?;
+            if as_json {
+                output::print_data(&data);
+            }
             Ok(())
         }
-        Commands::Version => {
-            commands::version::run(output);
+        Command::Chat(args) => talk(&deck, args, as_json).await,
+        Command::Chats(args) => chats::run(&deck, args.action, as_json).await,
+        Command::Login(args) => accounts::login(&deck, args, as_json).await,
+        Command::Logout(args) => accounts::logout(&deck, args, as_json).await,
+        Command::Model(args) => accounts::model(&deck, args, as_json).await,
+        Command::Usage => accounts::usage(&deck, as_json).await,
+        Command::Ai(args) => ask::run_earlier_form(&deck, args.action, as_json).await,
+        Command::Mcp(args) => mcp::run(deck, args.action, as_json).await,
+        Command::Completion { shell } => {
+            output::put_bytes(&completion(shell));
             Ok(())
         }
+        Command::Health => {
+            let data = deck.request(cmd::HEALTH, json!({})).await?;
+            let version = data["version"].as_str().unwrap_or_default();
+            if as_json {
+                output::print_data(&data);
+            } else {
+                output::print(&app::CONNECTED.fill(&[&version]).into());
+            }
+            Ok(())
+        }
+        Command::Version => {
+            version::run(as_json);
+            Ok(())
+        }
+        Command::Help { command } => explain(&command),
+    }
+}
+
+/// A question with its answer, or a chat.
+async fn talk(deck: &deckclip_core::DeckClient, args: ChatArgs, as_json: bool) -> Result<()> {
+    let asks_once = args.print || args.background || args.output.is_some();
+    let word = args.prompt.as_deref().filter(|it| is_mistyped(it));
+    if let (false, Some(word)) = (asks_once, word) {
+        return Err(unknown_command(word));
+    }
+    // `git diff | deckclip "explain this"` can only mean one question.
+    if asks_once || as_json || !std::io::stdin().is_terminal() {
+        return ask::run(deck, args, as_json).await;
+    }
+    chat::run(deck, args).await
+}
+
+/// Whether a prompt looks like a command that does not exist rather than like a question.
+fn is_mistyped(prompt: &str) -> bool {
+    prompt.is_ascii() && !prompt.contains(char::is_whitespace) && !prompt.contains(['?', '!', '.'])
+}
+
+fn unknown_command(word: &str) -> anyhow::Error {
+    let command = Cli::command();
+    let names = command.get_subcommands().filter(|it| !it.is_hide_set());
+    let near = names
+        .map(|it| (distance(word, it.get_name()), it.get_name().to_string()))
+        .min()
+        .filter(|(distance, _)| *distance <= 2);
+    let message = match near {
+        Some((_, name)) => app::DID_YOU_MEAN.fill(&[&word, &format!("deckclip {name}")]),
+        None => app::UNKNOWN_COMMAND.fill(&[&word]),
+    };
+    Ending::because(Exit::Usage, message)
+}
+
+/// How many letters have to be changed, added or left out to get from one word to the other.
+fn distance(from: &str, to: &str) -> usize {
+    let to: Vec<char> = to.chars().collect();
+    let mut row: Vec<usize> = (0..=to.len()).collect();
+    for (index, letter) in from.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = index + 1;
+        for (at, other) in to.iter().enumerate() {
+            let changed = diagonal + usize::from(letter != *other);
+            diagonal = row[at + 1];
+            row[at + 1] = changed.min(row[at] + 1).min(diagonal + 1);
+        }
+    }
+    row[to.len()]
+}
+
+fn completion(shell: clap_complete::Shell) -> Vec<u8> {
+    let mut script = Vec::new();
+    let mut command = localized(Cli::command());
+    clap_complete::generate(shell, &mut command, "deckclip", &mut script);
+    script
+}
+
+/// Shows what `--help` after the command shows.
+fn explain(names: &[String]) -> Result<()> {
+    let command = localized(Cli::command());
+    let mut found = &command;
+    for name in names {
+        let next = found.find_subcommand(name);
+        found = next.ok_or_else(|| unknown_command(name))?;
+    }
+    let words = ["deckclip"]
+        .into_iter()
+        .chain(names.iter().map(String::as_str));
+    if let Err(help) = command
+        .clone()
+        .try_get_matches_from(words.chain(["--help"]))
+    {
+        // Fails when the reader, such as `head`, has seen enough.
+        let _ = help.print();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_and_completion_script_is_complete() {
+        localized(Cli::command()).debug_assert();
+        for shell in clap::ValueEnum::value_variants() {
+            let script = String::from_utf8(completion(*shell)).expect("text");
+            assert!(script.contains("search"), "{shell}");
+        }
+    }
+
+    #[test]
+    fn mistyped_commands_are_not_sent_to_the_model() {
+        assert!(is_mistyped("lits"));
+        assert!(!is_mistyped("why?"));
+        assert!(!is_mistyped("what is this"));
+        assert!(!is_mistyped("你好"));
+        assert!(unknown_command("serach").to_string().contains("search"));
+        assert_eq!(distance("list", "list"), 0);
+        assert_eq!(distance("ls", "list"), 2);
     }
 }

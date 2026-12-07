@@ -1,690 +1,475 @@
+//! Requests to Deck over one connection. Several can run at once; a request is answered by any
+//! number of events and then one result.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use deckclip_protocol::message::{
-    AuthRequest, AuthResponse, ChatStreamMessage, EventFrame, Request, Response,
-};
-use deckclip_protocol::version::PROTOCOL_VERSION;
+use deckclip_protocol::{cmd, Reply, Request};
 use serde_json::{json, Value};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::time::timeout;
-use tracing::debug;
-use uuid::Uuid;
 
-use crate::auth::{self, current_timestamp, generate_nonce, sign_request};
+use crate::auth;
 use crate::config::Config;
 use crate::error::DeckError;
-use crate::transport::Transport;
+use crate::transport::{self, Reader, Writer};
 
-const CLIPBOARD_QUERY_TIMEOUT_MS: u64 = 10_000;
-const SCRIPT_PLUGIN_QUERY_TIMEOUT_MS: u64 = 10_000;
-const SCRIPT_PLUGIN_RUN_TIMEOUT_MS: u64 = 60_000;
-const QUICK_COMMAND_TIMEOUT_MS: u64 = 10_000;
-const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 30_000;
+/// How long Deck may take for requests that need neither a model nor a person.
+const USUAL_PATIENCE: Duration = Duration::from_secs(60);
+const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
 
-/// High-level client for communicating with the Deck App.
+/// A connection to Deck, made on the first request. Clones share it.
+#[derive(Clone)]
 pub struct DeckClient {
-    config: Config,
-    transport: Option<Transport>,
-    session_token: Option<String>,
-    session_expires_at: u64,
+    config: Arc<Config>,
+    link: Arc<tokio::sync::Mutex<Option<Link>>>,
 }
 
-pub enum ChatStreamFrame {
-    Event(EventFrame),
-    Response(Response),
+/// What Deck sends back for a request.
+#[derive(Debug)]
+pub enum Message {
+    Event {
+        name: String,
+        data: Value,
+    },
+    /// The last message.
+    Result(Value),
+}
+
+/// A request being answered. Dropping it tells Deck to stop working on it.
+pub struct Exchange {
+    id: u64,
+    replies: UnboundedReceiver<Reply>,
+    link: Link,
+    finished: bool,
+}
+
+#[derive(Clone)]
+struct Link {
+    outgoing: UnboundedSender<Request>,
+    waiting: Arc<Waiting>,
+}
+
+#[derive(Default)]
+struct Waiting {
+    next_id: AtomicU64,
+    /// Where each request's replies go; `None` once the connection is gone.
+    replies: Mutex<Option<HashMap<u64, UnboundedSender<Reply>>>>,
 }
 
 impl DeckClient {
     pub fn new(config: Config) -> Self {
         Self {
-            config,
-            transport: None,
-            session_token: None,
-            session_expires_at: 0,
+            config: Arc::new(config),
+            link: Arc::default(),
         }
     }
 
-    fn reset_connection(&mut self) {
-        self.transport = None;
-        self.session_token = None;
-        self.session_expires_at = 0;
+    /// Runs `command` and returns its result, for requests Deck answers on its own.
+    pub async fn request(&self, command: &str, args: Value) -> Result<Value, DeckError> {
+        timeout(USUAL_PATIENCE, self.request_patiently(command, args))
+            .await
+            .map_err(|_| DeckError::Timeout)?
     }
 
-    /// Ensure we have an authenticated connection.
-    ///
-    /// Reuses the current socket whenever the existing session is still
-    /// valid; otherwise tears down the old transport and establishes a fresh
-    /// one. Reusing a transport whose session has expired is intentionally
-    /// avoided: any stale bytes left in the read buffer (or partial writes
-    /// in flight) would desynchronise the framed protocol after re-auth.
-    async fn ensure_connected(&mut self) -> Result<(), DeckError> {
-        let now = current_timestamp();
-
-        if self.transport.is_some() && self.session_token.is_some() && now < self.session_expires_at
-        {
-            return Ok(());
+    /// Runs `command` however long it takes: a model answers it, or a person.
+    pub async fn request_patiently(&self, command: &str, args: Value) -> Result<Value, DeckError> {
+        let mut exchange = self.open(command, args).await?;
+        loop {
+            if let Message::Result(data) = exchange.next().await? {
+                return Ok(data);
+            }
         }
-
-        // Drop any existing transport before reconnecting so we don't try to
-        // re-handshake on a half-broken stream.
-        if self.transport.is_some() {
-            self.reset_connection();
-        }
-
-        debug!("connecting to Deck App...");
-        let transport = Transport::connect(&self.config.socket_path).await?;
-        self.transport = Some(transport);
-
-        let token = auth::read_token(&self.config.token_path).await?;
-        self.handshake(&token).await?;
-
-        Ok(())
     }
 
-    /// Perform the authentication handshake.
-    async fn handshake(&mut self, token: &str) -> Result<(), DeckError> {
-        let transport = self.transport.as_mut().ok_or(DeckError::NotRunning)?;
-
-        let auth_req = AuthRequest::new(token.to_string());
-        transport.send(&auth_req).await?;
-
-        let auth_resp: AuthResponse = transport.recv().await?;
-        if !auth_resp.is_ok() {
-            return Err(DeckError::Auth(
-                auth_resp.error.unwrap_or_else(|| "认证被拒绝".into()),
-            ));
-        }
-
-        self.session_token = auth_resp.session_token;
-        self.session_expires_at = auth_resp.expires_at.unwrap_or(0);
-        debug!(
-            "authenticated, session expires at {}",
-            self.session_expires_at
-        );
-
-        Ok(())
+    /// Starts `command` and hands over its replies as they come.
+    pub async fn open(&self, command: &str, args: Value) -> Result<Exchange, DeckError> {
+        let link = self.link().await?;
+        link.send(command, args).ok_or(DeckError::Closed)
     }
 
-    /// Send a command and wait for the response.
-    /// `timeout_ms` overrides the default timeout. Use `0` for no timeout.
-    async fn execute(
-        &mut self,
-        cmd: &str,
-        args: Value,
-        timeout_ms: u64,
-    ) -> Result<Response, DeckError> {
-        self.ensure_connected().await?;
-
-        let session_key = self
-            .session_token
-            .as_deref()
-            .ok_or_else(|| DeckError::Auth("无 session token".into()))?;
-
-        let id = Uuid::new_v4().to_string();
-        let ts = current_timestamp();
-        let nonce = generate_nonce();
-        let sig = sign_request(session_key, ts, &nonce, cmd, &args);
-
-        let request = Request {
-            v: PROTOCOL_VERSION,
-            id: id.clone(),
-            ts,
-            nonce,
-            sig,
-            cmd: cmd.to_string(),
-            args,
-        };
-
-        let transport = self.transport.as_mut().ok_or(DeckError::NotRunning)?;
-        if let Err(error) = transport.send(&request).await {
-            self.reset_connection();
-            return Err(error);
+    /// The connection, made anew when there is none or the last one ended.
+    async fn link(&self) -> Result<Link, DeckError> {
+        let mut current = self.link.lock().await;
+        if let Some(link) = current.as_ref().filter(|link| link.waiting.is_connected()) {
+            return Ok(link.clone());
         }
-
-        let effective_timeout = if timeout_ms > 0 {
-            timeout_ms
-        } else {
-            self.config.timeout_ms
-        };
-
-        let response_result: Result<Response, DeckError> = if effective_timeout > 0 {
-            let duration = Duration::from_millis(effective_timeout);
-            let result = {
-                let transport = self.transport.as_mut().ok_or(DeckError::NotRunning)?;
-                timeout(duration, transport.recv()).await
+        let connect = async {
+            let token = auth::read_token(&self.config.token_path).await;
+            // Without Deck there may be no token either; a missing Deck is the more useful answer.
+            let token = match token {
+                Err(_) if !self.config.socket_path.exists() => return Err(DeckError::NotRunning),
+                other => other?,
             };
-            match result {
-                Ok(response) => response,
-                Err(_) => {
-                    self.reset_connection();
-                    return Err(DeckError::Timeout);
+            transport::connect(&self.config.socket_path, &token).await
+        };
+        let (reader, writer) = timeout(CONNECT_PATIENCE, connect)
+            .await
+            .map_err(|_| DeckError::Timeout)??;
+        let link = Link::start(reader, writer);
+        *current = Some(link.clone());
+        Ok(link)
+    }
+}
+
+impl Link {
+    fn start(mut reader: Reader, mut writer: Writer) -> Self {
+        let (outgoing, mut requests) = mpsc::unbounded_channel::<Request>();
+        let waiting = Arc::new(Waiting {
+            replies: Mutex::new(Some(HashMap::new())),
+            ..Waiting::default()
+        });
+        tokio::spawn(async move {
+            while let Some(request) = requests.recv().await {
+                if let Err(error) = writer.send(&request).await {
+                    tracing::debug!("cannot send to Deck: {error}");
+                    break;
                 }
             }
-        } else {
-            // No timeout — wait indefinitely (for AI/long operations)
-            let transport = self.transport.as_mut().ok_or(DeckError::NotRunning)?;
-            transport.recv().await
-        };
-
-        let response = match response_result {
-            Ok(response) => response,
-            Err(error) => {
-                self.reset_connection();
-                return Err(error);
-            }
-        };
-
-        if response.id != id {
-            self.reset_connection();
-            return Err(DeckError::Protocol(format!(
-                "响应 ID 不匹配: expected {}, got {}",
-                id, response.id
-            )));
-        }
-
-        if !response.ok {
-            if let Some(err) = &response.error {
-                return Err(DeckError::Server {
-                    code: err.code.clone(),
-                    message: err.message.clone(),
-                });
-            }
-        }
-
-        Ok(response)
-    }
-
-    // ─── Public API ───
-
-    pub async fn health(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::HEALTH,
-            json!({}),
-            QUICK_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn read(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::READ,
-            json!({}),
-            QUICK_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn clipboard_latest(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::CLIPBOARD_LATEST,
-            json!({}),
-            CLIPBOARD_QUERY_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn clipboard_list(&mut self, limit: Option<u32>) -> Result<Response, DeckError> {
-        let mut args = json!({});
-        if let Some(limit) = limit {
-            args["limit"] = json!(limit);
-        }
-        self.execute(
-            deckclip_protocol::cmd::CLIPBOARD_LIST,
-            args,
-            CLIPBOARD_QUERY_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn clipboard_search(
-        &mut self,
-        query: &str,
-        mode: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "query": query });
-        if let Some(mode) = mode {
-            args["mode"] = json!(mode);
-        }
-        if let Some(limit) = limit {
-            args["limit"] = json!(limit);
-        }
-        self.execute(
-            deckclip_protocol::cmd::CLIPBOARD_SEARCH,
-            args,
-            CLIPBOARD_QUERY_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn script_plugins_list(
-        &mut self,
-        query: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({});
-        if let Some(query) = query {
-            args["query"] = json!(query);
-        }
-        if let Some(limit) = limit {
-            args["limit"] = json!(limit);
-        }
-        self.execute(
-            deckclip_protocol::cmd::SCRIPT_PLUGINS_LIST,
-            args,
-            SCRIPT_PLUGIN_QUERY_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn script_plugin_read(&mut self, plugin_id: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::SCRIPT_PLUGIN_READ,
-            json!({ "plugin_id": plugin_id }),
-            SCRIPT_PLUGIN_QUERY_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn script_transform_run(
-        &mut self,
-        plugin_id: &str,
-        input: &str,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::SCRIPT_TRANSFORM_RUN,
-            json!({
-                "plugin_id": plugin_id,
-                "input": input,
-            }),
-            SCRIPT_PLUGIN_RUN_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn write(
-        &mut self,
-        text: &str,
-        tag: Option<&str>,
-        tag_id: Option<&str>,
-        raw: bool,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "text": text });
-        if let Some(t) = tag {
-            args["tag"] = json!(t);
-        }
-        if let Some(id) = tag_id {
-            args["tagId"] = json!(id);
-        }
-        if raw {
-            args["raw"] = json!(true);
-        }
-        self.execute(
-            deckclip_protocol::cmd::WRITE,
-            args,
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn paste(
-        &mut self,
-        index: u32,
-        plain: bool,
-        target: Option<&str>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "index": index });
-        if plain {
-            args["plain"] = json!(true);
-        }
-        if let Some(t) = target {
-            args["target"] = json!(t);
-        }
-        self.execute(
-            deckclip_protocol::cmd::PASTE,
-            args,
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn panel_toggle(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::PANEL_TOGGLE,
-            json!({}),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn ai_run(
-        &mut self,
-        prompt: &str,
-        text: Option<&str>,
-        save: bool,
-        tag_id: Option<&str>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "prompt": prompt });
-        if let Some(t) = text {
-            args["text"] = json!(t);
-        }
-        if save {
-            args["save"] = json!(true);
-        }
-        if let Some(id) = tag_id {
-            args["tagId"] = json!(id);
-        }
-        // AI commands: no client-side timeout (cloud computation can be slow)
-        self.execute(deckclip_protocol::cmd::AI_RUN, args, 0).await
-    }
-
-    /// The tools Deck offers the agent session `session`.
-    pub async fn agent_tools(&mut self, session: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_AGENT_TOOLS,
-            json!({ "session": session }),
-            QUICK_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    /// Runs `name` for the agent session `session`. No client-side timeout: a tool can wait for
-    /// the user's approval in Deck.
-    pub async fn agent_call(
-        &mut self,
-        session: &str,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_AGENT_CALL,
-            json!({ "session": session, "name": name, "arguments": arguments }),
-            0,
-        )
-        .await
-    }
-
-    pub async fn ai_search(
-        &mut self,
-        query: &str,
-        mode: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "query": query });
-        if let Some(m) = mode {
-            args["mode"] = json!(m);
-        }
-        if let Some(l) = limit {
-            args["limit"] = json!(l);
-        }
-        self.execute(deckclip_protocol::cmd::AI_SEARCH, args, 0)
-            .await
-    }
-
-    pub async fn ai_transform(
-        &mut self,
-        prompt: &str,
-        text: Option<&str>,
-        plugin: Option<&str>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({ "prompt": prompt });
-        if let Some(t) = text {
-            args["text"] = json!(t);
-        }
-        if let Some(p) = plugin {
-            args["plugin"] = json!(p);
-        }
-        self.execute(deckclip_protocol::cmd::AI_TRANSFORM, args, 0)
-            .await
-    }
-
-    pub async fn login_status(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_STATUS,
-            json!({}),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_clear(&mut self, provider: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_CLEAR,
-            json!({ "provider": provider }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_chatgpt_start(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_CHATGPT_START,
-            json!({}),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_chatgpt_wait(&mut self) -> Result<Response, DeckError> {
-        self.execute(deckclip_protocol::cmd::LOGIN_CHATGPT_WAIT, json!({}), 0)
-            .await
-    }
-
-    pub async fn login_chatgpt_cancel(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_CHATGPT_CANCEL,
-            json!({}),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_openai_configure(
-        &mut self,
-        base_url: &str,
-        model: &str,
-        api_key: &str,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_OPENAI_CONFIGURE,
-            json!({
-                "base_url": base_url,
-                "model": model,
-                "api_key": api_key,
-            }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_anthropic_configure(
-        &mut self,
-        base_url: &str,
-        model: &str,
-        api_key: &str,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_ANTHROPIC_CONFIGURE,
-            json!({
-                "base_url": base_url,
-                "model": model,
-                "api_key": api_key,
-            }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn login_ollama_configure(
-        &mut self,
-        base_url: &str,
-        model: &str,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::LOGIN_OLLAMA_CONFIGURE,
-            json!({
-                "base_url": base_url,
-                "model": model,
-            }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_bootstrap(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_BOOTSTRAP,
-            json!({}),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_open(
-        &mut self,
-        session_id: Option<&str>,
-        conversation_id: Option<&str>,
-        new_conversation: bool,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({});
-        if let Some(session_id) = session_id {
-            args["sessionId"] = json!(session_id);
-        }
-        if let Some(conversation_id) = conversation_id {
-            args["conversationId"] = json!(conversation_id);
-        }
-        if new_conversation {
-            args["new"] = json!(true);
-        }
-
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_OPEN,
-            args,
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_clipboard_read(&mut self) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_CLIPBOARD_READ,
-            json!({}),
-            QUICK_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_send(
-        &mut self,
-        session_id: &str,
-        text: &str,
-        attachments: Option<Value>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({
-            "sessionId": session_id,
-            "text": text,
         });
-
-        if let Some(attachments) = attachments {
-            args["attachments"] = attachments;
-        }
-
-        self.execute(deckclip_protocol::cmd::AI_CHAT_SEND, args, 0)
-            .await
+        let routes = waiting.clone();
+        tokio::spawn(async move {
+            loop {
+                match reader.next::<Reply>().await {
+                    Ok(Some(reply)) => routes.deliver(reply),
+                    Ok(None) => break,
+                    Err(error) => {
+                        tracing::warn!("connection to Deck lost: {error}");
+                        break;
+                    }
+                }
+            }
+            routes.disconnect();
+        });
+        Self { outgoing, waiting }
     }
 
-    pub async fn chat_approval_respond(
-        &mut self,
-        session_id: &str,
-        call_id: &str,
-        approved: bool,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_APPROVAL_RESPOND,
-            json!({
-                "sessionId": session_id,
-                "callId": call_id,
-                "approved": approved,
-            }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_cancel(&mut self, session_id: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_CANCEL,
-            json!({ "sessionId": session_id }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_history_list(
-        &mut self,
-        query: Option<&str>,
-        cursor: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Response, DeckError> {
-        let mut args = json!({});
-        if let Some(query) = query {
-            args["query"] = json!(query);
-        }
-        if let Some(cursor) = cursor {
-            args["cursor"] = json!(cursor);
-        }
-        if let Some(limit) = limit {
-            args["limit"] = json!(limit);
-        }
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_HISTORY_LIST,
+    fn send(&self, command: &str, args: Value) -> Option<Exchange> {
+        let id = self.waiting.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let replies = self.waiting.expect(id)?;
+        let request = Request {
+            id,
+            cmd: command.to_string(),
             args,
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_history_load(
-        &mut self,
-        session_id: &str,
-        conversation_id: &str,
-    ) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_HISTORY_LOAD,
-            json!({
-                "sessionId": session_id,
-                "conversationId": conversation_id,
-            }),
-            DEFAULT_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn chat_compact(&mut self, session_id: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_COMPACT,
-            json!({ "sessionId": session_id }),
-            0,
-        )
-        .await
-    }
-
-    pub async fn chat_close(&mut self, session_id: &str) -> Result<Response, DeckError> {
-        self.execute(
-            deckclip_protocol::cmd::AI_CHAT_CLOSE,
-            json!({ "sessionId": session_id }),
-            QUICK_COMMAND_TIMEOUT_MS,
-        )
-        .await
-    }
-
-    pub async fn recv_chat_frame(&mut self) -> Result<ChatStreamFrame, DeckError> {
-        self.ensure_connected().await?;
-
-        let transport = self.transport.as_mut().ok_or(DeckError::NotRunning)?;
-        let msg: ChatStreamMessage = transport.recv().await?;
-        Ok(match msg {
-            ChatStreamMessage::Event(event) => ChatStreamFrame::Event(event),
-            ChatStreamMessage::Response(response) => ChatStreamFrame::Response(response),
+        };
+        self.outgoing.send(request).ok()?;
+        Some(Exchange {
+            id,
+            replies,
+            link: self.clone(),
+            finished: false,
         })
+    }
+}
+
+impl Waiting {
+    fn is_connected(&self) -> bool {
+        self.replies.lock().unwrap().is_some()
+    }
+
+    fn expect(&self, id: u64) -> Option<UnboundedReceiver<Reply>> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.replies.lock().unwrap().as_mut()?.insert(id, sender);
+        Some(receiver)
+    }
+
+    fn deliver(&self, reply: Reply) {
+        let mut replies = self.replies.lock().unwrap();
+        let Some(replies) = replies.as_mut() else {
+            return;
+        };
+        let id = reply.id;
+        let is_result = reply.event.is_none();
+        if let Some(sender) = replies.get(&id) {
+            let _ = sender.send(reply);
+        }
+        if is_result {
+            replies.remove(&id);
+        }
+    }
+
+    fn forget(&self, id: u64) {
+        if let Some(replies) = self.replies.lock().unwrap().as_mut() {
+            replies.remove(&id);
+        }
+    }
+
+    fn disconnect(&self) {
+        *self.replies.lock().unwrap() = None;
+    }
+}
+
+impl Exchange {
+    /// The next message. After the result there is none.
+    pub async fn next(&mut self) -> Result<Message, DeckError> {
+        let reply = self.replies.recv().await.ok_or(DeckError::Closed)?;
+        if let Some(name) = reply.event {
+            return Ok(Message::Event {
+                name,
+                data: reply.data,
+            });
+        }
+        self.finished = true;
+        match reply.error {
+            None => Ok(Message::Result(reply.data)),
+            Some(error) => Err(DeckError::Refused {
+                code: error.code,
+                message: error.message,
+            }),
+        }
+    }
+}
+
+impl Drop for Exchange {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.link.waiting.forget(self.id);
+        // The answer to this one goes to no one.
+        let _ = self.link.outgoing.send(Request {
+            id: 0,
+            cmd: cmd::CANCEL.to_string(),
+            args: json!({ "id": self.id }),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{FrameKey, Handshake, MAC_SIZE, NONCE_SIZE};
+    use deckclip_protocol::codec::{self, HEADER_SIZE, MAX_FRAME_SIZE};
+    use std::path::PathBuf;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{UnixListener, UnixStream};
+
+    /// Deck's side of the connection, as far as these tests need it.
+    struct StandIn {
+        stream: UnixStream,
+        incoming: FrameKey,
+        outgoing: FrameKey,
+    }
+
+    async fn read_frame(stream: &mut UnixStream) -> Vec<u8> {
+        let mut header = [0; HEADER_SIZE];
+        stream.read_exact(&mut header).await.unwrap();
+        let length = codec::length(&header, MAX_FRAME_SIZE).unwrap().unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        body
+    }
+
+    async fn write_frame(stream: &mut UnixStream, parts: &[&[u8]]) {
+        let length = parts.iter().map(|part| part.len()).sum();
+        let header = codec::header(length, MAX_FRAME_SIZE).unwrap();
+        stream.write_all(&header).await.unwrap();
+        for part in parts {
+            stream.write_all(part).await.unwrap();
+        }
+    }
+
+    impl StandIn {
+        async fn accept(listener: &UnixListener, token: &str) -> Self {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let hello: Value = serde_json::from_slice(&read_frame(&mut stream).await).unwrap();
+            let client: [u8; NONCE_SIZE] = hex::decode(hello["nonce"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let server = [7; NONCE_SIZE];
+            let handshake = Handshake::new(token, &client, &server);
+            let welcome = json!({
+                "v": 2, "nonce": hex::encode(server), "app": "test",
+                "proof": hex::encode(handshake.proof_of_server()),
+            });
+            write_frame(&mut stream, &[welcome.to_string().as_bytes()]).await;
+            let proof: Value = serde_json::from_slice(&read_frame(&mut stream).await).unwrap();
+            assert_eq!(proof["proof"], hex::encode(handshake.client_proof()));
+            let (incoming, outgoing) = handshake.frame_keys();
+            let mut deck = Self {
+                stream,
+                incoming,
+                outgoing,
+            };
+            deck.send(json!({ "id": 0, "ok": true })).await;
+            deck
+        }
+
+        async fn receive(&mut self) -> Value {
+            let frame = read_frame(&mut self.stream).await;
+            let (mac, body) = frame.split_at(MAC_SIZE);
+            assert!(self.incoming.check(mac, body));
+            serde_json::from_slice(body).unwrap()
+        }
+
+        async fn send(&mut self, reply: Value) {
+            let body = reply.to_string().into_bytes();
+            let mac = self.outgoing.sign(&body);
+            write_frame(&mut self.stream, &[&mac, &body]).await;
+        }
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("deckclip-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("token"), "secret\n").unwrap();
+            Self(path)
+        }
+
+        fn listen(&self) -> UnixListener {
+            UnixListener::bind(self.0.join("sock")).unwrap()
+        }
+
+        fn client(&self) -> DeckClient {
+            DeckClient::new(Config {
+                socket_path: self.0.join("sock"),
+                token_path: self.0.join("token"),
+            })
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn replies_find_their_request_whatever_their_order() {
+        let folder = Folder::new("order");
+        let listener = folder.listen();
+        let client = folder.client();
+        let deck = tokio::spawn(async move {
+            let mut deck = StandIn::accept(&listener, "secret").await;
+            let (first, second) = (deck.receive().await, deck.receive().await);
+            for request in [second, first] {
+                let reply = json!({ "id": request["id"], "ok": true, "data": request["cmd"] });
+                deck.send(reply).await;
+            }
+        });
+        let (one, two) = tokio::join!(
+            client.request("one", json!({})),
+            client.request("two", json!({}))
+        );
+        assert_eq!(one.unwrap(), "one");
+        assert_eq!(two.unwrap(), "two");
+        deck.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn events_come_before_the_result_and_refusals_are_errors() {
+        let folder = Folder::new("events");
+        let listener = folder.listen();
+        let client = folder.client();
+        let deck = tokio::spawn(async move {
+            let mut deck = StandIn::accept(&listener, "secret").await;
+            let id = deck.receive().await["id"].clone();
+            deck.send(json!({ "id": id, "event": "text", "data": "Hel" }))
+                .await;
+            deck.send(json!({ "id": id, "event": "text", "data": "lo" }))
+                .await;
+            let error = json!({ "code": "GONE", "message": "No such chat" });
+            deck.send(json!({ "id": id, "ok": false, "error": error }))
+                .await;
+        });
+        let mut exchange = client.open("chat.send", json!({})).await.unwrap();
+        let mut text = String::new();
+        let error = loop {
+            match exchange.next().await {
+                Ok(Message::Event { data, .. }) => text += data.as_str().unwrap(),
+                Ok(Message::Result(_)) => panic!("refused requests have no result"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(text, "Hello");
+        assert_eq!(error.code(), "GONE");
+        deck.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_a_request_cancels_it() {
+        let folder = Folder::new("drop");
+        let listener = folder.listen();
+        let client = folder.client();
+        let deck = tokio::spawn(async move {
+            let mut deck = StandIn::accept(&listener, "secret").await;
+            let id = deck.receive().await["id"].clone();
+            let next = deck.receive().await;
+            assert_eq!(next["cmd"], cmd::CANCEL);
+            assert_eq!(next["args"]["id"], id);
+        });
+        drop(client.open("clipboard.watch", json!({})).await.unwrap());
+        deck.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn something_else_at_the_socket_is_not_trusted() {
+        let folder = Folder::new("fake");
+        let listener = folder.listen();
+        let client = folder.client();
+        let fake = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_frame(&mut stream).await;
+            let welcome = json!({ "v": 2, "nonce": "00".repeat(32), "proof": "00".repeat(32) });
+            write_frame(&mut stream, &[welcome.to_string().as_bytes()]).await;
+            // deckclip hangs up without proving itself or sending the request.
+            let mut rest = Vec::new();
+            stream.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty());
+        });
+        let error = client
+            .request("ai.save_key", json!({ "key": "sk-secret" }))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, DeckError::Untrusted), "{error:?}");
+        fake.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_connection_replaces_one_that_ended() {
+        let folder = Folder::new("again");
+        let listener = folder.listen();
+        let client = folder.client();
+        let deck = tokio::spawn(async move {
+            for _ in 0..2 {
+                let mut deck = StandIn::accept(&listener, "secret").await;
+                let id = deck.receive().await["id"].clone();
+                deck.send(json!({ "id": id, "ok": true })).await;
+            }
+        });
+        client.request("health", json!({})).await.unwrap();
+        // Deck closed the first connection; wait until deckclip has noticed.
+        while client
+            .link
+            .lock()
+            .await
+            .as_ref()
+            .unwrap()
+            .waiting
+            .is_connected()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        client.request("health", json!({})).await.unwrap();
+        deck.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_deck_is_told_from_a_missing_token() {
+        let folder = Folder::new("missing");
+        std::fs::remove_file(folder.0.join("token")).unwrap();
+        let client = folder.client();
+        let error = client.request("health", json!({})).await.unwrap_err();
+        assert!(matches!(error, DeckError::NotRunning), "{error:?}");
+        let _listener = folder.listen();
+        let error = client.request("health", json!({})).await.unwrap_err();
+        assert!(matches!(error, DeckError::Token { .. }), "{error:?}");
     }
 }

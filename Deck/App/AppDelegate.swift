@@ -194,9 +194,7 @@ extension AppDelegate: NSApplicationDelegate {
 
         OrbitCLIBridgeService.shared.startMonitoringOrbit()
 
-        DeckClipAuth.ensureTokenReady()
         DeckClipAuth.writeLocaleFile()
-        DeckClipPeerValidator.shared.initialize()
         if DeckUserDefaults.cliBridgeEnabled {
             DeckClipSocketService.shared.start()
         }

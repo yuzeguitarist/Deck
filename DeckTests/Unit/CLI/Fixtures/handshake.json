@@ -1,0 +1,22 @@
+{
+  "shared": "kQ3v9bJ2m1sV7yTg5wXn8ZrC4dEhLpA6uFoB0iKqNjM=",
+  "client_nonce": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "server_nonce": "6465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80818283",
+  "server_proof": "f7865c7c7a8dd163a386bed3c556c5e359faf9a3f71b556514a6fff9bb8ff45d",
+  "client_proof": "9c491098f8f55ddce348b29f9d308b73fa59467207f9bf329e8f36dcd843aa23",
+  "bodies": [
+    "{\"id\":1,\"cmd\":\"health\",\"args\":{}}",
+    "{\"id\":2,\"cmd\":\"write\",\"args\":{\"text\":\"你好 \\\"Deck\\\"\\n\"}}",
+    ""
+  ],
+  "client_macs": [
+    "4b7d0376e0dd30b205a4a00c19a31f73cc8ef55a571032c774b55aaebdc561cd",
+    "6ca00547f205726f45aeb4c8c937fa066e80ba35621dda6b94988519dc74de8a",
+    "4993a8c02a35ae01161af14d9b9f9ff938c88fde2c09cd387bbac4f7f57583d3"
+  ],
+  "server_macs": [
+    "f2ea6547d6344ebf14f2b940e321e4b01db014aeceb8a7da98f063b35734005a",
+    "071ddbe9bdbf68708f95f8aa28a07a78878e5e57bafb29dc0d9f3226c825a2a2",
+    "7f569d1031143c67554c9645fcaeaeec9325d03ad8fa0acf3291b58897b80c31"
+  ]
+}

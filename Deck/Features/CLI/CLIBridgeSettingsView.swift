@@ -29,10 +29,12 @@ struct CLIBridgeSettingsView: View {
                 NSLocalizedString("快速上手", comment: "Deck CLI quick start title"),
                 footer: NSLocalizedString("更多命令请运行 deckclip -h 查看完整帮助。", comment: "Deck CLI more commands note")
             ) {
-                SettingsCommandRow(command: "deckclip health", subtitle: NSLocalizedString("测试连通性", comment: "Deck CLI: health"))
-                SettingsCommandRow(command: "deckclip read", subtitle: NSLocalizedString("读取最近一条", comment: "Deck CLI: read"))
-                SettingsCommandRow(command: "echo \"hello\" | deckclip write", subtitle: NSLocalizedString("写入剪贴板", comment: "Deck CLI: write"))
-                SettingsCommandRow(command: "deckclip mcp setup", subtitle: NSLocalizedString("接入 AI 客户端", comment: "Deck CLI: set up MCP clients"), showDivider: false)
+                SettingsCommandRow(command: "deckclip", subtitle: NSLocalizedString("在终端里和 AI 对话", comment: "Deck CLI: interactive chat"))
+                let question = NSLocalizedString("写一条提交说明", comment: "Deck CLI: example of a question for the AI about piped text")
+                SettingsCommandRow(command: "git diff | deckclip -p \"\(question)\"", subtitle: NSLocalizedString("问一次，直接拿到回答", comment: "Deck CLI: one question"))
+                SettingsCommandRow(command: "deckclip search app:Safari", subtitle: NSLocalizedString("搜索剪贴板历史", comment: "Deck CLI: search"))
+                SettingsCommandRow(command: "deckclip pick", subtitle: NSLocalizedString("用方向键挑一条", comment: "Deck CLI: pick"))
+                SettingsCommandRow(command: "deckclip mcp", subtitle: NSLocalizedString("接入 AI 客户端", comment: "Deck CLI: set up MCP clients"), showDivider: false)
             }
 
             SettingsSection {

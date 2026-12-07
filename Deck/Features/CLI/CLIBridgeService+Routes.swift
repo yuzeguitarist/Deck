@@ -515,7 +515,7 @@ extension CLIBridgeService {
 
         let (conversation, stream) = try await AIService.shared.sendUserMessage(
             text: userText,
-            attachment: attachment,
+            attachments: attachment.map { [$0] } ?? [],
             in: nil
         )
 
