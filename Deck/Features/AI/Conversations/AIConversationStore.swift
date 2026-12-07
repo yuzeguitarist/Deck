@@ -32,6 +32,11 @@ private nonisolated final class AIConversationDateCodec: @unchecked Sendable {
     }
 }
 
+extension Notification.Name {
+    /// A chat was saved, renamed or deleted. The object is its UUID, or nil when all were deleted.
+    static let aiConversationChanged = Notification.Name("aiConversationChanged")
+}
+
 @MainActor
 final class AIConversationStore {
     static let shared = AIConversationStore()
@@ -73,11 +78,13 @@ final class AIConversationStore {
         let started = CFAbsoluteTimeGetCurrent()
         try await ensureDirectoryIfNeeded()
 
+        try await Self.writePictures(of: conversation, to: picturesURL(of: conversation.id))
         let summary = try await Self.writeConversation(conversation, to: fileURL(for: conversation.id), replacing: revision)
 
         try await ensureIndexLoaded()
         summariesByID[conversation.id] = summary
         scheduleIndexPersist()
+        NotificationCenter.default.post(name: .aiConversationChanged, object: conversation.id)
 
         let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
         await log.debug("AIConversationStore: 保存会话 \(conversation.id.uuidString) 完成，耗时 \(elapsedMs)ms")
@@ -155,9 +162,11 @@ final class AIConversationStore {
         try await ensureDirectoryIfNeeded()
         let url = fileURL(for: id)
         try await Self.removeItemIfExists(at: url)
+        try? await Self.removeItemIfExists(at: picturesURL(of: id))
         try await ensureIndexLoaded()
         summariesByID.removeValue(forKey: id)
         scheduleIndexPersist()
+        NotificationCenter.default.post(name: .aiConversationChanged, object: id)
     }
 
     func deleteAll() async throws {
@@ -168,9 +177,38 @@ final class AIConversationStore {
         for file in files {
             try? await Self.removeItemIfExists(at: file)
         }
+        try? await Self.removeItemIfExists(at: picturesURL)
         try? await indexWriter.remove(at: indexFileURL())
         summariesByID.removeAll(keepingCapacity: false)
         indexLoaded = true
+        NotificationCenter.default.post(name: .aiConversationChanged, object: nil)
+    }
+
+    // MARK: - Pictures
+
+    private var picturesURL: URL { conversationsDirectory.appendingPathComponent("Pictures", isDirectory: true) }
+
+    /// The pictures of a chat lie together and go with it.
+    private func picturesURL(of chat: UUID) -> URL { picturesURL.appendingPathComponent(chat.uuidString, isDirectory: true) }
+
+    func url(of picture: AIPicture, in chat: UUID) -> URL {
+        picturesURL(of: chat).appendingPathComponent(picture.fileName)
+    }
+
+    /// A saved picture.
+    func data(of picture: AIPicture, in chat: UUID) async -> Data? {
+        let url = url(of: picture, in: chat)
+        return await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+    }
+
+    @concurrent
+    private nonisolated static func writePictures(of conversation: AIConversation, to folder: URL) async throws {
+        for picture in conversation.messages.flatMap(\.content.attachments).compactMap(\.picture) {
+            let url = folder.appendingPathComponent(picture.fileName)
+            guard let data = picture.data, !FileManager.default.fileExists(atPath: url.path) else { continue }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
     }
 
     // MARK: - Index

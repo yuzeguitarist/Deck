@@ -72,4 +72,30 @@ extension DeckSQLManager {
             return results
         } ?? []
     }
+
+    struct Statistics: Sendable {
+        struct Count: Sendable {
+            let name: String
+            let count: Int
+        }
+
+        var total = 0
+        /// The most frequent first.
+        var types: [Count] = []
+        var apps: [Count] = []
+    }
+
+    /// How many clips there are since a moment, by type and by app. Protected histories keep app names
+    /// encrypted, so those are left out.
+    func statistics(since timestamp: Int64) async -> Statistics {
+        let namesApps = !DeckUserDefaults.securityModeEnabled
+        return await withReadDBAsync { db, table in
+            let recent = table.filter(Col.ts >= timestamp)
+            func counts(by column: SQLite.Expression<String>) throws -> [Statistics.Count] {
+                let query = recent.select(column, column.count).group(column).order(column.count.desc).limit(12)
+                return try db.prepare(query).map { Statistics.Count(name: try $0.get(column), count: try $0.get(column.count)) }
+            }
+            return Statistics(total: try db.scalar(recent.count), types: try counts(by: Col.itemType), apps: namesApps ? try counts(by: Col.appName) : [])
+        } ?? Statistics()
+    }
 }

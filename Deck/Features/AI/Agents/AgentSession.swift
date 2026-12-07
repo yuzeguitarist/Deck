@@ -29,6 +29,7 @@ nonisolated protocol AgentSession: AnyObject, Sendable {
 /// One turn of a session.
 nonisolated struct AgentTurnRequest: Sendable {
     var text: String
+    var pictures: [AgentPicture] = []
     /// As the tool names it; empty for its default.
     var model: String
     var effort: String

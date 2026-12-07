@@ -180,19 +180,77 @@ struct AIProviderRegressionTests {
         }
     }
 
+    /// Two rounds of a Claude answer: the first thinks and calls a tool, the second answers.
+    static func checkAnthropicRounds(session: URLSession) async throws {
+        AIKeychainService.shared.keys[.anthropic] = "fixture-anthropic"
+        DeckUserDefaults.aiAnthropicEffort = "low"
+        defer { DeckUserDefaults.aiAnthropicEffort = "" }
+        var bodies: [[String: Any]] = []
+        func frames(_ events: [String]) -> String { events.map { "data: \($0)\n\n" }.joined() }
+        FixtureURLProtocol.handler = { request in
+            bodies.append(try jsonBody(request))
+            if bodies.count == 1 {
+                return (200, "text/event-stream", frames([
+                    #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let me "}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"see"}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}"#,
+                    #"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"one","name":"search_clipboard","input":{}}}"#,
+                    #"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":1}"}}"#,
+                    #"{"type":"content_block_stop","index":1}"#,
+                    #"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#
+                ]))
+            }
+            return (200, "text/event-stream", frames([
+                #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Found"}}"#,
+                #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#
+            ]))
+        }
+        let tool = AIToolDefinition(name: "search_clipboard", description: "Search", parameters: [:])
+        let messages: [AIMessage] = [.system("Instructions"), .user(text: "Hi"), .assistant(text: "Hello"), .user(text: "Find it")]
+        var answer = ""
+        for try await event in AnthropicProvider(session: session).sendMessage(messages: messages, tools: [tool], stream: true) {
+            if case .textDelta(let text) = event { answer += text }
+        }
+        try expect(answer == "Found" && bodies.count == 2, "Claude answers after its tool")
+        func marks(_ value: Any) -> Int {
+            if let fields = value as? [String: Any] { return (fields["cache_control"] == nil ? 0 : 1) + fields.values.reduce(0) { $0 + marks($1) } }
+            return (value as? [Any])?.reduce(0) { $0 + marks($1) } ?? 0
+        }
+        for (index, body) in bodies.enumerated() {
+            let sent = body["messages"] as? [[String: Any]] ?? []
+            try expect(marks(body) <= 4 && marks(body["system"] ?? 0) == 1, "Instructions are marked for the cache, within the service's limit")
+            try expect(marks(sent[1]) == 1 && marks(sent.last ?? [:]) == 1, "So are the earlier messages and the last one, round \(index)")
+            try expect((body["max_tokens"] as? Int ?? 0) > 4096, "An answer has room")
+            try expect((body["output_config"] as? [String: Any])?["effort"] as? String == "low", "The chosen effort is sent")
+        }
+        let repeated = (bodies[1]["messages"] as? [[String: Any]])?[3]["content"] as? [[String: Any]] ?? []
+        try expect(repeated.first?["thinking"] as? String == "Let me see" && repeated.first?["signature"] as? String == "c2ln", "Reasoning goes back as it came")
+        try expect(repeated.last?["type"] as? String == "tool_use", "Followed by the call")
+    }
+
+    static func checkContextErrors() throws {
+        let cases: [(String, Int, Int?)] = [
+            ("This model's maximum context length is 8192 tokens. However, your messages resulted in 10,240 tokens.", 32_768, 8_192),
+            (#"{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#, 256_000, 200_000),
+            (#"{"error":{"code":400,"message":"the request exceeds the available context size (4096 tokens), try increasing it"}}"#, 32_768, 4_096),
+            (#"{"error":{"code":"context_length_exceeded"}}"#, 100_000, 50_000),
+            ("Invalid API key", 100_000, nil)
+        ]
+        for (body, assumed, window) in cases {
+            try expect(AIProviderError.httpStatus(400, body).window(assumed: assumed) == window, "Context limit in \(body)")
+        }
+        try expect(AIProviderError.cancelled.window(assumed: 100) == nil, "Only refused requests teach a limit")
+    }
+
     static func main() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FixtureURLProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
-        for (text, count) in [
-            ("", 0), ("\t\u{2003}\n", 0), ("\u{00A0}word\r\n", 1),
-            ("中文測試", 2), ("a\u{0085}中文\u{200D}abcd", 3), ("\u{20000}👩‍💻", 2),
-            ("1234567\t5678\u{2003} 9", 4)
-        ] {
-            try expect(AITokenEstimator.estimateTokenCount(for: text) == count, "Preserve Unicode token estimate for \(String(reflecting: text))")
-        }
+        try await ContextTests.run { condition, message in try expect(condition, message) }
+        try PictureTests.run { try expect($0, $1) }
 
         var hiddenTags = AIHiddenTagFilter()
         for (chunk, visible) in [
@@ -381,6 +439,8 @@ struct AIProviderRegressionTests {
         AIKeychainService.shared.keys[.anthropic] = "fixture-anthropic"
         let anthropicFrames = deltas.map { "event: content_block_delta\r\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\($0)\"}}" }
         try await expectStreamFraming(AnthropicProvider(session: session), contentType: "text/event-stream", body: anthropicFrames.joined(separator: "\r\n\r\n"), deltas: deltas)
+        try await checkAnthropicRounds(session: session)
+        try checkContextErrors()
 
         let ndjson = "{\"message\":{\"content\":\"\(first)\"},\"done\":false}\r\n\r\n{\"message\":{\"content\":\"\(second)\"},\"done\":true}"
         let ollama = OllamaProvider(session: session)

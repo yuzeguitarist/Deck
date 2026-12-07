@@ -93,9 +93,7 @@ nonisolated enum AIJSONValue: Codable, Equatable, Sendable {
         if let value = value as? String {
             return .string(value)
         }
-        if let value = value as? Bool {
-            return .bool(value)
-        }
+        // Not `as? Bool` first: it takes the numbers 0 and 1 too.
         if let value = value as? NSNumber {
             if CFGetTypeID(value) == CFBooleanGetTypeID() {
                 return .bool(value.boolValue)

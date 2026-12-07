@@ -11,7 +11,7 @@ struct AIUsageButton: View {
     var body: some View {
         let help = NSLocalizedString("额度", comment: "AI settings: plan usage button")
         SettingsCardTrigger {
-            AIUsageCard(provider: provider, usage: usage, account: account)
+            AIUsageCard(title: AIUsageCard.title(provider, usage: usage, account: account), email: account.email, usage: usage)
         } label: { isOpen in
             AIUsageFace(fraction: usage.fullest(at: Date())?.used ?? 0, isOpen: isOpen)
         }
@@ -46,10 +46,12 @@ private struct AIUsageFace: View {
 }
 
 /// The plan, the account, and how much of each window is used.
-private struct AIUsageCard: View {
-    let provider: AIProviderType
-    let usage: AIPlanUsage
-    let account: AIAccountStore.Account
+struct AIUsageCard: View {
+    let title: String
+    var email: String?
+    /// The share of the model's context a chat fills.
+    var context: Double?
+    var usage: AIPlanUsage?
 
     var body: some View {
         let now = Date()
@@ -57,52 +59,50 @@ private struct AIUsageCard: View {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(SettingsColors.textPrimary)
-            if let email = account.email {
+            if let email {
                 Text(email)
                     .font(.system(size: 12))
                     .foregroundStyle(SettingsColors.textSecondary)
                     .padding(.top, 2)
             }
-            ForEach(usage.windows(at: now), id: \.span) { window in
-                HStack(spacing: 12) {
-                    Text(Self.title(of: window.span))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(SettingsColors.textPrimary)
-                    Spacer(minLength: 0)
-                    Text(String(format: NSLocalizedString("已用 %d%%", comment: "AI settings: share of a plan window used"), Int((window.used * 100).rounded())))
-                        .font(.system(size: 12).monospacedDigit())
+            if let context { share(context, of: NSLocalizedString("这个对话的上下文", comment: "AI usage: the context of the chat that is open")) }
+            if let usage {
+                ForEach(usage.windows(at: now), id: \.span) { share($0.used, of: $0.span.title) }
+                if let resetsAt = usage.fullest(at: now)?.resetsAt {
+                    Text(String(format: NSLocalizedString("%@ 重置", comment: "AI settings: when the fullest plan window starts over"), Self.resetTime(resetsAt, now: now)))
+                        .font(.system(size: 12))
                         .foregroundStyle(SettingsColors.textSecondary)
+                        .padding(.top, 10)
                 }
-                .padding(.top, 12)
-                AIUsageBar(fraction: window.used)
-                    .padding(.top, 6)
-            }
-            if let resetsAt = usage.fullest(at: now)?.resetsAt {
-                Text(String(format: NSLocalizedString("%@ 重置", comment: "AI settings: when the fullest plan window starts over"), Self.resetTime(resetsAt, now: now)))
-                    .font(.system(size: 12))
-                    .foregroundStyle(SettingsColors.textSecondary)
+                Text(Self.readTime(usage.readAt, now: now))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsColors.textTertiary)
                     .padding(.top, 10)
             }
-            Text(Self.readTime(usage.readAt, now: now))
-                .font(.system(size: 11.5))
-                .foregroundStyle(SettingsColors.textTertiary)
-                .padding(.top, 10)
         }
-        .padding(14)
+        .padding(16)
         .frame(width: 256, alignment: .leading)
     }
 
-    private var title: String {
-        let plan = (provider == .chatgpt ? AIModelCatalog.chatGPTPlanName(usage.plan) : AIModelCatalog.planName(usage.plan)) ?? account.plan
-        return [provider.settingsTitle, plan].compactMap { $0 }.joined(separator: " ")
+    private func share(_ used: Double, of name: String) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Text(name)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(SettingsColors.textPrimary)
+                Spacer(minLength: 0)
+                Text(String(format: NSLocalizedString("已用 %d%%", comment: "AI settings: share of a plan window used"), Int((used * 100).rounded())))
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(SettingsColors.textSecondary)
+            }
+            AIUsageBar(fraction: used)
+        }
+        .padding(.top, 12)
     }
 
-    private static func title(of span: AIPlanUsage.Span) -> String {
-        switch span {
-        case .fiveHours: return NSLocalizedString("5 小时", comment: "AI settings: five-hour plan window")
-        case .weekly: return NSLocalizedString("每周", comment: "AI settings: weekly plan window")
-        case .monthly: return NSLocalizedString("每月", comment: "AI settings: monthly plan window")
-        }
+    static func title(_ provider: AIProviderType, usage: AIPlanUsage?, account: AIAccountStore.Account) -> String {
+        let plan = (provider == .chatgpt ? AIModelCatalog.chatGPTPlanName(usage?.plan) : AIModelCatalog.planName(usage?.plan)) ?? account.plan
+        return [provider.settingsTitle, plan].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The time today, the weekday and time within the week, else the date.

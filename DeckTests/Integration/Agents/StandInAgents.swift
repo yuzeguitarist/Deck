@@ -116,7 +116,11 @@ struct ClaudeStandIn {
             case "user":
                 turns += 1
                 channel.save(session)
-                let text = (((message["message"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+                let content = (message["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+                let text = content.compactMap { $0["text"] as? String }.joined()
+                for source in content.compactMap({ $0["source"] as? [String: Any] }) {
+                    channel.log("claude picture \(source["media_type"] ?? "") \(source["data"] ?? "")")
+                }
                 channel.send(["type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": []])
                 answer(text, turn: turns, model: model)
             default:
@@ -167,7 +171,8 @@ struct ACPStandIn {
             let params = message["params"] as? [String: Any] ?? [:]
             switch message["method"] as? String {
             case "initialize":
-                reply(id, ["protocolVersion": 1, "agentCapabilities": ["loadSession": true]])
+                let takesPictures = ProcessInfo.processInfo.environment["DECK_STAND_IN_PICTURES"] == "1"
+                reply(id, ["protocolVersion": 1, "agentCapabilities": ["loadSession": true, "promptCapabilities": ["image": takesPictures]] as [String: Any]])
             case "authenticate":
                 signedIn = true
                 channel.log("acp authenticate \(params["methodId"] ?? "")")
@@ -199,7 +204,9 @@ struct ACPStandIn {
             case "session/prompt":
                 turns += 1
                 let session = params["sessionId"] as? String ?? ""
-                let text = ((params["prompt"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+                let blocks = params["prompt"] as? [[String: Any]] ?? []
+                let text = blocks.first?["text"] as? String ?? ""
+                for block in blocks where block["type"] as? String == "image" { channel.log("acp picture \(block["mimeType"] ?? "") \(block["data"] ?? "")") }
                 prompt(text, id: id, session: session, turn: turns, model: model, nextRequest: &nextRequest)
             default:
                 break

@@ -13,14 +13,24 @@ nonisolated struct AIModelInfo: Codable, Hashable, Sendable {
     var summary: String?
     /// Reasoning efforts the model takes, least first. Empty when it has no setting.
     var efforts: [String]
+    /// What the model can read and write at once, in tokens.
     var contextWindow: Int?
+    /// The longest answer it writes, in tokens.
+    var longestAnswer: Int?
+    /// Whether it can be sent pictures, as far as its provider says so.
+    var seesPictures: Bool?
 
-    init(id: String, name: String, summary: String? = nil, efforts: [String] = [], contextWindow: Int? = nil) {
+    init(
+        id: String, name: String, summary: String? = nil, efforts: [String] = [], contextWindow: Int? = nil, longestAnswer: Int? = nil,
+        seesPictures: Bool? = nil
+    ) {
         self.id = id
         self.name = name
         self.summary = summary
         self.efforts = efforts
         self.contextWindow = contextWindow
+        self.longestAnswer = longestAnswer
+        self.seesPictures = seesPictures
     }
 }
 
@@ -87,7 +97,8 @@ nonisolated enum AIModelCatalog {
                     name: displayName(row["display_name"] as? String ?? slug),
                     summary: nonEmpty(row["description"] as? String),
                     efforts: sortedEfforts(efforts),
-                    contextWindow: row["context_window"] as? Int
+                    contextWindow: row["context_window"] as? Int,
+                    seesPictures: takesImages(row["input_modalities"])
                 )
             }
     }
@@ -203,8 +214,29 @@ nonisolated enum AIModelCatalog {
             .sorted { ($0["created_at"] as? String ?? "") > ($1["created_at"] as? String ?? "") }
             .compactMap { row in
                 guard let id = nonEmpty(row["id"] as? String) else { return nil }
-                return AIModelInfo(id: id, name: nonEmpty(row["display_name"] as? String) ?? id)
+                let pictures = (row["capabilities"] as? [String: Any])?["image_input"] as? [String: Any]
+                return AIModelInfo(
+                    id: id, name: nonEmpty(row["display_name"] as? String) ?? id, efforts: anthropicEfforts(row["capabilities"]),
+                    contextWindow: row["max_input_tokens"] as? Int, longestAnswer: row["max_tokens"] as? Int, seesPictures: pictures?["supported"] as? Bool)
             }
+    }
+
+    /// The efforts in a model's `capabilities.effort`: each level is an object that says whether it is
+    /// supported.
+    private static func anthropicEfforts(_ capabilities: Any?) -> [String] {
+        guard let effort = (capabilities as? [String: Any])?["effort"] as? [String: Any], effort["supported"] as? Bool != false else { return [] }
+        return sortedEfforts(effortOrder.filter { (effort[$0] as? [String: Any])?["supported"] as? Bool == true })
+    }
+
+    /// How much a model of an OpenAI-compatible server reads. The servers name it differently: what a
+    /// model is loaded with counts before what it could be loaded with.
+    private static func window(in row: [String: Any]) -> Int? {
+        let meta = row["meta"] as? [String: Any]
+        let values: [Any?] = [
+            row["loaded_context_length"], meta?["n_ctx"], row["max_model_len"], row["context_length"], row["context_window"],
+            row["max_context_length"], meta?["n_ctx_train"]
+        ]
+        return values.lazy.compactMap { $0 as? Int }.first { $0 > 0 }
     }
 
     /// `GET /v1/models` of OpenAI or a compatible server. On OpenAI's own server only
@@ -218,9 +250,33 @@ nonisolated enum AIModelCatalog {
             guard let id = row["id"] as? String else { return nil }
             return (id, row["created"] as? Int ?? 0)
         }, uniquingKeysWith: max)
+        let windows = Dictionary(rows.compactMap { row -> (String, Int)? in
+            guard let id = row["id"] as? String, let window = window(in: row) else { return nil }
+            return (id, window)
+        }, uniquingKeysWith: max)
         return ids
             .sorted { (created[$0] ?? 0, $1) > (created[$1] ?? 0, $0) }
-            .map { AIModelInfo(id: $0, name: $0) }
+            .map { AIModelInfo(id: $0, name: $0, contextWindow: windows[$0], seesPictures: chatOnly ? openAISeesPictures($0) : namesSight($0)) }
+    }
+
+    private static func takesImages(_ modalities: Any?) -> Bool? {
+        (modalities as? [String]).map { $0.contains("image") }
+    }
+
+    /// OpenAI's list does not say it. All but a few early models see pictures.
+    static func openAISeesPictures(_ id: String) -> Bool {
+        let blind = ["gpt-3.5", "gpt-4-0", "gpt-4-32k", "o1-mini", "o1-preview", "o3-mini"]
+        return id != "gpt-4" && !blind.contains { id.hasPrefix($0) }
+    }
+
+    /// Whether the name of a model on some other server says that it sees pictures. Without a sign of it the model gets
+    /// the text in them, which always works.
+    static func namesSight(_ id: String) -> Bool {
+        let words = Set(id.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "." }.map(String.init))
+        if !words.isDisjoint(with: ["vl", "vision", "llava", "pixtral", "omni", "multimodal", "internvl", "minicpm", "moondream", "qvq"]) { return true }
+        let families = ["gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "claude", "gemini", "gemma-3", "gemma3", "gemma-4", "gemma4", "llama-4", "llama4", "grok-4", "glm-4v", "glm-4.5v", "glm-4.6v"]
+        let name = id.lowercased()
+        return families.contains { name.hasPrefix($0) || name.contains("/" + $0) } || words.contains { $0.hasSuffix("vl") || $0.hasSuffix("-vl") }
     }
 
     static func isOpenAIChatModel(_ id: String) -> Bool {
@@ -243,7 +299,9 @@ nonisolated enum AIModelCatalog {
                 return AIModelInfo(
                     id: id,
                     name: nonEmpty(row["name"] as? String) ?? id,
-                    contextWindow: row["context_length"] as? Int
+                    contextWindow: row["context_length"] as? Int,
+                    longestAnswer: (row["top_provider"] as? [String: Any])?["max_completion_tokens"] as? Int,
+                    seesPictures: takesImages((row["architecture"] as? [String: Any])?["input_modalities"])
                 )
             }
     }
@@ -256,6 +314,23 @@ nonisolated enum AIModelCatalog {
             guard let name = nonEmpty(row["name"] as? String ?? row["model"] as? String) else { return nil }
             return AIModelInfo(id: name, name: name)
         }
+    }
+
+    /// Whether a model sees pictures, from `POST /api/show` of Ollama.
+    static func ollamaSeesPictures(_ data: Data) -> Bool? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return (object["capabilities"] as? [String]).map { $0.contains("vision") }
+    }
+
+    /// How much a model reads, from `POST /api/show` of Ollama: what its model file sets, or what it was
+    /// trained for.
+    static func ollamaWindow(_ data: Data) -> Int? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        for line in (object["parameters"] as? String ?? "").split(separator: "\n") where line.hasPrefix("num_ctx") {
+            if let value = line.split(separator: " ").last.flatMap({ Int($0) }) { return value }
+        }
+        let info = object["model_info"] as? [String: Any] ?? [:]
+        return info.first { $0.key.hasSuffix(".context_length") }?.value as? Int
     }
 
     // MARK: Shared

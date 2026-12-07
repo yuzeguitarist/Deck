@@ -50,17 +50,19 @@ extension AIToolService {
         }
 
         let tagId: Int
-        if parameters["tag_id"] != nil {
+        if let name = parameters["tag"]?.stringValue?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            let tags = DeckTag.systemTags + DeckUserDefaults.userTags
+            guard let tag = tags.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                throw AISearchRequestParseError.unknownTag(name)
+            }
+            tagId = tag.id
+        } else if parameters["tag_id"] != nil {
             guard let parsedTagId = parameters["tag_id"]?.intValue else {
                 throw AISearchRequestParseError.invalidTagId
             }
             tagId = parsedTagId
         } else {
             tagId = -1
-        }
-
-        guard !keyword.isEmpty || !mergedFilters.isEmpty else {
-            throw AISearchRequestParseError.emptyQueryAndRules
         }
 
         return ParsedAISearchRequest(
@@ -73,123 +75,40 @@ extension AIToolService {
         )
     }
 
-    func executeSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
-        if let scoped = sourceScope {
-            return executeScopedSearch(call, scoped: scoped)
-        }
+    /// What the texts of all results take together. Whole texts are there for the asking.
+    private static let snippetsLimit = 14_000
 
+    func executeSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
+        if let scope = sourceScope {
+            let query = (text("query", in: call) ?? "").lowercased()
+            let isFound = query.isEmpty || [scope.content, scope.appName, scope.type].contains { $0.lowercased().contains(query) }
+            let row: AIJSONValue = .object([
+                "item_id": .number(Double(scope.itemID)), "type": .string(scope.type), "app": .string(scope.appName),
+                "snippet": .string(String(scope.content.prefix(Self.snippetsLimit)))
+            ])
+            return succeeded(call, ["count": .number(isFound ? 1 : 0), "items": .array(isFound ? [row] : [])])
+        }
         let request: ParsedAISearchRequest
         do {
             request = try Self.parseSearchRequestParameters(call.parameters)
         } catch {
-            var updated = call
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(error.localizedDescription)
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("搜索失败：%@", comment: "AI tool search failed with localized error"), error.localizedDescription)
-            )
+            return failed(call, error.localizedDescription)
         }
+        let result = await DeckDataStore.shared.searchItemsForAI(
+            keyword: request.keyword, typeFilter: request.typeFilter, tagId: request.tagId, ruleFilters: request.ruleFilters,
+            preferredMode: request.mode.searchMode, useAutoMode: request.mode.usesAutoFallback, limit: request.limit)
+        guard let result else { return failed(call, "The search failed. A regular expression may be invalid.") }
 
-        guard let searchResult = await DeckDataStore.shared.searchItemsForAI(
-            keyword: request.keyword,
-            typeFilter: request.typeFilter,
-            tagId: request.tagId,
-            ruleFilters: request.ruleFilters,
-            preferredMode: request.mode.searchMode,
-            useAutoMode: request.mode.usesAutoFallback,
-            limit: request.limit
-        ) else {
-            var updated = call
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("搜索执行失败（可能是正则表达式无效）", comment: "AI tool search execution failed"))
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: NSLocalizedString("搜索失败：搜索执行失败（可能是正则表达式无效）", comment: "AI tool search failure summary")
-            )
+        let found = result.items.filter { !looksLikeSearchRuleItem($0.searchText) }.prefix(request.limit)
+        let share = min(max(Self.snippetsLimit / max(found.count, 1), 200), 1_500)
+        let rows = found.map { item -> AIJSONValue in
+            let text = item.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            var row = description(of: item)
+            row["snippet"] = .string(String(text.prefix(share)))
+            if text.count > share { row["length"] = .number(Double(text.count)) }
+            return .object(row)
         }
-
-        let filtered = searchResult.items.filter { item in
-            !item.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !looksLikeSearchRuleItem(item.searchText)
-        }
-        let selected = Array(filtered.prefix(request.limit))
-
-        let resultRows: [AIJSONValue] = selected.map { item in
-            .object([
-                "item_id": .number(Double(item.id ?? -1)),
-                "unique_id": .string(item.uniqueId),
-                "type": .string(item.itemType.rawValue),
-                "snippet": .string(makeToolSnippet(from: item.searchText)),
-                "app_name": .string(item.appName),
-                "timestamp": .number(Double(item.timestamp)),
-                "tag_id": .number(Double(item.tagId))
-            ])
-        }
-
-        var updated = call
-        updated.approved = true
-        updated.result = .object([
-            "ok": .bool(true),
-            "count": .number(Double(selected.count)),
-            "used_mode": .string(searchResult.usedMode.rawValue),
-            "items": .array(resultRows)
-        ])
-
-        return AIToolExecutionResult(
-            toolCall: updated,
-            outputText: selected.isEmpty
-                ? NSLocalizedString("未搜索到相关剪贴板记录。", comment: "AI tool search: no clipboard records found")
-                : String(format: NSLocalizedString("搜索完成，共找到 %d 条记录。", comment: "AI tool search: found record count"), selected.count)
-        )
-    }
-
-    private func executeScopedSearch(_ call: AIToolCall, scoped: AIToolScopedSource) -> AIToolExecutionResult {
-        let query = call.parameters["query"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let mode = call.parameters["mode"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "scoped"
-
-        let shouldInclude: Bool = {
-            guard !query.isEmpty else { return true }
-            let token = query.lowercased()
-            return scoped.content.lowercased().contains(token)
-                || scoped.appName.lowercased().contains(token)
-                || scoped.type.lowercased().contains(token)
-                || String(scoped.itemID).contains(token)
-        }()
-
-        let rows: [AIJSONValue] = shouldInclude
-            ? [
-                .object([
-                    "item_id": .number(Double(scoped.itemID)),
-                    "unique_id": .string(scoped.uniqueID),
-                    "type": .string(scoped.type),
-                    "snippet": .string(makeToolSnippet(from: scoped.content)),
-                    "app_name": .string(scoped.appName),
-                    "timestamp": .number(Double(scoped.timestamp)),
-                    "tag_id": .number(-1)
-                ])
-            ]
-            : []
-
-        var updated = call
-        updated.approved = true
-        updated.result = .object([
-            "ok": .bool(true),
-            "count": .number(Double(rows.count)),
-            "used_mode": .string(mode.isEmpty ? "scoped" : mode),
-            "items": .array(rows)
-        ])
-
-        return AIToolExecutionResult(
-            toolCall: updated,
-            outputText: rows.isEmpty
-                ? NSLocalizedString("当前 Smart Rule 作用域内未命中记录。", comment: "AI tool search: no scoped Smart Rule match")
-                : NSLocalizedString("Smart Rule 作用域搜索完成。", comment: "AI tool search: Smart Rule scoped search complete")
-        )
+        return succeeded(call, ["count": .number(Double(rows.count)), "used_mode": .string(result.usedMode.rawValue), "items": .array(rows)])
     }
 
     private static func parseStructuredRuleFilters(_ raw: [String: AIJSONValue]) -> SearchRuleFilters {
@@ -280,139 +199,28 @@ extension AIToolService {
     }
 
     func executeWrite(_ call: AIToolCall) async -> AIToolExecutionResult {
-        let text = call.parameters["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty else {
-            var updated = call
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("text 不能为空", comment: "AI tool write error: text empty"))
-            ])
-            updated.approved = false
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("写入失败：text 不能为空", comment: "AI tool write failure summary"))
+        guard let text = text("text", in: call) else { return failed(call, "text is empty") }
+        guard await mayRun(call, risk: .changes) else { return denied(call) }
+        let item = ClipboardItem.makeFromAI(text: text)
+        item.customTitle = ClipboardItem.normalizedCustomTitle(self.text("title", in: call))
+        if let name = self.text("tag", in: call) { item.tagId = smartRuleService.tag(named: name)?.id ?? -1 }
+        if call.parameters["copy"] == .bool(true) { ClipboardService.shared.paste(item, asPlainText: true) }
+        let saved = await withCheckedContinuation { continuation in
+            DeckDataStore.shared.insertItem(item, completion: { continuation.resume(returning: $0) }, shouldSyncToCloud: true)
         }
-
-        let approved = await requestApprovalIfNeeded(for: call)
-        guard approved else {
-            var updated = call
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("用户拒绝写入", comment: "AI tool write denied by user"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已拒绝写入操作。", comment: "AI tool write denied summary"))
-        }
-
-        let savedItem = await withCheckedContinuation { (continuation: CheckedContinuation<ClipboardItem, Never>) in
-            Task { @MainActor in
-                let data = Data(text.utf8)
-                let item = ClipboardItem(
-                    pasteboardType: .string,
-                    data: data,
-                    previewData: nil,
-                    timestamp: Int64(Date().timeIntervalSince1970),
-                    appPath: "",
-                    appName: "Deck AI",
-                    searchText: text,
-                    contentLength: text.count
-                )
-                DeckDataStore.shared.insertItem(
-                    item,
-                    completion: { inserted in
-                        continuation.resume(returning: inserted)
-                    },
-                    shouldSyncToCloud: true
-                )
-            }
-        }
-
-        var updated = call
-        updated.approved = true
-        var resultObject: [String: AIJSONValue] = [
-            "ok": .bool(true),
-            "item_id": .number(Double(savedItem.id ?? -1)),
-            "unique_id": .string(savedItem.uniqueId)
-        ]
-        if let scoped = sourceScope {
-            resultObject["source_item_id"] = .number(Double(scoped.itemID))
-        }
-        updated.result = .object(resultObject)
-
-        return AIToolExecutionResult(
-            toolCall: updated,
-            outputText: NSLocalizedString("已写入新的剪贴板记录。", comment: "AI tool write success summary")
-        )
+        return succeeded(call, ["item_id": .number(Double(saved.id ?? -1))])
     }
 
     func executeDelete(_ call: AIToolCall) async -> AIToolExecutionResult {
-        guard let itemID = call.parameters["item_id"]?.intValue else {
-            var updated = call
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("item_id 缺失或无效", comment: "AI tool delete error: item id missing or invalid"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("删除失败：item_id 无效", comment: "AI tool delete failure: invalid item id"))
+        guard sourceScope == nil || !itemIDs(in: call).isEmpty else {
+            return failed(call, "A smart rule can only delete the item that set it off.")
         }
-
-        if let scoped = sourceScope, Int64(itemID) != scoped.itemID {
-            return smartRuleBlockedResult(
-                for: call,
-                error: NSLocalizedString("Smart Rule 仅允许操作触发当前规则的条目", comment: "AI tool Smart Rule restriction: only current item allowed"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 只能删除当前触发条目。", comment: "AI tool Smart Rule restriction summary for delete")
-            )
-        }
-
-        let targets = await DeckDataStore.shared.fetchItems(ids: [Int64(itemID)])
-        guard let target = targets.first else {
-            var updated = call
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("记录不存在", comment: "AI tool delete error: record not found"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("删除失败：记录不存在", comment: "AI tool delete failure: record not found"))
-        }
-
-        let allowedTypes: Set<ClipItemType> = [.text, .url, .code, .color]
-        guard allowedTypes.contains(target.itemType) else {
-            var updated = call
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("该类型不允许删除", comment: "AI tool delete error: unsupported type"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("删除失败：仅支持删除文本/链接/代码/颜色记录", comment: "AI tool delete failure: unsupported type summary"))
-        }
-
-        var approvalCall = call
-        let targetText = makeToolSnippet(from: target.searchText)
-        approvalCall.parameters["item_text"] = .string(targetText)
-        approvalCall.parameters["item_type"] = .string(target.itemType.rawValue)
-
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("用户取消删除", comment: "AI tool delete cancelled by user"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消删除操作。", comment: "AI tool delete cancelled summary"))
-        }
-
-        await DeckDataStore.shared.deleteItemById(id: Int64(itemID))
-
-        var updated = approvalCall
-        updated.approved = true
-        updated.result = .object([
-            "ok": .bool(true),
-            "deleted_item_id": .number(Double(itemID))
-        ])
-
-        return AIToolExecutionResult(
-            toolCall: updated,
-            outputText: NSLocalizedString("记录已删除。", comment: "AI tool delete success summary")
-        )
+        let items = await items(in: call)
+        guard !items.isEmpty else { return failed(call, "There is no item with this item_id. Search for it first.") }
+        let call = naming(items, in: call)
+        guard await mayRun(call, risk: .destroys) else { return denied(call) }
+        for id in items.compactMap(\.id) { await DeckDataStore.shared.deleteItemById(id: id) }
+        return succeeded(call, ["deleted": .number(Double(items.count))])
     }
 
     private func looksLikeSearchRuleItem(_ text: String) -> Bool {
@@ -423,16 +231,5 @@ extension AIToolService {
             "/-app:", "/-type:", "/-date:", "/-lang:", "/-len:", "/-size:"
         ]
         return knownPrefixes.contains { trimmed.hasPrefix($0) }
-    }
-
-    func makeToolSnippet(from text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-
-        var snippet = trimmed
-        if snippet.count > maxToolSnippetCharacters {
-            snippet = String(snippet.prefix(maxToolSnippetCharacters))
-        }
-        return snippet
     }
 }

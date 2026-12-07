@@ -51,7 +51,7 @@ actor ClaudeCodeSession: AgentSession {
         let resuming = sessionSaved && !processReady
         let end = try await withCheckedThrowingContinuation { (finish: CheckedContinuation<AgentTurnEnd, Error>) in
             turn = Turn(onEvent: onEvent, finish: finish)
-            process.write(ClaudeCodeInput.user(request.text))
+            process.write(ClaudeCodeInput.user(request.text, pictures: request.pictures))
             watchFirstResponse()
         }
         if resuming, !processReady, case .failed(let message) = end, message.contains("No conversation found") {

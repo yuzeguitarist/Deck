@@ -90,7 +90,7 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
                 } else {
                     defer { if tool == .cursor { CursorWorkspace.remove(folderID) } }
                     _ = try await AgentSessionPool.shared.oneOff(tool: tool, tools: tools, makeLaunch: makeLaunch) { lease in
-                        try await runner.run(lease, text: turn.text(isNew: true, context: turn.turnContext))
+                        try await runner.run(lease, text: turn.text(isNew: true, context: turn.turnContext), pictures: turn.pictures(isNew: true))
                     }
                 }
                 continuation.yield(.done(runner.answer()))

@@ -222,6 +222,7 @@ extension DeckDataStore {
                 }
             }
 
+            NotificationCenter.default.post(name: .clipboardItemSaved, object: savedItem)
             completion?(savedItem)
         }
     }

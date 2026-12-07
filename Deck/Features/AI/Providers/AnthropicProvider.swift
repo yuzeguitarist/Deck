@@ -40,7 +40,9 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         AIProviderConfiguration.fromUserDefaults().model(for: .anthropic)
     }
 
-    var contextWindowSize: Int { 256_000 }
+    var contextWindowSize: Int {
+        AIModelLimits.window(of: .anthropic, model: currentModel, usual: 200_000)
+    }
 
     var isConfigured: Bool {
         let config = AIProviderConfiguration.fromUserDefaults()
@@ -110,28 +112,18 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         let url = try AIProviderHTTP.makeAnthropicMessagesURL(baseURL: config.anthropicBaseURL)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = 300
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
-        let systemPrompt = messages.first(where: { $0.role == .system })?.content.text
-        let anthropicMessages = messages.compactMap { $0.anthropicMessagePayload() }
-
-        var payload: [String: Any] = [
-            "model": currentModel,
-            "max_tokens": 4096,
-            "messages": anthropicMessages,
-            "stream": false
-        ]
-        if let systemPrompt, !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            payload["system"] = systemPrompt
-        }
-        if !tools.isEmpty {
-            payload["tools"] = tools.map { $0.anthropicToolPayload() }
-        }
-
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        let payload = requestPayload(
+            systemPrompt: messages.first(where: { $0.role == .system })?.content.text,
+            messages: messages.compactMap { $0.anthropicMessagePayload() },
+            tools: tools.map { $0.anthropicToolPayload() },
+            stream: false
+        )
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (data, response) = try await session.data(for: request)
@@ -154,6 +146,45 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
+    /// A request with marks for the service's cache: after the tools and instructions, before the
+    /// person's newest message, and at the end, where the next round of the same answer goes on.
+    private func requestPayload(systemPrompt: String?, messages: [[String: Any]], tools: [[String: Any]], stream: Bool) -> [String: Any] {
+        let room = stream ? AIContextBudget(window: contextWindowSize).answerRoom : 16_000
+        var payload: [String: Any] = [
+            "model": currentModel,
+            "max_tokens": min(AIModelLimits.longestAnswer(of: .anthropic, model: currentModel) ?? 8_192, room),
+            "stream": stream
+        ]
+        if let systemPrompt, !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["system"] = [["type": "text", "text": systemPrompt, "cache_control": ["type": "ephemeral"]] as [String: Any]]
+        }
+        if !tools.isEmpty { payload["tools"] = tools }
+        let effort = AIProviderConfiguration.fromUserDefaults().effort(for: .anthropic)
+        if !effort.isEmpty { payload["output_config"] = ["effort": effort] }
+        var messages = messages
+        let question = messages.lastIndex { $0["role"] as? String == "user" && !Self.isToolResult($0) } ?? 0
+        for index in Set([question - 1, messages.count - 1]) where messages.indices.contains(index) {
+            messages[index] = Self.marked(messages[index])
+        }
+        payload["messages"] = messages
+        return payload
+    }
+
+    private static func isToolResult(_ message: [String: Any]) -> Bool {
+        (message["content"] as? [[String: Any]])?.contains { $0["type"] as? String == "tool_result" } ?? false
+    }
+
+    private static func marked(_ message: [String: Any]) -> [String: Any] {
+        var message = message
+        var blocks = message["content"] as? [[String: Any]] ?? [["type": "text", "text": message["content"] as? String ?? ""]]
+        // Neither empty text nor reasoning takes a mark.
+        guard let last = blocks.last, let type = last["type"] as? String, !type.hasSuffix("thinking"),
+              type != "text" || (last["text"] as? String)?.isEmpty == false else { return message }
+        blocks[blocks.count - 1]["cache_control"] = ["type": "ephemeral"]
+        message["content"] = blocks
+        return message
+    }
+
     private func requestStreamingCompletion(
         messages: [AIMessage],
         tools: [AIToolDefinition],
@@ -170,9 +201,14 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         var messageHistory = messages.compactMap { $0.anthropicMessagePayload() }
         var accumulatedText = ""
         var executedToolCalls: [AIToolCall] = []
+        let room = roomWithinAnswer(instructions: systemPrompt ?? "", tools: tools)
 
-        for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+        for round in 1...AIAgentLoopControl.maxToolLoopIterations {
             if Task.isCancelled { throw AIProviderError.cancelled }
+            if AIToolHistoryTrimmer.trim(&messageHistory, toFit: room) {
+                // Reasoning is only valid with the messages it was written after.
+                messageHistory = messageHistory.map(Self.withoutReasoning)
+            }
 
             let turn: StreamedTurn
             do {
@@ -183,6 +219,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                     systemPrompt: systemPrompt,
                     messagesPayload: messageHistory,
                     tools: tools,
+                    mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
                     eagerInputStreaming: true,
                     continuation: continuation
                 )
@@ -195,6 +232,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                         systemPrompt: systemPrompt,
                         messagesPayload: messageHistory,
                         tools: tools,
+                        mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
                         eagerInputStreaming: false,
                         continuation: continuation
                     )
@@ -215,8 +253,8 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                     }
                     return (accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines), executedToolCalls)
                 }
-                if turn.stopReason == "tool_use" {
-                    return (accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines), executedToolCalls)
+                if turn.stopReason == "refusal", accumulatedText.isEmpty {
+                    throw AIProviderError.refused
                 }
                 return (accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines), executedToolCalls)
             }
@@ -253,7 +291,14 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
             }
         }
 
-        throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+        throw AIProviderError.incomplete
+    }
+
+    private static func withoutReasoning(_ message: [String: Any]) -> [String: Any] {
+        guard let blocks = message["content"] as? [[String: Any]] else { return message }
+        var message = message
+        message["content"] = blocks.filter { !["thinking", "redacted_thinking"].contains($0["type"] as? String) }
+        return message
     }
 
     private func streamOneTurn(
@@ -263,6 +308,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         systemPrompt: String?,
         messagesPayload: [[String: Any]],
         tools: [AIToolDefinition],
+        mayCallTools: Bool,
         eagerInputStreaming: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> StreamedTurn {
@@ -274,22 +320,15 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
 
-        var payload: [String: Any] = [
-            "model": model,
-            "max_tokens": 4096,
-            "messages": messagesPayload,
-            "stream": true
-        ]
-        if let systemPrompt, !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            payload["system"] = systemPrompt
-        }
-        if !tools.isEmpty {
-            payload["tools"] = anthropicToolsPayload(
-                from: tools,
-                eagerInputStreaming: eagerInputStreaming
-            )
-        }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        var payload = requestPayload(
+            systemPrompt: systemPrompt,
+            messages: messagesPayload,
+            tools: anthropicToolsPayload(from: tools, eagerInputStreaming: eagerInputStreaming),
+            stream: true
+        )
+        // After this many rounds the model has to say what it has.
+        if !mayCallTools, !tools.isEmpty { payload["tool_choice"] = ["type": "none"] }
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (bytes, response) = try await session.bytes(for: request)
@@ -312,6 +351,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
             var lineBuffer: [UInt8] = []
 
             var textByIndex: [Int: String] = [:]
+            var reasoning: [Int: [String: Any]] = [:]
             var toolAccumulators: [Int: ToolUseAccumulator] = [:]
             var finalizedToolUses: [Int: FinalizedToolUse] = [:]
             var streamedText = ""
@@ -330,6 +370,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                         currentEventName: &currentEventName,
                         dataLines: &dataLines,
                         textByIndex: &textByIndex,
+                        reasoning: &reasoning,
                         hiddenTextFilter: &hiddenTextFilter,
                         lastVisibleTextIndex: &lastVisibleTextIndex,
                         toolAccumulators: &toolAccumulators,
@@ -350,6 +391,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                     currentEventName: &currentEventName,
                     dataLines: &dataLines,
                     textByIndex: &textByIndex,
+                    reasoning: &reasoning,
                     hiddenTextFilter: &hiddenTextFilter,
                     lastVisibleTextIndex: &lastVisibleTextIndex,
                     toolAccumulators: &toolAccumulators,
@@ -366,6 +408,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 currentEventName: &currentEventName,
                 dataLines: &dataLines,
                 textByIndex: &textByIndex,
+                reasoning: &reasoning,
                 hiddenTextFilter: &hiddenTextFilter,
                 lastVisibleTextIndex: &lastVisibleTextIndex,
                 toolAccumulators: &toolAccumulators,
@@ -412,7 +455,8 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
 
             let assistantPayload = buildAssistantMessagePayload(
                 textByIndex: textByIndex,
-                toolUsesByIndex: finalizedToolUses
+                toolUsesByIndex: finalizedToolUses,
+                reasoning: reasoning
             )
 
             return StreamedTurn(
@@ -487,6 +531,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         currentEventName: inout String?,
         dataLines: inout [String],
         textByIndex: inout [Int: String],
+        reasoning: inout [Int: [String: Any]],
         hiddenTextFilter: inout AIHiddenTagFilter,
         lastVisibleTextIndex: inout Int?,
         toolAccumulators: inout [Int: ToolUseAccumulator],
@@ -500,6 +545,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 eventName: currentEventName,
                 dataLines: &dataLines,
                 textByIndex: &textByIndex,
+                reasoning: &reasoning,
                 hiddenTextFilter: &hiddenTextFilter,
                 lastVisibleTextIndex: &lastVisibleTextIndex,
                 toolAccumulators: &toolAccumulators,
@@ -530,6 +576,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         eventName: String?,
         dataLines: inout [String],
         textByIndex: inout [Int: String],
+        reasoning: inout [Int: [String: Any]],
         hiddenTextFilter: inout AIHiddenTagFilter,
         lastVisibleTextIndex: inout Int?,
         toolAccumulators: inout [Int: ToolUseAccumulator],
@@ -561,6 +608,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                   let blockType = contentBlock["type"] as? String else {
                 return
             }
+            if ["thinking", "redacted_thinking"].contains(blockType) { reasoning[index] = contentBlock }
             if blockType == "tool_use" {
                 let id = (contentBlock["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let name = (contentBlock["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -588,6 +636,11 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 lastVisibleTextIndex = index
                 continuation.yield(.textDelta(visible))
                 return
+            }
+
+            for (type, field) in [("thinking_delta", "thinking"), ("signature_delta", "signature")] where deltaType == type {
+                let written = reasoning[index]?[field] as? String ?? ""
+                reasoning[index]?[field] = written + (delta[field] as? String ?? "")
             }
 
             if deltaType == "input_json_delta" {
@@ -694,13 +747,16 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
 
     private func buildAssistantMessagePayload(
         textByIndex: [Int: String],
-        toolUsesByIndex: [Int: FinalizedToolUse]
+        toolUsesByIndex: [Int: FinalizedToolUse],
+        reasoning: [Int: [String: Any]]
     ) -> [String: Any]? {
-        let allIndexes = Set(textByIndex.keys).union(toolUsesByIndex.keys).sorted()
-        guard !allIndexes.isEmpty else { return nil }
+        let allIndexes = Set(textByIndex.keys).union(toolUsesByIndex.keys).union(reasoning.keys).sorted()
+        guard !textByIndex.isEmpty || !toolUsesByIndex.isEmpty else { return nil }
 
         var content: [[String: Any]] = []
         for index in allIndexes {
+            // The model goes on from its own reasoning, which it gets back as it came.
+            if let block = reasoning[index] { content.append(block) }
             if let text = textByIndex[index],
                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 content.append([

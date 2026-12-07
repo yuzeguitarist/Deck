@@ -119,17 +119,10 @@ actor AIContextNoteService {
 
         let selected = Array(active.prefix(maxInjectedIndexEntries))
         var lines: [String] = []
-        lines.append("<session_context_index>")
-        lines.append("Durable task/project context stored on device (encrypted). Summary only — full body is NOT included. Call read_session_context with context_id when you need the full text.")
-        lines.append("Naming: context_id is a storage UUID, not the current chat thread id.")
+        lines.append("Notes about ongoing work you saved, to read with read_session_context when they matter:")
         for entry in selected {
-            lines.append("- context_id: \(entry.id.uuidString)")
-            lines.append("  title: \(entry.title)")
-            lines.append("  source: \(entry.source)")
-            lines.append("  created_at: \(ioDateFormatter.string(from: entry.createdAt))")
-            lines.append("  expires_at: \(ioDateFormatter.string(from: entry.expiresAt))")
+            lines.append("- \(entry.title): \(entry.source) (context_id \(entry.id.uuidString), saved \(entry.createdAt.formatted(.iso8601.year().month().day())))")
         }
-        lines.append("</session_context_index>")
         return lines.joined(separator: "\n")
     }
 

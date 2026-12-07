@@ -29,7 +29,7 @@ struct AIProviderCallContext: Sendable {
     }
 }
 
-protocol AIProviderProtocol {
+protocol AIProviderProtocol: Sendable {
     var providerType: AIProviderType { get }
     var name: String { get }
     var currentModel: String { get }
@@ -113,32 +113,81 @@ enum AIProviderError: LocalizedError {
     case invalidBaseURL(String)
     case invalidResponse(String)
     case network(Error)
+    /// The status and what the server sent with it.
     case httpStatus(Int, String)
     case cancelled
+    /// The answer ended before it was complete.
+    case incomplete
+    /// The model's safeguards declined to answer.
+    case refused
 
     var errorDescription: String? {
         switch self {
         case .notConfigured(let message):
             return message
         case .invalidBaseURL(let url):
-            return "无效的 API 地址：\(url)"
+            return String(format: NSLocalizedString("无效的 API 地址：%@", comment: "AI error: invalid server address"), url)
         case .invalidResponse(let reason):
-            return "返回数据解析失败：\(reason)"
+            return String(format: NSLocalizedString("看不懂服务器的回复：%@", comment: "AI error: unexpected reply, with details"), reason)
         case .network(let error):
-            return "网络请求失败：\(error.localizedDescription)"
+            return String(format: NSLocalizedString("网络请求失败：%@", comment: "AI error: network failure, with details"), error.localizedDescription)
         case .httpStatus(let code, let body):
-            if body.isEmpty {
-                return "请求失败（HTTP \(code)）"
-            }
-            return "请求失败（HTTP \(code)）：\(body)"
+            let summary = Self.summary(of: code)
+            guard let message = Self.message(in: body) else { return summary }
+            return String(format: NSLocalizedString("%@：%@", comment: "AI error: what happened, then what the server said"), summary, message)
         case .cancelled:
-            return "请求已取消"
+            return NSLocalizedString("请求已取消", comment: "AI error: the request was cancelled")
+        case .incomplete:
+            return NSLocalizedString("回答没有写完就断开了。", comment: "AI error: the answer ended early")
+        case .refused:
+            return NSLocalizedString("模型的安全机制拒绝了这个请求。", comment: "AI error: the model's safeguards declined")
         }
+    }
+
+    private static func summary(of code: Int) -> String {
+        switch code {
+        case 401, 403:
+            return String(format: NSLocalizedString("账户验证没有通过（HTTP %lld）", comment: "AI error: the key or sign-in was refused"), code)
+        case 402:
+            return String(format: NSLocalizedString("账户余额不足（HTTP %lld）", comment: "AI error: the account has no credit left"), code)
+        case 429:
+            return String(format: NSLocalizedString("请求太频繁或额度已用完（HTTP %lld）", comment: "AI error: rate limit or quota"), code)
+        case 500...:
+            return String(format: NSLocalizedString("AI 服务暂时出错（HTTP %lld）", comment: "AI error: the server failed"), code)
+        default:
+            return String(format: NSLocalizedString("请求失败（HTTP %lld）", comment: "AI error: the server refused the request"), code)
+        }
+    }
+
+    /// What a server says about an error, out of the JSON the services wrap it in.
+    nonisolated static func message(in body: String) -> String? {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A page is what a proxy answers with; there is nothing in it for a person to read here.
+        guard !text.isEmpty, !text.hasPrefix("<") else { return nil }
+        func find(in value: Any?) -> String? {
+            switch value {
+            case let text as String: return text.isEmpty ? nil : text
+            case let list as [Any]: return list.lazy.compactMap { find(in: $0) }.first
+            case let fields as [String: Any]: return ["error", "message", "detail", "msg"].lazy.compactMap { find(in: fields[$0]) }.first
+            default: return nil
+            }
+        }
+        let object = try? JSONSerialization.jsonObject(with: Data(text.utf8))
+        return String((object == nil ? text : find(in: object) ?? text).prefix(400))
     }
 }
 
 enum AIAgentLoopControl {
-    static let maxToolLoopIterations = 30
+    /// How often a model may call tools for one answer. In the last round it has to answer.
+    static let maxToolLoopIterations = 50
+}
+
+extension AIProviderProtocol {
+    /// How long the messages of a request may become while one answer calls tools.
+    func roomWithinAnswer(instructions: String, tools: [AIToolDefinition]) -> Int {
+        AIContextBudget(window: contextWindowSize).limitWithinAnswer
+            - AITokenEstimator.estimateTokenCount(for: instructions) - AITokenEstimator.estimateTokenCount(for: tools)
+    }
 }
 
 nonisolated struct AIHiddenTagFilter {

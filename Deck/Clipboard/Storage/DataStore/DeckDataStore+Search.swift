@@ -18,7 +18,7 @@ extension DeckDataStore {
         let normalizedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTypeFilter = (typeFilter?.isEmpty == false) ? typeFilter : nil
         let normalizedTagId = tagId
-        let safeLimit = max(1, min(50, limit))
+        let safeLimit = max(1, min(200, limit))
 
         if normalizedKeyword.isEmpty {
             var filter: Expression<Bool>?

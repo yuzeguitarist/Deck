@@ -25,7 +25,11 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         AIProviderConfiguration.fromUserDefaults().model(for: .ollama)
     }
 
-    var contextWindowSize: Int { 64_000 }
+    /// What the model is loaded with: Ollama takes a few thousand tokens unless it is told otherwise and
+    /// silently drops the beginning of anything longer. Larger windows take memory the Mac may not have.
+    var contextWindowSize: Int {
+        min(AIModelLimits.window(of: .ollama, model: currentModel, usual: 16_384), 32_768)
+    }
 
     var isConfigured: Bool {
         let config = AIProviderConfiguration.fromUserDefaults()
@@ -116,14 +120,16 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         var toolCallCounter = 0
 
         do {
-            for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+            let room = roomWithinAnswer(instructions: "", tools: tools)
+            for round in 1...AIAgentLoopControl.maxToolLoopIterations {
                 if Task.isCancelled { throw AIProviderError.cancelled }
+                AIToolHistoryTrimmer.trim(&messagesPayload, toFit: room)
 
                 let once = try await streamChatOnce(
                     url: url,
                     model: currentModel,
                     messagesPayload: messagesPayload,
-                    tools: tools,
+                    tools: round < AIAgentLoopControl.maxToolLoopIterations ? tools : [],
                     streamToUI: streamToUI,
                     continuation: continuation
                 )
@@ -167,7 +173,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
                 }
             }
 
-            throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+            throw AIProviderError.incomplete
         } catch {
             if error is AIProviderError { throw error }
             if error is CancellationError { throw AIProviderError.cancelled }
@@ -195,12 +201,13 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         var payload: [String: Any] = [
             "model": model,
             "messages": messagesPayload,
-            "stream": true
+            "stream": true,
+            "options": ["num_ctx": contextWindowSize]
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         return try await receiveChatResponse(
             request: request,
@@ -666,6 +673,8 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
 
         return aiMessages.map { message in
             switch message.role {
+            case .user where !message.seenPictures.isEmpty:
+                return ["role": "user", "content": message.serializedTextForProvider(), "images": message.seenPictures.map(\.base64)]
             case .system, .user, .assistant:
                 return message.openAIMessagePayload()
             case .tool:

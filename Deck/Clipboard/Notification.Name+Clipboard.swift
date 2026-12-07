@@ -5,4 +5,6 @@ import AppKit
 extension Notification.Name {
     static let clipboardPauseStateChanged = Notification.Name("clipboardPauseStateChanged")
     static let databaseError = Notification.Name("databaseError")
+    /// A clip is in the history now. The object is the ClipboardItem.
+    static let clipboardItemSaved = Notification.Name("clipboardItemSaved")
 }

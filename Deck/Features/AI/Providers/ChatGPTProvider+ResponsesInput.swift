@@ -17,13 +17,13 @@ extension ChatGPTProvider {
 
             case .user:
                 let text = responseText(for: message)
-                if text.isEmpty { continue }
+                var parts = message.seenPictures.map { ["type": "input_image", "image_url": $0.dataURL] }
+                if !text.isEmpty { parts.insert(["type": "input_text", "text": text], at: 0) }
+                if parts.isEmpty { continue }
                 inputItems.append([
                     "type": "message",
                     "role": "user",
-                    "content": [
-                        ["type": "input_text", "text": text]
-                    ]
+                    "content": parts
                 ])
 
             case .assistant:
@@ -72,9 +72,7 @@ extension ChatGPTProvider {
     }
 
     private func responseText(for message: AIMessage) -> String {
-        let payload = message.openAIMessagePayload()
-        let text = (payload["content"] as? String) ?? ""
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        message.serializedTextForProvider().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func followingToolOutputIDs(in messages: [AIMessage], startIndex: Int) -> Set<String> {

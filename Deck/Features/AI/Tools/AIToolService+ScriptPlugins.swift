@@ -147,7 +147,7 @@ extension AIToolService {
         preparedCall.parameters["plugin_name"] = .string(plugin.name)
         preparedCall.parameters["requires_network"] = .bool(plugin.requiresNetwork)
         preparedCall.parameters["network_authorized"] = .bool(plugin.isNetworkAuthorized)
-        preparedCall.parameters["input_preview"] = .string(makeToolSnippet(from: effectiveInput))
+        preparedCall.parameters["input_preview"] = .string(String(effectiveInput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxToolSnippetCharacters)))
         if let scoped = sourceScope {
             preparedCall.parameters["source_item_id"] = .number(Double(scoped.itemID))
             preparedCall.parameters["source_item_type"] = .string(scoped.type)
@@ -170,12 +170,13 @@ extension AIToolService {
                 ])
                 return AIToolExecutionResult(toolCall: updated, outputText: hint)
             }
-            let approved = await requestApprovalIfNeeded(for: preparedCall)
+            let approved = await mayRun(preparedCall, risk: .destroys)
             guard approved else {
                 var updated = preparedCall
                 updated.approved = false
                 updated.result = .object([
                     "ok": .bool(false),
+                    "denied": .bool(true),
                     "error": .string(NSLocalizedString("用户拒绝网络权限授权", comment: "AI tool run plugin: user denied network permission"))
                 ])
                 return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消执行：未获得网络权限授权。", comment: "AI tool run plugin cancelled due to denied network permission"))
@@ -267,12 +268,13 @@ extension AIToolService {
             )
         }
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: draft.overwrite ? .destroys : .changes)
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消添加脚本插件", comment: "AI tool create plugin cancelled by user"))
             ])
             return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消添加 JavaScript 脚本插件。", comment: "AI tool create plugin cancelled summary"))
@@ -349,12 +351,13 @@ extension AIToolService {
             )
         }
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: .changes)
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消修改脚本插件", comment: "AI tool modify plugin cancelled by user"))
             ])
             return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消修改 JavaScript 脚本插件。", comment: "AI tool modify plugin cancelled summary"))
@@ -424,12 +427,13 @@ extension AIToolService {
         approvalCall.parameters["plugin_name"] = .string(draft.pluginName)
         approvalCall.parameters["plugin_path"] = .string(draft.pluginPath)
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: .destroys)
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消删除脚本插件", comment: "AI tool delete plugin cancelled by user"))
             ])
             return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消删除 JavaScript 脚本插件。", comment: "AI tool delete plugin cancelled summary"))

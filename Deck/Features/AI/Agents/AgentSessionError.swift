@@ -12,6 +12,8 @@ nonisolated enum AgentSessionError: LocalizedError, Equatable {
     case notResponding(AgentCLITool)
     /// The agent's process ended during the turn.
     case exited(AgentCLITool, String)
+    /// The agent takes no pictures.
+    case cannotSee(AgentCLITool)
 
     var errorDescription: String? {
         switch self {
@@ -30,6 +32,8 @@ nonisolated enum AgentSessionError: LocalizedError, Equatable {
         case .exited(let tool, let detail):
             let message = String(format: NSLocalizedString("%@ 意外退出了。", comment: "AI agent: the command-line tool exited during a reply"), tool.displayName)
             return detail.isEmpty ? message : message + "\n" + detail
+        case .cannotSee(let tool):
+            return String(format: NSLocalizedString("%@ 看不了图片。", comment: "AI agent: the command-line tool takes no pictures"), tool.displayName)
         }
     }
 

@@ -34,6 +34,7 @@ actor ACPSession: AgentSession {
     /// While the agent replays a loaded session's history, which Deck already shows.
     private var loading = false
     private var canLoad = false
+    private var takesPictures = false
     private var runningModel = ""
     private var turn: Turn?
 
@@ -76,11 +77,12 @@ actor ACPSession: AgentSession {
     private func runTurn(_ request: AgentTurnRequest, onEvent: @escaping @Sendable (AgentEvent) -> Void) async throws -> AgentTurnEnd {
         try await open(model: request.model)
         guard let agentSessionID else { throw AgentSessionError.couldNotStart(tool, "") }
+        guard request.pictures.isEmpty || takesPictures else { throw AgentSessionError.cannotSee(tool) }
         turn = Turn(onEvent: onEvent)
         watchFirstResponse()
         let reply: Reply
         do {
-            reply = try await send("session/prompt", ACP.promptParams(sessionID: agentSessionID, text: request.text), timeout: nil)
+            reply = try await send("session/prompt", ACP.promptParams(sessionID: agentSessionID, text: request.text, pictures: request.pictures), timeout: nil)
         } catch {
             let ended = turn
             turn = nil
@@ -150,6 +152,7 @@ actor ACPSession: AgentSession {
             throw AgentSessionError.couldNotStart(tool, error.message)
         }
         canLoad = (reply.result["agentCapabilities"] as? [String: Any])?["loadSession"] as? Bool ?? false
+        takesPictures = ACP.takesPictures(reply.result)
     }
 
     private func openSession(modelID: String) async throws {

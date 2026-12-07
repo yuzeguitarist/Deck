@@ -18,22 +18,23 @@ struct AIToolExecutionContext: Sendable {
     }
 
     let mode: Mode
-    let autoApprove: Bool
+    let permissions: AIPermissionMode
     let scopedSource: AIToolScopedSource?
     let conversationID: UUID?
     let memoryTurnID: UUID?
-    let approvalHandler: (@Sendable (AIToolCall) async -> Bool)?
+    let approvalHandler: AIToolApprovalHandler?
 
     static let chat = chatContext()
 
     static func chatContext(
+        permissions: AIPermissionMode = .ask,
         conversationID: UUID? = nil,
         memoryTurnID: UUID? = nil,
-        approvalHandler: (@Sendable (AIToolCall) async -> Bool)? = nil
+        approvalHandler: AIToolApprovalHandler? = nil
     ) -> AIToolExecutionContext {
         AIToolExecutionContext(
             mode: .chat,
-            autoApprove: false,
+            permissions: permissions,
             scopedSource: nil,
             conversationID: conversationID,
             memoryTurnID: memoryTurnID,
@@ -44,7 +45,7 @@ struct AIToolExecutionContext: Sendable {
     static func smartRule(source: AIToolScopedSource) -> AIToolExecutionContext {
         AIToolExecutionContext(
             mode: .smartRule,
-            autoApprove: true,
+            permissions: .full,
             scopedSource: source,
             conversationID: nil,
             memoryTurnID: nil,

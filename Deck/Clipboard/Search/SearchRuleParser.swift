@@ -65,13 +65,13 @@ enum SearchRuleParser {
 
     /// AI search input parsing:
     /// 1) First support existing marker tokens (inserted by the UI)
-    /// 2) Then parse rules in plain text such as `/app:` `/date:` `/-type:`
+    /// 2) Then parse rules in plain text such as `/app:` `/date:` `/-type:`, with or without the slash
     static func parseForAISearchText(_ query: String) -> ParsedSearchQuery {
         let markerParsed = parse(query)
-        let slashParsed = parseSlashRules(markerParsed.keyword)
+        let typedParsed = parseTypedRules(markerParsed.keyword)
         return ParsedSearchQuery(
-            keyword: slashParsed.keyword,
-            ruleFilters: markerParsed.ruleFilters.merged(with: slashParsed.ruleFilters)
+            keyword: typedParsed.keyword,
+            ruleFilters: markerParsed.ruleFilters.merged(with: typedParsed.ruleFilters)
         )
     }
 
@@ -82,7 +82,9 @@ enum SearchRuleParser {
         return filters
     }
 
-    private static func parseSlashRules(_ query: String) -> ParsedSearchQuery {
+    /// Without a slash the value has to follow at once and mean something: `app:Safari` is a rule,
+    /// `type: urgent` and `type:text/html` are words.
+    private static func parseTypedRules(_ query: String) -> ParsedSearchQuery {
         var filters = SearchRuleFilters()
         var keywordChars: [Character] = []
 
@@ -90,13 +92,12 @@ enum SearchRuleParser {
         var i = 0
         while i < chars.count {
             let hasBoundary = (i == 0 || chars[i - 1].isWhitespace)
-            if chars[i] == "/", hasBoundary,
-               let match = matchPrefix(at: i + 1, in: chars, requiresBoundary: false) {
+            let prefixStart = chars[i] == "/" ? i + 1 : i
+            if hasBoundary, let match = matchPrefix(at: prefixStart, in: chars, requiresBoundary: false) {
                 let kind = match.kind
-                let prefixLen = match.length
-                var j = i + 1 + prefixLen
+                var j = prefixStart + match.length
 
-                while j < chars.count, chars[j].isWhitespace {
+                while prefixStart > i, j < chars.count, chars[j].isWhitespace {
                     j += 1
                 }
 
@@ -115,9 +116,11 @@ enum SearchRuleParser {
                     endIndex = extended.endIndex
                 }
 
-                apply(kind: kind, value: value, filters: &filters)
-                i = endIndex
-                continue
+                if prefixStart > i || !self.filters(for: kind, value: value).isEmpty {
+                    apply(kind: kind, value: value, filters: &filters)
+                    i = endIndex
+                    continue
+                }
             }
 
             keywordChars.append(chars[i])

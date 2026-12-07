@@ -51,8 +51,10 @@ extension ChatGPTProvider {
 
         do {
             // Follows the codex-rs Responses API approach: function_call -> execute -> send back function_call_output
-            for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+            let room = roomWithinAnswer(instructions: instructions, tools: tools)
+            for round in 1...AIAgentLoopControl.maxToolLoopIterations {
                 if Task.isCancelled { throw AIProviderError.cancelled }
+                AIToolHistoryTrimmer.trim(&inputItems, toFit: room)
 
                 var payload: [String: Any] = [
                     "model": selected.model,
@@ -72,9 +74,9 @@ extension ChatGPTProvider {
                 }
                 if !tools.isEmpty {
                     payload["tools"] = tools.map { responsesToolPayload(from: $0) }
-                    payload["tool_choice"] = "auto"
+                    payload["tool_choice"] = round < AIAgentLoopControl.maxToolLoopIterations ? "auto" : "none"
                 }
-                let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
+                let payloadData = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
                 let parsed = try await streamResponsesTurnOnceWithRetry(
                     url: url,
@@ -110,7 +112,7 @@ extension ChatGPTProvider {
                 }
             }
 
-            throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+            throw AIProviderError.incomplete
         } catch {
             if error is AIProviderError || error is AIOAuthError { throw error }
             throw AIProviderError.network(error)
@@ -232,7 +234,7 @@ extension ChatGPTProvider {
 
         if let providerError = error as? AIProviderError {
             switch providerError {
-            case .cancelled, .notConfigured, .invalidBaseURL:
+            case .cancelled, .incomplete, .refused, .notConfigured, .invalidBaseURL:
                 return false
             case .httpStatus(let code, _):
                 return [408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524].contains(code)

@@ -109,4 +109,9 @@ struct DeckTag: Identifiable, Equatable, Codable {
             DeckTag(id: DeckTag.importantTagId, name: String(localized: "重要"), color: .red, isSystem: true)
         ]
     }
+
+    /// The tags an item can be given: the person's own, and Important.
+    static var assignableTags: [DeckTag] {
+        (systemTags + DeckUserDefaults.userTags).filter { !$0.isSystem || $0.isImportant }
+    }
 }

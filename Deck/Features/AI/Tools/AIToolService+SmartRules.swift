@@ -348,12 +348,13 @@ extension AIToolService {
         approvalCall.parameters["smart_rule_preview"] = smartRulePreviewPayload(from: preview)
         approvalCall.parameters["smart_rule_change_summary"] = .array(changeSummary.map(AIJSONValue.string))
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: risk(of: updatedRule))
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消修改智能规则", comment: "AI tool modify smart rule cancelled by user"))
             ])
             return AIToolExecutionResult(
@@ -428,12 +429,13 @@ extension AIToolService {
         approvalCall.parameters["action_count"] = .number(Double(rule.actions.count))
         approvalCall.parameters["smart_rule_preview"] = smartRulePreviewPayload(from: preview)
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: .destroys)
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消删除智能规则", comment: "AI tool delete smart rule cancelled by user"))
             ])
             return AIToolExecutionResult(
@@ -502,12 +504,13 @@ extension AIToolService {
         approvalCall.parameters["contains_network_plugin"] = .bool(preview.containsNetworkPlugin)
         approvalCall.parameters["smart_rule_preview"] = smartRulePreviewPayload(from: preview)
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
+        let approved = await mayRun(approvalCall, risk: risk(of: rule))
         guard approved else {
             var updated = approvalCall
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
+                "denied": .bool(true),
                 "error": .string(NSLocalizedString("用户取消创建智能规则", comment: "AI tool create smart rule cancelled by user"))
             ])
             return AIToolExecutionResult(

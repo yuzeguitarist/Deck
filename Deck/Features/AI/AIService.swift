@@ -16,41 +16,22 @@ final class AIService {
             guard contextWindowSize > 0 else { return 0 }
             return min(max(Double(estimatedTokens) / Double(contextWindowSize), 0), 1)
         }
-
-        var usagePercent: Int {
-            Int((usageRatio * 100).rounded())
-        }
-
-        var usagePercentText: String {
-            let percentValue = usageRatio * 100
-            if percentValue < 0.05 {
-                return "0%"
-            }
-            if percentValue < 10 {
-                return String(format: "%.1f%%", percentValue)
-            }
-            return "\(usagePercent)%"
-        }
     }
 
-    private let conversationStore: AIConversationStore
+    let conversationStore: AIConversationStore
     let toolService: AIToolService
     let skillRuntimeService: AISkillRuntimeService
     let memoryService: AIMemoryService
     private var providerCache: [AIProviderType: AIProviderProtocol] = [:]
     private var cachedLocalAIClient: LocalAIClient = .ollama
-    private var activeStreamTask: Task<Void, Never>?
-    private var activeStreamID: UUID?
+    /// The answer being written in each chat. Chats answer side by side; a new message in a chat ends its answer.
+    private var answers: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
 
     private init() {
         self.conversationStore = .shared
         self.toolService = .shared
         self.skillRuntimeService = .shared
         self.memoryService = .shared
-    }
-
-    var hasActiveRequest: Bool {
-        activeStreamTask != nil
     }
 
     /// Gets the agent of a plan that runs through a command-line tool ready before a new chat's
@@ -60,8 +41,10 @@ final class AIService {
         agent.prepareForNewChat(standingInstructions: standingInstructions(for: agent.providerType), tools: defaultTools())
     }
 
-    func defaultTools() -> [AIToolDefinition] {
-        toolService.defaultToolDefinitions()
+    func defaultTools(_ names: Set<String>? = nil) -> [AIToolDefinition] {
+        let all = toolService.defaultToolDefinitions()
+        guard let names else { return all }
+        return all.filter { names.contains($0.name) }
     }
 
     func listConversations(
@@ -84,6 +67,8 @@ final class AIService {
     }
 
     func deleteConversation(id: UUID) async throws {
+        // An answer still being written would save the chat again.
+        await cancelAnswer(in: id)?.value
         try await conversationStore.delete(id: id)
         await AgentSessionPool.shared.forget(conversation: id)
         CursorWorkspace.remove(id)
@@ -93,362 +78,141 @@ final class AIService {
         try await conversationStore.rename(id: id, newTitle: newTitle)
     }
 
-    func compactConversationForDeckClip(
-        id: UUID,
-        validateBeforeSave: () throws -> Void
-    ) async throws -> AIConversation? {
+    /// Summarizes the older part of a chat now, with what to pay attention to if the person said so;
+    /// nil when there is nothing to summarize.
+    func compactConversation(id: UUID, focus: String? = nil) async throws -> AIConversation? {
         try Task.checkCancellation()
         let provider = configuredProvider()
         guard provider.isConfigured else {
-            throw AIProviderError.notConfigured("当前提供商未完成配置，请先在 AI 设置中检查。")
+            throw AIProviderError.notConfigured(NSLocalizedString("当前提供商未完成配置，请先在 AI 设置中检查。", comment: "Smart Rule error: provider not configured"))
         }
-
-        let (storedConversation, revision) = try await conversationStore.loadConversationForCompaction(id: id)
-        var workingConversation = storedConversation
-        workingConversation.messages = await Self.normalizedConversationMessagesAsync(
-            workingConversation.messages
-        )
-        try Task.checkCancellation()
-        workingConversation.provider = provider.providerType
-        workingConversation.model = provider.currentModel
-
-        let promptSeed = workingConversation.lastUserBodyText ?? workingConversation.title
-        let systemPrompt = await makeSystemPrompt(
-            for: promptSeed,
-            providerType: provider.providerType
-        )
-        try Task.checkCancellation()
-
-        guard let result = try await AICompactService.shared.compactConversation(
-            workingConversation,
-            systemPrompt: systemPrompt,
-            provider: provider
-        ) else {
-            return nil
-        }
-
-        workingConversation.appendCompactBoundary(result.boundary)
-        try validateBeforeSave()
-        try await conversationStore.saveConversation(workingConversation, replacing: revision)
-        return workingConversation
-    }
-
-    func estimateContextUsageSnapshot(for conversation: AIConversation?) async -> ContextUsageSnapshot {
-        let provider = configuredProvider()
-        var workingConversation = conversation
-            ?? AIConversation(
-                provider: provider.providerType,
-                model: provider.currentModel,
-                messages: []
-            )
-
-        workingConversation.provider = provider.providerType
-        workingConversation.model = provider.currentModel
-
-        let emptySnapshot = ContextUsageSnapshot(
-            estimatedTokens: 0,
-            contextWindowSize: provider.contextWindowSize
-        )
-        guard !workingConversation.messages.isEmpty, !Task.isCancelled else { return emptySnapshot }
-
-        let promptSeed = workingConversation.lastUserBodyText ?? ""
-        let systemPrompt = await makeSystemPrompt(for: promptSeed, providerType: provider.providerType)
-        guard !Task.isCancelled else { return emptySnapshot }
-        let outboundMessages = AICompactService.shared.buildOutboundMessages(
-            for: workingConversation,
-            systemPrompt: systemPrompt
-        )
-        let totalEstimatedTokens = await AITokenEstimator.estimateContextTokens(for: outboundMessages)
-        guard !Task.isCancelled else { return emptySnapshot }
-
-        return ContextUsageSnapshot(
-            estimatedTokens: totalEstimatedTokens,
-            contextWindowSize: provider.contextWindowSize
-        )
-    }
-
-    func sendUserMessage(
-        text: String,
-        attachment: AIMessageAttachment? = nil,
-        in conversation: AIConversation?,
-        approvalHandler: (@Sendable (AIToolCall) async -> Bool)? = nil
-    ) async throws -> (conversation: AIConversation, stream: AsyncThrowingStream<AIStreamEvent, Error>) {
-        try await sendUserMessage(
-            text: text,
-            attachments: attachment.map { [$0] } ?? [],
-            in: conversation,
-            approvalHandler: approvalHandler
-        )
-    }
-
-    func sendUserMessage(
-        text: String,
-        attachments: [AIMessageAttachment],
-        in conversation: AIConversation?,
-        approvalHandler: (@Sendable (AIToolCall) async -> Bool)? = nil
-    ) async throws -> (conversation: AIConversation, stream: AsyncThrowingStream<AIStreamEvent, Error>) {
-        try Task.checkCancellation()
-        let provider = configuredProvider()
-        guard provider.isConfigured else {
-            throw AIProviderError.notConfigured("当前提供商未完成配置，请先在 AI 设置中检查。")
-        }
-
-        var conversation = conversation
-            ?? AIConversation(
-                provider: provider.providerType,
-                model: provider.currentModel,
-                messages: []
-            )
+        var (conversation, revision) = try await conversationStore.loadConversationForCompaction(id: id)
         conversation.messages = await Self.normalizedConversationMessagesAsync(conversation.messages)
-        try Task.checkCancellation()
-
-        let userMessage = AIMessage.user(text: text, attachments: attachments)
         conversation.provider = provider.providerType
         conversation.model = provider.currentModel
-        conversation.append(userMessage)
-        try await conversationStore.saveConversation(conversation)
-
-        try Task.checkCancellation()
-        let systemPromptParts = await makeSystemPromptParts(for: text, providerType: provider.providerType)
-        let finalSystemPrompt = Self.systemPrompt(systemPromptParts)
-        try Task.checkCancellation()
-
-        let memoryTurnID = UUID()
-        let executionContext = AIToolExecutionContext.chatContext(
-            conversationID: conversation.id,
-            memoryTurnID: memoryTurnID,
-            approvalHandler: approvalHandler
-        )
-        let providerExecutionContext = AIToolExecutionContext.chatContext(approvalHandler: approvalHandler)
-
-        let streamID = UUID()
-        let wrappedStream = AsyncThrowingStream<AIStreamEvent, Error> { continuation in
-            let seedConversation = conversation
-            let provider = provider
-            let finalSystemPrompt = finalSystemPrompt
-
-            let streamTask = Task(priority: .userInitiated) {
-                defer { self.clearActiveRequestIfCurrent(streamID) }
-                var workingConversation = seedConversation
-                var assistantText = ""
-                var collectedToolCalls: [AIToolCall] = []
-                var collectedToolMessages: [AIMessage] = []
-
-                do {
-                    try Task.checkCancellation()
-                    await self.memoryService.beginTurn(memoryTurnID)
-                    await AIContextNoteService.shared.beginTurn(memoryTurnID)
-                    defer {
-                        Task.detached(priority: .utility) {
-                            await AIMemoryService.shared.endTurn(memoryTurnID)
-                            await AIContextNoteService.shared.endTurn(memoryTurnID)
-                        }
-                    }
-                    try Task.checkCancellation()
-                    let prepared = try await self.prepareOutboundMessages(
-                        for: workingConversation,
-                        systemPrompt: finalSystemPrompt,
-                        provider: provider,
-                        continuation: continuation
-                    )
-                    try Task.checkCancellation()
-                    workingConversation = prepared.conversation
-
-                    let baseStream = try await self.toolService.withExecutionContext(providerExecutionContext) {
-                        try Task.checkCancellation()
-                        return provider.sendMessage(
-                            messages: prepared.outboundMessages,
-                            tools: self.defaultTools(),
-                            stream: true,
-                            context: AIProviderCallContext(
-                                codexSessionID: workingConversation.id,
-                                conversationID: workingConversation.id,
-                                standingInstructions: systemPromptParts.standing,
-                                turnContext: systemPromptParts.turnContext
-                            )
-                        )
-                    }
-
-                    for try await event in baseStream {
-                        if Task.isCancelled {
-                            throw AIProviderError.cancelled
-                        }
-
-                        switch event {
-                        case .textDelta(let delta):
-                            assistantText.append(contentsOf: delta)
-                            continuation.yield(.textDelta(delta))
-                            await Task.yield()
-
-                        case .toolCall(let call):
-                            if call.result != nil || call.approved != nil {
-                                collectedToolCalls.append(call)
-                                if let outputText = Self.toolResultText(from: call) {
-                                    collectedToolMessages.append(
-                                        AIMessage.tool(toolCallId: call.id, text: outputText)
-                                    )
-                                }
-                                continuation.yield(.toolCall(call))
-                                await Task.yield()
-                            } else {
-                                continuation.yield(.toolCall(call))
-                                await Task.yield()
-
-                                let execution = try await self.toolService.withExecutionContext(executionContext) {
-                                    try Task.checkCancellation()
-                                    return await self.toolService.execute(call)
-                                }
-                                try Task.checkCancellation()
-                                collectedToolCalls.append(execution.toolCall)
-                                collectedToolMessages.append(
-                                    AIMessage.tool(toolCallId: execution.toolCall.id, text: execution.outputText)
-                                )
-                                continuation.yield(.toolCall(execution.toolCall))
-                                await Task.yield()
-                            }
-
-                        case .done(let doneMessage):
-                            var finalMessage = doneMessage
-                            let visibleAssistantText = AIHiddenTagFilter.strip(assistantText)
-                                .trimmingCharacters(in: .whitespacesAndNewlines)
-                            finalMessage.content.text = visibleAssistantText.isEmpty
-                                ? AIHiddenTagFilter.strip(finalMessage.content.text)
-                                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                                : visibleAssistantText
-                            if !collectedToolCalls.isEmpty {
-                                finalMessage.content.toolCalls = collectedToolCalls
-                            }
-
-                            var updatedConversation = workingConversation
-                            if collectedToolCalls.isEmpty {
-                                updatedConversation.messages.append(finalMessage)
-                            } else {
-                                var toolDispatchMessage = AIMessage.assistant(text: "", format: finalMessage.content.format ?? .markdown)
-                                toolDispatchMessage.content.toolCalls = collectedToolCalls
-                                updatedConversation.messages.append(toolDispatchMessage)
-                                if !collectedToolMessages.isEmpty {
-                                    updatedConversation.messages.append(contentsOf: collectedToolMessages)
-                                }
-
-                                var visibleAssistantMessage = finalMessage
-                                visibleAssistantMessage.content.toolCalls = nil
-                                updatedConversation.messages.append(visibleAssistantMessage)
-                            }
-                            updatedConversation.updatedAt = Date()
-                            try await self.conversationStore.saveConversation(updatedConversation)
-                            continuation.yield(.conversationUpdated(updatedConversation))
-                            continuation.yield(.done(finalMessage))
-                            continuation.finish()
-
-                        case .error(let error):
-                            continuation.yield(.error(error))
-                            await Task.yield()
-                        case .conversationUpdated, .compacting, .compactCompleted:
-                            continue
-                        }
-                    }
-                    continuation.finish(throwing: Task.isCancelled ? AIProviderError.cancelled : nil)
-                } catch {
-                    continuation.finish(throwing: Task.isCancelled ? AIProviderError.cancelled : error)
-                }
-            }
-
-            self.activeStreamTask?.cancel()
-            self.activeStreamID = streamID
-            self.activeStreamTask = streamTask
-            continuation.onTermination = { termination in
-                if case .cancelled = termination { streamTask.cancel() }
-            }
-        }
-
-        return (conversation, wrappedStream)
+        let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
+        guard let compacted = try await compactor.summarized(conversation, focus: focus ?? "") else { return nil }
+        try await conversationStore.saveConversation(compacted, replacing: revision)
+        return compacted
     }
 
-    private func prepareOutboundMessages(
-        for conversation: AIConversation,
-        systemPrompt: String,
+    /// How much of what fits into the model's context a chat takes.
+    func estimateContextUsageSnapshot(for conversation: AIConversation?) async -> ContextUsageSnapshot {
+        let provider = configuredProvider()
+        let budget = AIContextBudget(window: provider.contextWindowSize)
+        guard let conversation, !conversation.messages.isEmpty else {
+            return ContextUsageSnapshot(estimatedTokens: 0, contextWindowSize: budget.limit)
+        }
+        let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
+        let size = await Task.detached { compactor.size(of: conversation) }.value
+        return ContextUsageSnapshot(estimatedTokens: size, contextWindowSize: budget.limit)
+    }
+
+    private func compactor(for provider: AIProviderProtocol, instructions: String, tools: [AIToolDefinition], window: Int? = nil) -> AICompactService {
+        AICompactService(
+            budget: AIContextBudget(window: window ?? provider.contextWindowSize),
+            overhead: AITokenEstimator.estimateTokenCount(for: instructions) + AITokenEstimator.estimateTokenCount(for: tools)
+        ) { instructions, request in
+            try await Self.answer(to: request, instructions: instructions, provider: provider)
+        }
+    }
+
+    private static func answer(to request: String, instructions: String, provider: AIProviderProtocol) async throws -> String {
+        let events = provider.sendMessage(
+            messages: [.system(instructions), .user(text: request)], tools: [], stream: false, context: AIProviderCallContext(codexSessionID: UUID()))
+        var written = ""
+        for try await event in events {
+            switch event {
+            case .textDelta(let text): written += text
+            case .done(let message) where !message.content.text.isEmpty: written = message.content.text
+            default: continue
+            }
+        }
+        return written
+    }
+
+    /// Shortens the chat when it has become too long for the model, and puts together what the model
+    /// is sent. `window` is for when the model turned out to take less than it is known for.
+    func prepare(
+        _ conversation: AIConversation,
+        prompt: (standing: String, turnContext: String),
         provider: AIProviderProtocol,
+        tools: [AIToolDefinition],
+        window: Int? = nil,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
-    ) async throws -> (conversation: AIConversation, outboundMessages: [AIMessage]) {
-        let compactService = AICompactService.shared
-        let originalOutboundMessages = compactService.buildOutboundMessages(
-            for: conversation,
-            systemPrompt: systemPrompt
-        )
-        // A provider that keeps the conversation itself compacts it too.
+    ) async throws -> (conversation: AIConversation, messages: [AIMessage]) {
+        // A provider that keeps the conversation itself also shortens it.
         guard !provider.managesOwnContext else {
-            return (conversation, originalOutboundMessages)
+            let (sent, kept) = await showingPictures(of: conversation, to: provider)
+            return (kept, AICompactService.messages(forAgent: sent, instructions: Self.systemPrompt(prompt)))
         }
-        let estimatedTokens = await AITokenEstimator.estimateContextTokens(for: originalOutboundMessages)
+        let compactor = compactor(for: provider, instructions: prompt.standing + prompt.turnContext, tools: tools, window: window)
+        var conversation = conversation
+        let shortened = try await compactor.shortened(conversation) { continuation.yield(.compacting(attempt: 1)) }
         try Task.checkCancellation()
-
-        guard compactService.shouldCompact(estimatedTokens: estimatedTokens, provider: provider) else {
-            return (conversation, originalOutboundMessages)
+        if let shortened {
+            let boundary = shortened.latestCompactBoundary
+            let isNew = boundary != nil && boundary?.id != conversation.latestCompactBoundary?.id
+            conversation = shortened
+            try await conversationStore.saveConversation(conversation)
+            continuation.yield(.conversationUpdated(conversation))
+            if let boundary, isNew { continuation.yield(.compactCompleted(boundary)) }
         }
-
-        var currentConversation = conversation
-        let maxAttempts = 2
-        var attempt = 1
-
-        while attempt <= maxAttempts {
-            try Task.checkCancellation()
-            continuation.yield(.compacting(attempt: attempt))
-            do {
-                guard let result = try await compactService.compactConversation(
-                    currentConversation,
-                    systemPrompt: systemPrompt,
-                    provider: provider
-                ) else {
-                    continuation.yield(.compacting(attempt: 0))
-                    return (currentConversation, originalOutboundMessages)
-                }
-
-                try Task.checkCancellation()
-                currentConversation.appendCompactBoundary(result.boundary)
-                try await conversationStore.saveConversation(currentConversation)
-                continuation.yield(.conversationUpdated(currentConversation))
-                continuation.yield(.compactCompleted(result.boundary))
-                return (currentConversation, result.outboundMessages)
-            } catch AIProviderError.cancelled {
-                throw AIProviderError.cancelled
-            } catch is CancellationError {
-                throw AIProviderError.cancelled
-            } catch {
-                try Task.checkCancellation()
-                attempt += 1
-            }
-        }
-
-        continuation.yield(.compacting(attempt: 0))
-        return (currentConversation, originalOutboundMessages)
+        let (sent, kept) = await showingPictures(of: conversation, to: provider)
+        let messages = AICompactService.messages(for: sent, instructions: prompt.standing, context: prompt.turnContext)
+        return (kept, await Task.detached { compactor.fitted(messages) }.value)
     }
 
-    func cancelCurrentRequest() {
-        activeStreamTask?.cancel()
-        activeStreamTask = nil
-        activeStreamID = nil
+    /// Whether the chat is being answered.
+    func isAnswering(_ conversation: UUID) -> Bool {
+        answers[conversation] != nil
     }
 
-    private func clearActiveRequestIfCurrent(_ streamID: UUID) {
-        guard activeStreamID == streamID else { return }
-        activeStreamTask = nil
-        activeStreamID = nil
+    /// Waits until the answer being written in the chat, if any, has ended and is saved.
+    func answerEnd(in conversation: UUID) async {
+        await answers[conversation]?.task.value
+    }
+
+    func beginAnswer(in conversation: UUID, id: UUID, task: Task<Void, Never>) {
+        answers[conversation]?.task.cancel()
+        answers[conversation] = (id, task)
+    }
+
+    func endAnswer(in conversation: UUID, id: UUID) {
+        guard isAnswer(id, in: conversation) else { return }
+        answers[conversation] = nil
+    }
+
+    /// Whether the answer `id` is the one the chat is being given now.
+    func isAnswer(_ id: UUID, in conversation: UUID) -> Bool {
+        answers[conversation]?.id == id
+    }
+
+    func cancelAnswer(in conversation: UUID) -> Task<Void, Never>? {
+        let task = answers[conversation]?.task
+        task?.cancel()
+        return task
+    }
+
+    private func cancelAnswers() {
+        for answer in answers.values { answer.task.cancel() }
+        answers.removeAll()
     }
 
     #if DEBUG
     func setProviderForTesting(_ provider: AIProviderProtocol, for type: AIProviderType) {
-        cancelCurrentRequest()
+        cancelAnswers()
         if type == .ollama { cachedLocalAIClient = AIProviderConfiguration.fromUserDefaults().localAIClient }
         providerCache[type] = provider
     }
 
     func resetProvidersForTesting() {
-        cancelCurrentRequest()
+        cancelAnswers()
         providerCache.removeAll()
     }
     #endif
 
-    private func configuredProvider() -> AIProviderProtocol {
+    func configuredProvider() -> AIProviderProtocol {
         provider(for: AIProviderConfiguration.fromUserDefaults().providerType)
     }
 

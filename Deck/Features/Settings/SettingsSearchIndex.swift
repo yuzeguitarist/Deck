@@ -170,6 +170,8 @@ enum SettingsSearchIndex {
                   NSLocalizedString("AI 聊天窗口和命令行里的对话", comment: "AI settings: chat model subtitle")),
             .init(.aiAssistant, NSLocalizedString("智能规则", comment: "Settings tab: Smart Rules"),
                   NSLocalizedString("规则里的 AI 动作", comment: "AI settings: rules model subtitle")),
+            .init(.aiAssistant, NSLocalizedString("操作权限", comment: "AI settings: what the AI may do without asking"),
+                  NSLocalizedString("无法撤销的操作才会问你", comment: "AI permission mode: what automatic means")),
             .init(.aiAssistant, NSLocalizedString("AI 聊天窗口", comment: "AI settings: chat window shortcut"),
                   NSLocalizedString("默认 Option + Shift + Space", comment: "AI settings: default shortcut hint")),
             .init(.aiAssistant, NSLocalizedString("记忆", comment: "AI settings section: memory")),

@@ -37,7 +37,7 @@ nonisolated final class AgentTurnRunner: @unchecked Sendable {
             let text = turn.text(isNew: lease.isNew, context: context)
             await pool.sending(lease, conversation: conversation, userMessage: turn.messageFingerprint, context: context)
             do {
-                try await run(lease, text: text)
+                try await run(lease, text: text, pictures: turn.pictures(isNew: lease.isNew))
                 await pool.finished(lease, conversation: conversation)
                 return
             } catch AgentSessionError.cannotResume where attempt == 0 {
@@ -55,13 +55,14 @@ nonisolated final class AgentTurnRunner: @unchecked Sendable {
 
     /// Runs one turn on `lease`'s session.
     @discardableResult
-    func run(_ lease: AgentSessionPool.Lease, text: String) async throws -> AgentTurnEnd {
+    func run(_ lease: AgentSessionPool.Lease, text: String, pictures: [AgentPicture] = []) async throws -> AgentTurnEnd {
         let bridge = AgentToolBridge.shared
         await bridge.beginTurn(key: lease.key, context: toolContext) { [weak self] call in
             self?.toolCalled(call)
         }
         var request = request
         request.text = text
+        request.pictures = pictures
         let session = lease.session
         do {
             let end = try await withTaskCancellationHandler {

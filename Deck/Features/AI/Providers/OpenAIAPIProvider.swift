@@ -89,7 +89,16 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         AIProviderConfiguration.fromUserDefaults().model(for: providerType)
     }
 
-    var contextWindowSize: Int { 256_000 }
+    /// Servers that do not say how much their models read are asked for a cautious amount first.
+    var contextWindowSize: Int {
+        let usual: Int
+        switch kind {
+        case .openAI: usual = AIProviderConfiguration.isOfficialOpenAIBaseURL(baseURL) ? 256_000 : 128_000
+        case .openRouter: usual = 128_000
+        case .local: usual = 32_768
+        }
+        return AIModelLimits.window(of: providerType, model: currentModel, usual: usual)
+    }
 
     var isConfigured: Bool {
         let hasURL = (try? AIEndpoint.url(baseURL: baseURL, path: "chat/completions")) != nil
@@ -175,7 +184,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
             payload["tool_choice"] = "auto"
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (data, response) = try await session.data(for: request)
@@ -234,8 +243,10 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         var accumulatedText = ""
         var executedToolCalls: [AIToolCall] = []
 
-        for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+        let room = roomWithinAnswer(instructions: "", tools: tools)
+        for round in 1...AIAgentLoopControl.maxToolLoopIterations {
             if Task.isCancelled { throw AIProviderError.cancelled }
+            AIToolHistoryTrimmer.trim(&messagesPayload, toFit: room)
 
             let once = try await streamChatCompletionsOnceWithRetry(
                 url: url,
@@ -243,6 +254,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                 model: currentModel,
                 messagesPayload: messagesPayload,
                 tools: tools,
+                mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
                 streamToUI: streamToUI,
                 continuation: continuation
             )
@@ -289,7 +301,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
             }
         }
 
-        throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+        throw AIProviderError.incomplete
     }
 
     private func streamChatCompletionsOnceWithRetry(
@@ -298,6 +310,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         model: String,
         messagesPayload: [[String: Any]],
         tools: [AIToolDefinition],
+        mayCallTools: Bool,
         streamToUI: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> StreamOnceResult {
@@ -315,6 +328,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     model: model,
                     messagesPayload: messagesPayload,
                     tools: tools,
+                    mayCallTools: mayCallTools,
                     streamToUI: streamToUI,
                     continuation: continuation,
                     assistantText: &assistantText
@@ -339,6 +353,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         model: String,
         messagesPayload: [[String: Any]],
         tools: [AIToolDefinition],
+        mayCallTools: Bool,
         streamToUI: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation,
         assistantText: inout String
@@ -357,9 +372,9 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
-            payload["tool_choice"] = "auto"
+            payload["tool_choice"] = mayCallTools ? "auto" : "none"
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (bytes, response) = try await session.bytes(for: request)
@@ -901,7 +916,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     ].contains(urlError.code)
                 }
                 return false
-            case .notConfigured, .invalidBaseURL, .cancelled:
+            case .notConfigured, .invalidBaseURL, .cancelled, .incomplete, .refused:
                 return false
             }
         }

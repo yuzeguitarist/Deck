@@ -28,6 +28,22 @@ nonisolated struct AIToolParameter: Codable, Sendable {
         case defaultValue = "default"
         case items
     }
+
+    static func text(_ description: String, oneOf values: [String]? = nil) -> Self {
+        .init(type: "string", description: description, enumValues: values)
+    }
+
+    static func number(_ description: String) -> Self {
+        .init(type: "integer", description: description)
+    }
+
+    static func flag(_ description: String) -> Self {
+        .init(type: "boolean", description: description)
+    }
+
+    static func list(_ description: String, of type: String) -> Self {
+        .init(type: "array", description: description, items: .init(type: type))
+    }
 }
 
 nonisolated struct AIToolArrayItems: Codable, Sendable {
@@ -58,20 +74,12 @@ nonisolated struct AIToolDefinition: Codable, Sendable {
     var description: String
     var parameters: [String: AIToolParameter]
     var required: [String]
-    var needsApproval: Bool
 
-    init(
-        name: String,
-        description: String,
-        parameters: [String: AIToolParameter],
-        required: [String] = [],
-        needsApproval: Bool = false
-    ) {
+    init(name: String, description: String, parameters: [String: AIToolParameter] = [:], required: [String] = []) {
         self.name = name
         self.description = description
         self.parameters = parameters
         self.required = required
-        self.needsApproval = needsApproval
     }
 
     func openAIToolPayload() -> [String: Any] {

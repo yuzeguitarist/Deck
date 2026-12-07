@@ -40,9 +40,12 @@ final class AIToolService: @unchecked Sendable {
     let maxToolSnippetCharacters = 2500
     let maxWebContentCharacters = 30000
 
+    /// Tools the person allowed for the rest of a chat, by chat.
+    var toolsAllowedInChat: [UUID: Set<String>] = [:]
+
     #if DEBUG
     // Existing XCTest fixtures can inject approval when calling execute directly.
-    @MainActor var approvalHandler: (@Sendable (AIToolCall) async -> Bool)?
+    var approvalHandler: AIToolApprovalHandler?
     #endif
 
     private init() {}
@@ -70,6 +73,24 @@ final class AIToolService: @unchecked Sendable {
         switch toolCall.tool {
         case "search_clipboard":
             return await executeSearch(toolCall)
+        case "read_clipboard":
+            return await executeRead(toolCall)
+        case "update_clipboard":
+            return await executeUpdate(toolCall)
+        case "copy_to_pasteboard":
+            return await executeCopy(toolCall)
+        case "queue_clipboard":
+            return await executeQueue(toolCall)
+        case "clipboard_stats":
+            return await executeStatistics(toolCall)
+        case "list_tags":
+            return await executeListTags(toolCall)
+        case "transform_text":
+            return await executeTransform(toolCall)
+        case "list_templates":
+            return await executeListTemplates(toolCall)
+        case "save_template":
+            return await executeSaveTemplate(toolCall)
         case "write_clipboard":
             return await executeWrite(toolCall)
         case "delete_clipboard":
@@ -113,15 +134,7 @@ final class AIToolService: @unchecked Sendable {
         case "web_fetch":
             return await executeWebFetch(toolCall)
         default:
-            var updated = toolCall
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string("未知工具：\(toolCall.tool)")
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("工具调用失败：未知工具 %@", comment: "AI tool execution error: unknown tool"), toolCall.tool)
-            )
+            return failed(toolCall, "There is no tool called \(toolCall.tool).")
         }
     }
 
@@ -209,8 +222,13 @@ final class AIToolService: @unchecked Sendable {
     private func executionStrategy(for toolCall: AIToolCall) -> AIToolExecutionStrategy {
         switch toolCall.tool {
         case "search_clipboard",
-               "list_smart_rules",
-               "read_smart_rule",
+             "read_clipboard",
+             "clipboard_stats",
+             "list_tags",
+             "transform_text",
+             "list_templates",
+             "list_smart_rules",
+             "read_smart_rule",
              "list_script_plugins",
              "read_script_plugin",
              "read_skill_detail",
@@ -265,22 +283,6 @@ final class AIToolService: @unchecked Sendable {
             toolCall: updated,
             outputText: String(format: NSLocalizedString("Skill detail loaded: %@", comment: "AI tool read skill success summary"), detail.skill.id)
         )
-    }
-
-    func requestApprovalIfNeeded(for call: AIToolCall) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        if currentExecutionContext?.autoApprove == true {
-            return true
-        }
-        var handler = currentExecutionContext?.approvalHandler
-        #if DEBUG
-        if currentExecutionContext == nil {
-            handler = await MainActor.run { approvalHandler }
-        }
-        #endif
-        guard !Task.isCancelled, let handler else { return false }
-        let approved = await handler(call)
-        return approved && !Task.isCancelled
     }
 
     var currentExecutionContext: AIToolExecutionContext? {

@@ -18,6 +18,7 @@ enum DeckUserDefaults {
     static var aiOpenAIModel = ""
     static var aiAnthropicBaseURL = "https://api.anthropic.com/v1"
     static var aiAnthropicModel = ""
+    static var aiAnthropicEffort = ""
     static var aiOllamaBaseURL = "http://localhost:11434"
     static var aiOllamaModel = ""
     static var aiLocalAIClient = "ollama"
@@ -41,8 +42,6 @@ final class AIOAuthService {
     func currentAccountId() -> String? { nil }
 }
 
-struct AIConversation {}
-struct CompactBoundary {}
 struct ClipboardItem {
     enum ItemType { case text, url, code, color, image, richText, file }
     var itemType: ItemType
@@ -50,12 +49,14 @@ struct ClipboardItem {
     var id: Int?
     var uniqueId: String
     var ocrTextForImage: String?
+    var isFileURLImage = false
 }
 
-struct AIToolExecutionResult: Sendable {
-    var toolCall: AIToolCall
-    var outputText: String
+/// Keeps what would be logged out of the test's output.
+actor SilentLog {
+    func error(_: String) {}
 }
+let log = SilentLog()
 
 final class AIToolService: @unchecked Sendable {
     static let shared = AIToolService()

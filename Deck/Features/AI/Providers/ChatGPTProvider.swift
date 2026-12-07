@@ -121,7 +121,9 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
         return request
     }
 
-    var contextWindowSize: Int { 256_000 }
+    var contextWindowSize: Int {
+        AIModelLimits.window(of: providerType, model: currentModel, usual: 256_000)
+    }
 
     var isConfigured: Bool {
         apiMode ? !(AIKeychainService.shared.getAPIKey(for: .openaiAPI) ?? "").isEmpty : AIOAuthService.shared.isLoggedIn()
@@ -218,8 +220,10 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
 
         do {
             // Follows the codex-rs Responses API approach: function_call -> execute -> send back function_call_output
-            for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+            let room = roomWithinAnswer(instructions: instructions, tools: tools)
+            for round in 1...AIAgentLoopControl.maxToolLoopIterations {
                 if Task.isCancelled { throw AIProviderError.cancelled }
+                AIToolHistoryTrimmer.trim(&inputItems, toFit: room)
 
                 var payload: [String: Any] = [
                     "model": selected.model,
@@ -240,9 +244,9 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                 }
                 if !tools.isEmpty {
                     payload["tools"] = tools.map { responsesToolPayload(from: $0) }
-                    payload["tool_choice"] = "auto"
+                    payload["tool_choice"] = round < AIAgentLoopControl.maxToolLoopIterations ? "auto" : "none"
                 }
-                let payloadData = try JSONSerialization.data(withJSONObject: payload, options: [])
+                let payloadData = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
                 let wireSessionID = wireContext?.codexSessionID
 
                 var result = try await sendCompletionRequest(
@@ -304,7 +308,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                 }
             }
 
-            throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+            throw AIProviderError.incomplete
         } catch {
             if error is AIProviderError || error is AIOAuthError { throw error }
             throw AIProviderError.network(error)

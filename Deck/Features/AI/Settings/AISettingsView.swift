@@ -4,9 +4,10 @@ import SwiftUI
 
 struct AISettingsView: View {
     @ObservedObject private var store = AIAccountStore.shared
-    @State private var configuration = AIProviderConfiguration.fromUserDefaults()
     @State private var rulesChoice: AIModelChoice? = AISettingsView.storedRulesChoice()
     @State private var keyForm: AIKeyForm?
+    /// The chat window and deckclip change it too.
+    @AppStorage(PrefKey.aiPermissionMode.rawValue) private var permissionMode = AIPermissionMode.auto
     @State private var aiChatShortcut: KeyboardShortcut = DeckUserDefaults.aiChatShortcut
     @State private var memoryEnabled = DeckUserDefaults.aiMemoryEnabled
     @State private var memoryActiveCount = 0
@@ -30,6 +31,16 @@ struct AISettingsView: View {
 
             if !store.providers.isEmpty {
                 modelsSection
+
+                SettingsSection {
+                    SettingsPickerRow(
+                        title: NSLocalizedString("操作权限", comment: "AI settings: what the AI may do without asking"),
+                        subtitle: permissionMode.explanation,
+                        selection: $permissionMode,
+                        items: AIPermissionMode.allCases.map { SettingsMenuOption($0, $0.title, subtitle: $0.explanation) },
+                        showDivider: false
+                    )
+                }
             }
 
             SettingsSection(NSLocalizedString("快捷键", comment: "AI settings section: shortcut")) {
@@ -66,7 +77,6 @@ struct AISettingsView: View {
             refreshSessionContextStats()
         }
         .onReceive(store.$providers) { _ in
-            configuration = AIProviderConfiguration.fromUserDefaults()
             rulesChoice = Self.storedRulesChoice()
         }
     }
@@ -82,10 +92,7 @@ struct AISettingsView: View {
             }
 
             if let form = keyForm {
-                AIKeyFormRows(form: form) { saved in
-                    if saved { configuration = AIProviderConfiguration.fromUserDefaults() }
-                    keyForm = nil
-                }
+                AIKeyFormRows(form: form) { _ in keyForm = nil }
                 .id(form.provider)
             }
 
@@ -138,13 +145,10 @@ struct AISettingsView: View {
                 title: NSLocalizedString("对话", comment: "AI settings: chat model"),
                 subtitle: NSLocalizedString("AI 聊天窗口和命令行里的对话", comment: "AI settings: chat model subtitle"),
                 choice: Binding(
-                    get: { configuration.selectedChoice },
+                    get: { store.selection },
                     set: { choice in
                         guard let choice else { return }
-                        configuration.providerType = choice.provider
-                        configuration.setModel(choice.model, for: choice.provider)
-                        configuration.setEffort(choice.effort, for: choice.provider)
-                        configuration.persistToUserDefaults()
+                        store.select(choice)
                         SettingsNavigationState.shared.refreshSearchResults()
                     }
                 ),
