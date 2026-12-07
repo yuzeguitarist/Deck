@@ -1,0 +1,110 @@
+{
+  "glassTint": 0.7,
+  "clips": {
+    "reply": {
+      "app": "com.apple.mail",
+      "appName": "Mail",
+      "age": 18,
+      "text": "Thanks for the quick turnaround. The final files are in the shared folder, ready for Friday’s launch."
+    },
+    "website": {
+      "app": "com.apple.Safari",
+      "appName": "Safari",
+      "age": 95,
+      "text": "https://deckclip.app"
+    },
+    "code": {
+      "app": "com.apple.dt.Xcode",
+      "appName": "Xcode",
+      "age": 240,
+      "text": "func launch() async {\n    await store.load()\n    panel.show()\n\n    for clip in store {\n        render(clip)\n    }\n}"
+    },
+    "painting": {
+      "app": "com.apple.finder",
+      "appName": "Finder",
+      "age": 420,
+      "files": ["Alaskan Coast Range.jpg"]
+    },
+    "color": {
+      "app": "com.apple.DigitalColorMeter",
+      "appName": "Digital Color Meter",
+      "age": 780,
+      "text": "#2F8CFF"
+    },
+    "checklist": {
+      "app": "com.apple.Notes",
+      "appName": "Notes",
+      "age": 1500,
+      "text": "## Launch day\n\n- [x] Final build\n- [x] Screenshots\n- [ ] Press kit\n- [ ] Release notes"
+    },
+    "budget": {
+      "app": "com.apple.calculator",
+      "appName": "Calculator",
+      "age": 2700,
+      "text": "1280 * 3 + 450"
+    },
+    "message": {
+      "app": "com.apple.MobileSMS",
+      "appName": "Messages",
+      "age": 3900,
+      "text": "Launch is at 10 on Friday. Coffee first?"
+    },
+    "plan": {
+      "app": "com.apple.finder",
+      "appName": "Finder",
+      "age": 7500,
+      "files": ["Launch Plan.txt", "Launch Notes.rtf"]
+    }
+  },
+  "pictures": [
+    {
+      "name": "deck-hero",
+      "width": 1524,
+      "height": 896,
+      "appearance": "dark",
+      "painting": [0.02, 0.1, 0.96],
+      "title": true,
+      "readme": "Deck.webp",
+      "clips": ["reply", "website", "code", "painting", "color", "checklist", "message"]
+    },
+    {
+      "name": "deck-panel-dark",
+      "width": 1360,
+      "height": 612,
+      "appearance": "dark",
+      "painting": [0.02, 0.2, 0.96],
+      "cards": 5,
+      "readme": "DeckView.webp",
+      "clips": ["reply", "website", "code", "painting", "color"]
+    },
+    {
+      "name": "deck-panel-light",
+      "width": 1360,
+      "height": 612,
+      "appearance": "light",
+      "painting": [0.02, 0.2, 0.96],
+      "cards": 5,
+      "clips": ["reply", "website", "code", "painting", "color"]
+    },
+    {
+      "name": "deck-search",
+      "width": 1360,
+      "height": 612,
+      "appearance": "dark",
+      "painting": [0.02, 0.2, 0.96],
+      "cards": 5,
+      "search": "launch",
+      "clips": ["reply", "website", "code", "painting", "color", "checklist", "budget", "message", "plan"]
+    },
+    {
+      "name": "deck-queue",
+      "width": 1360,
+      "height": 612,
+      "appearance": "dark",
+      "painting": [0.02, 0.2, 0.96],
+      "cards": 5,
+      "queued": 3,
+      "clips": ["message", "checklist", "website", "budget", "painting"]
+    }
+  ]
+}
