@@ -136,7 +136,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 
 On macOS, install Homebrew `llvm@21` for the libFuzzer runtime. Run
 `verification/swift-fuzz/run.sh /tmp/deck-swift-fuzz-results` to exercise the Swift
-Markdown fence parser, streaming accumulator and binary float codec under
+Markdown fence parser, the Markdown stream of the chat and the binary float codec under
 AddressSanitizer. Pass a saved input after the output directory to replay it.
 
 From `deckclip/`, install cargo-fuzz 0.13.2 and Rust nightly-2026-06-17. Use the

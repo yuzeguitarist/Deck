@@ -10,7 +10,7 @@ extension MarkdownPreviewRenderer {
         guard startIndex + 1 < lines.count else { return nil }
 
         let headerLine = lines[startIndex]
-        let headerCells = splitTableRow(headerLine)
+        let headerCells = MarkdownTableRow.cells(in: headerLine)
         guard headerCells.count >= 2 else { return nil }
 
         guard let separatorIndex = nextNonEmptyLineIndex(
@@ -20,7 +20,7 @@ extension MarkdownPreviewRenderer {
         ) else { return nil }
 
         let separatorLine = lines[separatorIndex]
-        guard let separatorAlignments = parseTableSeparator(separatorLine),
+        guard let separatorAlignments = MarkdownTableRow.alignments(in: separatorLine),
               separatorAlignments.count == headerCells.count else {
             return nil
         }
@@ -49,7 +49,7 @@ extension MarkdownPreviewRenderer {
                 let nextTrimmed = lines[nextRowIndex].trimmingCharacters(in: .whitespaces)
                 guard MarkdownCodeFence(opening: nextTrimmed) == nil,
                       nextTrimmed.contains("|"),
-                      splitTableRow(lines[nextRowIndex]).count >= 2 else {
+                      MarkdownTableRow.cells(in: lines[nextRowIndex]).count >= 2 else {
                     break
                 }
 
@@ -62,11 +62,11 @@ extension MarkdownPreviewRenderer {
                 break
             }
 
-            let cells = splitTableRow(line)
+            let cells = MarkdownTableRow.cells(in: line)
             guard cells.count >= 2 else { break }
 
             if rows.count < maxVisibleBodyRows {
-                rows.append(normalizeTableCells(cells, targetCount: columnCount))
+                rows.append(MarkdownTableRow.fitted(cells, to: columnCount))
             } else {
                 omittedRows += 1
             }
@@ -75,7 +75,7 @@ extension MarkdownPreviewRenderer {
 
         return MarkdownPreviewTable(
             id: startIndex,
-            headers: normalizeTableCells(headerCells, targetCount: columnCount),
+            headers: MarkdownTableRow.fitted(headerCells, to: columnCount),
             alignments: normalizeTableAlignments(separatorAlignments, targetCount: columnCount),
             rows: rows,
             sourceLineCount: max(2, cursor - startIndex),
@@ -103,122 +103,6 @@ extension MarkdownPreviewRenderer {
         }
 
         return nil
-    }
-
-    private nonisolated static func parseTableSeparator(_ line: String) -> [MarkdownTableAlignment]? {
-        let cells = splitTableRow(line)
-        guard cells.count >= 2 else { return nil }
-
-        var alignments: [MarkdownTableAlignment] = []
-        alignments.reserveCapacity(cells.count)
-
-        for cell in cells {
-            var marker = String(cell.filter { !$0.isWhitespace })
-            guard marker.count >= 3 else { return nil }
-
-            let leadingColon = marker.first == ":"
-            if leadingColon {
-                marker.removeFirst()
-            }
-
-            let trailingColon = marker.last == ":"
-            if trailingColon {
-                marker.removeLast()
-            }
-
-            guard marker.count >= 3,
-                  marker.allSatisfy({ $0 == "-" }) else {
-                return nil
-            }
-
-            if leadingColon && trailingColon {
-                alignments.append(.center)
-            } else if trailingColon {
-                alignments.append(.trailing)
-            } else {
-                alignments.append(.leading)
-            }
-        }
-
-        return alignments
-    }
-
-    private nonisolated static func splitTableRow(_ line: String) -> [String] {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
-
-        var cells: [String] = []
-        var current = ""
-        var index = trimmed.startIndex
-        var activeBacktickRunLength: Int?
-
-        while index < trimmed.endIndex {
-            let character = trimmed[index]
-
-            if character == "\\" {
-                let nextIndex = trimmed.index(after: index)
-                if nextIndex < trimmed.endIndex, trimmed[nextIndex] == "|" {
-                    current.append("|")
-                    index = trimmed.index(after: nextIndex)
-                    continue
-                }
-                current.append(character)
-                index = nextIndex
-                continue
-            }
-
-            if character == "`" {
-                let runStart = index
-                var runEnd = index
-                while runEnd < trimmed.endIndex, trimmed[runEnd] == "`" {
-                    runEnd = trimmed.index(after: runEnd)
-                }
-
-                let runLength = trimmed.distance(from: runStart, to: runEnd)
-                if let delimiter = activeBacktickRunLength {
-                    if delimiter == runLength {
-                        activeBacktickRunLength = nil
-                    }
-                } else {
-                    activeBacktickRunLength = runLength
-                }
-
-                current.append(String(trimmed[runStart..<runEnd]))
-                index = runEnd
-                continue
-            }
-
-            if character == "|", activeBacktickRunLength == nil {
-                cells.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
-                index = trimmed.index(after: index)
-                continue
-            }
-
-            current.append(character)
-            index = trimmed.index(after: index)
-        }
-
-        cells.append(current.trimmingCharacters(in: .whitespaces))
-
-        if trimmed.hasPrefix("|"), cells.first == "" {
-            cells.removeFirst()
-        }
-        if trimmed.hasSuffix("|"), cells.last == "" {
-            cells.removeLast()
-        }
-
-        return cells
-    }
-
-    private nonisolated static func normalizeTableCells(_ cells: [String], targetCount: Int) -> [String] {
-        guard targetCount > 0 else { return [] }
-        if cells.count == targetCount { return cells }
-        if cells.count < targetCount {
-            return cells + Array(repeating: "", count: targetCount - cells.count)
-        }
-        guard targetCount > 1 else { return [cells.joined(separator: " | ")] }
-        return Array(cells.prefix(targetCount - 1)) + [cells.dropFirst(targetCount - 1).joined(separator: " | ")]
     }
 
     private nonisolated static func normalizeTableAlignments(
