@@ -9,7 +9,7 @@ trap 'rm -rf "$audit_tmp"' EXIT
 : > "$audit_tmp/osv-scanner.toml"
 tracked_lockfiles="$audit_tmp/lockfiles"
 git ls-files -z -- ':(glob)**/Cargo.lock' ':(glob)**/Package.resolved' \
-  ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' > "$tracked_lockfiles"
+  ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' ':(glob)**/requirements.txt' > "$tracked_lockfiles"
 
 lockfiles=()
 while IFS= read -r -d '' lockfile; do

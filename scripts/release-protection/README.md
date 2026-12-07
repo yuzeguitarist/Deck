@@ -3,29 +3,13 @@
 Scrubs Swift metadata from Release builds and audits the final app bundle. It runs
 with the macOS system Python 3, the Apple command line tools and this source tree.
 
-## Installing into the project
-
-This folder keeps the tools together with two patches that hook them into
-`Deck.xcodeproj` and `release.sh`. From the repository root:
-
-```sh
-/usr/bin/python3 -B scripts/release-protection/install.py --check
-/usr/bin/python3 -B scripts/release-protection/install.py
-```
-
-The installer works on this repository by default (`--project-root` selects
-another). It validates every patch on a temporary copy before replacing files,
-recognises patches that are already applied, and refuses to overwrite files that
-changed incompatibly.
-
 ## Where it runs
 
 - Xcode, Deck target, Release only: the `Protect Release Metadata` phase runs after
   linking. It scrubs, simulates the final strip on a copy and audits it; Xcode then
   generates the dSYM, strips and signs.
-- `release.sh`: after export it scrubs and strips again, injects `deckclip`, audits
-  the whole app and re-signs. Repack and resume modes go through the same audit.
-- Debug builds are never scrubbed, and `release.sh` refuses Debug builds.
+- `scripts/release/package.sh`: audits the whole app, with `deckclip` in it, before signing.
+- Debug builds are never scrubbed.
 
 ## What it does
 

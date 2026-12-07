@@ -12,7 +12,8 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
 | `verification/` | Lean proofs and fuzzing |
-| `scripts/` | Repository checks, maintenance scripts and release binary protection |
+| `scripts/` | Repository checks, maintenance scripts, [releasing](#releasing) and release binary protection |
+| `releases/` | Release notes, one folder per version |
 | `docs/`, `photos/` | User guide and README images |
 | `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
 
@@ -125,6 +126,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | Source layout | `python3 scripts/check_layout.py` |
+| Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
 | Dependency advisories | `bash scripts/dependency_audit.sh` with OSV-Scanner 2.7.1 checks tracked lockfiles and the vendored sqlite-vec upstream identity. |
@@ -159,6 +161,37 @@ cargo mutants --cargo-arg=--locked -p deckclip \
   -f 'deckclip/src/commands/chat/input_layout.rs' \
   -- --bin deckclip exhaustive_small_layouts_match_reference
 ```
+
+## Releasing
+
+The version is `MARKETING_VERSION` of the Deck target. Its notes are
+`releases/<version>/en.md` and `zh-cn.md`: the name of the release, then sections of
+points, the same ones in both languages.
+
+1. `python3 scripts/release/start.py <version>` begins a version: it sets the number and
+   creates empty notes. A change that users notice adds its point to both files.
+2. `python3 scripts/release/notes.py changelog` writes the finished notes into
+   `CHANGELOG.md` and `CHANGELOG_CN.md`. The website shows them once the version is published.
+3. **Actions › Release › Run workflow** on `main` publishes it.
+
+| Job | What it does |
+|---|---|
+| Check that the version is ready | The notes are complete and in the changelogs, the version is new, and every check of the commit passed. |
+| Build, sign and notarize | `scripts/release/package.sh` makes `Deck.dmg`, with the secrets of the environment `release`. |
+| Publish | Creates the GitHub release from the notes, with the image, checksums and the encrypted debug symbols. |
+| Announce | Waits until updates in the app, Homebrew and the website have the release. `announce-release.yml` can run again for a tag. |
+
+With **Publish** switched off, the workflow only makes the image and keeps it with the run.
+`gh attestation verify Deck.dmg --repo yuzeguitarist/Deck` names the run that an image comes from.
+
+- `scripts/release/setup.sh` creates the environment and stores its secrets. The owner runs
+  it once.
+- `SIGN_IDENTITY=- scripts/release/package.sh` makes an image for this Mac, without a
+  certificate and without notarization. It needs Python 3.11 or newer and Rust.
+- `scripts/release/symbols.sh <version>` fetches the debug symbols of a release.
+- `scripts/release/dmg/` describes the window of the disk image. `render.swift` draws its
+  background with CueFlip Serif, which is not part of this repository, and is needed only
+  when the picture changes.
 
 ## Tools
 

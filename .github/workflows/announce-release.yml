@@ -1,0 +1,144 @@
+# Brings a published release to where people get Deck: updates in the app, Homebrew and the website.
+# Each job asks for the release and waits until it is there. Asking twice does no harm, so a failed job
+# can simply run again. The Release workflow calls this one; GitHub starts it for a release made by hand.
+
+name: Announce release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      HOMEBREW_TAP_TOKEN:
+        required: true
+      WEBSITE_DEPLOY_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release, such as v1.4.7
+        type: string
+        required: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: announce-${{ inputs.tag || github.event.release.tag_name }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    name: Find the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - id: release
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a version of Deck: $TAG"
+            exit 1
+          fi
+          digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name == "Deck.dmg") | .digest')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::$TAG has no Deck.dmg"
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${digest#sha256:}" >> "$GITHUB_OUTPUT"
+
+  app:
+    name: Updates in the app
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      SHA256: ${{ needs.release.outputs.sha256 }}
+    steps:
+      - name: Wait until the update proxy serves the release
+        run: |
+          for _ in {1..40}; do
+            served="$(curl --silent --max-time 20 \
+              "https://deck-update-proxy.deckclip.app/repos/$GITHUB_REPOSITORY/releases/$VERSION/sha256" | jq -r '.sha256 // empty' || true)"
+            if [[ "$served" == "$SHA256" ]]; then
+              echo "- Deck offers $VERSION as an update" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The update proxy serves ${served:-nothing} for $VERSION, not $SHA256"
+          exit 1
+
+  homebrew:
+    name: Homebrew
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      SHA256: ${{ needs.release.outputs.sha256 }}
+    steps:
+      - name: Ask for the cask's update
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          GH_TOKEN="$TAP_TOKEN" gh api repos/yuzeguitarist/homebrew-deck/dispatches \
+            -f event_type=deck-release -f "client_payload[tag]=$TAG"
+      - name: Wait until the cask has the release
+        run: |
+          for _ in {1..60}; do
+            cask="$(gh api repos/yuzeguitarist/homebrew-deck/contents/Casks/deckclip.rb -H 'Accept: application/vnd.github.raw' || true)"
+            if [[ "$cask" == *"version \"$VERSION\""* && "$cask" == *"sha256 \"$SHA256\""* ]]; then
+              echo "- \`brew install --cask yuzeguitarist/deck/deckclip\` installs $VERSION" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The cask does not have $VERSION"
+          exit 1
+
+  website:
+    name: Website
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Ask for a new build
+        env:
+          WEBSITE_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
+        run: |
+          GH_TOKEN="$WEBSITE_TOKEN" gh api repos/yuzeguitarist/DeckWebsite/dispatches \
+            -f event_type=deck-changelog-updated
+      - name: Wait until both changelogs show the release
+        run: |
+          for _ in {1..90}; do
+            missing=()
+            for page in changelog zh-cn/changelog; do
+              html="$(curl --silent --max-time 20 "https://deckclip.app/$page" || true)"
+              if [[ "$html" != *"$TAG"* ]]; then
+                missing+=("$page")
+              fi
+            done
+            if [[ ${#missing[@]} -eq 0 ]]; then
+              echo "- [deckclip.app](https://deckclip.app/changelog) shows $TAG" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$TAG is not on ${missing[*]}"
+          exit 1

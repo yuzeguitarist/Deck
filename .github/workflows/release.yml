@@ -1,0 +1,222 @@
+# Publishes the version on main: its number is MARKETING_VERSION, its notes are in releases/<version>/.
+# See "Releasing" in DEVELOPMENT.md.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (off only builds, signs and notarizes the disk image)
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check that the version is ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Run this workflow from main, not from $GITHUB_REF"
+            exit 1
+          fi
+          echo "tag=v$(python3 scripts/release/project.py version)" | tee -a "$GITHUB_OUTPUT"
+      - name: Check the notes and that the version is new
+        if: inputs.publish
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          python3 scripts/release/notes.py check --release
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          if [[ "$TAG" == "$latest" || "$(printf '%s\n' "$latest" "$TAG" | sort -V | tail -1)" != "$TAG" ]]; then
+            echo "::error::$TAG is not newer than the latest release, $latest"
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::The tag $TAG exists"
+            exit 1
+          fi
+      - name: Wait for the checks of this commit
+        if: inputs.publish
+        run: |
+          for _ in {1..80}; do
+            runs="$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --event push --limit 100 --json name,status,conclusion)"
+            failed="$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not)) | .name] | join(", ")' <<<"$runs")"
+            running="$(jq -r '[.[] | select(.status != "completed") | .name] | join(", ")' <<<"$runs")"
+            if [[ -n "$failed" ]]; then
+              echo "::error::Failed on this commit: $failed"
+              exit 1
+            fi
+            if [[ -z "$running" && "$(jq length <<<"$runs")" -gt 0 ]]; then
+              exit 0
+            fi
+            echo "Waiting for ${running:-the checks to start}"
+            sleep 30
+          done
+          echo "::error::The checks of this commit did not finish"
+          exit 1
+
+  package:
+    name: Build, sign and notarize
+    needs: check
+    runs-on: xcode-27
+    timeout-minutes: 180
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - name: Look for the secrets that setup.sh stores
+        env:
+          FOUND: >-
+            ${{ secrets.DEVELOPER_ID_CERTIFICATE != '' && secrets.DEVELOPER_ID_PASSWORD != ''
+            && secrets.NOTARY_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != ''
+            && secrets.SYMBOLS_PASSWORD != '' }}
+        run: |
+          if [[ "$FOUND" != true ]]; then
+            echo "::error::The environment release lacks secrets. Its owner runs scripts/release/setup.sh."
+            exit 1
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Write the build settings that are not in the repository
+        env:
+          TOKEN: ${{ secrets.DECK_DIAGNOSTICS_UPLOAD_TOKEN }}
+        run: printf 'DECK_DIAGNOSTICS_UPLOAD_TOKEN = %s\n' "$TOKEN" > Config/Secrets.xcconfig
+      - name: Build the app
+        run: scripts/release/package.sh build
+      - name: Import the Developer ID certificate
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<<"$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+      - name: Sign the app and build the disk image
+        run: scripts/release/package.sh sign image
+      - name: Delete the certificate
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+      - name: Notarize
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          export NOTARY_KEY_FILE="$RUNNER_TEMP/notary.p8"
+          trap 'rm -f "$NOTARY_KEY_FILE"' EXIT
+          printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE"
+          scripts/release/package.sh notarize
+      - name: Check the finished image
+        run: scripts/release/package.sh verify
+      - name: Encrypt the debug symbols and write the checksums
+        working-directory: build/release
+        env:
+          SYMBOLS_PASSWORD: ${{ secrets.SYMBOLS_PASSWORD }}
+        run: |
+          ditto -c -k --keepParent Deck.app.dSYM "$RUNNER_TEMP/symbols.zip"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:SYMBOLS_PASSWORD \
+            -in "$RUNNER_TEMP/symbols.zip" -out Deck.dSYM.zip.enc
+          shasum -a 256 Deck.dmg Deck.dSYM.zip.enc | tee SHA256SUMS
+      - name: Attest where the image was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: build/release/Deck.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            build/release/Deck.dmg
+            build/release/Deck.dSYM.zip.enc
+            build/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish
+    needs: [check, package]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/built
+      - name: Create a draft
+        run: |
+          # A draft that an earlier attempt of this job left behind.
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "$TAG" --yes
+          fi
+          python3 scripts/release/notes.py body > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+            --title "$(python3 scripts/release/notes.py title)" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/built/*
+      - name: Check the files that GitHub serves
+        run: |
+          gh release download "$TAG" --dir "$RUNNER_TEMP/published"
+          cd "$RUNNER_TEMP/published"
+          cmp SHA256SUMS "$RUNNER_TEMP/built/SHA256SUMS"
+          sha256sum --check SHA256SUMS
+      - name: Publish the draft
+        run: |
+          gh release edit "$TAG" --draft=false --latest
+          echo "### [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG) is published" >> "$GITHUB_STEP_SUMMARY"
+
+  announce:
+    name: Announce
+    needs: [check, publish]
+    uses: ./.github/workflows/announce-release.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.check.outputs.tag }}
+    secrets:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      WEBSITE_DEPLOY_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
