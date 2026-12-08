@@ -86,6 +86,7 @@ final class AccessibilityGuide {
         let prepared = ContinuousClock.now
         // System Settings may take a while to open, and less to be closed.
         var patience = ContinuousClock.now + .seconds(20)
+        var lastInFront = ContinuousClock.now
         while !Task.isCancelled {
             if surroundings.isGranted() {
                 let granted = onGranted
@@ -93,6 +94,10 @@ final class AccessibilityGuide {
                 granted?()
                 return
             }
+            // For a moment of the switch no app is in front.
+            if surroundings.mayStay() { lastInFront = .now }
+            let isAway = lastInFront + .milliseconds(300) < .now
+            if isAway, !isShown { flight?.hide() }
             if let window = surroundings.settingsFrame(), let panel {
                 patience = .now + .seconds(isShown ? 2 : 20)
                 if isShown {
@@ -111,7 +116,7 @@ final class AccessibilityGuide {
             }
             await helpIfDropWasInVain()
             // Often while a window may be dragged or is awaited, seldom else.
-            let interval: Duration = !isShown || isWindowHeld ? .milliseconds(16) : .milliseconds(200)
+            let interval: Duration = (!isShown && !isAway) || isWindowHeld ? .milliseconds(16) : .milliseconds(200)
             try? await Task.sleep(for: interval)
         }
     }

@@ -96,6 +96,19 @@ enum WelcomeWindowCheck {
         guide.surroundings.forget = { wasForgotten = true }
         let films = folder != nil && ProcessInfo.processInfo.environment["DECK_MEMOPT_RUN"] == "film"
         let icon = CGRect(x: window.frame.midX - 36, y: window.frame.maxY - 160, width: 72, height: 72)
+
+        // The person goes to another app before System Settings is in front. The icon does not stay on the screen.
+        guide.surroundings.isSettingsInFront = { false }
+        guide.surroundings.mayStay = { false }
+        guide.start(from: icon)
+        try await Task.sleep(for: .seconds(1))
+        guard guide.flightWindows.allSatisfy({ !$0.isVisible }), guide.window?.alphaValue ?? 1 < 0.1 else {
+            throw Failure(description: "the icon waits over another app")
+        }
+        guide.stop()
+        guide.surroundings.isSettingsInFront = { true }
+        guide.surroundings.mayStay = { true }
+
         if let folder, films {
             let area = window.frame.union(settings.frame).insetBy(dx: -20, dy: -120)
             try await AIChatWindowCheck.film(of: window, and: { guide.flightWindows + [guide.window].compactMap { $0 } }, in: area, over: .grey, for: 2.6, to: folder.appendingPathComponent("film-flight")) {

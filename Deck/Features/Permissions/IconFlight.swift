@@ -75,6 +75,11 @@ final class IconFlight: NSObject {
         }
     }
 
+    /// Until it flies.
+    func hide() {
+        window.orderOut(nil)
+    }
+
     func cancel() {
         finish()
         window.orderOut(nil)
