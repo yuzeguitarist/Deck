@@ -225,15 +225,7 @@ enum SettingsSearchIndex {
             .init(.lanSharing, NSLocalizedString("设备名称", comment: "Device name")),
             .init(.lanSharing, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
             .init(.lanSharing, NSLocalizedString("手动添加设备", comment: "Manual add device")),
-            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network")),
-
-            // iosSync
-            .init(.iosSync, NSLocalizedString("服务状态", comment: "")),
-            .init(.iosSync, NSLocalizedString("启用 iOS 同步", comment: ""),
-                  NSLocalizedString("允许 iPhone 上的快捷指令连接此 Mac", comment: "")),
-            .init(.iosSync, NSLocalizedString("配对码", comment: "")),
-            .init(.iosSync, NSLocalizedString("快捷指令", comment: "")),
-            .init(.iosSync, NSLocalizedString("故障排查", comment: ""))
+            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network"))
         ]
     }()
 

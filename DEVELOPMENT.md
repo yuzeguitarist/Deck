@@ -38,13 +38,11 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `AI/` | AI assistant: accounts, providers, agent sessions, conversations, chat window, tools and memory |
 | `AppIntents/` | Actions for the Shortcuts app |
 | `CLI/` | Local server for the `deckclip` command line tool |
-| `CloudSync/` | iCloud sync, compiled out by `DeckBuildFlags` |
 | `ContextAware/` | History order by the app in front |
 | `CursorAssistant/` | Suggestions at the text cursor |
 | `Diagnostics/` | Optional diagnostics upload |
 | `Feedback/` | Feedback dialog and survey card |
 | `HotKeys/` | Global shortcuts, their recorder and settings page |
-| `IOSSync/` | Sync with iPhone through the Shortcuts app |
 | `LANSharing/` | Sharing between Macs over Multipeer Connectivity and direct IP connections |
 | `Links/` | Link metadata, previews and link cards |
 | `Migration/` | Import from other clipboard managers |

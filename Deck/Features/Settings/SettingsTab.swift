@@ -20,7 +20,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case orbit
     // Connections
     case lanSharing
-    case iosSync
 
     var id: String { rawValue }
 
@@ -36,7 +35,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return .basics
         case .aiAssistant, .smartRules, .templateLibrary, .cursorAssistant, .contextAware, .scriptPlugins, .cliBridge, .orbit:
             return .features
-        case .lanSharing, .iosSync:
+        case .lanSharing:
             return .connections
         }
     }
@@ -61,7 +60,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .cliBridge: return NSLocalizedString("Deck CLI", comment: "Settings tab: Deck CLI")
         case .orbit: return NSLocalizedString("Orbit", comment: "Settings tab: Orbit")
         case .lanSharing: return NSLocalizedString("局域网", comment: "Settings tab: LAN Sharing")
-        case .iosSync: return NSLocalizedString("iOS 同步", comment: "Settings tab: iOS Sync")
         }
     }
 
@@ -81,7 +79,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .cliBridge: return "terminal.fill"
         case .orbit: return "circle.dashed"
         case .lanSharing: return "wifi"
-        case .iosSync: return "iphone"
         }
     }
 
@@ -101,7 +98,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .cliBridge: return .gradient(top: "62626A", bottom: "2E2E33")
         case .orbit: return .orbitIcon
         case .lanSharing: return .gradient(top: "56B8FF", bottom: "0A7AF0")
-        case .iosSync: return .gradient(top: "5EDB7E", bottom: "26B04A")
         }
     }
 }

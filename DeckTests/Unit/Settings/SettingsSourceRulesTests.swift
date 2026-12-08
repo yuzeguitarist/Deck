@@ -51,8 +51,7 @@ struct SettingsSourceRulesTests {
         "scriptPlugins": ["ScriptPluginsSettingsView.swift"],
         "cliBridge": ["CLIBridgeSettingsView.swift"],
         "orbit": ["OrbitSettingsView.swift"],
-        "lanSharing": ["LANSharingSettingsView.swift"],
-        "iosSync": ["IOSSyncSettingsView.swift"]
+        "lanSharing": ["LANSharingSettingsView.swift"]
     ]
 
     private static func source(_ name: String) throws -> String {

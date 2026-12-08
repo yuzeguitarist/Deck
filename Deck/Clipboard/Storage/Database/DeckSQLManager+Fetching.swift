@@ -80,23 +80,6 @@ extension DeckSQLManager {
         } ?? nil
     }
 
-    /// Ensure a non-empty unique_id for the given item, backfilling legacy rows if needed.
-    func ensureNonEmptyUniqueId(for item: ClipboardItem) async -> String {
-        if !item.uniqueId.isEmpty { return item.uniqueId }
-        guard let id = item.id else { return UUID().uuidString }
-
-        if let row = await fetch(id: id),
-           let existing = try? row.get(Col.uniqueId),
-           !existing.isEmpty {
-            return existing
-        }
-
-        let resolvedUniqueId = stablePendingUniqueId(for: id)
-
-        backfillUniqueIdIfNeeded(id: id, uniqueId: resolvedUniqueId)
-        return resolvedUniqueId
-    }
-
     /// Fetch the search text for a single item, including deferred list text.
     func fetchSearchText(
         for id: Int64, isEncrypted: Bool? = nil,

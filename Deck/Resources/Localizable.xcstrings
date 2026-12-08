@@ -3673,53 +3673,6 @@
         }
       }
     },
-    "无可用端口" : {
-      "comment" : "iOS sync: no port could be opened",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Port verfügbar"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No port available"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun port disponible"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用できるポートがありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사용 가능한 포트가 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无可用端口"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有可用的連接埠"
-          }
-        }
-      }
-    },
     "无法保存文本" : {
       "comment" : "Text editor: the text could not be saved",
       "localizations" : {
@@ -13872,53 +13825,6 @@
         }
       }
     },
-    "Deck ↔ iPhone：安装快捷指令时会提示输入配对码一次；之后长期有效。" : {
-      "comment" : "iOS sync shortcut intro note",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone: Beim Installieren dieses Kurzbefehls werden Sie einmal nach dem Kopplungscode gefragt. Danach bleibt er gültig."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone: You’ll be asked for the pairing code once when installing this shortcut. It stays valid afterward."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone : le code de jumelage sera demandé une seule fois lors de l’installation de ce raccourci. Il restera ensuite valide."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone：このショートカットのインストール時に、ペアリングコードの入力を一度だけ求められます。以後も有効です。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone: 이 단축어를 설치할 때 페어링 코드를 한 번만 입력하면 되며, 이후에도 계속 유효합니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone：安装快捷指令时会提示输入配对码一次；之后长期有效。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ↔ iPhone：安裝捷徑時會提示輸入配對碼一次；之後長期有效。"
-          }
-        }
-      }
-    },
     "Deck CLI" : {
       "comment" : "Settings tab: Deck CLI",
       "localizations" : {
@@ -14010,53 +13916,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck CLI 已在 Deck 設定中關閉。"
-          }
-        }
-      }
-    },
-    "Deck iOS 同步" : {
-      "comment" : "iOS Sync shortcut title",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS-Synchronisation"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS Sync"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synchronisation Deck iOS"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS 同期"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS 동기화"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS 同步"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck iOS 同步"
           }
         }
       }
@@ -14391,53 +14250,6 @@
         }
       }
     },
-    "Deck 暂无可同步内容" : {
-      "comment" : "iOS sync shortcut pull empty unified",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck hat nichts zu synchronisieren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck has nothing to sync yet"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck n’a rien à synchroniser"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck に同期できる内容がありません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck에서 동기화할 내용이 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck 暂无可同步内容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck 暫無可同步內容"
-          }
-        }
-      }
-    },
     "Deck 有新版本 %@" : {
       "comment" : "Update available notification title",
       "localizations" : {
@@ -14528,53 +14340,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 設定"
-          }
-        }
-      }
-    },
-    "Deck 配对码" : {
-      "comment" : "iOS sync shortcut import question label",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck-Kopplungscode"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck pairing code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code d’appariement Deck"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck ペアリングコード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck 페어링 코드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck 配对码"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck 配對碼"
           }
         }
       }
@@ -15897,100 +15662,6 @@
         }
       }
     },
-    "iCloud 同步已禁用" : {
-      "comment" : "iCloud sync disabled",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud-Synchronisierung ist deaktiviert"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud sync is disabled"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La synchronisation iCloud est désactivée"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 同期は無効です"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 동기화가 비활성화되어 있습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 同步已禁用"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 同步已停用"
-          }
-        }
-      }
-    },
-    "iCloud 存储空间已满" : {
-      "comment" : "iCloud storage full",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud-Speicher ist voll"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud storage is full"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le stockage iCloud est plein"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud ストレージがいっぱいです"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 저장 공간이 가득 찼습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 存储空间已满"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud 儲存空間已滿"
-          }
-        }
-      }
-    },
     "Ignore sensitive content (passwords, etc.)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16269,53 +15940,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "複製數學表達式時自動顯示計算結果（如 128*24 = 3072）"
-          }
-        }
-      }
-    },
-    "iOS 同步" : {
-      "comment" : "App name for iOS sync clipboard item\nSettings tab: iOS Sync",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS-Synchronisation"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS Sync"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sync iOS"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 同期"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 동기화"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 同步"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 同步"
           }
         }
       }
@@ -17213,53 +16837,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "連結"
-          }
-        }
-      }
-    },
-    "Mac 端剪贴板监听已暂停，请先在 Deck 中恢复后再试。" : {
-      "comment" : "iOS sync shortcut error paused",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Zwischenablage-Überwachung auf dem Mac ist pausiert. Bitte in Deck fortsetzen und erneut versuchen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clipboard monitoring is paused on the Mac. Resume in Deck and try again."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La surveillance du presse-papiers est en pause sur le Mac. Reprenez dans Deck et réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac のクリップボード監視は一時停止中です。Deck で再開してから再試行してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac에서 클립보드 모니터링이 일시 중지되었습니다. Deck에서 다시 시작한 뒤 시도하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac 端剪贴板监听已暂停，请先在 Deck 中恢复后再试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac 上的剪貼板監控已暫停，請先在 Deck 中繼續後再試。"
           }
         }
       }
@@ -24654,100 +24231,6 @@
         }
       }
     },
-    "上传剪贴板" : {
-      "comment" : "iOS sync shortcut menu item: upload clipboard",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zwischenablage hochladen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upload Clipboard"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Téléverser le presse-papiers"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クリップボードをアップロード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "클립보드 업로드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上传剪贴板"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上傳剪貼板"
-          }
-        }
-      }
-    },
-    "上传失败（未连接 Mac 或所有端口均无响应，请检查网络后重试）" : {
-      "comment" : "iOS sync shortcut push network_failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upload fehlgeschlagen (kein Mac verbunden oder keine Antwort auf allen Ports). Netzwerk prüfen und erneut versuchen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Upload failed (Mac not connected or no port responded). Check your network and try again."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échec de l’envoi (Mac non connecté ou aucun port ne répond). Vérifiez le réseau et réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アップロードに失敗しました（Mac に未接続、または全ポート無応答）。ネットワークを確認して再試行してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "업로드 실패(Mac 미연결 또는 모든 포트 무응답). 네트워크를 확인한 뒤 다시 시도하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上传失败（未连接 Mac 或所有端口均无响应，请检查网络后重试）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "上傳失敗（未連接 Mac 或所有連接埠均無回應，請檢查網路後重試）"
-          }
-        }
-      }
-    },
     "上次见到 %@" : {
       "comment" : "Remembered peer last seen",
       "localizations" : {
@@ -24986,53 +24469,6 @@
         }
       }
     },
-    "下载令牌无效或已过期，请重新在 Mac 端拉取。" : {
-      "comment" : "iOS sync shortcut error download_token_invalid",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download-Token ungültig oder abgelaufen. Bitte auf dem Mac neu abrufen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download token is invalid or expired. Fetch again on the Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jeton de téléchargement invalide ou expiré. Récupérez-le à nouveau sur le Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロードトークンが無効か期限切れです。Mac 側で再取得してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다운로드 토큰이 잘못되었거나 만료되었습니다. Mac에서 다시 받으세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载令牌无效或已过期，请重新在 Mac 端拉取。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載權杖無效或已過期，請在 Mac 端重新取得。"
-          }
-        }
-      }
-    },
     "下载到的内容像是 JSON 而不是 zip，多为 API 错误响应。请检查插件包下载 URL 是否指向文件直链（例如 Supabase Storage 的公开对象 URL）。" : {
       "comment" : "Plugin store install: json not zip",
       "localizations" : {
@@ -25170,53 +24606,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載到的檔案不是有效的 zip 外掛套件。常見原因：連結過期或錯誤、需登入後才能下載，或伺服器回傳錯誤頁。請在瀏覽器中開啟該下載連結，確認能直接下載 zip。"
-          }
-        }
-      }
-    },
-    "下载剪贴板" : {
-      "comment" : "iOS sync shortcut menu item: download clipboard",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zwischenablage herunterladen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download Clipboard"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Télécharger le presse-papiers"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クリップボードをダウンロード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "클립보드 다운로드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载剪贴板"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載剪貼板"
           }
         }
       }
@@ -26441,53 +25830,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "QR 碼"
-          }
-        }
-      }
-    },
-    "云同步数据过大 (%@ bytes)" : {
-      "comment" : "Cloud payload too large",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cloud-Sync-Daten zu groß (%@ Bytes)"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cloud sync data is too large (%@ bytes)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Données de synchronisation cloud trop volumineuses (%@ octets)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クラウド同期データが大きすぎます（%@ バイト）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "클라우드 동기화 데이터가 너무 큽니다 (%@ bytes)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "云同步数据过大 (%@ bytes)"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "雲同步資料過大（%@ bytes）"
           }
         }
       }
@@ -28140,100 +27482,6 @@
         }
       }
     },
-    "使用 iPhone 扫描安装" : {
-      "comment" : "iOS sync: install by scanning",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zum Installieren mit dem iPhone scannen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scan with iPhone to Install"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scanner avec l’iPhone pour installer"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone でスキャンしてインストール"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone으로 스캔하여 설치"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 iPhone 扫描安装"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 iPhone 掃描安裝"
-          }
-        }
-      }
-    },
-    "使用 iPhone 相机扫描二维码，然后安装快捷指令并输入配对码。你也可以保存快捷指令，再通过隔空投送发送到 iPhone。" : {
-      "comment" : "iOS sync steps",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scannen Sie den QR-Code mit der iPhone-Kamera, installieren Sie den Kurzbefehl und geben Sie den Kopplungscode ein. Sie können den Kurzbefehl auch sichern und per AirDrop an das iPhone senden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scan the QR code with the iPhone camera, then install the shortcut and enter the pairing code. You can also save the shortcut and send it to iPhone with AirDrop."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scannez le code QR avec l’appareil photo de l’iPhone, puis installez le raccourci et saisissez le code de jumelage. Vous pouvez aussi enregistrer le raccourci et l’envoyer à l’iPhone avec AirDrop."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone のカメラで QR コードをスキャンし、ショートカットをインストールしてペアリングコードを入力します。ショートカットを保存して、AirDrop で iPhone に送信することもできます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone 카메라로 QR 코드를 스캔한 다음 단축어를 설치하고 페어링 코드를 입력하세요. 단축어를 저장한 후 AirDrop으로 iPhone에 보낼 수도 있습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 iPhone 相机扫描二维码，然后安装快捷指令并输入配对码。你也可以保存快捷指令，再通过隔空投送发送到 iPhone。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 iPhone 相機掃描 QR 碼，然後安裝捷徑並輸入配對碼。你也可以儲存捷徑，再透過 AirDrop 傳送到 iPhone。"
-          }
-        }
-      }
-    },
     "使用 JavaScript 编写自定义文本转换脚本" : {
       "comment" : "Write custom text transformation scripts using JavaScript",
       "extractionState" : "stale",
@@ -28467,53 +27715,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用外接磁碟或雲端同步檔案夾"
-          }
-        }
-      }
-    },
-    "使用快捷指令在 iPhone 和 Mac 之间传输剪贴板内容" : {
-      "comment" : "iOS sync: page subtitle",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zwischenablageinhalte mit Kurzbefehlen zwischen iPhone und Mac übertragen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transfer clipboard content between iPhone and Mac with Shortcuts"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Transférer le contenu du presse-papiers entre l’iPhone et le Mac avec Raccourcis"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを使って iPhone と Mac の間でクリップボードの内容を転送"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어를 사용하여 iPhone과 Mac 간에 클립보드 내용 전송"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用快捷指令在 iPhone 和 Mac 之间传输剪贴板内容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用捷徑在 iPhone 和 Mac 之間傳輸剪貼板內容"
           }
         }
       }
@@ -28844,53 +28045,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存工作筆記"
-          }
-        }
-      }
-    },
-    "保存快捷指令" : {
-      "comment" : "Save signed shortcut action",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehl sichern"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save Shortcut"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrer le raccourci"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを保存"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어 저장"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存快捷指令"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存捷徑"
           }
         }
       }
@@ -29456,53 +28610,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "允許"
-          }
-        }
-      }
-    },
-    "允许 iPhone 上的快捷指令连接此 Mac" : {
-      "comment" : "Warning about disabling iPhone shortcut sync",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehlen auf dem iPhone erlauben, sich mit diesem Mac zu verbinden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Allow shortcuts on iPhone to connect to this Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Autoriser les raccourcis de l’iPhone à se connecter à ce Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone のショートカットにこの Mac への接続を許可します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone의 단축어가 이 Mac에 연결하도록 허용합니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许 iPhone 上的快捷指令连接此 Mac"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允許 iPhone 上的捷徑連接此 Mac"
           }
         }
       }
@@ -31150,54 +30257,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最左側卡片"
-          }
-        }
-      }
-    },
-    "最近同步" : {
-      "comment" : "Last sync label",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Letzte Synchronisierung"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last Sync"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dernière synchronisation"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近の同期"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "최근 동기화"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近同步"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近同步"
           }
         }
       }
@@ -33920,53 +32979,6 @@
         }
       }
     },
-    "单个文件过大，超过 iOS 同步当前限制。" : {
-      "comment" : "iOS sync shortcut error payload_too_large",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eine einzelne Datei überschreitet das aktuelle iOS-Synchronisierungslimit."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A single file exceeds the current iOS sync limit."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un fichier unique dépasse la limite actuelle de synchronisation iOS."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "単一ファイルが現在の iOS 同期の制限を超えています。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단일 파일이 현재 iOS 동기화 제한을 초과합니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "单个文件过大，超过 iOS 同步当前限制。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "單一檔案過大，超過 iOS 同步目前限制。"
-          }
-        }
-      }
-    },
     "单词数" : {
       "comment" : "Default script output label: word count",
       "localizations" : {
@@ -35383,53 +34395,6 @@
         }
       }
     },
-    "同步失败，请检查网络与 Mac 端 iOS 同步开关。" : {
-      "comment" : "iOS sync shortcut error generic",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synchronisierung nicht möglich. Prüfen Sie das Netzwerk und den iOS-Sync-Schalter auf dem Mac."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t sync. Check your network and that iOS sync is enabled on the Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de synchroniser. Vérifiez le réseau et l’activation de la synchronisation iOS sur le Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "同期できませんでした。ネットワークと Mac の iOS 同期の設定を確認してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "동기화할 수 없습니다. 네트워크와 Mac에서 iOS 동기화가 켜져 있는지 확인하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "同步失败，请检查网络与 Mac 端 iOS 同步开关。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法同步，請檢查網路與 Mac 端 iOS 同步開關。"
-          }
-        }
-      }
-    },
     "名称" : {
       "comment" : "Template library: name",
       "extractionState" : "manual",
@@ -35901,53 +34866,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟用 Deck CLI"
-          }
-        }
-      }
-    },
-    "启用 iOS 同步" : {
-      "comment" : "Enable iOS sync service",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS-Synchronisierung aktivieren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable iOS Sync"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Activer la synchronisation iOS"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 同期を有効にする"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iOS 동기화 사용"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启用 iOS 同步"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "啟用 iOS 同步"
           }
         }
       }
@@ -36843,53 +35761,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 IDE 中打開"
-          }
-        }
-      }
-    },
-    "在 iPhone 上安装快捷指令时，请输入此配对码。关闭此窗口后，配对码将不再显示。" : {
-      "comment" : "Pairing code instruction",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geben Sie diesen Code ein, wenn Sie den Kurzbefehl auf dem iPhone installieren. Nach dem Schließen dieses Fensters wird er nicht mehr angezeigt."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter this code when you install the shortcut on iPhone. It won’t be shown again after you close this window."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saisissez ce code lorsque vous installez le raccourci sur l’iPhone. Il ne sera plus affiché après la fermeture de cette fenêtre."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone でショートカットをインストールするときに、このコードを入力してください。このウインドウを閉じると、コードは再表示されません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone에 단축어를 설치할 때 이 코드를 입력하세요. 이 윈도우를 닫으면 코드가 다시 표시되지 않습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 iPhone 上安装快捷指令时，请输入此配对码。关闭此窗口后，配对码将不再显示。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 iPhone 上安裝捷徑時，請輸入此配對碼。關閉此視窗後，配對碼將不再顯示。"
           }
         }
       }
@@ -39387,54 +38258,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存資訊"
-          }
-        }
-      }
-    },
-    "存储快捷指令" : {
-      "comment" : "Store shortcut",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehle speichern"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Store Shortcut"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrer le raccourci"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを保存"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어 저장"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存储快捷指令"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存捷徑"
           }
         }
       }
@@ -42011,53 +40834,6 @@
         }
       }
     },
-    "已从 Deck 获取内容并写入剪贴板" : {
-      "comment" : "iOS sync shortcut pull success any",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inhalt von Deck abgerufen und in die Zwischenablage geschrieben"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fetched content from Deck and copied it to the clipboard"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Contenu récupéré depuis Deck et copié dans le presse-papiers"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck から内容を取得しクリップボードにコピーしました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck에서 내용을 가져와 클립보드에 복사했습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已从 Deck 获取内容并写入剪贴板"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已從 Deck 取得內容並複製到剪貼板"
-          }
-        }
-      }
-    },
     "已保存" : {
       "comment" : "AI settings: key saved",
       "extractionState" : "manual",
@@ -42102,53 +40878,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已儲存"
-          }
-        }
-      }
-    },
-    "已保存快捷指令" : {
-      "comment" : "Saved with caveat or warning title",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehl gesichert"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shortcut Saved"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Raccourci enregistré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを保存しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어 저장됨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已保存快捷指令"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已儲存捷徑"
           }
         }
       }
@@ -42478,53 +41207,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已刪除：%@"
-          }
-        }
-      }
-    },
-    "已同步到 Deck" : {
-      "comment" : "iOS sync shortcut push success",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mit Deck synchronisiert"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synced to Deck"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synchronisé avec Deck"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck に同期しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck에 동기화됨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已同步到 Deck"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已同步到 Deck"
           }
         }
       }
@@ -43419,53 +42101,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已加入：%@"
-          }
-        }
-      }
-    },
-    "已生成" : {
-      "comment" : "iOS sync pairing exists",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erstellt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Generated"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Généré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生成済み"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성됨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已生成"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已產生"
           }
         }
       }
@@ -45199,53 +43834,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "忘記此裝置"
-          }
-        }
-      }
-    },
-    "快捷指令" : {
-      "comment" : "Apple Shortcuts app name in Chinese UI",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehle"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shortcuts"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Raccourcis"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカット"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快捷指令"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "捷徑"
           }
         }
       }
@@ -50466,54 +49054,6 @@
         }
       }
     },
-    "故障排查" : {
-      "comment" : "Troubleshooting",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fehlerbehebung"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Troubleshooting"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dépannage"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "トラブルシューティング"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "문제 해결"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "故障排查"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "疑難排解"
-          }
-        }
-      }
-    },
     "敏感" : {
       "comment" : "Rule action short: sensitive",
       "localizations" : {
@@ -50557,53 +49097,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "敏感"
-          }
-        }
-      }
-    },
-    "数据加密失败" : {
-      "comment" : "Data encryption failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Datenverschlüsselung fehlgeschlagen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t encrypt data"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échec du chiffrement des données"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "データの暗号化に失敗しました"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "데이터 암호화에 실패했습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "数据加密失败"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資料加密失敗"
           }
         }
       }
@@ -51267,53 +49760,6 @@
         }
       }
     },
-    "数据解密失败" : {
-      "comment" : "Data decryption failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Datenentschlüsselung fehlgeschlagen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t decrypt data"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Échec du déchiffrement des données"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "データを復号できませんでした"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "데이터를 복호화할 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "数据解密失败"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法解密資料"
-          }
-        }
-      }
-    },
     "数量" : {
       "comment" : "Count",
       "localizations" : {
@@ -51781,53 +50227,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案格式無效"
-          }
-        }
-      }
-    },
-    "文件类剪贴板项无法在本地解析为可同步内容" : {
-      "comment" : "file URL item cannot be synced",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dateien aus der Zwischenablage konnten lokal nicht zum Synchronisieren aufbereitet werden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t prepare clipboard files for syncing on this Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de préparer les fichiers du presse-papiers pour la synchronisation sur ce Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル系のクリップボード項目を、ローカルで同期用に変換できませんでした"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac에서 파일 클립보드 항목을 동기화용으로 준비할 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "文件类剪贴板项无法在本地解析为可同步内容"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檔案類剪貼板項目無法在本機轉換為可同步內容"
           }
         }
       }
@@ -52348,53 +50747,6 @@
         }
       }
     },
-    "新配对码" : {
-      "comment" : "New pairing code, visible only this time",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neuer Kopplungscode"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New Pairing Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouveau code de jumelage"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しいペアリングコード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "새로운 페어링 코드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新配对码"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新配對碼"
-          }
-        }
-      }
-    },
     "无效的响应。" : {
       "comment" : "Plugin store install: bad response",
       "localizations" : {
@@ -52442,100 +50794,6 @@
         }
       }
     },
-    "无法保存" : {
-      "comment" : "Generic save failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Speichern nicht möglich"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t save"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’enregistrer"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "저장할 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法保存"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法儲存"
-          }
-        }
-      }
-    },
-    "无法保存到钥匙串。原配对码仍然有效。请重试。" : {
-      "comment" : "Keychain write failed, previous pairing code still valid",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sichern im Schlüsselbund nicht möglich. Der bisherige Kopplungscode gilt weiterhin. Versuchen Sie es erneut."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Can’t save to the keychain. The previous pairing code still works. Try again."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’enregistrer dans le trousseau. Le code précédent reste valable. Réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "キーチェーンに保存できません。以前のペアリングコードは引き続き有効です。もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "키체인에 저장할 수 없습니다. 이전 페어링 코드는 계속 유효합니다. 다시 시도하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法保存到钥匙串。原配对码仍然有效。请重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法儲存到鑰匙圈。原配對碼仍然有效。請重試。"
-          }
-        }
-      }
-    },
     "无法保存到钥匙串。请重试。" : {
       "comment" : "AI settings: key save failed",
       "localizations" : {
@@ -52579,53 +50837,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法儲存到鑰匙圈。請重試。"
-          }
-        }
-      }
-    },
-    "无法保存配对码" : {
-      "comment" : "iOS sync pairing code save failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kopplungscode konnte nicht gespeichert werden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t save pairing code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’enregistrer le code de jumelage"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ペアリングコードを保存できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "페어링 코드를 저장할 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法保存配对码"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法儲存配對碼"
           }
         }
       }
@@ -53005,53 +51216,6 @@
         }
       }
     },
-    "无法导入快捷指令" : {
-      "comment" : "Cannot import Shortcuts shortcut",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehl konnte nicht importiert werden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t import shortcut"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’importer le raccourci"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットをインポートできません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어를 가져올 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法导入快捷指令"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法匯入捷徑"
-          }
-        }
-      }
-    },
     "无法导入规则" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -53095,54 +51259,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法匯入規則"
-          }
-        }
-      }
-    },
-    "无法导出" : {
-      "comment" : "Cannot export",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Export nicht möglich"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t export"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’exporter"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エクスポートできません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "내보낼 수 없음"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法导出"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法匯出"
           }
         }
       }
@@ -53425,53 +51541,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法更新 ChatGPT 登入狀態。請檢查網路連線，或重新登入。"
-          }
-        }
-      }
-    },
-    "无法生成剪贴板条目。" : {
-      "comment" : "iOS sync binary push item failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zwischenablageeintrag konnte nicht erstellt werden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t create clipboard item."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible de créer une entrée du presse-papiers."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "クリップボード項目を生成できません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "클립보드 항목을 만들 수 없습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法生成剪贴板条目。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法產生剪貼板項目。"
           }
         }
       }
@@ -53896,53 +51965,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取檔案"
-          }
-        }
-      }
-    },
-    "无法调用 shortcuts（%@）。请确认本机为 macOS 且已安装「快捷指令」。" : {
-      "comment" : "iOS sync shortcut sign spawn failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "shortcuts konnte nicht aufgerufen werden (%@). Prüfen Sie, ob dieser Mac mit macOS läuft und „Kurzbefehle“ installiert ist."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t run shortcuts (%@). Make sure this Mac is running macOS and Shortcuts is installed."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossible d’appeler shortcuts (%@). Vérifiez que vous êtes sur macOS et que « Raccourcis » est installé."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "shortcuts を呼び出せません（%@）。macOS で「ショートカット」がインストールされているか確認してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "shortcuts를 실행할 수 없습니다(%@). macOS이고 단축어가 설치되어 있는지 확인하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法调用 shortcuts（%@）。请确认本机为 macOS 且已安装「快捷指令」。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法呼叫 shortcuts（%@）。請確認本機為 macOS 且已安裝「捷徑」。"
           }
         }
       }
@@ -54981,54 +53003,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "智能規則開關（重點）："
-          }
-        }
-      }
-    },
-    "暂不支持多个文件同步" : {
-      "comment" : "iOS sync shortcut multi file",
-      "extractionState" : "stale",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synchronisation mehrerer Dateien wird noch nicht unterstützt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Syncing multiple files is not supported yet"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La synchronisation de plusieurs fichiers n’est pas encore prise en charge"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "複数ファイルの同期はまだサポートしていません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "여러 파일 동기화는 아직 지원되지 않습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暂不支持多个文件同步"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "暫不支援多個檔案同步"
           }
         }
       }
@@ -56863,53 +54837,6 @@
         }
       }
     },
-    "服务状态" : {
-      "comment" : "Service status label",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dienststatus"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Service status"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "État du service"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "サービス状態"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "서비스 상태"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服务状态"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服務狀態"
-          }
-        }
-      }
-    },
     "服务设置" : {
       "comment" : "Deck CLI settings section",
       "localizations" : {
@@ -57095,53 +55022,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未完成"
-          }
-        }
-      }
-    },
-    "未找到 Deck（请确认已开启服务、处于同一网络，或重新扫码安装快捷指令）" : {
-      "comment" : "iOS sync shortcut network_failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck nicht gefunden. Prüfen Sie, ob der Dienst aktiv ist, das gleiche Netzwerk verwendet wird, oder installieren Sie den Kurzbefehl erneut per QR-Code."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t find Deck. Make sure the service is on, you’re on the same network, or reinstall the shortcut via QR code."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck introuvable. Vérifiez que le service est activé, que vous êtes sur le même réseau, ou réinstallez le raccourci via le code QR."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck が見つかりません。サービスがオンで同一ネットワークか確認するか、QR からショートカットを入れ直してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck을 찾을 수 없습니다. 서비스가 켜져 있고 같은 네트워크인지 확인하거나 QR로 단축어를 다시 설치하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未找到 Deck（请确认已开启服务、处于同一网络，或重新扫码安装快捷指令）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "找不到 Deck（請確認已開啟服務、位於同一網路，或重新掃碼安裝捷徑）"
           }
         }
       }
@@ -57335,53 +55215,6 @@
         }
       }
     },
-    "未收到文件内容。" : {
-      "comment" : "iOS sync binary push empty body",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Dateiinhalt empfangen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No file content received."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun contenu de fichier reçu."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル内容を受信できませんでした。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "파일 내용을 받지 못했습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未收到文件内容。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未收到檔案內容。"
-          }
-        }
-      }
-    },
     "未检测到隐写内容" : {
       "comment" : "No stego content detected",
       "localizations" : {
@@ -57523,53 +55356,6 @@
         }
       }
     },
-    "未生成" : {
-      "comment" : "iOS sync pairing missing",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nicht erstellt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not generated"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non généré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未生成"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성되지 않음"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未生成"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未產生"
-          }
-        }
-      }
-    },
     "未登录" : {
       "comment" : "AI settings: not signed in",
       "localizations" : {
@@ -57660,53 +55446,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未登入 ChatGPT。請在 AI 設定中登入。"
-          }
-        }
-      }
-    },
-    "未登录 iCloud 账户" : {
-      "comment" : "Not signed in to iCloud",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nicht bei iCloud angemeldet"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not signed in to iCloud"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non connecté à iCloud"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud にサインインしていません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iCloud에 로그인되어 있지 않습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未登录 iCloud 账户"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未登入 iCloud 帳號"
           }
         }
       }
@@ -57900,100 +55639,6 @@
         }
       }
     },
-    "未知错误: %@" : {
-      "comment" : "Unknown error",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unbekannter Fehler: %@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unknown error: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erreur inconnue : %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不明なエラー：%@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "알 수 없는 오류: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未知错误: %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未知錯誤：%@"
-          }
-        }
-      }
-    },
-    "未能完成签名（%@）。iPhone 无法导入未签名快捷指令：请用 Mac「终端」对 .shortcut 执行 shortcuts sign，或使用设置页的「保存已签名快捷指令」。" : {
-      "comment" : "iOS sync shortcut sign failed",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Signierung fehlgeschlagen (%@). iPhone kann unsignierte Kurzbefehle nicht importieren: Führen Sie im Mac-Terminal „shortcuts sign“ für die .shortcut-Datei aus oder nutzen Sie in den Einstellungen „Signierten Kurzbefehl speichern“."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn’t sign the shortcut (%@). iPhone can’t import unsigned shortcuts. Run shortcuts sign on the .shortcut file in Terminal, or use “Save Signed Shortcut” in Settings."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Signature impossible (%@). L’iPhone ne peut pas importer de raccourcis non signés : exécutez shortcuts sign sur le .shortcut dans le Terminal Mac, ou utilisez « Enregistrer le raccourci signé » dans Réglages."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "署名できませんでした（%@）。未署名のショートカットは iPhone に取り込めません。Mac の「ターミナル」で .shortcut に shortcuts sign を実行するか、設定の「署名済みショートカットを保存」を使ってください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "서명하지 못했습니다(%@). iPhone은 서명되지 않은 단축어를 가져올 수 없습니다. Mac 터미널에서 .shortcut에 shortcuts sign을 실행하거나 설정의 «서명된 단축어 저장»을 사용하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未能完成签名（%@）。iPhone 无法导入未签名快捷指令：请用 Mac「终端」对 .shortcut 执行 shortcuts sign，或使用设置页的「保存已签名快捷指令」。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無法完成簽名（%@）。iPhone 無法匯入未簽名捷徑：請在 Mac「終端機」對 .shortcut 執行 shortcuts sign，或使用設定頁的「儲存已簽名捷徑」。"
-          }
-        }
-      }
-    },
     "未能找到 Orbit 应用包" : {
       "comment" : "Orbit app bundle not found",
       "localizations" : {
@@ -58037,53 +55682,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "找不到 Orbit App 套件"
-          }
-        }
-      }
-    },
-    "未运行" : {
-      "comment" : "Process or service not running",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nicht aktiv"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not running"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Non démarré"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止中"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실행 안 됨"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未运行"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未執行"
           }
         }
       }
@@ -61199,53 +58797,6 @@
         }
       }
     },
-    "正在准备快捷指令…" : {
-      "comment" : "iOS sync signed shortcut export in progress",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehl wird vorbereitet…"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Preparing shortcut…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Préparation du raccourci…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを準備しています…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축어 준비 중…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在准备快捷指令…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在準備捷徑…"
-          }
-        }
-      }
-    },
     "正在准备脚本插件..." : {
       "comment" : "AI chat tool status preparing script plugin",
       "extractionState" : "manual",
@@ -62381,53 +59932,6 @@
         }
       }
     },
-    "此 Mac 未连接到网络。请检查网络连接，然后重试。" : {
-      "comment" : "iOS sync: no LAN IPv4 for QR",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Mac ist nicht mit einem Netzwerk verbunden. Prüfen Sie die Verbindung und versuchen Sie es erneut."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac isn’t connected to a network. Check the connection, then try again."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ce Mac n’est pas connecté à un réseau. Vérifiez la connexion, puis réessayez."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac はネットワークに接続されていません。接続を確認してから、もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac이 네트워크에 연결되어 있지 않습니다. 연결을 확인한 후 다시 시도하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac 未连接到网络。请检查网络连接，然后重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac 未連接到網路。請檢查網路連線，然後重試。"
-          }
-        }
-      }
-    },
     "此对话中没有可生成摘要的消息。" : {
       "comment" : "DeckClip chat error: nothing to compact",
       "localizations" : {
@@ -63323,53 +60827,6 @@
         }
       }
     },
-    "每次可以传输文本、一张图片或一个文件。" : {
-      "comment" : "iOS sync channel subtitle",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sie können jeweils Text, ein Bild oder eine Datei übertragen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You can transfer text, one image, or one file at a time."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vous pouvez transférer du texte, une image ou un fichier à la fois."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一度に転送できるのは、テキスト、画像 1 枚、またはファイル 1 つです。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "한 번에 텍스트, 이미지 한 장 또는 파일 하나를 전송할 수 있습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每次可以传输文本、一张图片或一个文件。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每次可以傳輸文字、一張圖片或一個檔案。"
-          }
-        }
-      }
-    },
     "每次启动自动扫描 App，并直接移除当前机型不需要的二进制片段（可能需要管理员授权）" : {
       "comment" : "Auto clean subtitle",
       "extractionState" : "stale",
@@ -63649,53 +61106,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "永久保留"
-          }
-        }
-      }
-    },
-    "没有可上传的文本（剪贴板为空或只有非文本内容）。" : {
-      "comment" : "iOS sync shortcut error empty",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kein Text zum Hochladen (Zwischenablage leer oder nur Nicht-Text-Inhalt)."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No text to upload (clipboard is empty or contains only non-text)."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aucun texte à envoyer (presse-papiers vide ou contenu non textuel uniquement)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アップロードするテキストがありません（クリップボードが空か、テキスト以外のみです）。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "업로드할 텍스트가 없습니다(클립보드가 비었거나 비텍스트만 있음)."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有可上传的文本（剪贴板为空或只有非文本内容）。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "沒有可上傳的文字（剪貼板為空或僅有非文字內容）。"
           }
         }
       }
@@ -66051,53 +63461,6 @@
         }
       }
     },
-    "状态" : {
-      "comment" : "Listening status",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Status"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Status"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "État"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "状況"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "상태"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "状态"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "狀態"
-          }
-        }
-      }
-    },
     "状态：%@ → %@" : {
       "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
@@ -66188,54 +63551,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "現在不行"
-          }
-        }
-      }
-    },
-    "生成" : {
-      "comment" : "iOS sync: generate pairing code",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erstellen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Generate"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Générer"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生成"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "생성"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "生成"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "產生"
           }
         }
       }
@@ -66708,53 +64023,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用量"
-          }
-        }
-      }
-    },
-    "由 Mac 端 Deck 预填局域网地址；若换 Wi‑Fi 请在 Mac 设置页重新生成二维码安装。" : {
-      "comment" : "iOS sync shortcut network note",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck auf dem Mac trägt die LAN-Adresse vorab ein. Wenn Sie das WLAN wechseln, generieren Sie den QR-Code in den Deck-Einstellungen auf dem Mac neu und installieren Sie den Kurzbefehl erneut."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck on your Mac pre-fills the LAN address. If you switch Wi‑Fi networks, regenerate the QR code on your Mac and reinstall the shortcut."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Deck sur votre Mac préremplit l’adresse du réseau local. Si vous changez de réseau Wi‑Fi, régénérez le QR code dans les réglages Deck sur le Mac, puis réinstallez le raccourci."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac 上の Deck が LAN アドレスをあらかじめ入力します。Wi‑Fi を切り替えた場合は、Mac の Deck 設定で QR コードを再生成し、ショートカットを再インストールしてください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac의 Deck가 LAN 주소를 미리 채워 넣습니다. Wi‑Fi를 변경했다면 Mac의 Deck 설정에서 QR 코드를 다시 생성한 뒤 단축어를 다시 설치하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由 Mac 端 Deck 预填局域网地址；若换 Wi‑Fi 请在 Mac 设置页重新生成二维码安装。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由 Mac 端 Deck 預填區域網路位址；若切換 Wi‑Fi，請在 Mac 設定頁重新產生 QR 碼並重新安裝捷徑。"
           }
         }
       }
@@ -67323,53 +64591,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "短語"
-          }
-        }
-      }
-    },
-    "确保 iPhone 和 Mac 连接到同一网络。如果 Mac 的 IP 地址已更改，请重新安装快捷指令。如果无法启用同步，请确保端口 38191 至 38194 可用。" : {
-      "comment" : "iOS sync troubleshooting network",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stellen Sie sicher, dass iPhone und Mac im selben Netzwerk sind. Wenn sich die IP-Adresse des Mac geändert hat, installieren Sie den Kurzbefehl erneut. Lässt sich die Synchronisierung nicht aktivieren, prüfen Sie, ob die Ports 38191 bis 38194 frei sind."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Make sure that iPhone and Mac are on the same network. If the Mac’s IP address has changed, install the shortcut again. If sync can’t be turned on, make sure that ports 38191 to 38194 are available."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vérifiez que l’iPhone et le Mac sont sur le même réseau. Si l’adresse IP du Mac a changé, réinstallez le raccourci. Si la synchronisation ne s’active pas, vérifiez que les ports 38191 à 38194 sont disponibles."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone と Mac が同じネットワークに接続されていることを確認してください。Mac の IP アドレスが変わった場合は、ショートカットを再インストールしてください。同期をオンにできない場合は、ポート 38191〜38194 が使用できることを確認してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone과 Mac이 같은 네트워크에 연결되어 있는지 확인하세요. Mac의 IP 주소가 변경된 경우 단축어를 다시 설치하세요. 동기화를 켤 수 없으면 포트 38191~38194를 사용할 수 있는지 확인하세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "确保 iPhone 和 Mac 连接到同一网络。如果 Mac 的 IP 地址已更改，请重新安装快捷指令。如果无法启用同步，请确保端口 38191 至 38194 可用。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "確保 iPhone 和 Mac 連接到同一網路。如果 Mac 的 IP 位址已更改，請重新安裝捷徑。如果無法啟用同步，請確保連接埠 38191 至 38194 可用。"
           }
         }
       }
@@ -68766,53 +65987,6 @@
         }
       }
     },
-    "端口" : {
-      "comment" : "Network port label",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Port"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ポート"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "포트"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "端口"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連接埠"
-          }
-        }
-      }
-    },
     "等于" : {
       "comment" : "Equals",
       "localizations" : {
@@ -68997,53 +66171,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等待驗證…"
-          }
-        }
-      }
-    },
-    "签名结果仍像未封装文件，iPhone 可能无法安装。" : {
-      "comment" : "iOS sync shortcut sign odd",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Das Signaturergebnis wirkt noch wie eine unverpackte Datei; Installation auf dem iPhone ist möglicherweise nicht möglich."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The signed output still looks like an unpacked file; iPhone may not be able to install it."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le résultat signé ressemble encore à un fichier non empaqueté ; l’iPhone pourrait ne pas l’installer."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "署名結果が未パッケージのファイルのままに見えます。iPhone でインストールできない可能性があります。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "서명 결과가 여전히 압축되지 않은 파일처럼 보입니다. iPhone에서 설치되지 않을 수 있습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "签名结果仍像未封装文件，iPhone 可能无法安装。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "簽名結果仍像未封裝檔案，iPhone 可能無法安裝。"
           }
         }
       }
@@ -70407,53 +67534,6 @@
         }
       }
     },
-    "网络" : {
-      "comment" : "Network",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Netzwerk"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Network"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réseau"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ネットワーク"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "네트워크"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "网络"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "網路"
-          }
-        }
-      }
-    },
     "网络请求失败（HTTP %d）" : {
       "comment" : "Update error: http error",
       "localizations" : {
@@ -70497,53 +67577,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "網路請求失敗（HTTP %d）"
-          }
-        }
-      }
-    },
-    "网络错误: %@" : {
-      "comment" : "Network error",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Netzwerkfehler: %@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Network error: %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erreur réseau : %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ネットワークエラー：%@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "네트워크 오류: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "网络错误: %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "網路錯誤: %@"
           }
         }
       }
@@ -73393,53 +70426,6 @@
         }
       }
     },
-    "记录未找到" : {
-      "comment" : "Record not found",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Datensatz nicht gefunden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Record not found"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrement introuvable"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "記録が見つかりません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "기록을 찾을 수 없습니다"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "记录未找到"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "找不到記錄"
-          }
-        }
-      }
-    },
     "记忆" : {
       "comment" : "AI settings section: memory",
       "localizations" : {
@@ -74878,53 +71864,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請選擇可用的圖片檔案。"
-          }
-        }
-      }
-    },
-    "请通过二维码安装快捷指令，或保存快捷指令，再通过隔空投送发送到 iPhone。" : {
-      "comment" : "iOS: unsigned shortcut install hint",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Installieren Sie den Kurzbefehl über den QR-Code oder sichern Sie ihn und senden Sie ihn per AirDrop an das iPhone."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Install the shortcut with the QR code, or save it and send it to iPhone with AirDrop."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Installez le raccourci avec le code QR, ou enregistrez-le et envoyez-le à l’iPhone avec AirDrop."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "QR コードでショートカットをインストールするか、保存して AirDrop で iPhone に送信してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "QR 코드로 단축어를 설치하거나 저장한 후 AirDrop으로 iPhone에 보내세요."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请通过二维码安装快捷指令，或保存快捷指令，再通过隔空投送发送到 iPhone。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請透過 QR 碼安裝捷徑，或儲存捷徑，再透過 AirDrop 傳送到 iPhone。"
           }
         }
       }
@@ -76948,54 +73887,6 @@
         }
       }
     },
-    "运行中" : {
-      "comment" : "Running",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wird ausgeführt"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En cours d’exécution"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "実行中"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "실행 중"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "运行中"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "執行中"
-          }
-        }
-      }
-    },
     "运行时限" : {
       "comment" : "Execution timeout",
       "localizations" : {
@@ -78866,54 +75757,6 @@
         }
       }
     },
-    "通过 iPhone 快捷指令与 Deck 在局域网内同步剪贴板（文本、单张图片或单个文件）" : {
-      "comment" : "iOS sync subtitle",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mit iPhone-Kurzbefehlen die Zwischenablage im lokalen Netzwerk mit Deck synchronisieren (Text, ein einzelnes Bild oder eine einzelne Datei)"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sync clipboard with Deck over the local network using iPhone Shortcuts (text, a single image, or a single file)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Synchronisez le presse-papiers avec Deck sur le réseau local via les raccourcis iPhone (texte, une seule image ou un seul fichier)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone ショートカットを使って、ローカルネットワーク経由で Deck とクリップボードを同期します（テキスト、単一画像、または単一ファイル）"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone 단축어를 사용해 로컬 네트워크에서 Deck과 클립보드를 동기화합니다(텍스트, 단일 이미지 또는 단일 파일)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "通过 iPhone 快捷指令与 Deck 在局域网内同步剪贴板（文本、单张图片或单个文件）"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "透過 iPhone 捷徑與 Deck 在區域網路內同步剪貼板（文字、單張圖片或單一檔案）"
-          }
-        }
-      }
-    },
     "通过关键词搜索剪贴板历史记录" : {
       "localizations" : {
         "de" : {
@@ -79144,95 +75987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "配對金鑰"
-          }
-        }
-      }
-    },
-    "配对码" : {
-      "comment" : "Pairing code",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kopplungscode"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pairing code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code de jumelage"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ペアリングコード"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "페어링 코드"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配对码"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配對碼"
-          }
-        }
-      }
-    },
-    "配对码无效。请在快捷指令中输入与 Mac 端 Deck 设置一致的配对码。" : {
-      "comment" : "iOS sync shortcut error invalid_pairing",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ungültiger Kopplungscode. Geben Sie in den Kurzbefehlen den Kopplungscode aus den Deck-Einstellungen auf dem Mac ein."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invalid pairing code. In Shortcuts, enter the pairing code from Deck settings on your Mac."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code de jumelage invalide. Saisissez dans Raccourcis le code de jumelage correspondant aux réglages de Deck sur le Mac."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ペアリングコードが無効です。Mac 側の Deck の設定と一致するペアリングコードを、ショートカットに入力してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "페어링 코드가 잘못되었습니다. 단축어에 Mac의 Deck 설정과 일치하는 페어링 코드를 입력하세요."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配對碼無效。請在捷徑中輸入與 Mac 端 Deck 設定一致的配對碼。"
           }
         }
       }
@@ -80071,54 +76825,6 @@
         }
       }
     },
-    "错误" : {
-      "comment" : "Error",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fehler"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Error"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erreur"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "エラー"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "오류"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "错误"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "錯誤"
-          }
-        }
-      }
-    },
     "长度" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -80917,54 +77623,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隱私選項"
-          }
-        }
-      }
-    },
-    "隐藏二维码" : {
-      "comment" : "iOS sync: hide QR code",
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "QR-Code ausblenden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hide QR Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Masquer le code QR"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "QR コードを非表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "QR 코드 숨기기"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隐藏二维码"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "隱藏 QR 碼"
           }
         }
       }

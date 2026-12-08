@@ -68,8 +68,6 @@ private struct SettingsPageRouter: View {
             OrbitSettingsView()
         case .lanSharing:
             LANSharingSettingsView()
-        case .iosSync:
-            IOSSyncSettingsView()
         }
     }
 }
