@@ -49,13 +49,13 @@ Deck calculates text of 3 to 100 characters that contains a number and an operat
 
 ## Link cleaning
 
-When you copy a web link, Deck removes tracking parameters such as `utm_source` and `fbclid` from it, so the link you paste is shorter. This is on by default. To turn it off, clear **Auto-clean tracking parameters** in **Settings › General**.
+When you copy a web link, Deck removes tracking parameters such as `utm_source` and `fbclid` from it, so the link you paste is shorter. This is on by default. To turn it off, clear **Remove Link Tracking** in **Settings › General**.
 
 ## QR codes
 
 Right-click a link and choose **Show QR Code**, or click **Show QR Code** in its preview. Very long links cannot be turned into a QR code.
 
-Deck can also show a preview card for a link. This fetches the page, so you can turn it off with **Generate Link Preview** in **Settings › Privacy & Security**.
+Deck can also show a preview card for a link. This fetches the page, so you can turn it off with **Show Link Previews** in **Settings › Privacy & Security**.
 
 ## Text in images (OCR)
 
@@ -63,7 +63,7 @@ Deck reads the text in images you copy, on your Mac, so you can search for it. T
 
 To copy the recognized text, right-click the image and choose **Copy OCR Text**.
 
-Change the options in **Settings › General** under **OCR Recognition**:
+Change the options in **Settings › General** under **Text Recognition**:
 
 - **Recognition Quality**: **High Accuracy** (default) or **Fast**.
 - **Text Correction**: uses the system language model to correct results. On by default.

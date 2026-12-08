@@ -13,12 +13,12 @@ LAN sharing sends clipboard items and groups directly between Macs on the same l
 
 LAN sharing is off by default. Your Mac appears to others under **Device Name**, which is your Mac's name unless you change it. A new name takes effect the next time you turn LAN sharing off and on.
 
-**Local Network** shows your Mac's IP address, with a **Copy IP Address** button.
+**This Mac** shows your Mac's IP address, with a **Copy IP Address** button.
 
 ## Connect to another Mac
 
 1. Open **Settings › LAN** on both Macs.
-2. In **Discovered Devices**, find the other Mac. Click **Refresh Search** in **Connected Devices** if it is missing.
+2. In **Discovered Devices**, find the other Mac. Click **Search Again** in **Connected Devices** if it is missing.
 3. Click **Connect**.
 4. On the other Mac, click **Accept** in the **Connection Request** window.
 
@@ -60,7 +60,7 @@ Items from a connected Mac go straight into your history. Received files are sav
 
 ## Connect by IP address
 
-Use this when automatic discovery does not find the other Mac, for example on a VPN or a restricted network. Deck shows a **VPN connection detected** notice in that case.
+Use this when automatic discovery does not find the other Mac, for example on a VPN or a restricted network. Deck shows a **VPN Connected** notice in that case.
 
 1. Turn on **Enable LAN Sharing** on both Macs.
 2. On one Mac, open **Settings › LAN**.

@@ -12,9 +12,9 @@ These work in any app.
 | Shortcut | Action | Change it in |
 |---|---|---|
 | **⌘⇧V** | Show or hide the panel. On installs upgraded from 1.4.5 or earlier it is **⌘P**. | **Settings › Shortcuts**, **Show/Hide Deck** |
-| Double-tap **⌥** or **⌘** * | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Double-tap Option to show/hide** and **Double-tap Command to show/hide** |
-| **⌃⌘V** | Paste the next item in queue mode. **⌘⇧V** on upgraded installs. | **Settings › Shortcuts**, **Sequential Paste Shortcut** |
-| **⌘⌥V** * | Paste by typing. | **Settings › Shortcuts**, **Paste by typing** |
+| Double-tap **⌥** or **⌘** * | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
+| **⌃⌘V** | Paste the next item in queue mode. **⌘⇧V** on upgraded installs. | **Settings › Shortcuts**, **Paste in Order** |
+| **⌘⌥V** * | Paste by typing. | **Settings › Shortcuts**, **Paste by Typing** |
 | **⇧** three times * | Open Cursor Assistant. Off by default. | **Settings › Cursor Assistant** |
 | **⌥⇧Space** | Open the AI chat. | **Settings › AI Assistant** |
 
@@ -73,6 +73,23 @@ With **Start in Insert mode** on, the panel opens ready to type. **Esc** returns
 | **1** to **9** | Pick an item. |
 | **Return** | Paste the selected item. |
 | **Esc** | Close the popup. |
+
+## AI chat window
+
+| Keys | Action |
+|---|---|
+| **Return** | Send the message. **⇧Return** starts a new line. |
+| **↑** | Edit the last message from an empty message field. |
+| **⌘.** | Stop the response. |
+| **⌘R** | Regenerate the response. |
+| **⌘⇧C** | Copy the last response. |
+| **⌘Return** | Allow the action. **⌥⌘Return** always allows it in the chat. |
+| **⌘N** | Start a new chat. |
+| **⌃⌘S** | Show or hide Chat History. |
+| **⌘F** | Search Chat History. Use **↑** and **↓** to select a chat, **Return** to open it and **⌘⌫** to delete it. |
+| **Page Up** **Page Down** | Scroll the chat. |
+| **Esc** | Deny an action, cancel an edit or close the window. |
+| **⌘W** | Close the window. |
 
 ## Search rules list
 

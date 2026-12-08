@@ -11,7 +11,7 @@ final class FeedbackSurveyCardController {
     /// The card is meant for people who have already used Deck enough to understand the workflow.
     private static let minimumHistoryItemCount = 100
 
-    var isHiddenForCurrentSession = false
+    private var isHidden = DeckUserDefaults.feedbackSurveyCardPermanentlyHidden
 
     private init() {}
 
@@ -22,8 +22,7 @@ final class FeedbackSurveyCardController {
         isSearching: Bool,
         isQueueMode: Bool
     ) -> Bool {
-        guard !DeckUserDefaults.feedbackSurveyCardPermanentlyHidden else { return false }
-        guard !isHiddenForCurrentSession else { return false }
+        guard !isHidden else { return false }
         guard itemCount >= Self.minimumHistoryItemCount else { return false }
         guard !isQueueMode else { return false }
         guard selectedTagId == (DeckTag.systemTags.first?.id ?? 1) else { return false }
@@ -36,13 +35,10 @@ final class FeedbackSurveyCardController {
         NSWorkspace.shared.open(Self.surveyURL(source: "history_card"))
     }
 
-    func hideForCurrentSession() {
-        isHiddenForCurrentSession = true
-    }
-
-    func hidePermanently() {
+    /// For good: a card that was dismissed does not come back (#211).
+    func hide() {
         DeckUserDefaults.feedbackSurveyCardPermanentlyHidden = true
-        isHiddenForCurrentSession = true
+        isHidden = true
     }
 
     private static func surveyURL(source: String) -> URL {

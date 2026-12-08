@@ -69,6 +69,12 @@
 - **Paste queue**  
   Fixes issues where the floating window didn’t show your custom Sequential Paste shortcut and couldn’t be moved.
 
+- **Orbit**  
+  Fixes an issue where Deck kept network port 53129 open when Orbit wasn’t running. The port is now open only while Orbit runs, and only to this Mac.
+
+- **Survey card** (#211)  
+  Fixes an issue where the card came back after it was removed.
+
 - **Markdown previews**  
   Fixes an issue where Deck might stop responding while previewing some Markdown content.
 
