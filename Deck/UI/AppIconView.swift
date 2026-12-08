@@ -8,7 +8,7 @@ struct AppIconView: View {
 
     var body: some View {
         Group {
-            if let appIconImage = loadAppIcon() {
+            if let appIconImage = Self.loadImage() {
                 Image(nsImage: appIconImage)
                     .resizable()
                     .renderingMode(.original)
@@ -32,7 +32,7 @@ struct AppIconView: View {
         }
     }
 
-    private func loadAppIcon() -> NSImage? {
+    static func loadImage() -> NSImage? {
         if let resourcePath = Bundle.main.resourcePath {
             let iconPath = (resourcePath as NSString).appendingPathComponent("AppIconPNG/AppIcon.png")
             if FileManager.default.fileExists(atPath: iconPath),

@@ -142,11 +142,13 @@ struct ClipItemCardView: View {
     }
 
     var horizontalCardShadows: [CardShadow] {
-        guard isHorizontalLayout else { return [] }
+        isHorizontalLayout ? Self.cardShadows(isDark: colorScheme == .dark) : []
+    }
+
+    static func cardShadows(isDark: Bool) -> [CardShadow] {
         guard #available(macOS 26.0, *) else {
             return [CardShadow(opacity: 0.10, radius: 2, y: -1)]
         }
-        let isDark = colorScheme == .dark
         return [
             // Tight contact shadow: marks the card's edge without drawing a stroke.
             CardShadow(opacity: isDark ? 0.50 : 0.12, radius: isDark ? 1 : 0.75, y: isDark ? 0 : 0.5),

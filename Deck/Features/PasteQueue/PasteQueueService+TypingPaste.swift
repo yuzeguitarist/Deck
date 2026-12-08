@@ -242,11 +242,7 @@ extension PasteQueueService {
         }
 
         if cachedTypingPasteEnabled,
-           Self.matchesShortcut(
-               cachedTypingPasteShortcut,
-               keyCode: keyCode,
-               modifiers: Self.modifierFlags(from: flags)
-           ) {
+           cachedTypingPasteShortcut.matches(keyCode: keyCode, modifiers: Self.modifierFlags(from: flags)) {
             return (.repeatedShortcut, true)
         }
 

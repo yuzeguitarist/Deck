@@ -58,7 +58,7 @@ struct MarkdownFilePreviewView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
-                    Text(verbatim: "无法渲染 Markdown")
+                    Text("无法渲染 Markdown")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -107,7 +107,7 @@ struct MarkdownFilePreviewView: View {
                 )
                 return (rendered, nil)
             } catch {
-                return (nil, "无法读取文件")
+                return (nil, NSLocalizedString("无法读取文件", comment: "Markdown preview: file unreadable"))
             }
         }
         renderTask = task
@@ -163,7 +163,7 @@ struct MarkdownTextPreviewView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 } else {
-                    Text(verbatim: "无法渲染 Markdown")
+                    Text("无法渲染 Markdown")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

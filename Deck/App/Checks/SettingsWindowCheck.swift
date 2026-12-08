@@ -3,10 +3,12 @@
 #if DEBUG
 // Settings check for isolated debug runs (DECK_MEMOPT_SCENARIO=settings).
 // Opens the real settings window, visits every page and opens every menu on it, and fails
-// when a menu leaves the area it has to stay in. With DECK_MEMOPT_OUTPUT set to a folder it
-// also writes a picture of each page and each open menu there. Pages write files under the
-// home folder, so the run needs CFFIXED_USER_HOME set to a folder of its own; the preferences
-// they save are put back when the run ends.
+// when a menu leaves the area it has to stay in or the statistics are wrong. With
+// DECK_MEMOPT_OUTPUT set to a folder it also writes pictures of each page, light and dark, and of
+// each open menu there. DECK_MEMOPT_RUN picks pages by name, separated by commas. Pages write
+// files under the home folder, so the run needs CFFIXED_USER_HOME set to a folder of its own; the
+// preferences they save are put back when the run ends. The window stays behind the desktop.
+// DECK_MEMOPT_RUN=try opens it in front with a sample history, to be used by hand.
 
 import AppKit
 
@@ -25,13 +27,17 @@ enum SettingsWindowCheck {
         let savedPreferences = UserDefaults.standard.persistentDomain(forName: domain)
         defer { restorePreferences(savedPreferences, domain: domain) }
 
-        NSApp.setActivationPolicy(.regular)
-        let controller = SettingsWindowController.shared
-        controller.window?.animationBehavior = .none
-        controller.showWindow()
-        NSApp.activate(ignoringOtherApps: true)
-        controller.window?.makeKeyAndOrderFront(nil)
-        guard let window = controller.window else { throw Failure(description: "settings window missing") }
+        NSApp.setActivationPolicy(.accessory)
+        guard let window = SettingsWindowController.shared.window else { throw Failure(description: "settings window missing") }
+        if MemOptIsolation.active?.run == "try" {
+            try await fillHistory()
+            SettingsWindowController.shared.showWindow()
+            repeat {
+                try await Task.sleep(for: .seconds(1))
+            } while window.isVisible || window.isMiniaturized
+            return
+        }
+        showBehindDesktop(window)
         let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
         if let folder {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -39,7 +45,7 @@ enum SettingsWindowCheck {
 
         try await settle(milliseconds: 1200)
         let navigation = SettingsNavigationState.shared
-        var pages: [(String, () -> Void)] = SettingsTab.allCases.map { tab in
+        var pages: [(String, () async throws -> Void)] = SettingsTab.allCases.map { tab in
             (tab.rawValue, { navigation.open(tab) })
         }
         pages.append(("smart-rule-editor", {
@@ -60,22 +66,152 @@ enum SettingsWindowCheck {
             navigation.open(.templateLibrary)
             navigation.push(.templateLibrary(library.id))
         }))
+        pages += migrationPages(navigation) + statisticsPages(navigation)
 
+        let picked = Set((MemOptIsolation.active?.run ?? "").split(separator: ",").map(String.init)).intersection(pages.map(\.0))
+        var visited = 0
         var menuCount = 0
-        for (index, page) in pages.enumerated() {
-            page.1()
+        for (index, page) in pages.enumerated() where picked.isEmpty || picked.contains(page.0) {
+            try await page.1()
             try await settle(milliseconds: 900)
             let name = String(format: "%02d-%@", index, page.0)
             try checkFits(window, page: name)
             if let folder {
-                try captureScrolling(window, into: folder, name: name)
+                for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
+                    window.appearance = NSAppearance(named: appearance)
+                    try await settle(milliseconds: 150)
+                    try captureScrolling(window, into: folder, name: name + suffix)
+                }
+                window.appearance = nil
             }
             menuCount += try await checkMenus(on: window, page: name, folder: folder)
+            visited += 1
         }
-        print("SETTINGS_PAGES \(pages.count) MENUS \(menuCount)")
+        print("SETTINGS_PAGES \(visited) MENUS \(menuCount)")
         window.close()
-        if let folder {
+        if let folder, picked.isEmpty {
             try await captureUpdateWindow(to: folder.appendingPathComponent(String(format: "%02d-update.png", pages.count)))
+        }
+    }
+
+    /// Shows the window below the desktop picture, where nobody is disturbed and nothing disturbs it,
+    /// and lets it draw as the key window of the active app.
+    private static func showBehindDesktop(_ window: NSWindow) {
+        let always: @convention(block) (AnyObject) -> Bool = { _ in true }
+        for name in ["isKeyWindow", "isMainWindow", "hasKeyAppearance", "hasMainAppearance", "_hasActiveAppearance"] {
+            class_addMethod(SettingsWindow.self, NSSelectorFromString(name), imp_implementationWithBlock(always), "B@:")
+        }
+        window.animationBehavior = .none
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        window.orderFrontRegardless()
+    }
+
+    // MARK: - Pages with sample data
+
+    /// The import page as it is on this empty home folder, and with other clipboard apps.
+    private static func migrationPages(_ navigation: SettingsNavigationState) -> [(String, () async throws -> Void)] {
+        func page(_ name: String, _ states: [String: MigrationStatus]) -> (String, () async throws -> Void) {
+            (name, {
+                ClipboardMigration.shared.show([:])
+                navigation.open(.general)
+                try await settle(milliseconds: 100)
+                navigation.open(.storage)
+                navigation.push(.clipboardMigration)
+                // The page looks for apps when it opens.
+                try await settle(milliseconds: 300)
+                guard ClipboardMigration.shared.detectedSources.isEmpty else {
+                    throw Failure(description: "\(name): found an app in an empty home folder")
+                }
+                ClipboardMigration.shared.show(states)
+            })
+        }
+        func importing(_ imported: Int, of total: Int) -> MigrationStatus {
+            .importing(progress: ClipboardMigrationProgress(imported: imported, total: total))
+        }
+        let nothing = Dictionary(uniqueKeysWithValues: ClipboardMigration.shared.sources.map { ($0.id, MigrationStatus.notFound) })
+        return [
+            page("migration-empty", nothing),
+            page("migration", nothing.merging(["maccy": .ready(count: 1_204), "paste": .ready(count: 9_860), "pastebar": .ready(count: 0)]) { $1 }),
+            page("migration-importing", nothing.merging([
+                "maccy": .success(count: 1_198), "paste": importing(4_230, of: 9_860), "pastenow": .ready(count: 86),
+                "flycut": .failed(message: String(format: NSLocalizedString("不支持此版本的 %@。", comment: "Import: the version of an app is not supported"), "Flycut")),
+                "cliperx": .ready(count: 312)
+            ]) { $1 })
+        ]
+    }
+
+    /// The statistics without a history, with one, and while the history is protected.
+    private static func statisticsPages(_ navigation: SettingsNavigationState) -> [(String, () async throws -> Void)] {
+        func open() async throws {
+            // Leaving first makes it a new page.
+            navigation.open(.general)
+            try await settle(milliseconds: 100)
+            navigation.open(.storage)
+            navigation.push(.statistics)
+        }
+        return [
+            ("statistics-empty", {
+                // Fails when a page visited before has stored clips.
+                guard await DeckSQLManager.shared.count() == 0 else { throw Failure(description: "the isolated history is not empty") }
+                try await open()
+            }),
+            ("statistics", {
+                try await fillHistory()
+                try await open()
+            }),
+            ("statistics-locked", {
+                MemOptIsolation.isProtected = true
+                try await open()
+                try await settle(milliseconds: 300)
+                MemOptIsolation.isProtected = false
+            })
+        ]
+    }
+
+    /// Stores clips from several apps and days, and checks that the statistics count them.
+    private static func fillHistory() async throws {
+        let manager = DeckSQLManager.shared
+        guard await manager.count() == 0 else { return }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        /// Clips on each of the last days, today first, and before those.
+        let days = [34, 61, 18, 9, 47, 72, 55, 180]
+        let types: [(ClipItemType, Int)] = [(.text, 41), (.code, 22), (.url, 17), (.image, 11), (.file, 6), (.richText, 2), (.color, 1)]
+        let apps: [(String, Int)] = [
+            ("/System/Library/CoreServices/Finder.app", 11), ("/System/Applications/Notes.app", 38), ("/System/Applications/Mail.app", 20),
+            ("/System/Applications/Utilities/Terminal.app", 14), ("/Applications/No Longer Installed.app", 9), ("/System/Applications/TextEdit.app", 5), ("", 3)
+        ]
+        func pick<Value>(_ shares: [(Value, Int)], _ position: Int) -> Value {
+            var rest = position % shares.reduce(0) { $0 + $1.1 }
+            return shares.first { rest -= $0.1; return rest < 0 }!.0
+        }
+        var items: [ClipboardItem] = []
+        for (age, count) in days.enumerated() {
+            guard let day = calendar.date(byAdding: .day, value: -age, to: today) else { continue }
+            for _ in 0..<count {
+                let position = items.count
+                let text = "Sample clip \(position)"
+                let path = pick(apps, position * 37)
+                items.append(ClipboardItem(
+                    pasteboardType: .string, data: Data(text.utf8), previewData: nil, timestamp: Int64(day.timeIntervalSince1970),
+                    appPath: path, appName: ((path as NSString).lastPathComponent as NSString).deletingPathExtension,
+                    searchText: text, contentLength: text.utf8.count, itemType: pick(types, position * 61)
+                ))
+            }
+        }
+        guard await manager.insertBatch(items).count == items.count else { throw Failure(description: "sample clips were not stored") }
+
+        let start = Int64(today.timeIntervalSince1970)
+        let counts = await manager.usageCounts(in: [start..<Int64.max, 0..<start])
+        let mostUsed = await manager.mostUsedApps(limit: apps.count)
+        func expected<Key: Hashable>(_ key: (ClipboardItem) -> Key) -> [Key: Int] {
+            items.reduce(into: [:]) { $0[key($1), default: 0] += 1 }
+        }
+        guard counts.total == items.count, counts.ranges == [days[0], items.count - days[0]],
+              Dictionary(uniqueKeysWithValues: counts.types.map { ($0.name, $0.count) }) == expected(\.itemType.rawValue),
+              Dictionary(uniqueKeysWithValues: mostUsed.map { ($0.path, $0.count) }) == expected(\.appPath).filter({ !$0.key.isEmpty }) else {
+            throw Failure(description: "statistics are wrong: \(counts) \(mostUsed)")
         }
     }
 

@@ -168,7 +168,7 @@ struct SmartContentDetailView: View {
     
     private func detectedSection(title: String, icon: String, items: [String], color: Color) -> some View {
         VStack(alignment: .leading, spacing: Const.space4) {
-            Label(title, systemImage: icon)
+            Label(LocalizedStringKey(title), systemImage: icon)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(color)
             

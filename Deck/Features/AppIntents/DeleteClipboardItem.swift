@@ -15,6 +15,6 @@ struct DeleteClipboardItem: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         await DeckDataStore.shared.deleteItemById(id: item.itemId)
-        return .result(value: "已删除记录")
+        return .result(value: String(localized: "已删除记录。"))
     }
 }

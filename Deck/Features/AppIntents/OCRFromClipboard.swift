@@ -10,7 +10,7 @@ struct OCRFromClipboard: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let items = await DeckDataStore.shared.fetchRecent(count: 1, typeFilter: ["image"])
         guard let item = items.first else {
-            return .result(value: "没有找到图片")
+            return .result(value: String(localized: "找不到图片。"))
         }
 
         if !item.searchText.isEmpty && item.searchText != "图片" {
@@ -18,7 +18,7 @@ struct OCRFromClipboard: AppIntent {
         }
 
         guard let imageData = item.resolvedData() else {
-            return .result(value: "无法读取图片数据")
+            return .result(value: String(localized: "无法读取图片数据。"))
         }
 
         let ocrResult: String = await withCheckedContinuation { continuation in
@@ -26,7 +26,7 @@ struct OCRFromClipboard: AppIntent {
                 if let text = result, !text.isEmpty {
                     continuation.resume(returning: text)
                 } else {
-                    continuation.resume(returning: "无法识别图片中的文字")
+                    continuation.resume(returning: String(localized: "无法识别图片中的文字。"))
                 }
             }
         }

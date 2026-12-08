@@ -102,7 +102,7 @@ struct AboutSettingsView: View {
                 }
             }
 
-            Text(Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? "Copyright © 2024–2026 Yuze Pan. 保留一切权利。")
+            Text(Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? "Copyright © 2024–2026 Yuze Pan.")
                 .font(.system(size: 11))
                 .foregroundStyle(SettingsColors.textTertiary)
                 .frame(maxWidth: .infinity)

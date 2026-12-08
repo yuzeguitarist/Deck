@@ -18,7 +18,7 @@ final class SettingsWindowController: NSWindowController {
             window = legacyWindow
         }
 
-        window.title = "Deck 设置"
+        window.title = NSLocalizedString("Deck 设置", comment: "Settings window title")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false

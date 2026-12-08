@@ -57,7 +57,7 @@ extension ClipItemCardView {
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.appName.isEmpty ? "未知" : item.appName)
+                Text(item.appName.isEmpty ? NSLocalizedString("未知", comment: "Unknown source app") : item.appName)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)

@@ -64,8 +64,8 @@ struct ScriptPluginsSettingsView: View {
                     title: NSLocalizedString("运行时限", comment: "Execution timeout"),
                     subtitle: NSLocalizedString("达到时限后停止运行插件", comment: "Scripts are terminated after timeout"),
                     selection: $timeout,
-                    options: [1, 2, 3, 5, 10, 15, 30].map { ($0, String(format: NSLocalizedString("%d 秒", comment: "Seconds"), $0)) },
-                    unlistedSelectionTitle: String(format: NSLocalizedString("%d 秒", comment: "Seconds"), timeout)
+                    options: [1, 2, 3, 5, 10, 15, 30].map { ($0, String.localizedStringWithFormat(NSLocalizedString("%d 秒", comment: "Seconds"), $0)) },
+                    unlistedSelectionTitle: String.localizedStringWithFormat(NSLocalizedString("%d 秒", comment: "Seconds"), timeout)
                 )
                 .onChange(of: timeout) { _, newValue in
                     DeckUserDefaults.scriptTimeout = newValue

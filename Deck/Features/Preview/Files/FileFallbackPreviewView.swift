@@ -19,11 +19,11 @@ struct FileFallbackPreviewView: View {
                 .resizable()
                 .frame(width: 72, height: 72)
 
-            Text(url?.lastPathComponent.isEmpty == false ? url?.lastPathComponent ?? "" : "未知文件")
+            Text(url?.lastPathComponent.isEmpty == false ? url?.lastPathComponent ?? "" : NSLocalizedString("未知文件", comment: "File preview: unknown file name"))
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
 
-            Text(message)
+            Text(LocalizedStringKey(message))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
 

@@ -52,6 +52,7 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `Orbit/` | Orbit installer and bridge |
 | `Panel/` | The clipboard panel: window, top bar, history, cards, tags and search field |
 | `PasteQueue/` | Queue mode and typing paste |
+| `Permissions/` | The permission to control other apps, and the guide to it beside System Settings |
 | `Plugins/` | JavaScript plugins: loading, running, checking and publishing |
 | `Preview/` | Item previews: window, text, files, images and Figma |
 | `QRCode/` | QR code of an item |
@@ -127,6 +128,17 @@ build a clipboard of its own instead of the Mac's. `DECK_MEMOPT_RUN` picks a par
 | `film` | Saves every frame of the window's animations. |
 | `measure` | Prints what a long answer costs the main thread. |
 | `try` | Opens the window in front, with sample chats, to be used by hand. The command-line agents of this Mac answer. |
+
+`welcome` shows every step of the first-launch guide and the permission guide beside a stand-in for
+System Settings, behind the desktop. `DECK_MEMOPT_RUN=try` opens the guide in front, `film` saves its
+animations. It needs `CFFIXED_USER_HOME`.
+
+`cursor-assistant` finds the insertion point of text fields behind the desktop, on every display, and
+fails when it is not where AppKit draws it or when the list is not beside it.
+
+`paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
+desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
+through the accessibility interface of its own process.
 
 ## Engineering checks
 

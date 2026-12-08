@@ -80,10 +80,6 @@ final class CursorAssistantService {
     /// Length of the currently matched trigger word (for deletion)
     var matchedTriggerWordLength: Int = 0
 
-    func resetTriggerWordLength() {
-        matchedTriggerWordLength = 0
-    }
-
     var inputBuffer: String = ""
 
     private var lastTriggerKeyTime: Date?
@@ -102,7 +98,8 @@ final class CursorAssistantService {
     /// Run loop source
     private var runLoopSource: CFRunLoopSource?
 
-    var onShow: ((_ items: [ClipboardItem], _ cursorPosition: NSPoint) -> Void)?
+    /// The insertion point is a frame on the screen.
+    var onShow: ((_ items: [ClipboardItem], _ caret: CGRect) -> Void)?
 
     var onHide: (() -> Void)?
 
@@ -226,6 +223,22 @@ final class CursorAssistantService {
         } else {
             onSelect?(item)
         }
+    }
+
+    /// Pastes an item the person clicked.
+    func select(_ index: Int) {
+        selectedIndex = index
+        selectCurrent()
+    }
+
+    /// Where the person types, or where the pointer is in an app that does not say.
+    private func caretOnScreen() async -> CGRect {
+        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if AXIsProcessTrusted(), let app, let place = await CaretLocator.locate(in: app),
+           NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -2, dy: -2).contains(place.rect.origin) }) {
+            return place.rect
+        }
+        return CGRect(origin: NSEvent.mouseLocation, size: .zero)
     }
 
     func moveSelection(delta: Int) {
@@ -467,7 +480,7 @@ final class CursorAssistantService {
 
             // Step 2: if the buffer has no match, try reading on-screen context (AX API fallback)
             if matchResult == nil {
-                if let screenText = readTextBeforeCursor(length: 10) {
+                if let screenText = CaretLocator.textBeforeCaret(length: 10) {
                     matchResult = findMatchingResult(from: screenText)
                     if matchResult != nil {
                         await log.debug("CursorAssistant: Matched via screen context reading: '\(screenText)'")
@@ -506,15 +519,15 @@ final class CursorAssistantService {
 
             items = Array(items.prefix(displayLimit))
 
-            let cursorPosition = getCursorPosition()
+            let caret = await caretOnScreen()
 
             matchedItems = items
             selectedIndex = 0
             isShowing = true
 
-            onShow?(items, cursorPosition)
+            onShow?(items, caret)
 
-            await log.debug("CursorAssistant: Showing \(items.count) items at \(cursorPosition), trigger word length: \(matchedTriggerWordLength)")
+            await log.debug("CursorAssistant: Showing \(items.count) items at \(caret), trigger word length: \(matchedTriggerWordLength)")
         }
     }
 }

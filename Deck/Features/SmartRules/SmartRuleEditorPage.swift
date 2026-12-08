@@ -356,8 +356,8 @@ private struct ActionEditorRow: View {
         case .autoDelete:
             SettingsMenuPicker(
                 selection: $action.minutes,
-                options: [1, 5, 10, 30, 60, 180, 720, 1440].map { ($0, String(format: NSLocalizedString("%d 分钟后删除", comment: "Delete after minutes"), $0)) },
-                unlistedSelectionTitle: String(format: NSLocalizedString("%d 分钟后删除", comment: "Delete after minutes"), action.minutes)
+                options: [1, 5, 10, 30, 60, 180, 720, 1440].map { ($0, String.localizedStringWithFormat(NSLocalizedString("%d 分钟后删除", comment: "Delete after minutes"), $0)) },
+                unlistedSelectionTitle: String.localizedStringWithFormat(NSLocalizedString("%d 分钟后删除", comment: "Delete after minutes"), action.minutes)
             )
             Spacer(minLength: 0)
         default:

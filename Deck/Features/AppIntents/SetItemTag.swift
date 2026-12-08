@@ -18,6 +18,6 @@ struct SetItemTag: AppIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         await DeckDataStore.shared.updateItemTagById(id: item.itemId, tagId: tag.tagId)
-        return .result(value: "已将项目标记为「\(tag.name)」")
+        return .result(value: String(localized: "已设置标签“\(tag.name)”。"))
     }
 }

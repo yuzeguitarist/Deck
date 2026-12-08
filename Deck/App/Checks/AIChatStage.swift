@@ -441,6 +441,10 @@ final class AIChatStage {
     }
 
     func ask(_ question: String, _ script: AIChatWindowCheck.StandInModel.Step...) async throws {
+        try await ask(question, script)
+    }
+
+    func ask(_ question: String, _ script: [AIChatWindowCheck.StandInModel.Step]) async throws {
         standIn.script = script
         write(question)
         model.submit()

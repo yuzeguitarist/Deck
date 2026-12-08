@@ -153,8 +153,8 @@ nonisolated extension ScriptPluginService {
         ScriptResult(
             success: false,
             output: nil,
-            error: String(
-                format: NSLocalizedString("脚本执行超时（超过 %d 秒）\n注意：包含死循环的脚本可能仍在后台运行", comment: "Script execution timeout"),
+            error: String.localizedStringWithFormat(
+                NSLocalizedString("脚本执行超时（超过 %d 秒）\n注意：包含死循环的脚本可能仍在后台运行", comment: "Script execution timeout"),
                 Int(timeout)
             )
         )
@@ -496,7 +496,9 @@ nonisolated extension ScriptPluginService {
 
             let outputData = try Data(contentsOf: outputURL)
             let decoded = try JSONDecoder().decode(ScriptPluginSubprocessResult.self, from: outputData)
-            return ScriptResult(success: decoded.success, output: decoded.output, error: decoded.error)
+            // The runner script reports its own errors in Chinese; show them in the app's language.
+            let message = decoded.error.map { NSLocalizedString($0, comment: "Script runner error") }
+            return ScriptResult(success: decoded.success, output: decoded.output, error: message)
         } catch {
             log.warn("Script \(plugin.id) subprocess execution unavailable: \(error.localizedDescription). Falling back to in-process JavaScriptCore.")
             return nil

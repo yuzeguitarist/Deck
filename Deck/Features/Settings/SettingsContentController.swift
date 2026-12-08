@@ -77,8 +77,8 @@ private final class SettingsContentCanvasController: NSViewController, NSToolbar
         )
         super.init(nibName: nil, bundle: nil)
 
-        configureToolbarItem(backItem, symbolName: "chevron.left", action: #selector(goBack), accessibilityDescription: "返回")
-        configureToolbarItem(forwardItem, symbolName: "chevron.right", action: #selector(goForward), accessibilityDescription: "前进")
+        configureToolbarItem(backItem, symbolName: "chevron.left", action: #selector(goBack), accessibilityDescription: NSLocalizedString("返回", comment: "Settings: navigate back"))
+        configureToolbarItem(forwardItem, symbolName: "chevron.right", action: #selector(goForward), accessibilityDescription: NSLocalizedString("前进", comment: "Settings: navigate forward"))
 
         navigation.$canGoBack
             .combineLatest(navigation.$canGoForward)

@@ -13,14 +13,14 @@ struct GetClipboardStats: AppIntent {
         let fileCount = await DeckDataStore.shared.getCount(typeFilter: ["file"])
         let urlCount = await DeckDataStore.shared.getCount(typeFilter: ["url"])
 
-        let stats = """
-        剪贴板统计
-        总计: \(total) 条
-        文本: \(textCount) 条
-        图片: \(imageCount) 条
-        文件: \(fileCount) 条
-        链接: \(urlCount) 条
-        """
+        let stats = [
+            String(localized: "剪贴板统计"),
+            String(localized: "总计：\(total)"),
+            String(localized: "文本：\(textCount)"),
+            String(localized: "图片：\(imageCount)"),
+            String(localized: "文件：\(fileCount)"),
+            String(localized: "链接：\(urlCount)")
+        ].joined(separator: "\n")
 
         return .result(value: stats)
     }

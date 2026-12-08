@@ -43,12 +43,15 @@ struct PasteQueueHUDView: View {
 
             Spacer(minLength: 0)
 
-            Text("⇧⌘V")
-                .font(.system(size: 10, weight: .medium, design: .rounded))
-                .opacity(0.6)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(Color.gray.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+            let shortcut = PasteQueueService.shared.cachedQueuePasteShortcut
+            if !shortcut.isEmpty {
+                Text(shortcut.displayString)
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .opacity(0.6)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.gray.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+            }
         }
         .padding(.horizontal, Const.space16)
         .padding(.vertical, Const.space12)

@@ -201,8 +201,8 @@ extension DeckSQLManager {
         if recentErrorCount > 0 {
             return (
                 false,
-                String(
-                    format: NSLocalizedString("最近有 %d 次数据库操作失败", comment: "Database health: recent error count"),
+                String.localizedStringWithFormat(
+                    NSLocalizedString("最近有 %d 次数据库操作失败", comment: "Database health: recent error count"),
                     recentErrorCount
                 )
             )

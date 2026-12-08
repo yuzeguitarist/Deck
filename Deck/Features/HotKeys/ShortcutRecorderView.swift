@@ -86,7 +86,7 @@ struct ShortcutRecorderView: View {
     }
     
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
-        guard SettingsWindowController.shared.ownsEventWindow(event.window) else {
+        guard SettingsWindowController.shared.ownsEventWindow(event.window) || WelcomeWindowController.shared.ownsEventWindow(event.window) else {
             return event
         }
         guard isRecording else { return event }

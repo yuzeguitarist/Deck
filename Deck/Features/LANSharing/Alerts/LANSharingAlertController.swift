@@ -48,19 +48,19 @@ final class LANSharingAlertController {
         let itemType: String
         switch pending.item.itemType {
         case .text:
-            itemType = "文本"
+            itemType = NSLocalizedString("文本", comment: "Received item type")
         case .image:
-            itemType = "图片"
+            itemType = NSLocalizedString("图片", comment: "Received item type")
         case .file:
-            itemType = "文件"
+            itemType = NSLocalizedString("文件", comment: "Received item type")
         case .url:
-            itemType = "链接"
+            itemType = NSLocalizedString("链接", comment: "Received item type")
         case .richText:
-            itemType = "富文本"
+            itemType = NSLocalizedString("富文本", comment: "Received item type")
         case .color:
-            itemType = "颜色"
+            itemType = NSLocalizedString("颜色", comment: "Received item type")
         case .code:
-            itemType = "代码"
+            itemType = NSLocalizedString("代码", comment: "Received item type")
         }
 
         showAlert(content: ReceiveConfirmationView(

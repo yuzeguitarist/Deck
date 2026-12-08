@@ -205,7 +205,7 @@ extension HistoryListView {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
 
-                let queuePasteShortcut = DeckUserDefaults.queuePasteShortcut
+                let queuePasteShortcut = pasteQueue.cachedQueuePasteShortcut
                 if !queuePasteShortcut.isEmpty {
                     Text(String(
                         format: NSLocalizedString("%@ 依次粘贴", comment: "Sequential paste hotkey hint"),

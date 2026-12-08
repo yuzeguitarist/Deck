@@ -65,7 +65,7 @@ final class TagColorPickerMenuView: NSView {
             isSelected: paletteIndex == selectedColorIndex,
             size: Self.buttonSize
         )
-        button.toolTip = paletteIndex == 0 ? "无色（默认）" : nil
+        button.toolTip = paletteIndex == 0 ? NSLocalizedString("无色（默认）", comment: "Tag color picker: no color tooltip") : nil
         button.target = self
         button.action = #selector(handleColorTap(_:))
         return button

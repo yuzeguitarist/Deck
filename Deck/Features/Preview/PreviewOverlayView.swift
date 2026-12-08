@@ -32,7 +32,7 @@ struct PreviewOverlayView: View {
                         .frame(width: 16, height: 16)
                 }
                 
-                Text(item.displayTitle ?? (item.appName.isEmpty ? "未知" : item.appName))
+                Text(item.displayTitle ?? (item.appName.isEmpty ? NSLocalizedString("未知", comment: "Unknown source app") : item.appName))
                     .font(.system(size: 11, weight: .medium))
                 
                 Spacer()
@@ -306,7 +306,7 @@ struct PreviewOverlayView: View {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !phones.isEmpty else { return nil }
-        return "电话: " + phones.joined(separator: ", ")
+        return NSLocalizedString("电话: ", comment: "Phone number prefix in preview") + phones.joined(separator: ", ")
     }
 
     private func loadSmartStateIfNeeded() async {

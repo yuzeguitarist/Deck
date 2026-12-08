@@ -140,11 +140,10 @@ extension AppDelegate: NSApplicationDelegate {
         initializeApp()
         applyAppearanceSettings()
         
-        let shouldForceWelcome = forceWelcomeGuideOnLaunch
-        if shouldForceWelcome || !DeckUserDefaults.hasLaunchedBefore {
-            if !DeckUserDefaults.hasLaunchedBefore {
-                DeckUserDefaults.hasLaunchedBefore = true
-            }
+        if forceWelcomeGuideOnLaunch || !DeckUserDefaults.hasLaunchedBefore {
+            DeckUserDefaults.hasLaunchedBefore = true
+            // The guide asks for the permission itself.
+            hasShownAccessibilityPermissionAlert = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 WelcomeWindowController.shared.show()
             }
@@ -206,6 +205,7 @@ extension AppDelegate: NSApplicationDelegate {
         setupDirectConnectCallbacks()
 
         HotKeyManager.shared.initialize()
+        BackgroundActivity.update()
 
         // Touch the service so it registers the queue paste handler.
         _ = PasteQueueService.shared
@@ -296,15 +296,15 @@ extension AppDelegate: NSApplicationDelegate {
     private func handleDatabaseError(message: String, isCritical: Bool) {
         let alert = NSAlert()
         alert.alertStyle = isCritical ? .critical : .warning
-        alert.messageText = isCritical ? "数据库错误" : "数据库警告"
-        alert.informativeText = """
-            \(message)
-
-            这可能导致剪贴板历史无法正常保存。
-            建议检查磁盘空间或重启应用。
-            """
-        alert.addButton(withTitle: "知道了")
-        alert.addButton(withTitle: "打开设置")
+        alert.messageText = isCritical
+            ? NSLocalizedString("数据库错误", comment: "Database alert: critical")
+            : NSLocalizedString("数据库警告", comment: "Database alert: warning")
+        alert.informativeText = message + "\n\n" + NSLocalizedString(
+            "Deck 可能无法保存剪贴板历史。请检查磁盘空间，或重新打开 Deck。",
+            comment: "Database alert: what it means and what to do"
+        )
+        alert.addButton(withTitle: NSLocalizedString("好", comment: "Database alert: OK"))
+        alert.addButton(withTitle: NSLocalizedString("打开设置", comment: "Go to settings"))
 
         let response = alert.runModal()
         if response == .alertSecondButtonReturn {
@@ -359,22 +359,7 @@ extension AppDelegate: NSApplicationDelegate {
 
                 self.hasShownAccessibilityPermissionAlert = true
 
-                let alert = NSAlert()
-                alert.messageText = NSLocalizedString("需要辅助功能权限", comment: "Accessibility permission required")
-                alert.informativeText = NSLocalizedString(
-                    "Deck 需要辅助功能权限才能自动粘贴内容到其它应用。\n\n请在系统设置中授权 Deck 访问辅助功能。如果列表里已经有 Deck 且开关是打开的（更新后签名变化会出现这种情况），请先选中它点「−」删除，再重新添加。",
-                    comment: "Accessibility permission alert message"
-                )
-                alert.alertStyle = .informational
-                alert.addButton(withTitle: NSLocalizedString("打开系统设置", comment: "Open System Settings"))
-                alert.addButton(withTitle: NSLocalizedString("稍后设置", comment: "Set later"))
-
-                let response = alert.runModal()
-                if response == .alertFirstButtonReturn {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
+                AccessibilityPermission.ask()
             }
         }
     }
