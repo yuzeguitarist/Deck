@@ -42,7 +42,7 @@ struct DeckUserDefaults {
     nonisolated static var securityModeEnabled: Bool {
         get {
             #if DEBUG
-            if MemOptIsolation.isActive { return false }
+            if MemOptIsolation.isActive { return MemOptIsolation.isProtected }
             #endif
             return UserDefaults.standard.object(forKey: PrefKey.securityModeEnabled.rawValue) as? Bool ?? false
         }

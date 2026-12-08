@@ -81,7 +81,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
 
     private func configuredAPIKey() throws -> String {
         let key = (AIKeychainService.shared.getAPIKey(for: providerType) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard localMode || !key.isEmpty else { throw AIProviderError.notConfigured("\(name) API Key 未配置。") }
+        guard localMode || !key.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未添加 API 密钥。请在 AI 设置中添加。", comment: "AI error: the account has no API key")) }
         return key
     }
 
@@ -89,7 +89,16 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         AIProviderConfiguration.fromUserDefaults().model(for: providerType)
     }
 
-    var contextWindowSize: Int { 256_000 }
+    /// Servers that do not say how much their models read are asked for a cautious amount first.
+    var contextWindowSize: Int {
+        let usual: Int
+        switch kind {
+        case .openAI: usual = AIProviderConfiguration.isOfficialOpenAIBaseURL(baseURL) ? 256_000 : 128_000
+        case .openRouter: usual = 128_000
+        case .local: usual = 32_768
+        }
+        return AIModelLimits.window(of: providerType, model: currentModel, usual: usual)
+    }
 
     var isConfigured: Bool {
         let hasURL = (try? AIEndpoint.url(baseURL: baseURL, path: "chat/completions")) != nil
@@ -148,6 +157,10 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
+    func prepare() async {
+        await AIConnection.open(to: try? AIEndpoint.url(baseURL: baseURL, path: "chat/completions"), session: session)
+    }
+
     func cancelCurrentRequest() {
         responsesProvider.cancelCurrentRequest()
         requests.cancelCurrent()
@@ -158,7 +171,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         tools: [AIToolDefinition]
     ) async throws -> (text: String, toolCalls: [AIToolCall], reasoningText: String) {
         let apiKey = try configuredAPIKey()
-        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured("请先选择本地模型。") }
+        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required")) }
         let url = try AIEndpoint.url(baseURL: baseURL, path: "chat/completions")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -168,19 +181,19 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
 
         var payload: [String: Any] = [
             "model": currentModel,
-            "messages": messages.map { $0.openAIMessagePayload() },
+            "messages": AIMessage.joined(messages).map { $0.openAIMessagePayload() },
             "stream": false
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
             payload["tool_choice"] = "auto"
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             logHTTPMeta(url: request.url, response: http)
             guard (200..<300).contains(http.statusCode) else {
@@ -201,7 +214,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
             if let sseResult = try? parseCompletionSSEData(data) {
                 return sseResult
             }
-            throw AIProviderError.invalidResponse("不支持的响应 Content-Type：\(contentType)")
+            throw AIProviderError.invalidResponse("Unexpected content type: \(contentType)")
         } catch {
             if error is AIProviderError { throw error }
             throw AIProviderError.network(error)
@@ -228,14 +241,16 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> (text: String, toolCalls: [AIToolCall], reasoningText: String) {
         let apiKey = try configuredAPIKey()
-        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured("请先选择本地模型。") }
+        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required")) }
         let url = try AIEndpoint.url(baseURL: baseURL, path: "chat/completions")
-        var messagesPayload: [[String: Any]] = initialMessages.map { $0.openAIMessagePayload() }
+        var messagesPayload: [[String: Any]] = AIMessage.joined(initialMessages).map { $0.openAIMessagePayload() }
         var accumulatedText = ""
         var executedToolCalls: [AIToolCall] = []
 
-        for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+        let room = roomWithinAnswer(instructions: "", tools: tools)
+        for round in 1...AIAgentLoopControl.maxToolLoopIterations {
             if Task.isCancelled { throw AIProviderError.cancelled }
+            AIToolHistoryTrimmer.trim(&messagesPayload, toFit: room)
 
             let once = try await streamChatCompletionsOnceWithRetry(
                 url: url,
@@ -243,6 +258,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                 model: currentModel,
                 messagesPayload: messagesPayload,
                 tools: tools,
+                mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
                 streamToUI: streamToUI,
                 continuation: continuation
             )
@@ -271,9 +287,11 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     id: draft.id,
                     tool: draft.name,
                     parameters: params,
-                    timestamp: Date()
+                    timestamp: Date(),
+                    arguments: draft.arguments
                 )
             }
+            continuation.yield(.toolRound)
             let executions = try await AIToolService.shared.executeBatch(calls) { execution in
                 continuation.yield(.toolCall(execution.toolCall))
             }
@@ -284,12 +302,12 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                 messagesPayload.append([
                     "role": "tool",
                     "tool_call_id": draft.id,
-                    "content": toolOutputString(from: execution)
+                    "content": execution.modelText
                 ])
             }
         }
 
-        throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+        throw AIProviderError.incomplete
     }
 
     private func streamChatCompletionsOnceWithRetry(
@@ -298,6 +316,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         model: String,
         messagesPayload: [[String: Any]],
         tools: [AIToolDefinition],
+        mayCallTools: Bool,
         streamToUI: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> StreamOnceResult {
@@ -315,6 +334,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     model: model,
                     messagesPayload: messagesPayload,
                     tools: tools,
+                    mayCallTools: mayCallTools,
                     streamToUI: streamToUI,
                     continuation: continuation,
                     assistantText: &assistantText
@@ -330,7 +350,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
             }
         }
 
-        throw lastError ?? AIProviderError.invalidResponse("流式请求失败")
+        throw lastError ?? AIProviderError.invalidResponse("The stream failed")
     }
 
     private func streamChatCompletionsOnce(
@@ -339,6 +359,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         model: String,
         messagesPayload: [[String: Any]],
         tools: [AIToolDefinition],
+        mayCallTools: Bool,
         streamToUI: Bool,
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation,
         assistantText: inout String
@@ -357,14 +378,14 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
-            payload["tool_choice"] = "auto"
+            payload["tool_choice"] = mayCallTools ? "auto" : "none"
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             logHTTPMeta(url: request.url, response: http)
             guard (200..<300).contains(http.statusCode) else {
@@ -401,7 +422,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     )
                 }
 
-                throw AIProviderError.invalidResponse("不支持的响应 Content-Type：\(contentType)")
+                throw AIProviderError.invalidResponse("Unexpected content type: \(contentType)")
             }
 
             var dataLines: [String] = []
@@ -560,7 +581,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         guard let choices = json["choices"] as? [[String: Any]],
               let firstChoice = choices.first,
               let message = firstChoice["message"] as? [String: Any] else {
-            throw AIProviderError.invalidResponse("choices/message 缺失")
+            throw AIProviderError.invalidResponse("The response has no message")
         }
 
         let text = AIHiddenTagFilter.strip(message["content"] as? String ?? "")
@@ -574,7 +595,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
 
     private func parseCompletionSSEData(_ data: Data) throws -> (text: String, toolCalls: [AIToolCall], reasoningText: String) {
         guard let raw = String(data: data, encoding: .utf8) else {
-            throw AIProviderError.invalidResponse("SSE 数据不是有效的 UTF-8 文本")
+            throw AIProviderError.invalidResponse("The event stream is not UTF-8 text")
         }
 
         let normalized = raw
@@ -705,17 +726,14 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
 
         guard let payloadData = payloadText.data(using: .utf8),
               let payload = try JSONSerialization.jsonObject(with: payloadData, options: [.fragmentsAllowed]) as? [String: Any] else {
-            throw AIProviderError.invalidResponse("SSE 事件解析失败：\(String(payloadText.prefix(200)))")
+            throw AIProviderError.invalidResponse("An event is not valid JSON")
         }
 
         if let errorDict = payload["error"] as? [String: Any] {
             let message = (errorDict["message"] as? String)
                 ?? (errorDict["type"] as? String)
-                ?? "未知错误"
-            if message.localizedCaseInsensitiveContains("provider returned error") {
-                throw AIProviderError.invalidResponse("OpenRouter 上游模型临时错误（Provider returned error），请重试。")
-            }
-            throw AIProviderError.invalidResponse("OpenAI SSE 错误：\(message)")
+                ?? "unknown"
+            throw AIProviderError.service(message)
         }
 
         guard let choices = payload["choices"] as? [[String: Any]],
@@ -828,42 +846,8 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         return message
     }
 
-    private func toolOutputString(from execution: AIToolExecutionResult) -> String {
-        guard let result = execution.toolCall.result else {
-            return execution.outputText
-        }
-
-        switch result {
-        case .string(let value):
-            return value
-        case .number(let value):
-            if value.rounded() == value {
-                return String(Int(value))
-            }
-            return String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let object = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(object),
-                  let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-                  let text = String(data: data, encoding: .utf8) else {
-                return String(describing: object)
-            }
-            return text
-        }
-    }
-
     private func serializeParameters(_ parameters: [String: AIJSONValue]) -> String {
-        let object = parameters.mapValues { $0.foundationObject }
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-              let text = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return text
+        AIJSONValue.object(parameters).compactJSON
     }
 
     private func normalizedContentType(from response: HTTPURLResponse) -> String {
@@ -883,10 +867,9 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
     private func shouldRetryStreamingError(_ error: Error) -> Bool {
         if let providerError = error as? AIProviderError {
             switch providerError {
-            case .invalidResponse(let message):
+            case .invalidResponse(let message), .service(let message):
                 let lower = message.lowercased()
                 return lower.contains("provider returned error")
-                    || lower.contains("上游模型临时错误")
                     || lower.contains("temporarily unavailable")
             case .httpStatus(let code, _):
                 return [408, 429, 500, 502, 503, 504, 520, 522, 524].contains(code)
@@ -901,7 +884,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
                     ].contains(urlError.code)
                 }
                 return false
-            case .notConfigured, .invalidBaseURL, .cancelled:
+            case .notConfigured, .invalidBaseURL, .cancelled, .incomplete, .refused:
                 return false
             }
         }

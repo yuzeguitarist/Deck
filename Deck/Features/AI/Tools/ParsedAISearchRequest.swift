@@ -42,18 +42,18 @@ struct ParsedAISearchRequest: Equatable {
 }
 
 enum AISearchRequestParseError: LocalizedError, Equatable {
-    case emptyQueryAndRules
     case invalidMode(String)
     case invalidTagId
+    case unknownTag(String)
 
     var errorDescription: String? {
         switch self {
-        case .emptyQueryAndRules:
-            return NSLocalizedString("query 与规则不能同时为空", comment: "AI tool search parse error: query and rules both empty")
         case .invalidMode(let mode):
-            return String(format: NSLocalizedString("mode 无效：%@", comment: "AI tool search parse error: invalid mode"), mode)
+            return String(format: "Invalid mode: %@", mode)
         case .invalidTagId:
-            return NSLocalizedString("tag_id 无效", comment: "AI tool search parse error: invalid tag id")
+            return "Invalid tag_id"
+        case .unknownTag(let name):
+            return String(format: NSLocalizedString("找不到标签“%@”。", comment: "DeckClip: unknown tag"), name)
         }
     }
 }

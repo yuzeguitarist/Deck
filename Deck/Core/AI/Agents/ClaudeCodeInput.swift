@@ -2,12 +2,20 @@
 
 import Foundation
 
+/// A picture on its way to an agent.
+nonisolated struct AgentPicture: Equatable, Sendable {
+    /// "image/png" or another type agents take.
+    var type: String
+    var base64: String
+}
+
 nonisolated enum ClaudeCodeInput {
     /// One user turn.
-    static func user(_ text: String) -> Data {
-        AgentJSONLine.encode([
+    static func user(_ text: String, pictures: [AgentPicture] = []) -> Data {
+        let blocks = pictures.map { ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.base64]] as [String: Any] }
+        return AgentJSONLine.encode([
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": text]]],
+            "message": ["role": "user", "content": blocks + [["type": "text", "text": text]]],
             "parent_tool_use_id": NSNull()
         ])
     }

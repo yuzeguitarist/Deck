@@ -15,6 +15,14 @@ nonisolated struct AIPlanUsage: Equatable, Sendable {
         static func < (lhs: Span, rhs: Span) -> Bool {
             lhs.rawValue < rhs.rawValue
         }
+
+        var title: String {
+            switch self {
+            case .fiveHours: return NSLocalizedString("5 小时", comment: "AI settings: five-hour plan window")
+            case .weekly: return NSLocalizedString("每周", comment: "AI settings: weekly plan window")
+            case .monthly: return NSLocalizedString("每月", comment: "AI settings: monthly plan window")
+            }
+        }
     }
 
     struct Window: Equatable, Sendable {

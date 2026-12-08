@@ -101,15 +101,13 @@ struct GeneralSettingsView: View {
         SettingsPage {
             SettingsSection(NSLocalizedString("启动", comment: "Settings section: Launch")) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("开机自启动", comment: "Launch at login"),
-                    subtitle: NSLocalizedString("登录系统时自动启动 Deck", comment: "Launch at login subtitle"),
+                    title: NSLocalizedString("登录时打开", comment: "Launch at login"),
                     isOn: launchAtLoginBinding
                 )
                 .disabled(isChangingLaunchAtLogin)
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("显示菜单栏图标", comment: "Show menu bar icon"),
-                    subtitle: NSLocalizedString("关闭后仍可通过快捷键呼出 Deck", comment: "Show menu bar icon subtitle"),
+                    title: NSLocalizedString("在菜单栏中显示", comment: "Show menu bar icon"),
                     isOn: $showInMenuBar,
                     showDivider: false
                 )
@@ -183,8 +181,8 @@ struct GeneralSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("双击直接粘贴", comment: "Double click to paste"),
-                    subtitle: NSLocalizedString("双击条目直接粘贴到当前应用", comment: "Double click to paste subtitle"),
+                    title: NSLocalizedString("连按以粘贴", comment: "Double click to paste"),
+                    subtitle: NSLocalizedString("连按记录以粘贴到当前 App", comment: "Double click to paste subtitle"),
                     isOn: $pasteDirectly
                 )
                 .onChange(of: pasteDirectly) { _, newValue in
@@ -193,7 +191,6 @@ struct GeneralSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("打开面板时隐藏 Dock", comment: "Hide Dock when panel is active"),
-                    subtitle: NSLocalizedString("避免 Dock 随鼠标放大", comment: "Prevent Dock magnification under cursor"),
                     isOn: $hideDockWhenPanelActive
                 )
                 .onChange(of: hideDockWhenPanelActive) { _, newValue in
@@ -201,8 +198,8 @@ struct GeneralSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("面板始终置顶", comment: "Keep panel above other apps"),
-                    subtitle: NSLocalizedString("关闭后，Yoink 这类悬浮工具可以显示在 Deck 上方", comment: "Allow other floating apps above Deck"),
+                    title: NSLocalizedString("将面板保持在最前", comment: "Keep panel above other apps"),
+                    subtitle: NSLocalizedString("在其他 App 的浮动窗口上方显示面板", comment: "Allow other floating apps above Deck"),
                     isOn: $keepPanelAboveOtherApps
                 )
                 .onChange(of: keepPanelAboveOtherApps) { _, newValue in
@@ -212,8 +209,7 @@ struct GeneralSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("删除确认", comment: "Delete confirmation"),
-                    subtitle: NSLocalizedString("删除记录时是否弹窗确认", comment: "Delete confirmation subtitle"),
+                    title: NSLocalizedString("删除前询问", comment: "Delete confirmation"),
                     isOn: $deleteConfirmation
                 )
                 .onChange(of: deleteConfirmation) { _, newValue in
@@ -222,7 +218,7 @@ struct GeneralSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("氛围栏", comment: "Ambient bar toggle"),
-                    subtitle: NSLocalizedString("在底部展示 ASCII 动态艺术", comment: "Show ASCII art animation at the bottom"),
+                    subtitle: NSLocalizedString("在面板底部显示 ASCII 动画", comment: "Show ASCII art animation at the bottom"),
                     isOn: $showAmbientBar,
                     showDivider: false
                 )
@@ -235,14 +231,14 @@ struct GeneralSettingsView: View {
                 SettingsRow(
                     title: NSLocalizedString("辅助功能权限", comment: "Accessibility permission"),
                     subtitle: hasAccessibilityPermission
-                        ? NSLocalizedString("已授权，可以直接粘贴内容到其它应用", comment: "Accessibility granted")
-                        : NSLocalizedString("未授权，仅能复制内容到剪贴板", comment: "Accessibility not granted"),
+                        ? NSLocalizedString("Deck 可以直接粘贴到其他 App", comment: "Accessibility granted")
+                        : NSLocalizedString("若要直接粘贴到其他 App，请允许辅助功能权限", comment: "Accessibility not granted"),
                     showDivider: false
                 ) {
                     if hasAccessibilityPermission {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
                     } else {
-                        Button(NSLocalizedString("去设置", comment: "Go to settings")) {
+                        Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
                             openAccessibilitySettings()
                         }
                         .buttonStyle(SettingsButtonStyle())
@@ -275,8 +271,8 @@ struct GeneralSettingsView: View {
 
             SettingsSection(NSLocalizedString("智能功能", comment: "Settings section: Smart Features")) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("自动净化链接追踪参数", comment: "Clean tracking params"),
-                    subtitle: NSLocalizedString("移除 utm_source、fbclid 等", comment: "Clean tracking params subtitle"),
+                    title: NSLocalizedString("移除链接跟踪", comment: "Clean tracking params"),
+                    subtitle: NSLocalizedString("移除链接中的 utm_source 和 fbclid 等参数", comment: "Clean tracking params subtitle"),
                     isOn: $cleanTrackingParams
                 )
                 .onChange(of: cleanTrackingParams) { _, newValue in
@@ -302,8 +298,8 @@ struct GeneralSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("即时数学计算", comment: "Instant calculation"),
-                    subtitle: NSLocalizedString("自动显示计算结果（如 128*24 = 3072）", comment: "Instant calculation subtitle"),
+                    title: NSLocalizedString("即时计算", comment: "Instant calculation"),
+                    subtitle: NSLocalizedString("显示算式的结果，例如 128*24 = 3072", comment: "Instant calculation subtitle"),
                     isOn: $instantCalculation,
                     showDivider: false
                 )
@@ -315,10 +311,10 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("OCR 识别", comment: "Settings section: OCR")) {
+            SettingsSection(NSLocalizedString("文字识别", comment: "Settings section: OCR")) {
                 SettingsPickerRow(
                     title: NSLocalizedString("识别精度", comment: "OCR recognition level"),
-                    subtitle: NSLocalizedString("精度越高，速度越慢", comment: "OCR recognition level subtitle"),
+                    subtitle: NSLocalizedString("精度越高，识别速度越慢", comment: "OCR recognition level subtitle"),
                     selection: $ocrRecognitionLevel,
                     options: OCRRecognitionLevel.allCases.map { ($0, $0.displayName) }
                 )
@@ -328,14 +324,14 @@ struct GeneralSettingsView: View {
 
                 SettingsRow(
                     title: NSLocalizedString("识别语言", comment: "OCR recognition languages"),
-                    subtitle: NSLocalizedString("未选择语言时使用系统默认", comment: "OCR languages hint")
+                    subtitle: NSLocalizedString("未选择时使用系统语言", comment: "OCR languages hint")
                 ) {
                     ocrLanguagesMenu
                 }
 
                 SettingsToggleRow(
                     title: NSLocalizedString("文字校正", comment: "OCR language correction"),
-                    subtitle: NSLocalizedString("使用系统语言模型校正识别结果", comment: "OCR language correction subtitle"),
+                    subtitle: NSLocalizedString("自动更正识别出的文字", comment: "OCR language correction subtitle"),
                     isOn: $ocrUsesLanguageCorrection
                 )
                 .onChange(of: ocrUsesLanguageCorrection) { _, newValue in
@@ -344,7 +340,7 @@ struct GeneralSettingsView: View {
 
                 SettingsRow(
                     title: NSLocalizedString("最大文本长度", comment: "OCR max text length"),
-                    subtitle: NSLocalizedString("限制 OCR 写入的字符数量", comment: "OCR max text length subtitle"),
+                    subtitle: NSLocalizedString("每张图片最多保存的字符数", comment: "OCR max text length subtitle"),
                     showDivider: false
                 ) {
                     SettingsNumberField(value: $ocrMaxTextLength)
@@ -367,13 +363,13 @@ struct GeneralSettingsView: View {
         .onDisappear {
             stopPermissionTimer()
         }
-        .alert(NSLocalizedString("需要重启应用", comment: "Restart required alert title"), isPresented: $showRestartAlert) {
-            Button(NSLocalizedString("稍后重启", comment: "Restart later")) { }
-            Button(NSLocalizedString("立即重启", comment: "Restart now")) {
+        .alert(NSLocalizedString("重新打开 Deck？", comment: "Restart required alert title"), isPresented: $showRestartAlert) {
+            Button(NSLocalizedString("以后", comment: "Restart later")) { }
+            Button(NSLocalizedString("重新打开", comment: "Restart now")) {
                 restartApp()
             }
         } message: {
-            Text(NSLocalizedString("语言设置将在重启应用后生效", comment: "Restart required message"))
+            Text(NSLocalizedString("新语言将在重新打开 Deck 后生效。", comment: "Restart required message"))
         }
     }
 

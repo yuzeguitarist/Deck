@@ -44,8 +44,8 @@ extension AIToolService {
         return AIToolExecutionResult(
             toolCall: updated,
             outputText: selected.isEmpty
-                ? "未找到匹配的脚本插件。"
-                : "已读取 \(selected.count) 个脚本插件元数据。"
+                ? "No script plugin matches."
+                : "Script plugins: \(selected.count)"
         )
     }
 
@@ -56,9 +56,9 @@ extension AIToolService {
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
-                "error": .string(NSLocalizedString("plugin_id 不能为空", comment: "AI tool read plugin error: plugin id empty"))
+                "error": .string("plugin_id cannot be empty")
             ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("读取失败：plugin_id 不能为空", comment: "AI tool read plugin failure summary"))
+            return AIToolExecutionResult(toolCall: updated, outputText: "Read failed: plugin_id cannot be empty")
         }
 
         do {
@@ -85,7 +85,7 @@ extension AIToolService {
             return AIToolExecutionResult(
                 toolCall: updated,
                 outputText: String(
-                    format: NSLocalizedString("已读取插件 %@ 的 %d 个文件内容。", comment: "AI tool read plugin success summary"),
+                    format: "Plugin %@: read contents of %d files.",
                     detail.pluginName,
                     detail.files.count
                 )
@@ -99,7 +99,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("读取失败：%@", comment: "AI tool read plugin failed with localized error"), error.localizedDescription)
+                outputText: String(format: "Reading failed: %@", error.localizedDescription)
             )
         }
     }
@@ -111,9 +111,9 @@ extension AIToolService {
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
-                "error": .string(NSLocalizedString("plugin_id 不能为空", comment: "AI tool run plugin error: plugin id empty"))
+                "error": .string("plugin_id cannot be empty")
             ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("执行失败：plugin_id 不能为空", comment: "AI tool run plugin failure: plugin id empty"))
+            return AIToolExecutionResult(toolCall: updated, outputText: "Execution failed: plugin_id cannot be empty")
         }
 
         guard let plugin = ScriptPluginService.shared.plugin(by: pluginId) else {
@@ -121,9 +121,9 @@ extension AIToolService {
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
-                "error": .string(NSLocalizedString("插件不存在", comment: "AI tool run plugin error: plugin not found"))
+                "error": .string("Plugin doesn't exist")
             ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("执行失败：插件不存在", comment: "AI tool run plugin failure: plugin not found"))
+            return AIToolExecutionResult(toolCall: updated, outputText: "Execution failed: plugin not found")
         }
 
         let effectiveInput: String
@@ -135,9 +135,9 @@ extension AIToolService {
                 updated.approved = false
                 updated.result = .object([
                     "ok": .bool(false),
-                        "error": .string(NSLocalizedString("input 不能为空", comment: "AI tool run plugin error: input empty"))
+                        "error": .string("input can't be empty")
                     ])
-                return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("执行失败：input 不能为空", comment: "AI tool run plugin failure: input empty"))
+                return AIToolExecutionResult(toolCall: updated, outputText: "Execution failed: input cannot be empty")
             }
             effectiveInput = input
         }
@@ -147,7 +147,7 @@ extension AIToolService {
         preparedCall.parameters["plugin_name"] = .string(plugin.name)
         preparedCall.parameters["requires_network"] = .bool(plugin.requiresNetwork)
         preparedCall.parameters["network_authorized"] = .bool(plugin.isNetworkAuthorized)
-        preparedCall.parameters["input_preview"] = .string(makeToolSnippet(from: effectiveInput))
+        preparedCall.parameters["input_preview"] = .string(String(effectiveInput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxToolSnippetCharacters)))
         if let scoped = sourceScope {
             preparedCall.parameters["source_item_id"] = .number(Double(scoped.itemID))
             preparedCall.parameters["source_item_type"] = .string(scoped.type)
@@ -159,7 +159,7 @@ extension AIToolService {
         if plugin.requiresNetwork && !plugin.isNetworkAuthorized {
             if isSmartRuleMode {
                 let hint = String(
-                    format: NSLocalizedString("插件「%@」需要网络权限。请在脚本插件设置中手动授权后再运行 Smart Rule。", comment: "Smart rule: plugin needs manual network permission"),
+                    format: "The plugin “%@” needs network access, which the person has to allow in Settings > Script Plugins first.",
                     plugin.name
                 )
                 var updated = preparedCall
@@ -170,16 +170,9 @@ extension AIToolService {
                 ])
                 return AIToolExecutionResult(toolCall: updated, outputText: hint)
             }
-            let approved = await requestApprovalIfNeeded(for: preparedCall)
-            guard approved else {
-                var updated = preparedCall
-                updated.approved = false
-                updated.result = .object([
-                    "ok": .bool(false),
-                    "error": .string(NSLocalizedString("用户拒绝网络权限授权", comment: "AI tool run plugin: user denied network permission"))
-                ])
-                return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消执行：未获得网络权限授权。", comment: "AI tool run plugin cancelled due to denied network permission"))
-            }
+            // For this plugin as it is now, not for others or for what it may be changed to.
+            let approved = await mayRun(preparedCall, risk: .destroys, scope: " \(plugin.id) \(plugin.scriptHash ?? "")")
+            guard approved else { return denied(preparedCall) }
             ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
         }
 
@@ -203,7 +196,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("脚本插件执行成功：%@", comment: "AI tool run plugin success summary"), plugin.name)
+                outputText: String(format: "Script plugin ran: %@", plugin.name)
             )
         } else {
             let message = result.error?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -215,13 +208,13 @@ extension AIToolService {
                 "plugin_name": .string(plugin.name),
                 "requires_network": .bool(plugin.requiresNetwork),
                 "network_authorized": .bool(networkAuthorized),
-                "error": .string(message?.isEmpty == false ? message! : NSLocalizedString("执行失败", comment: "AI tool run plugin generic failure"))
+                "error": .string(message?.isEmpty == false ? message! : "The script plugin failed")
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
                 outputText: String(
-                    format: NSLocalizedString("脚本插件执行失败：%@", comment: "AI tool run plugin failure summary"),
-                    message?.isEmpty == false ? message! : NSLocalizedString("执行失败", comment: "AI tool run plugin generic failure")
+                    format: "The script plugin failed: %@",
+                    message?.isEmpty == false ? message! : "The script plugin failed"
                 )
             )
         }
@@ -231,8 +224,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止创建脚本插件", comment: "AI tool Smart Rule restriction: create plugin blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能创建脚本插件。", comment: "AI tool Smart Rule restriction summary for create plugin")
+                error: "Smart Rule mode cannot create script plugins.",
+                outputText: "Blocked: cannot create script plugins in Smart Rule mode."
             )
         }
 
@@ -243,7 +236,7 @@ extension AIToolService {
             return pluginToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("创建", comment: "AI tool plugin action: create"),
+                action: "Creating",
                 error: error,
                 stage: "prepare"
             )
@@ -261,22 +254,14 @@ extension AIToolService {
             return pluginToolFailureResult(
                 for: approvalCall,
                 approved: false,
-                action: NSLocalizedString("创建", comment: "AI tool plugin action: create"),
+                action: "Creating",
                 error: error,
                 stage: "preflight"
             )
         }
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("用户取消添加脚本插件", comment: "AI tool create plugin cancelled by user"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消添加 JavaScript 脚本插件。", comment: "AI tool create plugin cancelled summary"))
-        }
+        let approved = await mayRun(approvalCall, risk: draft.overwrite ? .destroys : .changes)
+        guard approved else { return denied(approvalCall) }
 
         do {
             let installResult = try pluginGeneratorService.install(draft)
@@ -292,17 +277,17 @@ extension AIToolService {
             ])
 
             let suffix = installResult.requiresNetwork
-                ? NSLocalizedString("（已声明网络权限，仍需在插件设置里手动授权）", comment: "AI tool create plugin success suffix for network permission")
+                ? " (It asks for network access, which the person has to allow in Settings > Script Plugins.)"
                 : ""
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("脚本插件创建成功：%@%@", comment: "AI tool create plugin success summary"), installResult.pluginName, suffix)
+                outputText: String(format: "Script plugin created: %@%@", installResult.pluginName, suffix)
             )
         } catch {
             return pluginToolFailureResult(
                 for: approvalCall,
                 approved: true,
-                action: NSLocalizedString("创建", comment: "AI tool plugin action: create"),
+                action: "Creating",
                 error: error,
                 stage: "install"
             )
@@ -313,8 +298,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止修改脚本插件", comment: "AI tool Smart Rule restriction: modify plugin blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能修改脚本插件。", comment: "AI tool Smart Rule restriction summary for modify plugin")
+                error: "Smart Rule mode cannot modify script plugins.",
+                outputText: "Blocked: cannot modify script plugins in Smart Rule mode."
             )
         }
 
@@ -325,7 +310,7 @@ extension AIToolService {
             return pluginToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("修改", comment: "AI tool plugin action: modify"),
+                action: "Changing",
                 error: error,
                 stage: "prepare"
             )
@@ -343,22 +328,15 @@ extension AIToolService {
             return pluginToolFailureResult(
                 for: approvalCall,
                 approved: false,
-                action: NSLocalizedString("修改", comment: "AI tool plugin action: modify"),
+                action: "Changing",
                 error: error,
                 stage: "preflight"
             )
         }
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("用户取消修改脚本插件", comment: "AI tool modify plugin cancelled by user"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消修改 JavaScript 脚本插件。", comment: "AI tool modify plugin cancelled summary"))
-        }
+        let deletesFiles = draft.operations.contains { if case .delete = $0 { true } else { false } }
+        let approved = await mayRun(approvalCall, risk: deletesFiles ? .destroys : .changes)
+        guard approved else { return denied(approvalCall) }
 
         do {
             let patchResult = try pluginGeneratorService.applyPatch(draft)
@@ -381,13 +359,13 @@ extension AIToolService {
             )
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("脚本插件修改成功：%@（%@）", comment: "AI tool modify plugin success summary"), patchResult.pluginName, summary)
+                outputText: String(format: "Script plugin updated: %@ (%@)", patchResult.pluginName, summary)
             )
         } catch {
             return pluginToolFailureResult(
                 for: approvalCall,
                 approved: true,
-                action: NSLocalizedString("修改", comment: "AI tool plugin action: modify"),
+                action: "Changing",
                 error: error,
                 stage: "apply"
             )
@@ -398,8 +376,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止删除脚本插件", comment: "AI tool Smart Rule restriction: delete plugin blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能删除脚本插件。", comment: "AI tool Smart Rule restriction summary for delete plugin")
+                error: "Smart Rule mode cannot delete script plugins.",
+                outputText: "Blocked: cannot delete script plugins in Smart Rule mode."
             )
         }
 
@@ -415,7 +393,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("删除失败：%@", comment: "AI tool delete plugin failed with localized error"), error.localizedDescription)
+                outputText: String(format: "Delete failed: %@", error.localizedDescription)
             )
         }
 
@@ -424,16 +402,8 @@ extension AIToolService {
         approvalCall.parameters["plugin_name"] = .string(draft.pluginName)
         approvalCall.parameters["plugin_path"] = .string(draft.pluginPath)
 
-        let approved = await requestApprovalIfNeeded(for: approvalCall)
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(NSLocalizedString("用户取消删除脚本插件", comment: "AI tool delete plugin cancelled by user"))
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("已取消删除 JavaScript 脚本插件。", comment: "AI tool delete plugin cancelled summary"))
-        }
+        let approved = await mayRun(approvalCall, risk: .destroys)
+        guard approved else { return denied(approvalCall) }
 
         do {
             let deleteResult = try pluginGeneratorService.deletePlugin(draft)
@@ -447,7 +417,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("脚本插件删除成功：%@", comment: "AI tool delete plugin success summary"), deleteResult.pluginName)
+                outputText: String(format: "Script plugin deleted: %@", deleteResult.pluginName)
             )
         } catch {
             var updated = approvalCall
@@ -458,7 +428,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("删除失败：%@", comment: "AI tool delete plugin failed with localized error"), error.localizedDescription)
+                outputText: String(format: "Delete failed: %@", error.localizedDescription)
             )
         }
     }
@@ -476,7 +446,7 @@ extension AIToolService {
 
     private func patchSummary(modified: Int, added: Int, deleted: Int) -> String {
         String(
-            format: NSLocalizedString("修改 %d 个，新增 %d 个，删除 %d 个文件", comment: "AI tool patch summary counts"),
+            format: "Modified %1$d, added %2$d, deleted %3$d files",
             modified,
             added,
             deleted
@@ -496,7 +466,7 @@ extension AIToolService {
         return AIToolExecutionResult(
             toolCall: updated,
             outputText: String(
-                format: NSLocalizedString("%@失败：%@", comment: "AI tool plugin action failed with localized error"),
+                format: "%@ failed: %@",
                 action,
                 error.localizedDescription
             )

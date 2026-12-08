@@ -24,6 +24,7 @@ struct AgentSessionTests {
         StandInAgent.runIfRequested()
         do {
             try await claudeTurns()
+            try await pictures()
             try await claudeStopsAndRestarts()
             try await acpTurns()
             try await acpSignInAndPermissions()
@@ -95,6 +96,38 @@ struct AgentSessionTests {
         choosesModelInSession: true,
         prepare: { launch in (launch.workspace, launch.environment) }
     )
+
+    // MARK: - Pictures
+
+    static func pictures() async throws {
+        let picture = AgentPicture(type: "image/png", base64: "cGljdHVyZQ==")
+        func look(_ session: AgentSession) async throws -> AgentTurnEnd {
+            try await session.run(AgentTurnRequest(text: "look", pictures: [picture], model: "", effort: "")) { _ in }
+        }
+        let claude = try folder()
+        let claudeSession = ClaudeCodeSession(launch: launch(.claudeCode, kind: "claude", folder: claude))
+        _ = try await look(claudeSession)
+        try expect(log(claude).contains("claude picture image/png cGljdHVyZQ=="), "Claude Code gets the picture: \(log(claude))")
+        await claudeSession.close()
+
+        let seeing = try folder()
+        let seeingSession = ACPSession(launch: launch(.antigravity, kind: "acp", folder: seeing, extra: ["DECK_STAND_IN_PICTURES": "1"]), agent: standIn)
+        _ = try await look(seeingSession)
+        try expect(log(seeing).contains("acp picture image/png cGljdHVyZQ=="), "an ACP agent gets the picture: \(log(seeing))")
+        await seeingSession.close()
+
+        let blind = try folder()
+        let blindSession = ACPSession(launch: launch(.antigravity, kind: "acp", folder: blind), agent: standIn)
+        do {
+            _ = try await look(blindSession)
+            throw TestFailure.failed("an agent that takes no pictures was sent one")
+        } catch let error as AgentSessionError {
+            try expect(error == .cannotSee(.antigravity), "an agent that takes no pictures: \(error)")
+        }
+        let (_, events) = try await turn(blindSession, "words")
+        try expect(events.text.contains("words"), "and it goes on with words: \(events.text)")
+        await blindSession.close()
+    }
 
     // MARK: - Claude Code
 

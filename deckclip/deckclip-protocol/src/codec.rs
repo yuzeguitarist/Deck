@@ -1,145 +1,92 @@
+//! Frames: `DE CC`, the length of what follows as four big-endian bytes, then the bytes.
+
 use thiserror::Error;
 
-/// Magic bytes: 0xDE 0xCC ("DeCc" → DeckClip)
 pub const MAGIC: [u8; 2] = [0xDE, 0xCC];
+pub const HEADER_SIZE: usize = 6;
 
-/// Header size: 2 (magic) + 4 (length) = 6 bytes
-const HEADER_SIZE: usize = 6;
+/// The largest frame either side accepts once the other has proved itself.
+pub const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 
-/// Maximum payload size: 16 MB
-pub const MAX_PAYLOAD_SIZE: u32 = 16 * 1024 * 1024;
+/// The largest frame of the handshake.
+pub const MAX_HANDSHAKE_SIZE: usize = 4 * 1024;
 
-#[derive(Debug, Error)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum CodecError {
-    #[error("invalid magic bytes")]
+    #[error("not a Deck frame")]
     InvalidMagic,
-    #[error("payload too large: {0} bytes (max {MAX_PAYLOAD_SIZE})")]
-    PayloadTooLarge(u32),
-    #[error("incomplete frame: need {need} bytes, got {got}")]
-    Incomplete { need: usize, got: usize },
-    #[error("json error: {0}")]
-    Json(#[from] serde_json::Error),
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
+    #[error("frame of {size} bytes, more than the {limit} allowed")]
+    TooLarge { size: usize, limit: usize },
 }
 
-/// Encode a JSON-serializable value into a framed message.
-///
-/// Frame format:
-/// ```text
-/// ┌──────────────┬──────────────┬────────────────────┐
-/// │ Magic (2B)   │ Length (4B)  │  JSON Payload      │
-/// │ 0xDE 0xCC    │ big-endian   │  UTF-8 encoded     │
-/// └──────────────┴──────────────┴────────────────────┘
-/// ```
-///
-/// The header is reserved up-front and the JSON payload is serialized
-/// directly into the same buffer to avoid an extra `Vec` allocation and
-/// copy on every outbound frame.
-pub fn encode_frame<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CodecError> {
-    let mut buf = Vec::with_capacity(HEADER_SIZE + 256);
-    // Reserve header space so the JSON writer appends right after it.
-    buf.extend_from_slice(&MAGIC);
-    buf.extend_from_slice(&[0u8; 4]);
-
-    serde_json::to_writer(&mut buf, value)?;
-
-    let payload_len = buf.len() - HEADER_SIZE;
-    if payload_len > MAX_PAYLOAD_SIZE as usize {
-        return Err(CodecError::PayloadTooLarge(payload_len as u32));
-    }
-    buf[2..6].copy_from_slice(&(payload_len as u32).to_be_bytes());
-    Ok(buf)
-}
-
-/// Attempt to decode a frame from a byte buffer.
-///
-/// Returns `Ok((value, consumed))` on success, where `consumed` is the
-/// total number of bytes consumed from the buffer.
-///
-/// Returns `Err(CodecError::Incomplete { .. })` if the buffer doesn't
-/// contain a complete frame yet.
-pub fn decode_frame<T: serde::de::DeserializeOwned>(buf: &[u8]) -> Result<(T, usize), CodecError> {
-    if buf.len() < HEADER_SIZE {
-        return Err(CodecError::Incomplete {
-            need: HEADER_SIZE,
-            got: buf.len(),
+/// The header of a frame that carries `length` bytes.
+pub fn header(length: usize, limit: usize) -> Result<[u8; HEADER_SIZE], CodecError> {
+    if length > limit {
+        return Err(CodecError::TooLarge {
+            size: length,
+            limit,
         });
     }
+    let [a, b, c, d] = (length as u32).to_be_bytes();
+    Ok([MAGIC[0], MAGIC[1], a, b, c, d])
+}
 
-    if buf[0..2] != MAGIC {
+/// The number of bytes the frame starting with `buffer` carries; `None` until its header is complete.
+pub fn length(buffer: &[u8], limit: usize) -> Result<Option<usize>, CodecError> {
+    if !MAGIC.starts_with(&buffer[..buffer.len().min(MAGIC.len())]) {
         return Err(CodecError::InvalidMagic);
     }
-
-    let len = u32::from_be_bytes([buf[2], buf[3], buf[4], buf[5]]);
-    if len > MAX_PAYLOAD_SIZE {
-        return Err(CodecError::PayloadTooLarge(len));
+    let Some(header) = buffer.get(..HEADER_SIZE) else {
+        return Ok(None);
+    };
+    let size = u32::from_be_bytes([header[2], header[3], header[4], header[5]]) as usize;
+    if size > limit {
+        return Err(CodecError::TooLarge { size, limit });
     }
-
-    let total = HEADER_SIZE + len as usize;
-    if buf.len() < total {
-        return Err(CodecError::Incomplete {
-            need: total,
-            got: buf.len(),
-        });
-    }
-
-    let value = serde_json::from_slice(&buf[HEADER_SIZE..total])?;
-    Ok((value, total))
+    Ok(Some(size))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde::{Deserialize, Serialize};
 
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    struct TestMsg {
-        hello: String,
+    #[test]
+    fn a_header_reads_back() {
+        let header = header(70_000, MAX_FRAME_SIZE).unwrap();
+        assert_eq!(length(&header, MAX_FRAME_SIZE), Ok(Some(70_000)));
     }
 
     #[test]
-    fn roundtrip() {
-        let msg = TestMsg {
-            hello: "world".into(),
-        };
-        let encoded = encode_frame(&msg).unwrap();
-        assert_eq!(&encoded[0..2], &MAGIC);
-
-        let (decoded, consumed): (TestMsg, _) = decode_frame(&encoded).unwrap();
-        assert_eq!(decoded, msg);
-        assert_eq!(consumed, encoded.len());
-    }
-
-    #[test]
-    fn header_length_matches_payload() {
-        let msg = TestMsg {
-            hello: "world".into(),
-        };
-        let encoded = encode_frame(&msg).unwrap();
-        let length = u32::from_be_bytes([encoded[2], encoded[3], encoded[4], encoded[5]]) as usize;
-        assert_eq!(length, encoded.len() - HEADER_SIZE);
-    }
-
-    #[test]
-    fn incomplete() {
-        let msg = TestMsg {
-            hello: "world".into(),
-        };
-        let encoded = encode_frame(&msg).unwrap();
-        let partial = &encoded[..encoded.len() - 1];
-        match decode_frame::<TestMsg>(partial) {
-            Err(CodecError::Incomplete { .. }) => {}
-            other => panic!("expected Incomplete, got {:?}", other),
+    fn a_partial_header_waits_for_the_rest() {
+        let header = header(5, MAX_FRAME_SIZE).unwrap();
+        for end in 0..HEADER_SIZE {
+            assert_eq!(length(&header[..end], MAX_FRAME_SIZE), Ok(None));
         }
     }
 
     #[test]
-    fn invalid_magic() {
-        let buf = [0x00, 0x00, 0x00, 0x00, 0x00, 0x02, b'{', b'}'];
-        match decode_frame::<serde_json::Value>(&buf) {
-            Err(CodecError::InvalidMagic) => {}
-            other => panic!("expected InvalidMagic, got {:?}", other),
-        }
+    fn other_bytes_are_refused_at_once() {
+        assert_eq!(length(b"G", 10), Err(CodecError::InvalidMagic));
+        assert_eq!(
+            length(&[0xDE, 0xCD, 0, 0, 0, 1], 10),
+            Err(CodecError::InvalidMagic)
+        );
+    }
+
+    #[test]
+    fn sizes_beyond_the_limit_are_refused_both_ways() {
+        let refused = CodecError::TooLarge {
+            size: 11,
+            limit: 10,
+        };
+        assert_eq!(header(11, 10), Err(refused));
+        let header = header(11, 11).unwrap();
+        assert_eq!(
+            length(&header, 10),
+            Err(CodecError::TooLarge {
+                size: 11,
+                limit: 10
+            })
+        );
     }
 }

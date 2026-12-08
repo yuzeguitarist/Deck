@@ -16,29 +16,24 @@ enum WebToolError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL(let url):
-            return "无效 URL：\(url)"
+            return "Invalid URL: \(url)"
         case .requestFailed(let code):
-            return "请求失败（HTTP \(code)）"
+            return "The request failed (HTTP \(code))."
         case .responseTooLarge:
-            return "响应内容过大（超过 5 MB）"
+            return "The page is larger than 5 MB."
         case .timeout:
-            return "请求超时"
+            return "The request timed out."
         case .noSearchResults:
-            return "未找到搜索结果"
+            return "No results."
         case .blockedPrivateNetwork(let reason):
             return String(
-                format: NSLocalizedString("已阻止访问本机或内网地址：%@", comment: "AI web fetch error: blocked private network"),
+                format: "Blocked access to local or private network address: %@",
                 reason
             )
         case .networkError(let message):
-            return "网络错误：\(message)"
+            return "Network error: \(message)"
         }
     }
-}
-
-struct WebSearchResult: Sendable {
-    let query: String
-    let content: String
 }
 
 struct WebFetchResult: Sendable {
@@ -51,7 +46,6 @@ final class WebToolService: Sendable {
     static let shared = WebToolService()
 
     private static let exaBaseURL = "https://mcp.exa.ai/mcp"
-    private static let defaultNumResults = 8
     private static let searchTimeout: TimeInterval = 25
     private static let fetchTimeout: TimeInterval = 30
     private static let maxResponseSize = 5 * 1024 * 1024 // 5 MB
@@ -71,7 +65,7 @@ final class WebToolService: Sendable {
 
     // MARK: - Web Search (Exa AI MCP)
 
-    func search(query: String, numResults: Int = 8) async throws -> WebSearchResult {
+    func search(query: String, numResults: Int) async throws -> [WebSearchResult] {
         let clampedResults = max(1, min(20, numResults))
 
         let requestBody: [String: Any] = [
@@ -125,7 +119,7 @@ final class WebToolService: Sendable {
                       !firstText.isEmpty else {
                     continue
                 }
-                return WebSearchResult(query: query, content: firstText)
+                return try Self.results(in: firstText)
             }
         }
 
@@ -135,16 +129,27 @@ final class WebToolService: Sendable {
            let content = result["content"] as? [[String: Any]],
            let firstText = content.first?["text"] as? String,
            !firstText.isEmpty {
-            return WebSearchResult(query: query, content: firstText)
+            return try Self.results(in: firstText)
         }
 
         throw WebToolError.noSearchResults
     }
 
+    private static func results(in text: String) throws -> [WebSearchResult] {
+        let results = WebSearchResult.read(text)
+        if results.isEmpty { throw WebToolError.noSearchResults }
+        return results
+    }
+
     // MARK: - Web Fetch
 
     func fetch(url urlString: String, format: String = "markdown") async throws -> WebFetchResult {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.contains("://") { trimmed = "https://" + trimmed }
+        // Upgrades to HTTPS. Behind a system-wide proxy plain HTTP cannot be verified.
+        if let url = URL(string: trimmed), url.scheme?.lowercased() == "http", url.port == nil, DeckOutboundNetworkPolicy.rejectionReason(for: url) != nil {
+            trimmed = "https" + trimmed.dropFirst(4)
+        }
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {

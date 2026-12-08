@@ -25,7 +25,11 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         AIProviderConfiguration.fromUserDefaults().model(for: .ollama)
     }
 
-    var contextWindowSize: Int { 64_000 }
+    /// What the model is loaded with: Ollama takes a few thousand tokens unless it is told otherwise and
+    /// silently drops the beginning of anything longer. Larger windows take memory the Mac may not have.
+    var contextWindowSize: Int {
+        min(AIModelLimits.window(of: .ollama, model: currentModel, usual: 16_384), 32_768)
+    }
 
     var isConfigured: Bool {
         let config = AIProviderConfiguration.fromUserDefaults()
@@ -72,6 +76,15 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
+    /// Has Ollama load the model, which can take longer than the answer. It loads it once more when the
+    /// size of the context is another one, so that is the same as in a request.
+    func prepare() async {
+        guard let url = try? AIEndpoint.url(baseURL: AIProviderConfiguration.fromUserDefaults().ollamaBaseURL, path: "api/chat", ollama: true),
+              var request = try? chatRequest(to: url, model: currentModel, messages: [], tools: []) else { return }
+        request.timeoutInterval = 60
+        _ = try? await session.data(for: request)
+    }
+
     func cancelCurrentRequest() {
         requests.cancelCurrent()
     }
@@ -106,7 +119,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     ) async throws -> (text: String, toolCalls: [AIToolCall]) {
         let config = AIProviderConfiguration.fromUserDefaults()
         guard !config.ollamaModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIProviderError.notConfigured(NSLocalizedString("请先在本地 AI 设置中检测并选择模型。", comment: "Local AI: model required"))
+            throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required"))
         }
         let url = try AIEndpoint.url(baseURL: config.ollamaBaseURL, path: "api/chat", ollama: true)
         var messagesPayload = ollamaMessagePayloads(from: messages)
@@ -116,14 +129,16 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         var toolCallCounter = 0
 
         do {
-            for _ in 0..<AIAgentLoopControl.maxToolLoopIterations {
+            let room = roomWithinAnswer(instructions: "", tools: tools)
+            for round in 1...AIAgentLoopControl.maxToolLoopIterations {
                 if Task.isCancelled { throw AIProviderError.cancelled }
+                AIToolHistoryTrimmer.trim(&messagesPayload, toFit: room)
 
                 let once = try await streamChatOnce(
                     url: url,
                     model: currentModel,
                     messagesPayload: messagesPayload,
-                    tools: tools,
+                    tools: round < AIAgentLoopControl.maxToolLoopIterations ? tools : [],
                     streamToUI: streamToUI,
                     continuation: continuation
                 )
@@ -151,6 +166,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
                     messagesPayload.append(assistantMessagePayload)
                 }
 
+                continuation?.yield(.toolRound)
                 let executions = try await AIToolService.shared.executeBatch(parsedToolCalls) { execution in
                     continuation?.yield(.toolCall(execution.toolCall))
                 }
@@ -162,12 +178,12 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
                     messagesPayload.append([
                         "role": "tool",
                         "tool_name": call.tool,
-                        "content": toolResultString(from: execution)
+                        "content": execution.modelText
                     ])
                 }
             }
 
-            throw AIProviderError.invalidResponse("工具调用循环超过上限（30 次），已中止。")
+            throw AIProviderError.incomplete
         } catch {
             if error is AIProviderError { throw error }
             if error is CancellationError { throw AIProviderError.cancelled }
@@ -175,14 +191,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
-    private func streamChatOnce(
-        url: URL,
-        model: String,
-        messagesPayload: [[String: Any]],
-        tools: [AIToolDefinition],
-        streamToUI: Bool,
-        continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
-    ) async throws -> StreamOnceResult {
+    private func chatRequest(to url: URL, model: String, messages: [[String: Any]], tools: [AIToolDefinition]) throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 120
@@ -194,13 +203,26 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
 
         var payload: [String: Any] = [
             "model": model,
-            "messages": messagesPayload,
-            "stream": true
+            "messages": messages,
+            "stream": true,
+            "options": ["num_ctx": contextWindowSize]
         ]
         if !tools.isEmpty {
             payload["tools"] = tools.map { $0.openAIToolPayload() }
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
+        return request
+    }
+
+    private func streamChatOnce(
+        url: URL,
+        model: String,
+        messagesPayload: [[String: Any]],
+        tools: [AIToolDefinition],
+        streamToUI: Bool,
+        continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation?
+    ) async throws -> StreamOnceResult {
+        let request = try chatRequest(to: url, model: model, messages: messagesPayload, tools: tools)
 
         return try await receiveChatResponse(
             request: request,
@@ -220,7 +242,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 let errorBody = try await collectErrorBody(from: bytes, limit: 8_192)
@@ -315,13 +337,13 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
                   options: [.fragmentsAllowed]
               ) as? [String: Any] else {
             if isFinalLine {
-                throw AIProviderError.invalidResponse("流式 NDJSON 解析失败（半包 JSON）")
+                throw AIProviderError.invalidResponse("The stream ended within a line")
             }
-            throw AIProviderError.invalidResponse("NDJSON 行解析失败：\(String(payloadText.prefix(200)))")
+            throw AIProviderError.invalidResponse("A line is not valid JSON")
         }
 
         if let errorMessage = ollamaErrorMessage(from: payload) {
-            throw AIProviderError.invalidResponse("Ollama 错误：\(errorMessage)")
+            throw AIProviderError.service(errorMessage)
         }
 
         let message = payload["message"] as? [String: Any]
@@ -664,8 +686,10 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     private func ollamaMessagePayloads(from aiMessages: [AIMessage]) -> [[String: Any]] {
         let toolNameByID = toolNameMap(from: aiMessages)
 
-        return aiMessages.map { message in
+        return AIMessage.joined(aiMessages).map { message in
             switch message.role {
+            case .user where !message.seenPictures.isEmpty:
+                return ["role": "user", "content": message.serializedTextForProvider(), "images": message.seenPictures.map(\.base64)]
             case .system, .user, .assistant:
                 return message.openAIMessagePayload()
             case .tool:
@@ -695,34 +719,6 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
             }
         }
         return map
-    }
-
-    private func toolResultString(from execution: AIToolExecutionResult) -> String {
-        guard let result = execution.toolCall.result else {
-            return execution.outputText
-        }
-
-        switch result {
-        case .string(let value):
-            return value
-        case .number(let value):
-            if value.rounded() == value {
-                return String(Int(value))
-            }
-            return String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let object = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(object),
-                  let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-                  let text = String(data: data, encoding: .utf8) else {
-                return String(describing: object)
-            }
-            return text
-        }
     }
 
     private nonisolated func normalizedNonEmptyString(from value: Any?) -> String? {

@@ -29,6 +29,8 @@ actor AgentToolBridge {
         var onToolCall: @Sendable (AIToolCall) -> Void
         /// Tools that change something run one at a time; reading tools run side by side.
         var serial = AgentTurnQueue()
+        /// The calls that are being run.
+        var calls: [UUID: Task<AIToolExecutionResult?, Never>] = [:]
     }
 
     private struct Session {
@@ -90,10 +92,13 @@ actor AgentToolBridge {
     }
 
     func beginTurn(key: String, context: AIToolExecutionContext?, onToolCall: @escaping @Sendable (AIToolCall) -> Void) {
+        endTurn(key: key)
         sessions[key]?.turn = Turn(context: context, onToolCall: onToolCall)
     }
 
+    /// Cancels the tool calls that are still running when the turn ends.
     func endTurn(key: String) {
+        sessions[key]?.turn?.calls.values.forEach { $0.cancel() }
         sessions[key]?.turn = nil
     }
 
@@ -127,15 +132,17 @@ actor AgentToolBridge {
                 await AIToolService.shared.execute(call)
             }
         }
-        let execution: AIToolExecutionResult
-        if await AIToolService.shared.runsConcurrently(name) {
-            execution = await execute()
-        } else {
-            guard let result = try? await turn.serial.run(execute) else {
-                return AgentToolResult(text: "The tool was cancelled.", isError: true)
-            }
-            execution = result
+        let isReading = await AIToolService.shared.runsConcurrently(name)
+        let task = Task { isReading ? await execute() : try? await turn.serial.run(execute) }
+        let id = UUID()
+        guard sessions[key]?.turn != nil else {
+            task.cancel()
+            return AgentToolResult(text: "The tool was cancelled.", isError: true)
         }
+        sessions[key]?.turn?.calls[id] = task
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        sessions[key]?.turn?.calls[id] = nil
+        guard let execution = result, !task.isCancelled else { return AgentToolResult(text: "The tool was cancelled.", isError: true) }
         turn.onToolCall(execution.toolCall)
         return AgentToolResult(text: execution.modelText, isError: execution.failed)
     }

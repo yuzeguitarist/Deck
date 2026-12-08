@@ -27,17 +27,11 @@ nonisolated final class AgentTurnRunner: @unchecked Sendable {
     func chatTurn(conversation: UUID, turn: AgentChatTurn, tools: [AIToolDefinition], makeLaunch: @escaping AgentSessionPool.LaunchMaker) async throws {
         let pool = AgentSessionPool.shared
         for attempt in 0..<2 {
-            let lease = try await pool.lease(conversation: conversation, tool: tool, earlier: turn.earlier, tools: tools, makeLaunch: makeLaunch)
-            let context: String?
-            if let turnContext = turn.turnContext {
-                context = lease.isNew ? turnContext : await pool.contextToSend(conversation: conversation, context: turnContext)
-            } else {
-                context = nil
-            }
-            let text = turn.text(isNew: lease.isNew, context: context)
-            await pool.sending(lease, conversation: conversation, userMessage: turn.messageFingerprint, context: context)
+            let lease = try await pool.lease(conversation: conversation, tool: tool, earlier: turn.earlier, instructions: turn.instructions, tools: tools, makeLaunch: makeLaunch)
+            let text = turn.text(isNew: lease.isNew, context: lease.isNew ? turn.turnContext : turn.newContext)
+            await pool.sending(lease, conversation: conversation, userMessage: turn.messageFingerprint)
             do {
-                try await run(lease, text: text)
+                try await run(lease, text: text, pictures: turn.pictures(isNew: lease.isNew))
                 await pool.finished(lease, conversation: conversation)
                 return
             } catch AgentSessionError.cannotResume where attempt == 0 {
@@ -55,13 +49,14 @@ nonisolated final class AgentTurnRunner: @unchecked Sendable {
 
     /// Runs one turn on `lease`'s session.
     @discardableResult
-    func run(_ lease: AgentSessionPool.Lease, text: String) async throws -> AgentTurnEnd {
+    func run(_ lease: AgentSessionPool.Lease, text: String, pictures: [AgentPicture] = []) async throws -> AgentTurnEnd {
         let bridge = AgentToolBridge.shared
         await bridge.beginTurn(key: lease.key, context: toolContext) { [weak self] call in
             self?.toolCalled(call)
         }
         var request = request
         request.text = text
+        request.pictures = pictures
         let session = lease.session
         do {
             let end = try await withTaskCancellationHandler {
@@ -136,11 +131,11 @@ nonisolated struct AgentAnswerFailure: LocalizedError {
     var errorDescription: String? {
         switch reason {
         case "max_tokens":
-            return NSLocalizedString("回答超出了模型的长度上限。", comment: "AI agent: the answer reached the model's output limit")
+            return NSLocalizedString("回复已达到模型的长度上限。", comment: "AI agent: the answer reached the model's output limit")
         case "max_turn_requests", "error_max_turns":
-            return NSLocalizedString("回答用了太多步骤，已停止。", comment: "AI agent: the turn took too many steps")
+            return NSLocalizedString("已达到步骤上限，回复已停止。", comment: "AI agent: the turn took too many steps")
         case "refusal":
-            return NSLocalizedString("模型拒绝回答这个请求。", comment: "AI agent: the model refused")
+            return NSLocalizedString("模型拒绝了此请求。请修改后重试。", comment: "AI agent: the model refused")
         default:
             return reason
         }

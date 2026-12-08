@@ -87,6 +87,9 @@ final class AIMemoryKeychainService {
     }
 
     private func readKeyData() -> Data? {
+        #if DEBUG
+        if MemOptIsolation.isActive { return IsolatedKeychain[keychainAccount] }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -107,6 +110,12 @@ final class AIMemoryKeychainService {
     }
 
     private func saveKeyData(_ keyData: Data) -> Bool {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            IsolatedKeychain[keychainAccount] = keyData
+            return true
+        }
+        #endif
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -156,13 +165,6 @@ actor AIMemoryService {
     private var memoryCache: [AIMemoryRecord] = []
     private var writeQuotaByTurn: [UUID: Int] = [:]
 
-    private let ioDateFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter
-    }()
-
     private var rootDirectoryURL: URL {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -193,15 +195,10 @@ actor AIMemoryService {
         let selected = Array(active.prefix(maxInjectedMemories))
 
         var lines: [String] = []
-        lines.append("<memory_context>")
-        lines.append("Long-term user memory. If conflict exists, follow the latest user message.")
+        lines.append("What you remember about the person, newest first:")
         for memory in selected {
-            lines.append("- id: \(memory.id.uuidString)")
-            lines.append("  created_at: \(ioDateFormatter.string(from: memory.createdAt))")
-            lines.append("  expires_at: \(ioDateFormatter.string(from: memory.expiresAt))")
-            lines.append("  content: \(memory.content)")
+            lines.append("- \(memory.content)")
         }
-        lines.append("</memory_context>")
         return lines.joined(separator: "\n")
     }
 

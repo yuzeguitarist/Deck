@@ -1,3 +1,5 @@
+import Foundation
+
 @_cdecl("LLVMFuzzerTestOneInput")
 public func fuzzDeckCore(_ input: UnsafePointer<UInt8>, _ size: Int) -> CInt {
     let data = UnsafeBufferPointer(start: input, count: size)
@@ -8,7 +10,8 @@ public func fuzzDeckCore(_ input: UnsafePointer<UInt8>, _ size: Int) -> CInt {
     case 0:
         checkMarkdownFence(bytes)
     case 1:
-        checkStreamingText(bytes)
+        // Text functions of Foundation leave objects behind that only a pool takes away.
+        autoreleasepool { checkMarkdownStream(bytes) }
     default:
         checkFloatVector(bytes)
     }
@@ -45,23 +48,17 @@ private func checkMarkdownFence(_ bytes: [UInt8]) {
     precondition(fence.closes(on: candidate) == expectedClose)
 }
 
-private func checkStreamingText(_ bytes: [UInt8]) {
-    guard let segmentCap = bytes.first else { return }
-    let limit = Int(Int8(bitPattern: segmentCap))
-    let chunks = bytes.dropFirst().split(separator: 0, omittingEmptySubsequences: false)
-        .map { String(decoding: $0, as: UTF8.self) }
-    var accumulator = AIStreamingTextAccumulator(maxCommittedSegments: limit)
+/// What an answer becomes does not depend on the pieces it arrives in, nor on being looked at in between.
+private func checkMarkdownStream(_ bytes: [UInt8]) {
+    let chunks = bytes.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+    var stream = MarkdownStream()
     for chunk in chunks {
-        accumulator.append(chunk)
+        let finished = stream.blocks
+        stream.append(chunk)
+        _ = stream.tail(isUnfinished: true)
+        precondition(stream.blocks.starts(with: finished))
     }
-    let segments = accumulator.committedSegments
-    let expected = chunks.joined()
-    precondition(accumulator.fullText.utf8.elementsEqual(expected.utf8))
-    precondition((segments.joined() + accumulator.tail).utf8.elementsEqual(expected.utf8))
-    precondition(segments.count <= max(1, limit))
-    precondition(segments.allSatisfy { $0.last == "\n" })
-    precondition(!accumulator.tail.contains("\n"))
-    precondition(accumulator.characterCount == chunks.reduce(0) { $0 + $1.count })
+    precondition(stream.blocks + stream.tail(isUnfinished: false) == MarkdownStream.blocks(in: chunks.joined()))
 }
 
 private func checkFloatVector(_ bytes: [UInt8]) {

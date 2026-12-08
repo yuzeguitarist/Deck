@@ -5,7 +5,7 @@
 import AppKit
 import SwiftUI
 
-private final class SearchRulePickerPanel: NSPanel {
+private final class SearchRulePickerPanel: ClearGlassPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }

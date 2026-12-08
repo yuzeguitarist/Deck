@@ -189,6 +189,9 @@ final class SecurityService {
     }
     
     func authenticate(reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history")) async -> Bool {
+        #if DEBUG
+        if MemOptIsolation.isActive { return false }
+        #endif
         // Check if still authenticated within timeout (unless authEveryTime is enabled)
         if !DeckUserDefaults.authEveryTime {
             if isAuthenticated, let lastAuth = lastAuthTime,

@@ -1,128 +1,110 @@
-use super::input_layout::{
-    cursor_from_visual_position, move_cursor_vertical, wrapped_input_layout, VerticalDirection,
-};
-use std::cmp::Reverse;
+use super::input_layout::InputLayout;
 use std::ops::Range;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
-fn scalar_width(ch: char) -> usize {
-    UnicodeWidthChar::width(ch)
-        .filter(|width| *width > 0)
-        .unwrap_or(1)
+fn cells(text: &str) -> usize {
+    let width = |character: &str| match character {
+        "\t" => 4,
+        other => other.width().max(1),
+    };
+    text.graphemes(true).map(width).sum()
 }
 
-// Model wrapping one logical line at a time, keeping source offsets in Unicode scalars.
-fn reference_rows(scalars: &[char], width: usize) -> Vec<Range<usize>> {
+/// The places between the characters of a line, with its start and end.
+fn places(line: &str) -> Vec<usize> {
+    let starts = line.grapheme_indices(true).map(|(at, _)| at);
+    starts.chain([line.len()]).collect()
+}
+
+/// Whether a row may end at `at` without breaking a word.
+fn is_between_words(line: &str, at: usize) -> bool {
+    let before = line[..at].graphemes(true).next_back();
+    let after = line[at..].graphemes(true).next();
+    let is_wide = |character: &str| character.width() > 1;
+    before.is_some_and(|it| it == " " || it == "\t" || is_wide(it)) || after.is_some_and(is_wide)
+}
+
+/// Each row is the longest beginning of what is left of its line that fits and ends between words,
+/// or else the longest that fits.
+fn reference_rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut offset = 0;
-    for line in scalars.split(|ch| *ch == '\n') {
+    for line in text.split('\n') {
         let mut start = 0;
-        while start < line.len() {
-            let mut cells = 0;
-            let count = line[start..]
-                .iter()
-                .enumerate()
-                .take_while(|(index, ch)| {
-                    cells += scalar_width(**ch);
-                    *index == 0 || cells <= width
-                })
-                .count();
-            rows.push(offset + start..offset + start + count);
-            start += count;
-        }
-        if line.is_empty() {
-            rows.push(offset..offset);
+        loop {
+            let fits =
+                |end: &usize| cells(line[start..*end].trim_end_matches([' ', '\t'])) <= width;
+            let mut ends = places(line);
+            ends.retain(|end| *end > start && fits(end));
+            let is_end = |at: &&usize| **at == line.len() || is_between_words(line, **at);
+            let longest = ends.iter().rev().find(is_end).or(ends.last());
+            let end = longest.copied().unwrap_or(start);
+            rows.push(offset + start..offset + end);
+            start = end;
+            if start == line.len() {
+                break;
+            }
         }
         offset += line.len() + 1;
     }
     rows
 }
 
-fn nearest_offset(scalars: &[char], row: &Range<usize>, col: usize) -> usize {
-    let columns = std::iter::once(0).chain(scalars[row.clone()].iter().scan(0, |col, ch| {
-        *col += scalar_width(*ch);
-        Some(*col)
-    }));
-    row.clone()
-        .chain(std::iter::once(row.end))
-        .zip(columns)
-        .min_by_key(|(index, x)| (x.abs_diff(col), Reverse(*index)))
-        .expect("every row has a cursor position")
-        .0
-}
+pub(super) fn check_layout(text: &str, width: usize, cursor: usize, click: (usize, usize)) {
+    let layout = InputLayout::new(text, width);
+    let width = width.max(2);
+    let rows = reference_rows(text, width);
+    assert_eq!(layout.rows, rows, "{text:?} in {width}");
 
-pub(super) fn check_layout(input: &str, width: usize, cursor: usize, click: (usize, usize)) {
-    let scalars: Vec<_> = input.chars().collect();
-    let caret = cursor.min(scalars.len());
-    let mut rows = reference_rows(&scalars, width.max(1));
-    // At a soft wrap both neighboring rows contain the same scalar offset.
-    let mut caret_row = rows
-        .iter()
-        .rposition(|row| row.start <= caret && caret <= row.end)
-        .expect("the caret belongs to a row");
-    let mut caret_col = scalars[rows[caret_row].start..caret]
-        .iter()
-        .map(|ch| scalar_width(*ch))
-        .sum::<usize>();
-    if caret_col >= width.max(1) && caret == rows[caret_row].end {
-        caret_row += 1;
-        rows.insert(caret_row, caret..caret);
-        caret_col = 0;
-    }
+    let all: Vec<usize> = places(text);
+    let cursor = all[cursor % all.len()];
+    let row = rows.iter().rposition(|row| row.start <= cursor).unwrap();
+    let column = cells(&text[rows[row].start..cursor]).min(width);
+    assert_eq!(
+        layout.position(cursor),
+        (row, column),
+        "{text:?} in {width}"
+    );
 
-    let actual = wrapped_input_layout(input, cursor, width);
+    let (row, column) = (click.0 % rows.len(), click.1);
+    let goes_on = rows
+        .get(row + 1)
+        .is_some_and(|next| next.start == rows[row].end);
+    let Range { start, end } = rows[row];
+    let nearest = all
+        .iter()
+        .filter(|at| (start..=end).contains(at) && !(goes_on && **at == end && end > start))
+        .min_by_key(|at| {
+            (
+                cells(&text[start..**at]).abs_diff(column),
+                std::cmp::Reverse(**at),
+            )
+        });
     assert_eq!(
-        (actual.cursor_row, actual.cursor_col),
-        (caret_row, caret_col)
+        Some(&layout.offset(row, column)),
+        nearest,
+        "{text:?} in {width}"
     );
-    assert_eq!(actual.rows.len(), rows.len());
-    for (row, expected) in actual.rows.iter().zip(&rows) {
-        assert_eq!(row.start_char..row.end_char, *expected);
-        assert!(row
-            .text
-            .chars()
-            .eq(scalars[expected.clone()].iter().copied()));
-    }
-    assert_eq!(
-        cursor_from_visual_position(&actual, caret_row, caret_col),
-        caret
-    );
-    let (row, col) = click;
-    assert_eq!(
-        cursor_from_visual_position(&actual, row, col),
-        nearest_offset(&scalars, &rows[row.min(rows.len() - 1)], col),
-    );
-    for (delta, direction) in [(-1, VerticalDirection::Up), (1, VerticalDirection::Down)] {
-        let target = caret_row.checked_add_signed(delta);
-        let expected = match target.and_then(|index| rows.get(index)) {
-            Some(row) => nearest_offset(&scalars, row, caret_col),
-            None if delta < 0 => rows[caret_row].start,
-            None => rows[caret_row].end,
-        };
-        assert_eq!(
-            move_cursor_vertical(input, cursor, width, direction),
-            expected
-        );
-    }
 }
 
 #[test]
 fn exhaustive_small_layouts_match_reference() {
-    const ALPHABET: [char; 5] = ['a', '界', '\u{301}', '\n', '\t'];
-    let mut inputs = vec![String::new()];
-    let mut level = inputs.clone();
-    for _ in 0..4 {
+    const ALPHABET: [char; 6] = ['a', ' ', '界', '\u{301}', '\n', '\t'];
+    let mut texts = vec![String::new()];
+    let mut level = texts.clone();
+    for _ in 0..5 {
         level = level
             .iter()
-            .flat_map(|prefix| ALPHABET.map(|ch| format!("{prefix}{ch}")))
+            .flat_map(|prefix| ALPHABET.map(|character| format!("{prefix}{character}")))
             .collect();
-        inputs.extend(level.iter().cloned());
+        texts.extend(level.iter().cloned());
     }
-    for input in inputs {
-        for width in [0, 1, 2, 3, 5, usize::MAX] {
-            for cursor in 0..=input.chars().count() + 1 {
-                for click in [(0, 1), (cursor, width), (usize::MAX, usize::MAX)] {
-                    check_layout(&input, width, cursor, click);
+    for text in texts {
+        for width in [0, 2, 3, 5, usize::MAX] {
+            for cursor in 0..=text.graphemes(true).count() {
+                for click in [(cursor, 2), (cursor + 1, width)] {
+                    check_layout(&text, width, cursor, click);
                 }
             }
         }

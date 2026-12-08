@@ -26,7 +26,7 @@ struct SmartRulesView: View {
 
             SettingsSection(
                 NSLocalizedString("规则", comment: "Smart rules: list section"),
-                footer: ruleService.rules.isEmpty ? nil : NSLocalizedString("规则按列表顺序依次执行。", comment: "Smart rules: rules run in list order")
+                footer: ruleService.rules.isEmpty ? nil : NSLocalizedString("规则按列表顺序运行。", comment: "Smart rules: rules run in list order")
             ) {
                 if ruleService.rules.isEmpty {
                     SettingsEmptyRow(title: NSLocalizedString("没有智能规则", comment: "No smart rules"))

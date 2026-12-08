@@ -82,6 +82,7 @@ enum PrefKey: String {
     case aiClaudeEffort
     case aiCursorModel
     case aiGeminiModel
+    case aiAnthropicEffort
     case aiGeminiEffort
     case aiOpenRouterModel
     case aiRulesProviderType
@@ -90,6 +91,7 @@ enum PrefKey: String {
     case aiConnectedProviders
     case aiAPIKeyHints
     case aiChatShortcut
+    case aiPermissionMode
     case aiMemoryEnabled
     case aiSessionContextEnabled
     // Double Modifier Hotkey

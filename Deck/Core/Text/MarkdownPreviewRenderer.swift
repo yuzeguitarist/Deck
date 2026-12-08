@@ -9,15 +9,12 @@ enum MarkdownPreviewRenderer {
     nonisolated static let fileReadLimitBytes = 3 * 1024 * 1024
     nonisolated static let copyPlainTextMaxLength = 2_000_000
     nonisolated static let copyPlainTextFileReadLimitBytes = 2 * 1024 * 1024
-    nonisolated static let inlineLinkLabelScanLimit = 256
-    nonisolated static let inlineLinkTargetScanLimit = 2_048
     nonisolated static let maxRenderableInlineTextCharacters = 8_192
     nonisolated static let maxRenderableUnbrokenRunCharacters = 768
 
     nonisolated(unsafe) static let baseFont = NSFont.systemFont(ofSize: 13)
     nonisolated(unsafe) private static let secondaryFont = NSFont.systemFont(ofSize: 13)
     nonisolated(unsafe) private static let codeFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    nonisolated static let inlineTriggerCharacters = CharacterSet(charactersIn: "*_`[]()!<~&$\\")
 
     nonisolated static func render(
         _ text: String,
@@ -336,7 +333,7 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if shouldCollectBlocks, isHorizontalRule(trimmed) {
+            if shouldCollectBlocks, MarkdownLine.isRule(trimmed) {
                 resetBlockquoteGroup()
                 flushTextBlock()
                 output.append(renderHorizontalRuleFallback())
@@ -346,7 +343,7 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if let heading = parseHeading(from: trimmed) {
+            if let heading = MarkdownLine.heading(trimmed) {
                 resetBlockquoteGroup()
                 let font = headingFont(level: heading.level)
                 let line = renderInline(
@@ -362,7 +359,7 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if isHorizontalRule(trimmed) {
+            if MarkdownLine.isRule(trimmed) {
                 resetBlockquoteGroup()
                 let rule = NSAttributedString(
                     string: String(repeating: "─", count: 180),
@@ -383,7 +380,7 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if let quote = parseBlockquote(from: rawLine) {
+            if let quote = MarkdownLine.quote(rawLine)?.trimmingCharacters(in: .whitespaces) {
                 _ = currentBlockquoteGroupID()
                 let line = renderInline(
                     quote,
@@ -415,12 +412,10 @@ enum MarkdownPreviewRenderer {
 
             resetBlockquoteGroup()
 
-            if let listItem = parseListItem(from: rawLine) {
-                let prefix = listItem.isTask
-                    ? (listItem.isChecked ? "☑ " : "☐ ")
-                    : listItem.prefix
+            if let item = MarkdownLine.item(rawLine) {
+                let indent = CGFloat(item.column) * 5
                 let line = renderInline(
-                    prefix + listItem.text,
+                    listPrefix(of: item) + item.text,
                     baseFont: baseFont,
                     color: NSColor.labelColor
                 )
@@ -428,8 +423,8 @@ enum MarkdownPreviewRenderer {
                     line,
                     paragraphStyle: paragraphStyle(
                         spacingAfter: 1,
-                        headIndent: listItem.indent + 18,
-                        firstLineHeadIndent: listItem.indent
+                        headIndent: indent + 18,
+                        firstLineHeadIndent: indent
                     )
                 )
                 lineIndex += 1
@@ -516,28 +511,28 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if shouldParseTables, isHorizontalRule(trimmed) {
+            if shouldParseTables, MarkdownLine.isRule(trimmed) {
                 resetBlockquoteGroup()
                 appendLine(String(repeating: "─", count: 180))
                 lineIndex += 1
                 continue
             }
 
-            if let heading = parseHeading(from: trimmed) {
+            if let heading = MarkdownLine.heading(trimmed) {
                 resetBlockquoteGroup()
                 appendLine(renderInlinePlainText(heading.text))
                 lineIndex += 1
                 continue
             }
 
-            if isHorizontalRule(trimmed) {
+            if MarkdownLine.isRule(trimmed) {
                 resetBlockquoteGroup()
                 appendLine(String(repeating: "─", count: 180))
                 lineIndex += 1
                 continue
             }
 
-            if let quote = parseBlockquote(from: rawLine) {
+            if let quote = MarkdownLine.quote(rawLine)?.trimmingCharacters(in: .whitespaces) {
                 isInBlockquoteGroup = true
                 appendLine(renderInlinePlainText(quote))
                 lineIndex += 1
@@ -552,11 +547,8 @@ enum MarkdownPreviewRenderer {
 
             resetBlockquoteGroup()
 
-            if let listItem = parseListItem(from: rawLine) {
-                let prefix = listItem.isTask
-                    ? (listItem.isChecked ? "☑ " : "☐ ")
-                    : listItem.prefix
-                appendLine(prefix + renderInlinePlainText(listItem.text))
+            if let item = MarkdownLine.item(rawLine) {
+                appendLine(listPrefix(of: item) + renderInlinePlainText(item.text))
                 lineIndex += 1
                 continue
             }
@@ -571,14 +563,20 @@ enum MarkdownPreviewRenderer {
     private nonisolated static func isLazyBlockquoteContinuation(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty,
-              parseBlockquote(from: line) == nil,
+              MarkdownLine.quote(line) == nil,
               MarkdownCodeFence(opening: trimmed) == nil,
-              !isHorizontalRule(trimmed),
-              parseHeading(from: trimmed) == nil,
-              parseListItem(from: line) == nil else {
+              !MarkdownLine.isRule(trimmed),
+              MarkdownLine.heading(trimmed) == nil,
+              MarkdownLine.item(line) == nil else {
             return false
         }
         return true
+    }
+
+    private nonisolated static func listPrefix(of item: MarkdownLine.Item) -> String {
+        if let number = item.number { return "\(number). " }
+        guard let isChecked = item.isChecked else { return "• " }
+        return isChecked ? "☑ " : "☐ "
     }
 
     private nonisolated static func renderHorizontalRuleFallback() -> NSAttributedString {
@@ -647,35 +645,6 @@ enum MarkdownPreviewRenderer {
         return style
     }
 
-    private nonisolated static func parseHeading(from line: String) -> (level: Int, text: String)? {
-        guard line.hasPrefix("#") else { return nil }
-        let level = line.prefix { $0 == "#" }.count
-        guard (1...6).contains(level) else { return nil }
-        let markerEnd = line.index(line.startIndex, offsetBy: level)
-        guard markerEnd < line.endIndex, line[markerEnd].isWhitespace else { return nil }
-
-        var text = String(line[markerEnd...]).trimmingCharacters(in: .whitespaces)
-        if text.count > 1, text.last == "#" {
-            var closingCount = 0
-            for character in text.reversed() {
-                if character == "#" {
-                    closingCount += 1
-                } else {
-                    break
-                }
-            }
-            if closingCount > 0 {
-                let closingStart = text.index(text.endIndex, offsetBy: -closingCount)
-                if closingStart > text.startIndex,
-                   text[text.index(before: closingStart)].isWhitespace {
-                    text = String(text[..<closingStart]).trimmingCharacters(in: .whitespaces)
-                }
-            }
-        }
-
-        return (level, text.isEmpty ? line : text)
-    }
-
     private nonisolated static func headingFont(level: Int) -> NSFont {
         switch level {
         case 1: return NSFont.systemFont(ofSize: 20, weight: .bold)
@@ -696,83 +665,7 @@ enum MarkdownPreviewRenderer {
         }
     }
 
-    private nonisolated static func isHorizontalRule(_ line: String) -> Bool {
-        let stripped = line.filter { !$0.isWhitespace }
-        guard stripped.count >= 3, let first = stripped.first else { return false }
-        guard first == "-" || first == "*" || first == "_" else { return false }
-        return stripped.allSatisfy { $0 == first }
-    }
-
-    private nonisolated static func parseBlockquote(from line: String) -> String? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix(">") else { return nil }
-        var content = trimmed
-        content.removeFirst()
-        if content.first?.isWhitespace == true {
-            content.removeFirst()
-        }
-        return content.trimmingCharacters(in: .whitespaces)
-    }
-
-    private nonisolated static func parseListItem(from line: String) -> (prefix: String, text: String, indent: CGFloat, isTask: Bool, isChecked: Bool)? {
-        let leadingWhitespace = line.prefix { $0 == " " || $0 == "\t" }
-        let indent = CGFloat(leadingWhitespace.reduce(into: 0) { result, character in
-            result += character == "\t" ? 4 : 1
-        }) * 5
-
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
-
-        if let first = trimmed.first,
-           ["-", "*", "+"].contains(first),
-           trimmed.dropFirst().first?.isWhitespace == true {
-            var content = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-            if let task = parseTaskMarker(from: content) {
-                content = task.remaining
-                return ("• ", content, indent, true, task.isChecked)
-            }
-            return ("• ", content, indent, false, false)
-        }
-
-        let digits = trimmed.prefix { $0.isNumber }
-        guard !digits.isEmpty, digits.count <= 4 else { return nil }
-        let markerIndex = trimmed.index(trimmed.startIndex, offsetBy: digits.count)
-        guard markerIndex < trimmed.endIndex else { return nil }
-        let marker = trimmed[markerIndex]
-        guard marker == "." || marker == ")" else { return nil }
-        let afterMarkerIndex = trimmed.index(after: markerIndex)
-        guard afterMarkerIndex < trimmed.endIndex,
-              trimmed[afterMarkerIndex].isWhitespace else { return nil }
-        let content = String(trimmed[afterMarkerIndex...]).trimmingCharacters(in: .whitespaces)
-        guard !content.isEmpty else { return nil }
-        return ("\(digits). ", content, indent, false, false)
-    }
-
-    private nonisolated static func parseTaskMarker(from content: String) -> (isChecked: Bool, remaining: String)? {
-        guard content.count >= 4, content.first == "[" else { return nil }
-        let markerIndex = content.index(after: content.startIndex)
-        let marker = content[markerIndex]
-        let closingIndex = content.index(after: markerIndex)
-        guard closingIndex < content.endIndex, content[closingIndex] == "]" else { return nil }
-        let afterClosingIndex = content.index(after: closingIndex)
-        guard afterClosingIndex < content.endIndex,
-              content[afterClosingIndex].isWhitespace else { return nil }
-
-        let isChecked: Bool
-        if marker == " " {
-            isChecked = false
-        } else if marker == "x" || marker == "X" {
-            isChecked = true
-        } else {
-            return nil
-        }
-
-        let remaining = String(content[afterClosingIndex...]).trimmingCharacters(in: .whitespaces)
-        guard !remaining.isEmpty else { return nil }
-        return (isChecked, remaining)
-    }
-
-    private nonisolated static func fencedCodeLanguage(from info: Substring) -> SmartTextService.CodeLanguage? {
+    nonisolated static func fencedCodeLanguage(from info: some StringProtocol) -> SmartTextService.CodeLanguage? {
         guard let tag = info.split(maxSplits: 1, whereSeparator: \.isWhitespace).first?.lowercased() else {
             return nil
         }

@@ -37,7 +37,7 @@ struct AIKeyFormRows: View {
             }
 
             if form.provider == .ollama || form.provider == .openaiAPI || form.provider == .anthropic {
-                SettingsRow(title: NSLocalizedString("API 接口地址", comment: "AI settings: API base URL")) {
+                SettingsRow(title: NSLocalizedString("API 地址", comment: "AI settings: API base URL")) {
                     SettingsTextField(placeholder: defaultBaseURL, text: $baseURL, monospaced: true)
                         .frame(width: SettingsMetrics.fieldWidth + 40)
                 }
@@ -45,9 +45,9 @@ struct AIKeyFormRows: View {
 
             SettingsRow(
                 title: form.provider == .ollama
-                    ? NSLocalizedString("API Token（可选）", comment: "AI settings: optional token")
-                    : NSLocalizedString("API Token", comment: "AI settings: API token"),
-                subtitle: failed ? NSLocalizedString("无法保存到钥匙串，请稍后重试。", comment: "AI settings: key save failed") : nil
+                    ? NSLocalizedString("密钥（可选）", comment: "AI settings: optional token")
+                    : NSLocalizedString("密钥", comment: "AI settings: API token"),
+                subtitle: failed ? NSLocalizedString("无法保存到钥匙串。请重试。", comment: "AI settings: key save failed") : nil
             ) {
                 SettingsSecureField(
                     placeholder: placeholder,
@@ -85,8 +85,8 @@ struct AIKeyFormRows: View {
 
     private var placeholder: String {
         form.provider == .ollama
-            ? NSLocalizedString("仅在服务开启认证时填写", comment: "AI settings: local token hint")
-            : NSLocalizedString("输入 API Token", comment: "AI settings: enter API token")
+            ? NSLocalizedString("仅在服务器要求时填写", comment: "AI settings: local token hint")
+            : NSLocalizedString("输入 API 密钥", comment: "AI settings: enter API token")
     }
 
     private func load() {

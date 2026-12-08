@@ -3,99 +3,39 @@
 import Foundation
 
 extension AIToolService {
-    // MARK: - Web Search
+    /// Total length limit for the passages of all results.
+    private static let passagesLimit = 8_000
 
     func executeWebSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
-        let query = call.parameters["query"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !query.isEmpty else {
-            var updated = call
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string("query 不能为空")
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: "搜索失败：query 不能为空")
-        }
-
-        let numResults = call.parameters["num_results"]?.intValue ?? 8
-
+        guard let query = text("query", in: call) else { return failed(call, "query is empty") }
         do {
-            let result = try await webToolService.search(query: query, numResults: numResults)
-            var content = result.content
-            if content.count > maxWebContentCharacters {
-                content = String(content.prefix(maxWebContentCharacters)) + "\n\n[内容已截断]"
+            let found = try await webToolService.search(query: query, numResults: call.parameters["num_results"]?.intValue ?? 5)
+            let share = isInScript ? .max : Self.passagesLimit / max(found.count, 1)
+            let rows = found.map { result -> AIJSONValue in
+                var row: [String: AIJSONValue] = [
+                    "title": .string(result.title), "url": .string(result.url), "text": .string(String(result.text.prefix(share)))
+                ]
+                if let date = result.date { row["date"] = .string(date) }
+                return .object(row)
             }
-
-            var updated = call
-            updated.approved = true
-            updated.result = .object([
-                "ok": .bool(true),
-                "query": .string(query),
-                "content": .string(content)
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("网页搜索完成：%@", comment: "AI tool web search success"), query)
-            )
+            return succeeded(call, ["count": .number(Double(rows.count)), "results": .array(rows)])
         } catch {
-            var updated = call
-            updated.approved = true
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string(error.localizedDescription)
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("网页搜索失败：%@", comment: "AI tool web search failure"), error.localizedDescription)
-            )
+            return failed(call, error.localizedDescription)
         }
     }
 
-    // MARK: - Web Fetch
-
     func executeWebFetch(_ call: AIToolCall) async -> AIToolExecutionResult {
-        let urlString = call.parameters["url"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !urlString.isEmpty else {
-            var updated = call
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string("url 不能为空")
-            ])
-            return AIToolExecutionResult(toolCall: updated, outputText: "抓取失败：url 不能为空")
+        guard let url = text("url", in: call) else { return failed(call, "url is empty") }
+        // Checked before any DNS lookup, because a host name can carry data as well.
+        if await asks(beforeOpening: url) {
+            let site = URL(string: url.contains("://") ? url : "https://" + url)?.host ?? url
+            guard await mayRun(call, risk: .destroys, scope: site) else { return denied(call) }
         }
-
-        let format = call.parameters["format"]?.stringValue ?? "markdown"
-
         do {
-            let result = try await webToolService.fetch(url: urlString, format: format)
-            var content = result.content
-            if content.count > maxWebContentCharacters {
-                content = String(content.prefix(maxWebContentCharacters)) + "\n\n[内容已截断]"
-            }
-
-            var updated = call
-            updated.approved = true
-            updated.result = .object([
-                "ok": .bool(true),
-                "url": .string(result.url),
-                "content_type": .string(result.contentType),
-                "content": .string(content)
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("网页抓取完成：%@", comment: "AI tool web fetch success"), result.url)
-            )
+            let page = try await webToolService.fetch(url: url, format: call.parameters["format"]?.stringValue ?? "markdown")
+            return succeeded(call, part(of: page.content, in: call, most: 20_000))
         } catch {
-            var updated = call
-            updated.approved = true
-            updated.result = .object([
-                "ok": .bool(false),
-                "url": .string(urlString),
-                "error": .string(error.localizedDescription)
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("网页抓取失败：%@", comment: "AI tool web fetch failure"), error.localizedDescription)
-            )
+            return failed(call, error.localizedDescription)
         }
     }
 }

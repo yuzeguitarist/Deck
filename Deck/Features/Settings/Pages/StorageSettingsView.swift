@@ -43,7 +43,7 @@ struct StorageSettingsView: View {
 
     @State var useCustomStorage = DeckUserDefaults.useCustomStorage
     @State var customPath = DeckUserDefaults.customStoragePath ?? ""
-    @State var storageSize: String = NSLocalizedString("计算中...", comment: "Calculating storage size")
+    @State var storageSize: String = NSLocalizedString("正在计算…", comment: "Calculating storage size")
     @State var itemCount: Int = 0
     @State var databaseAutoBackupEnabled = DeckUserDefaults.databaseAutoBackupEnabled
     @State var recoveryBackupFileExists = false
@@ -76,7 +76,7 @@ struct StorageSettingsView: View {
 
     func showStorageMigrationError(_ error: Error) {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("切换存储位置失败", comment: "Storage migration failed title")
+        alert.messageText = NSLocalizedString("无法更改存储位置", comment: "Storage migration failed title")
         alert.informativeText = error.localizedDescription
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("确定", comment: "OK"))
@@ -93,17 +93,17 @@ struct StorageSettingsView: View {
         SettingsPage {
             SettingsSection(NSLocalizedString("存储信息", comment: "Settings section: Storage Info")) {
                 SettingsValueRow(
-                    title: NSLocalizedString("剪贴板条目", comment: "Clipboard items"),
+                    title: NSLocalizedString("剪贴板记录", comment: "Clipboard items"),
                     value: String(format: NSLocalizedString("%d 条", comment: "Item count"), itemCount)
                 )
-                SettingsValueRow(title: NSLocalizedString("占用空间", comment: "Storage used"), value: storageSize, showDivider: false)
+                SettingsValueRow(title: NSLocalizedString("已用空间", comment: "Storage used"), value: storageSize, showDivider: false)
             }
 
             locationSection
 
-            SettingsSection(NSLocalizedString("历史保留", comment: "Settings section: History Retention")) {
+            SettingsSection(NSLocalizedString("历史记录", comment: "Settings section: History Retention")) {
                 SettingsPickerRow(
-                    title: NSLocalizedString("保留时长", comment: "Retention period"),
+                    title: NSLocalizedString("保留时间", comment: "Retention period"),
                     selection: $historyRetention,
                     options: HistoryRetention.allCases.map { ($0.rawValue, $0.displayName) },
                     showDivider: false
@@ -113,9 +113,9 @@ struct StorageSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("整理与自检", comment: "Settings section: Maintenance")) {
+            SettingsSection(NSLocalizedString("维护", comment: "Settings section: Maintenance")) {
                 SettingsRow(
-                    title: NSLocalizedString("一键整理", comment: "Run maintenance"),
+                    title: NSLocalizedString("优化存储空间", comment: "Run maintenance"),
                     subtitle: maintenanceSubtitle,
                     showDivider: activeMaintenanceSnapshot != nil
                 ) {
@@ -123,7 +123,7 @@ struct StorageSettingsView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Button(NSLocalizedString("立即整理", comment: "Run now")) {
+                        Button(NSLocalizedString("优化", comment: "Run now")) {
                             startMaintenance()
                         }
                         .buttonStyle(SettingsButtonStyle())
@@ -132,11 +132,11 @@ struct StorageSettingsView: View {
 
                 if let snapshot = activeMaintenanceSnapshot {
                     SettingsRow(
-                        title: NSLocalizedString("撤回上次整理", comment: "Undo maintenance"),
+                        title: NSLocalizedString("撤销上次优化", comment: "Undo maintenance"),
                         subtitle: snapshotExpirySubtitle(snapshot),
                         showDivider: false
                     ) {
-                        Button(NSLocalizedString("撤回", comment: "Undo")) {
+                        Button(NSLocalizedString("撤销", comment: "Undo")) {
                             undoMaintenance()
                         }
                         .buttonStyle(SettingsButtonStyle())
@@ -146,12 +146,12 @@ struct StorageSettingsView: View {
             }
 
             SettingsSection(
-                NSLocalizedString("数据库自救备份", comment: "Settings section: Recovery backup"),
-                footer: NSLocalizedString("关闭后会删除恢复备份文件", comment: "Recovery backup hint")
+                NSLocalizedString("恢复备份", comment: "Settings section: Recovery backup"),
+                footer: NSLocalizedString("关闭自动备份时，现有的恢复备份会删除。", comment: "Recovery backup hint")
             ) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("自动维护恢复备份", comment: "Auto recovery backup"),
-                    subtitle: NSLocalizedString("用于数据库损坏时自救（非导出备份）", comment: "Recovery backup subtitle"),
+                    title: NSLocalizedString("自动备份", comment: "Auto recovery backup"),
+                    subtitle: NSLocalizedString("如果数据库损坏，你可以从备份恢复", comment: "Recovery backup subtitle"),
                     isOn: $databaseAutoBackupEnabled
                 )
                 .onChange(of: databaseAutoBackupEnabled) { _, newValue in
@@ -164,8 +164,8 @@ struct StorageSettingsView: View {
                 }
 
                 SettingsButtonRow(
-                    title: NSLocalizedString("立即生成恢复备份", comment: "Create recovery backup now"),
-                    subtitle: NSLocalizedString("需要时可手动更新", comment: "Manual recovery backup subtitle"),
+                    title: NSLocalizedString("更新备份", comment: "Create recovery backup now"),
+                    subtitle: NSLocalizedString("备份当前数据库", comment: "Manual recovery backup subtitle"),
                     buttonTitle: NSLocalizedString("立即备份", comment: "Backup now")
                 ) {
                     DeckSQLManager.shared.createDatabaseRecoveryBackupNow(synchronous: true)
@@ -175,9 +175,9 @@ struct StorageSettingsView: View {
                 .disabled(!databaseAutoBackupEnabled)
 
                 SettingsButtonRow(
-                    title: NSLocalizedString("立即从恢复备份还原数据库", comment: "Restore database from recovery backup now"),
-                    subtitle: NSLocalizedString("会用恢复备份覆盖当前数据库", comment: "Restore database from recovery backup subtitle"),
-                    buttonTitle: NSLocalizedString("立即恢复", comment: "Restore now"),
+                    title: NSLocalizedString("从备份恢复", comment: "Restore database from recovery backup now"),
+                    subtitle: NSLocalizedString("将当前数据库替换为备份", comment: "Restore database from recovery backup subtitle"),
+                    buttonTitle: NSLocalizedString("恢复…", comment: "Restore now"),
                     showDivider: false
                 ) {
                     restoreDatabaseFromRecoveryBackupNow()
@@ -228,8 +228,8 @@ struct StorageSettingsView: View {
     private var locationSection: some View {
         SettingsSection(
             NSLocalizedString("存储位置", comment: "Settings section: Storage Location"),
-            footer: NSLocalizedString("选择新存储位置后，现有数据会自动复制到新位置", comment: "Storage tip 1")
-                + "\n" + NSLocalizedString("原始数据会保留，测试无误后可手动删除", comment: "Storage tip 2")
+            footer: NSLocalizedString("更改位置时，现有数据会复制到新位置。", comment: "Storage tip 1")
+                + "\n" + NSLocalizedString("原位置的数据会保留。", comment: "Storage tip 2")
         ) {
             if isSecurityEnabled {
                 SettingsRow(
@@ -250,7 +250,7 @@ struct StorageSettingsView: View {
 
             SettingsToggleRow(
                 title: NSLocalizedString("使用自定义存储位置", comment: "Use custom storage location"),
-                subtitle: NSLocalizedString("将数据存储到外置磁盘或云同步文件夹", comment: "Custom storage subtitle"),
+                subtitle: NSLocalizedString("使用外置磁盘或云同步文件夹", comment: "Custom storage subtitle"),
                 isOn: $useCustomStorage,
                 showDivider: useCustomStorage
             )
@@ -264,10 +264,10 @@ struct StorageSettingsView: View {
             if useCustomStorage {
                 SettingsButtonRow(
                     title: NSLocalizedString("自定义文件夹", comment: "Storage: custom folder"),
-                    subtitle: customPath.isEmpty ? NSLocalizedString("未选择路径", comment: "No path selected") : nil,
+                    subtitle: customPath.isEmpty ? NSLocalizedString("未选择文件夹", comment: "No path selected") : nil,
                     buttonTitle: customPath.isEmpty
                         ? NSLocalizedString("选择...", comment: "Select")
-                        : NSLocalizedString("更改...", comment: "Storage: choose another folder"),
+                        : NSLocalizedString("更改…", comment: "Storage: choose another folder"),
                     showDivider: false
                 ) {
                     selectFolder()
@@ -282,7 +282,7 @@ struct StorageSettingsView: View {
             return NSLocalizedString("正在整理，请稍候…", comment: "Maintenance running")
         }
         guard let report = maintenanceReport else {
-            return NSLocalizedString("清理过期/失效记录并优化数据库", comment: "Maintenance summary")
+            return NSLocalizedString("移除过期和无效的记录", comment: "Maintenance summary")
         }
         let separator = " · "
         switch report.action {

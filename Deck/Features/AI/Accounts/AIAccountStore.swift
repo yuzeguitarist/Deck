@@ -37,6 +37,8 @@ final class AIAccountStore: ObservableObject {
     @Published private(set) var refreshingModels: Set<AIProviderType> = []
     /// How much of each plan is used, as last read from it.
     @Published private(set) var usage: [AIProviderType: AIPlanUsage] = [:]
+    /// The model of new messages. Settings, the chat window and deckclip show and change this one.
+    @Published private(set) var selection: AIModelChoice
     /// The provider whose sign-in is waiting for the person.
     @Published private(set) var signingIn: AIProviderType?
 
@@ -48,12 +50,14 @@ final class AIAccountStore: ObservableObject {
     private static let migrationKey = "aiAccountsMigrated"
 
     private init() {
-        providers = DeckUserDefaults.aiConnectedProviders.compactMap(AIProviderType.init(rawValue:))
+        var connected = DeckUserDefaults.aiConnectedProviders.compactMap(AIProviderType.init(rawValue:))
         if !UserDefaults.standard.bool(forKey: Self.migrationKey) {
-            providers = Self.providersConfiguredBefore()
-            DeckUserDefaults.aiConnectedProviders = providers.map(\.rawValue)
+            connected = Self.providersConfiguredBefore()
+            DeckUserDefaults.aiConnectedProviders = connected.map(\.rawValue)
             UserDefaults.standard.set(true, forKey: Self.migrationKey)
         }
+        providers = connected
+        selection = AIProviderConfiguration.fromUserDefaults().selectedChoice
         for provider in AIProviderType.allCases {
             let cached = AIModelCatalogCache.models(for: provider)
             if !cached.isEmpty { models[provider] = cached }
@@ -122,6 +126,23 @@ final class AIAccountStore: ObservableObject {
         return provider == .claude ? AIModelCatalog.claudeCode : []
     }
 
+    // MARK: - Choosing a model
+
+    /// Makes `choice` the model of new messages. An empty model follows the account's newest one.
+    func select(_ choice: AIModelChoice) {
+        var configuration = AIProviderConfiguration.fromUserDefaults()
+        configuration.providerType = choice.provider
+        configuration.setModel(choice.model, for: choice.provider)
+        configuration.setEffort(choice.effort, for: choice.provider)
+        configuration.persistToUserDefaults()
+        updateSelection()
+    }
+
+    private func updateSelection() {
+        let stored = AIProviderConfiguration.fromUserDefaults().selectedChoice
+        if stored != selection { selection = stored }
+    }
+
     // MARK: - Adding and removing
 
     /// Adds a provider. The first one added becomes the model for chats.
@@ -133,6 +154,7 @@ final class AIAccountStore: ObservableObject {
                 DeckUserDefaults.aiProviderType = provider.rawValue
             }
         }
+        updateSelection()
         refresh(provider, forceModels: true)
     }
 
@@ -162,6 +184,7 @@ final class AIAccountStore: ObservableObject {
         if DeckUserDefaults.aiRulesProviderType == provider.rawValue {
             DeckUserDefaults.aiRulesProviderType = ""
         }
+        updateSelection()
     }
 
     /// Saves an API key (and the server it belongs to) and adds the provider.
@@ -212,6 +235,14 @@ final class AIAccountStore: ObservableObject {
                 break
             }
         }
+    }
+
+    /// Adds a plan whose command-line tool is signed in, and says how that stands.
+    func addIfSignedIn(_ provider: AIProviderType) async -> Status {
+        guard let tool = AgentCLITool(provider: provider), await AgentCLI.locate(tool, refresh: true) != nil else { return .missingTool }
+        let status = await identity(of: provider)?.status ?? .signedOut
+        if status == .ready { add(provider) }
+        return status
     }
 
     func cancelSignIn() {
@@ -311,8 +342,9 @@ final class AIAccountStore: ObservableObject {
         defer { refreshingModels.remove(provider) }
         guard let list = try? await AIModelLister.models(for: provider), !list.isEmpty else { return }
         guard !Task.isCancelled else { return }
-        models[provider] = list
         AIModelCatalogCache.store(list, for: provider)
+        models[provider] = list
+        updateSelection()
         if provider == .gemini, account(provider).status != .ready {
             update(provider) { $0.status = .ready }
         }

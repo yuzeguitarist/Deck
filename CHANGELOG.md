@@ -1,6 +1,6 @@
 # GitHub Releases Changelog
 
-This file is auto-generated from GitHub Releases by [release-changelog-bot](.github/workflows/release-changelog-bot.yml). **Do not hand-edit release entries** (you may edit this intro).
+Entries from 1.4.7 on are written by `python3 scripts/release/notes.py changelog` from the notes in [releases](releases). Edit the notes, not the entries.
 
 <!-- release-changelog-bot:auto -->
 

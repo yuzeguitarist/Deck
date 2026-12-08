@@ -79,7 +79,7 @@ struct ScriptPluginDiagnosticReport: Codable, Sendable, Equatable {
     }
 
     nonisolated var summary: String {
-        guard !diagnostics.isEmpty else { return "未发现问题" }
+        guard !diagnostics.isEmpty else { return "No problems" }
 
         let preview = diagnostics.prefix(3).map { diagnostic in
             var location = diagnostic.file
@@ -92,12 +92,12 @@ struct ScriptPluginDiagnosticReport: Codable, Sendable, Equatable {
             return "\(location) \(diagnostic.message)"
         }
 
-        var parts = ["\(errorCount) 个错误"]
+        var parts = ["errors: \(errorCount)"]
         if warningCount > 0 {
-            parts.append("\(warningCount) 个警告")
+            parts.append("warnings: \(warningCount)")
         }
         if diagnostics.count > preview.count {
-            parts.append("另外还有 \(diagnostics.count - preview.count) 条")
+            parts.append("more: \(diagnostics.count - preview.count)")
         }
 
         return parts.joined(separator: "，") + "。" + preview.joined(separator: "；")
@@ -127,7 +127,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.missing",
-                    message: "缺少 manifest.json",
+                    message: "manifest.json is missing",
                     source: "deck.native-json"
                 )
             )
@@ -140,7 +140,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.encoding",
-                    message: "manifest.json 不是 UTF-8 文本",
+                    message: "manifest.json is not UTF-8 text",
                     source: "deck.native-json"
                 )
             )
@@ -161,7 +161,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.schema",
-                    message: "manifest.json 结构无效：\(error.localizedDescription)",
+                    message: "manifest.json has the wrong structure: \(error.localizedDescription)",
                     source: "deck.native-json"
                 )
             )
@@ -175,7 +175,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.name.empty",
-                    message: "manifest.name 不能为空",
+                    message: "manifest.name is empty",
                     source: "deck.native-json"
                 )
             )
@@ -188,7 +188,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.main.empty",
-                    message: "manifest.main 不能为空",
+                    message: "manifest.main is empty",
                     source: "deck.native-json"
                 )
             )
@@ -201,7 +201,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.main.invalid",
-                    message: "manifest.main 只能是当前插件目录下的文件名",
+                    message: "manifest.main must be the name of a file in the plugin folder",
                     source: "deck.native-json"
                 )
             )
@@ -215,7 +215,7 @@ final class ScriptPluginDiagnosticsService {
                     file: manifestPath,
                     severity: .error,
                     code: "manifest.main.escape",
-                    message: "manifest.main 不能访问插件目录外的文件",
+                    message: "manifest.main must not lead out of the plugin folder",
                     source: "deck.native-json"
                 )
             )
@@ -231,7 +231,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "script.missing",
-                    message: "主脚本不存在：\(mainFile)",
+                    message: "The main script is missing: \(mainFile)",
                     source: "deck.native-js"
                 )
             )
@@ -244,7 +244,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "script.encoding",
-                    message: "主脚本不是 UTF-8 文本",
+                    message: "The main script is not UTF-8 text",
                     source: "deck.native-js"
                 )
             )
@@ -272,7 +272,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "js.context",
-                    message: "无法创建 JavaScript 预检环境",
+                    message: "JavaScript could not be started for the check",
                     source: "deck.native-js"
                 )
             )
@@ -284,7 +284,7 @@ final class ScriptPluginDiagnosticsService {
             diagnostics.append(jsExceptionDiagnostic(
                 exception,
                 fallbackFile: mainFile,
-                fallbackMessage: "脚本在加载阶段抛出了异常",
+                fallbackMessage: "The script threw an exception while loading",
                 code: "js.runtime.top_level",
                 source: "deck.native-js-runtime",
                 root: root
@@ -299,7 +299,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "transform.missing",
-                    message: "脚本必须定义全局 transform(input) 函数",
+                    message: "The script must define a global function transform(input)",
                     source: "deck.native-js"
                 )
             )
@@ -315,7 +315,7 @@ final class ScriptPluginDiagnosticsService {
             diagnostics.append(jsExceptionDiagnostic(
                 exception,
                 fallbackFile: mainFile,
-                fallbackMessage: "transform(input) 冒烟执行失败",
+                fallbackMessage: "transform(input) failed in a trial run",
                 code: "transform.runtime",
                 source: "deck.native-js-runtime",
                 root: root
@@ -330,7 +330,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "transform.return.invalid",
-                    message: "transform(input) 没有返回有效结果",
+                    message: "transform(input) returned nothing usable",
                     source: "deck.native-js-runtime"
                 )
             )
@@ -343,7 +343,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "transform.return.empty",
-                    message: "transform(input) 必须返回字符串，不能返回空值",
+                    message: "transform(input) must return a string, not null or undefined",
                     source: "deck.native-js-runtime"
                 )
             )
@@ -356,7 +356,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "transform.return.promise",
-                    message: "transform(input) 必须同步返回字符串，不能返回 Promise",
+                    message: "transform(input) must return a string, not a Promise",
                     source: "deck.native-js-runtime"
                 )
             )
@@ -369,7 +369,7 @@ final class ScriptPluginDiagnosticsService {
                     file: mainFile,
                     severity: .error,
                     code: "transform.return.type",
-                    message: "transform(input) 必须返回字符串",
+                    message: "transform(input) must return a string",
                     source: "deck.native-js-runtime"
                 )
             )
@@ -401,7 +401,7 @@ final class ScriptPluginDiagnosticsService {
                 file: file,
                 severity: .error,
                 code: "json.encoding",
-                message: "JSON 不是 UTF-8 文本",
+                message: "The JSON is not UTF-8 text",
                 source: "deck.native-json"
             )
         }
@@ -434,7 +434,7 @@ final class ScriptPluginDiagnosticsService {
                 file: file,
                 severity: .error,
                 code: "js.context",
-                message: "无法创建 JavaScript 语法检查环境",
+                message: "JavaScript could not be started for the syntax check",
                 source: "deck.native-js"
             )
         }
@@ -451,7 +451,7 @@ final class ScriptPluginDiagnosticsService {
             return jsExceptionDiagnostic(
                 value,
                 fallbackFile: file,
-                fallbackMessage: "脚本存在语法错误",
+                fallbackMessage: "The script has a syntax error",
                 code: "js.syntax",
                 source: "deck.native-js-syntax",
                 root: sourceURL.deletingLastPathComponent()
@@ -462,22 +462,22 @@ final class ScriptPluginDiagnosticsService {
             file: file,
             severity: .error,
             code: "js.syntax",
-            message: "脚本存在语法错误",
+            message: "The script has a syntax error",
             source: "deck.native-js-syntax"
         )
     }
 
     private func javaScriptRuleDiagnostics(for script: String, file: String, requiresNetwork: Bool) -> [ScriptPluginDiagnostic] {
         let rules: [(pattern: String, code: String, message: String)] = [
-            (#"\brequire\s*\("#, "js.unsupported.require", "Deck 脚本插件不支持 require()"),
-            (#"\bmodule\.exports\b"#, "js.unsupported.module_exports", "Deck 脚本插件不支持 module.exports"),
-            (#"\bexports\."#, "js.unsupported.exports", "Deck 脚本插件不支持 exports.*"),
-            (#"\bprocess\."#, "js.unsupported.process", "Deck 脚本插件不支持 process.*"),
-            (#"\bchild_process\b"#, "js.unsupported.child_process", "Deck 脚本插件不能执行子进程"),
-            (#"\bfs\."#, "js.unsupported.fs", "Deck 脚本插件不能访问本地文件系统"),
-            (#"\beval\s*\("#, "js.unsupported.eval", "Deck 脚本插件不允许使用 eval()"),
-            (#"\bnew\s+Function\s*\("#, "js.unsupported.function_ctor", "Deck 脚本插件不允许使用 Function 构造器"),
-            (#"(?m)\basync\s+function\s+transform\s*\("#, "transform.async", "transform(input) 必须同步返回字符串，不能声明为 async 函数")
+            (#"\brequire\s*\("#, "js.unsupported.require", "Script plugins have no require()"),
+            (#"\bmodule\.exports\b"#, "js.unsupported.module_exports", "Script plugins have no module.exports"),
+            (#"\bexports\."#, "js.unsupported.exports", "Script plugins have no exports"),
+            (#"\bprocess\."#, "js.unsupported.process", "Script plugins have no process"),
+            (#"\bchild_process\b"#, "js.unsupported.child_process", "Script plugins cannot start processes"),
+            (#"\bfs\."#, "js.unsupported.fs", "Script plugins cannot read or write files"),
+            (#"\beval\s*\("#, "js.unsupported.eval", "Script plugins cannot use eval()"),
+            (#"\bnew\s+Function\s*\("#, "js.unsupported.function_ctor", "Script plugins cannot use the Function constructor"),
+            (#"(?m)\basync\s+function\s+transform\s*\("#, "transform.async", "transform(input) must return a string and cannot be async")
         ]
 
         var diagnostics: [ScriptPluginDiagnostic] = []
@@ -505,7 +505,7 @@ final class ScriptPluginDiagnosticsService {
                     file: file,
                     severity: .error,
                     code: "permissions.network.missing",
-                    message: "脚本使用了 fetch()，但 manifest.permissions.network 没有声明为 true",
+                    message: "The script uses fetch(), but manifest.permissions.network is not true",
                     line: location.line,
                     column: location.column,
                     source: "deck.native-js-rules"

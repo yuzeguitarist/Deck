@@ -11,11 +11,16 @@ import Foundation
 nonisolated struct AgentChatTurn: Sendable {
     let instructions: String
     let turnContext: String?
+    /// The part of the context that is new in the chat with this message.
+    let newContext: String?
     let history: [AgentHistoryEntry]
     /// Fingerprints of the user messages before the new one.
     let earlier: [String]
     let message: String
     let messageFingerprint: String
+    /// The pictures of the new message, and those before it.
+    private let pictures: [AIPicture]
+    private let earlierPictures: [AIPicture]
     private let tool: AgentCLITool
 
     init(messages: [AIMessage], context: AIProviderCallContext?, tool: AgentCLITool, hasTools: Bool) {
@@ -25,12 +30,15 @@ nonisolated struct AgentChatTurn: Sendable {
         let lastUser = conversation.lastIndex { $0.role == .user }
         var history: [AgentHistoryEntry] = []
         var earlier: [String] = []
+        var earlierPictures: [AIPicture] = []
         for (index, message) in conversation.enumerated() where index != lastUser {
             switch message.role {
             case .user:
                 let text = message.serializedTextForProvider()
-                earlier.append(AgentSessionLedger.fingerprint(text))
-                history.append(AgentHistoryEntry(role: .user, text: text))
+                earlier.append(Self.fingerprint(of: message))
+                let shown = message.seenPictures
+                history.append(AgentHistoryEntry(role: .user, text: shown.isEmpty ? text : text + "\n[\(shown.count) attached, see the pictures of this message in their order]"))
+                earlierPictures += shown
             case .assistant:
                 let text = AIHiddenTagFilter.strip(message.content.text)
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -40,15 +48,36 @@ nonisolated struct AgentChatTurn: Sendable {
                 break
             }
         }
-        let message = lastUser.map { conversation[$0].serializedTextForProvider() } ?? ""
         self.history = history
         self.earlier = earlier
-        self.message = message
-        messageFingerprint = AgentSessionLedger.fingerprint(message)
+        self.earlierPictures = earlierPictures
+        message = lastUser.map { conversation[$0].serializedTextForProvider() } ?? ""
+        messageFingerprint = lastUser.map { Self.fingerprint(of: conversation[$0]) } ?? AgentSessionLedger.fingerprint("")
+        newContext = lastUser.flatMap { conversation[$0].content.context }
+        pictures = lastUser.map { conversation[$0].seenPictures } ?? []
 
         instructions = Self.instructions(standing: context?.standingInstructions ?? systemText, tool: tool, hasTools: hasTools)
         turnContext = context?.standingInstructions == nil ? nil : context?.turnContext
     }
+
+    /// Fingerprints of what the person wrote in a chat.
+    static func fingerprints(in messages: [AIMessage]) -> [String] {
+        messages.filter { $0.role == .user }.map(fingerprint)
+    }
+
+    /// The same words with another picture are another message.
+    private static func fingerprint(of message: AIMessage) -> String {
+        let pictures = message.content.attachments.compactMap { $0.picture?.id.uuidString }
+        return AgentSessionLedger.fingerprint(([message.serializedTextForProvider()] + pictures).joined(separator: "\n"))
+    }
+
+    /// The pictures that go with the turn: a session that lacks the conversation also gets the newest ones before it.
+    func pictures(isNew: Bool) -> [AgentPicture] {
+        let shown = (isNew ? Array(earlierPictures.suffix(Self.pictureLimit)) : []) + pictures
+        return shown.map { AgentPicture(type: $0.type, base64: $0.base64) }
+    }
+
+    private static let pictureLimit = 10
 
     /// Deck's standing instructions, with how the agent names Deck's tools when it has them.
     static func instructions(standing: String, tool: AgentCLITool, hasTools: Bool) -> String {

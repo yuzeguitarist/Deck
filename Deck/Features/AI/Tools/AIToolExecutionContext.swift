@@ -11,29 +11,51 @@ struct AIToolScopedSource: Sendable {
     let timestamp: Int64
 }
 
-struct AIToolExecutionContext: Sendable {
+nonisolated struct AIToolExecutionContext: Sendable {
     enum Mode: Sendable {
         case chat
         case smartRule
     }
 
     let mode: Mode
-    let autoApprove: Bool
+    let permissions: AIPermissionMode
     let scopedSource: AIToolScopedSource?
     let conversationID: UUID?
     let memoryTurnID: UUID?
-    let approvalHandler: (@Sendable (AIToolCall) async -> Bool)?
+    let approvalHandler: AIToolApprovalHandler?
+    /// Folders attached to the chat.
+    var folders: [URL] = []
+    /// The tools that may be used, also in scripts; nil for all.
+    var tools: Set<String>?
+    /// Told about a call that begins, and about a script that gets on.
+    var progress: (@Sendable (AIToolCall) -> Void)?
+    /// The chat up to this turn.
+    var history: [AIMessage] = []
+    /// Whether the caller is a script. Results are not shortened for scripts.
+    var isInScript = false
+
+    /// The same context, in which `other` is told about progress, too.
+    func reporting(to other: @escaping @Sendable (AIToolCall) -> Void) -> AIToolExecutionContext {
+        guard let progress else { return self }
+        var context = self
+        context.progress = { call in
+            progress(call)
+            other(call)
+        }
+        return context
+    }
 
     static let chat = chatContext()
 
     static func chatContext(
+        permissions: AIPermissionMode = .ask,
         conversationID: UUID? = nil,
         memoryTurnID: UUID? = nil,
-        approvalHandler: (@Sendable (AIToolCall) async -> Bool)? = nil
+        approvalHandler: AIToolApprovalHandler? = nil
     ) -> AIToolExecutionContext {
         AIToolExecutionContext(
             mode: .chat,
-            autoApprove: false,
+            permissions: permissions,
             scopedSource: nil,
             conversationID: conversationID,
             memoryTurnID: memoryTurnID,
@@ -42,17 +64,19 @@ struct AIToolExecutionContext: Sendable {
     }
 
     static func smartRule(source: AIToolScopedSource) -> AIToolExecutionContext {
-        AIToolExecutionContext(
+        var context = AIToolExecutionContext(
             mode: .smartRule,
-            autoApprove: true,
+            permissions: .full,
             scopedSource: source,
             conversationID: nil,
             memoryTurnID: nil,
             approvalHandler: nil
         )
+        context.tools = AIToolService.smartRuleTools
+        return context
     }
 }
 
-enum AIToolExecutionContextScope {
+nonisolated enum AIToolExecutionContextScope {
     @TaskLocal static var current: AIToolExecutionContext?
 }

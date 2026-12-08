@@ -49,7 +49,7 @@ struct PSKExchangeView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                TextField("粘贴对方的密钥", text: $peerPSK)
+                TextField("输入密钥", text: $peerPSK)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .focused($isFocused)

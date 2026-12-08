@@ -21,15 +21,15 @@ struct SettingsColors {
     }
 
     static var textPrimary: Color {
-        Color(nsColor: .labelColor)
+        Color(nsColor: NSColor.labelColor.solid)
     }
 
     static var textSecondary: Color {
-        Color(nsColor: .secondaryLabelColor)
+        Color(nsColor: NSColor.secondaryLabelColor.solid)
     }
 
     static var textTertiary: Color {
-        Color(nsColor: .tertiaryLabelColor)
+        Color(nsColor: NSColor.tertiaryLabelColor.solid)
     }
 
     static var divider: Color {
@@ -66,9 +66,11 @@ struct SettingsColors {
         Color(lightOpacity: 0.08, darkOpacity: 0.12)
     }
 
-    /// Laid over the glass of a menu
-    static var menuVeil: Color {
-        Color(nsColor: .windowBackgroundColor).opacity(0.5)
+    /// Laid on the glass of a menu, so its text can be read over any other
+    static var menuSheet: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 0.88) : NSColor(white: 1, alpha: 0.88)
+        })
     }
 
     static var menuHairline: Color {

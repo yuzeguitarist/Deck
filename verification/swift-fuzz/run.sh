@@ -26,7 +26,11 @@ xcrun swiftc -parse-as-library -O -g -sanitize=address \
     -sanitize-coverage=edge,inline-8bit-counters,pc-table \
     "$root/verification/swift-fuzz/FuzzDeckCore.swift" \
     "$root/Deck/Core/Text/MarkdownCodeFence.swift" \
-    "$root/Deck/Core/AI/AIStreamingTextAccumulator.swift" \
+    "$root"/Deck/Core/Text/LaTeX*.swift \
+    "$root/Deck/Core/Text/MarkdownBlock.swift" \
+    "$root/Deck/Core/Text/MarkdownLine.swift" \
+    "$root/Deck/Core/Text/MarkdownStream.swift" \
+    "$root/Deck/Core/Text/MarkdownTableRow.swift" \
     "$root/Deck/Core/Support/Float32LittleEndian.swift" \
     -Xlinker "$runtime" -Xlinker -lc++ -o "$work/fuzz-deck-core"
 
@@ -41,8 +45,9 @@ mkdir "$work/corpus"
 {
     printf '\000```` swift\n````` \t' > "$work/corpus/backtick-fence"
     printf '\000~~~ literal `code`\n~~~' > "$work/corpus/tilde-fence"
+    printf '\001# One\n\n- a\n  - b\000\r\000\n1. c\n\n> d\000\n```swift\nlet e\000 = 1\n```\n👩‍💻' > "$work/corpus/stream-blocks"
+    printf '\001| a | b |\n| --\000- | :-: |\n| `|` | \\| |\n\n$$\nx\n$$' > "$work/corpus/stream-table"
 }
-printf '\001\002first\nsecond\000\n\r\000\n\000👩‍💻' > "$work/corpus/stream-chunks"
 printf '\002\000\000\000\200\322\004\300\177' > "$work/corpus/float-bits"
 
 "$work/fuzz-deck-core" "$work/corpus" -artifact_prefix="$output/" \

@@ -53,34 +53,6 @@ final class AISkillRuntimeService {
 
     private init() {}
 
-    func runtimeSkillContext(for _: String) -> String {
-        syncSkillsIfNeeded()
-        let index = loadSkillIndex()
-        guard !index.isEmpty else { return "" }
-
-        var lines: [String] = []
-        lines.append("<skills_runtime_context>")
-        lines.append("skills_root: \(skillsRootURL.path)")
-        lines.append("available_skills:")
-        for item in index {
-            lines.append("- id: \(item.id)")
-            lines.append("  name: \(item.name)")
-            lines.append("  description: \(item.description)")
-            lines.append("  detail_path: \(item.detailPath)")
-            let risk = item.riskLevel?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let risk, !risk.isEmpty {
-                lines.append("  risk_level: \(risk)")
-            }
-            let version = item.version?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let version, !version.isEmpty {
-                lines.append("  version: \(version)")
-            }
-        }
-        lines.append("detail_loading: Call tool `read_skill_detail` with `skill_id` when full SKILL.md content is needed.")
-        lines.append("</skills_runtime_context>")
-        return lines.joined(separator: "\n")
-    }
-
     func listSkillCatalog() -> [AISkillCatalogItem] {
         syncSkillsIfNeeded()
         return loadSkillIndex().map(Self.catalogItem(from:))

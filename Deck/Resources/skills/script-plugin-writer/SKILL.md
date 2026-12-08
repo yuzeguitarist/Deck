@@ -103,12 +103,12 @@ These are the host tools the model uses to persist plugins. Exact JSON field nam
 
 ### generate_script_plugin
 
-- **What it does**: writes a new plugin directory from `manifest_json` + main `script_code` (typically `index.js` body). Deck runs **native JSON/JavaScript preflight** before the user approves; on failure you get diagnostics to fix and retry.
+- **What it does**: writes a new plugin directory from `manifest_json` + main `script_code` (typically `index.js` body). Deck runs **native JSON/JavaScript preflight** before it saves the plugin; on failure you get diagnostics to fix and retry.
 - **`plugin_id`**: use only lowercase ASCII `[a-z0-9._-]` up to 64 chars. If unsure, omit `plugin_id` and set `plugin_name`; let the tool generate a safe id.
 - **`manifest_json`**: valid JSON; `main` should be a simple filename like `index.js` (no path traversal).
 - **`script_code`**: must define `transform(input)` and return a string. Default `requires_network` to false unless the user clearly needs network.
 - **Disallowed patterns**: no `fs`, `child_process`, `eval`, `Function` constructor, or similar in generated code.
-- **Already exists**: only set `overwrite=true` after the user agrees to replace the existing plugin.
+- **Already exists**: set `overwrite=true` only to replace that very plugin. Deck asks the user before it does.
 
 ### modify_script_plugin
 
@@ -120,7 +120,7 @@ Patch format (apply_patch style):
 4. Paths must stay inside the plugin directory (no `..`, no absolute paths).
 5. Intended for incremental edits, not dumping an entire plugin as one “patch overwrite”.
 
-Deck applies the patch in a **temporary copy** and runs preflight before approval. If apply or preflight fails, read the error, fix the patch or code, and retry once with a revised patch.
+Deck applies the patch in a **temporary copy** and runs preflight before it saves the plugin. If apply or preflight fails, read the error, fix the patch or code, and retry once with a revised patch.
 
 ### delete_script_plugin
 

@@ -6,13 +6,14 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | Folder | Contents |
 |---|---|
 | `Deck/` | The app. Everything in it ships in `Deck.app`. |
-| `DeckTests/` | App tests. `Unit/` is the `DeckTests` target, `Integration/` holds programs that run app sources against stand-in providers and agents. |
+| `DeckTests/` | App tests. `Unit/` is the `DeckTests` target. `Integration/` runs app sources against stand-in providers and agents, and `deckclip` against the app. |
 | `Config/` | Info.plist, build settings and bridging headers |
 | `deckclip/` | DeckClip, the command line tool (Rust) |
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
 | `verification/` | Lean proofs and fuzzing |
-| `scripts/` | Repository checks, maintenance scripts and release binary protection |
+| `scripts/` | Repository checks, maintenance scripts, [releasing](#releasing) and release binary protection |
+| `releases/` | Release notes, one folder per version |
 | `docs/`, `photos/` | User guide and README images |
 | `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
 
@@ -112,6 +113,21 @@ Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text
 `publication-race` and `hybrid-paging` (pass `-searchMode mixed`; copy the fixture
 database into `$STORE/Deck/` first).
 
+`settings` and `ai-chat` open the settings window and the chat window and fail when a
+page, a menu or a state of the chat is wrong. They save files under the home folder, so
+they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they
+also write pictures. `ai-chat` answers from a script instead of a model, keeps its window
+behind the desktop and never takes the keyboard. `DECK_MEMOPT_PASTEBOARD=<name>` gives a Debug
+build a clipboard of its own instead of the Mac's. `DECK_MEMOPT_RUN` picks a part of `ai-chat`:
+
+| `DECK_MEMOPT_RUN` | What it does |
+| --- | --- |
+| `behavior` | Checks what the window does, with few pictures. |
+| `look` | Takes a few pictures over light, white, grey and dark backgrounds. |
+| `film` | Saves every frame of the window's animations. |
+| `measure` | Prints what a long answer costs the main thread. |
+| `try` | Opens the window in front, with sample chats, to be used by hand. The command-line agents of this Mac answer. |
+
 ## Engineering checks
 
 GitHub Actions runs the headless Xcode build and tests, Rust CI, offline Worker
@@ -124,7 +140,9 @@ First-time fork contributors may need a maintainer to approve the workflow.
 | Area | Check |
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
 | Source layout | `python3 scripts/check_layout.py` |
+| Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
 | Dependency advisories | `bash scripts/dependency_audit.sh` with OSV-Scanner 2.7.1 checks tracked lockfiles and the vendored sqlite-vec upstream identity. |
@@ -134,7 +152,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 
 On macOS, install Homebrew `llvm@21` for the libFuzzer runtime. Run
 `verification/swift-fuzz/run.sh /tmp/deck-swift-fuzz-results` to exercise the Swift
-Markdown fence parser, streaming accumulator and binary float codec under
+Markdown fence parser, the Markdown stream of the chat and the binary float codec under
 AddressSanitizer. Pass a saved input after the output directory to replay it.
 
 From `deckclip/`, install cargo-fuzz 0.13.2 and Rust nightly-2026-06-17. Use the
@@ -159,6 +177,37 @@ cargo mutants --cargo-arg=--locked -p deckclip \
   -f 'deckclip/src/commands/chat/input_layout.rs' \
   -- --bin deckclip exhaustive_small_layouts_match_reference
 ```
+
+## Releasing
+
+The version is `MARKETING_VERSION` of the Deck target. Its notes are
+`releases/<version>/en.md` and `zh-cn.md`: the name of the release, then sections of
+points, the same ones in both languages.
+
+1. `python3 scripts/release/start.py <version>` begins a version: it sets the number and
+   creates empty notes. A change that users notice adds its point to both files.
+2. `python3 scripts/release/notes.py changelog` writes the finished notes into
+   `CHANGELOG.md` and `CHANGELOG_CN.md`. The website shows them once the version is published.
+3. **Actions › Release › Run workflow** on `main` publishes it.
+
+| Job | What it does |
+|---|---|
+| Check that the version is ready | The notes are complete and in the changelogs, the version is new, and every check of the commit passed. |
+| Build, sign and notarize | `scripts/release/package.sh` makes `Deck.dmg`, with the secrets of the environment `release`. |
+| Publish | Creates the GitHub release from the notes, with the image, checksums and the encrypted debug symbols. |
+| Announce | Waits until updates in the app, Homebrew and the website have the release. `announce-release.yml` can run again for a tag. |
+
+With **Publish** switched off, the workflow only makes the image and keeps it with the run.
+`gh attestation verify Deck.dmg --repo yuzeguitarist/Deck` names the run that an image comes from.
+
+- `scripts/release/setup.sh` creates the environment and stores its secrets. The owner runs
+  it once.
+- `SIGN_IDENTITY=- scripts/release/package.sh` makes an image for this Mac, without a
+  certificate and without notarization. It needs Python 3.11 or newer and Rust.
+- `scripts/release/symbols.sh <version>` fetches the debug symbols of a release.
+- `scripts/release/dmg/` describes the window of the disk image. `render.swift` draws its
+  background with CueFlip Serif, which is not part of this repository, and is needed only
+  when the picture changes.
 
 ## Tools
 

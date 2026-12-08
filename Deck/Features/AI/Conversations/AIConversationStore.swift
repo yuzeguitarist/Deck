@@ -9,7 +9,7 @@ nonisolated enum AIConversationStoreError: LocalizedError {
     case conversationChangedDuringCompaction
 
     var errorDescription: String? {
-        NSLocalizedString("会话已变更，请重新压缩。", comment: "Manual AI compaction conflicted with a conversation change")
+        NSLocalizedString("对话已更改。请重新生成摘要。", comment: "Manual AI compaction conflicted with a conversation change")
     }
 }
 
@@ -30,6 +30,11 @@ private nonisolated final class AIConversationDateCodec: @unchecked Sendable {
     func date(from value: String) -> Date? {
         lock.withLock { formatter.date(from: value) }
     }
+}
+
+extension Notification.Name {
+    /// A chat was saved, renamed or deleted. The object is its UUID, or nil when all were deleted.
+    static let aiConversationChanged = Notification.Name("aiConversationChanged")
 }
 
 @MainActor
@@ -73,14 +78,17 @@ final class AIConversationStore {
         let started = CFAbsoluteTimeGetCurrent()
         try await ensureDirectoryIfNeeded()
 
+        try await Self.writePictures(of: conversation, to: picturesURL(of: conversation.id))
         let summary = try await Self.writeConversation(conversation, to: fileURL(for: conversation.id), replacing: revision)
+        await Self.removePictures(notIn: conversation, from: picturesURL(of: conversation.id))
 
         try await ensureIndexLoaded()
         summariesByID[conversation.id] = summary
         scheduleIndexPersist()
+        NotificationCenter.default.post(name: .aiConversationChanged, object: conversation.id)
 
         let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-        await log.debug("AIConversationStore: 保存会话 \(conversation.id.uuidString) 完成，耗时 \(elapsedMs)ms")
+        await log.debug("AIConversationStore: saved \(conversation.id.uuidString) in \(elapsedMs)ms")
     }
 
     func loadConversation(id: UUID) async throws -> AIConversation {
@@ -133,13 +141,13 @@ final class AIConversationStore {
             try Task.checkCancellation()
 
             let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            await log.debug("AIConversationStore: 列表查询完成，query=\(normalized.isEmpty ? "<empty>" : normalized), count=\(page.items.count), hasMore=\(page.hasMore), 耗时 \(elapsedMs)ms")
+            await log.debug("AIConversationStore: listed, query=\(normalized.isEmpty ? "<empty>" : normalized), count=\(page.items.count), hasMore=\(page.hasMore), time=\(elapsedMs)ms")
 
             return page
         } catch is CancellationError {
             return AIConversationPage(items: [], nextCursor: nil, hasMore: false)
         } catch {
-            await log.error("AIConversationStore: 列表查询失败: \(error.localizedDescription)")
+            await log.error("AIConversationStore: listing failed: \(error.localizedDescription)")
             return AIConversationPage(items: [], nextCursor: nil, hasMore: false)
         }
     }
@@ -155,9 +163,11 @@ final class AIConversationStore {
         try await ensureDirectoryIfNeeded()
         let url = fileURL(for: id)
         try await Self.removeItemIfExists(at: url)
+        try? await Self.removeItemIfExists(at: picturesURL(of: id))
         try await ensureIndexLoaded()
         summariesByID.removeValue(forKey: id)
         scheduleIndexPersist()
+        NotificationCenter.default.post(name: .aiConversationChanged, object: id)
     }
 
     func deleteAll() async throws {
@@ -168,9 +178,46 @@ final class AIConversationStore {
         for file in files {
             try? await Self.removeItemIfExists(at: file)
         }
+        try? await Self.removeItemIfExists(at: picturesURL)
         try? await indexWriter.remove(at: indexFileURL())
         summariesByID.removeAll(keepingCapacity: false)
         indexLoaded = true
+        NotificationCenter.default.post(name: .aiConversationChanged, object: nil)
+    }
+
+    // MARK: - Pictures
+
+    private var picturesURL: URL { conversationsDirectory.appendingPathComponent("Pictures", isDirectory: true) }
+
+    /// The pictures of a chat lie together and go with it.
+    private func picturesURL(of chat: UUID) -> URL { picturesURL.appendingPathComponent(chat.uuidString, isDirectory: true) }
+
+    func url(of picture: AIPicture, in chat: UUID) -> URL {
+        picturesURL(of: chat).appendingPathComponent(picture.fileName)
+    }
+
+    /// A saved picture.
+    func data(of picture: AIPicture, in chat: UUID) async -> Data? {
+        let url = url(of: picture, in: chat)
+        return await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+    }
+
+    @concurrent
+    private nonisolated static func writePictures(of conversation: AIConversation, to folder: URL) async throws {
+        for picture in conversation.messages.flatMap(\.content.attachments).compactMap(\.picture) {
+            let url = folder.appendingPathComponent(picture.fileName)
+            guard let data = picture.data, !FileManager.default.fileExists(atPath: url.path) else { continue }
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// Pictures of messages that were edited or written again.
+    @concurrent
+    private nonisolated static func removePictures(notIn conversation: AIConversation, from folder: URL) async {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !files.isEmpty else { return }
+        let used = Set(conversation.messages.flatMap(\.content.attachments).compactMap { $0.picture?.fileName })
+        for file in files where !used.contains(file) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(file)) }
     }
 
     // MARK: - Index
@@ -240,7 +287,7 @@ final class AIConversationStore {
             } catch is CancellationError {
                 return
             } catch {
-                await log.error("AIConversationStore: 索引合并写失败: \(error.localizedDescription)")
+                await log.error("AIConversationStore: writing the index failed: \(error.localizedDescription)")
             }
 
             if self?.indexPersistSequence == sequence {
@@ -407,7 +454,7 @@ final class AIConversationStore {
                 throw CancellationError()
             } catch {
                 if query == nil {
-                    await log.warn("AIConversationStore: 跳过损坏会话文件 \(file.lastPathComponent): \(error.localizedDescription)")
+                    await log.warn("AIConversationStore: skipped the damaged file \(file.lastPathComponent): \(error.localizedDescription)")
                 }
             }
         }

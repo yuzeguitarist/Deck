@@ -38,14 +38,21 @@ final class AIToolService: @unchecked Sendable {
     let contextNoteService = AIContextNoteService.shared
     let webToolService = WebToolService.shared
     let maxToolSnippetCharacters = 2500
-    let maxWebContentCharacters = 30000
+
+    /// Tools the person allowed for the rest of a chat, by chat.
+    var toolsAllowedInChat: [UUID: Set<String>] = [:]
 
     #if DEBUG
     // Existing XCTest fixtures can inject approval when calling execute directly.
-    @MainActor var approvalHandler: (@Sendable (AIToolCall) async -> Bool)?
+    var approvalHandler: AIToolApprovalHandler?
     #endif
 
     private init() {}
+
+    /// Trust state of each chat since launch.
+    var webTrust: [UUID: AIWebTrust] = [:]
+    /// Feedback given with a denial, by call id.
+    var refusals: [String: String] = [:]
 
     func withExecutionContext<T>(
         _ context: AIToolExecutionContext?,
@@ -56,20 +63,59 @@ final class AIToolService: @unchecked Sendable {
         }
     }
 
-    /// The context tools run in from the current task, for work that runs them later elsewhere.
-    static var currentExecutionContext: AIToolExecutionContext? {
-        AIToolExecutionContextScope.current
-    }
-
     /// Whether calls of `toolName` only read, so several can run at once.
     func runsConcurrently(_ toolName: String) -> Bool {
         executionStrategy(for: AIToolCall(tool: toolName, parameters: [:])) == .concurrentReadOnly
     }
 
     func execute(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
+        let result = await run(toolCall)
+        await note(result)
+        guard let reason = refusals.removeValue(forKey: toolCall.id), var fields = result.toolCall.result?.objectValue, fields["denied"] == .bool(true) else { return result }
+        var call = result.toolCall
+        fields["error"] = .string("The person did not allow this and said: \(reason)\nGo on as they say.")
+        call.result = .object(fields)
+        return AIToolExecutionResult(toolCall: call, outputText: call.resultText ?? "")
+    }
+
+    private func run(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
+        guard !Task.isCancelled else { return failed(toolCall, "The person stopped this.") }
+        // Models also call tools they were not offered, or were offered for an earlier message.
+        guard currentExecutionContext?.tools?.contains(toolCall.tool) ?? true else { return failed(toolCall, "\(toolCall.tool) is not available now.") }
+        var toolCall = toolCall
+        if let definition = definition(of: toolCall.tool) {
+            let (fitted, missing) = AIToolArguments.fitted(toolCall, to: definition)
+            guard missing.isEmpty else {
+                return failed(toolCall, "\(missing.joined(separator: " and ")) \(missing.count == 1 ? "is" : "are") missing. This is how it is called:\n\(definition.signature)")
+            }
+            toolCall = fitted
+        }
+        currentExecutionContext?.progress?(toolCall)
         switch toolCall.tool {
+        case Self.scriptTool:
+            return await executeScript(toolCall)
+        case Self.folderTool:
+            return await executeLookInFolder(toolCall)
         case "search_clipboard":
             return await executeSearch(toolCall)
+        case "read_clipboard":
+            return await executeRead(toolCall)
+        case "update_clipboard":
+            return await executeUpdate(toolCall)
+        case "copy_to_pasteboard":
+            return await executeCopy(toolCall)
+        case "queue_clipboard":
+            return await executeQueue(toolCall)
+        case "clipboard_stats":
+            return await executeStatistics(toolCall)
+        case "list_tags":
+            return await executeListTags(toolCall)
+        case "transform_text":
+            return await executeTransform(toolCall)
+        case "list_templates":
+            return await executeListTemplates(toolCall)
+        case "save_template":
+            return await executeSaveTemplate(toolCall)
         case "write_clipboard":
             return await executeWrite(toolCall)
         case "delete_clipboard":
@@ -113,20 +159,13 @@ final class AIToolService: @unchecked Sendable {
         case "web_fetch":
             return await executeWebFetch(toolCall)
         default:
-            var updated = toolCall
-            updated.result = .object([
-                "ok": .bool(false),
-                "error": .string("未知工具：\(toolCall.tool)")
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: String(format: NSLocalizedString("工具调用失败：未知工具 %@", comment: "AI tool execution error: unknown tool"), toolCall.tool)
-            )
+            return failed(toolCall, "There is no tool called \(toolCall.tool).")
         }
     }
 
     func executeBatch(
         _ toolCalls: [AIToolCall],
+        round: AIToolRound? = nil,
         onProgress: (@Sendable (AIToolExecutionResult) async -> Void)? = nil
     ) async throws -> [AIToolExecutionResult] {
         try Task.checkCancellation()
@@ -150,13 +189,15 @@ final class AIToolService: @unchecked Sendable {
                     }
                 }
             case .concurrentReadOnly:
+                // Results are shown as they arrive, but returned to the model in call order.
                 var batchResults = Array<AIToolExecutionResult?>(repeating: nil, count: batch.toolCalls.count)
                 try await withThrowingTaskGroup(of: (Int, AIToolExecutionResult).self) { group in
                     for (index, call) in batch.toolCalls.enumerated() {
                         try Task.checkCancellation()
                         group.addTask { [self] in
                             try Task.checkCancellation()
-                            let execution = await execute(call)
+                            let begun = await round?.result(of: call)
+                            let execution = if let begun { begun } else { await execute(call) }
                             try Task.checkCancellation()
                             return (index, execution)
                         }
@@ -164,17 +205,11 @@ final class AIToolService: @unchecked Sendable {
 
                     for try await (index, execution) in group {
                         batchResults[index] = execution
+                        await onProgress?(execution)
                     }
                 }
                 try Task.checkCancellation()
-                let orderedBatchResults = batchResults.compactMap { $0 }
-                orderedResults.append(contentsOf: orderedBatchResults)
-                if let onProgress {
-                    for execution in orderedBatchResults {
-                        try Task.checkCancellation()
-                        await onProgress(execution)
-                    }
-                }
+                orderedResults.append(contentsOf: batchResults.compactMap { $0 })
             }
             await log.debug("AI executeBatch end: index=\(batchIndex) strategy=\(batch.strategyLabel) tools=\(batch.toolNamesForLogging)")
         }
@@ -209,12 +244,18 @@ final class AIToolService: @unchecked Sendable {
     private func executionStrategy(for toolCall: AIToolCall) -> AIToolExecutionStrategy {
         switch toolCall.tool {
         case "search_clipboard",
-               "list_smart_rules",
-               "read_smart_rule",
+             "read_clipboard",
+             "clipboard_stats",
+             "list_tags",
+             "transform_text",
+             "list_templates",
+             "list_smart_rules",
+             "read_smart_rule",
              "list_script_plugins",
              "read_script_plugin",
              "read_skill_detail",
              "read_session_context",
+             Self.folderTool,
              "web_search",
              "web_fetch":
             return .concurrentReadOnly
@@ -230,9 +271,9 @@ final class AIToolService: @unchecked Sendable {
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
-                "error": .string(NSLocalizedString("skill_id cannot be empty", comment: "AI tool read skill error: skill id empty"))
+                "error": .string("skill_id cannot be empty")
             ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("Skill read failed: skill_id cannot be empty.", comment: "AI tool read skill failure summary"))
+            return AIToolExecutionResult(toolCall: updated, outputText: "Skill read failed: skill_id cannot be empty.")
         }
 
         guard let detail = skillRuntimeService.readSkillDetail(skillID: skillID) else {
@@ -241,46 +282,15 @@ final class AIToolService: @unchecked Sendable {
             updated.approved = false
             updated.result = .object([
                 "ok": .bool(false),
-                "error": .string(NSLocalizedString("Skill not found", comment: "AI tool read skill error: skill not found")),
+                "error": .string("Skill not found"),
                 "available_skill_ids": .array(availableIDs)
             ])
-            return AIToolExecutionResult(toolCall: updated, outputText: NSLocalizedString("Skill read failed: skill not found.", comment: "AI tool read skill missing summary"))
+            return AIToolExecutionResult(toolCall: updated, outputText: "Couldn't read skill: skill not found.")
         }
 
-        var updated = call
-        updated.approved = true
-        updated.result = .object([
-            "ok": .bool(true),
-            "skill_id": .string(detail.skill.id),
-            "name": .string(detail.skill.name),
-            "description": .string(detail.skill.description),
-            "detail_path": .string(detail.skill.detailPath),
-            "risk_level": .string(detail.skill.riskLevel),
-            "version": .string(detail.skill.version),
-            "truncated": .bool(detail.truncated),
-            "content": .string(detail.content)
-        ])
-
-        return AIToolExecutionResult(
-            toolCall: updated,
-            outputText: String(format: NSLocalizedString("Skill detail loaded: %@", comment: "AI tool read skill success summary"), detail.skill.id)
-        )
-    }
-
-    func requestApprovalIfNeeded(for call: AIToolCall) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        if currentExecutionContext?.autoApprove == true {
-            return true
-        }
-        var handler = currentExecutionContext?.approvalHandler
-        #if DEBUG
-        if currentExecutionContext == nil {
-            handler = await MainActor.run { approvalHandler }
-        }
-        #endif
-        guard !Task.isCancelled, let handler else { return false }
-        let approved = await handler(call)
-        return approved && !Task.isCancelled
+        var fields: [String: AIJSONValue] = ["content": .string(detail.content)]
+        if let tools = toolHelp(forSkill: detail.skill.id) { fields["tools"] = .string(tools) }
+        return succeeded(call, fields)
     }
 
     var currentExecutionContext: AIToolExecutionContext? {
@@ -289,6 +299,11 @@ final class AIToolService: @unchecked Sendable {
 
     var sourceScope: AIToolScopedSource? {
         currentExecutionContext?.scopedSource
+    }
+
+    /// Whether a script reads what the tools return, which can take much more than a model.
+    var isInScript: Bool {
+        currentExecutionContext?.isInScript == true
     }
 
     var isSmartRuleMode: Bool {

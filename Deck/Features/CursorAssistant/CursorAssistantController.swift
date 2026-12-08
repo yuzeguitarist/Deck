@@ -97,7 +97,7 @@ final class CursorAssistantController: @unchecked Sendable {
     private func createWindow() {
         let initialHeight = CGFloat(maxVisibleItems) * itemHeight + padding * 2
 
-        let window = NSPanel(
+        let window = ClearGlassPanel(
             contentRect: NSRect(x: 0, y: 0, width: windowWidth, height: initialHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -107,7 +107,7 @@ final class CursorAssistantController: @unchecked Sendable {
         window.level = .popUpMenu
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.hasShadow = false
+        window.hasShadow = true
         window.isMovable = false
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]

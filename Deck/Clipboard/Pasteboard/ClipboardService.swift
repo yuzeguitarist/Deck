@@ -30,7 +30,15 @@ final class ClipboardService: @unchecked Sendable {
         pattern: #"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#
     )
 
-    let pasteboard = NSPasteboard.general
+    let pasteboard: NSPasteboard = {
+        #if DEBUG
+        // An isolated run leaves the Mac's clipboard alone.
+        if let name = ProcessInfo.processInfo.environment["DECK_MEMOPT_PASTEBOARD"] {
+            return NSPasteboard(name: NSPasteboard.Name(name))
+        }
+        #endif
+        return .general
+    }()
     let deckPasteboardType = NSPasteboard.PasteboardType("com.deck.source")
     var changeCount: Int
     var lastPastedItem: ClipboardItem?

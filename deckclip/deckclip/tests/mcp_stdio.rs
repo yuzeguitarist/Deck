@@ -10,7 +10,8 @@ use tokio::time::timeout;
 async fn mcp_stdio_keeps_error_logs_off_stdout() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_deckclip"))
         .args(["mcp", "serve"])
-        .env("RUST_LOG", "warn")
+        .env("DECKCLIP_LOG", "warn")
+        .env("DECKCLIP_SOCKET", "/nonexistent/deck.sock")
         .env("DECKCLIP_MCP_INITIALIZE_TIMEOUT_SECONDS", "5")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

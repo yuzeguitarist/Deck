@@ -380,29 +380,7 @@ final class OCRService: @unchecked Sendable {
     private nonisolated func performOCR(on cgImage: CGImage, completion: OCRCompletionBox) {
         log.debug("OCR: Starting Vision request, image size: \(cgImage.width)x\(cgImage.height)")
 
-        let request = VNRecognizeTextRequest { request, error in
-            if let error = error {
-                log.error("OCR Vision error: \(error.localizedDescription)")
-                Self.dispatchCompletion(completion, result: nil)
-                return
-            }
-
-            guard let observations = request.results as? [VNRecognizedTextObservation] else {
-                log.debug("OCR: No observations returned")
-                Self.dispatchCompletion(completion, result: nil)
-                return
-            }
-
-            log.debug("OCR: Found \(observations.count) text observations")
-
-            let recognizedStrings = observations.compactMap { observation in
-                observation.topCandidates(1).first?.string
-            }
-
-            let fullText = recognizedStrings.joined(separator: "\n")
-            log.debug("OCR: Recognized text length: \(fullText.count)")
-            Self.dispatchCompletion(completion, result: fullText.isEmpty ? nil : fullText)
-        }
+        let request = VNRecognizeTextRequest()
 
         // Configure recognition (degrades automatically based on energy/thermal state).
         let thermal = ProcessInfo.processInfo.thermalState
@@ -417,12 +395,21 @@ final class OCRService: @unchecked Sendable {
             request.recognitionLanguages = languages
         }
 
-        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        // Vision reports a failure to the completion handler of a request and also throws it, so there is no handler here:
+        // `completion` may only be called once.
         do {
-            try handler.perform([request])
+            try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
         } catch {
-            log.error("OCR handler error: \(error.localizedDescription)")
+            log.error("OCR Vision error: \(error.localizedDescription)")
             Self.dispatchCompletion(completion, result: nil)
+            return
         }
+
+        let observations = request.results ?? []
+        log.debug("OCR: Found \(observations.count) text observations")
+
+        let fullText = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        log.debug("OCR: Recognized text length: \(fullText.count)")
+        Self.dispatchCompletion(completion, result: fullText.isEmpty ? nil : fullText)
     }
 }

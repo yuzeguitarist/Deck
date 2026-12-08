@@ -23,7 +23,7 @@ struct SecuritySettingsSections: View {
             SettingsSection(NSLocalizedString("生物识别保护", comment: "Settings section: Biometric Protection")) {
                 SettingsToggleRow(
                     title: String(format: NSLocalizedString("启用 %@ 保护", comment: "Enable biometric protection"), SecurityService.shared.biometricType),
-                    subtitle: biometricsAvailable ? NSLocalizedString("使用生物识别验证身份", comment: "Use biometrics to verify") : NSLocalizedString("设备不支持生物识别或未设置", comment: "Biometrics not available"),
+                    subtitle: biometricsAvailable ? NSLocalizedString("打开 Deck 前验证身份，并加密剪贴板历史", comment: "Use biometrics to verify") : NSLocalizedString("此 Mac 不支持生物识别，或尚未设置", comment: "Biometrics not available"),
                     isOn: $securityEnabled,
                     showDivider: securityEnabled || isProcessing
                 )
@@ -41,7 +41,7 @@ struct SecuritySettingsSections: View {
                 } else if securityEnabled {
                     SettingsToggleRow(
                         title: NSLocalizedString("每次打开都需要验证", comment: "Require auth every time"),
-                        subtitle: authEveryTime ? NSLocalizedString("每次打开面板都需要验证", comment: "Auth every time subtitle") : NSLocalizedString("验证后 5 分钟内无需重复验证", comment: "Auth timeout subtitle"),
+                        subtitle: authEveryTime ? NSLocalizedString("每次打开面板都需要验证", comment: "Auth every time subtitle") : NSLocalizedString("验证后 5 分钟内不再要求", comment: "Auth timeout subtitle"),
                         isOn: $authEveryTime
                     )
                     .onChange(of: authEveryTime) { _, newValue in
@@ -49,15 +49,15 @@ struct SecuritySettingsSections: View {
                     }
 
                     SettingsRow(
-                        title: NSLocalizedString("数据已加密保护", comment: "Data encrypted"),
-                        subtitle: NSLocalizedString("所有剪贴板历史已使用 AES-256 加密", comment: "AES-256 encryption")
+                        title: NSLocalizedString("剪贴板历史已加密", comment: "Data encrypted"),
+                        subtitle: NSLocalizedString("使用 AES-256 加密", comment: "AES-256 encryption")
                     ) {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
                     }
 
                     SettingsButtonRow(
                         title: NSLocalizedString("删除加密密钥", comment: "Delete encryption key"),
-                        subtitle: NSLocalizedString("这将解密所有数据", comment: "This will decrypt all data"),
+                        subtitle: NSLocalizedString("解密剪贴板历史，并移除密钥", comment: "This will decrypt all data"),
                         buttonTitle: NSLocalizedString("删除", comment: "Delete"),
                         role: .destructive,
                         showDivider: false
@@ -71,8 +71,8 @@ struct SecuritySettingsSections: View {
                 SettingsRow(
                     title: NSLocalizedString("共享口令", comment: "Shared passphrase"),
                     subtitle: hasStegoKey
-                        ? NSLocalizedString("已设置，用于文本隐写，发送方与接收方需一致", comment: "Stego key set")
-                        : NSLocalizedString("用于文本隐写，未设置将使用本机密钥加密", comment: "Stego key not set"),
+                        ? NSLocalizedString("发送方和接收方需要使用相同的口令", comment: "Stego key set")
+                        : NSLocalizedString("设置口令后，其他设备也能读取隐藏的文本", comment: "Stego key not set"),
                     showDivider: false
                 ) {
                     if hasStegoKey {
@@ -103,13 +103,13 @@ struct SecuritySettingsSections: View {
         } message: {
             Text(alertMessage)
         }
-        .alert(NSLocalizedString("删除加密密钥", comment: "Delete key alert title"), isPresented: $showDeleteKeyAlert) {
+        .alert(NSLocalizedString("删除加密密钥？", comment: "Delete key alert title"), isPresented: $showDeleteKeyAlert) {
             Button(NSLocalizedString("取消", comment: "Cancel"), role: .cancel) {}
             Button(NSLocalizedString("删除", comment: "Delete"), role: .destructive) {
                 handleDeleteKey()
             }
         } message: {
-            Text(NSLocalizedString("删除加密密钥将清除所有剪贴板历史数据，此操作无法撤销。确定要继续吗？", comment: "Delete key warning"))
+            Text(NSLocalizedString("剪贴板历史会保留，但不再加密。", comment: "Delete key warning"))
         }
     }
 }
@@ -141,7 +141,7 @@ extension SecuritySettingsSections {
                         // Block panel opening during encryption
                         MainWindowController.shared.setProcessingMode(true)
                         isProcessing = true
-                        processingMessage = NSLocalizedString("正在加密现有数据...", comment: "Encrypting existing data...")
+                        processingMessage = NSLocalizedString("正在加密…", comment: "Encrypting existing data...")
 
                         Task {
                             let success = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true)
@@ -152,11 +152,11 @@ extension SecuritySettingsSections {
                                 MainWindowController.shared.setProcessingMode(false)
 
                                 if success {
-                                    alertMessage = NSLocalizedString("安全模式已启用，数据已加密存储", comment: "Security mode enabled, data encrypted")
+                                    alertMessage = NSLocalizedString("安全模式已启用，剪贴板历史已加密。", comment: "Security mode enabled, data encrypted")
                                 } else {
                                     // Encryption failed; restore the toggle state
                                     restoreSecurityToggle(to: false)
-                                    alertMessage = NSLocalizedString("加密失败，请稍后重试", comment: "Encryption failed, please try later")
+                                    alertMessage = NSLocalizedString("无法加密剪贴板历史。请重试。", comment: "Encryption failed, please try later")
                                 }
                                 showingAlert = true
                             }
@@ -176,7 +176,7 @@ extension SecuritySettingsSections {
                         // Block panel opening during decryption
                         MainWindowController.shared.setProcessingMode(true)
                         isProcessing = true
-                        processingMessage = NSLocalizedString("正在解密数据...", comment: "Decrypting data...")
+                        processingMessage = NSLocalizedString("正在解密…", comment: "Decrypting data...")
 
                         Task {
                             // Decrypt data first (while key is still available)
@@ -191,11 +191,11 @@ extension SecuritySettingsSections {
                                 if success {
                                     // Delete the key only if decryption succeeded
                                     SecurityService.shared.deleteEncryptionKey()
-                                    alertMessage = NSLocalizedString("安全模式已关闭，数据已解密", comment: "Security mode disabled, data decrypted")
+                                    alertMessage = NSLocalizedString("安全模式已关闭，剪贴板历史不再加密。", comment: "Security mode disabled, data decrypted")
                                 } else {
                                     // Decryption failed; restore the toggle and keep the key
                                     restoreSecurityToggle(to: true)
-                                    alertMessage = NSLocalizedString("解密失败，数据和密钥已保留，请稍后重试", comment: "Decryption failed, data and key preserved, please try later")
+                                    alertMessage = NSLocalizedString("无法解密剪贴板历史。数据和密钥均已保留。请重试。", comment: "Decryption failed, data and key preserved, please try later")
                                 }
                                 showingAlert = true
                             }
@@ -216,7 +216,7 @@ extension SecuritySettingsSections {
             await MainActor.run {
                 if authenticated {
                     isProcessing = true
-                    processingMessage = NSLocalizedString("正在解密数据...", comment: "Decrypting data...")
+                    processingMessage = NSLocalizedString("正在解密…", comment: "Decrypting data...")
                     MainWindowController.shared.setProcessingMode(true)
 
                     Task {
@@ -233,10 +233,10 @@ extension SecuritySettingsSections {
                                 // Delete the key only if decryption succeeded
                                 SecurityService.shared.deleteEncryptionKey()
                                 restoreSecurityToggle(to: false)
-                                alertMessage = NSLocalizedString("加密密钥已删除，数据已解密保留", comment: "Encryption key deleted, data decrypted and preserved")
+                                alertMessage = NSLocalizedString("加密密钥已删除，剪贴板历史已保留。", comment: "Encryption key deleted, data decrypted and preserved")
                             } else {
                                 // Decryption failed; keep the key and data
-                                alertMessage = NSLocalizedString("解密失败，数据和密钥已保留，请稍后重试", comment: "Decryption failed, data and key preserved, please try later")
+                                alertMessage = NSLocalizedString("无法解密剪贴板历史。数据和密钥均已保留。请重试。", comment: "Decryption failed, data and key preserved, please try later")
                             }
                             showingAlert = true
                         }

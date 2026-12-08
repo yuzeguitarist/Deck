@@ -86,8 +86,15 @@ nonisolated enum ACP {
         ["sessionId": sessionID, "cwd": cwd, "mcpServers": servers.map(serverParams)]
     }
 
-    static func promptParams(sessionID: String, text: String) -> [String: Any] {
-        ["sessionId": sessionID, "prompt": [["type": "text", "text": text]]]
+    static func promptParams(sessionID: String, text: String, pictures: [AgentPicture] = []) -> [String: Any] {
+        let blocks = pictures.map { ["type": "image", "mimeType": $0.type, "data": $0.base64] }
+        return ["sessionId": sessionID, "prompt": [["type": "text", "text": text]] + blocks]
+    }
+
+    /// Whether an agent takes pictures, from its answer to `initialize`.
+    static func takesPictures(_ result: [String: Any]) -> Bool {
+        let prompt = (result["agentCapabilities"] as? [String: Any])?["promptCapabilities"] as? [String: Any]
+        return prompt?["image"] as? Bool ?? false
     }
 
     static func sessionParams(sessionID: String) -> [String: Any] {

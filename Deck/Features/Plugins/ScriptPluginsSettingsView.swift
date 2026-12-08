@@ -14,15 +14,15 @@ struct ScriptPluginsSettingsView: View {
         SettingsPage {
             SettingsPageHeader(
                 tab: .scriptPlugins,
-                subtitle: NSLocalizedString("JavaScript 自定义文本转换脚本", comment: "Script plugins description")
+                subtitle: NSLocalizedString("使用 JavaScript 转换文本", comment: "Script plugins description")
             )
 
             SettingsSection(
                 NSLocalizedString("已安装插件", comment: "Installed plugins"),
-                footer: NSLocalizedString("建议只安装来自可信来源的脚本", comment: "Only install scripts from trusted sources")
+                footer: NSLocalizedString("仅安装来自可信来源的插件。", comment: "Only install scripts from trusted sources")
             ) {
                 if pluginService.plugins.isEmpty {
-                    SettingsEmptyRow(title: NSLocalizedString("没有安装脚本插件", comment: "No script plugins installed"))
+                    SettingsEmptyRow(title: NSLocalizedString("没有插件", comment: "No script plugins installed"))
                     SettingsDivider()
                 }
                 ForEach(pluginService.plugins) { plugin in
@@ -44,8 +44,8 @@ struct ScriptPluginsSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("插件目录", comment: "Script plugins: folder section")) {
-                SettingsRow(title: NSLocalizedString("打开脚本目录", comment: "Open scripts directory"), subtitle: pluginService.scriptsPath) {
+            SettingsSection(NSLocalizedString("插件文件夹", comment: "Script plugins: folder section")) {
+                SettingsRow(title: NSLocalizedString("打开插件文件夹", comment: "Open scripts directory"), subtitle: pluginService.scriptsPath) {
                     Button(NSLocalizedString("打开", comment: "Open")) {
                         pluginService.openScriptsDirectory()
                     }
@@ -61,8 +61,8 @@ struct ScriptPluginsSettingsView: View {
 
             SettingsSection(NSLocalizedString("安全设置", comment: "Security settings")) {
                 SettingsPickerRow(
-                    title: NSLocalizedString("执行超时", comment: "Execution timeout"),
-                    subtitle: NSLocalizedString("超时后脚本会被强制终止", comment: "Scripts are terminated after timeout"),
+                    title: NSLocalizedString("运行时限", comment: "Execution timeout"),
+                    subtitle: NSLocalizedString("达到时限后停止运行插件", comment: "Scripts are terminated after timeout"),
                     selection: $timeout,
                     options: [1, 2, 3, 5, 10, 15, 30].map { ($0, String(format: NSLocalizedString("%d 秒", comment: "Seconds"), $0)) },
                     unlistedSelectionTitle: String(format: NSLocalizedString("%d 秒", comment: "Seconds"), timeout)
@@ -71,8 +71,8 @@ struct ScriptPluginsSettingsView: View {
                     DeckUserDefaults.scriptTimeout = newValue
                 }
                 SettingsValueRow(
-                    title: NSLocalizedString("最大输入/输出长度", comment: "Max input/output length"),
-                    subtitle: NSLocalizedString("输入/输出超过限制将被拒绝", comment: "Input/output exceeding limit will be rejected"),
+                    title: NSLocalizedString("文本长度上限", comment: "Max input/output length"),
+                    subtitle: NSLocalizedString("不处理超过此长度的文本", comment: "Input/output exceeding limit will be rejected"),
                     value: Self.formatBytes(maxInputLength),
                     showDivider: false
                 )
@@ -125,8 +125,8 @@ private struct ScriptPluginRow: View {
         if let description = plugin.description, !description.isEmpty { parts.append(description) }
         if plugin.requiresNetwork {
             parts.append(isNetworkAuthorized
-                ? NSLocalizedString("已授权网络访问", comment: "Network access authorized")
-                : NSLocalizedString("需要网络权限", comment: "Script plugins: needs network permission"))
+                ? NSLocalizedString("已允许访问网络", comment: "Network access authorized")
+                : NSLocalizedString("需要访问网络", comment: "Script plugins: needs network permission"))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -134,7 +134,7 @@ private struct ScriptPluginRow: View {
     private func menu() -> [SettingsMenuEntry] {
         var entries: [SettingsMenuEntry] = []
         if plugin.requiresNetwork {
-            entries.append(.item(NSLocalizedString("允许联网", comment: "Script plugins: allow network"), icon: .symbol("network"), isChecked: isNetworkAuthorized) {
+            entries.append(.item(NSLocalizedString("允许访问网络", comment: "Script plugins: allow network"), icon: .symbol("network"), isChecked: isNetworkAuthorized) {
                 isNetworkAuthorized.toggle()
                 if isNetworkAuthorized {
                     ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)

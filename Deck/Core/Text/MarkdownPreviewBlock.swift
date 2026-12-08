@@ -77,9 +77,3 @@ enum MarkdownTableLocalization {
         )
     }
 }
-
-enum MarkdownTableAlignment: Sendable {
-    case leading
-    case center
-    case trailing
-}

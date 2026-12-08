@@ -98,7 +98,7 @@ enum CLIBridgeActionError: Error, LocalizedError {
             return "No item for this index (1–9)"
         case .targetAppUnavailable(let bundleId):
             return String(
-                format: NSLocalizedString("目标 App 未运行：%@", comment: "CLI Bridge paste error: target app not running"),
+                format: NSLocalizedString("“%@”未打开。请打开后重试。", comment: "CLI Bridge paste error: target app not running"),
                 bundleId
             )
         }

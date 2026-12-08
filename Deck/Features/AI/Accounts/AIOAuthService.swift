@@ -17,6 +17,7 @@ final class AIOAuthService {
     private let session: URLSession
     private let tokenFileURL: URL
     private let lock = NSLock()
+    private var refreshing: Task<String, Error>?
     private let loginLock = NSLock()
     private var loginInProgress = false
     private var activeCallbackServer: OAuthCallbackServer?
@@ -112,7 +113,7 @@ final class AIOAuthService {
             try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)
             return true
         } catch {
-            AppLogger.shared.error("AIOAuthService: 保存 auth.json 失败: \(error.localizedDescription)")
+            AppLogger.shared.error("AIOAuthService: saving auth.json failed: \(error.localizedDescription)")
             return false
         }
     }
@@ -132,61 +133,41 @@ final class AIOAuthService {
         if !tokens.isAccessTokenExpired {
             return tokens.accessToken
         }
-        let refreshed = try await refreshTokens(tokens, forceRefresh: true)
-        guard saveTokens(refreshed) else {
-            throw AIOAuthError.refreshFailed("无法写入新的 Token")
-        }
-        return refreshed.accessToken
+        return try await forceRefreshAccessToken()
     }
 
+    /// Concurrent callers share one refresh, because a refresh token can be used only once.
     @discardableResult
     func forceRefreshAccessToken() async throws -> String {
-        guard let tokens = loadTokens() else {
-            throw AIOAuthError.notLoggedIn
+        let task = lock.withLock {
+            if let refreshing { return refreshing }
+            let task = Task {
+                defer { lock.withLock { refreshing = nil } }
+                guard let tokens = loadTokens() else { throw AIOAuthError.notLoggedIn }
+                let refreshed = try await refreshTokens(tokens, forceRefresh: true)
+                guard saveTokens(refreshed) else { throw AIOAuthError.refreshFailed("the new tokens cannot be saved") }
+                return refreshed.accessToken
+            }
+            refreshing = task
+            return task
         }
-        let refreshed = try await refreshTokens(tokens, forceRefresh: true)
-        guard saveTokens(refreshed) else {
-            throw AIOAuthError.refreshFailed("无法写入新的 Token")
-        }
-        return refreshed.accessToken
+        return try await task.value
     }
 
     func currentAccountId() -> String? {
         loadTokens()?.accountId
     }
 
-    func currentUserEmail() -> String? {
-        loadTokens()?.userEmail
-    }
-
     func logout() {
+        removeDerivedAPIKey()
         clearTokens()
     }
 
-    func chatGPTDerivedOpenAIAPIKey() -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard fileManager.fileExists(atPath: tokenFileURL.path),
-              let data = try? Data(contentsOf: tokenFileURL),
-              let auth = try? Self.authDecoder.decode(AuthDotJSON.self, from: data),
-              auth.authMode == "chatgpt",
-              let key = auth.openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !key.isEmpty else {
-            return nil
-        }
-
-        return key
-    }
-
-    func clearChatGPTDerivedOpenAIAPIKeyIfNeeded() {
-        guard let derivedKey = chatGPTDerivedOpenAIAPIKey(),
-              let currentKey = AIKeychainService.shared.getAPIKey(for: .openaiAPI)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-              currentKey == derivedKey else {
-            return
-        }
-
+    /// Signing in also stores an API key for OpenAI. A key the person entered is another one and stays.
+    private func removeDerivedAPIKey() {
+        let derived = lock.withLock { (try? Data(contentsOf: tokenFileURL)).flatMap { try? Self.authDecoder.decode(AuthDotJSON.self, from: $0) } }
+        guard let key = derived?.openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty, derived?.authMode == "chatgpt",
+              AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == key else { return }
         AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
     }
 
@@ -215,7 +196,7 @@ final class AIOAuthService {
 
             let callbackPort = try await callbackServer.start(preferredPort: preferredCallbackPort)
             guard callbackPort > 0 else {
-                throw AIOAuthError.authorizationFailed("无法获取本地回调端口")
+                throw AIOAuthError.authorizationFailed("no port for the callback")
             }
 
             let redirectURI = "http://localhost:\(callbackPort)/auth/callback"
@@ -341,7 +322,7 @@ final class AIOAuthService {
             }
         }
 
-        throw AIOAuthError.authorizationFailed("未检测到进行中的登录流程")
+        throw AIOAuthError.authorizationFailed("no sign-in is in progress")
     }
 
     private func refreshTokens(_ tokens: AIOAuthTokens, forceRefresh: Bool) async throws -> AIOAuthTokens {
@@ -354,7 +335,7 @@ final class AIOAuthService {
         }
 
         guard let url = URL(string: "\(issuer)/oauth/token") else {
-            throw AIOAuthError.refreshFailed("无效的刷新地址")
+            throw AIOAuthError.refreshFailed("invalid refresh address")
         }
 
         var request = URLRequest(url: url)
@@ -371,7 +352,7 @@ final class AIOAuthService {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIOAuthError.refreshFailed("服务器无响应")
+                throw AIOAuthError.refreshFailed("no response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw AIOAuthError.refreshFailed(AIProviderHTTP.stringBody(data))
@@ -382,7 +363,7 @@ final class AIOAuthService {
             }
 
             guard let accessToken = json["access_token"] as? String, !accessToken.isEmpty else {
-                throw AIOAuthError.refreshFailed("返回缺少 access_token")
+                throw AIOAuthError.refreshFailed("no access_token in the response")
             }
 
             let refreshToken = (json["refresh_token"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? tokens.refreshToken
@@ -423,7 +404,7 @@ final class AIOAuthService {
             URLQueryItem(name: "state", value: state)
         ]
         guard let url = components?.url else {
-            throw AIOAuthError.authorizationFailed("无法生成授权地址")
+            throw AIOAuthError.authorizationFailed("no authorization address")
         }
         return url
     }
@@ -434,7 +415,7 @@ final class AIOAuthService {
         codeVerifier: String
     ) async throws -> TokenExchangeResponse {
         guard let url = URL(string: "\(issuer)/oauth/token") else {
-            throw AIOAuthError.authorizationFailed("无效的 token 接口地址")
+            throw AIOAuthError.authorizationFailed("invalid token address")
         }
 
         let body = [
@@ -454,7 +435,7 @@ final class AIOAuthService {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIOAuthError.authorizationFailed("服务器无响应")
+                throw AIOAuthError.authorizationFailed("no response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw AIOAuthError.authorizationFailed(AIProviderHTTP.stringBody(data))
@@ -465,7 +446,7 @@ final class AIOAuthService {
                   !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   let refreshToken = json["refresh_token"] as? String,
                   !refreshToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw AIOAuthError.authorizationFailed("授权返回缺少 access_token 或 refresh_token")
+                throw AIOAuthError.authorizationFailed("no access_token or refresh_token in the response")
             }
 
             let idToken = (json["id_token"] as? String).flatMap {
@@ -489,10 +470,10 @@ final class AIOAuthService {
 
     private func exchangeAPIKey(usingIDToken idToken: String?) async throws -> String {
         guard let idToken, !idToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIOAuthError.authorizationFailed("缺少 id_token，无法换取 API Key")
+            throw AIOAuthError.authorizationFailed("no id_token for an API key")
         }
         guard let url = URL(string: "\(issuer)/oauth/token") else {
-            throw AIOAuthError.authorizationFailed("无效的 token 接口地址")
+            throw AIOAuthError.authorizationFailed("invalid token address")
         }
 
         let body = [
@@ -511,16 +492,16 @@ final class AIOAuthService {
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIOAuthError.authorizationFailed("API Key 交换失败：服务器无响应")
+            throw AIOAuthError.authorizationFailed("no response to the request for an API key")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw AIOAuthError.authorizationFailed("API Key 交换失败：\(AIProviderHTTP.stringBody(data))")
+            throw AIOAuthError.authorizationFailed("the request for an API key was refused")
         }
 
         let json = try AIProviderHTTP.decodeJSONDictionary(data)
         guard let accessToken = json["access_token"] as? String,
               !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIOAuthError.authorizationFailed("API Key 交换失败：返回缺少 access_token")
+            throw AIOAuthError.authorizationFailed("no API key in the response")
         }
         return accessToken
     }
@@ -542,6 +523,7 @@ final class AIOAuthService {
     }
 
     private func finishBrowserLogin(result: Result<AIOAuthTokens, AIOAuthError>) {
+        if case .failure(.authorizationFailed(let reason)) = result { AppLogger.shared.error("AIOAuthService: \(reason.prefix(200))") }
         loginLock.lock()
         completedLoginResult = CompletedBrowserLoginResult(result)
         activeCallbackServer = nil

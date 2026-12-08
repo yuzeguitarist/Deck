@@ -18,6 +18,9 @@ final class AIKeychainService {
 
     func getAPIKey(for provider: AIProviderType) -> String? {
         guard let account = accountName(for: provider) else { return nil }
+        #if DEBUG
+        if MemOptIsolation.isActive { return IsolatedKeychain[account].map { String(decoding: $0, as: UTF8.self) } }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: serviceName,
@@ -42,6 +45,13 @@ final class AIKeychainService {
         }
 
         let data = Data(trimmed.utf8)
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            IsolatedKeychain[account] = data
+            rememberHint(of: trimmed, for: provider)
+            return true
+        }
+        #endif
 
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -58,7 +68,7 @@ final class AIKeychainService {
             return true
         }
         if updateStatus != errSecItemNotFound {
-            AppLogger.shared.error("AIKeychainService: 更新 keychain 失败 status=\(updateStatus)")
+            AppLogger.shared.error("AIKeychainService: updating the keychain failed status=\(updateStatus)")
             return false
         }
 
@@ -67,7 +77,7 @@ final class AIKeychainService {
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus != errSecSuccess {
-            AppLogger.shared.error("AIKeychainService: 写入 keychain 失败 status=\(addStatus)")
+            AppLogger.shared.error("AIKeychainService: adding to the keychain failed status=\(addStatus)")
             return false
         }
         rememberHint(of: trimmed, for: provider)
@@ -98,11 +108,18 @@ final class AIKeychainService {
             kSecAttrService as String: serviceName,
             kSecAttrAccount as String: account
         ]
+        #if DEBUG
+        let status = MemOptIsolation.isActive ? errSecItemNotFound : SecItemDelete(query as CFDictionary)
+        #else
         let status = SecItemDelete(query as CFDictionary)
+        #endif
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            AppLogger.shared.error("AIKeychainService: 删除 keychain 失败 status=\(status)")
+            AppLogger.shared.error("AIKeychainService: deleting from the keychain failed status=\(status)")
             return false
         }
+        #if DEBUG
+        IsolatedKeychain[account] = nil
+        #endif
         var hints = DeckUserDefaults.aiAPIKeyHints
         hints[provider.rawValue] = nil
         DeckUserDefaults.aiAPIKeyHints = hints

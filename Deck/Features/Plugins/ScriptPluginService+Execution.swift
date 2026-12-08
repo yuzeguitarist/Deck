@@ -100,7 +100,7 @@ nonisolated extension ScriptPluginService {
         ScriptResult(
             success: false,
             output: nil,
-            error: NSLocalizedString("插件不存在", comment: "Script plugin does not exist")
+            error: NSLocalizedString("找不到此插件。", comment: "Script plugin does not exist")
         )
     }
 
@@ -695,8 +695,8 @@ nonisolated extension ScriptPluginService {
                 error: function() { log('ERROR: ' + Array.prototype.slice.call(arguments).join(' ')); }
             };
             
-            // 辅助函数：在循环中检查是否应该中断
-            // 使用方式: while(condition && !Deck.shouldStop()) { ... }
+            // Lets long loops check whether they should stop.
+            // Usage: while (condition && !Deck.shouldStop()) { ... }
             var Deck = {
                 shouldStop: function() { return __deckCheckInterrupt(); },
                 checkInterrupt: function() {

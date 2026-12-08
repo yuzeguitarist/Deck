@@ -349,6 +349,11 @@ final class SmartRuleService {
         }
     }
 
+    /// The tag of this name, whatever its case, made if there is none.
+    func tag(named name: String) -> DeckTag? {
+        DeckTag.assignableTags.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } ?? ensureTagExists(name: name)
+    }
+
     private func ensureTagExists(name: String) -> DeckTag? {
         var tags = DeckUserDefaults.userTags
         if let existing = tags.first(where: { $0.name == name }) {

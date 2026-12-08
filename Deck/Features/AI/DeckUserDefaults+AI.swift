@@ -19,6 +19,9 @@ extension DeckUserDefaults {
     @UserDefault(key: PrefKey.aiAnthropicModel.rawValue, defaultValue: "")
     static var aiAnthropicModel: String
 
+    @UserDefault(key: PrefKey.aiAnthropicEffort.rawValue, defaultValue: "")
+    static var aiAnthropicEffort: String
+
     @UserDefault(key: PrefKey.aiOllamaBaseURL.rawValue, defaultValue: "http://localhost:11434")
     static var aiOllamaBaseURL: String
 
@@ -79,6 +82,12 @@ extension DeckUserDefaults {
 
     @UserDefault(key: PrefKey.aiSessionContextEnabled.rawValue, defaultValue: true)
     static var aiSessionContextEnabled: Bool
+
+    /// What the AI may do without asking, in the chat window and in deckclip.
+    static var aiPermissionMode: AIPermissionMode {
+        get { UserDefaults.standard.string(forKey: PrefKey.aiPermissionMode.rawValue).flatMap(AIPermissionMode.init(rawValue:)) ?? .auto }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.aiPermissionMode.rawValue) }
+    }
 
     static var aiChatShortcut: KeyboardShortcut {
         get {

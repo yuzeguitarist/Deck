@@ -8,16 +8,15 @@ mod input_layout;
 mod input_layout_tests;
 
 fuzz_target!(|bytes: &[u8]| {
-    let Some(([width, cursor, row, col], text)) = bytes.split_first_chunk::<4>() else {
+    let Some(([width, cursor, row, column], text)) = bytes.split_first_chunk::<4>() else {
         return;
     };
-    let input = String::from_utf8_lossy(text);
-    let width = usize::from(*width % 32);
-    let cursor = usize::from(*cursor) % (input.chars().count() + 2);
+    // The composer turns the line breaks of other systems into its own before they get here.
+    let text = String::from_utf8_lossy(text).replace('\r', "\n");
     input_layout_tests::check_layout(
-        &input,
-        width,
-        cursor,
-        (usize::from(*row), usize::from(*col)),
+        &text,
+        usize::from(*width % 32),
+        usize::from(*cursor),
+        (usize::from(*row), usize::from(*column)),
     );
 });

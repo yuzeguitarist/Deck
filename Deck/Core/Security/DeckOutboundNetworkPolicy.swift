@@ -33,6 +33,7 @@ nonisolated enum DeckOutboundNetworkPolicy {
         }
         defer { freeaddrinfo(first) }
 
+        let isProxied = isReachableThroughProxy(normalizedHost, scheme: scheme)
         var resolvedAtLeastOneAddress = false
         var pointer: UnsafeMutablePointer<addrinfo>? = first
         while let current = pointer {
@@ -42,7 +43,7 @@ nonisolated enum DeckOutboundNetworkPolicy {
             case AF_INET:
                 resolvedAtLeastOneAddress = true
                 let blocked = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { addr -> Bool in
-                    isBlockedIPv4(addr.pointee.sin_addr)
+                    isBlockedIPv4(addr.pointee.sin_addr) && !(isProxied && isProxyAddress(addr.pointee.sin_addr))
                 }
                 if blocked { return host }
             case AF_INET6:
@@ -57,6 +58,20 @@ nonisolated enum DeckOutboundNetworkPolicy {
         }
 
         return resolvedAtLeastOneAddress ? nil : "Unable to resolve host safely: \(host)"
+    }
+
+    /// Proxies that work for the whole Mac answer every name with an address from 198.18.0.0/15 and look up
+    /// the real one themselves. It cannot be checked then. Over HTTPS it need not be: whoever answers has to
+    /// prove that it is this host, which nothing in the local network can for a public name.
+    static func isReachableThroughProxy(_ host: String, scheme: String) -> Bool {
+        let last = host.split(separator: ".").last.map(String.init) ?? ""
+        let isPublicName = host.contains(".") && last.contains(where: \.isLetter) && !host.contains(":")
+            && !["lan", "home", "corp", "internal", "intranet", "private", "localdomain", "arpa", "test", "example", "invalid"].contains(last)
+        return scheme == "https" && isPublicName
+    }
+
+    private static func isProxyAddress(_ address: in_addr) -> Bool {
+        UInt32(bigEndian: address.s_addr) >> 17 == 0xC612 >> 1
     }
 
     static func isAllowedPublicHTTPURL(_ url: URL) -> Bool {

@@ -99,6 +99,14 @@ actor AIContextNoteService {
     // MARK: - Injected index (lightweight)
 
     /// Injected every turn: only id / title / source info / time; the body requires `read_session_context`.
+    /// The note an id names, or the beginning of one.
+    func id(of name: String) async -> UUID? {
+        if let id = UUID(uuidString: name) { return id }
+        guard name.count >= 6 else { return nil }
+        let matching = await readIndexEntries().map(\.id).filter { $0.uuidString.lowercased().hasPrefix(name.lowercased()) }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
     func runtimeSessionContextIndex() async -> String {
         guard await MainActor.run(resultType: Bool.self, body: { DeckUserDefaults.aiSessionContextEnabled }) else {
             return ""
@@ -119,17 +127,10 @@ actor AIContextNoteService {
 
         let selected = Array(active.prefix(maxInjectedIndexEntries))
         var lines: [String] = []
-        lines.append("<session_context_index>")
-        lines.append("Durable task/project context stored on device (encrypted). Summary only — full body is NOT included. Call read_session_context with context_id when you need the full text.")
-        lines.append("Naming: context_id is a storage UUID, not the current chat thread id.")
+        lines.append("Notes about ongoing work you saved, to read with read_session_context in run_script when they matter:")
         for entry in selected {
-            lines.append("- context_id: \(entry.id.uuidString)")
-            lines.append("  title: \(entry.title)")
-            lines.append("  source: \(entry.source)")
-            lines.append("  created_at: \(ioDateFormatter.string(from: entry.createdAt))")
-            lines.append("  expires_at: \(ioDateFormatter.string(from: entry.expiresAt))")
+            lines.append("- \(entry.title): \(entry.source) (context_id \(entry.id.uuidString.prefix(8)), saved \(entry.createdAt.formatted(.iso8601.year().month().day())))")
         }
-        lines.append("</session_context_index>")
         return lines.joined(separator: "\n")
     }
 

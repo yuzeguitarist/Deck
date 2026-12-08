@@ -6,11 +6,11 @@
 //! runs each call within the turn the chat is answering, approvals included.
 
 use std::env;
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Result};
-use deckclip_core::{Config, DeckClient};
+use anyhow::{Context, Result};
+use deckclip_core::DeckClient;
+use deckclip_protocol::cmd;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
@@ -19,47 +19,23 @@ use rmcp::model::{
 use rmcp::service::{serve_server, RequestContext};
 use rmcp::transport::io::stdio;
 use rmcp::{RoleServer, ServerHandler};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 const SESSION_ENV: &str = "DECKCLIP_AGENT_SESSION";
-const SOCKET_ENV: &str = "DECKCLIP_SOCKET";
-const TOKEN_ENV: &str = "DECKCLIP_TOKEN";
 
-pub(super) async fn serve() -> Result<()> {
-    let relay = AgentRelay::from_env()?;
-    let running = serve_server(relay, stdio()).await?;
+pub(super) async fn serve(deck: DeckClient) -> Result<()> {
+    let session = env::var(SESSION_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .with_context(|| format!("{SESSION_ENV} is not set; Deck starts this server for a chat"))?;
+    let running = serve_server(AgentRelay { deck, session }, stdio()).await?;
     let _ = running.waiting().await?;
     Ok(())
 }
 
-#[derive(Clone)]
 struct AgentRelay {
+    deck: DeckClient,
     session: String,
-    config: Config,
-}
-
-impl AgentRelay {
-    fn from_env() -> Result<Self> {
-        let session = env::var(SESSION_ENV)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                anyhow!("{SESSION_ENV} is not set; Deck starts this server for an AI chat")
-            })?;
-        let mut config = Config::default();
-        if let Some(path) = env::var_os(SOCKET_ENV) {
-            config.socket_path = PathBuf::from(path);
-        }
-        if let Some(path) = env::var_os(TOKEN_ENV) {
-            config.token_path = PathBuf::from(path);
-        }
-        Ok(Self { session, config })
-    }
-
-    /// A connection of its own for each request, so calls the agent makes at once run at once.
-    fn client(&self) -> DeckClient {
-        DeckClient::new(self.config.clone())
-    }
 }
 
 impl ServerHandler for AgentRelay {
@@ -73,18 +49,14 @@ impl ServerHandler for AgentRelay {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let response = self
-            .client()
-            .agent_tools(&self.session)
+        let args = json!({ "session": self.session });
+        let data = self
+            .deck
+            .request(cmd::AGENT_TOOLS, args)
             .await
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-        let listed = response
-            .data
-            .as_ref()
-            .and_then(|data| data.get("tools"))
-            .and_then(Value::as_array)
-            .map(|tools| tools.iter().filter_map(tool_from_json).collect())
-            .unwrap_or_default();
+        let tools = data["tools"].as_array().into_iter().flatten();
+        let listed = tools.filter_map(tool_from_json).collect();
         Ok(ListToolsResult::with_all_items(listed))
     }
 
@@ -93,13 +65,13 @@ impl ServerHandler for AgentRelay {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let result = match self
-            .client()
-            .agent_call(&self.session, &request.name, arguments)
-            .await
-        {
-            Ok(response) => answer(response.data.as_ref()),
+        let arguments = request.arguments.unwrap_or_default();
+        let args = json!({
+            "session": self.session, "name": request.name, "arguments": arguments,
+        });
+        // A call may wait for the person, so it is given all the time it takes.
+        let result = match self.deck.request_patiently(cmd::AGENT_CALL, args).await {
+            Ok(data) => answer(&data),
             Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
                 "Deck could not run the tool: {error}"
             ))]),
@@ -109,18 +81,10 @@ impl ServerHandler for AgentRelay {
 }
 
 /// Deck's answer to a call, as the tool's result.
-fn answer(data: Option<&Value>) -> CallToolResult {
-    let text = data
-        .and_then(|data| data.get("text"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let failed = data
-        .and_then(|data| data.get("isError"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+fn answer(data: &Value) -> CallToolResult {
+    let text = data["text"].as_str().unwrap_or_default();
     let content = vec![ContentBlock::text(text)];
-    if failed {
+    if data["isError"] == true {
         CallToolResult::error(content)
     } else {
         CallToolResult::success(content)
@@ -146,7 +110,6 @@ fn tool_from_json(value: &Value) -> Option<Tool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn tools_keep_their_schema() {
@@ -170,9 +133,9 @@ mod tests {
 
     #[test]
     fn deck_reports_failed_calls_as_tool_errors() {
-        let failed = answer(Some(&json!({"text": "denied", "isError": true})));
+        let failed = answer(&json!({"text": "denied", "isError": true}));
         assert_eq!(failed.is_error, Some(true));
-        let done = answer(Some(&json!({"text": "ok"})));
+        let done = answer(&json!({"text": "ok"}));
         assert_eq!(done.is_error, Some(false));
     }
 }

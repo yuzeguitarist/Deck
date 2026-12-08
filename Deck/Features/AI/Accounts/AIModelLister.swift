@@ -50,7 +50,30 @@ enum AIModelLister {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
             let data = try await fetch(request)
-            return native ? AIModelCatalog.ollamaModels(data) : AIModelCatalog.openAICompatibleModels(data, chatOnly: false)
+            guard native else { return AIModelCatalog.openAICompatibleModels(data, chatOnly: false) }
+            return await withOllamaDetails(AIModelCatalog.ollamaModels(data), request: request, baseURL: configuration.ollamaBaseURL)
+        }
+    }
+
+    /// Ollama says how much a model reads, and whether it sees pictures, only when asked about that model.
+    private static func withOllamaDetails(_ models: [AIModelInfo], request: URLRequest, baseURL: String) async -> [AIModelInfo] {
+        guard let url = try? AIEndpoint.url(baseURL: baseURL, path: "api/show", ollama: true) else { return models }
+        return await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, model) in models.enumerated() {
+                var request = request
+                request.url = url
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try? JSONEncoder().encode(["model": model.id])
+                let asked = request
+                group.addTask { (index, try? await fetch(asked)) }
+            }
+            var models = models
+            for await (index, details) in group {
+                models[index].contextWindow = details.flatMap(AIModelCatalog.ollamaWindow)
+                models[index].seesPictures = details.flatMap(AIModelCatalog.ollamaSeesPictures)
+            }
+            return models
         }
     }
 
@@ -60,7 +83,7 @@ enum AIModelLister {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+            throw AIProviderError.invalidResponse("No HTTP response")
         }
         guard (200..<300).contains(http.statusCode) else {
             throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))

@@ -142,7 +142,7 @@ final class AIPluginGeneratorService {
             do {
                 try fileManager.moveItem(at: pluginDirectory, to: backupDirectory)
             } catch {
-                throw AIPluginGeneratorError.failedToInstallPlugin("备份旧插件失败：\(pluginDirectory.path)")
+                throw AIPluginGeneratorError.failedToInstallPlugin("the old plugin could not be backed up: \(pluginDirectory.path)")
             }
 
             do {
@@ -154,10 +154,10 @@ final class AIPluginGeneratorService {
                     try? fileManager.removeItem(at: pluginDirectory)
                 }
                 if (try? fileManager.moveItem(at: backupDirectory, to: pluginDirectory)) != nil {
-                    throw AIPluginGeneratorError.failedToInstallPlugin("替换插件失败，已自动回滚旧版本")
+                    throw AIPluginGeneratorError.failedToInstallPlugin("the plugin could not be replaced; the old version is back in place")
                 }
                 throw AIPluginGeneratorError.failedToInstallPlugin(
-                    "替换插件失败且回滚失败，备份目录：\(backupDirectory.path)"
+                    "the plugin could not be replaced; its old version is in \(backupDirectory.path)"
                 )
             }
         } else {
@@ -165,7 +165,7 @@ final class AIPluginGeneratorService {
                 try fileManager.moveItem(at: stagingDirectory, to: pluginDirectory)
                 shouldCleanupStaging = false
             } catch {
-                throw AIPluginGeneratorError.failedToInstallPlugin("移动插件目录失败：\(pluginDirectory.path)")
+                throw AIPluginGeneratorError.failedToInstallPlugin("the plugin folder could not be moved: \(pluginDirectory.path)")
             }
         }
 
@@ -258,10 +258,10 @@ final class AIPluginGeneratorService {
         }
 
         guard let manifestJSON = String(data: manifestData, encoding: .utf8) else {
-            throw AIPluginGeneratorError.patchValidationFailed("manifest.json 不是 UTF-8 文本")
+            throw AIPluginGeneratorError.patchValidationFailed("manifest.json is not UTF-8 text")
         }
         guard let manifest = try? JSONDecoder().decode(ScriptManifest.self, from: manifestData) else {
-            throw AIPluginGeneratorError.patchValidationFailed("manifest.json 不是合法格式")
+            throw AIPluginGeneratorError.patchValidationFailed("manifest.json has the wrong structure")
         }
 
         guard let enumerator = fileManager.enumerator(

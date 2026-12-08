@@ -71,8 +71,12 @@ enum MemOptBenchmark {
             try await checkEncryptedSearchCache()
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
+        case "ai-chat":
+            try await AIChatWindowCheck.run(output: active.output)
         case "settings":
             try await SettingsWindowCheck.run(output: active.output)
+        case "deckclip":
+            try await DeckClipHost.run(server: active.fixture)
         case "panel-picture":
             guard #available(macOS 26.0, *) else { throw BenchError("panel-picture needs macOS 26 or later") }
             try await PanelPicture.run(manager: manager, scene: active.fixture, output: active.output)

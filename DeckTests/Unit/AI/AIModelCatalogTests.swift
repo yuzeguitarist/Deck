@@ -145,11 +145,33 @@ struct AIModelCatalogTests {
         let models = AIModelCatalog.anthropicModels(data("""
         {"data":[
           {"id":"claude-old","display_name":"Old","created_at":"2025-01-01T00:00:00Z"},
-          {"id":"claude-new","display_name":"New","created_at":"2026-06-01T00:00:00Z"}
+          {"id":"claude-new","display_name":"New","created_at":"2026-06-01T00:00:00Z","max_input_tokens":1000000,"max_tokens":128000,
+           "capabilities":{"effort":{"supported":true,"low":{"supported":true},"max":{"supported":true},"xhigh":{"supported":false}}}}
         ]}
         """))
         #expect(models.map(\.id) == ["claude-new", "claude-old"])
         #expect(models.map(\.name) == ["New", "Old"])
+        #expect(models.map(\.efforts) == [["low", "max"], []])
+        #expect(models.map(\.contextWindow) == [1_000_000, nil])
+        #expect(models.map(\.longestAnswer) == [128_000, nil])
+    }
+
+    @Test("Servers name the context window in their own ways", arguments: [
+        (#"{"id":"m","context_length":8192}"#, 8_192),
+        (#"{"id":"m","max_model_len":32768}"#, 32_768),
+        (#"{"id":"m","max_context_length":131072,"loaded_context_length":4096}"#, 4_096),
+        (#"{"id":"m","meta":{"n_ctx_train":40960}}"#, 40_960)
+    ])
+    func contextWindows(row: String, window: Int) {
+        #expect(AIModelCatalog.openAICompatibleModels(data(#"{"data":[\#(row)]}"#), chatOnly: false).first?.contextWindow == window)
+    }
+
+    @Test("Ollama's model file counts before what the model was trained for")
+    func ollamaWindows() {
+        let trained = #""model_info":{"general.architecture":"qwen3","qwen3.context_length":40960}"#
+        #expect(AIModelCatalog.ollamaWindow(data("{\(trained)}")) == 40_960)
+        #expect(AIModelCatalog.ollamaWindow(data(#"{"parameters":"stop  x\nnum_ctx                        65536",\#(trained)}"#)) == 65_536)
+        #expect(AIModelCatalog.ollamaWindow(data("{}")) == nil)
     }
 
     @Test("OpenAI's own list keeps chat models only, newest first")
@@ -185,6 +207,38 @@ struct AIModelCatalogTests {
 
         let ollama = AIModelCatalog.ollamaModels(data(#"{"models":[{"name":"qwen3:8b"},{"model":"llama4"},{"size":1}]}"#))
         #expect(ollama.map(\.id) == ["qwen3:8b", "llama4"])
+    }
+
+    // MARK: Pictures
+
+    @Test("Lists that say which models see pictures are believed")
+    func listedSight() {
+        let anthropic = AIModelCatalog.anthropicModels(data(#"{"data":[{"id":"a","capabilities":{"image_input":{"supported":true}}},{"id":"b"}]}"#))
+        #expect(Set(anthropic.map(\.seesPictures)) == [true, nil])
+        let openRouter = AIModelCatalog.openRouterModels(data("""
+        {"data":[{"id":"a","created":2,"architecture":{"input_modalities":["text","image"]}},{"id":"b","created":1,"architecture":{"input_modalities":["text"]}}]}
+        """))
+        #expect(openRouter.map(\.seesPictures) == [true, false])
+        let chatGPT = AIModelCatalog.codexModels(data(#"{"models":[{"slug":"a","input_modalities":["text","image"]},{"slug":"b"}]}"#))
+        #expect(chatGPT.map(\.seesPictures) == [true, nil])
+        #expect(AIModelCatalog.ollamaSeesPictures(data(#"{"capabilities":["completion","vision"]}"#)) == true)
+        #expect(AIModelCatalog.ollamaSeesPictures(data(#"{"capabilities":["completion"]}"#)) == false)
+        #expect(AIModelCatalog.ollamaSeesPictures(data("{}")) == nil)
+    }
+
+    @Test("Where no list says it, the name does", arguments: [
+        ("gpt-6.2-sol", true), ("gpt-4o-mini", true), ("o3", true), ("gpt-4", false), ("gpt-3.5-turbo", false), ("o3-mini-2025-01-31", false)
+    ])
+    func openAISight(model: String, sees: Bool) {
+        #expect(AIModelCatalog.openAISeesPictures(model) == sees)
+    }
+
+    @Test("On other servers a model sees only when its name says so", arguments: [
+        ("qwen3-vl:8b", true), ("Qwen/Qwen2.5-VL-7B-Instruct", true), ("llava:13b", true), ("google/gemma-3-27b-it", true), ("glm-4.5v", true),
+        ("llama3.2-vision", true), ("deepseek-chat", false), ("qwen3:8b", false), ("glm-4.6", false), ("mistral-large", false), ("revllm", false)
+    ])
+    func namedSight(model: String, sees: Bool) {
+        #expect(AIModelCatalog.namesSight(model) == sees)
     }
 
     // MARK: Shared

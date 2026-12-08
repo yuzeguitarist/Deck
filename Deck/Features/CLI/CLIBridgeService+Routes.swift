@@ -515,7 +515,7 @@ extension CLIBridgeService {
 
         let (conversation, stream) = try await AIService.shared.sendUserMessage(
             text: userText,
-            attachment: attachment,
+            attachments: attachment.map { [$0] } ?? [],
             in: nil
         )
 
@@ -532,7 +532,7 @@ extension CLIBridgeService {
                 toolCalls.append(call)
             case .conversationUpdated:
                 continue
-            case .compacting, .compactCompleted:
+            case .compacting, .compactCompleted, .toolProgress, .toolRound:
                 continue
             case .done(let message):
                 doneMessage = message

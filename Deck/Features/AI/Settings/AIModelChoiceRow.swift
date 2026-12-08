@@ -101,13 +101,13 @@ struct AIModelChoiceRow: View {
 enum AIModelEfforts {
     static func title(_ effort: String) -> String {
         switch effort {
-        case "minimal": return NSLocalizedString("最少", comment: "AI effort: minimal")
+        case "minimal": return NSLocalizedString("最低", comment: "AI effort: minimal")
         case "low": return NSLocalizedString("低", comment: "AI effort: low")
         case "medium": return NSLocalizedString("中", comment: "AI effort: medium")
         case "high": return NSLocalizedString("高", comment: "AI effort: high")
         case "xhigh": return NSLocalizedString("超高", comment: "AI effort: extra high")
         case "max": return NSLocalizedString("最高", comment: "AI effort: max")
-        case "ultra": return NSLocalizedString("极限", comment: "AI effort: ultra")
+        case "ultra": return NSLocalizedString("Ultra", comment: "AI effort: ultra")
         default: return effort
         }
     }

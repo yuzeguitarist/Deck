@@ -56,6 +56,14 @@ struct OutboundNetworkPolicyTests {
         #expect(DeckOutboundNetworkPolicy.rejectionReason(for: url) == "192.168.2.1")
     }
 
+    @Test("Behind a proxy that makes up addresses, only public names over HTTPS are allowed", arguments: [
+        ("example.com", "https", true), ("a.b.co.uk", "https", true), ("example.com", "http", false), ("router.lan", "https", false),
+        ("printer", "https", false), ("198.18.0.5", "https", false), ("db.internal", "https", false),
+    ])
+    func namesBehindProxy(host: String, scheme: String, isAllowed: Bool) {
+        #expect(DeckOutboundNetworkPolicy.isReachableThroughProxy(host, scheme: scheme) == isAllowed)
+    }
+
     // IPv4 only: with AI_ADDRCONFIG an IPv6 literal does not resolve on a machine
     // without IPv6 configured, which would make this test depend on the network.
     @Test("Public IP literals over http and https are allowed", arguments: [

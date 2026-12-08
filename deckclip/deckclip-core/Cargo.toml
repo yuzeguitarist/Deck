@@ -6,15 +6,16 @@ license-file.workspace = true
 
 [dependencies]
 deckclip-protocol = { path = "../deckclip-protocol" }
-tokio = { version = "1", features = ["net", "io-util", "rt-multi-thread", "macros", "fs", "time"] }
+tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "macros", "fs", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmac = "0.12"
 sha2 = "0.10"
 rand = "0.9.3"
 hex = "0.4"
-uuid = { version = "1", features = ["v4"] }
-anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 dirs = "6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

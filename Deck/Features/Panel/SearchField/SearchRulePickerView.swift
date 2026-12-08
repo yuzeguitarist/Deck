@@ -11,12 +11,7 @@ struct SearchRulePickerView: View {
 
     var body: some View {
         sizedContent
-            .background(.regularMaterial)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(.white.opacity(0.08), lineWidth: 1)
-            )
+            .modifier(PopupGlass(cornerRadius: 18))
     }
 
     @ViewBuilder

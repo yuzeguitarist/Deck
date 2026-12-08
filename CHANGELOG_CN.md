@@ -1,6 +1,6 @@
 # GitHub Releases 更新日志
 
-本文件由 [release-changelog-bot](.github/workflows/release-changelog-bot.yml) 根据 GitHub Release 自动生成；**请勿手动修改各版本条目**（可修改本说明）。
+1.4.7 起的条目由 `python3 scripts/release/notes.py changelog` 根据 [releases](releases) 里的更新说明生成。请修改更新说明，不要直接改条目。
 
 <!-- release-changelog-bot:auto -->
 

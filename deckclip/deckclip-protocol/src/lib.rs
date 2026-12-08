@@ -1,7 +1,9 @@
+//! What deckclip and Deck say to each other over Deck's local socket.
+
 pub mod codec;
 pub mod message;
-pub mod version;
 
-pub use codec::{decode_frame, encode_frame};
 pub use message::*;
-pub use version::PROTOCOL_VERSION;
+
+/// The protocol version both sides speak. deckclip ships inside Deck, so there is only one.
+pub const PROTOCOL_VERSION: u32 = 2;

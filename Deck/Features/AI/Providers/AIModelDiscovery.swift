@@ -67,25 +67,25 @@ struct AIModelDiscovery: Sendable {
             }
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))
             }
             let payload = try AIProviderHTTP.decodeJSONDictionary(data)
             guard let models = payload[nativeOllama ? "models" : "data"] as? [[String: Any]] else {
-                throw AIProviderError.invalidResponse(NSLocalizedString("服务未返回有效的模型列表。请确认接口地址与服务类型。", comment: "AI discovery: invalid model list"))
+                throw AIProviderError.invalidResponse(NSLocalizedString("无法获取模型列表。请检查 API 地址和服务类型。", comment: "AI discovery: invalid model list"))
             }
             for model in models {
                 let raw = nativeOllama ? (model["name"] as? String ?? model["model"] as? String) : model["id"] as? String
                 guard let id = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
-                    throw AIProviderError.invalidResponse(NSLocalizedString("服务未返回有效的模型列表。请确认接口地址与服务类型。", comment: "AI discovery: invalid model list"))
+                    throw AIProviderError.invalidResponse(NSLocalizedString("无法获取模型列表。请检查 API 地址和服务类型。", comment: "AI discovery: invalid model list"))
                 }
                 ids.insert(id)
             }
             if provider == .anthropic, payload["has_more"] as? Bool == true {
                 guard let lastID = payload["last_id"] as? String, !lastID.isEmpty, lastID != afterID else {
-                    throw AIProviderError.invalidResponse("模型列表分页游标无效。")
+                    throw AIProviderError.invalidResponse("The list of models repeats a page")
                 }
                 afterID = lastID
             } else {

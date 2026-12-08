@@ -10,14 +10,15 @@ import Foundation
 actor AgentSessionPool {
     static let shared = AgentSessionPool()
 
-    // An idle agent holds 100–250 MB, so few are kept running and not for long.
+    // An idle agent holds 100–250 MB. It starts again while the next message is being written, so it
+    // need not wait for long.
 
     /// How long a chat's agent keeps running after its last turn.
-    private static let idleLifetime: Duration = .seconds(5 * 60)
-    /// Agents kept running at most; the one idle longest stops first.
-    private static let runningLimit = 2
-    /// How long an agent started ahead of a new chat waits for it.
-    private static let spareLifetime: Duration = .seconds(2 * 60)
+    private static let idleLifetime: Duration = .seconds(2 * 60)
+    /// Agents kept running besides those at work; the one idle longest stops first.
+    private static let idleLimit = 1
+    /// How long a spare agent is kept after the last keystroke.
+    private static let spareLifetime: Duration = .seconds(60)
 
     struct Lease: Sendable {
         let session: AgentSession
@@ -35,6 +36,9 @@ actor AgentSessionPool {
         var session: AgentSession
         var key: String
         var tool: AgentCLITool
+        /// What the agent was started with.
+        var instructions: String
+        var tools: [String]
         /// Whether the agent's session already has the conversation: it continues a saved one or
         /// has been sent a turn.
         var hasConversation: Bool
@@ -44,11 +48,18 @@ actor AgentSessionPool {
         var idleStop: Task<Void, Never>?
     }
 
-    /// An agent started before a new chat's first message, taken by the first new chat of its tool.
+    /// An agent started before a new chat's first message, taken by the first new chat that needs the same one.
     private struct Spare {
         var session: AgentSession
         var key: String
         var tool: AgentCLITool
+        var instructions: String
+        var tools: [String]
+
+        func suits(_ tool: AgentCLITool, instructions: String, tools: [AIToolDefinition]) -> Bool {
+            self.tool == tool && self.instructions == instructions && self.tools == tools.map(\.name)
+        }
+
         var expiry: Task<Void, Never>?
     }
 
@@ -62,17 +73,25 @@ actor AgentSessionPool {
 
     /// The session for the next turn of `conversation`, whose earlier user messages have the
     /// fingerprints `earlier`: the running or saved session when it has seen exactly those, a new one otherwise.
-    func lease(conversation: UUID, tool: AgentCLITool, earlier: [String], tools: [AIToolDefinition], makeLaunch: @escaping LaunchMaker) async throws -> Lease {
+    func lease(
+        conversation: UUID, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition], makeLaunch: @escaping LaunchMaker
+    ) async throws -> Lease {
         try await handing.run {
-            try await self.handOut(conversation: conversation, tool: tool, earlier: earlier, tools: tools, makeLaunch: makeLaunch)
+            try await self.handOut(conversation: conversation, tool: tool, earlier: earlier, instructions: instructions, tools: tools, makeLaunch: makeLaunch)
         }
     }
 
-    private func handOut(conversation: UUID, tool: AgentCLITool, earlier: [String], tools: [AIToolDefinition], makeLaunch: LaunchMaker) async throws -> Lease {
+    private func handOut(
+        conversation: UUID, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition], makeLaunch: LaunchMaker
+    ) async throws -> Lease {
         var ledger = loadLedgers()[conversation]
         if let ledger, !ledger.canContinue(tool: tool.rawValue, earlierUserMessages: earlier) {
             await stop(conversation)
             setLedger(nil, for: conversation)
+        } else if let current = running[conversation], current.activeTurns == 0, current.instructions != instructions || current.tools != tools.map(\.name) {
+            // An agent takes its instructions and tools when it starts. Cursor has the instructions from its first message.
+            await stop(conversation)
+            if tool == .cursor, current.instructions != instructions { setLedger(nil, for: conversation) }
         }
         ledger = loadLedgers()[conversation]
         // An agent that never confirmed a session has not received the conversation yet.
@@ -87,7 +106,7 @@ actor AgentSessionPool {
         }
         let session: AgentSession
         let key: String
-        if resume == nil, let ready = spare, ready.tool == tool {
+        if resume == nil, let ready = spare, ready.suits(tool, instructions: instructions, tools: tools) {
             ready.expiry?.cancel()
             spare = nil
             session = ready.session
@@ -97,21 +116,22 @@ actor AgentSessionPool {
             session = Self.makeSession(try await makeLaunch(resume, key, true))
             await AgentToolBridge.shared.register(key: key, tools: tools)
         }
-        running[conversation] = Running(session: session, key: key, tool: tool, hasConversation: resume != nil)
+        running[conversation] = Running(
+            session: session, key: key, tool: tool, instructions: instructions, tools: tools.map(\.name), hasConversation: resume != nil)
         if ledger == nil {
             // A new session receives the conversation so far with its first turn.
-            setLedger(AgentSessionLedger(tool: tool.rawValue, sessionID: "", userMessages: earlier, context: nil), for: conversation)
+            setLedger(AgentSessionLedger(tool: tool.rawValue, sessionID: "", userMessages: earlier), for: conversation)
         }
         await stopBeyondLimit()
         return Lease(session: session, key: key, isNew: resume == nil)
     }
 
-    /// Records that a turn of `userMessage` with `context` is being handed to the session of
+    /// Records that a turn of `userMessage` is being handed to the session of
     /// `conversation`. Recorded before the turn runs, so a turn sent while it is being stopped
     /// still finds the session in step with the chat.
-    func sending(_ lease: Lease, conversation: UUID, userMessage: String, context: String?) {
+    func sending(_ lease: Lease, conversation: UUID, userMessage: String) {
         guard running[conversation]?.session === lease.session, var ledger = loadLedgers()[conversation] else { return }
-        ledger.record(userMessage: userMessage, context: context)
+        ledger.userMessages.append(userMessage)
         setLedger(ledger, for: conversation)
         running[conversation]?.hasConversation = true
     }
@@ -125,23 +145,24 @@ actor AgentSessionPool {
             setLedger(ledger, for: conversation)
         }
         current.activeTurns = max(0, current.activeTurns - 1)
-        current.lastTurn = Date()
-        current.idleStop?.cancel()
-        current.idleStop = nil
-        if current.activeTurns == 0 {
-            current.idleStop = Task {
-                try? await Task.sleep(for: Self.idleLifetime)
-                guard !Task.isCancelled else { return }
-                await self.stopIfIdle(conversation)
-            }
-        }
         running[conversation] = current
+        waitForNextTurn(conversation)
+        await stopBeyondLimit()
     }
 
-    /// The context the session of `conversation` still needs, or nil when it has it.
-    func contextToSend(conversation: UUID, context: String) -> String? {
-        guard let ledger = loadLedgers()[conversation] else { return context }
-        return ledger.contextToSend(context)
+    /// Stops the agent of `conversation` when nothing comes for a while from now.
+    private func waitForNextTurn(_ conversation: UUID) {
+        running[conversation]?.lastTurn = Date()
+        running[conversation]?.idleStop?.cancel()
+        guard running[conversation]?.activeTurns == 0 else {
+            running[conversation]?.idleStop = nil
+            return
+        }
+        running[conversation]?.idleStop = Task {
+            try? await Task.sleep(for: Self.idleLifetime)
+            guard !Task.isCancelled else { return }
+            await self.stopIfIdle(conversation)
+        }
     }
 
     /// Drops the session `lease` holds for `conversation`, so the next turn starts a new one with
@@ -154,24 +175,60 @@ actor AgentSessionPool {
         setLedger(nil, for: conversation)
     }
 
-    /// Starts an agent for the next new chat of `tool`, so its first message does not wait for the
-    /// agent to start. One agent waits at a time, and stops when no chat takes it for a while.
-    func prepareSpare(tool: AgentCLITool, tools: [AIToolDefinition], model: String, effort: String, makeLaunch: @escaping LaunchMaker) async {
-        let installed = try? await handing.run {
-            await self.installSpare(tool: tool, tools: tools, makeLaunch: makeLaunch)
+    /// Starts the agent for a message that is being written in `conversation`, nil for a new chat. One
+    /// that runs already waits longer, and changes to the model.
+    func prepare(
+        conversation: UUID?, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition],
+        model: String, effort: String, makeLaunch: @escaping LaunchMaker
+    ) async {
+        let started = try? await handing.run {
+            if let conversation, let current = await self.running[conversation] {
+                await self.waitForNextTurn(conversation)
+                return current.activeTurns == 0 ? current.session : nil
+            }
+            if let conversation, let session = await self.resumeAhead(
+                conversation, tool: tool, earlier: earlier, instructions: instructions, tools: tools, makeLaunch: makeLaunch
+            ) {
+                return session
+            }
+            return await self.installSpare(tool: tool, instructions: instructions, tools: tools, makeLaunch: makeLaunch)
         }
-        guard let session = installed ?? nil else { return }
+        guard let session = started ?? nil else { return }
         do {
             try await session.warmUp(model: model, effort: effort)
         } catch {
             await dropSpare(session)
+            if let conversation, let current = running[conversation], current.session === session, current.activeTurns == 0 { await stop(conversation) }
         }
     }
 
-    /// Sets up the spare agent for `tool`; nil when one is already waiting.
-    private func installSpare(tool: AgentCLITool, tools: [AIToolDefinition], makeLaunch: LaunchMaker) async -> AgentSession? {
+    /// Starts the agent of `conversation` with its saved session; nil when there is none that can go on.
+    private func resumeAhead(
+        _ conversation: UUID, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition], makeLaunch: LaunchMaker
+    ) async -> AgentSession? {
+        guard let ledger = loadLedgers()[conversation], !ledger.sessionID.isEmpty,
+              ledger.canContinue(tool: tool.rawValue, earlierUserMessages: earlier) else { return nil }
+        let key = AgentToolBridge.newKey()
+        guard let launch = try? await makeLaunch(ledger.sessionID, key, true) else { return nil }
+        let session = Self.makeSession(launch)
+        await AgentToolBridge.shared.register(key: key, tools: tools)
+        running[conversation] = Running(
+            session: session, key: key, tool: tool, instructions: instructions, tools: tools.map(\.name), hasConversation: true, activeTurns: 0)
+        waitForNextTurn(conversation)
+        await stopBeyondLimit()
+        return session
+    }
+
+    /// Sets up the agent for the next new chat; nil when one is already waiting. Cursor is left out:
+    /// each Cursor chat runs in a folder named after the chat.
+    private func installSpare(tool: AgentCLITool, instructions: String, tools: [AIToolDefinition], makeLaunch: LaunchMaker) async -> AgentSession? {
+        guard tool != .cursor else { return nil }
         if let ready = spare {
-            guard ready.tool != tool else { return nil }
+            if ready.suits(tool, instructions: instructions, tools: tools) {
+                spare?.expiry?.cancel()
+                spare?.expiry = expiry(of: ready.session)
+                return nil
+            }
             spare = nil
             await Self.end(ready)
         }
@@ -179,13 +236,16 @@ actor AgentSessionPool {
         guard let launch = try? await makeLaunch(nil, key, true) else { return nil }
         let session = Self.makeSession(launch)
         await AgentToolBridge.shared.register(key: key, tools: tools)
-        let expiry = Task {
+        spare = Spare(session: session, key: key, tool: tool, instructions: instructions, tools: tools.map(\.name), expiry: expiry(of: session))
+        return session
+    }
+
+    private func expiry(of session: AgentSession) -> Task<Void, Never> {
+        Task {
             try? await Task.sleep(for: Self.spareLifetime)
             guard !Task.isCancelled else { return }
             await self.dropSpare(session)
         }
-        spare = Spare(session: session, key: key, tool: tool, expiry: expiry)
-        return session
     }
 
     private func dropSpare(_ session: AgentSession) async {
@@ -253,9 +313,7 @@ actor AgentSessionPool {
 
     private func stopBeyondLimit() async {
         let idle = running.filter { $0.value.activeTurns == 0 }.sorted { $0.value.lastTurn < $1.value.lastTurn }
-        let excess = running.count - Self.runningLimit
-        guard excess > 0 else { return }
-        for (conversation, _) in idle.prefix(excess) {
+        for (conversation, _) in idle.dropLast(Self.idleLimit) {
             await stop(conversation)
         }
     }

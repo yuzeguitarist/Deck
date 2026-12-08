@@ -19,6 +19,7 @@ struct AIProviderConfiguration: Codable, Sendable {
 
     var anthropicBaseURL: String
     var anthropicModel: String
+    var anthropicEffort: String = ""
 
     var openRouterModel: String = ""
 
@@ -69,6 +70,7 @@ struct AIProviderConfiguration: Codable, Sendable {
         configuration.cursorModel = DeckUserDefaults.aiCursorModel
         configuration.geminiModel = DeckUserDefaults.aiGeminiModel
         configuration.geminiEffort = DeckUserDefaults.aiGeminiEffort
+        configuration.anthropicEffort = DeckUserDefaults.aiAnthropicEffort
         configuration.openRouterModel = DeckUserDefaults.aiOpenRouterModel
         return configuration
     }
@@ -122,6 +124,7 @@ struct AIProviderConfiguration: Codable, Sendable {
 
         DeckUserDefaults.aiAnthropicBaseURL = anthropicBaseURL
         DeckUserDefaults.aiAnthropicModel = anthropicModel
+        DeckUserDefaults.aiAnthropicEffort = anthropicEffort
 
         DeckUserDefaults.aiOpenRouterModel = openRouterModel
 
@@ -165,7 +168,8 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .claude: return claudeEffort
         case .chatgpt: return chatGPTEffort
         case .gemini: return geminiEffort
-        default: return ""
+        case .anthropic: return anthropicEffort
+        case .cursor, .openaiAPI, .openRouter, .ollama: return ""
         }
     }
 
@@ -174,7 +178,8 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .claude: claudeEffort = effort
         case .chatgpt: chatGPTEffort = effort
         case .gemini: geminiEffort = effort
-        default: break
+        case .anthropic: anthropicEffort = effort
+        case .cursor, .openaiAPI, .openRouter, .ollama: break
         }
     }
 

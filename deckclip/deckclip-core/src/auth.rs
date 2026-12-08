@@ -1,202 +1,195 @@
-use std::io;
+//! How deckclip and Deck prove to each other that they know the token Deck keeps in a file only its
+//! owner can read. The token itself is never sent: each side signs both sides' nonces with it, and
+//! every later frame is signed with a key made from all three.
+
 use std::path::Path;
 
 use hmac::{Hmac, Mac};
-use serde_json::Value;
 use sha2::Sha256;
-use tokio::fs;
-use tracing::debug;
 
 use crate::error::DeckError;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Read the auth token from the token file.
-///
-/// Reads the file directly to avoid the TOCTOU race that an `exists()` probe
-/// would introduce. `NotFound` is mapped to `DeckError::TokenNotFound` so the
-/// CLI can surface a precise error message; every other IO error becomes a
-/// generic auth failure with the underlying reason.
+pub const NONCE_SIZE: usize = 32;
+pub const MAC_SIZE: usize = 32;
+
+const SERVER_PROOF: &[u8] = b"deck server 2";
+const CLIENT_PROOF: &[u8] = b"deck client 2";
+const SESSION: &[u8] = b"deck session 2";
+const CLIENT_FRAMES: &[u8] = b"client to server";
+const SERVER_FRAMES: &[u8] = b"server to client";
+
 pub async fn read_token(path: &Path) -> Result<String, DeckError> {
-    match fs::read_to_string(path).await {
-        Ok(content) => {
-            let token = content.trim().to_string();
-            if token.is_empty() {
-                return Err(DeckError::Auth("token 文件为空".into()));
-            }
-            debug!("token loaded from {}", path.display());
-            Ok(token)
+    let unreadable = |source| DeckError::Token {
+        path: path.to_path_buf(),
+        source,
+    };
+    let token = tokio::fs::read_to_string(path).await.map_err(unreadable)?;
+    let token = token.trim();
+    if token.is_empty() {
+        return Err(unreadable(std::io::ErrorKind::UnexpectedEof.into()));
+    }
+    Ok(token.to_string())
+}
+
+/// What both sides know once the nonces are exchanged.
+pub struct Handshake {
+    token: String,
+    nonces: [u8; NONCE_SIZE * 2],
+}
+
+impl Handshake {
+    pub fn new(token: &str, client: &[u8; NONCE_SIZE], server: &[u8; NONCE_SIZE]) -> Self {
+        let mut nonces = [0; NONCE_SIZE * 2];
+        nonces[..NONCE_SIZE].copy_from_slice(client);
+        nonces[NONCE_SIZE..].copy_from_slice(server);
+        Self {
+            token: token.to_string(),
+            nonces,
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Err(DeckError::TokenNotFound {
-            path: path.display().to_string(),
-        }),
-        Err(err) => Err(DeckError::Auth(format!(
-            "无法读取 token 文件 {}: {}",
-            path.display(),
-            err
-        ))),
+    }
+
+    /// Whether `proof` was made by something that knows the token: Deck.
+    pub fn server_is_genuine(&self, proof: &[u8]) -> bool {
+        keyed(self.token.as_bytes(), &[SERVER_PROOF, &self.nonces])
+            .verify_slice(proof)
+            .is_ok()
+    }
+
+    /// What proves deckclip to Deck.
+    pub fn client_proof(&self) -> [u8; MAC_SIZE] {
+        digest(self.token.as_bytes(), &[CLIENT_PROOF, &self.nonces])
+    }
+
+    /// The keys of the frames deckclip sends and of the ones it receives.
+    pub fn frame_keys(&self) -> (FrameKey, FrameKey) {
+        let session = digest(self.token.as_bytes(), &[SESSION, &self.nonces]);
+        (
+            FrameKey::new(digest(&session, &[CLIENT_FRAMES])),
+            FrameKey::new(digest(&session, &[SERVER_FRAMES])),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn proof_of_server(&self) -> [u8; MAC_SIZE] {
+        digest(self.token.as_bytes(), &[SERVER_PROOF, &self.nonces])
     }
 }
 
-/// Generate a random hex nonce (16 bytes → 32 hex chars).
-pub fn generate_nonce() -> String {
-    let bytes: [u8; 16] = rand::random();
-    hex::encode(bytes)
+/// Signs or checks one direction's frames. Each frame counts up, so none can be repeated, dropped
+/// or swapped without the next check failing.
+pub struct FrameKey {
+    key: [u8; MAC_SIZE],
+    count: u64,
 }
 
-/// Current unix timestamp in seconds.
-pub fn current_timestamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_secs()
-}
-
-/// Compute HMAC-SHA256 signature for a request.
-///
-/// Signing material: `{timestamp}|{nonce}|{cmd}|{canonical_json(args)}`
-pub fn sign_request(
-    session_key: &str,
-    timestamp: u64,
-    nonce: &str,
-    cmd: &str,
-    args: &Value,
-) -> String {
-    let mut mac =
-        HmacSha256::new_from_slice(session_key.as_bytes()).expect("HMAC key can be any length");
-    mac.update(timestamp.to_string().as_bytes());
-    mac.update(b"|");
-    mac.update(nonce.as_bytes());
-    mac.update(b"|");
-    mac.update(cmd.as_bytes());
-    mac.update(b"|");
-    mac.update(canonical_json(args).as_bytes());
-    hex::encode(mac.finalize().into_bytes())
-}
-
-/// Serialize `value` into the canonical JSON form used for signing.
-///
-/// Keys are sorted lexicographically and there is no insignificant
-/// whitespace. The implementation streams output into a single `String`
-/// buffer rather than collecting intermediate `Vec<String>` per nesting
-/// level, which keeps allocations linear in input size and avoids the
-/// O(n²) cost of recursive `Vec::join` calls on deep payloads.
-pub fn canonical_json(value: &Value) -> String {
-    let mut out = String::new();
-    write_canonical_json(value, &mut out);
-    out
-}
-
-fn write_canonical_json(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(value) => {
-            if *value {
-                out.push_str("true");
-            } else {
-                out.push_str("false");
-            }
-        }
-        Value::Number(value) => {
-            // serde_json::Number's Display matches its serialised form.
-            use std::fmt::Write;
-            let _ = write!(out, "{value}");
-        }
-        Value::String(value) => {
-            // Reuse serde_json's string escaping for full RFC 8259 compliance.
-            out.push_str(&serde_json::to_string(value).expect("serializing string cannot fail"));
-        }
-        Value::Array(values) => {
-            out.push('[');
-            for (idx, item) in values.iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                write_canonical_json(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by_key(|(key, _)| key.as_str());
-            for (idx, (key, item)) in entries.into_iter().enumerate() {
-                if idx > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(key).expect("serializing key cannot fail"));
-                out.push(':');
-                write_canonical_json(item, out);
-            }
-            out.push('}');
-        }
+impl FrameKey {
+    fn new(key: [u8; MAC_SIZE]) -> Self {
+        Self { key, count: 0 }
     }
+
+    pub fn sign(&mut self, body: &[u8]) -> [u8; MAC_SIZE] {
+        let mac = digest(&self.key, &[&self.count.to_be_bytes(), body]);
+        self.count += 1;
+        mac
+    }
+
+    pub fn check(&mut self, mac: &[u8], body: &[u8]) -> bool {
+        let genuine = keyed(&self.key, &[&self.count.to_be_bytes(), body])
+            .verify_slice(mac)
+            .is_ok();
+        self.count += 1;
+        genuine
+    }
+}
+
+fn keyed(key: &[u8], parts: &[&[u8]]) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes keys of any length");
+    for part in parts {
+        mac.update(part);
+    }
+    mac
+}
+
+fn digest(key: &[u8], parts: &[&[u8]]) -> [u8; MAC_SIZE] {
+    keyed(key, parts).finalize().into_bytes().into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde::Deserialize;
 
-    #[test]
-    fn nonce_length() {
-        let nonce = generate_nonce();
-        assert_eq!(nonce.len(), 32);
+    /// The same file checks the Swift side.
+    const VECTOR: &str = include_str!("../../../DeckTests/Unit/CLI/Fixtures/handshake.json");
+
+    #[derive(Deserialize)]
+    struct Vector {
+        shared: String,
+        client_nonce: String,
+        server_nonce: String,
+        server_proof: String,
+        client_proof: String,
+        bodies: Vec<String>,
+        client_macs: Vec<String>,
+        server_macs: Vec<String>,
+    }
+
+    fn nonce(hex: &str) -> [u8; NONCE_SIZE] {
+        hex::decode(hex).unwrap().try_into().unwrap()
     }
 
     #[test]
-    fn sign_deterministic() {
-        let args = json!({});
-        let sig1 = sign_request("secret", 1000, "abc", "health", &args);
-        let sig2 = sign_request("secret", 1000, "abc", "health", &args);
-        assert_eq!(sig1, sig2);
-    }
-
-    #[test]
-    fn sign_differs_on_nonce() {
-        let args = json!({});
-        let sig1 = sign_request("secret", 1000, "aaa", "health", &args);
-        let sig2 = sign_request("secret", 1000, "bbb", "health", &args);
-        assert_ne!(sig1, sig2);
-    }
-
-    #[test]
-    fn sign_differs_on_args() {
-        let sig1 = sign_request("secret", 1000, "abc", "write", &json!({"text": "a"}));
-        let sig2 = sign_request("secret", 1000, "abc", "write", &json!({"text": "b"}));
-        assert_ne!(sig1, sig2);
-    }
-
-    #[test]
-    fn sign_matches_known_args_vector() {
-        let sig = sign_request("secret", 1000, "abc", "write", &json!({"text": "a"}));
-        assert_eq!(
-            sig,
-            "2dc7ef3787bd6d167a924543cf8e38e7c3febb077763f9aeafa801ac8cb3c17c"
+    fn matches_the_vector_shared_with_the_app() {
+        let vector: Vector = serde_json::from_str(VECTOR).unwrap();
+        let handshake = Handshake::new(
+            &vector.shared,
+            &nonce(&vector.client_nonce),
+            &nonce(&vector.server_nonce),
         );
-    }
-
-    #[test]
-    fn canonical_json_sorts_object_keys() {
-        let args = json!({"b": 2, "a": "x", "nested": {"z": true, "c": null}});
         assert_eq!(
-            canonical_json(&args),
-            r#"{"a":"x","b":2,"nested":{"c":null,"z":true}}"#
+            hex::encode(handshake.proof_of_server()),
+            vector.server_proof
         );
+        assert_eq!(hex::encode(handshake.client_proof()), vector.client_proof);
+        let (mut client, mut server) = handshake.frame_keys();
+        for (index, body) in vector.bodies.iter().enumerate() {
+            let body = body.as_bytes();
+            assert_eq!(hex::encode(client.sign(body)), vector.client_macs[index]);
+            assert_eq!(hex::encode(server.sign(body)), vector.server_macs[index]);
+        }
+    }
+
+    fn handshake() -> Handshake {
+        Handshake::new("token", &[1; NONCE_SIZE], &[2; NONCE_SIZE])
     }
 
     #[test]
-    fn canonical_json_handles_arrays_and_specials() {
-        let args = json!([1, "a", null, true, false, {"k": "v"}]);
-        assert_eq!(
-            canonical_json(&args),
-            r#"[1,"a",null,true,false,{"k":"v"}]"#
-        );
+    fn only_the_token_proves_the_server() {
+        let proof = handshake().proof_of_server();
+        assert!(handshake().server_is_genuine(&proof));
+        let other = Handshake::new("other", &[1; NONCE_SIZE], &[2; NONCE_SIZE]);
+        assert!(!other.server_is_genuine(&proof));
+        // Deck's proof cannot be sent back as deckclip's.
+        assert_ne!(proof, handshake().client_proof());
     }
 
     #[test]
-    fn canonical_json_escapes_strings() {
-        let args = json!({"text": "hello \"world\"\n你好"});
-        assert_eq!(canonical_json(&args), r#"{"text":"hello \"world\"\n你好"}"#);
+    fn frames_cannot_be_repeated_reordered_or_changed() {
+        let (mut sender, _) = handshake().frame_keys();
+        let first = sender.sign(b"first");
+        let second = sender.sign(b"second");
+
+        let (mut receiver, _) = handshake().frame_keys();
+        assert!(receiver.check(&first, b"first"));
+        assert!(receiver.check(&second, b"second"));
+        assert!(!receiver.check(&second, b"second"), "repeated");
+
+        let (mut receiver, _) = handshake().frame_keys();
+        assert!(!receiver.check(&second, b"second"), "out of order");
+
+        let (mut receiver, _) = handshake().frame_keys();
+        assert!(!receiver.check(&first, b"First"), "changed");
     }
 }

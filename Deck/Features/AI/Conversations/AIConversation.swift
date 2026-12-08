@@ -51,6 +51,15 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     var model: String
     var messages: [AIMessage]
     var compactBoundaries: [CompactBoundary]
+    /// What tools returned in the messages before this one is no longer sent to the model.
+    var toolResultsSentFrom: Int
+
+    /// The folders the person attached anywhere in the chat.
+    var folders: [URL] {
+        var seen = Set<String>()
+        let paths = messages.filter { $0.role == .user }.flatMap(\.content.attachments).filter { $0.type == .folder }.compactMap(\.path)
+        return paths.filter { seen.insert($0).inserted }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
 
     init(
         id: UUID = UUID(),
@@ -60,7 +69,8 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         provider: AIProviderType,
         model: String,
         messages: [AIMessage] = [],
-        compactBoundaries: [CompactBoundary] = []
+        compactBoundaries: [CompactBoundary] = [],
+        toolResultsSentFrom: Int = 0
     ) {
         self.id = id
         self.title = title
@@ -69,6 +79,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         self.provider = provider
         self.model = model
         self.messages = messages
+        self.toolResultsSentFrom = toolResultsSentFrom
         self.compactBoundaries = compactBoundaries.sorted {
             if $0.messageIndex == $1.messageIndex {
                 return $0.timestamp < $1.timestamp
@@ -87,6 +98,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         case model
         case messages
         case compactBoundaries
+        case toolResultsSentFrom
     }
 
     init(from decoder: Decoder) throws {
@@ -99,6 +111,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         model = try container.decode(String.self, forKey: .model)
         messages = try container.decode([AIMessage].self, forKey: .messages)
         compactBoundaries = try container.decodeIfPresent([CompactBoundary].self, forKey: .compactBoundaries) ?? []
+        toolResultsSentFrom = min(try container.decodeIfPresent(Int.self, forKey: .toolResultsSentFrom) ?? 0, messages.count)
         refreshTitleIfNeeded()
         pruneCompactBoundariesForCurrentMessages()
     }
@@ -113,6 +126,16 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         try container.encode(model, forKey: .model)
         try container.encode(messages, forKey: .messages)
         try container.encode(compactBoundaries, forKey: .compactBoundaries)
+        if toolResultsSentFrom > 0 { try container.encode(toolResultsSentFrom, forKey: .toolResultsSentFrom) }
+    }
+
+    /// Lets go of its pictures, which are saved beside it.
+    mutating func releasePictures() {
+        for message in messages.indices {
+            for attachment in messages[message].content.attachments.indices where messages[message].content.attachments[attachment].picture?.data != nil {
+                messages[message].content.attachments[attachment].picture?.data = nil
+            }
+        }
     }
 
     mutating func append(_ message: AIMessage) {
@@ -130,6 +153,7 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
 
     mutating func replaceMessages(_ newMessages: [AIMessage]) {
         messages = newMessages
+        toolResultsSentFrom = min(toolResultsSentFrom, newMessages.count)
         pruneCompactBoundariesForCurrentMessages()
         updatedAt = Date()
         refreshTitleIfNeeded()
@@ -181,10 +205,6 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         return false
     }
 
-    var lastUserBodyText: String? {
-        messages.last(where: { $0.role == .user })?.content.text
-    }
-
     func summary() -> AIConversationSummary {
         var visibleMessageCount = 0
         var lastSnippet = ""
@@ -218,18 +238,24 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         let shouldRefresh = trimmed.isEmpty || trimmed == Self.defaultTitle
         guard shouldRefresh else { return }
 
-        guard let firstUserBody = messages.first(where: { $0.role == .user })?.content.text else { return }
-        let nextTitle = Self.makeTitle(from: firstUserBody)
-        if !nextTitle.isEmpty {
+        // A picture without a word is named by what was said about it.
+        let texts = [AIMessageRole.user, .assistant].compactMap { role in messages.first { $0.role == role && $0.isVisibleToUser }?.content.text }
+        if let nextTitle = texts.lazy.map(Self.makeTitle(from:)).first(where: { !$0.isEmpty && $0 != Self.defaultTitle }) {
             title = nextTitle
         }
     }
 
+    /// The first line that says something, cut at a word.
     static func makeTitle(from userText: String) -> String {
-        let trimmed = userText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return Self.defaultTitle }
-        let prefix = String(trimmed.prefix(5))
-        return prefix.isEmpty ? Self.defaultTitle : prefix
+        let line = userText.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        guard let line else { return Self.defaultTitle }
+        let limit = 40
+        guard line.count > limit else { return line }
+        let cut = line.prefix(limit)
+        let atWord = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return (atWord.count > limit / 2 ? atWord : cut).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     private static func makeSnippet(from trimmed: String, maxLength: Int) -> String {

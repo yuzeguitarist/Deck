@@ -180,7 +180,7 @@ final class UpdateService {
                 clearNoUpdateCooldown()
                 _setStatus(
                     String(
-                        format: NSLocalizedString("发现新版本：%@", comment: "Found new version"),
+                        format: NSLocalizedString("有可用更新：%@", comment: "Found new version"),
                         latest.versionString
                     )
                 )

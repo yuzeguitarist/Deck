@@ -34,6 +34,21 @@ jobs:
       - name: Check folders, file names, sizes and layers
         run: python3 scripts/check_layout.py
 
+  release:
+    name: Release notes and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check that the notes agree with each other and with the changelogs
+        run: python3 scripts/release/notes.py check
+      - name: Test the release scripts
+        run: |
+          python3 -m unittest discover -s scripts/release
+          shellcheck scripts/release/*.sh
+
   macos:
     name: macOS build and headless tests
     needs: changes
@@ -76,10 +91,21 @@ jobs:
             LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
             | tee "$RUNNER_TEMP/deck-results/settings.log"
           grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/settings.log"
+      - name: Take the chat window through its states
+        run: |
+          app="$RUNNER_TEMP/deck-build/Build/Products/Debug/Deck.app/Contents/MacOS/Deck"
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home"
+          env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=ai-chat \
+            LLVM_PROFILE_FILE="$store/Deck.profraw" "$app" \
+            | tee "$RUNNER_TEMP/deck-results/ai-chat.log"
+          grep -qx MEMOPT_OK "$RUNNER_TEMP/deck-results/ai-chat.log"
       - name: Run offline AI provider integration tests
         run: sh DeckTests/Integration/AIProviders/run.sh
       - name: Run agent session tests against stand-in agents
         run: sh DeckTests/Integration/Agents/run.sh
+      - name: Test deckclip against the app
+        run: sh DeckTests/Integration/CLI/run.sh "$RUNNER_TEMP/deck-build/Build/Products/Debug/Deck.app"
       - name: Report executed line coverage
         if: always() && !cancelled()
         run: |

@@ -115,6 +115,7 @@ struct AIProviderRegressionTests {
             switch event {
             case .textDelta(let text): events.append("delta:" + text)
             case .toolCall(let call): events.append("tool:" + call.id)
+            case .toolRound: break
             case .done(let message): events.append("done:" + message.content.text)
             default: throw TestFailure.failed("Unexpected Ollama event")
             }
@@ -154,6 +155,7 @@ struct AIProviderRegressionTests {
             switch event {
             case .textDelta(let text): events.append("delta:" + text)
             case .toolCall(let call): events.append("tool:" + call.id)
+            case .toolRound: break
             case .done(let message):
                 events.append("done:" + message.content.text)
                 try expect(message.content.reasoningContent == "final", "Chat Completions preserves trimmed final reasoning")
@@ -175,9 +177,146 @@ struct AIProviderRegressionTests {
                 if case .textDelta(let text) = event { deltas.append(text) }
             }
             throw TestFailure.failed("Chat Completions resumed after a visible delta and retryable error")
-        } catch AIProviderError.invalidResponse(let reason) {
+        } catch AIProviderError.service(let reason) {
             try expect(attempts == 1 && deltas == [" "] && reason.contains("Provider returned error"), "Chat Completions never retries an attempt after emitting even whitespace")
         }
+    }
+
+    /// Two rounds of a Claude answer: the first thinks and calls a tool, the second answers.
+    static func checkAnthropicRounds(session: URLSession) async throws {
+        AIKeychainService.shared.keys[.anthropic] = "fixture-anthropic"
+        DeckUserDefaults.aiAnthropicEffort = "low"
+        defer { DeckUserDefaults.aiAnthropicEffort = "" }
+        var bodies: [[String: Any]] = []
+        func frames(_ events: [String]) -> String { events.map { "data: \($0)\n\n" }.joined() }
+        FixtureURLProtocol.handler = { request in
+            bodies.append(try jsonBody(request))
+            if bodies.count == 1 {
+                return (200, "text/event-stream", frames([
+                    #"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Let me "}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"see"}}"#,
+                    #"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"c2ln"}}"#,
+                    #"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"one","name":"search_clipboard","input":{}}}"#,
+                    #"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"query\":1}"}}"#,
+                    #"{"type":"content_block_stop","index":1}"#,
+                    #"{"type":"message_delta","delta":{"stop_reason":"tool_use"}}"#
+                ]))
+            }
+            return (200, "text/event-stream", frames([
+                #"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Found"}}"#,
+                #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#
+            ]))
+        }
+        let tool = AIToolDefinition(name: "search_clipboard", description: "Search", parameters: [:])
+        let messages: [AIMessage] = [.system("Instructions"), .user(text: "Hi"), .assistant(text: "Hello"), .user(text: "Find it")]
+        var answer = ""
+        for try await event in AnthropicProvider(session: session).sendMessage(messages: messages, tools: [tool], stream: true) {
+            if case .textDelta(let text) = event { answer += text }
+        }
+        try expect(answer == "Found" && bodies.count == 2, "Claude answers after its tool")
+        func marks(_ value: Any) -> Int {
+            if let fields = value as? [String: Any] { return (fields["cache_control"] == nil ? 0 : 1) + fields.values.reduce(0) { $0 + marks($1) } }
+            return (value as? [Any])?.reduce(0) { $0 + marks($1) } ?? 0
+        }
+        for (index, body) in bodies.enumerated() {
+            let sent = body["messages"] as? [[String: Any]] ?? []
+            try expect(marks(body) <= 4 && marks(body["system"] ?? 0) == 1, "Instructions are marked for the cache, within the service's limit")
+            try expect(marks(sent[1]) == 1 && marks(sent.last ?? [:]) == 1, "So are the earlier messages and the last one, round \(index)")
+            try expect((body["max_tokens"] as? Int ?? 0) > 4096, "An answer has room")
+            try expect((body["output_config"] as? [String: Any])?["effort"] as? String == "low", "The chosen effort is sent")
+        }
+        let repeated = (bodies[1]["messages"] as? [[String: Any]])?[3]["content"] as? [[String: Any]] ?? []
+        try expect(repeated.first?["thinking"] as? String == "Let me see" && repeated.first?["signature"] as? String == "c2ln", "Reasoning goes back as it came")
+        try expect(repeated.last?["type"] as? String == "tool_use", "Followed by the call")
+    }
+
+    /// What a tool returned is written out without the weight of JSON, and the same way every time.
+    static func checkResultText() throws {
+        let found = AIJSONValue.object(["ok": .bool(true), "count": .number(2), "more": .bool(true), "items": .array([
+            .object(["item_id": .number(7), "app": .string("Mail"), "snippet": .string("Invoice B42\n1,280.00 EUR")]),
+            .object(["item_id": .number(3), "app": .string("Notes, old"), "snippet": .string("Call back")])
+        ])])
+        try expect(AIToolResultText(found).text == """
+            more: true
+            items:
+            ## item_id: 7, app: Mail
+            Invoice B42
+            1,280.00 EUR
+            ## item_id: 3, app: "Notes, old"
+            Call back
+            """, "Rows as text:\n\(AIToolResultText(found).text)")
+        try expect(AIToolResultText(.object(["ok": .bool(true)])).text == "Done.", "Nothing more to say")
+        try expect(AIToolResultText(.object(["ok": .bool(true), "text": .string("all")])).text == "all", "One text is that text")
+        try expect(AIToolResultText(.object(["items": .array([])])).text == "items: none", "Nothing found is said")
+        try expect(AIToolResultText(.object(["ok": .bool(true), "text": .string("")])).text == "Empty.", "So is an empty text")
+
+        // A service refuses a call without its output, and arguments that were cut off.
+        let calls = [AIToolCall(id: "a", tool: "read", parameters: [:], arguments: #"{"query": "inv"#), AIToolCall(id: "b", tool: "read", parameters: [:])]
+        let chat: [AIMessage] = [.user(text: "Hi"), .assistant(text: "", toolCalls: calls), .tool(toolCallId: "a", text: "")]
+        let items = ChatGPTProvider.shared.buildResponsesInput(from: chat).inputItems
+        func ids(_ type: String) -> Set<String> { Set(items.filter { $0["type"] as? String == type }.compactMap { $0["call_id"] as? String }) }
+        try expect(ids("function_call") == ["a", "b"] && ids("function_call_output") == ["a", "b"], "Every call has its output")
+        try expect(items.contains { $0["call_id"] as? String == "a" && $0["arguments"] as? String == "{}" }, "Broken arguments are left out: \(items)")
+    }
+
+    /// While a message is being written a connection is opened once, without the key, and Ollama loads its model.
+    static func checkPreparation(session: URLSession, ollama: OllamaProvider) async throws {
+        var requests: [URLRequest] = []
+        FixtureURLProtocol.handler = { request in
+            requests.append(request)
+            return (200, "application/json", "{}")
+        }
+        for _ in 0..<2 { await AnthropicProvider(session: session).prepare() }
+        try expect(requests.map(\.httpMethod) == ["HEAD"] && requests[0].url?.path == "/", "One connection: \(requests)")
+        try expect(requests[0].value(forHTTPHeaderField: "x-api-key") == nil, "Opened without the key")
+        var loading: [String: Any] = [:]
+        FixtureURLProtocol.handler = { request in
+            loading = try jsonBody(request)
+            return (200, "application/json", "{}")
+        }
+        await ollama.prepare()
+        try expect((loading["messages"] as? [Any])?.isEmpty == true, "No messages load the model")
+        try expect((loading["options"] as? [String: Any])?["num_ctx"] as? Int == ollama.contextWindowSize, "With the context it will have")
+    }
+
+    /// Tools that only read begin while the model writes, up to the first that changes something.
+    static func checkEarlyTools(session: URLSession) async throws {
+        var rounds = 0
+        FixtureURLProtocol.handler = { _ in
+            rounds += 1
+            guard rounds == 1 else {
+                return (200, "text/event-stream", #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done"}}"# + "\n\n")
+            }
+            let names = ["read_one", "read_two", "change", "read_three"]
+            let frames = names.enumerated().flatMap { index, name in [
+                #"data: {"type":"content_block_start","index":\#(index),"content_block":{"type":"tool_use","id":"\#(name)","name":"\#(name)","input":{}}}"#,
+                #"data: {"type":"content_block_delta","index":\#(index),"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+                #"data: {"type":"content_block_stop","index":\#(index)}"#
+            ] }
+            return (200, "text/event-stream", frames.map { $0 + "\n\n" }.joined())
+        }
+        var order: [String] = []
+        let tool = AIToolDefinition(name: "read_one", description: "Read")
+        for try await event in AnthropicProvider(session: session).sendMessage(messages: [.user(text: "Go")], tools: [tool], stream: true) {
+            if case .toolCall(let call) = event { order.append(call.id) }
+        }
+        try expect(Set(AIToolService.shared.early) == ["read_one", "read_two"], "Reading begins early: \(AIToolService.shared.early)")
+        try expect(order == ["read_one", "read_two", "change", "read_three"] && rounds == 2, "Every tool runs once")
+    }
+
+    static func checkContextErrors() throws {
+        let cases: [(String, Int, Int?)] = [
+            ("This model's maximum context length is 8192 tokens. However, your messages resulted in 10,240 tokens.", 32_768, 8_192),
+            (#"{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#, 256_000, 200_000),
+            (#"{"error":{"code":400,"message":"the request exceeds the available context size (4096 tokens), try increasing it"}}"#, 32_768, 4_096),
+            (#"{"error":{"code":"context_length_exceeded"}}"#, 100_000, 50_000),
+            ("Invalid API key", 100_000, nil)
+        ]
+        for (body, assumed, window) in cases {
+            try expect(AIProviderError.httpStatus(400, body).window(assumed: assumed) == window, "Context limit in \(body)")
+        }
+        try expect(AIProviderError.cancelled.window(assumed: 100) == nil, "Only refused requests teach a limit")
     }
 
     static func main() async throws {
@@ -186,13 +325,8 @@ struct AIProviderRegressionTests {
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
-        for (text, count) in [
-            ("", 0), ("\t\u{2003}\n", 0), ("\u{00A0}word\r\n", 1),
-            ("中文測試", 2), ("a\u{0085}中文\u{200D}abcd", 3), ("\u{20000}👩‍💻", 2),
-            ("1234567\t5678\u{2003} 9", 4)
-        ] {
-            try expect(AITokenEstimator.estimateTokenCount(for: text) == count, "Preserve Unicode token estimate for \(String(reflecting: text))")
-        }
+        try await ContextTests.run { condition, message in try expect(condition, message) }
+        try PictureTests.run { try expect($0, $1) }
 
         var hiddenTags = AIHiddenTagFilter()
         for (chunk, visible) in [
@@ -381,11 +515,16 @@ struct AIProviderRegressionTests {
         AIKeychainService.shared.keys[.anthropic] = "fixture-anthropic"
         let anthropicFrames = deltas.map { "event: content_block_delta\r\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\($0)\"}}" }
         try await expectStreamFraming(AnthropicProvider(session: session), contentType: "text/event-stream", body: anthropicFrames.joined(separator: "\r\n\r\n"), deltas: deltas)
+        try await checkAnthropicRounds(session: session)
+        try await checkEarlyTools(session: session)
+        try checkContextErrors()
+        try checkResultText()
 
         let ndjson = "{\"message\":{\"content\":\"\(first)\"},\"done\":false}\r\n\r\n{\"message\":{\"content\":\"\(second)\"},\"done\":true}"
         let ollama = OllamaProvider(session: session)
         try await expectStreamFraming(ollama, contentType: "application/x-ndjson", body: ndjson, deltas: deltas)
         try await expectOllamaRoundText(ollama)
+        try await checkPreparation(session: session, ollama: ollama)
 
         try await expectIndependentStreamCancellation(apiProvider)
         print("Passed \(checks) AI provider regression checks")

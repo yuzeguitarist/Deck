@@ -21,15 +21,15 @@ struct CursorAssistantSettingsView: View {
         SettingsPage {
             SettingsPageHeader(
                 tab: .cursorAssistant,
-                subtitle: NSLocalizedString("快速敲击触发键三次唤起助手", comment: "Trigger by tapping key three times")
+                subtitle: NSLocalizedString("连按三下触发键以打开光标助手", comment: "Trigger by tapping key three times")
             )
 
             if isEnabled && !hasAccessibilityPermission {
                 SettingsBanner(
                     .warning,
-                    message: NSLocalizedString("需要辅助功能权限才能使用屏幕上下文检测和自动粘贴", comment: "Accessibility permission required")
+                    message: NSLocalizedString("若要在光标处打开并自动粘贴，请允许辅助功能权限", comment: "Accessibility permission required")
                 ) {
-                    Button(NSLocalizedString("去设置", comment: "Go to settings")) {
+                    Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                             NSWorkspace.shared.open(url)
                         }
@@ -56,7 +56,7 @@ struct CursorAssistantSettingsView: View {
 
                 SettingsRow(
                     title: NSLocalizedString("自定义触发键", comment: "Custom trigger shortcut"),
-                    subtitle: NSLocalizedString("点一下后按组合键，例如 Command + K", comment: "Tap once then press a key combo"),
+                    subtitle: NSLocalizedString("点按，然后按下组合键，例如 ⌘K", comment: "Tap once then press a key combo"),
                     showDivider: false
                 ) {
                     CursorAssistantCustomShortcutRecorderView(binding: $customTriggerShortcut)
@@ -64,10 +64,10 @@ struct CursorAssistantSettingsView: View {
             }
 
             SettingsSection(NSLocalizedString("快捷键", comment: "Settings section: Shortcuts")) {
-                SettingsKeysRow(title: NSLocalizedString("唤起", comment: "Shortcut: Invoke"), keys: [triggerKey.symbol, "×3"])
+                SettingsKeysRow(title: NSLocalizedString("打开", comment: "Shortcut: Invoke"), keys: [triggerKey.symbol, "×3"])
                 if !customTriggerShortcut.isEmpty {
                     SettingsKeysRow(
-                        title: NSLocalizedString("唤起（自定义）", comment: "Shortcut: Invoke with custom shortcut"),
+                        title: NSLocalizedString("打开（自定义）", comment: "Shortcut: Invoke with custom shortcut"),
                         keys: [customTriggerShortcut.displayString]
                     )
                 }

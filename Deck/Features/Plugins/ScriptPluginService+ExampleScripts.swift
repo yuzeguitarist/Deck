@@ -200,7 +200,7 @@ nonisolated extension ScriptPluginService {
             directoryName: "extract-urls",
             manifest: ScriptManifest(
                 name: NSLocalizedString("提取 URL", comment: "Default script name: extract url"),
-                description: NSLocalizedString("提取文本中的 URL（基于 Deck SmartText 逻辑）", comment: "Default script description: extract url"),
+                description: NSLocalizedString("提取文本中的 URL", comment: "Default script description: extract url"),
                 author: defaultPluginAuthor,
                 version: "1.0.0",
                 main: "index.js",
@@ -218,7 +218,7 @@ nonisolated extension ScriptPluginService {
             directoryName: "extract-emails",
             manifest: ScriptManifest(
                 name: NSLocalizedString("提取邮箱", comment: "Default script name: extract email"),
-                description: NSLocalizedString("提取文本中的邮箱地址（基于 Deck SmartText 逻辑）", comment: "Default script description: extract email"),
+                description: NSLocalizedString("提取文本中的邮箱地址", comment: "Default script description: extract email"),
                 author: defaultPluginAuthor,
                 version: "1.0.0",
                 main: "index.js",
