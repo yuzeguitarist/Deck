@@ -130,10 +130,13 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::super::render;
-    use crate::term::Line;
+    use crate::term::{Line, Theme};
 
     fn shown(source: &str, width: usize) -> Vec<String> {
-        render(source, width).iter().map(Line::text).collect()
+        render(source, width, Theme::default())
+            .iter()
+            .map(Line::text)
+            .collect()
     }
 
     const TABLE: &str = "| Name | Count |\n|:--|--:|\n| 剪贴板 | 3 |\n| ab | 12 |";

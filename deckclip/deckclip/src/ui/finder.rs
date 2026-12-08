@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use deckclip_core::{DeckClient, DeckError};
 use deckclip_protocol::cmd;
 use serde::Deserialize;
@@ -12,10 +12,10 @@ use serde_json::json;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::AbortHandle;
 
-use super::{is_interrupt, search_line, Entry, Field, List};
+use super::{agree, is_interrupt, point_at, search_line, Entry, Field, List, Pointed};
 use crate::deck::{ask, ChatSummary, Clip};
 use crate::output::ago;
-use crate::term::{Cursor, Line, Session, Style, Theme};
+use crate::term::{Color, Cursor, Line, Panel, Session, Style, Theme};
 use crate::text::{chat, clips, Text};
 
 /// Typing goes on for this long before Deck is asked.
@@ -33,6 +33,8 @@ pub struct Finder<T> {
     results: UnboundedReceiver<Found<T>>,
     running: Option<AbortHandle>,
     error: Option<DeckError>,
+    /// The most rows there were. The dialog does not shrink while the person types.
+    tallest: usize,
 }
 
 impl Finder<Clip> {
@@ -87,7 +89,7 @@ impl Finder<ChatSummary> {
     }
 }
 
-impl<T: Send + 'static> Finder<T> {
+impl<T: Clone + Send + 'static> Finder<T> {
     fn new<F>(
         query: &str,
         search: impl Fn(String) -> F + 'static,
@@ -106,6 +108,7 @@ impl<T: Send + 'static> Finder<T> {
             results,
             running: None,
             error: None,
+            tallest: 1,
         };
         finder.start(Duration::ZERO);
         finder
@@ -126,6 +129,7 @@ impl<T: Send + 'static> Finder<T> {
             Ok(entries) => {
                 self.error = None;
                 self.list.replace(entries, self.is_same);
+                self.tallest = self.tallest.max(self.list.height());
             }
             Err(error) => self.error = Some(error),
         }
@@ -180,27 +184,54 @@ impl<T: Send + 'static> Finder<T> {
         vec![Line::styled(format!("  {note}"), Style::DIM).truncated(width)]
     }
 
-    /// Lets the person search and choose. `preview` is shown below the list.
+    /// Chooses what is in a row that was drawn; false when that is nothing.
+    pub fn point(&mut self, row: usize) -> bool {
+        self.list.point(row)
+    }
+
+    pub fn scroll(&mut self, down: bool) {
+        self.list.scroll(down);
+    }
+
+    /// Lets the person search and choose. The second value is true when they want it deleted.
     async fn choose(
-        mut self,
+        &mut self,
         session: &mut Session,
-        hint: &Text,
-        preview: fn(&T) -> &str,
-    ) -> std::io::Result<Option<T>> {
+        about: &Dialog<T>,
+    ) -> std::io::Result<Option<(T, bool)>> {
+        /// The search field and an empty row.
+        const ABOVE: usize = 2;
+        const PREVIEW: usize = 5;
         loop {
-            let (columns, rows) = (session.columns(), session.rows());
-            let (first, column) = search_line(&self.query, hint, columns);
-            let mut live = vec![first];
-            live.extend(self.lines(columns, (rows / 2).clamp(3, 14), session.theme));
-            let text = self.selected().map_or("", preview).trim_matches('\n');
-            if !text.is_empty() && rows >= 18 {
-                live.push(Line::styled("─".repeat(columns), Style::DIM));
-                let mut shown: Vec<Line> = text.lines().take(6).map(Line::from).collect();
-                shown.resize(6, Line::new());
-                live.extend(shown.into_iter().map(|line| line.truncated(columns)));
+            let (width, room) = session.room();
+            let has_preview = room >= 12;
+            let below = if has_preview { PREVIEW + 1 } else { 0 };
+            let height = self.tallest.clamp(1, room - ABOVE - below);
+            let (first, column) = search_line(&self.query, about.hint, width);
+            let mut lines = vec![first, Line::new()];
+            lines.extend(self.lines(width, height, session.theme));
+            lines.resize(ABOVE + height, Line::new());
+            if has_preview {
+                let rule = "─".repeat(width.saturating_sub(4));
+                lines.push(Line::styled(
+                    format!("  {rule}"),
+                    Style::color(Color::Tone(22)),
+                ));
+                let text = self.selected().map_or("", about.preview);
+                let text = text.trim_matches('\n');
+                let room = width.saturating_sub(4);
+                let shown = text.lines().take(PREVIEW).flat_map(|line| {
+                    let line = Line::styled(line, Style::DIM);
+                    line.wrapped(room, &Line::new())
+                });
+                lines.extend(shown.take(PREVIEW).map(|line| line.after(2)));
+                lines.resize(ABOVE + height + below, Line::new());
             }
-            live.push(Line::styled(clips::PICK_KEYS.get(), Style::DIM).truncated(columns));
-            session.draw_dialog(live, Some(Cursor { row: 0, column }))?;
+            let panel = Panel::new(about.title.get())
+                .with(lines)
+                .keys(about.keys.get())
+                .cursor(Some(Cursor { row: 0, column }));
+            let place = session.show(panel)?;
 
             tokio::select! {
                 () = self.update() => {}
@@ -209,8 +240,13 @@ impl<T: Send + 'static> Finder<T> {
                         return Ok(None);
                     }
                     Event::Key(key) if key.code == KeyCode::Enter => {
-                        if let Some(chosen) = self.list.take_selected() {
-                            return Ok(Some(chosen));
+                        if let Some(chosen) = self.list.selected().cloned() {
+                            return Ok(Some((chosen, false)));
+                        }
+                    }
+                    Event::Key(key) if about.can_delete && is_deletion(key) => {
+                        if let Some(chosen) = self.list.selected().cloned() {
+                            return Ok(Some((chosen, true)));
                         }
                     }
                     Event::Key(key) => {
@@ -220,6 +256,13 @@ impl<T: Send + 'static> Finder<T> {
                         self.query.insert(&text);
                         self.start(Duration::ZERO);
                     }
+                    Event::Mouse(mouse) => match point_at(&mut self.list, place, ABOVE, mouse) {
+                        Pointed::Nothing => {}
+                        Pointed::Outside => return Ok(None),
+                        Pointed::Chosen => {
+                            return Ok(self.list.selected().cloned().map(|chosen| (chosen, false)));
+                        }
+                    },
                     _ => {}
                 }
             }
@@ -227,21 +270,68 @@ impl<T: Send + 'static> Finder<T> {
     }
 }
 
+/// What a dialog to search in says and does.
+struct Dialog<T> {
+    title: &'static Text,
+    /// In the field while that is empty.
+    hint: &'static Text,
+    keys: &'static Text,
+    /// Shown below the list.
+    preview: fn(&T) -> &str,
+    can_delete: bool,
+}
+
+fn is_deletion(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('d') && key.modifiers == KeyModifiers::CONTROL
+}
+
 pub async fn choose_clip(
     session: &mut Session,
     deck: &DeckClient,
     query: &str,
 ) -> std::io::Result<Option<Clip>> {
-    let finder = Finder::clips(deck, query);
-    let preview: fn(&Clip) -> &str = |clip| &clip.text;
-    finder.choose(session, &clips::SEARCH_HERE, preview).await
+    let about = Dialog {
+        title: &clips::HISTORY,
+        hint: &clips::SEARCH_HERE,
+        keys: &clips::PICK_KEYS,
+        preview: |clip: &Clip| &clip.text,
+        can_delete: false,
+    };
+    let chosen = Finder::clips(deck, query).choose(session, &about).await?;
+    Ok(chosen.map(|(clip, _)| clip))
 }
 
+/// Lets the person choose a chat, and delete others on the way. `deleted` gets the ids of those.
 pub async fn choose_chat(
     session: &mut Session,
     deck: &DeckClient,
-) -> std::io::Result<Option<ChatSummary>> {
-    let finder = Finder::chats(deck);
-    let preview: fn(&ChatSummary) -> &str = |chat| &chat.snippet;
-    finder.choose(session, &chat::SEARCH_CHATS, preview).await
+    deleted: &mut Vec<String>,
+) -> anyhow::Result<Option<ChatSummary>> {
+    let about = Dialog {
+        title: &chat::CHATS,
+        hint: &chat::SEARCH_CHATS,
+        keys: &chat::CHATS_KEYS,
+        preview: |chat: &ChatSummary| &chat.snippet,
+        can_delete: true,
+    };
+    let mut finder = Finder::chats(deck);
+    loop {
+        let Some((chosen, is_to_go)) = finder.choose(session, &about).await? else {
+            return Ok(None);
+        };
+        if !is_to_go {
+            return Ok(Some(chosen));
+        }
+        let title = chat::DELETE_CHAT.get();
+        let lines = [
+            Line::from(chosen.title.as_str()),
+            Line::styled(chat::CANNOT_UNDO.get(), Style::DIM),
+        ];
+        if agree(session, title, &lines, chat::DELETE_KEYS.get()).await? {
+            let args = json!({ "chat": chosen.id });
+            deck.request(cmd::CHAT_DELETE, args).await?;
+            deleted.push(chosen.id);
+        }
+        finder.start(Duration::ZERO);
+    }
 }

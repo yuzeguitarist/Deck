@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::{AsFd, AsRawFd};
 
+use super::color::Ink;
 use super::session::{colors, terminal_size};
 use super::style::Line;
 
@@ -20,7 +21,7 @@ pub struct Cursor {
 pub struct Screen<W: Write> {
     out: W,
     size: (usize, usize),
-    colors: bool,
+    ink: Ink,
     /// The live lines as they were last drawn, and the row the cursor was left on.
     drawn: Vec<Line>,
     cursor_row: usize,
@@ -35,17 +36,17 @@ impl Screen<File> {
             return None;
         }
         let out = File::from(stream.as_fd().try_clone_to_owned().ok()?);
-        Some(Self::new(out, terminal_size(), colors()))
+        Some(Self::new(out, terminal_size(), Ink::plain(colors())))
     }
 }
 
 impl<W: Write> Screen<W> {
     /// `size` is columns and rows.
-    pub fn new(out: W, size: (usize, usize), colors: bool) -> Self {
+    pub fn new(out: W, size: (usize, usize), ink: Ink) -> Self {
         Self {
             out,
             size,
-            colors,
+            ink,
             drawn: Vec::new(),
             cursor_row: 0,
             cursor: None,
@@ -56,8 +57,8 @@ impl<W: Write> Screen<W> {
         self.size.0
     }
 
-    pub fn rows(&self) -> usize {
-        self.size.1
+    pub fn size(&self) -> (usize, usize) {
+        self.size
     }
 
     /// Prints `finished` above the live part and draws `live` as the live part. Of more lines than
@@ -160,11 +161,6 @@ impl<W: Write> Screen<W> {
         self.out.flush()
     }
 
-    /// Rings the bell, which most terminals show on a window in the background.
-    pub fn ring(&mut self) -> io::Result<()> {
-        self.write("\x07")
-    }
-
     /// Sends something that does not move the cursor of the live part.
     pub fn write(&mut self, sequence: &str) -> io::Result<()> {
         self.out.write_all(sequence.as_bytes())?;
@@ -184,7 +180,7 @@ impl<W: Write> Screen<W> {
     fn write_row(&self, frame: &mut String, line: &Line) {
         let line = line.clone().truncated(self.size.0);
         let fills_row = line.width() >= self.size.0;
-        line.write(frame, self.colors);
+        line.write(frame, self.ink);
         if !fills_row {
             frame.push_str("\x1b[K");
         }
@@ -239,7 +235,7 @@ mod tests {
     #[test]
     fn finished_text_stays_above_the_live_part() {
         let mut terminal = Terminal::new(20, 10);
-        let mut screen = Screen::new(&mut terminal, (20, 10), true);
+        let mut screen = Screen::new(&mut terminal, (20, 10), Ink::plain(true));
         screen
             .draw(vec![], lines(&["thinking", "> "]), None)
             .unwrap();
@@ -255,7 +251,7 @@ mod tests {
     #[test]
     fn a_smaller_frame_leaves_nothing_behind() {
         let mut terminal = Terminal::new(20, 10);
-        let mut screen = Screen::new(&mut terminal, (20, 10), true);
+        let mut screen = Screen::new(&mut terminal, (20, 10), Ink::plain(true));
         let tall = lines(&["one", "two", "three", "four"]);
         screen
             .draw(vec![], tall, Some(Cursor { row: 1, column: 2 }))
@@ -267,7 +263,7 @@ mod tests {
     #[test]
     fn the_cursor_is_where_it_is_asked_to_be() {
         let mut terminal = Terminal::new(20, 10);
-        let mut screen = Screen::new(&mut terminal, (20, 10), true);
+        let mut screen = Screen::new(&mut terminal, (20, 10), Ink::plain(true));
         let live = lines(&["top", "input", "hint"]);
         for column in [5, 0, 3] {
             screen
@@ -281,7 +277,7 @@ mod tests {
     #[test]
     fn output_scrolls_when_the_terminal_is_full() {
         let mut terminal = Terminal::new(20, 4);
-        let mut screen = Screen::new(&mut terminal, (20, 4), true);
+        let mut screen = Screen::new(&mut terminal, (20, 4), Ink::plain(true));
         screen.draw(vec![], lines(&["> "]), None).unwrap();
         for text in ["1", "2", "3", "4", "5"] {
             screen.draw(lines(&[text]), lines(&["> "]), None).unwrap();
@@ -294,7 +290,7 @@ mod tests {
     #[test]
     fn a_part_taller_than_the_terminal_shows_its_end() {
         let mut terminal = Terminal::new(20, 3);
-        let mut screen = Screen::new(&mut terminal, (20, 3), true);
+        let mut screen = Screen::new(&mut terminal, (20, 3), Ink::plain(true));
         let live = lines(&["1", "2", "3", "4", "5"]);
         screen
             .draw(vec![], live, Some(Cursor { row: 4, column: 1 }))
@@ -306,7 +302,7 @@ mod tests {
     #[test]
     fn full_rows_keep_their_last_character() {
         let mut terminal = Terminal::new(5, 4);
-        let mut screen = Screen::new(&mut terminal, (5, 4), true);
+        let mut screen = Screen::new(&mut terminal, (5, 4), Ink::plain(true));
         screen
             .draw(lines(&["12345"]), lines(&["abcde", "x"]), None)
             .unwrap();
@@ -320,7 +316,7 @@ mod tests {
         terminal
             .parser
             .process(b"shell\r\n0123456789\r\nabcdefghijkl");
-        let mut screen = Screen::new(&mut terminal, (12, 10), true);
+        let mut screen = Screen::new(&mut terminal, (12, 10), Ink::plain(true));
         screen.drawn = lines(&["0123456789", "abcdefghijkl"]);
         screen.cursor_row = 1;
         screen.cursor = Some(Cursor { row: 1, column: 12 });
@@ -332,7 +328,7 @@ mod tests {
     #[test]
     fn nothing_is_sent_when_nothing_changed() {
         let mut out = Vec::new();
-        let mut screen = Screen::new(&mut out, (20, 5), true);
+        let mut screen = Screen::new(&mut out, (20, 5), Ink::plain(true));
         let cursor = Some(Cursor { row: 0, column: 1 });
         screen.draw(vec![], lines(&["a"]), cursor).unwrap();
         screen.draw(vec![], lines(&["a"]), cursor).unwrap();

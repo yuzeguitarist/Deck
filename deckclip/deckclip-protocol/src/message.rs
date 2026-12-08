@@ -101,6 +101,8 @@ pub mod cmd {
 
     /// Answers a message; events carry the answer as it is written.
     pub const CHAT_SEND: &str = "chat.send";
+    /// Gets the model ready while a message is being written.
+    pub const CHAT_PREPARE: &str = "chat.prepare";
     pub const CHAT_APPROVE: &str = "chat.approve";
     pub const CHAT_STOP: &str = "chat.stop";
     pub const CHAT_LIST: &str = "chat.list";
@@ -108,6 +110,8 @@ pub mod cmd {
     pub const CHAT_RENAME: &str = "chat.rename";
     pub const CHAT_DELETE: &str = "chat.delete";
     pub const CHAT_COMPACT: &str = "chat.compact";
+    /// The clip that was copied last, to begin a chat with.
+    pub const CHAT_NEWEST: &str = "chat.newest";
     /// What the person wrote in their newest chats.
     pub const CHAT_PROMPTS: &str = "chat.prompts";
     /// The current clipboard, or a file's bytes, as something to attach to a message.

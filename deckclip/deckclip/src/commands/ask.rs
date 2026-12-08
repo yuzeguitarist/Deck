@@ -10,9 +10,9 @@ use crate::cli::{AiAction, ChatArgs, Format, Permissions};
 use crate::deck::{self, Answer, Approval, Attachment, Turn, TurnEvent, Verdict};
 use crate::markdown;
 use crate::output::{self, Ending, Exit};
-use crate::term::{Color, Line, Screen, Style};
+use crate::term::{Color, Line, Screen, Style, Theme};
 use crate::text::{app, chat};
-use crate::ui::{approval_lines, AnswerView, TICK};
+use crate::ui::{approval_lines, AnswerView, FRAME};
 
 pub async fn run(deck: &DeckClient, args: ChatArgs, as_json: bool) -> Result<()> {
     let how = Printing {
@@ -145,7 +145,7 @@ fn described(answer: &Value, denied: &[String]) -> Value {
 async fn follow(deck: &DeckClient, turn: &Turn, show: &mut Show) -> Result<(Value, Vec<String>)> {
     let mut exchange = deck::send(deck, turn).await?;
     let mut denied = Vec::new();
-    let mut clock = tokio::time::interval(TICK);
+    let mut clock = tokio::time::interval(FRAME);
     let interrupted = tokio::signal::ctrl_c();
     tokio::pin!(interrupted);
     loop {
@@ -174,7 +174,7 @@ async fn follow(deck: &DeckClient, turn: &Turn, show: &mut Show) -> Result<(Valu
                 if verdict == Verdict::Deny {
                     denied.push(approval.call.title.clone());
                 }
-                deck::approve(deck, &approval.call.call, verdict).await?;
+                deck::approve(deck, &approval.call.call, verdict, None).await?;
             }
             Some(event) => show.take(&event),
             None => {}
@@ -287,7 +287,7 @@ impl Show {
 /// An answer that is complete: formatted for people, as the model wrote it for programs.
 pub fn print_answer(text: &str) {
     if io::stdout().is_terminal() {
-        for line in markdown::render(text, columns().min(100)) {
+        for line in markdown::render(text, columns().min(100), Theme::default()) {
             output::print(&line);
         }
     } else {
@@ -368,7 +368,7 @@ pub async fn answer_quietly(deck: &DeckClient, turn: &Turn) -> Result<Answer> {
         match TurnEvent::read(exchange.next().await?)? {
             Some(TurnEvent::Done(answer)) => return Ok(answer),
             Some(TurnEvent::Approval(approval)) => {
-                deck::approve(deck, &approval.call.call, Verdict::Deny).await?;
+                deck::approve(deck, &approval.call.call, Verdict::Deny, None).await?;
             }
             _ => {}
         }

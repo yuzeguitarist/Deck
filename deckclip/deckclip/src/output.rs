@@ -6,7 +6,7 @@ use std::time::Duration;
 use deckclip_core::DeckError;
 use serde_json::{json, Value};
 
-use crate::term::{colors, harmless, Color, Line, Style};
+use crate::term::{colors, harmless, Color, Ink, Line, Style};
 use crate::text::{app, Text};
 
 /// How deckclip ends. Scripts can tell the reasons apart.
@@ -125,13 +125,13 @@ pub fn report(error: &anyhow::Error, as_json: bool) {
 /// Prints a line to standard error, where it does not get into what a pipe carries on.
 pub fn note(line: &Line) {
     let mut out = String::new();
-    line.write(&mut out, colors() && io::stderr().is_terminal());
+    line.write(&mut out, Ink::plain(colors() && io::stderr().is_terminal()));
     eprintln!("{out}");
 }
 
 pub fn print(line: &Line) {
     let mut out = String::new();
-    line.write(&mut out, colors() && io::stdout().is_terminal());
+    line.write(&mut out, Ink::plain(colors() && io::stdout().is_terminal()));
     put(&(out + "\n"));
 }
 

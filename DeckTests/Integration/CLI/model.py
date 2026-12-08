@@ -3,8 +3,10 @@
   search WORDS    calls search_clipboard and reports what it found
   delete ID       calls delete_clipboard, which needs the person's yes
   tool NAME JSON  calls any tool and repeats what it returned
+  script CODE     runs a script and repeats what it returned
   slowly COUNT    writes that many words bit by bit, 400 if left out
   markdown        writes one of everything
+  think SECONDS   says nothing for so long
   fail            fails
   anything else   is repeated
 
@@ -13,6 +15,7 @@ The model named stand-in-vision is sent pictures and says which it got.
 
 import http.server
 import json
+import re
 import sys
 import time
 
@@ -46,7 +49,10 @@ def question(messages):
     content = next(m["content"] for m in reversed(messages) if m["role"] == "user") or ""
     parts = content if isinstance(content, list) else [{"type": "text", "text": content}]
     text = "".join(part["text"] for part in parts if part["type"] == "text")
-    return text.split("\n\n<deck_context>")[0], [part["image_url"]["url"] for part in parts if part["type"] == "image_url"]
+    text = text.split("\n\n<deck_context>")[0]
+    if text.startswith(("script ", "tool ")):
+        text = re.split(r"\n\n(?:Attached:|Attachment #1:)\n", text)[0]
+    return text, [part["image_url"]["url"] for part in parts if part["type"] == "image_url"]
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -79,11 +85,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         delay = 0.004
         if messages[-1]["role"] == "tool":
             result = messages[-1]["content"]
-            try:
-                count = json.loads(result).get("count")
-            except (ValueError, AttributeError):
-                count = None
-            if words[:1] == ["tool"]:
+            count = result.count("item_id: ") if words[:1] == ["search"] else None
+            if words[:1] in (["tool"], ["script"]):
                 text = result
             else:
                 text = f"I found {count} clips." if count is not None else f"The tool said: {result[:160]}"
@@ -97,6 +100,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             _, name, arguments = asked.split("\n")[0].split(maxsplit=2)
             tool = (name, json.loads(arguments))
             text = ""
+        elif words[:1] == ["script"]:
+            tool = ("run_script", {"code": asked.split(maxsplit=1)[1]})
+            text = ""
         elif words[:1] == ["slowly"]:
             count = int(words[1]) if words[1:] and words[1].isdigit() else 400
             text = " ".join(f"word{index}" for index in range(1, count))
@@ -107,6 +113,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         else:
             text = f"You said: {asked.strip()}" + "".join(f"\n\nI see {picture[:26]}" for picture in pictures)
 
+        if asked.startswith("think "):
+            time.sleep(float(asked.split()[1]))
         if not request.get("stream"):
             message = {"role": "assistant", "content": text}
             return self.answer_json({"choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})

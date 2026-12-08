@@ -5,18 +5,7 @@ use std::fmt::Write;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// The terminal's own sixteen colours, so text fits whatever theme it uses, and the greys of the
-/// 256-colour palette for backgrounds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Color {
-    Red,
-    Green,
-    Yellow,
-    Magenta,
-    Cyan,
-    /// 0 is black, 23 almost white.
-    Grey(u8),
-}
+use super::color::{Color, Ink, MUTED};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Style {
@@ -27,6 +16,7 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
+    pub inverse: bool,
 }
 
 impl Style {
@@ -38,6 +28,7 @@ impl Style {
         italic: false,
         underline: false,
         strike: false,
+        inverse: false,
     };
     pub const BOLD: Style = Style {
         bold: true,
@@ -73,32 +64,32 @@ impl Style {
             italic: self.italic || other.italic,
             underline: self.underline || other.underline,
             strike: self.strike || other.strike,
+            inverse: self.inverse || other.inverse,
         }
     }
 
-    fn write(self, out: &mut String) {
+    fn write(self, out: &mut String, ink: Ink) {
         out.push_str("\x1b[0");
+        // A colour that is known to be readable instead of half of whatever the text has.
+        let is_muted = self.dim && self.color.is_none() && ink.ground.is_some();
         for (on, code) in [
             (self.bold, 1),
-            (self.dim, 2),
+            (self.dim && !is_muted, 2),
             (self.italic, 3),
             (self.underline, 4),
+            (self.inverse, 7),
             (self.strike, 9),
         ] {
             if on {
                 let _ = write!(out, ";{code}");
             }
         }
-        for (color, base) in [(self.color, 30), (self.background, 40)] {
-            let _ = match color {
-                None => Ok(()),
-                Some(Color::Red) => write!(out, ";{}", base + 1),
-                Some(Color::Green) => write!(out, ";{}", base + 2),
-                Some(Color::Yellow) => write!(out, ";{}", base + 3),
-                Some(Color::Magenta) => write!(out, ";{}", base + 5),
-                Some(Color::Cyan) => write!(out, ";{}", base + 6),
-                Some(Color::Grey(level)) => write!(out, ";{};5;{}", base + 8, 232 + level.min(23)),
-            };
+        let color = self.color.or(is_muted.then_some(Color::Tone(MUTED)));
+        if let Some(color) = color.or(ink.paints.then_some(Color::Tone(100))) {
+            ink.text(color, out);
+        }
+        if let Some(color) = self.background.or(ink.paints.then_some(Color::Tone(0))) {
+            ink.behind(color, out);
         }
         out.push('m');
     }
@@ -108,13 +99,25 @@ impl Style {
 pub struct Span {
     pub text: String,
     pub style: Style,
-    /// Where a click on the text leads.
+    /// Where a click on the text leads: an address, or `deck:` and what deckclip then does.
     pub link: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Line {
     pub spans: Vec<Span>,
+    pub follows: Follows,
+    /// Cells at the start that are not text: an indent, or the edge of a box.
+    pub margin: usize,
+}
+
+/// How a row belongs to the one above it, so that what was wrapped is copied as it was written.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Follows {
+    #[default]
+    LineBreak,
+    Space,
+    Nothing,
 }
 
 /// How many cells a text takes.
@@ -211,7 +214,9 @@ impl Line {
         if self.width() <= limit {
             return self;
         }
-        let mut line = Line::new();
+        let mut line = Line::new()
+            .following(self.follows)
+            .behind_margin(self.margin);
         let mut room = limit.saturating_sub(1);
         for span in self.spans {
             let mut part = String::new();
@@ -237,6 +242,77 @@ impl Line {
         line
     }
 
+    pub fn following(mut self, follows: Follows) -> Line {
+        self.follows = follows;
+        self
+    }
+
+    pub fn behind_margin(mut self, margin: usize) -> Line {
+        self.margin = margin;
+        self
+    }
+
+    /// What is in the cells from `start` to before `end`. Half of a wide character is a space.
+    pub fn cells(&self, start: usize, end: usize) -> Line {
+        let mut part = Line::new();
+        let mut at = 0;
+        for span in &self.spans {
+            let mut text = String::new();
+            for cluster in span.text.graphemes(true) {
+                let (from, to) = (at, at + width(cluster));
+                at = to;
+                if to <= start || from >= end {
+                    // Zero-width characters stay with the preceding character.
+                    if from == to && from > start && from < end {
+                        text.push_str(cluster);
+                    }
+                } else if from >= start && to <= end {
+                    text.push_str(cluster);
+                } else {
+                    text.push_str(&" ".repeat(to.min(end) - from.max(start)));
+                }
+            }
+            part.push_linked(text, span.style, span.link.as_deref());
+        }
+        part
+    }
+
+    /// The line with `other` in place of what was in its cells from `column` on.
+    pub fn with(self, column: usize, other: Line) -> Line {
+        let end = column + other.width();
+        let mut line = self.cells(0, column).filled(column, None);
+        line.append(other);
+        line.append(self.cells(end, usize::MAX));
+        line
+    }
+
+    /// The line with every style changed.
+    pub fn styled_by(mut self, change: impl Fn(Style) -> Style) -> Line {
+        for span in &mut self.spans {
+            span.style = change(span.style);
+        }
+        self
+    }
+
+    /// The line with empty cells before it.
+    pub fn after(self, cells: usize) -> Line {
+        let (follows, margin) = (self.follows, self.margin);
+        let mut line = Line::from(" ".repeat(cells));
+        line.append(self);
+        line.following(follows).behind_margin(margin + cells)
+    }
+
+    /// Where a click on this cell leads.
+    pub fn link_at(&self, column: usize) -> Option<&str> {
+        let mut at = 0;
+        self.spans.iter().find_map(|span| {
+            let start = at;
+            at += width(&span.text);
+            let is_hit = (start..at).contains(&column);
+            span.link.as_deref().filter(|_| is_hit)
+        })
+    }
+
     pub fn without_trailing_space(mut self) -> Line {
         while let Some(last) = self.spans.last_mut() {
             let kept = last.text.trim_end().len();
@@ -255,23 +331,27 @@ impl Line {
         Wrapper::new(limit, indent).wrap(self)
     }
 
-    /// Escape sequences and text. Without `colors` only the text.
-    pub fn write(&self, out: &mut String, colors: bool) {
+    /// Escape sequences and text. Without colours only the text.
+    pub fn write(&self, out: &mut String, ink: Ink) {
         let mut current = Style::PLAIN;
         for span in &self.spans {
-            if colors && span.style != current {
-                span.style.write(out);
+            if ink.colors && (span.style != current || ink.paints) {
+                span.style.write(out, ink);
                 current = span.style;
             }
             match &span.link {
                 // An address that could end the sequence early is not one to click.
-                Some(link) if colors && !link.chars().any(char::is_control) => {
+                Some(link)
+                    if ink.colors
+                        && !link.starts_with("deck:")
+                        && !link.chars().any(char::is_control) =>
+                {
                     let _ = write!(out, "\x1b]8;;{link}\x1b\\{}\x1b]8;;\x1b\\", span.text);
                 }
                 _ => out.push_str(&span.text),
             }
         }
-        if current != Style::PLAIN {
+        if current != Style::PLAIN || ink.paints {
             out.push_str("\x1b[0m");
         }
     }
@@ -304,6 +384,8 @@ struct Wrapper<'a> {
     /// The word being read: its pieces, and its width.
     word: Vec<Span>,
     word_width: usize,
+    /// Whether the row ends at a space that no longer fits on it.
+    drops_space: bool,
 }
 
 impl<'a> Wrapper<'a> {
@@ -317,11 +399,13 @@ impl<'a> Wrapper<'a> {
             row_width: 0,
             word: Vec::new(),
             word_width: 0,
+            drops_space: false,
         }
     }
 
     fn wrap(mut self, line: Line) -> Vec<Line> {
         let mut previous = "";
+        self.row.follows = line.follows;
         for span in &line.spans {
             for cluster in span.text.graphemes(true) {
                 let is_space = cluster.trim().is_empty();
@@ -382,7 +466,9 @@ impl<'a> Wrapper<'a> {
         if self.row_width + self.word_width > self.limit {
             self.word.clear();
             self.word_width = 0;
+            self.drops_space = true;
             self.next_row();
+            self.drops_space = false;
         } else {
             self.place();
         }
@@ -398,7 +484,14 @@ impl<'a> Wrapper<'a> {
 
     fn next_row(&mut self) {
         let row = std::mem::replace(&mut self.row, self.indent.clone());
-        self.rows.push(row.without_trailing_space());
+        let width = row.width();
+        let row = row.without_trailing_space();
+        self.row.follows = if self.drops_space || row.width() < width {
+            Follows::Space
+        } else {
+            Follows::Nothing
+        };
+        self.rows.push(row);
         self.row_width = self.indent.width();
     }
 }
@@ -413,6 +506,7 @@ fn is_ideograph(cluster: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::color::Ground;
     use super::*;
 
     fn rows(text: &str, limit: usize) -> Vec<String> {
@@ -482,13 +576,60 @@ mod tests {
     }
 
     #[test]
+    fn rows_know_how_they_follow_the_one_above() {
+        let follows = |text: &str, limit| {
+            let rows = Line::from(text).wrapped(limit, &Line::new());
+            rows.iter().map(|row| row.follows).collect::<Vec<_>>()
+        };
+        use Follows::{LineBreak, Nothing, Space};
+        assert_eq!(follows("one two three", 5), [LineBreak, Space, Space]);
+        assert_eq!(follows("two words", 4), [LineBreak, Space, Nothing]);
+        assert_eq!(follows("今天天气", 4), [LineBreak, Nothing]);
+    }
+
+    #[test]
+    fn parts_are_cut_out_and_put_in_by_cell() {
+        let line = Line::from("a剪贴b");
+        assert_eq!(line.cells(0, 3).text(), "a剪");
+        assert_eq!(line.cells(2, 4).text(), "  ");
+        assert_eq!(line.clone().with(1, Line::from("xy")).text(), "axy贴b");
+        assert_eq!(line.clone().with(2, Line::from("z")).text(), "a z贴b");
+        assert_eq!(line.with(8, Line::from("z")).text(), "a剪贴b  z");
+    }
+
+    #[test]
+    fn muted_text_has_a_colour_where_the_background_is_known() {
+        let ground = Ground {
+            background: [0.0; 3],
+            text: [1.0; 3],
+            is_exact: true,
+        };
+        let ink = Ink {
+            colors: true,
+            ground: Some(ground),
+            paints: false,
+        };
+        let written = |ink| {
+            let mut out = String::new();
+            Line::styled("x", Style::DIM).write(&mut out, ink);
+            out
+        };
+        assert_eq!(written(ink), "\x1b[0;38;2;153;153;153mx\x1b[0m");
+        let painted = written(Ink {
+            paints: true,
+            ..ink
+        });
+        assert_eq!(painted, "\x1b[0;38;2;153;153;153;48;2;0;0;0mx\x1b[0m");
+    }
+
+    #[test]
     fn escape_sequences_in_text_are_shown_not_sent() {
         let line = Line::from("a\x1b]52;c;ZXZpbA==\x07b\tc\u{9b}2J");
         assert_eq!(line.text(), "a␛]52;c;ZXZpbA==␇b    c\u{FFFD}2J");
         let mut linked = Line::new();
         linked.push_linked("x", Style::PLAIN, Some("https://a\x1b\\\x1b[2J"));
         let mut out = String::new();
-        linked.write(&mut out, true);
+        linked.write(&mut out, Ink::plain(true));
         assert_eq!(out, "x");
     }
 
@@ -497,13 +638,13 @@ mod tests {
         let mut line = Line::new();
         line.push_linked("site", Style::DIM, Some("https://deckclip.app"));
         let mut out = String::new();
-        line.write(&mut out, true);
+        line.write(&mut out, Ink::plain(true));
         assert_eq!(
             out,
             "\x1b[0;2m\x1b]8;;https://deckclip.app\x1b\\site\x1b]8;;\x1b\\\x1b[0m"
         );
         let mut plain = String::new();
-        line.write(&mut plain, false);
+        line.write(&mut plain, Ink::default());
         assert_eq!(plain, "site");
     }
 }

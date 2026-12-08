@@ -6,10 +6,12 @@ use std::ops::Range;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::input_layout::InputLayout;
+use super::slash;
+use super::transcript::Unit;
 use crate::deck::Attachment;
-use crate::term::{Color, Cursor, Line, Style};
+use crate::term::{Color, Cursor, Line, Style, Theme};
 use crate::text::chat;
-use crate::ui::Field;
+use crate::ui::{word_at, Field};
 
 /// A paste longer than this becomes a mark.
 const LONG_PASTE: usize = 800;
@@ -42,6 +44,10 @@ pub struct Composer {
     is_looking: bool,
     /// The column the cursor was in when it began to move up or down.
     column: Option<usize>,
+    /// The first row that is shown.
+    top: usize,
+    /// What the mouse began to select, to select more of the same.
+    pressed: Option<(Range<usize>, Unit)>,
 }
 
 impl Draft {
@@ -75,6 +81,8 @@ impl Composer {
             looking_at: None,
             is_looking: false,
             column: None,
+            top: 0,
+            pressed: None,
         }
     }
 
@@ -113,7 +121,7 @@ impl Composer {
         });
     }
 
-    fn draft(&self) -> Draft {
+    pub fn draft(&self) -> Draft {
         Draft {
             text: self.field.text().to_string(),
             marks: self.marks.clone(),
@@ -202,32 +210,92 @@ impl Composer {
             self.column = None;
             self.is_looking = false;
         }
-        let modified = key.modifiers.contains(KeyModifiers::CONTROL)
-            || key.modifiers.contains(KeyModifiers::ALT);
+        let selects = key.modifiers.contains(KeyModifiers::SHIFT);
+        let is_plain = (key.modifiers - KeyModifiers::SHIFT).is_empty();
         match key.code {
-            KeyCode::Up => self.move_up(width),
-            KeyCode::Down => self.move_down(width),
-            KeyCode::Char('p') if modified => self.look_back(),
-            KeyCode::Char('n') if modified => self.look_forward(),
+            KeyCode::Up if is_plain => self.move_up(width, selects),
+            KeyCode::Down if is_plain => self.move_down(width, selects),
             KeyCode::Enter => self.field.insert("\n"),
-            KeyCode::Char('j') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char('j') if key.modifiers == KeyModifiers::CONTROL => {
                 self.field.insert("\n");
             }
-            KeyCode::Left if !modified => match self.mark_before() {
-                Some(mark) => self.field.move_to(mark.start),
+            KeyCode::Left if is_plain && self.can_step() => match self.mark_before() {
+                Some(mark) => self.field.move_to(mark.start, selects),
                 None => return self.field.press(key),
             },
-            KeyCode::Right if !modified => match self.mark_after() {
-                Some(mark) => self.field.move_to(mark.end),
+            KeyCode::Right if is_plain && self.can_step() => match self.mark_after() {
+                Some(mark) => self.field.move_to(mark.end, selects),
                 None => return self.field.press(key),
             },
-            KeyCode::Backspace if !modified => match self.mark_before() {
-                Some(mark) => self.field.delete_back_to(mark.start),
-                None => return self.field.press(key),
-            },
+            KeyCode::Backspace if is_plain && self.field.selection().is_none() => {
+                match self.mark_before() {
+                    Some(mark) => self.field.delete_back_to(mark.start),
+                    None => return self.field.press(key),
+                }
+            }
             _ => return self.field.press(key),
         }
         true
+    }
+
+    /// Whether an arrow moves the cursor, and does not only leave a selection.
+    fn can_step(&self) -> bool {
+        self.field.selection().is_none()
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        self.field.selection().map(|range| &self.text()[range])
+    }
+
+    /// Deletes what is selected.
+    pub fn delete_selected(&mut self) {
+        self.field
+            .press(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE));
+    }
+
+    /// The mouse was pressed at a place in the rows that are shown.
+    pub fn click(&mut self, row: usize, column: usize, width: usize, unit: Unit) {
+        let offset = self.offset_at(row, column, width);
+        let range = match unit {
+            Unit::Character => offset..offset,
+            Unit::Word => word_at(self.text(), offset),
+            Unit::Line => {
+                let start = self.text()[..offset].rfind('\n').map_or(0, |at| at + 1);
+                let end = self.text()[offset..].find('\n');
+                start..end.map_or(self.text().len(), |at| offset + at)
+            }
+        };
+        self.column = None;
+        self.field.select(range.clone());
+        self.pressed = Some((range, unit));
+    }
+
+    /// The mouse moved there with its button down.
+    pub fn drag(&mut self, row: usize, column: usize, width: usize) {
+        let offset = self.offset_at(row, column, width);
+        let Some((first, unit)) = self.pressed.clone() else {
+            return;
+        };
+        let here = match unit {
+            Unit::Word => word_at(self.text(), offset),
+            _ => offset..offset,
+        };
+        self.field.select(if here.start < first.start {
+            first.end..here.start
+        } else {
+            first.start..here.end.max(first.end)
+        });
+    }
+
+    fn offset_at(&self, row: usize, column: usize, width: usize) -> usize {
+        let layout = InputLayout::new(self.text(), width);
+        let row = (self.top + row).min(layout.rows.len() - 1);
+        let offset = layout.offset(row, column);
+        // Inline tokens are selected and deleted as a unit.
+        let mark = self
+            .marked_ranges()
+            .find(|mark| mark.start < offset && offset < mark.end);
+        mark.map_or(offset, |mark| mark.end)
     }
 
     fn mark_before(&self) -> Option<Range<usize>> {
@@ -248,26 +316,32 @@ impl Composer {
         self.marks.iter().filter_map(found)
     }
 
-    fn move_up(&mut self, width: usize) {
+    fn move_up(&mut self, width: usize, selects: bool) {
         let layout = InputLayout::new(self.field.text(), width);
         let (row, column) = layout.position(self.field.cursor());
+        if selects && row == 0 {
+            return self.field.move_to(0, true);
+        }
         if row == 0 || self.is_looking {
             return self.look_back();
         }
         let column = *self.column.get_or_insert(column);
         let offset = layout.offset(row - 1, column);
-        self.field.move_to(offset);
+        self.field.move_to(offset, selects);
     }
 
-    fn move_down(&mut self, width: usize) {
+    fn move_down(&mut self, width: usize, selects: bool) {
         let layout = InputLayout::new(self.field.text(), width);
         let (row, column) = layout.position(self.field.cursor());
+        if selects && row + 1 == layout.rows.len() {
+            return self.field.move_to(self.field.text().len(), true);
+        }
         if row + 1 == layout.rows.len() || self.is_looking {
             return self.look_forward();
         }
         let column = *self.column.get_or_insert(column);
         let offset = layout.offset(row + 1, column);
-        self.field.move_to(offset);
+        self.field.move_to(offset, selects);
     }
 
     /// Shows the message before the one that is shown.
@@ -305,39 +379,62 @@ impl Composer {
 
     // ─── Drawing ───
 
+    /// How many rows the text takes.
+    pub fn height(&self, width: usize) -> usize {
+        InputLayout::new(self.field.text(), width).rows.len()
+    }
+
     /// The rows around the cursor, at most `height`, and where the cursor is in them.
-    pub fn lines(&self, width: usize, height: usize) -> (Vec<Line>, Cursor) {
+    pub fn lines(&mut self, width: usize, height: usize, theme: Theme) -> (Vec<Line>, Cursor) {
         let text = self.field.text();
         let layout = InputLayout::new(text, width);
         let (cursor_row, column) = layout.position(self.field.cursor());
-        let first = (cursor_row + 1).saturating_sub(height);
-        let marks: Vec<Range<usize>> = self.marked_ranges().collect();
-        let shown = layout.rows.iter().skip(first).take(height);
-        let lines = shown.map(|row| line(text, row, &marks)).collect();
+        self.top = self
+            .top
+            .clamp((cursor_row + 1).saturating_sub(height), cursor_row)
+            .min(layout.rows.len().saturating_sub(height));
+        let mut marks: Vec<Range<usize>> = self.marked_ranges().collect();
+        // A command is told from a message as soon as it is one.
+        marks.extend(slash::name_in(text));
+        let selected = self.field.selection();
+        let shown = layout.rows.iter().skip(self.top).take(height);
+        let lines = shown.map(|row| line(text, row, &marks, selected.as_ref(), theme));
         let cursor = Cursor {
-            row: cursor_row - first,
+            row: cursor_row - self.top,
             column,
         };
-        (lines, cursor)
+        (lines.collect(), cursor)
     }
 }
 
-/// A row with its marks set off from the text.
-fn line(text: &str, row: &Range<usize>, marks: &[Range<usize>]) -> Line {
-    let mut line = Line::new();
-    let mut at = row.start;
-    let mut inside: Vec<&Range<usize>> = marks
-        .iter()
-        .filter(|mark| mark.start < row.end && mark.end > row.start)
-        .collect();
-    inside.sort_by_key(|mark| mark.start);
-    for mark in inside {
-        let (start, end) = (mark.start.max(at), mark.end.min(row.end));
-        line.push(&text[at..start], Style::PLAIN);
-        line.push(&text[start..end], Style::color(Color::Cyan));
-        at = end;
+/// A row with its marks and what is selected set off from the text.
+fn line(
+    text: &str,
+    row: &Range<usize>,
+    marks: &[Range<usize>],
+    selected: Option<&Range<usize>>,
+    theme: Theme,
+) -> Line {
+    let mark_style = Style::color(Color::TEAL);
+    let mut edges = vec![row.start, row.end];
+    for range in marks.iter().chain(selected) {
+        edges.extend([range.start, range.end]);
     }
-    line.push(&text[at..row.end], Style::PLAIN);
+    edges.retain(|edge| (row.start..=row.end).contains(edge));
+    edges.sort_unstable();
+    let mut line = Line::new();
+    for part in edges.windows(2) {
+        let is_in = |range: &Range<usize>| range.contains(&part[0]);
+        let mut style = Style::PLAIN;
+        if marks.iter().any(is_in) {
+            style = mark_style;
+        }
+        if selected.is_some_and(is_in) {
+            style.background = theme.marked;
+            style.inverse = theme.marked.is_none();
+        }
+        line.push(&text[part[0]..part[1]], style);
+    }
     line
 }
 
@@ -424,6 +521,22 @@ mod tests {
     }
 
     #[test]
+    fn the_mouse_sets_the_cursor_and_selects() {
+        let mut composer = Composer::new();
+        composer.paste("one two three\nfour");
+        composer.lines(8, 3, Theme::default());
+        composer.click(1, 2, 8, Unit::Character);
+        press(&mut composer, KeyCode::Char('x'));
+        assert_eq!(composer.text(), "one two thxree\nfour");
+        composer.click(0, 5, 8, Unit::Word);
+        assert_eq!(composer.selected_text(), Some("two"));
+        composer.drag(0, 0, 8);
+        assert_eq!(composer.selected_text(), Some("one two"));
+        composer.delete_selected();
+        assert_eq!(composer.text(), " thxree\nfour");
+    }
+
+    #[test]
     fn signs_count_at_the_start_of_a_word() {
         let mut composer = Composer::new();
         type_text(&mut composer, "mail a@b or @inv");
@@ -438,7 +551,7 @@ mod tests {
     fn tall_messages_show_the_part_around_the_cursor() {
         let mut composer = Composer::new();
         composer.paste("1\n2\n3\n4\n5");
-        let (lines, cursor) = composer.lines(20, 3);
+        let (lines, cursor) = composer.lines(20, 3, Theme::default());
         let texts: Vec<String> = lines.iter().map(Line::text).collect();
         assert_eq!(texts, ["3", "4", "5"]);
         assert_eq!(cursor, Cursor { row: 2, column: 1 });

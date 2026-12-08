@@ -6,6 +6,7 @@ pub mod app;
 pub mod chat;
 pub mod clips;
 pub mod help;
+pub mod home;
 pub mod mcp;
 
 use std::fmt::{self, Display};
@@ -163,6 +164,7 @@ mod tests {
             chat::ALL,
             clips::ALL,
             help::ALL,
+            home::ALL,
             mcp::ALL,
         ]
         .concat()

@@ -1,33 +1,91 @@
-//! Markdown as lines. Text starts at the left edge and code has nothing around it, so what is
-//! copied from the terminal can be used as it is.
+//! Markdown as lines. Printed text starts at the left edge and its code has nothing around it, so
+//! what the terminal copies can be used as it is. On a page that deckclip copies from itself, code
+//! is in a box.
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use super::highlight::{highlight, Language};
 use super::table::Table;
-use crate::term::{Color, Line, Style};
+use crate::term::{Color, Line, Style, Theme};
+use crate::text::chat;
 
-const CODE: Style = Style::color(Color::Cyan);
+const CODE: Style = Style::color(Color::ROSE);
+
+/// The link that copies the code below it.
+pub const COPY_CODE: &str = "deck:copy-code";
 
 pub(super) fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
 /// `source` as lines of at most `width` cells.
-pub fn render(source: &str, width: usize) -> Vec<Line> {
-    let mut renderer = Renderer::new(width);
+pub fn render(source: &str, width: usize, theme: Theme) -> Vec<Line> {
+    let mut renderer = Renderer::new(width, theme);
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
         renderer.read(event, &source[range]);
     }
     renderer.lines
 }
 
+/// The code blocks in `source`, as they were written.
+pub fn code_blocks(source: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open = None;
+    for event in Parser::new_ext(source, options()) {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => open = Some(String::new()),
+            Event::End(TagEnd::CodeBlock) => blocks.extend(open.take()),
+            Event::Text(text) => {
+                if let Some(code) = &mut open {
+                    code.push_str(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
+}
+
 /// Code as it was written, in colour. Only lines wider than the terminal are broken.
-pub(super) fn code_lines(language: Language, code: &str, width: usize) -> Vec<Line> {
-    let lines = highlight(language, code).into_iter();
+pub(super) fn code_lines(language: Language, code: &str, width: usize, theme: Theme) -> Vec<Line> {
+    let edge = if theme.message.is_some() { EDGE } else { 0 };
+    let room = width.saturating_sub(2 * edge).max(2);
+    let mut lines = Vec::new();
+    for line in highlight(language, code) {
+        for row in line.wrapped(room, &Line::new()) {
+            let follows = row.follows;
+            let mut boxed = Line::from(" ".repeat(edge));
+            boxed.append(row);
+            if edge > 0 {
+                boxed = boxed.filled(width, theme.message);
+            }
+            lines.push(boxed.following(follows).behind_margin(edge));
+        }
+    }
     lines
-        .flat_map(|line| line.wrapped(width, &Line::new()))
-        .collect()
+}
+
+/// Cells between the edge of a box and the code in it.
+const EDGE: usize = 2;
+
+/// The first row of a box around code: what language it is, and a way to copy it.
+pub(super) fn code_top(info: &str, width: usize, theme: Theme) -> Option<Line> {
+    theme.message?;
+    let name = info.split([' ', ',', '{']).next().unwrap_or_default();
+    let copy = chat::COPY.get();
+    let copy_at = width.saturating_sub(crate::term::width(copy) + EDGE);
+    let mut line = Line::styled(format!("{}{name}", " ".repeat(EDGE)), Style::DIM);
+    if copy_at > line.width() {
+        line = line.filled(copy_at, None);
+        line.push_linked(copy, Style::DIM, Some(COPY_CODE));
+    }
+    Some(line.filled(width, theme.message).behind_margin(width))
+}
+
+/// Its last row, half as high as the others.
+pub(super) fn code_bottom(width: usize, theme: Theme) -> Option<Line> {
+    let style = Style::color(theme.message?);
+    Some(Line::styled("▀".repeat(width), style).behind_margin(width))
 }
 
 /// A list or quote around the text being read.
@@ -48,21 +106,24 @@ enum ContainerKind {
 
 struct Renderer {
     width: usize,
+    theme: Theme,
     lines: Vec<Line>,
     containers: Vec<Container>,
     text: Line,
     styles: Vec<Style>,
     links: Vec<String>,
-    code: Option<(Language, String)>,
+    /// The language named at the start of a code block, and the code so far.
+    code: Option<(String, String)>,
     table: Option<Table>,
     /// Whether the next block starts after an empty line.
     needs_space: bool,
 }
 
 impl Renderer {
-    fn new(width: usize) -> Self {
+    fn new(width: usize, theme: Theme) -> Self {
         Self {
             width,
+            theme,
             lines: Vec::new(),
             containers: Vec::new(),
             text: Line::new(),
@@ -121,10 +182,7 @@ impl Renderer {
             Tag::Heading { level, .. } => {
                 self.space();
                 self.styles.push(if level <= HeadingLevel::H2 {
-                    Style::BOLD.with(Style {
-                        underline: level == HeadingLevel::H1,
-                        ..Style::PLAIN
-                    })
+                    Style::color(Color::TEAL).bold()
                 } else {
                     Style::BOLD
                 });
@@ -132,15 +190,19 @@ impl Renderer {
             Tag::BlockQuote(_) => {
                 self.space();
                 self.needs_space = false;
-                self.contain(ContainerKind::Quote, None, Line::styled("▎ ", Style::DIM));
+                self.contain(
+                    ContainerKind::Quote,
+                    None,
+                    Line::styled("▎ ", Style::color(Color::TEAL)),
+                );
             }
             Tag::CodeBlock(kind) => {
                 self.space();
-                let language = match &kind {
-                    CodeBlockKind::Fenced(info) => Language::named(info),
-                    CodeBlockKind::Indented => Language::Unknown,
+                let info = match &kind {
+                    CodeBlockKind::Fenced(info) => info.to_string(),
+                    CodeBlockKind::Indented => String::new(),
                 };
-                self.code = Some((language, String::new()));
+                self.code = Some((info, String::new()));
             }
             Tag::List(first) => {
                 // The text of the item the list belongs to comes first.
@@ -170,7 +232,7 @@ impl Renderer {
                 let indent = " ".repeat(crate::term::width(&marker));
                 self.contain(
                     ContainerKind::Item,
-                    Some(Line::styled(marker, Style::DIM)),
+                    Some(Line::styled(marker, Style::color(Color::TEAL))),
                     Line::from(indent),
                 );
             }
@@ -188,7 +250,7 @@ impl Renderer {
                 // An address written out is told from text by nothing else.
                 self.styles.push(Style {
                     underline: true,
-                    ..Style::PLAIN
+                    ..Style::color(Color::TEAL)
                 });
             }
             Tag::Table(alignment) => {
@@ -218,8 +280,12 @@ impl Renderer {
             }
             TagEnd::CodeBlock => {
                 let code = self.code.take();
-                if let Some((language, code)) = code.filter(|(_, code)| !code.is_empty()) {
-                    for row in code_lines(language, code.trim_end_matches('\n'), self.room()) {
+                if let Some((info, code)) = code.filter(|(_, code)| !code.is_empty()) {
+                    let (width, theme) = (self.room(), self.theme);
+                    let code = code.trim_end_matches('\n');
+                    let rows = code_top(&info, width, theme).into_iter();
+                    let rows = rows.chain(code_lines(Language::named(&info), code, width, theme));
+                    for row in rows.chain(code_bottom(width, theme)) {
                         self.put(row);
                     }
                 }
@@ -325,7 +391,11 @@ impl Renderer {
     /// Adds a row behind the marks of the lists and quotes it is in.
     fn put(&mut self, row: Line) {
         let mut line = Line::new();
+        let mut margin = row.margin;
         for container in &mut self.containers {
+            if container.marker.is_none() {
+                margin += container.indent.width();
+            }
             line.append(
                 container
                     .marker
@@ -333,8 +403,11 @@ impl Renderer {
                     .unwrap_or_else(|| container.indent.clone()),
             );
         }
+        let follows = row.follows;
         line.append(row);
-        self.lines.push(line);
+        // Behind a marker the indents before it are copied with it.
+        self.lines
+            .push(line.following(follows).behind_margin(margin));
     }
 
     fn space(&mut self) {
@@ -355,7 +428,32 @@ mod tests {
     use super::*;
 
     fn shown(source: &str, width: usize) -> Vec<String> {
-        render(source, width).iter().map(Line::text).collect()
+        render(source, width, Theme::default())
+            .iter()
+            .map(Line::text)
+            .collect()
+    }
+
+    /// A page that knows its background.
+    fn boxes() -> Theme {
+        Theme {
+            message: Some(Color::Tone(7)),
+            ..Theme::default()
+        }
+    }
+
+    #[test]
+    fn code_on_a_page_is_in_a_box_that_is_not_copied() {
+        let source = "- item\n\n  ```rust title\n  let a = 1;\n  ```";
+        let lines = render(source, 30, boxes());
+        let top = lines.iter().find(|line| line.text().contains("rust"));
+        let top = top.unwrap();
+        assert_eq!((top.width(), top.margin), (30, 30));
+        assert!((0..30).any(|column| top.link_at(column) == Some(COPY_CODE)));
+        let code = lines.iter().find(|line| line.text().contains("let"));
+        let code = code.unwrap();
+        assert_eq!(code.cells(code.margin, 30).text().trim_end(), "let a = 1;");
+        assert_eq!(code_blocks(source), ["let a = 1;\n"]);
     }
 
     #[test]
@@ -395,7 +493,7 @@ mod tests {
 
     #[test]
     fn emphasis_code_and_links_are_styled_not_spelled() {
-        let lines = render("a **b** `c` [d](https://e.example)", 60);
+        let lines = render("a **b** `c` [d](https://e.example)", 60, Theme::default());
         assert!(lines[0].text().starts_with("a b c d"));
         let style = |text: &str| {
             let span = lines[0].spans.iter().find(|span| span.text == text);
@@ -429,7 +527,7 @@ mod tests {
     fn nothing_is_wider_than_the_terminal() {
         let source = include_str!("sample.md");
         for width in [12, 20, 37, 80, 120] {
-            for line in render(source, width) {
+            for line in render(source, width, boxes()) {
                 assert!(line.width() <= width, "{:?} in {width}", line.text());
             }
         }

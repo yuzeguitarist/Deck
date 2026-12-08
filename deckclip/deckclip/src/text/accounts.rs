@@ -16,28 +16,28 @@ texts! {
         en: "Subscription", zh: "订阅", tw: "訂閱", ja: "サブスクリプション", ko: "구독", de: "Abo", fr: "Abonnement",
     }
     API_KEY {
-        en: "API key", zh: "API Key", tw: "API Key", ja: "API キー", ko: "API 키", de: "API-Schlüssel", fr: "Clé API",
+        en: "API key", zh: "API 密钥", tw: "API 金鑰", ja: "API キー", ko: "API 키", de: "API-Schlüssel", fr: "Clé API",
     }
     ON_THIS_MAC {
-        en: "On this Mac", zh: "在这台 Mac 上运行", tw: "在這台 Mac 上執行", ja: "この Mac で実行", ko: "이 Mac에서 실행", de: "Auf diesem Mac", fr: "Sur ce Mac",
+        en: "On this Mac", zh: "在此 Mac 上", tw: "在此 Mac 上", ja: "この Mac 上", ko: "이 Mac", de: "Auf diesem Mac", fr: "Sur ce Mac",
     }
     SIGNED_OUT {
-        en: "Signed out", zh: "登录已失效", tw: "登入已失效", ja: "サインアウト済み", ko: "로그아웃됨", de: "Abgemeldet", fr: "Déconnecté",
+        en: "Not signed in", zh: "未登录", tw: "未登入", ja: "未サインイン", ko: "로그인 안 됨", de: "Nicht angemeldet", fr: "Non connecté",
     }
     TOOL_MISSING {
-        en: "Its command-line tool is not installed", zh: "未安装对应的命令行工具", tw: "未安裝對應的命令列工具", ja: "コマンドラインツールが未インストール", ko: "명령줄 도구가 설치되지 않음", de: "Das Befehlszeilenprogramm fehlt", fr: "Son outil en ligne de commande n’est pas installé",
+        en: "Command-line tool not installed", zh: "未安装命令行工具", tw: "未安裝命令列工具", ja: "コマンドラインツール未インストール", ko: "명령어 라인 도구가 설치되지 않음", de: "Befehlszeilenprogramm nicht installiert", fr: "Outil de ligne de commande non installé",
     }
     UNREACHABLE {
-        en: "Cannot be reached", zh: "无法连接", tw: "無法連線", ja: "接続できません", ko: "연결할 수 없음", de: "Nicht erreichbar", fr: "Injoignable",
+        en: "Can’t connect", zh: "无法连接", tw: "無法連接", ja: "接続できません", ko: "연결할 수 없음", de: "Keine Verbindung", fr: "Connexion impossible",
     }
     NO_SUCH_ACCOUNT {
-        en: "There is no account called {0}. Use one of: {1}",
-        zh: "没有名为 {0} 的账户。可用：{1}",
-        tw: "沒有名為 {0} 的帳號。可用：{1}",
-        ja: "{0} というアカウントはありません。使えるもの: {1}",
-        ko: "{0}(이)라는 계정이 없습니다. 사용할 수 있는 이름: {1}",
-        de: "Es gibt kein Konto namens {0}. Möglich sind: {1}",
-        fr: "Aucun compte ne s’appelle {0}. Possibles : {1}",
+        en: "Can’t find an account named “{0}”. Available accounts: {1}",
+        zh: "找不到账户“{0}”。可用账户：{1}",
+        tw: "找不到帳號「{0}」。可用帳號：{1}",
+        ja: "「{0}」というアカウントが見つかりません。使用できるアカウント: {1}",
+        ko: "‘{0}’ 계정을 찾을 수 없습니다. 사용 가능한 계정: {1}",
+        de: "Das Konto „{0}“ wurde nicht gefunden. Verfügbare Konten: {1}",
+        fr: "Le compte « {0} » est introuvable. Comptes disponibles : {1}",
     }
 
     // ─── Connecting ───
@@ -45,94 +45,97 @@ texts! {
         en: "Connect {0}", zh: "连接 {0}", tw: "連接 {0}", ja: "{0} を接続", ko: "{0} 연결", de: "{0} verbinden", fr: "Connecter {0}",
     }
     CONNECTED {
-        en: "{0} is connected", zh: "已连接 {0}", tw: "已連接 {0}", ja: "{0} を接続しました", ko: "{0}에 연결됨", de: "{0} ist verbunden", fr: "{0} est connecté",
+        en: "{0} connected", zh: "已连接 {0}", tw: "已連接 {0}", ja: "{0} に接続しました", ko: "{0} 연결됨", de: "{0} verbunden", fr: "{0} connecté",
     }
     REMOVED {
-        en: "{0} removed from Deck", zh: "已从 Deck 移除 {0}", tw: "已從 Deck 移除 {0}", ja: "{0} を Deck から削除しました", ko: "Deck에서 {0} 제거됨", de: "{0} aus Deck entfernt", fr: "{0} retiré de Deck",
+        en: "{0} removed", zh: "已移除 {0}", tw: "已移除 {0}", ja: "{0} を削除しました", ko: "{0} 제거됨", de: "{0} entfernt", fr: "{0} supprimé",
     }
     CHECKING {
         en: "Checking {0}", zh: "正在检查 {0}", tw: "正在檢查 {0}", ja: "{0} を確認中", ko: "{0} 확인 중", de: "{0} wird geprüft", fr: "Vérification de {0}",
     }
     TRYING {
-        en: "Trying it out", zh: "正在验证", tw: "正在驗證", ja: "確認中", ko: "확인 중", de: "Wird ausprobiert", fr: "Essai en cours",
+        en: "Verifying", zh: "正在验证", tw: "正在驗證", ja: "確認中", ko: "확인 중", de: "Wird überprüft", fr: "Vérification",
     }
     IN_THE_BROWSER {
-        en: "Sign in in your browser. This goes on by itself afterwards.",
-        zh: "请在浏览器里登录，完成后这里会自动继续。",
-        tw: "請在瀏覽器裡登入，完成後這裡會自動繼續。",
-        ja: "ブラウザでサインインしてください。終わると自動で続きます。",
-        ko: "브라우저에서 로그인하세요. 끝나면 자동으로 이어집니다.",
-        de: "Melden Sie sich im Browser an. Danach geht es hier von selbst weiter.",
-        fr: "Connectez-vous dans votre navigateur. La suite est automatique.",
+        en: "Finish signing in from your browser.",
+        zh: "请在浏览器中完成登录。",
+        tw: "請在瀏覽器中完成登入。",
+        ja: "ブラウザでサインインを完了してください。",
+        ko: "브라우저에서 로그인을 완료하세요.",
+        de: "Schließen Sie die Anmeldung im Browser ab.",
+        fr: "Terminez la connexion dans le navigateur.",
     }
     OPEN_THIS {
-        en: "Open this address in your browser and sign in there:",
-        zh: "请在浏览器里打开这个地址并登录：",
-        tw: "請在瀏覽器裡打開這個網址並登入：",
-        ja: "このアドレスをブラウザで開いてサインインしてください:",
-        ko: "브라우저에서 이 주소를 열고 로그인하세요:",
-        de: "Öffnen Sie diese Adresse im Browser und melden Sie sich dort an:",
-        fr: "Ouvrez cette adresse dans votre navigateur et connectez-vous :",
+        en: "To sign in, open this address in your browser:",
+        zh: "若要登录，请在浏览器中打开此地址：",
+        tw: "若要登入，請在瀏覽器中打開此位址：",
+        ja: "サインインするには、ブラウザでこのアドレスを開きます:",
+        ko: "로그인하려면 브라우저에서 다음 주소를 여세요:",
+        de: "Öffnen Sie zum Anmelden diese Adresse im Browser:",
+        fr: "Pour vous connecter, ouvrez cette adresse dans le navigateur :",
     }
     TOOL_SIGNS_IN {
-        en: "{0} signs in with a command of its own:",
-        zh: "{0} 用自己的命令登录：",
-        tw: "{0} 用自己的指令登入：",
-        ja: "{0} は専用のコマンドでサインインします:",
-        ko: "{0}은(는) 자체 명령으로 로그인합니다:",
-        de: "{0} meldet sich mit einem eigenen Befehl an:",
-        fr: "{0} se connecte avec sa propre commande :",
+        en: "To sign in to {0}, run:", zh: "若要登录 {0}，请运行：", tw: "若要登入 {0}，請執行：", ja: "{0} にサインインするには、次を実行します:", ko: "{0}에 로그인하려면 다음을 실행하세요:", de: "Um sich bei {0} anzumelden, führen Sie Folgendes aus:", fr: "Pour vous connecter à {0}, exécutez :",
     }
     STILL_SIGNED_OUT {
-        en: "{0} is still signed out. Try again:",
-        zh: "{0} 还没有登录。再试一次：",
-        tw: "{0} 還沒有登入。再試一次：",
-        ja: "{0} はまだサインインしていません。もう一度:",
-        ko: "{0}이(가) 아직 로그인되지 않았습니다. 다시 시도:",
-        de: "{0} ist noch nicht angemeldet. Noch einmal:",
-        fr: "{0} n’est toujours pas connecté. Réessayez :",
+        en: "You’re not signed in to {0}. To try again, run:",
+        zh: "未登录 {0}。若要重试，请运行：",
+        tw: "未登入 {0}。若要重試，請執行：",
+        ja: "{0} にサインインしていません。やり直すには、次を実行します:",
+        ko: "{0}에 로그인되어 있지 않습니다. 다시 시도하려면 다음을 실행하세요:",
+        de: "Sie sind nicht bei {0} angemeldet. Um es erneut zu versuchen, führen Sie Folgendes aus:",
+        fr: "Vous n’êtes pas connecté à {0}. Pour réessayer, exécutez :",
     }
     INSTALL_TOOL {
-        en: "{0} works through {1}, which is not installed yet. This installs it:",
-        zh: "{0} 通过 {1} 工作，需要先安装：",
-        tw: "{0} 透過 {1} 運作，需要先安裝：",
-        ja: "{0} には {1} が必要です。次のコマンドでインストールします:",
-        ko: "{0}에는 {1}이(가) 필요합니다. 다음 명령으로 설치합니다:",
-        de: "{0} läuft über {1}, das noch fehlt. Das installiert es:",
-        fr: "{0} fonctionne avec {1}, qui n’est pas encore installé. Pour l’installer :",
+        en: "{0} requires {1}. To install it, run:",
+        zh: "使用 {0} 需要安装 {1}。若要安装，请运行：",
+        tw: "使用 {0} 需要安裝 {1}。若要安裝，請執行：",
+        ja: "{0} には {1} が必要です。インストールするには、次を実行します:",
+        ko: "{0}을(를) 사용하려면 {1}이(가) 필요합니다. 설치하려면 다음을 실행하세요:",
+        de: "{0} benötigt {1}. Zum Installieren führen Sie Folgendes aus:",
+        fr: "{0} nécessite {1}. Pour l’installer, exécutez :",
     }
     RUN_KEYS {
-        en: "↵ run it here · esc cancel", zh: "↵ 在这里运行 · esc 取消", tw: "↵ 在這裡執行 · esc 取消", ja: "↵ ここで実行 · esc キャンセル", ko: "↵ 여기서 실행 · esc 취소", de: "↵ hier ausführen · esc abbrechen", fr: "↵ lancer ici · esc annuler",
+        en: "enter run · esc cancel", zh: "enter 运行 · esc 取消", tw: "enter 執行 · esc 取消", ja: "enter 実行 · esc キャンセル", ko: "enter 실행 · esc 취소", de: "enter ausführen · esc abbrechen", fr: "enter exécuter · esc annuler",
     }
     PASTE_KEY {
-        en: "Paste the key", zh: "粘贴 Key", tw: "貼上 Key", ja: "キーをペースト", ko: "키 붙여넣기", de: "Schlüssel einsetzen", fr: "Collez la clé",
+        en: "Enter API key", zh: "输入 API 密钥", tw: "輸入 API 金鑰", ja: "API キーを入力", ko: "API 키 입력", de: "API-Schlüssel eingeben", fr: "Saisir la clé API",
     }
     ADDRESS {
         en: "Address", zh: "地址", tw: "位址", ja: "アドレス", ko: "주소", de: "Adresse", fr: "Adresse",
     }
     KEY_OPTIONAL {
-        en: "Only if the server asks for one", zh: "服务器需要时填写", tw: "伺服器需要時填寫", ja: "サーバーが求める場合のみ", ko: "서버가 요구할 때만", de: "Nur falls der Server einen verlangt", fr: "Seulement si le serveur en demande une",
+        en: "Only if the server requires one", zh: "仅在服务器要求时填写", tw: "僅在伺服器要求時填寫", ja: "サーバで必要な場合のみ", ko: "서버에서 요구하는 경우에만", de: "Nur, wenn der Server es verlangt", fr: "Uniquement si le serveur l’exige",
     }
     KEY_NEEDED {
-        en: "The key is missing.", zh: "还没有填写 Key。", tw: "還沒有填寫 Key。", ja: "キーが入力されていません。", ko: "키가 없습니다.", de: "Der Schlüssel fehlt.", fr: "Il manque la clé.",
+        en: "Enter an API key.", zh: "请输入 API 密钥。", tw: "請輸入 API 金鑰。", ja: "API キーを入力してください。", ko: "API 키를 입력하세요.", de: "Geben Sie einen API-Schlüssel ein.", fr: "Saisissez une clé API.",
     }
     SAVED_BUT {
-        en: "Saved, but it did not work: {0}", zh: "已保存，但验证没有通过：{0}", tw: "已儲存，但驗證沒有通過：{0}", ja: "保存しましたが、使えませんでした: {0}", ko: "저장했지만 작동하지 않았습니다: {0}", de: "Gesichert, aber es hat nicht funktioniert: {0}", fr: "Enregistré, mais cela n’a pas fonctionné : {0}",
+        en: "Saved, but couldn’t be verified: {0}",
+        zh: "已保存，但无法验证：{0}",
+        tw: "已儲存，但無法驗證：{0}",
+        ja: "保存しましたが、確認できませんでした: {0}",
+        ko: "저장했지만 확인할 수 없습니다: {0}",
+        de: "Gesichert, konnte aber nicht überprüft werden: {0}",
+        fr: "Enregistré, mais la vérification a échoué : {0}",
     }
     SIGN_IN_AGAIN {
         en: "Sign in again", zh: "重新登录", tw: "重新登入", ja: "もう一度サインイン", ko: "다시 로그인", de: "Erneut anmelden", fr: "Se reconnecter",
     }
     CHANGE_KEY {
-        en: "Change the key or address", zh: "更改 Key 或地址", tw: "更改 Key 或位址", ja: "キーまたはアドレスを変更", ko: "키 또는 주소 변경", de: "Schlüssel oder Adresse ändern", fr: "Modifier la clé ou l’adresse",
+        en: "Change key or address", zh: "更改密钥或地址", tw: "更改金鑰或位址", ja: "キーまたはアドレスを変更", ko: "키 또는 주소 변경", de: "Schlüssel oder Adresse ändern", fr: "Modifier la clé ou l’adresse",
     }
     REMOVE {
-        en: "Remove from Deck", zh: "从 Deck 移除", tw: "從 Deck 移除", ja: "Deck から削除", ko: "Deck에서 제거", de: "Aus Deck entfernen", fr: "Retirer de Deck",
+        en: "Remove account", zh: "移除账户", tw: "移除帳號", ja: "アカウントを削除", ko: "계정 제거", de: "Konto entfernen", fr: "Supprimer le compte",
     }
     LIST_KEYS {
-        en: "↑↓ move · ↵ choose · esc done", zh: "↑↓ 移动 · ↵ 选择 · esc 完成", tw: "↑↓ 移動 · ↵ 選擇 · esc 完成", ja: "↑↓ 移動 · ↵ 選択 · esc 終わる", ko: "↑↓ 이동 · ↵ 선택 · esc 완료", de: "↑↓ bewegen · ↵ wählen · esc fertig", fr: "↑↓ déplacer · ↵ choisir · esc terminer",
+        en: "↑↓ move · enter choose · esc done", zh: "↑↓ 移动 · enter 选择 · esc 完成", tw: "↑↓ 移動 · enter 選擇 · esc 完成", ja: "↑↓ 移動 · enter 選択 · esc 終わる", ko: "↑↓ 이동 · enter 선택 · esc 완료", de: "↑↓ bewegen · enter wählen · esc fertig", fr: "↑↓ déplacer · enter choisir · esc terminer",
     }
     FORM_KEYS {
-        en: "↵ next · esc back", zh: "↵ 下一步 · esc 返回", tw: "↵ 下一步 · esc 返回", ja: "↵ 次へ · esc 戻る", ko: "↵ 다음 · esc 뒤로", de: "↵ weiter · esc zurück", fr: "↵ suivant · esc retour",
+        en: "enter next · esc back", zh: "enter 下一步 · esc 返回", tw: "enter 下一步 · esc 返回", ja: "enter 次へ · esc 戻る", ko: "enter 다음 · esc 뒤로", de: "enter weiter · esc zurück", fr: "enter suivant · esc retour",
+    }
+    FORM_END_KEYS {
+        en: "enter done · esc back", zh: "enter 确定 · esc 返回", tw: "enter 確定 · esc 返回", ja: "enter 決定 · esc 戻る", ko: "enter 확인 · esc 뒤로", de: "enter fertig · esc zurück", fr: "enter valider · esc retour",
     }
     ESC_CANCELS {
         en: "esc cancel", zh: "esc 取消", tw: "esc 取消", ja: "esc キャンセル", ko: "esc 취소", de: "esc abbrechen", fr: "esc annuler",
@@ -143,13 +146,13 @@ texts! {
         en: "Model", zh: "模型", tw: "模型", ja: "モデル", ko: "모델", de: "Modell", fr: "Modèle",
     }
     MODEL_KEYS {
-        en: "↑↓ move · ←→ effort · ↵ choose · esc cancel",
-        zh: "↑↓ 移动 · ←→ 推理强度 · ↵ 选择 · esc 取消",
-        tw: "↑↓ 移動 · ←→ 推理強度 · ↵ 選擇 · esc 取消",
-        ja: "↑↓ 移動 · ←→ 考える深さ · ↵ 選択 · esc キャンセル",
-        ko: "↑↓ 이동 · ←→ 생각의 깊이 · ↵ 선택 · esc 취소",
-        de: "↑↓ bewegen · ←→ Denkaufwand · ↵ wählen · esc abbrechen",
-        fr: "↑↓ déplacer · ←→ réflexion · ↵ choisir · esc annuler",
+        en: "↑↓ move · ←→ effort · enter select · esc cancel",
+        zh: "↑↓ 移动 · ←→ 思考强度 · enter 选择 · esc 取消",
+        tw: "↑↓ 移動 · ←→ 思考強度 · enter 選擇 · esc 取消",
+        ja: "↑↓ 移動 · ←→ 思考レベル · enter 選択 · esc キャンセル",
+        ko: "↑↓ 이동 · ←→ 추론 강도 · enter 선택 · esc 취소",
+        de: "↑↓ bewegen · ←→ Denkaufwand · enter auswählen · esc abbrechen",
+        fr: "↑↓ déplacer · ←→ réflexion · enter sélectionner · esc annuler",
     }
     MODEL_IS {
         en: "Model: {0}", zh: "模型：{0}", tw: "模型：{0}", ja: "モデル: {0}", ko: "모델: {0}", de: "Modell: {0}", fr: "Modèle : {0}",
@@ -158,13 +161,13 @@ texts! {
         en: "Automatic", zh: "自动", tw: "自動", ja: "自動", ko: "자동", de: "Automatisch", fr: "Automatique",
     }
     NO_MODELS {
-        en: "No AI account is connected. deckclip login adds one.",
-        zh: "还没有连接 AI 账户。运行 deckclip login 添加。",
-        tw: "還沒有連接 AI 帳號。執行 deckclip login 加入。",
-        ja: "AI アカウントが接続されていません。deckclip login で追加します。",
-        ko: "연결된 AI 계정이 없습니다. deckclip login으로 추가하세요.",
-        de: "Kein KI-Konto verbunden. deckclip login fügt eines hinzu.",
-        fr: "Aucun compte IA n’est connecté. deckclip login en ajoute un.",
+        en: "No AI account is connected. To add one, run deckclip login.",
+        zh: "未连接 AI 账户。若要添加，请运行 deckclip login。",
+        tw: "未連接 AI 帳號。若要加入，請執行 deckclip login。",
+        ja: "AI アカウントが接続されていません。追加するには deckclip login を実行します。",
+        ko: "연결된 AI 계정이 없습니다. 추가하려면 deckclip login을 실행하세요.",
+        de: "Kein KI-Konto ist verbunden. Um eines hinzuzufügen, führen Sie deckclip login aus.",
+        fr: "Aucun compte IA n’est connecté. Pour en ajouter un, exécutez deckclip login.",
     }
 
     // ─── Usage ───
@@ -172,12 +175,12 @@ texts! {
         en: "resets {0}", zh: "{0} 重置", tw: "{0} 重置", ja: "{0} にリセット", ko: "{0}에 초기화", de: "neu ab {0}", fr: "réinitialisé {0}",
     }
     NO_USAGE {
-        en: "No connected plan says how much of it is used.",
-        zh: "已连接的账户没有提供用量。",
-        tw: "已連接的帳號沒有提供用量。",
-        ja: "使用量を確認できるプランはありません。",
-        ko: "사용량을 알려 주는 플랜이 없습니다.",
-        de: "Kein verbundenes Abo nennt seinen Verbrauch.",
-        fr: "Aucun abonnement connecté n’indique son utilisation.",
+        en: "Usage isn’t available for the connected accounts.",
+        zh: "已连接的账户不提供用量信息。",
+        tw: "已連接的帳號不提供用量資訊。",
+        ja: "接続済みのアカウントでは使用量を表示できません。",
+        ko: "연결된 계정의 사용량을 볼 수 없습니다.",
+        de: "Für die verbundenen Konten ist keine Nutzung verfügbar.",
+        fr: "L’utilisation n’est pas disponible pour les comptes connectés.",
     }
 }

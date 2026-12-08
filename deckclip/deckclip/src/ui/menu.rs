@@ -2,8 +2,8 @@
 
 use crossterm::event::{Event, KeyCode, KeyEvent};
 
-use super::{is_interrupt, search_line, Entry, Field, List};
-use crate::term::{Cursor, Line, Session, Style};
+use super::{is_interrupt, point_at, search_line, Entry, Field, List, Pointed};
+use crate::term::{Cursor, Line, Panel, Place, Session, Style};
 use crate::text::{chat, Text};
 
 pub struct Choice<T> {
@@ -12,6 +12,8 @@ pub struct Choice<T> {
     pub detail: String,
     /// Entries with the same group follow each other under its name.
     pub group: Option<String>,
+    /// What it is found by besides its title and group.
+    also: &'static str,
 }
 
 impl<T> Choice<T> {
@@ -21,7 +23,12 @@ impl<T> Choice<T> {
             title: title.into(),
             detail: detail.into(),
             group: None,
+            also: "",
         }
+    }
+
+    pub fn also(self, also: &'static str) -> Self {
+        Self { also, ..self }
     }
 
     pub fn in_group(mut self, group: impl Into<String>) -> Self {
@@ -39,6 +46,9 @@ pub struct Menu<T> {
     list: List<usize>,
     filter: Field,
     is_searchable: bool,
+    /// Rows for all choices. The dialog does not shrink while the person types.
+    rows: usize,
+    place: Place,
 }
 
 impl<T> Menu<T> {
@@ -50,8 +60,11 @@ impl<T> Menu<T> {
             choices,
             list: List::new(Vec::new()),
             filter: Field::default(),
+            rows: 0,
+            place: Place::default(),
         };
         menu.refresh();
+        menu.rows = menu.list.height();
         menu
     }
 
@@ -90,49 +103,106 @@ impl<T> Menu<T> {
         is_used
     }
 
+    /// Whether a digit chooses, which is quickest where there are few.
+    fn has_numbers(&self) -> bool {
+        !self.is_searchable
+    }
+
     fn refresh(&mut self) {
         let words = self.filter.text().to_lowercase();
         let words: Vec<&str> = words.split_whitespace().collect();
         let mut entries = Vec::new();
         let mut group = None;
         for (index, choice) in self.choices.iter().enumerate() {
-            let text = format!(
-                "{} {}",
-                choice.title.text(),
-                choice.group.as_deref().unwrap_or("")
-            );
+            let group_name = choice.group.as_deref().unwrap_or("");
+            let text = format!("{} {group_name} {}", choice.title.text(), choice.also);
             let text = text.to_lowercase();
             if !words.iter().all(|word| text.contains(word)) {
                 continue;
             }
             let heading = choice.group.clone().filter(|it| Some(it) != group.as_ref());
             group.clone_from(&choice.group);
-            let entry = Entry::new(index, choice.title.clone()).detail(choice.detail.as_str());
+            let mut title = Line::new();
+            if self.has_numbers() {
+                title.push(format!("{}  ", index + 1), Style::DIM);
+            }
+            title.append(choice.title.clone());
+            let entry = Entry::new(index, title).detail(choice.detail.as_str());
             entries.push(entry.heading(heading));
         }
         self.list.replace(entries, |a, b| a == b);
     }
 
-    pub fn draw(&mut self, session: &mut Session) -> std::io::Result<()> {
-        let (columns, rows) = (session.columns(), session.rows());
-        let mut live = vec![Line::styled(self.title.as_str(), Style::BOLD).truncated(columns)];
-        let mut cursor = None;
+    /// Rows above the list: the search field and the empty one below it.
+    fn above(&self) -> usize {
         if self.is_searchable {
-            let (line, column) = search_line(&self.filter, &chat::TYPE_TO_SEARCH, columns);
-            cursor = Some(Cursor { row: 1, column });
-            live.push(line);
+            2
+        } else {
+            0
         }
-        live.push(Line::new());
-        live.extend(
-            self.list
-                .lines(columns, rows.saturating_sub(6).clamp(3, 18), session.theme),
-        );
-        live.push(Line::new());
-        live.push(Line::styled(self.keys.get(), Style::DIM).truncated(columns));
-        session.draw_dialog(live, cursor)
     }
 
-    /// Lets the person choose. `press` gets the keys the menu has no use for.
+    pub fn draw(&mut self, session: &mut Session) -> std::io::Result<()> {
+        let (width, height) = session.room();
+        let mut lines = Vec::new();
+        let mut cursor = None;
+        if self.is_searchable {
+            let (line, column) = search_line(&self.filter, &chat::TYPE_TO_SEARCH, width);
+            cursor = Some(Cursor { row: 0, column });
+            lines.extend([line, Line::new()]);
+        }
+        let height = self.rows.clamp(1, height - self.above());
+        let mut list = self.list.lines(width, height, session.theme);
+        list.resize(height, Line::new());
+        lines.extend(list);
+        let panel = Panel::new(self.title.as_str())
+            .with(lines)
+            .keys(self.keys.get())
+            .cursor(cursor);
+        self.place = session.show(panel)?;
+        Ok(())
+    }
+
+    /// Takes in what the person did. `press` gets the keys the menu has no use for.
+    pub fn step(&mut self, event: Event, press: impl Fn(&mut Self, KeyEvent)) -> Step {
+        match event {
+            Event::Key(key) if key.code == KeyCode::Esc || is_interrupt(key) => {
+                return Step::Cancel
+            }
+            Event::Key(key) if key.code == KeyCode::Enter => {
+                if self.selected().is_some() {
+                    return Step::Choose;
+                }
+            }
+            Event::Key(key) => match key.code {
+                KeyCode::Char(c @ '1'..='9') if self.has_numbers() => {
+                    let index = c as usize - '1' as usize;
+                    if index < self.choices.len() {
+                        self.list.select(|it| *it == index);
+                        return Step::Choose;
+                    }
+                }
+                _ if !self.press(key) => press(self, key),
+                _ => {}
+            },
+            Event::Paste(text) if self.is_searchable => {
+                self.filter.insert(&text);
+                self.refresh();
+            }
+            Event::Mouse(mouse) => {
+                let above = self.above();
+                match point_at(&mut self.list, self.place, above, mouse) {
+                    Pointed::Nothing => {}
+                    Pointed::Outside => return Step::Cancel,
+                    Pointed::Chosen => return Step::Choose,
+                }
+            }
+            _ => {}
+        }
+        Step::Go
+    }
+
+    /// Lets the person choose while nothing else goes on.
     pub async fn choose(
         &mut self,
         session: &mut Session,
@@ -140,28 +210,21 @@ impl<T> Menu<T> {
     ) -> std::io::Result<Option<&T>> {
         loop {
             self.draw(session)?;
-            match session.next().await? {
-                Event::Key(key) if key.code == KeyCode::Esc || is_interrupt(key) => {
-                    return Ok(None)
-                }
-                Event::Key(key) if key.code == KeyCode::Enter => {
-                    if self.selected().is_some() {
-                        return Ok(self.selected().map(|choice| &choice.value));
-                    }
-                }
-                Event::Key(key) => {
-                    if !self.press(key) {
-                        press(self, key);
-                    }
-                }
-                Event::Paste(text) if self.is_searchable => {
-                    self.filter.insert(&text);
-                    self.refresh();
-                }
-                _ => {}
+            match self.step(session.next().await?, &press) {
+                Step::Go => {}
+                Step::Cancel => return Ok(None),
+                Step::Choose => return Ok(self.selected().map(|choice| &choice.value)),
             }
         }
     }
+}
+
+/// What comes of something the person did in a menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Go,
+    Cancel,
+    Choose,
 }
 
 #[cfg(test)]

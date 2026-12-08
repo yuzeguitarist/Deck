@@ -9,18 +9,15 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 use crate::deck::Attachment;
-use crate::term::{Line, Style};
-use crate::text::chat;
 
 /// What a command printed, and how it ended.
 pub struct Output {
-    text: String,
-    code: Option<i32>,
+    pub text: String,
+    pub code: Option<i32>,
 }
 
 /// More than this does not help a model and takes the room of everything else.
 const MAX_OUTPUT: usize = 100_000;
-const SHOWN_LINES: usize = 10;
 
 /// Runs a command in the person's shell. Dropping this ends the command.
 pub async fn run(command: &str) -> Result<Output> {
@@ -58,26 +55,8 @@ fn without_escapes(text: &str) -> String {
 }
 
 impl Output {
-    /// How it begins, for the person who ran it.
-    pub fn lines(&self, width: usize) -> Vec<Line> {
-        let all = self.text.lines().count();
-        let shown = self.text.lines().take(SHOWN_LINES);
-        let mut lines: Vec<Line> = shown
-            .map(|line| Line::styled(format!("  {line}"), Style::DIM).truncated(width))
-            .collect();
-        if all > SHOWN_LINES {
-            let text = chat::MORE_LINES.fill(&[&(all - SHOWN_LINES)]);
-            lines.push(Line::styled(format!("  {text}"), Style::DIM));
-        }
-        if let Some(code) = self.code.filter(|code| *code != 0) {
-            let text = chat::EXITED.fill(&[&code]);
-            lines.push(Line::styled(format!("  {text}"), Style::DIM));
-        }
-        lines
-    }
-
-    pub fn attachment(self, command: &str) -> Attachment {
-        let mut text = self.text;
+    pub fn attachment(&self, command: &str) -> Attachment {
+        let mut text = self.text.clone();
         if text.len() > MAX_OUTPUT {
             let mut start = text.len() - MAX_OUTPUT;
             while !text.is_char_boundary(start) {
@@ -120,15 +99,15 @@ pub fn edit(text: &str) -> Result<String> {
     Ok(edited?)
 }
 
-/// The files a paste names, as terminals write it when files are dropped on them. Empty when it is
-/// ordinary text.
+/// The files and folders a paste names, as terminals write it when they are dropped on them. Empty when
+/// it is ordinary text.
 pub fn dropped_files(text: &str) -> Vec<PathBuf> {
     let text = text.trim();
     if text.contains('\n') || !text.starts_with(['/', '~', '\'', '"']) {
         return Vec::new();
     }
     let paths: Vec<PathBuf> = words(text).iter().map(|word| expanded(word)).collect();
-    if paths.iter().all(|path| path.is_file()) {
+    if paths.iter().all(|path| path.exists()) {
         paths
     } else {
         Vec::new()
@@ -154,7 +133,7 @@ fn words(text: &str) -> Vec<String> {
     words
 }
 
-fn expanded(path: &str) -> PathBuf {
+pub fn expanded(path: &str) -> PathBuf {
     match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => Path::new(&home).join(rest),
         _ => PathBuf::from(path),
@@ -199,6 +178,8 @@ mod tests {
         let escaped = one.to_str().unwrap().replace(' ', "\\ ");
         let dropped = format!("{escaped} '{}' ", two.display());
         assert_eq!(dropped_files(&dropped), [one, two]);
+        let dropped = folder.to_str().unwrap().replace(' ', "\\ ");
+        assert_eq!(dropped_files(&dropped), std::slice::from_ref(&folder));
         for text in ["/usr/bin or so", "plain", "/nowhere/at.all", ""] {
             assert!(dropped_files(text).is_empty(), "{text}");
         }
@@ -211,7 +192,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(output.text, "red\n");
-        assert_eq!(output.lines(40).len(), 2);
+        assert_eq!(output.code, Some(3));
         let attachment = output.attachment("do it");
         assert!(attachment.full_content.contains("red"));
         assert!(attachment.full_content.ends_with("[exit 3]"));

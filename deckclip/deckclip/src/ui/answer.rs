@@ -3,16 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use crate::deck::{Approval, Attachment, ToolCall, TurnEvent};
+use super::{drop, glowing};
+use crate::deck::{Approval, Attachment, PreviewLine, ToolCall, TurnEvent};
 use crate::markdown::MarkdownStream;
 use crate::term::{Color, Line, Style, Theme};
 use crate::text::chat;
 
 /// Longer lines are tiring to read, and break badly when the terminal is made narrower.
 const READABLE: usize = 100;
-
-/// How often the live part is drawn while something is going on.
-pub const TICK: Duration = Duration::from_millis(80);
 
 pub struct AnswerView {
     text: MarkdownStream,
@@ -97,11 +95,6 @@ impl AnswerView {
         lines
     }
 
-    /// Whether there is anything of the answer above.
-    pub fn has_printed(&self) -> bool {
-        self.above.is_some()
-    }
-
     /// The unfinished part as it looks now.
     pub fn unfinished(&self, width: usize) -> Vec<Line> {
         let mut lines = self.text.unfinished(readable(width));
@@ -137,8 +130,9 @@ impl AnswerView {
 
     fn status(&self, doing: &str, detail: Option<&str>) -> Line {
         let elapsed = self.started.elapsed();
-        let mut line = Line::styled(format!("{} ", spinner(elapsed)), Style::color(Color::Cyan));
-        line.push(doing, Style::PLAIN);
+        let mut line = drop(elapsed);
+        line.push(" ", Style::PLAIN);
+        line.append(glowing(doing, elapsed));
         if elapsed.as_secs() > 0 {
             line.push(format!("  {}", duration(elapsed)), Style::DIM);
         }
@@ -153,13 +147,7 @@ fn readable(width: usize) -> usize {
     width.min(READABLE)
 }
 
-pub fn spinner(elapsed: Duration) -> &'static str {
-    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    let frame = elapsed.as_millis() / TICK.as_millis();
-    FRAMES[frame as usize % FRAMES.len()]
-}
-
-fn duration(elapsed: Duration) -> String {
+pub fn duration(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
     match seconds / 60 {
         0 => format!("{seconds}s"),
@@ -195,7 +183,8 @@ pub fn user_message(
     let mut rows = Vec::new();
     let indent = Line::from("  ");
     for (index, line) in text.trim_end().split('\n').enumerate() {
-        let mut row = Line::styled(if index == 0 { "› " } else { "  " }, Style::BOLD);
+        let mark = Style::color(Color::ROSE).bold();
+        let mut row = Line::styled(if index == 0 { "› " } else { "  " }, mark);
         row.push(line, Style::PLAIN);
         rows.extend(row.wrapped(readable(width), &indent));
     }
@@ -215,23 +204,32 @@ pub fn user_message(
 /// What a tool call that needs a yes would do.
 pub fn approval_lines(approval: &Approval, width: usize) -> Vec<Line> {
     let mut title = Line::styled(approval.call.title.as_str(), Style::BOLD);
-    let is_shown = |text: &&String| approval.preview.iter().any(|it| it.text.contains(*text));
-    if let Some(detail) = approval.call.detail.as_ref().filter(|it| !is_shown(it)) {
+    if let Some(detail) = approval.unseen_detail() {
         title.push(format!("  {detail}"), Style::DIM);
     }
     let mut lines = vec![title.truncated(width)];
-    let indent = Line::from("    ");
-    for line in &approval.preview {
+    for line in preview_lines(&approval.preview, readable(width).saturating_sub(2)) {
+        let mut row = Line::from("  ");
+        row.append(line);
+        lines.push(row);
+    }
+    lines
+}
+
+/// What changes, or what was found, with a mark for what is added and removed.
+pub fn preview_lines(preview: &[PreviewLine], width: usize) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for line in preview {
         let (mark, style) = match line.kind.as_str() {
             "label" => ("", Style::DIM),
             "added" => ("+ ", Style::color(Color::Green)),
             "removed" => ("- ", Style::color(Color::Red)),
             "warning" => ("! ", Style::color(Color::Yellow)),
-            _ => ("  ", Style::PLAIN),
+            _ => ("", Style::PLAIN),
         };
         for text in line.text.split('\n') {
-            let row = Line::styled(format!("  {mark}{text}"), style);
-            lines.extend(row.wrapped(readable(width), &indent));
+            let row = Line::styled(format!("{mark}{text}"), style);
+            lines.extend(row.wrapped(width, &Line::from(" ".repeat(mark.len()))));
         }
     }
     lines
@@ -249,6 +247,7 @@ mod tests {
             detail: Some("taxes".into()),
             state: state.into(),
             outcome: (state == "done").then(|| "3".into()),
+            ..ToolCall::default()
         }
     }
 

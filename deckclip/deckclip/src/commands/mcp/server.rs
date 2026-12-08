@@ -23,7 +23,7 @@ use crate::commands::ask::{answer_quietly, searching, transforming};
 use crate::deck::Turn;
 use crate::output::{self, explain};
 use crate::term::{Line, Style};
-use crate::text::{mcp as text, Text};
+use crate::text::mcp as text;
 
 const INITIALIZE_TIMEOUT_ENV: &str = "DECKCLIP_MCP_INITIALIZE_TIMEOUT_SECONDS";
 const DEFAULT_INITIALIZE_TIMEOUT_SECS: u64 = 60;
@@ -46,48 +46,51 @@ pub async fn serve(deck: DeckClient) -> Result<()> {
     Ok(())
 }
 
-/// How a tool is described to people and models, in Deck's language.
+/// Server instructions sent to MCP clients.
+const INSTRUCTIONS: &str = "Deck keeps the history of everything copied on this Mac. These tools read, search, change and add to it, and run the text transforms and script plugins installed in Deck.";
+
+/// How a tool is described, to models and to the people who set them up.
 struct About {
     name: &'static str,
-    title: &'static Text,
-    description: &'static Text,
-    input: &'static Text,
+    title: &'static str,
+    description: &'static str,
+    input: &'static str,
 }
 
 macro_rules! about {
-    ($($name:literal: $title:ident, $description:ident, $input:ident;)*) => {
+    ($($name:literal: $title:literal, $description:literal, $input:literal;)*) => {
         &[$(About {
             name: $name,
-            title: &text::$title,
-            description: &text::$description,
-            input: &text::$input,
+            title: $title,
+            description: $description,
+            input: $input,
         }),*]
     };
 }
 
 static TOOLS: &[About] = about! {
-    "deck_health_status": TOOL_HEALTH_TITLE, TOOLS_HEALTH_DESCRIPTION, TOOLS_HEALTH_INPUT;
-    "deck_read_latest_clipboard": TOOL_READ_LATEST_TITLE, TOOLS_READ_LATEST_DESCRIPTION, TOOLS_READ_LATEST_INPUT;
-    "deck_list_clipboard_items": TOOL_LIST_ITEMS_TITLE, TOOLS_LIST_ITEMS_DESCRIPTION, TOOLS_LIST_ITEMS_INPUT;
-    "deck_search_clipboard_items": TOOL_SEARCH_ITEMS_TITLE, TOOLS_SEARCH_ITEMS_DESCRIPTION, TOOLS_SEARCH_ITEMS_INPUT;
-    "deck_read_clipboard_item": TOOL_READ_ITEM_TITLE, TOOLS_READ_ITEM_DESCRIPTION, TOOLS_READ_ITEM_INPUT;
-    "deck_write_clipboard_text": TOOL_WRITE_TEXT_TITLE, TOOLS_WRITE_TEXT_DESCRIPTION, TOOLS_WRITE_TEXT_INPUT;
-    "deck_copy_clipboard_item": TOOL_COPY_ITEM_TITLE, TOOLS_COPY_ITEM_DESCRIPTION, TOOLS_COPY_ITEM_INPUT;
-    "deck_update_clipboard_items": TOOL_UPDATE_ITEMS_TITLE, TOOLS_UPDATE_ITEMS_DESCRIPTION, TOOLS_UPDATE_ITEMS_INPUT;
-    "deck_list_tags": TOOL_LIST_TAGS_TITLE, TOOLS_LIST_TAGS_DESCRIPTION, TOOLS_LIST_TAGS_INPUT;
-    "deck_search_clipboard_history": TOOL_SEARCH_HISTORY_TITLE, TOOLS_SEARCH_HISTORY_DESCRIPTION, TOOLS_SEARCH_HISTORY_INPUT;
-    "deck_transform_clipboard_text": TOOL_TRANSFORM_TEXT_TITLE, TOOLS_TRANSFORM_TEXT_DESCRIPTION, TOOLS_TRANSFORM_TEXT_INPUT;
-    "deck_list_transforms": TOOL_LIST_TRANSFORMS_TITLE, TOOLS_LIST_TRANSFORMS_DESCRIPTION, TOOLS_LIST_TRANSFORMS_INPUT;
-    "deck_run_transform": TOOL_RUN_TRANSFORM_TITLE, TOOLS_RUN_TRANSFORM_DESCRIPTION, TOOLS_RUN_TRANSFORM_INPUT;
-    "deck_list_script_plugins": TOOL_LIST_SCRIPT_PLUGINS_TITLE, TOOLS_LIST_SCRIPT_PLUGINS_DESCRIPTION, TOOLS_LIST_SCRIPT_PLUGINS_INPUT;
-    "deck_read_script_plugin": TOOL_READ_SCRIPT_PLUGIN_TITLE, TOOLS_READ_SCRIPT_PLUGIN_DESCRIPTION, TOOLS_READ_SCRIPT_PLUGIN_INPUT;
-    "deck_run_script_transform": TOOL_RUN_SCRIPT_TRANSFORM_TITLE, TOOLS_RUN_SCRIPT_TRANSFORM_DESCRIPTION, TOOLS_RUN_SCRIPT_TRANSFORM_INPUT;
+    "deck_health_status": "Check Connection", "Check whether Deck is running and can be reached.", "No parameters";
+    "deck_read_latest_clipboard": "Read Newest Item", "Read the newest item of the clipboard history, with its item_id, type, app and time.", "No parameters";
+    "deck_list_clipboard_items": "List Items", "List the newest items of the clipboard history.", "limit?, before?";
+    "deck_search_clipboard_items": "Search Items", "Search the clipboard history and return the items found.", "query, mode?, limit?";
+    "deck_read_clipboard_item": "Read Item", "Read the whole text of one item. Lists and searches shorten long texts.", "item_id";
+    "deck_write_clipboard_text": "Save Text", "Save text in the clipboard history.", "text, tag?, tag_id?, title?, copy?, raw?";
+    "deck_copy_clipboard_item": "Copy Item", "Copy an item of the history to the system clipboard, ready to paste.", "item_id, plain?";
+    "deck_update_clipboard_items": "Update Items", "Set the tag or the title of items.", "item_ids, tag?, title?";
+    "deck_list_tags": "List Tags", "List the tags.", "No parameters";
+    "deck_search_clipboard_history": "Ask About Clipboard History", "Ask Deck's AI a question about the clipboard history.", "query, mode?, limit?";
+    "deck_transform_clipboard_text": "Rewrite Text", "Rewrite text with Deck's AI. Without text, the newest item is used.", "prompt, text?, plugin?";
+    "deck_list_transforms": "List Text Transforms", "List the built-in text transforms, such as formatting JSON or decoding Base64.", "No parameters";
+    "deck_run_transform": "Run Text Transform", "Convert text with a built-in transform. It runs on this Mac, without AI.", "transform, input";
+    "deck_list_script_plugins": "List Script Plugins", "List the installed script plugins.", "query?, limit?";
+    "deck_read_script_plugin": "Read Script Plugin", "Read the manifest and the files of a script plugin.", "plugin_id";
+    "deck_run_script_transform": "Run Script Plugin", "Convert text with a script plugin. A plugin that uses the network has to be allowed in Deck first.", "plugin_id, input";
 };
 
-fn localized(mut tool: Tool) -> Tool {
+fn described(mut tool: Tool) -> Tool {
     if let Some(about) = TOOLS.iter().find(|about| about.name == tool.name) {
         tool.title = Some(about.title.to_string());
-        tool.description = Some(Cow::Borrowed(about.description.get()));
+        tool.description = Some(Cow::Borrowed(about.description));
     }
     tool
 }
@@ -105,8 +108,8 @@ pub fn print_tools(as_json: bool) {
     if as_json {
         let described = TOOLS.iter().map(|about| {
             json!({
-                "name": about.name, "description": about.description.get(),
-                "input": about.input.get(), "read_only": is_read_only(about),
+                "name": about.name, "description": about.description,
+                "input": about.input, "read_only": is_read_only(about),
             })
         });
         output::print_json(&Value::Array(described.collect()));
@@ -315,7 +318,7 @@ impl DeckMcpServer {
             None => {
                 let latest = self.deck.request(cmd::READ, json!({})).await;
                 let latest = latest.map_err(tool_error)?;
-                let missing = || text::ERROR_LATEST_CLIPBOARD_MISSING_TEXT.to_string();
+                let missing = || "The newest item has no text.".to_string();
                 let text = latest["text"].as_str().map(str::to_string);
                 text.ok_or_else(|| ErrorData::internal_error(missing(), None))?
             }
@@ -405,7 +408,7 @@ impl ServerHandler for DeckMcpServer {
                 "deckclip-mcp",
                 env!("CARGO_PKG_VERSION"),
             ))
-            .with_instructions(text::SERVER_INSTRUCTIONS.get())
+            .with_instructions(INSTRUCTIONS)
     }
 
     async fn list_tools(
@@ -414,12 +417,12 @@ impl ServerHandler for DeckMcpServer {
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let tools = Self::tool_router().list_all();
-        let tools = tools.into_iter().map(localized).collect();
+        let tools = tools.into_iter().map(described).collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        Self::tool_router().get(name).cloned().map(localized)
+        Self::tool_router().get(name).cloned().map(described)
     }
 }
 

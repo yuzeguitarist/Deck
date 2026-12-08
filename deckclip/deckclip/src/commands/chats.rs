@@ -149,9 +149,11 @@ pub fn transcript(messages: &[Message], width: usize, theme: Theme) -> Vec<Line>
     for message in messages {
         let is_tool = matches!(message, Message::Tool(_));
         let block = match message {
-            Message::User { text, attachments } => user_message(text, attachments, width, theme),
+            Message::User {
+                text, attachments, ..
+            } => user_message(text, attachments, width, theme),
             Message::Assistant { text, interrupted } => {
-                let mut block = markdown::render(text, width.min(100));
+                let mut block = markdown::render(text, width.min(100), theme);
                 if *interrupted {
                     block.push(Line::styled(format!("■ {}", chat::STOPPED), Style::DIM));
                 }
@@ -182,6 +184,7 @@ pub fn as_markdown(chat: &Chat) -> String {
             Message::User {
                 text: asked,
                 attachments,
+                ..
             } => {
                 text.push_str(&format!("\n## {}\n\n{}\n", chat::YOU, asked.trim()));
                 for attachment in attachments {

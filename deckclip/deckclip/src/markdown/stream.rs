@@ -4,11 +4,12 @@
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 
 use super::highlight::Language;
-use super::render::{code_lines, options, render};
-use crate::term::Line;
+use super::render::{code_bottom, code_lines, code_top, options, render};
+use crate::term::{Line, Theme};
 
 #[derive(Default)]
 pub struct MarkdownStream {
+    theme: Theme,
     /// What was written and is not handed over yet.
     tail: String,
     /// The fence of the code block the tail is in, once its first lines are handed over.
@@ -25,7 +26,25 @@ struct Fence {
     length: usize,
 }
 
+impl Fence {
+    /// What stands after the marks: the language, and what else the model wrote there.
+    fn info(&self) -> &str {
+        self.opening.trim_start_matches(self.marker).trim()
+    }
+
+    fn lines(&self, code: &str, width: usize, theme: Theme) -> Vec<Line> {
+        code_lines(Language::named(self.info()), code, width, theme)
+    }
+}
+
 impl MarkdownStream {
+    pub fn new(theme: Theme) -> Self {
+        Self {
+            theme,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, text: &str) {
         self.tail.push_str(text);
     }
@@ -42,9 +61,16 @@ impl MarkdownStream {
             self.print(&text[..part.shown], width, &mut lines);
             match part.next {
                 Next::SameBlock => {}
-                Next::Code(fence) => self.open_fence = Some(fence),
+                Next::Code(fence) => {
+                    if let Some(top) = code_top(fence.info(), width, self.theme) {
+                        self.add(vec![top], &mut lines);
+                    }
+                    self.open_fence = Some(fence);
+                }
                 Next::Block { needs_space } => {
-                    self.open_fence = None;
+                    if self.open_fence.take().is_some() {
+                        lines.extend(code_bottom(width, self.theme));
+                    }
                     self.needs_space = needs_space;
                 }
             }
@@ -60,7 +86,11 @@ impl MarkdownStream {
         let mut lines = self.take_finished(width);
         let rest = std::mem::take(&mut self.tail);
         self.print(&rest, width, &mut lines);
+        if self.open_fence.is_some() {
+            lines.extend(code_bottom(width, self.theme));
+        }
         *self = Self {
+            theme: self.theme,
             has_printed: self.has_printed,
             needs_space: true,
             ..Self::default()
@@ -70,11 +100,16 @@ impl MarkdownStream {
 
     /// The unfinished end as it looks now.
     pub fn unfinished(&self, width: usize) -> Vec<Line> {
-        let source = match &self.open_fence {
-            Some(fence) => format!("{}{}", fence.opening, self.tail),
-            None => closed(&self.tail),
-        };
-        let mut lines = render(&source, width);
+        if let Some(fence) = &self.open_fence {
+            let mut lines = match self.tail.strip_suffix('\n').unwrap_or(&self.tail) {
+                // Maybe the start of the line that ends the block.
+                tail if tail.trim().chars().all(|c| c == fence.marker) => Vec::new(),
+                tail => fence.lines(tail, width, self.theme),
+            };
+            lines.extend(code_bottom(width, self.theme));
+            return lines;
+        }
+        let mut lines = render(&closed(&self.tail), width, self.theme);
         if !lines.is_empty() && self.needs_space && self.has_printed {
             lines.insert(0, Line::new());
         }
@@ -87,13 +122,16 @@ impl MarkdownStream {
         }
         let rendered = match &self.open_fence {
             Some(_) if part.is_empty() => return,
-            Some(fence) => code_lines(
-                Language::named(fence.opening.trim_start_matches(fence.marker)),
-                part.strip_suffix('\n').unwrap_or(part),
-                width,
-            ),
-            None => render(part, width),
+            Some(fence) => {
+                let code = part.strip_suffix('\n').unwrap_or(part);
+                fence.lines(code, width, self.theme)
+            }
+            None => render(part, width, self.theme),
         };
+        self.add(rendered, lines);
+    }
+
+    fn add(&mut self, rendered: Vec<Line>, lines: &mut Vec<Line>) {
         if rendered.is_empty() {
             return;
         }
@@ -310,10 +348,11 @@ fn closed(source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::term::Color;
 
     /// Writes `source` in pieces and returns what is printed for good.
-    fn streamed(source: &str, piece: usize, width: usize) -> Vec<String> {
-        let mut stream = MarkdownStream::default();
+    fn streamed(source: &str, piece: usize, width: usize, theme: Theme) -> Vec<String> {
+        let mut stream = MarkdownStream::new(theme);
         let mut lines = Vec::new();
         let characters: Vec<char> = source.chars().collect();
         for piece in characters.chunks(piece) {
@@ -327,14 +366,16 @@ mod tests {
     #[test]
     fn written_in_pieces_it_reads_like_written_at_once() {
         let source = include_str!("sample.md");
-        for width in [30, 80] {
-            let whole: Vec<String> = render(source, width).iter().map(Line::text).collect();
+        let boxes = Theme {
+            message: Some(Color::Tone(7)),
+            ..Theme::default()
+        };
+        for (width, theme) in [(30, boxes), (80, boxes), (80, Theme::default())] {
+            let whole = render(source, width, theme);
+            let whole: Vec<String> = whole.iter().map(Line::text).collect();
             for piece in [1, 7, 50, 5000] {
-                assert_eq!(
-                    streamed(source, piece, width),
-                    whole,
-                    "piece {piece}, width {width}"
-                );
+                let streamed = streamed(source, piece, width, theme);
+                assert_eq!(streamed, whole, "piece {piece}, width {width}");
             }
         }
     }
@@ -372,6 +413,9 @@ mod tests {
     #[test]
     fn empty_lines_in_code_survive() {
         let source = "```\na\n\n\nb\n```\n";
-        assert_eq!(streamed(source, 1, 40), ["a", "", "", "b"]);
+        assert_eq!(
+            streamed(source, 1, 40, Theme::default()),
+            ["a", "", "", "b"]
+        );
     }
 }

@@ -153,8 +153,6 @@ pub struct Chat {
     pub id: String,
     pub title: String,
     pub messages: Vec<Message>,
-    /// The newest answer.
-    pub text: String,
     /// Whether another is being written.
     pub answering: bool,
     pub model: Model,
@@ -165,6 +163,8 @@ pub struct Chat {
 #[serde(tag = "role", rename_all = "lowercase")]
 pub enum Message {
     User {
+        #[serde(default)]
+        id: Option<String>,
         text: String,
         #[serde(default)]
         attachments: Vec<Attachment>,
@@ -181,15 +181,21 @@ pub enum Message {
     },
 }
 
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ToolCall {
     pub call: String,
     pub tool: String,
     pub title: String,
     pub detail: Option<String>,
-    /// `running`, `done`, `failed` or `denied`.
+    /// `running`, `done`, `failed`, `denied` or `stopped`.
     pub state: String,
     pub outcome: Option<String>,
+    /// What it found or changed.
+    #[serde(default)]
+    pub result: Vec<PreviewLine>,
+    /// Whether it only looks something up.
+    #[serde(default)]
+    pub reads: bool,
 }
 
 /// A tool call that waits for the person.
@@ -199,9 +205,26 @@ pub struct Approval {
     pub call: ToolCall,
     #[serde(default)]
     pub preview: Vec<PreviewLine>,
+    /// What an approval for the chat covers, if it is narrower than the tool.
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
-#[derive(Deserialize, Clone, Debug)]
+impl Approval {
+    /// What the call is about, unless the preview says so.
+    pub fn unseen_detail(&self) -> Option<&str> {
+        let detail = self.call.detail.as_deref()?;
+        let shown = self
+            .preview
+            .iter()
+            .flat_map(|it| it.text.split_whitespace());
+        let shown = shown.collect::<Vec<_>>().join(" ");
+        let about = detail.trim_end_matches('…');
+        (!shown.contains(about)).then_some(detail)
+    }
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 pub struct PreviewLine {
     /// `text`, `label`, `added`, `removed` or `warning`.
     pub kind: String,
@@ -237,6 +260,9 @@ pub struct Attachment {
     /// The name Deck keeps a picture under until it is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// Path of an attached folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl Attachment {
@@ -249,6 +275,7 @@ impl Attachment {
             ocr_text: None,
             source_item_id: None,
             picture: None,
+            path: None,
         }
     }
 }
@@ -258,6 +285,9 @@ pub struct StartedChat {
     pub id: String,
     pub title: String,
     pub model: Model,
+    /// Id assigned to the sent message.
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -273,6 +303,9 @@ pub struct Turn {
     /// The chat to go on with; a new one without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// The message this one takes the place of. Everything after that is gone too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instead: Option<String>,
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
@@ -363,8 +396,14 @@ pub enum Verdict {
     Deny,
 }
 
-pub async fn approve(deck: &DeckClient, call: &str, answer: Verdict) -> Result<(), DeckError> {
-    let args = json!({ "call": call, "answer": answer });
+/// `reason` is what the person wants instead of what they do not allow.
+pub async fn approve(
+    deck: &DeckClient,
+    call: &str,
+    answer: Verdict,
+    reason: Option<&str>,
+) -> Result<(), DeckError> {
+    let args = json!({ "call": call, "answer": answer, "reason": reason });
     deck.request(cmd::CHAT_APPROVE, args).await.map(|_| ())
 }
 
@@ -466,12 +505,16 @@ pub async fn clipboard(deck: &DeckClient) -> Result<Clipboard, DeckError> {
 /// The largest file that is attached. A message between deckclip and Deck holds a little more.
 const MAX_FILE: u64 = 10 * 1024 * 1024;
 
-/// A file as something to attach: its text, which Deck finds in documents, or the picture in it.
+/// A file as something to attach: its text, which Deck finds in documents, or the picture in it. Into a
+/// folder the AI can look.
 pub async fn attach_file(deck: &DeckClient, path: &Path) -> Result<Attachment> {
     let shown = path.display().to_string();
-    let size = std::fs::metadata(path)
-        .with_context(|| shown.clone())?
-        .len();
+    let about = std::fs::metadata(path).with_context(|| shown.clone())?;
+    if about.is_dir() {
+        let path = std::fs::canonicalize(path).with_context(|| shown.clone())?;
+        return Ok(attachment(deck, json!({ "folder": path })).await?);
+    }
+    let size = about.len();
     anyhow::ensure!(size <= MAX_FILE, app::FILE_TOO_LARGE.fill(&[&shown]));
     let data = std::fs::read(path).with_context(|| shown.clone())?;
     let name = path

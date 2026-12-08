@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use crossterm::event::{Event, KeyCode, KeyModifiers};
 
-use super::{is_interrupt, spinner, Field, TICK};
-use crate::term::{width, Color, Cursor, Line, Session, Style};
+use super::{drop, is_interrupt, Field, FRAME};
+use crate::term::{width, Color, Cursor, Line, Panel, Session, Style};
 use crate::text::accounts;
 
 pub struct Form {
@@ -41,6 +41,10 @@ impl Form {
             hint: hint.into(),
         });
         self
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     /// What was entered, without surrounding white space.
@@ -78,72 +82,67 @@ impl Form {
     }
 
     fn draw(&self, session: &mut Session) -> std::io::Result<()> {
-        let columns = session.columns();
-        let mut live = vec![
-            Line::styled(self.title.as_str(), Style::BOLD).truncated(columns),
-            Line::new(),
-        ];
+        let (columns, _) = session.room();
+        let mut lines = Vec::new();
         let room = self.rows.iter().map(|row| width(&row.label)).max();
         let room = room.unwrap_or(0);
         let mut cursor = None;
         for (index, row) in self.rows.iter().enumerate() {
             let has_focus = index == self.focus;
-            let mark = if has_focus { "› " } else { "  " };
-            let mut line = Line::styled(mark, Style::PLAIN);
-            let gap = room - width(&row.label) + 2;
-            line.push(row.label.as_str(), Style::PLAIN);
+            let style = if has_focus { Style::BOLD } else { Style::DIM };
+            let gap = room - width(&row.label) + 3;
+            let mut line = Line::styled(format!("  {}", row.label), style);
             line.push(" ".repeat(gap), Style::PLAIN);
             let start = line.width();
-            let (text, column) = row
-                .field
-                .shown(columns.saturating_sub(start + 1), Style::PLAIN);
+            let space = columns.saturating_sub(start + 3);
+            let (text, column) = row.field.shown(space, Style::PLAIN);
             if row.field.is_empty() {
                 line.push(row.hint.as_str(), Style::DIM);
             }
             line.append(text);
             if has_focus {
                 cursor = Some(Cursor {
-                    row: live.len(),
+                    row: lines.len(),
                     column: start + column,
                 });
             }
-            live.push(line.truncated(columns));
+            lines.push(line.truncated(columns));
         }
-        live.push(Line::new());
         if let Some(problem) = &self.problem {
-            let line = Line::styled(problem.as_str(), Style::color(Color::Red));
-            live.extend(line.wrapped(columns, &Line::new()));
+            let line = Line::styled(format!("  {problem}"), Style::color(Color::Red));
+            lines.push(Line::new());
+            lines.extend(line.wrapped(columns.saturating_sub(2), &Line::from("  ")));
         }
-        live.push(Line::styled(accounts::FORM_KEYS.get(), Style::DIM).truncated(columns));
-        session.draw_dialog(live, cursor)
+        let keys = if self.focus + 1 == self.rows.len() {
+            &accounts::FORM_END_KEYS
+        } else {
+            &accounts::FORM_KEYS
+        };
+        let panel = Panel::new(self.title.as_str())
+            .with(lines)
+            .keys(keys.get())
+            .cursor(cursor);
+        session.show(panel).map(|_| ())
     }
 }
 
 /// Shows `about` until `work` is done. Giving up drops `work`.
 pub async fn wait<T>(
     session: &mut Session,
+    title: &str,
     about: &[Line],
     work: impl Future<Output = T>,
 ) -> std::io::Result<Option<T>> {
     let started = Instant::now();
-    let mut clock = tokio::time::interval(TICK);
+    let mut clock = tokio::time::interval(FRAME);
     tokio::pin!(work);
     loop {
-        let columns = session.columns();
-        let mut live = Vec::new();
-        for (index, line) in about.iter().enumerate() {
-            let mark = if index == 0 {
-                spinner(started.elapsed())
-            } else {
-                " "
-            };
-            let mut row = Line::styled(format!("{mark} "), Style::color(Color::Cyan));
-            row.append(line.clone());
-            live.extend(row.wrapped(columns, &Line::from("  ")));
-        }
-        live.push(Line::new());
-        live.push(Line::styled(accounts::ESC_CANCELS.get(), Style::DIM).truncated(columns));
-        session.draw_dialog(live, None)?;
+        let mut mark = drop(started.elapsed());
+        mark.push(" ", Style::PLAIN);
+        let panel = Panel::new(title)
+            .with(inset(about, &mark, session.room().0))
+            .keys(accounts::ESC_CANCELS.get());
+        session.show(panel)?;
         tokio::select! {
             result = &mut work => return Ok(Some(result)),
             _ = clock.tick() => {}
@@ -159,14 +158,15 @@ pub async fn wait<T>(
 }
 
 /// Shows `about` until the person presses return, or gives up.
-pub async fn agree(session: &mut Session, about: &[Line]) -> std::io::Result<bool> {
+pub async fn agree(
+    session: &mut Session,
+    title: &str,
+    about: &[Line],
+    keys: &str,
+) -> std::io::Result<bool> {
     loop {
-        let columns = session.columns();
-        let mut live = Vec::new();
-        for line in about {
-            live.extend(line.clone().wrapped(columns, &Line::from("  ")));
-        }
-        session.draw_dialog(live, None)?;
+        let lines = inset(about, &Line::new(), session.room().0);
+        session.show(Panel::new(title).with(lines).keys(keys))?;
         if let Event::Key(key) = session.next().await? {
             if key.code == KeyCode::Enter {
                 return Ok(true);
@@ -176,4 +176,20 @@ pub async fn agree(session: &mut Session, about: &[Line]) -> std::io::Result<boo
             }
         }
     }
+}
+
+/// The lines of a dialog, the first behind a mark.
+fn inset(about: &[Line], mark: &Line, width: usize) -> Vec<Line> {
+    let indent = Line::from(" ".repeat(2 + mark.width()));
+    let mut lines = Vec::new();
+    for (index, line) in about.iter().enumerate() {
+        let mut row = indent.clone();
+        if index == 0 {
+            row = Line::from("  ");
+            row.append(mark.clone());
+        }
+        row.append(line.clone());
+        lines.extend(row.wrapped(width.saturating_sub(2), &indent));
+    }
+    lines
 }

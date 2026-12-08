@@ -5,5 +5,5 @@ mod render;
 mod stream;
 mod table;
 
-pub use render::render;
+pub use render::{code_blocks, render, COPY_CODE};
 pub use stream::MarkdownStream;

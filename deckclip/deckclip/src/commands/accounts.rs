@@ -16,7 +16,7 @@ use crate::cli::{LoginArgs, LogoutArgs, ModelArgs};
 use crate::deck::{self, ask, Account, ModelInfo, State};
 use crate::output::{self, soon, Ending, Exit};
 use crate::term::{width, Color, Line, Session, Style};
-use crate::text::{accounts, app};
+use crate::text::{accounts, app, chat};
 use crate::ui::{agree, wait, Choice, Field, Form, Menu};
 
 pub async fn state(deck: &DeckClient) -> Result<State, DeckError> {
@@ -167,8 +167,8 @@ fn kind(account: &Account) -> &'static str {
     }
 }
 
-/// Shows the accounts until the person has connected one or is done; true when one was connected.
-pub async fn manage(session: &mut Session, deck: &DeckClient) -> Result<bool> {
+/// Shows the accounts until the person has connected one or is done. Returns the name of that one.
+pub async fn manage(session: &mut Session, deck: &DeckClient) -> Result<Option<String>> {
     loop {
         let state = state(deck).await?;
         let choices = state.accounts.iter().enumerate().map(|(index, account)| {
@@ -184,13 +184,13 @@ pub async fn manage(session: &mut Session, deck: &DeckClient) -> Result<bool> {
         let mut menu = Menu::new(accounts::TITLE.get(), &accounts::LIST_KEYS, choices);
         let chosen = menu.choose(session, |_, _| ()).await?.copied();
         let Some(account) = chosen.map(|index| &state.accounts[index]) else {
-            return Ok(false);
+            return Ok(None);
         };
         if account.connected && !change(session, deck, account).await? {
             continue;
         }
         if connect(session, deck, account).await? {
-            return Ok(true);
+            return Ok(Some(account.name.clone()));
         }
     }
 }
@@ -213,7 +213,7 @@ async fn change(session: &mut Session, deck: &DeckClient, account: &Account) -> 
             let args = json!({ "provider": account.id });
             deck.request(cmd::AI_REMOVE, args).await?;
             let line = done_line(&accounts::REMOVED.fill(&[&account.name]));
-            session.draw(vec![line], Vec::new(), None)?;
+            session.print(vec![line])?;
             Ok(false)
         }
         None => Ok(false),
@@ -229,7 +229,7 @@ pub async fn connect(session: &mut Session, deck: &DeckClient, account: &Account
     };
     if connected {
         let line = done_line(&accounts::CONNECTED.fill(&[&account.name]));
-        session.draw(vec![line], Vec::new(), None)?;
+        session.print(vec![line])?;
     }
     Ok(connected)
 }
@@ -263,6 +263,7 @@ enum SignIn {
 }
 
 async fn sign_in(session: &mut Session, deck: &DeckClient, account: &Account) -> Result<bool> {
+    let title = accounts::CONNECT.fill(&[&account.name]);
     let checking = [Line::from(accounts::CHECKING.fill(&[&account.name]))];
     let mut has_tried = false;
     loop {
@@ -270,7 +271,7 @@ async fn sign_in(session: &mut Session, deck: &DeckClient, account: &Account) ->
         let mut exchange = deck.open(cmd::AI_SIGN_IN, args).await?;
         let mut about = checking.to_vec();
         let state: SignIn = loop {
-            match wait(session, &about, exchange.next()).await? {
+            match wait(session, &title, &about, exchange.next()).await? {
                 None => return Ok(false),
                 Some(message) => match message? {
                     Message::Result(data) => break deck::read(data)?,
@@ -315,11 +316,9 @@ async fn sign_in(session: &mut Session, deck: &DeckClient, account: &Account) ->
         let about = [
             Line::from(what),
             Line::new(),
-            Line::styled(format!("  {shown}"), Style::color(Color::Cyan)),
-            Line::new(),
-            Line::styled(accounts::RUN_KEYS.get(), Style::DIM),
+            Line::styled(shown.as_str(), Style::color(Color::Cyan)),
         ];
-        if !agree(session, &about).await? {
+        if !agree(session, &title, &about, accounts::RUN_KEYS.get()).await? {
             return Ok(false);
         }
         let ended = session.lend(|| {
@@ -407,7 +406,7 @@ async fn save_key(
 ) -> Result<bool> {
     let trying = [Line::from(accounts::TRYING.get())];
     let work = deck.request(cmd::AI_SAVE_KEY, args);
-    form.problem = match wait(session, &trying, work).await? {
+    form.problem = match wait(session, form.title(), &trying, work).await? {
         None => return Ok(false),
         Some(Err(error @ DeckError::Refused { .. })) => Some(error.to_string()),
         Some(Err(error)) => return Err(error.into()),
@@ -453,7 +452,7 @@ pub async fn model(deck: &DeckClient, args: ModelArgs, as_json: bool) -> Result<
     let chosen = choose_model(&mut session, deck, &state).await?;
     if let Some(state) = chosen {
         let line = done_line(&accounts::MODEL_IS.fill(&[&describe(&state)]));
-        session.finish(vec![line])?;
+        session.finish(&[line])?;
     }
     Ok(())
 }
@@ -512,7 +511,8 @@ fn list_models(state: &State, as_json: bool) -> Result<()> {
 }
 
 /// A model in the menu, with the reasoning effort chosen for it.
-struct Candidate {
+#[derive(Clone)]
+pub struct Candidate {
     account: String,
     model: ModelInfo,
     /// Empty when the model decides.
@@ -549,6 +549,15 @@ pub async fn choose_model(
     deck: &DeckClient,
     state: &State,
 ) -> Result<Option<State>> {
+    let mut menu = model_menu(state)?;
+    match menu.choose(session, change_effort).await? {
+        Some(chosen) => Ok(Some(select_model(deck, chosen).await?)),
+        None => Ok(None),
+    }
+}
+
+/// All models of the connected accounts.
+pub fn model_menu(state: &State) -> Result<Menu<Candidate>> {
     let mut choices = Vec::new();
     for account in state.connected() {
         for model in &account.models {
@@ -580,25 +589,34 @@ pub async fn choose_model(
     if choices.is_empty() {
         return Err(Ending::because(Exit::NoAccount, accounts::NO_MODELS.get()));
     }
-    let mut menu = Menu::new(accounts::MODEL.get(), &accounts::MODEL_KEYS, choices);
+    let has_efforts = |choice: &Choice<Candidate>| !choice.value.model.efforts.is_empty();
+    let keys = if choices.iter().any(has_efforts) {
+        &accounts::MODEL_KEYS
+    } else {
+        &chat::MENU_KEYS
+    };
+    let mut menu = Menu::new(accounts::MODEL.get(), keys, choices);
     menu.select(|it| {
         it.account == state.selection.provider && it.model.id == state.selection.model
     });
-    let step = |menu: &mut Menu<Candidate>, key: KeyEvent| {
-        if let KeyCode::Left | KeyCode::Right = key.code {
-            menu.change(|choice| {
-                choice.value.step(key.code == KeyCode::Right);
-                choice.detail = choice.value.detail();
-            });
-        }
-    };
-    let Some(chosen) = menu.choose(session, step).await? else {
-        return Ok(None);
-    };
+    Ok(menu)
+}
+
+/// The arrow keys change how hard the chosen model thinks.
+pub fn change_effort(menu: &mut Menu<Candidate>, key: KeyEvent) {
+    if let KeyCode::Left | KeyCode::Right = key.code {
+        menu.change(|choice| {
+            choice.value.step(key.code == KeyCode::Right);
+            choice.detail = choice.value.detail();
+        });
+    }
+}
+
+pub async fn select_model(deck: &DeckClient, chosen: &Candidate) -> Result<State> {
     let wanted = json!({
         "provider": chosen.account, "model": chosen.model.id, "effort": chosen.effort,
     });
-    Ok(Some(ask(deck, cmd::AI_SELECT, wanted).await?))
+    Ok(ask(deck, cmd::AI_SELECT, wanted).await?)
 }
 
 // ─── Usage ───
@@ -696,7 +714,7 @@ fn bar(used: f64) -> Line {
         _ => Style::color(Color::Red),
     };
     let mut line = Line::styled("━".repeat(filled), style);
-    line.push("━".repeat(CELLS - filled), Style::color(Color::Grey(8)));
+    line.push("━".repeat(CELLS - filled), Style::color(Color::Tone(25)));
     line
 }
 
