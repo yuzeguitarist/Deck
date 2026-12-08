@@ -83,6 +83,7 @@ fn find<'a>(state: &'a State, name: &str) -> Result<&'a Account> {
     let name = name.to_lowercase();
     let id = match name.as_str() {
         "openai" => "openai_api",
+        "compatible" => "openai_compatible",
         "local" | "lmstudio" => "ollama",
         "google" | "antigravity" => "gemini",
         other => other,

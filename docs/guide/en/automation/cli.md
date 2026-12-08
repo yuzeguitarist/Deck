@@ -220,7 +220,7 @@ If you omit the name, `transform` lists the built-in transforms and your [script
 | Command | Description |
 |---|---|
 | `deckclip login` | Manage AI accounts. Use `--status` to show their status. |
-| `deckclip login <account>` | Connect `claude`, `chatgpt`, `cursor`, `gemini`, `anthropic`, `openai`, `openrouter` or `local`. |
+| `deckclip login <account>` | Connect `claude`, `chatgpt`, `cursor`, `gemini`, `anthropic`, `openai`, `openrouter`, `compatible` or `local`. |
 | `deckclip logout <account>` | Remove an account. |
 | `deckclip model [name]` | Change the default model and effort. Use `-l` to list available models. |
 | `deckclip usage` | Show subscription usage. |

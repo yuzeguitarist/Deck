@@ -220,7 +220,7 @@ deckclip transform base64_decode "aGVsbG8="
 | 命令 | 说明 |
 |---|---|
 | `deckclip login` | 管理 AI 账户。使用 `--status` 可显示账户状态。 |
-| `deckclip login <账户>` | 连接 `claude`、`chatgpt`、`cursor`、`gemini`、`anthropic`、`openai`、`openrouter` 或 `local`。 |
+| `deckclip login <账户>` | 连接 `claude`、`chatgpt`、`cursor`、`gemini`、`anthropic`、`openai`、`openrouter`、`compatible` 或 `local`。 |
 | `deckclip logout <账户>` | 移除账户。 |
 | `deckclip model [名称]` | 更改默认模型和思考强度。使用 `-l` 可列出可用模型。 |
 | `deckclip usage` | 显示订阅用量。 |

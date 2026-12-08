@@ -14,6 +14,8 @@ enum AIProviderType: String, CaseIterable, Codable, Identifiable, Sendable {
     case anthropic
     case openaiAPI = "openai_api"
     case openRouter = "openrouter"
+    /// Any other service with OpenAI's API, so that it does not take the place of an OpenAI account.
+    case compatible = "openai_compatible"
     case ollama
 
     var id: String { rawValue }
@@ -32,6 +34,7 @@ enum AIProviderType: String, CaseIterable, Codable, Identifiable, Sendable {
         case .anthropic: return NSLocalizedString("Anthropic API", comment: "AI provider: Anthropic API")
         case .openaiAPI: return NSLocalizedString("OpenAI API", comment: "AI provider: OpenAI API")
         case .openRouter: return "OpenRouter"
+        case .compatible: return NSLocalizedString("OpenAI 兼容 API", comment: "AI provider: any other service with OpenAI's API")
         case .ollama: return NSLocalizedString("本地 AI", comment: "AI provider: local AI")
         }
     }
@@ -52,7 +55,7 @@ enum AIProviderType: String, CaseIterable, Codable, Identifiable, Sendable {
         case .cursor: return "auto"
         case .gemini: return "gemini-4-neon"
         case .anthropic: return "claude-sonnet-5-5"
-        case .openRouter, .ollama: return ""
+        case .openRouter, .compatible, .ollama: return ""
         }
     }
 }

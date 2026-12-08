@@ -11,6 +11,8 @@ enum DeckUserDefaults {
     static var aiGeminiModel = ""
     static var aiGeminiEffort = ""
     static var aiOpenRouterModel = ""
+    static var aiCompatibleBaseURL = ""
+    static var aiCompatibleModel = ""
     static var aiRulesProviderType = ""
     static var aiRulesModel = ""
     static var aiRulesEffort = ""

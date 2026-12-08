@@ -49,8 +49,9 @@ Deck 在单独的空文件夹中运行这些工具，不使用你的环境变量
 | 账户 | 需要填写的内容 |
 |---|---|
 | **Anthropic API** | API 密钥。若要使用兼容 Anthropic 的服务，请更改 **API 地址**。 |
-| **OpenAI API** | API 密钥。若要使用 DeepSeek、Groq 或 Together 等兼容 OpenAI 的服务，请更改 **API 地址**。 |
+| **OpenAI API** | API 密钥。若要通过代理连接，请更改 **API 地址**。 |
 | **OpenRouter** | API 密钥。 |
+| **OpenAI 兼容 API** | 服务的 **API 地址** 和 API 密钥。适用于 DeepSeek、Groq 或 Together 等服务，可与 OpenAI API 同时使用。 |
 
 API 密钥保存在钥匙串中。
 

@@ -6,6 +6,7 @@ enum AIKeychainAccount: String {
     case openaiAPIKey = "openai_api_key"
     case anthropicAPIKey = "anthropic_api_key"
     case openRouterAPIKey = "openrouter_api_key"
+    case compatibleAPIKey = "compatible_api_key"
     case localAPIKey = "local_api_key"
 }
 
@@ -134,6 +135,8 @@ final class AIKeychainService {
             return AIKeychainAccount.anthropicAPIKey.rawValue
         case .openRouter:
             return AIKeychainAccount.openRouterAPIKey.rawValue
+        case .compatible:
+            return AIKeychainAccount.compatibleAPIKey.rawValue
         case .ollama:
             return AIKeychainAccount.localAPIKey.rawValue
         case .chatgpt, .claude, .cursor, .gemini:

@@ -115,6 +115,7 @@ extension DeckClipCommands {
         switch provider {
         case .anthropic: return configuration.anthropicBaseURL
         case .openaiAPI: return configuration.openAIBaseURL
+        case .compatible: return configuration.compatibleBaseURL
         case .ollama: return configuration.ollamaBaseURL
         case .claude, .chatgpt, .cursor, .gemini, .openRouter: return nil
         }
@@ -148,7 +149,7 @@ extension DeckClipCommands {
 
     private static func provider(_ request: DeckClipRequest) throws -> AIProviderType {
         let name = try request.requiredString("provider").lowercased()
-        let aliases: [String: AIProviderType] = ["openai": .openaiAPI, "local": .ollama, "google": .gemini, "antigravity": .gemini]
+        let aliases: [String: AIProviderType] = ["openai": .openaiAPI, "compatible": .compatible, "local": .ollama, "google": .gemini, "antigravity": .gemini]
         guard let provider = AIProviderType(rawValue: name) ?? aliases[name] else {
             throw DeckClipRefusal.notFound(String(format: NSLocalizedString("找不到 AI 账户“%@”。", comment: "DeckClip: unknown AI account"), name))
         }
@@ -241,7 +242,9 @@ extension DeckClipCommands {
         guard provider == .ollama || !key.isEmpty else {
             throw DeckClipRefusal.badRequest(NSLocalizedString("API Key 不能为空", comment: "DeckClip login error: api key required"))
         }
-        if let url = request.string("base_url") { _ = try AIEndpoint.url(baseURL: url, path: "models") }
+        if let url = request.string("base_url") ?? (provider == .compatible ? AIProviderConfiguration.fromUserDefaults().compatibleBaseURL : nil) {
+            _ = try AIEndpoint.url(baseURL: url, path: "models")
+        }
         if provider == .ollama {
             var configuration = AIProviderConfiguration.fromUserDefaults()
             configuration.localAIClient = request.string("client").flatMap(LocalAIClient.init(rawValue:)) ?? configuration.localAIClient

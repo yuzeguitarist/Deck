@@ -34,6 +34,9 @@
 - **Fewer questions**  
   By default, the AI asks only before actions that can’t be undone. You can change this in Settings › AI Assistant. If a chat contains private content, it also asks before opening an unknown address.
 
+- **Other AI services**  
+  OpenAI-compatible services now have an account of their own. You can use one beside the OpenAI API, without changing your OpenAI key and address.
+
 - **A clearer interface** (#200)  
   Menus, popups and cards are easier to read over any background. Text on cards in the horizontal panel is larger.
 

@@ -119,7 +119,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     ) async throws -> (text: String, toolCalls: [AIToolCall]) {
         let config = AIProviderConfiguration.fromUserDefaults()
         guard !config.ollamaModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required"))
+            throw AIProviderError.notConfigured(NSLocalizedString("未选择模型。请在 AI 设置中选择模型。", comment: "AI error: no model is chosen"))
         }
         let url = try AIEndpoint.url(baseURL: config.ollamaBaseURL, path: "api/chat", ollama: true)
         var messagesPayload = ollamaMessagePayloads(from: messages)

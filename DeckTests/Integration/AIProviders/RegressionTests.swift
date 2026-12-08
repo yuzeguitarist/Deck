@@ -461,6 +461,24 @@ struct AIProviderRegressionTests {
         DeckUserDefaults.aiOpenAIModel = "gpt-6.1-terra"
         AIKeychainService.shared.keys[.openaiAPI] = "fixture-api"
         let apiProvider = OpenAIAPIProvider(session: session)
+
+        // Another service with OpenAI's API has an address, a key and a model of its own.
+        DeckUserDefaults.aiCompatibleBaseURL = "https://api.example.com/v1"
+        DeckUserDefaults.aiCompatibleModel = "gpt-6-lookalike"
+        let otherService = OpenAIAPIProvider(session: session, kind: .compatible)
+        try expect(!otherService.isConfigured, "The key of OpenAI is not used for another service")
+        AIKeychainService.shared.keys[.compatible] = "fixture-compatible"
+        FixtureURLProtocol.handler = { request in
+            try expect(request.url?.absoluteString == "https://api.example.com/v1/chat/completions", "The service's own address")
+            try expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-compatible", "The service's own key")
+            let payload = try jsonBody(request)
+            try expect(payload["model"] as? String == "gpt-6-lookalike", "The service's own model")
+            return (200, "application/json", #"{"choices":[{"message":{"role":"assistant","content":"compatible works"},"finish_reason":"stop"}]}"#)
+        }
+        let otherServiceText = try await collect(otherService, stream: false)
+        try expect(otherServiceText == "compatible works", "A compatible service beside OpenAI")
+        try expect(apiProvider.currentModel == "gpt-6.1-terra", "OpenAI keeps its model")
+
         for stream in [false, true] {
             FixtureURLProtocol.handler = { request in
                 try expect(request.url?.path == "/v1/responses", "Terra uses Responses")

@@ -513,6 +513,22 @@ class Accounts(unittest.TestCase):
         self.assertIn("claude", deckclip("login", "nobody", "--json", code=2)["error"])
 
 
+    def test_a_compatible_service_beside_openai(self):
+        server = next(it for it in deckclip("login", "--status", "--json")["accounts"] if it["id"] == "ollama")["base_url"]
+        try:
+            deckclip("login", "openai", "--key-stdin", "--base-url", server, input="sk-openai")
+            deckclip("login", "compatible", "--key-stdin", input="sk-other", code=1)
+            deckclip("login", "compatible", "--key-stdin", "--base-url", server, input="sk-other")
+            for account, key in (("openai", "sk-openai"), ("compatible", "sk-other"), ("openai", "sk-openai")):
+                deckclip("model", "stand-in", "--account", account)
+                self.assertEqual(deckclip("-p", "key"), f"Bearer {key}\n")
+            deckclip("logout", "compatible")
+            self.assertEqual(deckclip("-p", "key"), "Bearer sk-openai\n")
+        finally:
+            deckclip("logout", "compatible")
+            deckclip("logout", "openai")
+            deckclip("model", "stand-in", "--account", "local")
+
     def test_signing_out_of_chatgpt(self):
         server = next(it for it in deckclip("login", "--status", "--json")["accounts"] if it["id"] == "ollama")["base_url"]
         tokens = DECK.files / "auth.json"

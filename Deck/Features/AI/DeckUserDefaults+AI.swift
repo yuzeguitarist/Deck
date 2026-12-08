@@ -59,6 +59,12 @@ extension DeckUserDefaults {
     @UserDefault(key: PrefKey.aiOpenRouterModel.rawValue, defaultValue: "")
     static var aiOpenRouterModel: String
 
+    @UserDefault(key: PrefKey.aiCompatibleBaseURL.rawValue, defaultValue: "")
+    static var aiCompatibleBaseURL: String
+
+    @UserDefault(key: PrefKey.aiCompatibleModel.rawValue, defaultValue: "")
+    static var aiCompatibleModel: String
+
     /// Empty: smart rules use the chat model.
     @UserDefault(key: PrefKey.aiRulesProviderType.rawValue, defaultValue: "")
     static var aiRulesProviderType: String

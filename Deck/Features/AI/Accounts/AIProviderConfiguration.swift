@@ -23,6 +23,9 @@ struct AIProviderConfiguration: Codable, Sendable {
 
     var openRouterModel: String = ""
 
+    var compatibleBaseURL: String = ""
+    var compatibleModel: String = ""
+
     var ollamaBaseURL: String
     var ollamaModel: String
     var localAIClient: LocalAIClient = .ollama
@@ -72,6 +75,8 @@ struct AIProviderConfiguration: Codable, Sendable {
         configuration.geminiEffort = DeckUserDefaults.aiGeminiEffort
         configuration.anthropicEffort = DeckUserDefaults.aiAnthropicEffort
         configuration.openRouterModel = DeckUserDefaults.aiOpenRouterModel
+        configuration.compatibleBaseURL = DeckUserDefaults.aiCompatibleBaseURL
+        configuration.compatibleModel = DeckUserDefaults.aiCompatibleModel
         return configuration
     }
 
@@ -128,6 +133,9 @@ struct AIProviderConfiguration: Codable, Sendable {
 
         DeckUserDefaults.aiOpenRouterModel = openRouterModel
 
+        DeckUserDefaults.aiCompatibleBaseURL = compatibleBaseURL
+        DeckUserDefaults.aiCompatibleModel = compatibleModel
+
         DeckUserDefaults.aiOllamaBaseURL = ollamaBaseURL
         DeckUserDefaults.aiOllamaModel = ollamaModel
         DeckUserDefaults.aiLocalAIClient = localAIClient.rawValue
@@ -143,6 +151,7 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .anthropic: return anthropicModel
         case .openaiAPI: return openAIModel
         case .openRouter: return openRouterModel
+        case .compatible: return compatibleModel
         case .ollama: return ollamaModel
         }
     }
@@ -156,6 +165,7 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .anthropic: anthropicModel = model
         case .openaiAPI: openAIModel = model
         case .openRouter: openRouterModel = model
+        case .compatible: compatibleModel = model
         case .ollama: ollamaModel = model
         }
     }
@@ -169,7 +179,7 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .chatgpt: return chatGPTEffort
         case .gemini: return geminiEffort
         case .anthropic: return anthropicEffort
-        case .cursor, .openaiAPI, .openRouter, .ollama: return ""
+        case .cursor, .openaiAPI, .openRouter, .compatible, .ollama: return ""
         }
     }
 
@@ -179,7 +189,7 @@ struct AIProviderConfiguration: Codable, Sendable {
         case .chatgpt: chatGPTEffort = effort
         case .gemini: geminiEffort = effort
         case .anthropic: anthropicEffort = effort
-        case .cursor, .openaiAPI, .openRouter, .ollama: break
+        case .cursor, .openaiAPI, .openRouter, .compatible, .ollama: break
         }
     }
 
@@ -209,6 +219,8 @@ struct AIProviderConfiguration: Codable, Sendable {
             return anthropicBaseURL
         case .openRouter:
             return Self.openRouterBaseURL
+        case .compatible:
+            return compatibleBaseURL
         case .ollama:
             return ollamaBaseURL
         case .claude, .cursor, .gemini:
