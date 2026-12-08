@@ -122,7 +122,8 @@ nonisolated enum AgentCLI {
         }
         let directory = directory ?? workspace
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            let completion = ProcessCompletion(continuation)
+            completion.queue.async {
                 let process = Process()
                 process.executableURL = executable
                 process.arguments = arguments
@@ -136,45 +137,61 @@ nonisolated enum AgentCLI {
                 process.standardInput = stdin
                 let outBuffer = LockedData()
                 let errBuffer = LockedData()
-                let streamsClosed = DispatchGroup()
+                let clearHandlers: @Sendable () -> Void = {
+                    process.terminationHandler = nil
+                    stdout.fileHandleForReading.readabilityHandler = nil
+                    stderr.fileHandleForReading.readabilityHandler = nil
+                }
+                let collect: @Sendable () -> Void = {
+                    completion.finish {
+                        clearHandlers()
+                        return Output(status: process.terminationStatus, stdout: outBuffer.value, stderr: errBuffer.value)
+                    }
+                }
+                let collectIfDrained: @Sendable () -> Void = {
+                    if outBuffer.reachedEOF && errBuffer.reachedEOF && !process.isRunning {
+                        collect()
+                    }
+                }
                 for (pipe, buffer) in [(stdout, outBuffer), (stderr, errBuffer)] {
-                    streamsClosed.enter()
                     pipe.fileHandleForReading.readabilityHandler = { handle in
                         let chunk = handle.availableData
                         if chunk.isEmpty {
                             handle.readabilityHandler = nil
-                            streamsClosed.leave()
+                            buffer.markEOF()
+                            completion.queue.async(execute: collectIfDrained)
                         } else {
                             buffer.append(chunk)
                         }
                     }
                 }
-                let exited = DispatchSemaphore(value: 0)
-                process.terminationHandler = { _ in exited.signal() }
+                process.terminationHandler = { _ in
+                    completion.queue.async {
+                        // A helper the tool left running can hold the pipes open.
+                        completion.schedule(after: 2, collect)
+                        collectIfDrained()
+                    }
+                }
                 do {
                     try process.run()
                 } catch {
-                    stdout.fileHandleForReading.readabilityHandler = nil
-                    stderr.fileHandleForReading.readabilityHandler = nil
-                    continuation.resume(returning: nil)
+                    completion.finish {
+                        clearHandlers()
+                        return nil
+                    }
                     return
                 }
                 if let input {
                     try? stdin.fileHandleForWriting.write(contentsOf: input)
                 }
                 try? stdin.fileHandleForWriting.close()
-                if exited.wait(timeout: .now() + timeout) == .timedOut {
-                    process.terminate()
-                    stdout.fileHandleForReading.readabilityHandler = nil
-                    stderr.fileHandleForReading.readabilityHandler = nil
-                    continuation.resume(returning: nil)
-                    return
+                completion.schedule(after: timeout) {
+                    completion.finish {
+                        if process.isRunning { process.terminate() }
+                        clearHandlers()
+                        return nil
+                    }
                 }
-                // A helper the tool left running can hold the pipes open; do not wait for it long.
-                _ = streamsClosed.wait(timeout: .now() + 2)
-                stdout.fileHandleForReading.readabilityHandler = nil
-                stderr.fileHandleForReading.readabilityHandler = nil
-                continuation.resume(returning: Output(status: process.terminationStatus, stdout: outBuffer.value, stderr: errBuffer.value))
             }
         }
     }
@@ -191,7 +208,8 @@ nonisolated enum AgentCLI {
         let environment = await self.environment()
         let directory = workspace
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            let completion = ProcessCompletion(continuation)
+            completion.queue.async {
                 let process = Process()
                 process.executableURL = executable
                 process.arguments = arguments
@@ -203,35 +221,31 @@ nonisolated enum AgentCLI {
                 process.standardError = FileHandle.nullDevice
                 process.standardInput = stdin
                 let buffer = LockedData()
-                let answer = LockedData()
-                let done = DispatchSemaphore(value: 0)
+                let finish: @Sendable (Data?) -> Void = { line in
+                    completion.finish {
+                        stdout.fileHandleForReading.readabilityHandler = nil
+                        try? stdin.fileHandleForWriting.close()
+                        if process.isRunning { process.terminate() }
+                        return line
+                    }
+                }
                 stdout.fileHandleForReading.readabilityHandler = { handle in
                     let chunk = handle.availableData
-                    guard !chunk.isEmpty else {
+                    if chunk.isEmpty {
                         handle.readabilityHandler = nil
-                        done.signal()
-                        return
-                    }
-                    for line in buffer.appendLines(chunk) where isAnswer(line) && answer.value.isEmpty {
-                        answer.append(line)
-                        done.signal()
+                        completion.queue.async { finish(nil) }
+                    } else if let line = buffer.appendLines(chunk).first(where: isAnswer) {
+                        completion.queue.async { finish(line.isEmpty ? nil : line) }
                     }
                 }
                 do {
                     try process.run()
                     try stdin.fileHandleForWriting.write(contentsOf: input)
                 } catch {
-                    stdout.fileHandleForReading.readabilityHandler = nil
-                    if process.isRunning { process.terminate() }
-                    continuation.resume(returning: nil)
+                    finish(nil)
                     return
                 }
-                _ = done.wait(timeout: .now() + timeout)
-                stdout.fileHandleForReading.readabilityHandler = nil
-                try? stdin.fileHandleForWriting.close()
-                if process.isRunning { process.terminate() }
-                let line = answer.value
-                continuation.resume(returning: line.isEmpty ? nil : line)
+                completion.schedule(after: timeout) { finish(nil) }
             }
         }
     }
@@ -253,10 +267,43 @@ nonisolated enum AgentCLI {
     }
 }
 
+/// Serializes process callbacks and deadlines so only one of them completes the call.
+nonisolated private final class ProcessCompletion<Value: Sendable>: @unchecked Sendable {
+    let queue = DispatchQueue(label: "Deck.AgentCLI", qos: .default)
+    private let timer: DispatchSourceTimer
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>) {
+        self.continuation = continuation
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.activate()
+    }
+
+    func schedule(after delay: TimeInterval, _ action: @escaping @Sendable () -> Void) {
+        guard continuation != nil else { return }
+        timer.setEventHandler(handler: action)
+        timer.schedule(deadline: .now() + delay)
+    }
+
+    func finish(_ result: () -> Value) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timer.cancel()
+        continuation.resume(returning: result())
+    }
+}
+
 /// Bytes appended from several threads.
-nonisolated final class LockedData: @unchecked Sendable {
+nonisolated private final class LockedData: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
+    private var closed = false
+
+    var reachedEOF: Bool { lock.withLock { closed } }
+
+    func markEOF() {
+        lock.withLock { closed = true }
+    }
 
     func append(_ chunk: Data) {
         guard !chunk.isEmpty else { return }
