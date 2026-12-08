@@ -20,7 +20,7 @@ brew install webp jpeg-turbo
 swift scripts/press-kit/render.swift
 ```
 
-Needs macOS 26 or later, Xcode with Icon Composer, a Retina main display, an unlocked screen
+Needs macOS 26 or later, Xcode with Icon Composer, Rust, a Retina main display, an unlocked screen
 and a network connection. Pass names from `scenes.json` to render only those screenshots.
 The script also writes the pictures of the README in `photos/`: `Deck.webp`, `DeckView.webp` and
 `ai-chat.webp`.
@@ -28,6 +28,8 @@ The script also writes the pictures of the README in `photos/`: `Deck.webp`, `De
 - The panel and the chat window are the app's own, drawn by a Debug build
   (`Deck/App/Checks/PanelPicture.swift` and `ChatPicture.swift`) with an empty home folder and database. No
   clipboard history, preference or file of the Mac that renders it is read.
+- deckclip runs in a pseudo terminal against that build (`TerminalPicture.swift`), which draws what it
+  writes there.
 - The icons are exported from `Deck/Resources/deck.icon`.
 - Clips name their app by bundle identifier. All of them come with macOS or Xcode.
 - The script fails when `icon/`, `logo/` and `screenshots/` together exceed 18 MB, the size
