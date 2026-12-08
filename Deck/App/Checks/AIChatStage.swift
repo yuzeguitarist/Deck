@@ -165,8 +165,10 @@ final class AIChatStage {
         return find(in: controller.content.composer)
     }
 
-    /// Pushes the attachments to the left with two fingers, one step in every frame, and lets go.
-    func push(by steps: [Double]) {
+    /// Pushes the attachments to the left with two fingers, one step in every frame, and lets go. Returns how far they were
+    /// away before that.
+    @discardableResult
+    func push(by steps: [Double]) -> Task<CGFloat, Never> {
         func event(_ distance: Double, _ phase: CGScrollPhase) -> NSEvent? {
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(-distance), wheel3: 0)
             event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
@@ -176,13 +178,15 @@ final class AIChatStage {
         }
         // To whatever is under the pointer, which hands it on.
         guard let row = attachmentRow, let parent = controller.content.superview,
-              let target = controller.content.hitTest(parent.convert(NSPoint(x: row.bounds.minX + 60, y: row.bounds.midY), from: row)) else { return }
-        Task { @MainActor in
+              let target = controller.content.hitTest(parent.convert(NSPoint(x: row.bounds.minX + 60, y: row.bounds.midY), from: row)) else { return Task { 0 } }
+        return Task { @MainActor in
             for (index, step) in steps.enumerated() {
                 if let event = event(step, index == 0 ? .began : .changed) { target.scrollWheel(with: event) }
                 try? await Task.sleep(for: .milliseconds(16))
             }
+            let offset = row.slide.offset
             if let event = event(0, .ended) { target.scrollWheel(with: event) }
+            return offset
         }
     }
 

@@ -40,10 +40,10 @@ nonisolated struct AIPicture: Codable, Sendable, Equatable, Identifiable {
         let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
         let isUpright = (properties[kCGImagePropertyOrientation] as? Int ?? 1) == 1
         if let type, let mime = type.preferredMIMEType, Self.types.contains(type), isUpright,
-           max(width, height) <= Self.longestEdge, data.count <= Self.largestSize {
+           max(width, height) <= Self.longestEdge, data.count <= Self.largestSize, let clean = Self.withoutMetadata(source, type, data) {
             self.type = mime
             (self.width, self.height) = (width, height)
-            self.data = data
+            self.data = clean
             return
         }
         let options: [CFString: Any] = [
@@ -54,6 +54,23 @@ nonisolated struct AIPicture: Codable, Sendable, Equatable, Identifiable {
         self.type = "image/jpeg"
         (self.width, self.height) = (image.width, image.height)
         self.data = encoded
+    }
+
+    /// The same picture without where, when and with what it was taken; nil when it has to be encoded again for that.
+    private static func withoutMetadata(_ source: CGImageSource, _ type: UTType, _ data: Data) -> Data? {
+        let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
+        guard let tags = metadata.flatMap(CGImageMetadataCopyTags) as? [CGImageMetadataTag], !tags.isEmpty else { return data }
+        let clean = NSMutableData()
+        guard [.png, .jpeg].contains(type), CGImageSourceGetCount(source) == 1,
+              let destination = CGImageDestinationCreateWithData(clean, type.identifier as CFString, 1, nil) else { return nil }
+        if type == .png {
+            // Image I/O leaves the metadata in a PNG that it copies, and encoding one again loses nothing.
+            guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            CGImageDestinationAddImage(destination, image, nil)
+            return CGImageDestinationFinalize(destination) && clean.length <= largestSize ? clean as Data : nil
+        }
+        let options: [CFString: Any] = [kCGImageDestinationMetadata: CGImageMetadataCreateMutable(), kCGImageDestinationMergeMetadata: false]
+        return CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil) ? clean as Data : nil
     }
 
     /// Transparent parts become white.

@@ -25,6 +25,8 @@ extension AIChatStage {
         try await hiding()
         try await managingHistory()
         try await switching()
+        try await summarizing()
+        try await startingWithClip()
         try await longChat()
         try await narrow()
     }
@@ -636,9 +638,8 @@ extension AIChatStage {
         while controller.advance(by: 1.0 / 60) {}
         try await settle(100)
         guard let row = attachmentRow else { throw AIChatWindowCheck.Failure(description: "there is no row of attachments") }
-        push(by: [4, 14, 30, 46, 40, 26])
-        try await settle(120)
-        try expect(row.slide.offset > 30, "pushed, the attachments are \(row.slide.offset) away")
+        let pushed = await push(by: [4, 14, 30, 46, 40, 26]).value
+        try expect(pushed > 30, "pushed, the attachments are \(pushed) away")
         try await settle(1_200)
         try expect(row.slide.offset == 0 && !row.slide.isSwinging, "let go, the attachments stay \(row.slide.offset) away")
         // More than fits is not squeezed: it goes on beyond the edge, and what came last is in sight.
@@ -707,7 +708,7 @@ extension AIChatStage {
         try expect(places.count >= 9, "only \(places.compactMap(\.tip?.title)) have tips")
         for place in places {
             AIChatTips.shared.rest(at: place)
-            try await settle(place === places.first ? 750 : 120)
+            for _ in 0..<150 where AIChatTips.shared.window == nil { try await settle(20) }
             guard let window = AIChatTips.shared.window else { throw AIChatWindowCheck.Failure(description: "“\(place.tip?.title ?? "")” says nothing") }
             let frame = window.frame.insetBy(dx: AIChatMetrics.shadowInset, dy: AIChatMetrics.shadowInset)
             let button = self.place(of: place)

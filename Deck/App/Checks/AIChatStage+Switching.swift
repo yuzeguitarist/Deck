@@ -48,8 +48,48 @@ extension AIChatStage {
         for _ in 0..<200 where model.thread.lastMessage?.message.content.text != "接着说" { try await settle(5) }
         try expect(model.thread.conversation?.id == chat.id, "a message went to another chat than the one that was pressed")
         try await answered()
+        // A chat that is left does not stay in memory.
+        weak let left = model.thread
+        guard let other = model.history.visibleChats.first(where: { $0.title == "甲的问题" }) else { return }
+        model.open(other)
+        for _ in 0..<60 where left != nil { try await settle(50) }
+        try expect(left == nil, "a chat that was left is still in memory")
         model.showHistory(false)
         try await settle(400)
+    }
+
+    /// A summary that deckclip asked for is written by the chat's own model, and the window goes on with it.
+    func summarizing() async throws {
+        startOver()
+        for question in ["一", "二", "三"] { try await ask(question, .text("第\(question)个回答。")) }
+        guard let chat = model.thread.conversation else { throw AIChatWindowCheck.Failure(description: "there is no chat") }
+        let accounts = AIAccountStore.shared
+        let chosen = accounts.selection
+        defer { accounts.select(chosen) }
+        accounts.select(AIModelChoice(provider: .ollama, model: "elsewhere"))
+        standIn.script = [.text("摘要。")]
+        let compacted = try await AIService.shared.compactConversation(id: chat.id, focus: "")
+        try expect(compacted?.latestCompactBoundary?.summary == "摘要。", "another model than that of the chat wrote the summary")
+        for _ in 0..<60 where model.thread.conversation?.latestCompactBoundary == nil { try await settle(50) }
+        try expect(model.thread.conversation?.latestCompactBoundary?.summary == "摘要。", "the open chat would overwrite the summary")
+        startOver()
+    }
+
+    /// What a new chat begins with is still there when the window was away for long.
+    func startingWithClip() async throws {
+        startOver()
+        controller.hide()
+        try await settle(400)
+        let later = Date(timeIntervalSinceNow: 60 * 60)
+        model.thread.lastActivity = .distantPast
+        model.startNew()
+        try expect(model.thread.lastActivity.timeIntervalSinceNow > -5, "a new chat counts as an old one")
+        model.thread.lastActivity = later
+        model.attach(AIMessageAttachment.text("附件"))
+        controller.prepareToShow(at: later)
+        try expect(model.attachments.count == 1, "what the chat is about was dropped")
+        model.attachments.forEach(model.remove)
+        show()
     }
 }
 #endif

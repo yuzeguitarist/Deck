@@ -22,7 +22,7 @@ final class AIChatThread {
     /// Changes of Deck the model asks for, the one to answer first.
     private(set) var approvals: [Approval] = [] { didSet { onChange?(self) } }
     /// When something last happened in it.
-    @ObservationIgnored private(set) var lastActivity = Date()
+    @ObservationIgnored var lastActivity = Date()
     /// Told when an answer ends, and when there is something to approve or not any more.
     @ObservationIgnored var onChange: ((AIChatThread) -> Void)?
 
@@ -76,7 +76,9 @@ final class AIChatThread {
         guard let id = conversation?.id, !isAnswering else { return true }
         guard let saved = try? await service.loadConversation(id: id) else { return false }
         guard !isAnswering, saved.id == conversation?.id else { return true }
-        if saved.messages.map(\.id) != conversation?.messages.map(\.id) || saved.title != conversation?.title { show(saved) }
+        let isSame = saved.messages.map(\.id) == conversation?.messages.map(\.id) && saved.title == conversation?.title
+            && saved.compactBoundaries.map(\.id) == conversation?.compactBoundaries.map(\.id)
+        if !isSame { show(saved) }
         return true
     }
 

@@ -1,6 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import Foundation
+import AppKit
 import Observation
 
 /// The chats of the past, newest first, by day.
@@ -115,7 +115,15 @@ final class AIChatHistory {
         deletion = nil
         chats.removeAll { $0.id == chat.id }
         deleted = nil
-        Task { try? await service.deleteConversation(id: chat.id) }
+        Task {
+            do {
+                try await service.deleteConversation(id: chat.id)
+            } catch {
+                // It is still there, so it is listed again.
+                NSSound.beep()
+                load()
+            }
+        }
     }
 
     // MARK: - Days

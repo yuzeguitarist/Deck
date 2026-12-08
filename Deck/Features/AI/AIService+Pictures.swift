@@ -18,11 +18,13 @@ extension AIService {
         }
         guard !places.isEmpty else { return (conversation, conversation) }
         let sees = AIModelLimits.seesPictures(provider.providerType, model: provider.currentModel)
-        let shown = provider.managesOwnContext ? places : places.suffix(Self.pictureLimit)
+        let shown = places.suffix(Self.pictureLimit)
         var (sent, kept) = (conversation, conversation)
         for place in places {
             var attachment = conversation.messages[place.message].content.attachments[place.attachment]
             guard let picture = attachment.picture else { continue }
+            // An agent has seen the earlier ones. They stay part of the messages it compares, without being read.
+            if sees, provider.managesOwnContext, !shown.contains(where: { $0 == place }) { continue }
             let data = if let data = picture.data { data } else { await conversationStore.data(of: picture, in: conversation.id) }
             if sees, let data, shown.contains(where: { $0 == place }) {
                 attachment.picture?.data = data

@@ -163,19 +163,21 @@ final class AIChatModel {
         add(AIChatAttachment(attachment))
     }
 
-    private func add(_ attachment: AIChatAttachment) {
+    @discardableResult
+    private func add(_ attachment: AIChatAttachment) -> Bool {
         guard attachments.count < Self.attachmentLimit else {
             NSSound.beep()
-            return
+            return false
         }
         attachments.append(attachment)
         service.prepareAnswer(in: thread.conversation)
         onLayoutChange?()
+        return true
     }
 
     private func load(name: String, symbol: String, _ read: @escaping () async throws -> AIMessageAttachment) {
         let placeholder = AIChatAttachment(name: name, symbol: symbol, state: .loading)
-        add(placeholder)
+        guard add(placeholder) else { return }
         Task { [weak self] in
             let state: AIChatAttachment.State
             do {
@@ -261,7 +263,9 @@ final class AIChatModel {
     /// What is written in the field is not part of a chat yet and stays.
     func startNew() {
         cancelEditing()
+        isSendingWhenLoaded = false
         opening = nil
+        thread.lastActivity = Date()
         if !thread.isEmpty {
             leaveThread()
             thread = makeThread()
@@ -288,6 +292,8 @@ final class AIChatModel {
     func open(_ chat: AIConversationSummary) {
         guard chat.id != shownChat else { return }
         cancelEditing()
+        // A message that waits was meant for the chat that was shown.
+        isSendingWhenLoaded = false
         if chat.id == thread.conversation?.id {
             opening = nil
         } else if let running = background.first(where: { $0.conversation?.id == chat.id }) {
@@ -310,7 +316,8 @@ final class AIChatModel {
         onLayoutChange?()
         if isSendingWhenLoaded, !isLoadingAttachment {
             isSendingWhenLoaded = false
-            submit()
+            // A chat that could not be read would begin anew with the message.
+            if thread.conversation != nil { submit() }
         }
     }
 

@@ -8,7 +8,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum PictureTests {
-    private static func image(_ width: Int, _ height: Int, as type: UTType) throws -> Data {
+    private static func image(_ width: Int, _ height: Int, as type: UTType, properties: [CFString: Any]? = nil) throws -> Data {
         let data = NSMutableData()
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -19,9 +19,20 @@ enum PictureTests {
         guard let image = context.makeImage(), let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else {
             throw TestFailure.failed("No picture")
         }
-        CGImageDestinationAddImage(destination, image, nil)
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary?)
         guard CGImageDestinationFinalize(destination) else { throw TestFailure.failed("No picture") }
         return data as Data
+    }
+
+    private static func pixels(of data: Data?) -> Data? {
+        let source = data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+        return source.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }?.dataProvider?.data as Data?
+    }
+
+    /// Everything a picture says about itself.
+    private static func properties(of data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return "" }
+        return "\(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] ?? [:])"
     }
 
     private static func attachment(_ picture: AIPicture?, text: String? = nil) -> AIMessageAttachment {
@@ -39,7 +50,20 @@ enum PictureTests {
     private static func checkForms(_ expect: (Bool, String) throws -> Void) throws {
         let small = try image(300, 200, as: .png)
         guard let kept = AIPicture(small) else { throw TestFailure.failed("A PNG is not read") }
-        try expect(kept.type == "image/png" && kept.data == small && kept.width == 300, "A picture every service takes is sent as it is")
+        try expect(kept.type == "image/png" && kept.width == 300 && pixels(of: kept.data) == pixels(of: small), "A picture every service takes keeps its form")
+        let place: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 48.1, kCGImagePropertyGPSLatitudeRef: "N", kCGImagePropertyGPSLongitude: 11.5, kCGImagePropertyGPSLongitudeRef: "E"],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Camera 12"], kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: "secret"]
+        ]
+        for type in [UTType.jpeg, .png] {
+            let photo = try image(300, 200, as: type, properties: place)
+            try expect(properties(of: photo).contains("Camera 12"), "The test photo says what took it")
+            guard let sent = AIPicture(photo), let data = sent.data else { throw TestFailure.failed("A photo is not read") }
+            let left = properties(of: data)
+            try expect(sent.type == type.preferredMIMEType && sent.width == 300, "A small photo keeps its form")
+            try expect(!["GPS", "Camera 12", "secret", "48.1"].contains(where: left.contains), "It does not say where it was taken: \(left)")
+            try expect(left.contains("sRGB"), "And keeps its colours: \(left)")
+        }
         guard let large = AIPicture(try image(5_120, 2_880, as: .png)), let data = large.data, let read = AIPicture(data) else { throw TestFailure.failed("A large picture is not read") }
         try expect(large.type == "image/jpeg" && large.width == 2_000 && large.height == 1_125 && read.width == 2_000, "A large one is made smaller: \(large.width) × \(large.height)")
         try expect(AIPicture(try image(40, 30, as: .tiff))?.type == "image/jpeg", "Other kinds are converted")

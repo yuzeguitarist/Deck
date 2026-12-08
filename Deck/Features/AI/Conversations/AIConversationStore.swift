@@ -80,6 +80,7 @@ final class AIConversationStore {
 
         try await Self.writePictures(of: conversation, to: picturesURL(of: conversation.id))
         let summary = try await Self.writeConversation(conversation, to: fileURL(for: conversation.id), replacing: revision)
+        await Self.removePictures(notIn: conversation, from: picturesURL(of: conversation.id))
 
         try await ensureIndexLoaded()
         summariesByID[conversation.id] = summary
@@ -209,6 +210,14 @@ final class AIConversationStore {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         }
+    }
+
+    /// Pictures of messages that were edited or written again.
+    @concurrent
+    private nonisolated static func removePictures(notIn conversation: AIConversation, from folder: URL) async {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path), !files.isEmpty else { return }
+        let used = Set(conversation.messages.flatMap(\.content.attachments).compactMap { $0.picture?.fileName })
+        for file in files where !used.contains(file) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(file)) }
     }
 
     // MARK: - Index

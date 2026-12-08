@@ -89,6 +89,8 @@ private struct AIChatThreadView: View {
                 count += Self.pageSize
             }
         }
+        // The closure holds the thread and the scroller, which holds the closure.
+        .onDisappear { scroller.onNearTop = nil }
         .onChange(of: model.scrollRequest) { scroller.scrollToEnd() }
     }
 
