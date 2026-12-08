@@ -174,7 +174,7 @@ async fn follow(deck: &DeckClient, turn: &Turn, show: &mut Show) -> Result<(Valu
                 if verdict == Verdict::Deny {
                     denied.push(approval.call.title.clone());
                 }
-                deck::approve(deck, &approval.call.call, verdict, None).await?;
+                deck::approve(deck, &approval.id, verdict, None).await?;
             }
             Some(event) => show.take(&event),
             None => {}
@@ -368,7 +368,7 @@ pub async fn answer_quietly(deck: &DeckClient, turn: &Turn) -> Result<Answer> {
         match TurnEvent::read(exchange.next().await?)? {
             Some(TurnEvent::Done(answer)) => return Ok(answer),
             Some(TurnEvent::Approval(approval)) => {
-                deck::approve(deck, &approval.call.call, Verdict::Deny, None).await?;
+                deck::approve(deck, &approval.id, Verdict::Deny, None).await?;
             }
             _ => {}
         }

@@ -159,7 +159,16 @@ final class AIOAuthService {
     }
 
     func logout() {
+        removeDerivedAPIKey()
         clearTokens()
+    }
+
+    /// Signing in also stores an API key for OpenAI. A key the person entered is another one and stays.
+    private func removeDerivedAPIKey() {
+        let derived = lock.withLock { (try? Data(contentsOf: tokenFileURL)).flatMap { try? Self.authDecoder.decode(AuthDotJSON.self, from: $0) } }
+        guard let key = derived?.openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty, derived?.authMode == "chatgpt",
+              AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == key else { return }
+        AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
     }
 
     func cancelCurrentLogin() {

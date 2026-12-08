@@ -18,11 +18,13 @@ extension AIToolService {
 
     /// What an AI action of a smart rule works with: the clip that set it off, and the web.
     func smartRuleToolDefinitions() -> [AIToolDefinition] {
-        toolDefinitions(named: [
-            "search_clipboard", "read_clipboard", "write_clipboard", "update_clipboard", "delete_clipboard", "transform_text",
-            "list_script_plugins", "read_script_plugin", "read_skill_detail", "run_script_transform", "web_search", "web_fetch"
-        ])
+        toolDefinitions(named: Self.smartRuleTools)
     }
+
+    nonisolated static let smartRuleTools: Set<String> = [
+        "search_clipboard", "read_clipboard", "write_clipboard", "update_clipboard", "delete_clipboard", "transform_text",
+        "list_script_plugins", "read_script_plugin", "read_skill_detail", "run_script_transform", "web_search", "web_fetch"
+    ]
 
     /// Tools that are offered directly. Every definition costs tokens in every request, so rarely used tools are
     /// available only in scripts.

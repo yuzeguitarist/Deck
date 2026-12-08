@@ -28,6 +28,8 @@ final class AIService {
     private var preparedChat: UUID?
     /// The answer being written in each chat. Chats answer side by side; a new message in a chat ends its answer.
     private var answers: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// Chats that got a message and have no answer yet. Deck and deckclip can write in the same chat.
+    private var starting: Set<UUID> = []
 
     private init() {
         self.conversationStore = .shared
@@ -91,21 +93,23 @@ final class AIService {
     }
 
     /// Summarizes the older part of a chat now, with what to pay attention to if the person said so;
-    /// nil when there is nothing to summarize.
+    /// nil when there is nothing to summarize. The model of the chat writes the summary: a chat with a local model stays on
+    /// the Mac.
     func compactConversation(id: UUID, focus: String? = nil) async throws -> AIConversation? {
         try Task.checkCancellation()
-        let provider = configuredProvider()
+        var (conversation, revision) = try await conversationStore.loadConversationForCompaction(id: id)
+        let provider = provider(for: conversation.provider)
         guard provider.isConfigured else {
             throw AIProviderError.notConfigured(NSLocalizedString("未连接 AI 账户。请在 AI 设置中添加账户。", comment: "Smart Rule error: provider not configured"))
         }
-        var (conversation, revision) = try await conversationStore.loadConversationForCompaction(id: id)
         conversation.messages = await Self.normalizedConversationMessagesAsync(conversation.messages)
-        conversation.provider = provider.providerType
-        conversation.model = provider.currentModel
-        let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
-        guard let compacted = try await compactor.summarized(conversation, focus: focus ?? "") else { return nil }
-        try await conversationStore.saveConversation(compacted, replacing: revision)
-        return compacted
+        let chat = conversation
+        return try await AIModelOverride.$current.withValue(AIModelChoice(provider: chat.provider, model: chat.model)) {
+            let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
+            guard let compacted = try await compactor.summarized(chat, focus: focus ?? "") else { return nil }
+            try await conversationStore.saveConversation(compacted, replacing: revision)
+            return compacted
+        }
     }
 
     /// How much of what fits into the model's context a chat takes.
@@ -182,7 +186,17 @@ final class AIService {
 
     /// Whether the chat is being answered.
     func isAnswering(_ conversation: UUID) -> Bool {
-        answers[conversation] != nil
+        answers[conversation] != nil || starting.contains(conversation)
+    }
+
+    /// Keeps other messages out of a chat until the answer to this one begins.
+    func whileStarting<T>(_ conversation: UUID?, _ body: () async throws -> T) async throws -> T {
+        guard let conversation else { return try await body() }
+        guard starting.insert(conversation).inserted else {
+            throw AIProviderError.service(NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))
+        }
+        defer { starting.remove(conversation) }
+        return try await body()
     }
 
     /// Waits until the answer being written in the chat, if any, has ended and is saved.

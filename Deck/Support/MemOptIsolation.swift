@@ -19,6 +19,9 @@ enum MemOptIsolation {
 
     nonisolated static var active: Active? { cachedActive }
 
+    /// Whether the isolated history is protected. Nobody can prove who they are then.
+    nonisolated(unsafe) static var isProtected = false
+
     nonisolated private static func loadActive() -> Active? {
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["DECK_MEMOPT_ACTIVE_FILE"], !path.isEmpty,

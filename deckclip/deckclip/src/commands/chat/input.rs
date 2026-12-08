@@ -299,8 +299,8 @@ impl ChatView {
 
     async fn answer_card(&mut self, (verdict, instead): Reply) -> Result<()> {
         if let Some(card) = self.approvals.pop_front() {
-            let call = &card.approval.call.call;
-            let reply = deck::approve(&self.deck, call, verdict, instead.as_deref());
+            let id = &card.approval.id;
+            let reply = deck::approve(&self.deck, id, verdict, instead.as_deref());
             if let Err(error) = reply.await {
                 self.complain(&error.into());
             }

@@ -63,17 +63,19 @@ extension DeckClipCommands {
     private static func list(_ request: DeckClipRequest) async throws -> [String: Any] {
         try await requireHistoryAccess()
         let limit = request.integer("limit", default: 20, in: 1...500)
-        var cursor: DeckSQLManager.RowCursor?
-        if let before = request.integer("before") {
-            guard let item = await DeckDataStore.shared.fetchItems(ids: [Int64(before)]).first, let id = item.id else { throw noSuchClip }
-            cursor = DeckSQLManager.RowCursor(timestamp: item.timestamp, id: id)
-        }
-        let rows = await DeckSQLManager.shared.fetchListPage(limit: limit, cursor: cursor)
+        let rows = await DeckSQLManager.shared.fetchListPage(limit: limit, cursor: try await cursor(request))
         let items = await DeckSQLManager.shared.mapRowsToClipboardItems(rows, loadFullData: false)
         return ["count": items.count, "limit": limit, "items": items.map { payload($0, textLimit: snippetLimit) }]
     }
 
-    /// The panel's own search: every mode and the slash rules.
+    /// Where to go on with `before`.
+    private static func cursor(_ request: DeckClipRequest) async throws -> DeckSQLManager.RowCursor? {
+        guard let before = request.integer("before") else { return nil }
+        guard let item = await DeckDataStore.shared.fetchItems(ids: [Int64(before)]).first, let id = item.id else { throw noSuchClip }
+        return DeckSQLManager.RowCursor(timestamp: item.timestamp, id: id)
+    }
+
+    /// The panel's own search: every mode and the slash rules. `before` is for rules without a keyword.
     private static func search(_ request: DeckClipRequest) async throws -> [String: Any] {
         let query = try request.requiredString("query")
         try await requireHistoryAccess()
@@ -90,7 +92,7 @@ extension DeckClipCommands {
         }
         let result = await DeckDataStore.shared.searchItemsForAI(
             keyword: parsed.keyword, typeFilter: parsed.typeFilter, tagId: parsed.tagId, ruleFilters: parsed.ruleFilters,
-            preferredMode: parsed.mode.searchMode, useAutoMode: parsed.mode.usesAutoFallback, limit: limit
+            preferredMode: parsed.mode.searchMode, useAutoMode: parsed.mode.usesAutoFallback, limit: limit, cursor: try await cursor(request)
         )
         guard let result else {
             throw DeckClipRefusal(
@@ -116,9 +118,16 @@ extension DeckClipCommands {
 
     private static func watch(_ request: DeckClipRequest) async throws -> [String: Any] {
         try await requireHistoryAccess()
+        var isOpened = DeckUserDefaults.securityModeEnabled
         let saved = NotificationCenter.default.notifications(named: .clipboardItemSaved)
         request.event("ready", [:])
         for await notification in saved {
+            // The settings may have changed since, and the socket stays open for the agents of AI chats.
+            guard DeckUserDefaults.cliBridgeEnabled else { throw DeckClipRefusal.turnedOff }
+            if DeckUserDefaults.securityModeEnabled, !isOpened {
+                try await requireHistoryAccess()
+                isOpened = true
+            }
             guard let item = notification.object as? ClipboardItem else { continue }
             request.event("clip", payload(item, textLimit: latestLimit))
         }

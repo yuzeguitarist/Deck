@@ -201,6 +201,9 @@ pub struct ToolCall {
 /// A tool call that waits for the person.
 #[derive(Deserialize, Clone, Debug)]
 pub struct Approval {
+    /// What the answer is for. The id of a call comes from the model and can occur twice.
+    #[serde(rename = "approval")]
+    pub id: String,
     #[serde(flatten)]
     pub call: ToolCall,
     #[serde(default)]
@@ -399,11 +402,11 @@ pub enum Verdict {
 /// `reason` is what the person wants instead of what they do not allow.
 pub async fn approve(
     deck: &DeckClient,
-    call: &str,
+    approval: &str,
     answer: Verdict,
     reason: Option<&str>,
 ) -> Result<(), DeckError> {
-    let args = json!({ "call": call, "answer": answer, "reason": reason });
+    let args = json!({ "approval": approval, "answer": answer, "reason": reason });
     deck.request(cmd::CHAT_APPROVE, args).await.map(|_| ())
 }
 

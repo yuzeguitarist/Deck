@@ -16,9 +16,7 @@ extension DeckClipCommands {
             guard let answer = AIToolApproval(rawValue: try request.requiredString("answer")) else {
                 throw DeckClipRefusal.badRequest("answer must be allow, allow_for_chat or deny")
             }
-            let call = try request.requiredString("call")
-            if answer == .deny, let reason = request.string("reason") { AIToolService.shared.refusals[call] = reason }
-            guard DeckClipChatTurn.answer(call, with: answer) else {
+            guard DeckClipChatTurn.answer(try request.requiredString("approval"), with: answer, reason: request.string("reason")) else {
                 throw DeckClipRefusal.notFound(NSLocalizedString("此操作不再需要确认。", comment: "DeckClip: the tool call no longer waits for approval"))
             }
             return [:]
@@ -26,8 +24,8 @@ extension DeckClipCommands {
         "chat.stop": { request in
             let id = try await load(request).id
             let wasAnswering = AIService.shared.isAnswering(id)
-            let chat = await AIService.shared.stopAnswer(in: id)
-            return ["stopped": wasAnswering, "text": chat?.lastAnswer ?? ""]
+            await AIService.shared.stopAnswer(in: id)
+            return ["stopped": wasAnswering]
         },
         "chat.list": list,
         "chat.get": { request in
@@ -37,14 +35,17 @@ extension DeckClipCommands {
             return await describe(request.flag("wait") ? try await load(request) : chat)
         },
         "chat.rename": { request in
+            try await requireHistoryAccess()
             try await AIService.shared.renameConversation(id: try await load(request).id, newTitle: try request.requiredString("title"))
             return [:]
         },
         "chat.delete": { request in
+            try await requireHistoryAccess()
             try await AIService.shared.deleteConversation(id: try await load(request).id)
             return [:]
         },
         "chat.compact": { request in
+            try await requireHistoryAccess()
             let id = try await load(request).id
             guard !AIService.shared.isAnswering(id) else {
                 throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))

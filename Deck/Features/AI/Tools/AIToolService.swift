@@ -80,6 +80,8 @@ final class AIToolService: @unchecked Sendable {
 
     private func run(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
         guard !Task.isCancelled else { return failed(toolCall, "The person stopped this.") }
+        // Models also call tools they were not offered, or were offered for an earlier message.
+        guard currentExecutionContext?.tools?.contains(toolCall.tool) ?? true else { return failed(toolCall, "\(toolCall.tool) is not available now.") }
         var toolCall = toolCall
         if let definition = definition(of: toolCall.tool) {
             let (fitted, missing) = AIToolArguments.fitted(toolCall, to: definition)

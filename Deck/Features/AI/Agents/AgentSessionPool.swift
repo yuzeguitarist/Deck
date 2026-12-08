@@ -36,6 +36,9 @@ actor AgentSessionPool {
         var session: AgentSession
         var key: String
         var tool: AgentCLITool
+        /// What the agent was started with.
+        var instructions: String
+        var tools: [String]
         /// Whether the agent's session already has the conversation: it continues a saved one or
         /// has been sent a turn.
         var hasConversation: Bool
@@ -85,6 +88,10 @@ actor AgentSessionPool {
         if let ledger, !ledger.canContinue(tool: tool.rawValue, earlierUserMessages: earlier) {
             await stop(conversation)
             setLedger(nil, for: conversation)
+        } else if let current = running[conversation], current.activeTurns == 0, current.instructions != instructions || current.tools != tools.map(\.name) {
+            // An agent takes its instructions and tools when it starts. Cursor has the instructions from its first message.
+            await stop(conversation)
+            if tool == .cursor, current.instructions != instructions { setLedger(nil, for: conversation) }
         }
         ledger = loadLedgers()[conversation]
         // An agent that never confirmed a session has not received the conversation yet.
@@ -109,7 +116,8 @@ actor AgentSessionPool {
             session = Self.makeSession(try await makeLaunch(resume, key, true))
             await AgentToolBridge.shared.register(key: key, tools: tools)
         }
-        running[conversation] = Running(session: session, key: key, tool: tool, hasConversation: resume != nil)
+        running[conversation] = Running(
+            session: session, key: key, tool: tool, instructions: instructions, tools: tools.map(\.name), hasConversation: resume != nil)
         if ledger == nil {
             // A new session receives the conversation so far with its first turn.
             setLedger(AgentSessionLedger(tool: tool.rawValue, sessionID: "", userMessages: earlier), for: conversation)
@@ -178,7 +186,9 @@ actor AgentSessionPool {
                 await self.waitForNextTurn(conversation)
                 return current.activeTurns == 0 ? current.session : nil
             }
-            if let conversation, let session = await self.resumeAhead(conversation, tool: tool, earlier: earlier, tools: tools, makeLaunch: makeLaunch) {
+            if let conversation, let session = await self.resumeAhead(
+                conversation, tool: tool, earlier: earlier, instructions: instructions, tools: tools, makeLaunch: makeLaunch
+            ) {
                 return session
             }
             return await self.installSpare(tool: tool, instructions: instructions, tools: tools, makeLaunch: makeLaunch)
@@ -194,7 +204,7 @@ actor AgentSessionPool {
 
     /// Starts the agent of `conversation` with its saved session; nil when there is none that can go on.
     private func resumeAhead(
-        _ conversation: UUID, tool: AgentCLITool, earlier: [String], tools: [AIToolDefinition], makeLaunch: LaunchMaker
+        _ conversation: UUID, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition], makeLaunch: LaunchMaker
     ) async -> AgentSession? {
         guard let ledger = loadLedgers()[conversation], !ledger.sessionID.isEmpty,
               ledger.canContinue(tool: tool.rawValue, earlierUserMessages: earlier) else { return nil }
@@ -202,7 +212,8 @@ actor AgentSessionPool {
         guard let launch = try? await makeLaunch(ledger.sessionID, key, true) else { return nil }
         let session = Self.makeSession(launch)
         await AgentToolBridge.shared.register(key: key, tools: tools)
-        running[conversation] = Running(session: session, key: key, tool: tool, hasConversation: true, activeTurns: 0)
+        running[conversation] = Running(
+            session: session, key: key, tool: tool, instructions: instructions, tools: tools.map(\.name), hasConversation: true, activeTurns: 0)
         waitForNextTurn(conversation)
         await stopBeyondLimit()
         return session

@@ -50,6 +50,18 @@ class Deck:
             time.sleep(0.1)
         raise RuntimeError("Deck did not start:\n" + Path(self.log.name).read_text()[-4000:])
 
+    def protect(self, is_protected):
+        """Turns on security mode, in which the history opens only to a person, or off again."""
+        said = f"DECKCLIP_PROTECTED {str(is_protected).lower()}"
+        count = Path(self.log.name).read_text().count(said)
+        self.app.stdin.write(b"p" if is_protected else b"o")
+        self.app.stdin.flush()
+        for _ in range(100):
+            if Path(self.log.name).read_text().count(said) > count:
+                return
+            time.sleep(0.05)
+        raise RuntimeError("Deck did not change its protection")
+
     def close(self):
         self.app.stdin.close()
         try:
@@ -119,6 +131,10 @@ class Clips(unittest.TestCase):
         self.assertEqual(len(items), 3)
         older = deckclip("list", "-n", "1", "--before", items[0]["item_id"], "--json")["items"]
         self.assertEqual(older[0]["item_id"], items[1]["item_id"])
+        notes = [it["item_id"] for it in deckclip("list", "--app", "Notes", "--json")["items"]]
+        self.assertEqual(len(notes), 2)
+        older = deckclip("list", "--app", "Notes", "--before", notes[0], "--json")["items"]
+        self.assertEqual([it["item_id"] for it in older], notes[1:])
         for rule in ("app:Notes", "/app:Notes"):
             notes = deckclip("search", rule, "--format", "{app}|{line}").splitlines()
             self.assertTrue(notes and all(line.startswith("Notes|") for line in notes), notes)
@@ -371,6 +387,25 @@ class Asking(unittest.TestCase):
     def test_asking_before_every_change(self):
         self.assertIn("did not allow", self.use("write_clipboard", "--permissions", "ask", text="x")["error"])
         self.assertTrue(self.use("search_clipboard", "--permissions", "ask", query="invoice")["items"])
+        self.assertIn("did not allow", self.use("record_memory", "--permissions", "ask", memory="likes tea")["error"])
+
+    def test_only_the_tools_of_the_message(self):
+        # The stand-in model calls what it is told to, offered or not, as a confused model does.
+        chat = deckclip("-p", "hello", "--json")["chat"]["id"]
+        write = 'tool write_clipboard {"text": "not offered"}'
+        self.assertIn("not available", deckclip("-r", chat, "-p", write, "--tools", "search_clipboard"))
+        self.assertNotIn("not available", deckclip("-r", chat, "-p", write))
+        deckclip("delete", "-y", "@1")
+
+    def test_memories_do_not_make_it_ask(self):
+        # Nearly every chat has some, so a question before each address the AI knows would be one too many.
+        made_up = 'script const URL = ["https://nowhere", "invalid/m"].join("."); try { await tools.web_fetch({ url: URL }) } catch (error) { return error.message }'
+        self.assertNotIn("did not allow", deckclip("-p", made_up))
+        self.assertTrue(self.use("record_memory", memory="likes tea")["saved"])
+        try:
+            self.assertNotIn("did not allow", deckclip("-p", made_up))
+        finally:
+            self.assertEqual(self.use("delete_memory", memories=["likes tea"])["deleted_count"], 1)
 
     def test_a_chat_begins_small(self):
         context = deckclip("-p", "hello", "--json")["context"]
@@ -393,7 +428,8 @@ class Asking(unittest.TestCase):
         chat = deckclip("-b", "-p", "slowly please").strip()
         time.sleep(0.6)
         deckclip("-r", chat, "-p", "too early", code=1)
-        deckclip("chats", "stop", chat)
+        # Stopping needs no access to the history, so it shows nothing of it.
+        self.assertEqual(deckclip("chats", "stop", chat, "--json"), {"stopped": True})
         self.assertIn("word1", deckclip("chats", "wait", chat))
         # What a script had done is in the chat, for the model to know when it goes on.
         chat = deckclip("-b", "-p", 'script await tools.write_clipboard({ text: "before the stop" }); for (;;) {}').strip()
@@ -475,6 +511,71 @@ class Accounts(unittest.TestCase):
             deckclip("login", "local", "--client", local["client"], "--base-url", local["base_url"])
         self.assertEqual(deckclip("-p", "hello"), "You said: hello\n")
         self.assertIn("claude", deckclip("login", "nobody", "--json", code=2)["error"])
+
+
+    def test_signing_out_of_chatgpt(self):
+        server = next(it for it in deckclip("login", "--status", "--json")["accounts"] if it["id"] == "ollama")["base_url"]
+        tokens = DECK.files / "auth.json"
+        try:
+            # Signing in to ChatGPT stores a key for OpenAI, which goes with it. A key of the person stays.
+            for key, is_left in (("sk-mine", True), ("sk-derived", False)):
+                deckclip("login", "openai", "--key-stdin", "--base-url", server, input=key)
+                deckclip("model", "stand-in", "--account", "openai")
+                self.assertEqual(deckclip("-p", "key"), f"Bearer {key}\n")
+                tokens.write_text(json.dumps({"auth_mode": "chatgpt", "OPENAI_API_KEY": "sk-derived"}))
+                deckclip("logout", "chatgpt")
+                self.assertFalse(tokens.exists())
+                if is_left:
+                    self.assertEqual(deckclip("-p", "key"), "Bearer sk-mine\n")
+                else:
+                    self.assertNotIn("sk-derived", deckclip("-p", "key", code=1))
+        finally:
+            deckclip("logout", "openai")
+            deckclip("model", "stand-in", "--account", "local")
+
+
+class Protection(unittest.TestCase):
+    """In security mode nothing of the history or of a chat is shown or changed without the person."""
+
+    def setUp(self):
+        self.chat = deckclip("-p", "a secret", "--json")["chat"]["id"]
+        deckclip("-r", self.chat, "-p", "and another")
+
+    def test_chats_and_clips(self):
+        slow = deckclip("-b", "-p", "slowly please").strip()
+        DECK.protect(True)
+        try:
+            for command in (
+                ("chats", "list"), ("chats", "show", self.chat), ("chats", "rename", self.chat, "Changed"), ("chats", "delete", self.chat, "--yes"),
+                ("-r", self.chat, "-p", "what did I say?"), ("list",), ("search", "invoice"), ("get", 1), ("delete", "-y", 1),
+            ):
+                self.assertEqual(deckclip(*command, "--json", code=5)["code"], "AUTHENTICATION_REQUIRED", command)
+            # Stopping an answer is always possible, and says nothing of it.
+            self.assertEqual(deckclip("chats", "stop", slow, "--json"), {"stopped": True})
+        finally:
+            DECK.protect(False)
+        shown = deckclip("chats", "show", self.chat, "--json")
+        self.assertNotEqual(shown["title"], "Changed")
+        self.assertEqual(sum(it["role"] == "user" for it in shown["messages"]), 2)
+
+    def test_a_subscription_ends(self):
+        watching = subprocess.Popen(
+            [os.environ["DECKCLIP"], "watch", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=DECK.environment)
+        try:
+            time.sleep(1)
+            first = deckclip("write", "--raw", "before the protection", "--json")["item_id"]
+            self.assertIn("before the protection", watching.stdout.readline())
+            DECK.protect(True)
+            try:
+                deckclip("write", "--raw", "after the protection")
+                out, _ = watching.communicate(timeout=20)
+            finally:
+                DECK.protect(False)
+            self.assertNotIn("after the protection", out)
+            self.assertNotEqual(watching.returncode, 0)
+            deckclip("delete", "-y", first, "@1")
+        finally:
+            watching.kill()
 
 
 class Connection(unittest.TestCase):

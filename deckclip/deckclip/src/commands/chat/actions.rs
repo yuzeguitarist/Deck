@@ -125,6 +125,8 @@ impl ChatView {
             self.stop().await?;
         }
         self.stop_work();
+        // Messages that wait were meant for this chat.
+        self.take_back_queue();
         self.editing = None;
         self.search = None;
         Ok(())

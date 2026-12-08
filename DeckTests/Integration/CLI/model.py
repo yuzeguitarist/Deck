@@ -8,6 +8,7 @@
   markdown        writes one of everything
   think SECONDS   says nothing for so long
   fail            fails
+  key             says with which API key it was asked
   anything else   is repeated
 
 The model named stand-in-vision is sent pictures and says which it got.
@@ -110,6 +111,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif words[:1] == ["markdown"]:
             text = MARKDOWN
             delay = 0.01
+        elif words == ["key"]:
+            text = self.headers.get("Authorization", "none")
         else:
             text = f"You said: {asked.strip()}" + "".join(f"\n\nI see {picture[:26]}" for picture in pictures)
 

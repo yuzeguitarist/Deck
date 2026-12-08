@@ -29,14 +29,15 @@ pub async fn list(deck: &DeckClient, args: ListArgs, as_json: bool) -> Result<()
         let wanted = json!({ "limit": limit, "before": args.before });
         deck.request(cmd::CLIPBOARD_LIST, wanted).await?
     } else {
-        find(deck, &rules, SearchMode::Mixed, args.printing.limit).await?
+        let limit = args.printing.limit;
+        find(deck, &rules, SearchMode::Mixed, limit, args.before).await?
     };
     print(deck, data, &args.printing, as_json).await
 }
 
 pub async fn search(deck: &DeckClient, args: SearchArgs, as_json: bool) -> Result<()> {
     let query = [args.query.join(" "), args.filters.as_rules()].join(" ");
-    let data = find(deck, query.trim(), args.mode, args.printing.limit).await?;
+    let data = find(deck, query.trim(), args.mode, args.printing.limit, None).await?;
     let is_empty = data["count"] == 0;
     print(deck, data, &args.printing, as_json).await?;
     if is_empty {
@@ -49,9 +50,15 @@ pub async fn search(deck: &DeckClient, args: SearchArgs, as_json: bool) -> Resul
     Ok(())
 }
 
-async fn find(deck: &DeckClient, query: &str, mode: SearchMode, limit: u32) -> Result<Value> {
+async fn find(
+    deck: &DeckClient,
+    query: &str,
+    mode: SearchMode,
+    limit: u32,
+    before: Option<i64>,
+) -> Result<Value> {
     let mode = format!("{mode:?}").to_lowercase();
-    let args = json!({ "query": query, "mode": mode, "limit": limit });
+    let args = json!({ "query": query, "mode": mode, "limit": limit, "before": before });
     Ok(deck.request(cmd::CLIPBOARD_SEARCH, args).await?)
 }
 
@@ -165,9 +172,12 @@ async fn print_formatted(
     if needs_text && clip.text_truncated {
         clip = ask(deck, cmd::CLIPBOARD_GET, json!({ "id": clip.item_id })).await?;
     }
+    let is_terminal = std::io::stdout().is_terminal();
     match template {
+        // At a terminal, control characters in a clip could change what is shown.
+        Some(template) if is_terminal => output::print_text(&fill_in(template, &clip)),
         Some(template) => output::put(&(fill_in(template, &clip) + "\n")),
-        None if null => output::put(&(clip.text + "\0")),
+        None if null && !is_terminal => output::put(&(clip.text + "\0")),
         None => output::print_text(&clip.text),
     }
     Ok(())

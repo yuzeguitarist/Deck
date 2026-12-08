@@ -178,6 +178,7 @@ mod tests {
             text: format!("line {index}"),
         };
         Card::new(Approval {
+            id: "1".into(),
             call: ToolCall {
                 call: "1".into(),
                 tool: "delete_clipboard".into(),

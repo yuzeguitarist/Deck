@@ -3,8 +3,8 @@
 #if DEBUG
 // Deck as deckclip sees it, for isolated debug runs (DECK_MEMOPT_SCENARIO=deckclip).
 // Fills the isolated history with a few clips, uses the OpenAI-compatible server at the address
-// DECK_MEMOPT_FIXTURE as its AI account, and answers deckclip until standard input ends. The socket and
-// the token are under CFFIXED_USER_HOME; the preferences are put back when the run ends.
+// DECK_MEMOPT_FIXTURE as its AI account, and answers deckclip until standard input ends. A "p" there protects the history,
+// an "o" opens it again. The socket and the token are under CFFIXED_USER_HOME; the preferences are put back when the run ends.
 
 import Foundation
 
@@ -48,7 +48,10 @@ enum DeckClipHost {
         DeckClipSocketService.shared.stop()
         DeckClipSocketService.shared.updateRunning()
         print("DECKCLIP_READY \(DeckClipSocketService.socketPath)")
-        for try await _ in FileHandle.standardInput.bytes {}
+        for try await byte in FileHandle.standardInput.bytes {
+            MemOptIsolation.isProtected = byte == UInt8(ascii: "p")
+            print("DECKCLIP_PROTECTED \(MemOptIsolation.isProtected)")
+        }
     }
 
     /// Fills the isolated history.

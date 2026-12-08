@@ -4,7 +4,7 @@ import AppKit
 @preconcurrency import SQLite
 
 extension DeckDataStore {
-    /// Read-only search entry for AI tools.
+    /// Read-only search entry for AI tools. `cursor` is where to go on without a keyword.
     /// Does not modify UI state (items/currentPage/isFiltered, etc.); it only reuses the existing search pipeline to return results.
     func searchItemsForAI(
         keyword: String,
@@ -13,7 +13,8 @@ extension DeckDataStore {
         ruleFilters: SearchRuleFilters,
         preferredMode: SearchMode?,
         useAutoMode: Bool,
-        limit: Int
+        limit: Int,
+        cursor: DeckSQLManager.RowCursor? = nil
     ) async -> AIClipboardSearchResult? {
         let normalizedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTypeFilter = (typeFilter?.isEmpty == false) ? typeFilter : nil
@@ -49,7 +50,7 @@ extension DeckDataStore {
                 ? max(Const.pageSize * 200, safeLimit * 80)
                 : max(Const.pageSize, min(safeLimit * 2, safeLimit + 100))
 
-            let rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: nil)
+            let rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: cursor)
             var results = await mapRowsToItems(rows)
             await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
             if !ruleFilters.isEmpty {
@@ -60,7 +61,7 @@ extension DeckDataStore {
             return AIClipboardSearchResult(
                 items: Array(results.prefix(safeLimit)),
                 usedMode: usedMode,
-                hasMore: results.count > safeLimit
+                hasMore: results.count > safeLimit || rows.count >= scanLimit
             )
         }
 

@@ -170,7 +170,8 @@ extension AIToolService {
                 ])
                 return AIToolExecutionResult(toolCall: updated, outputText: hint)
             }
-            let approved = await mayRun(preparedCall, risk: .destroys)
+            // For this plugin as it is now, not for others or for what it may be changed to.
+            let approved = await mayRun(preparedCall, risk: .destroys, scope: " \(plugin.id) \(plugin.scriptHash ?? "")")
             guard approved else { return denied(preparedCall) }
             ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
         }
@@ -333,7 +334,8 @@ extension AIToolService {
             )
         }
 
-        let approved = await mayRun(approvalCall, risk: .changes)
+        let deletesFiles = draft.operations.contains { if case .delete = $0 { true } else { false } }
+        let approved = await mayRun(approvalCall, risk: deletesFiles ? .destroys : .changes)
         guard approved else { return denied(approvalCall) }
 
         do {

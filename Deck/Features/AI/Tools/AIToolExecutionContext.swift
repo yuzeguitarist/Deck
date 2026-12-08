@@ -25,7 +25,7 @@ nonisolated struct AIToolExecutionContext: Sendable {
     let approvalHandler: AIToolApprovalHandler?
     /// Folders attached to the chat.
     var folders: [URL] = []
-    /// The tools a script may call; nil for all.
+    /// The tools that may be used, also in scripts; nil for all.
     var tools: Set<String>?
     /// Told about a call that begins, and about a script that gets on.
     var progress: (@Sendable (AIToolCall) -> Void)?
@@ -64,7 +64,7 @@ nonisolated struct AIToolExecutionContext: Sendable {
     }
 
     static func smartRule(source: AIToolScopedSource) -> AIToolExecutionContext {
-        AIToolExecutionContext(
+        var context = AIToolExecutionContext(
             mode: .smartRule,
             permissions: .full,
             scopedSource: source,
@@ -72,6 +72,8 @@ nonisolated struct AIToolExecutionContext: Sendable {
             memoryTurnID: nil,
             approvalHandler: nil
         )
+        context.tools = AIToolService.smartRuleTools
+        return context
     }
 }
 

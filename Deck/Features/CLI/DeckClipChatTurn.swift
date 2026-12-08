@@ -6,8 +6,9 @@ import UserNotifications
 /// A message sent from the terminal, and telling deckclip about its answer as it is written.
 @MainActor
 struct DeckClipChatTurn {
-    /// Tool calls that wait for the person at the terminal.
-    private static var waiting: [String: CheckedContinuation<AIToolApproval, Never>] = [:]
+    /// Tool calls that wait for the person at the terminal, by a name of Deck's own: the ids of calls come from models,
+    /// and two chats can have the same.
+    private static var waiting: [String: (call: String, continuation: CheckedContinuation<AIToolApproval, Never>)] = [:]
 
     private let request: DeckClipRequest
 
@@ -15,9 +16,10 @@ struct DeckClipChatTurn {
         self.request = request
     }
 
-    /// Passes on the person's answer; false when the call does not wait for one.
-    static func answer(_ call: String, with answer: AIToolApproval) -> Bool {
-        guard let continuation = waiting.removeValue(forKey: call) else { return false }
+    /// Passes on the person's answer; false when the approval no longer waits for one.
+    static func answer(_ approval: String, with answer: AIToolApproval, reason: String? = nil) -> Bool {
+        guard let (call, continuation) = waiting.removeValue(forKey: approval) else { return false }
+        if answer == .deny, let reason { AIToolService.shared.refusals[call] = reason }
         continuation.resume(returning: answer)
         return true
     }
@@ -122,18 +124,21 @@ struct DeckClipChatTurn {
 
     /// Asks at the terminal. The request ending, or the answer being stopped, counts as no.
     private static func ask(_ call: AIToolCall, _ request: DeckClipRequest) async -> AIToolApproval {
-        await withTaskCancellationHandler {
+        let approval = UUID().uuidString
+        return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { return continuation.resume(returning: .deny) }
-                waiting[call.id] = continuation
+                waiting[approval] = (call.id, continuation)
                 var fields = DeckClipCommands.describe(call)
+                fields["approval"] = approval
                 fields["preview"] = AIToolApprovalPreview(call).lines.map(DeckClipCommands.describe)
                 // What an approval for the chat covers, if it is narrower than the tool.
                 if call.tool == "web_fetch" { fields["scope"] = call.parameters["url"]?.stringValue.flatMap { URL(string: $0)?.host } }
+                if call.tool == "run_script_transform" { fields["scope"] = call.parameters["plugin_name"]?.stringValue }
                 request.event("approval", fields)
             }
         } onCancel: {
-            Task { @MainActor in _ = answer(call.id, with: .deny) }
+            Task { @MainActor in _ = answer(approval, with: .deny) }
         }
     }
 }

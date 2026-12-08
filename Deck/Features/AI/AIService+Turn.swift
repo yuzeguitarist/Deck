@@ -15,6 +15,18 @@ extension AIService {
         options: AITurnOptions = AITurnOptions(),
         approvalHandler: AIToolApprovalHandler? = nil
     ) async throws -> (conversation: AIConversation, stream: AsyncThrowingStream<AIStreamEvent, Error>) {
+        try await whileStarting(conversation?.id) {
+            try await start(text: text, attachments: attachments, in: conversation, options: options, approvalHandler: approvalHandler)
+        }
+    }
+
+    private func start(
+        text: String,
+        attachments: [AIMessageAttachment],
+        in conversation: AIConversation?,
+        options: AITurnOptions,
+        approvalHandler: AIToolApprovalHandler?
+    ) async throws -> (conversation: AIConversation, stream: AsyncThrowingStream<AIStreamEvent, Error>) {
         try Task.checkCancellation()
         let choice = options.choice ?? AIProviderConfiguration.fromUserDefaults().selectedChoice
         let provider = provider(for: choice.provider)

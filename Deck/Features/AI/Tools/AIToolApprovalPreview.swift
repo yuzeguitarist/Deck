@@ -27,8 +27,16 @@ struct AIToolApprovalPreview {
             return text.isEmpty ? nil : text
         }
         switch call.tool {
-        case "delete_clipboard":
+        case "delete_clipboard", "delete_session_context":
             for text in Self.strings(parameters["item_texts"]) { add(.removed, text) }
+
+        case "delete_memory":
+            for text in Self.strings(parameters["memories"]) { add(.removed, text) }
+
+        case "record_memory", "save_session_context":
+            for name in ["memory", "title", "body"] {
+                if let text = string(name) { add(.added, text) }
+            }
 
         case "web_fetch":
             if let address = string("url") { add(.text, address) }

@@ -638,23 +638,39 @@ impl ChatView {
                 match *result {
                     Ok(chat) if self.chat.as_ref().is_some_and(|it| it.id == chat.id) => {
                         self.show(chat);
+                        if !self.is_busy() {
+                            if let Some(next) = self.queue.pop_front() {
+                                self.send(next).await?;
+                            }
+                        }
                     }
                     Ok(_) => {}
-                    Err(error) => self.complain(&error.into()),
+                    Err(error) => {
+                        self.complain(&error.into());
+                        self.take_back_queue();
+                    }
                 }
             }
             Job::Shell(result) => {
-                self.work = None;
+                if self.work.take().is_none() {
+                    return Ok(());
+                }
                 self.take_output(result);
                 if let Some(next) = self.queue.pop_front() {
                     self.send(next).await?;
                 }
             }
             Job::Compacted(result) => {
-                self.work = None;
+                // Another chat was opened while this one came in.
+                if self.work.take().is_none() {
+                    return Ok(());
+                }
                 match *result {
                     Ok(chat) => self.show(chat),
-                    Err(error) => self.complain(&error.into()),
+                    Err(error) => {
+                        self.complain(&error.into());
+                        self.take_back_queue();
+                    }
                 }
                 if let Some(next) = self.queue.pop_front() {
                     self.send(next).await?;

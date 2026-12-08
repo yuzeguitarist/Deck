@@ -19,6 +19,7 @@ extension AIToolService {
             )
         }
 
+        guard await mayRun(call, risk: .changes) else { return denied(call) }
         let ttlSeconds = call.parameters["ttl_seconds"]?.intValue
         let context = currentExecutionContext
         let outcome = await memoryService.saveMemoryFromTool(
@@ -61,6 +62,7 @@ extension AIToolService {
             contents.append(contentsOf: Self.parseStringArray(contentArray))
         }
 
+        guard await mayRun(call, risk: .changes) else { return denied(call) }
         let outcome = await memoryService.deleteMemoriesFromTool(
             memoryIDs: memoryIDs,
             contents: contents
@@ -90,6 +92,7 @@ extension AIToolService {
         let ttlSeconds = call.parameters["ttl_seconds"]?.intValue
         let context = currentExecutionContext
 
+        guard await mayRun(call, risk: .changes) else { return denied(call) }
         let outcome = await contextNoteService.saveFromTool(
             title: title,
             source: source,
@@ -180,7 +183,15 @@ extension AIToolService {
             ids.append(contentsOf: Self.parseStringArray(arr))
         }
 
-        for (index, name) in ids.enumerated() { ids[index] = await contextNoteService.id(of: name)?.uuidString ?? name }
+        var titles: [AIJSONValue] = []
+        for (index, name) in ids.enumerated() {
+            guard let id = await contextNoteService.id(of: name) else { continue }
+            ids[index] = id.uuidString
+            if let title = await contextNoteService.readFullNote(id: id).title { titles.append(.string(title)) }
+        }
+        var asked = call
+        asked.parameters["item_texts"] = .array(titles)
+        guard await mayRun(asked, risk: .changes) else { return denied(call) }
         let outcome = await contextNoteService.deleteFromTool(ids: ids)
 
         var updated = call
