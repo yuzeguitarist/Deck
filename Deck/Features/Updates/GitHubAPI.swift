@@ -3,6 +3,8 @@
 import Foundation
 
 enum GitHubAPI {
+    static let baseURL = URL(string: "https://api.github.com")!
+
     static func listReleases(owner: String, repo: String, baseURL: URL) async throws -> [GitHubRelease] {
         let url = buildURL(
             baseURL: baseURL,
