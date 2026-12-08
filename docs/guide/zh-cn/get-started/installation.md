@@ -13,8 +13,7 @@ description: 下载 Deck，移到「应用程序」文件夹，并授予它所�
 从 [deckclip.app/download](https://deckclip.app/download) 下载 Deck，或用 Homebrew 安装：
 
 ```sh
-brew tap yuzeguitarist/deck
-brew install --cask deckclip
+brew install --cask yuzeguitarist/deck/deckclip
 ```
 
 如果你下载的是安装包，把 **Deck** 拖到「应用程序」文件夹，然后打开。Deck 已经过 Apple 签名和公证，可以正常打开。
