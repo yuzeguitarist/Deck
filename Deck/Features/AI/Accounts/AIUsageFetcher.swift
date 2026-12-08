@@ -31,7 +31,7 @@ enum AIUsageFetcher {
             guard let executable = await AgentCLI.locate(.antigravity),
                   let output = await AgentCLI.run(executable, ["-p", "/usage", "--output-format", "json"], timeout: 45) else { return nil }
             return AIPlanUsageReader.antigravity(output.text, readAt: Date())
-        case .cursor, .anthropic, .openaiAPI, .openRouter, .ollama:
+        case .cursor, .anthropic, .openaiAPI, .openRouter, .compatible, .ollama:
             return nil
         }
     }

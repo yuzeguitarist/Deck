@@ -39,6 +39,11 @@ enum AIModelLister {
                 try await fetch(request),
                 chatOnly: AIProviderConfiguration.isOfficialOpenAIBaseURL(configuration.openAIBaseURL)
             )
+        case .compatible:
+            let key = AIKeychainService.shared.getAPIKey(for: .compatible) ?? ""
+            var request = URLRequest(url: try AIEndpoint.url(baseURL: AIProviderConfiguration.fromUserDefaults().compatibleBaseURL, path: "models"))
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            return AIModelCatalog.openAICompatibleModels(try await fetch(request), chatOnly: false)
         case .openRouter:
             let request = URLRequest(url: URL(string: AIProviderConfiguration.openRouterBaseURL + "/models")!)
             return AIModelCatalog.openRouterModels(try await fetch(request))

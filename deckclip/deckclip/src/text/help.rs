@@ -615,13 +615,13 @@ texts! {
         en: "New title", zh: "新标题", tw: "新標題", ja: "新しいタイトル", ko: "새로운 제목", de: "Neuer Titel", fr: "Nouveau titre",
     }
     ACCOUNT {
-        en: "Account: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter, or local",
-        zh: "账户：claude、chatgpt、cursor、gemini、anthropic、openai、openrouter 或 local",
-        tw: "帳號：claude、chatgpt、cursor、gemini、anthropic、openai、openrouter 或 local",
-        ja: "アカウント: claude、chatgpt、cursor、gemini、anthropic、openai、openrouter、local",
-        ko: "계정: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter 또는 local",
-        de: "Konto: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter oder local",
-        fr: "Compte : claude, chatgpt, cursor, gemini, anthropic, openai, openrouter ou local",
+        en: "Account: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter, compatible, or local",
+        zh: "账户：claude、chatgpt、cursor、gemini、anthropic、openai、openrouter、compatible 或 local",
+        tw: "帳號：claude、chatgpt、cursor、gemini、anthropic、openai、openrouter、compatible 或 local",
+        ja: "アカウント: claude、chatgpt、cursor、gemini、anthropic、openai、openrouter、compatible、local",
+        ko: "계정: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter, compatible 또는 local",
+        de: "Konto: claude, chatgpt, cursor, gemini, anthropic, openai, openrouter, compatible oder local",
+        fr: "Compte : claude, chatgpt, cursor, gemini, anthropic, openai, openrouter, compatible ou local",
     }
     KEY_FROM_STDIN {
         en: "Read the API key from standard input",

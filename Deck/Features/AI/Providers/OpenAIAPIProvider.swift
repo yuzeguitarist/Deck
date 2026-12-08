@@ -8,11 +8,13 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
     static let shared = OpenAIAPIProvider()
     static let local = OpenAIAPIProvider(localMode: true)
     static let openRouter = OpenAIAPIProvider(kind: .openRouter)
+    static let compatible = OpenAIAPIProvider(kind: .compatible)
 
     enum Kind {
         case openAI
         case local
         case openRouter
+        case compatible
     }
 
     private struct ToolCallAccumulator {
@@ -59,6 +61,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         case .openAI: return .openaiAPI
         case .local: return .ollama
         case .openRouter: return .openRouter
+        case .compatible: return .compatible
         }
     }
 
@@ -67,6 +70,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         case .openAI: return "OpenAI API"
         case .local: return AIProviderConfiguration.fromUserDefaults().localAIClient.title
         case .openRouter: return "OpenRouter"
+        case .compatible: return AIProviderType.compatible.displayName
         }
     }
 
@@ -76,6 +80,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         case .openAI: return config.openAIBaseURL
         case .local: return config.ollamaBaseURL
         case .openRouter: return AIProviderConfiguration.openRouterBaseURL
+        case .compatible: return config.compatibleBaseURL
         }
     }
 
@@ -94,7 +99,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         let usual: Int
         switch kind {
         case .openAI: usual = AIProviderConfiguration.isOfficialOpenAIBaseURL(baseURL) ? 256_000 : 128_000
-        case .openRouter: usual = 128_000
+        case .openRouter, .compatible: usual = 128_000
         case .local: usual = 32_768
         }
         return AIModelLimits.window(of: providerType, model: currentModel, usual: usual)
@@ -171,7 +176,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         tools: [AIToolDefinition]
     ) async throws -> (text: String, toolCalls: [AIToolCall], reasoningText: String) {
         let apiKey = try configuredAPIKey()
-        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required")) }
+        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择模型。请在 AI 设置中选择模型。", comment: "AI error: no model is chosen")) }
         let url = try AIEndpoint.url(baseURL: baseURL, path: "chat/completions")
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -241,7 +246,7 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> (text: String, toolCalls: [AIToolCall], reasoningText: String) {
         let apiKey = try configuredAPIKey()
-        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择本地模型。请在 AI 设置中选择模型。", comment: "Local AI: model required")) }
+        guard !currentModel.isEmpty else { throw AIProviderError.notConfigured(NSLocalizedString("未选择模型。请在 AI 设置中选择模型。", comment: "AI error: no model is chosen")) }
         let url = try AIEndpoint.url(baseURL: baseURL, path: "chat/completions")
         var messagesPayload: [[String: Any]] = AIMessage.joined(initialMessages).map { $0.openAIMessagePayload() }
         var accumulatedText = ""

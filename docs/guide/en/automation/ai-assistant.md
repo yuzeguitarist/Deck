@@ -49,8 +49,9 @@ Deck runs these tools in an empty folder, without the API keys in your environme
 | Account | What to enter |
 |---|---|
 | **Anthropic API** | An API key. To use an Anthropic-compatible service, change the **API Address**. |
-| **OpenAI API** | An API key. To use an OpenAI-compatible service such as DeepSeek, Groq or Together, change the **API Address**. |
+| **OpenAI API** | An API key. To connect through a proxy, change the **API Address**. |
 | **OpenRouter** | An API key. |
+| **OpenAI-Compatible API** | The **API Address** and an API key of the service. For services such as DeepSeek, Groq or Together, beside the OpenAI API. |
 
 API keys are stored in the keychain.
 

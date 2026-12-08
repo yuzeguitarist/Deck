@@ -36,7 +36,7 @@ struct AIKeyFormRows: View {
                 }
             }
 
-            if form.provider == .ollama || form.provider == .openaiAPI || form.provider == .anthropic {
+            if form.provider != .openRouter {
                 SettingsRow(title: NSLocalizedString("API 地址", comment: "AI settings: API base URL")) {
                     SettingsTextField(placeholder: defaultBaseURL, text: $baseURL, monospaced: true)
                         .frame(width: SettingsMetrics.fieldWidth + 40)
@@ -65,7 +65,7 @@ struct AIKeyFormRows: View {
                 .buttonStyle(SettingsButtonStyle())
                 Button(NSLocalizedString("保存", comment: "Save"), action: save)
                     .buttonStyle(SettingsButtonStyle(role: .primary))
-                    .disabled(form.provider != .ollama && key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
             }
             .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
             .padding(.vertical, 10)
@@ -75,8 +75,16 @@ struct AIKeyFormRows: View {
         .onAppear(perform: load)
     }
 
+    private var canSave: Bool {
+        let hasKey = form.provider == .ollama || !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasAddress = form.provider != .compatible || (try? AIEndpoint.url(baseURL: baseURL, path: "models")) != nil
+        return hasKey && hasAddress
+    }
+
+    /// Where a service is when nothing is typed. For `.compatible` it is only an example.
     private var defaultBaseURL: String {
         switch form.provider {
+        case .compatible: return "https://api.example.com/v1"
         case .anthropic: return "https://api.anthropic.com/v1"
         case .ollama: return localClient.defaultBaseURL
         default: return "https://api.openai.com/v1"
@@ -94,6 +102,7 @@ struct AIKeyFormRows: View {
         switch form.provider {
         case .openaiAPI: baseURL = configuration.openAIBaseURL
         case .anthropic: baseURL = configuration.anthropicBaseURL
+        case .compatible: baseURL = configuration.compatibleBaseURL
         case .ollama:
             if let picked = form.localClient, picked != configuration.localAIClient {
                 localClient = picked
@@ -107,6 +116,7 @@ struct AIKeyFormRows: View {
     }
 
     private func save() {
+        guard canSave else { return }
         if form.provider == .ollama {
             var configuration = AIProviderConfiguration.fromUserDefaults()
             configuration.localAIClient = localClient

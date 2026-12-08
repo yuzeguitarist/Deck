@@ -34,7 +34,7 @@ nonisolated enum AIModelLimits {
         case .claude, .cursor, .gemini, .chatgpt, .anthropic: return true
         case .openaiAPI where AIProviderConfiguration.isOfficialOpenAIBaseURL(AIProviderConfiguration.fromUserDefaults().openAIBaseURL):
             return AIModelCatalog.openAISeesPictures(model)
-        case .openaiAPI, .openRouter, .ollama: return AIModelCatalog.namesSight(model)
+        case .openaiAPI, .openRouter, .compatible, .ollama: return AIModelCatalog.namesSight(model)
         }
     }
 

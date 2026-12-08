@@ -173,7 +173,7 @@ final class AIAccountStore: ObservableObject {
         switch provider {
         case .chatgpt:
             AIOAuthService.shared.logout()
-        case .anthropic, .openaiAPI, .openRouter, .ollama:
+        case .anthropic, .openaiAPI, .openRouter, .compatible, .ollama:
             AIKeychainService.shared.deleteAPIKey(for: provider)
         case .claude, .cursor, .gemini:
             break
@@ -196,6 +196,10 @@ final class AIAccountStore: ObservableObject {
             case .openaiAPI: configuration.openAIBaseURL = baseURL
             case .anthropic: configuration.anthropicBaseURL = baseURL
             case .ollama: configuration.ollamaBaseURL = baseURL
+            case .compatible:
+                // Another service has other models.
+                if configuration.compatibleBaseURL != baseURL { configuration.compatibleModel = "" }
+                configuration.compatibleBaseURL = baseURL
             default: break
             }
             configuration.persistToUserDefaults()
@@ -414,7 +418,7 @@ final class AIAccountStore: ObservableObject {
                 email: claims.email ?? tokens?.userEmail,
                 plan: claims.plan
             )
-        case .anthropic, .openaiAPI, .openRouter:
+        case .anthropic, .openaiAPI, .openRouter, .compatible:
             guard let hint = AIKeychainService.shared.apiKeyHint(for: provider) else {
                 return Identity(signedIn: false, status: .signedOut)
             }
@@ -433,8 +437,9 @@ final class AIAccountStore: ObservableObject {
 
     private static func keyDetail(hint: String, provider: AIProviderType) -> String {
         let key = hint.isEmpty ? NSLocalizedString("已保存", comment: "AI settings: key saved") : "••••" + hint
-        guard provider == .openaiAPI else { return key }
-        let base = AIProviderConfiguration.fromUserDefaults().openAIBaseURL
+        guard provider == .openaiAPI || provider == .compatible else { return key }
+        let configuration = AIProviderConfiguration.fromUserDefaults()
+        let base = provider == .compatible ? configuration.compatibleBaseURL : configuration.openAIBaseURL
         guard !AIProviderConfiguration.isOfficialOpenAIBaseURL(base),
               let host = URL(string: base)?.host(percentEncoded: false) else { return key }
         return key + " · " + host
