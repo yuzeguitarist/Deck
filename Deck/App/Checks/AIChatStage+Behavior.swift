@@ -638,8 +638,8 @@ extension AIChatStage {
         while controller.advance(by: 1.0 / 60) {}
         try await settle(100)
         guard let row = attachmentRow else { throw AIChatWindowCheck.Failure(description: "there is no row of attachments") }
-        let pushed = await push(by: [4, 14, 30, 46, 40, 26]).value
-        try expect(pushed > 30, "pushed, the attachments are \(pushed) away")
+        let pushed = await push(by: [4, 14, 30, 46, 40, 26], resting: 150).value
+        try expect(pushed > 70, "pushed and held, the attachments are \(pushed) away")
         try await settle(1_200)
         try expect(row.slide.offset == 0 && !row.slide.isSwinging, "let go, the attachments stay \(row.slide.offset) away")
         // More than fits is not squeezed: it goes on beyond the edge, and what came last is in sight.
@@ -817,7 +817,8 @@ extension AIChatStage {
             standIn.script = steps
             model.submit()
             try await settle(200)
-            for _ in 0..<400 where model.thread.isAnswering || !model.attachments.isEmpty { try await settle(50) }
+            // The first text that Vision looks for after a start can take long.
+            for _ in 0..<1_200 where model.thread.isAnswering || !model.attachments.isEmpty { try await settle(50) }
         }
         try await look(.text("一张发票。"))
         guard let chat = model.thread.conversation, let picture = chat.messages.first?.content.attachments.first?.picture else {

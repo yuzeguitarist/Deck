@@ -50,6 +50,8 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
     private var width: CGFloat = 0
     private var timer: AIChatFrameTimer?
     private var isSideways = false
+    /// Whether fingers push the row. It does not swing back from under them.
+    private var isHeld = false
     /// What the fingers leave of their speed is spent once the row swings.
     private var isSpent = false
     private var lastPush: TimeInterval = 0
@@ -82,7 +84,7 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
         width = new
         slide.fit(new, in: bounds.width)
         // What is added comes into sight, and what was taken away leaves no gap.
-        if isLonger, slide.limit > 0 { slide.goToEnd() } else { slide.release() }
+        if isLonger, slide.limit > 0 { slide.goToEnd() } else if !isHeld { slide.release() }
         if slide.isSwinging { swing() }
         move()
     }
@@ -90,7 +92,7 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
     override func layout() {
         super.layout()
         slide.fit(width, in: bounds.width)
-        slide.release()
+        if !isHeld { slide.release() }
         if slide.isSwinging { swing() }
         move()
         CATransaction.begin()
@@ -138,10 +140,12 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
             isSideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
             isSpent = false
             if isSideways || event.phase == .mayBegin { stop() }
+            isHeld = isSideways && event.phase == .began
             lastPush = event.timestamp - 1.0 / 60
         }
         let pause = event.timestamp - lastPush
         let isOver = event.phase == .ended || event.phase == .cancelled
+        if isOver { isHeld = false }
         guard isSideways else {
             if isOver { release(after: pause) }
             nextResponder?.scrollWheel(with: event)
@@ -167,6 +171,9 @@ final class AIChatSlidingView<Content: View>: NSView, AIChatSliding {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { stop() }
+        if window == nil {
+            isHeld = false
+            stop()
+        }
     }
 }

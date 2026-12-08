@@ -165,10 +165,10 @@ final class AIChatStage {
         return find(in: controller.content.composer)
     }
 
-    /// Pushes the attachments to the left with two fingers, one step in every frame, and lets go. Returns how far they were
-    /// away before that.
+    /// Pushes the attachments to the left with two fingers, one step in every frame, rests for some milliseconds and lets go.
+    /// Returns how far they were away before that.
     @discardableResult
-    func push(by steps: [Double]) -> Task<CGFloat, Never> {
+    func push(by steps: [Double], resting: Int = 0) -> Task<CGFloat, Never> {
         func event(_ distance: Double, _ phase: CGScrollPhase) -> NSEvent? {
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: Int32(-distance), wheel3: 0)
             event?.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
@@ -182,8 +182,11 @@ final class AIChatStage {
         return Task { @MainActor in
             for (index, step) in steps.enumerated() {
                 if let event = event(step, index == 0 ? .began : .changed) { target.scrollWheel(with: event) }
+                // The window is laid out anew for many reasons, also while the fingers are there.
+                row.needsLayout = true
                 try? await Task.sleep(for: .milliseconds(16))
             }
+            if resting > 0 { try? await Task.sleep(for: .milliseconds(resting)) }
             let offset = row.slide.offset
             if let event = event(0, .ended) { target.scrollWheel(with: event) }
             return offset
