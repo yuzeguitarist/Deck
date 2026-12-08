@@ -13,8 +13,7 @@ description: Download Deck, move it to Applications and give it the permissions 
 Download Deck from [deckclip.app/download](https://deckclip.app/download), or install it with Homebrew:
 
 ```sh
-brew tap yuzeguitarist/deck
-brew install --cask deckclip
+brew install --cask yuzeguitarist/deck/deckclip
 ```
 
 If you downloaded the app, move **Deck** to the **Applications** folder, then open it.
