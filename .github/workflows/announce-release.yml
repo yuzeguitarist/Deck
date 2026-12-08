@@ -53,6 +53,11 @@ jobs:
             echo "::error::Not a version of Deck: $TAG"
             exit 1
           fi
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if [[ "$TAG" != "$latest" ]]; then
+            echo "::error::The latest release is $latest. Announcing $TAG would take Homebrew back to it."
+            exit 1
+          fi
           digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | select(.name == "Deck.dmg") | .digest')"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::$TAG has no Deck.dmg"
@@ -73,15 +78,16 @@ jobs:
       - name: Wait until the update proxy serves the release
         run: |
           for _ in {1..40}; do
-            served="$(curl --silent --max-time 20 \
-              "https://deck-update-proxy.deckclip.app/repos/$GITHUB_REPOSITORY/releases/$VERSION/sha256" | jq -r '.sha256 // empty' || true)"
-            if [[ "$served" == "$SHA256" ]]; then
+            releases="https://deck-update-proxy.deckclip.app/repos/$GITHUB_REPOSITORY/releases"
+            latest="$(curl --silent --max-time 20 "$releases/latest" | jq -r '.tag_name // empty' || true)"
+            served="$(curl --silent --max-time 20 "$releases/$VERSION/sha256" | jq -r '.sha256 // empty' || true)"
+            if [[ "$latest" == "$TAG" && "$served" == "$SHA256" ]]; then
               echo "- Deck offers $VERSION as an update" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 15
           done
-          echo "::error::The update proxy serves ${served:-nothing} for $VERSION, not $SHA256"
+          echo "::error::The update proxy has ${latest:-nothing} as the latest release, and ${served:-nothing} for $VERSION, not $SHA256"
           exit 1
 
   homebrew:

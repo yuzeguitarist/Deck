@@ -28,6 +28,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     env:
@@ -78,6 +79,26 @@ jobs:
           done
           echo "::error::The checks of this commit did not finish"
           exit 1
+      - name: Check that the tests ran
+        if: inputs.publish
+        run: |
+          # A commit that only changes texts skips them. The last commit that did not has to have passed.
+          commits="$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=60" --jq '.[].sha')"
+          for name in "macOS build and headless tests" "Rust tests" "Git hygiene"; do
+            result=""
+            for commit in $commits; do
+              result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" -f check_name="$name" \
+                --jq '[.check_runs[] | .conclusion // .status | select(. != "skipped")] | first // empty')"
+              if [[ -n "$result" ]]; then
+                break
+              fi
+            done
+            if [[ "$result" != success ]]; then
+              echo "::error::$name: ${result:-did not run on the last 60 commits}"
+              exit 1
+            fi
+            echo "$name passed on $commit"
+          done
 
   package:
     name: Build, sign and notarize

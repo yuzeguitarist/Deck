@@ -37,13 +37,21 @@ store() {
   gh secret set "$1" --repo "$REPOSITORY" --env release
 }
 
+# What may use an environment, one kind and name per line.
+allowed_refs() {
+  gh api "$1" --jq '.branch_policies[] | "\(.type) \(.name)"'
+}
+
 create_environment() {
   gh api --method PUT "repos/$REPOSITORY/environments/release" --input - >/dev/null \
     <<<'{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}'
-  local policies="repos/$REPOSITORY/environments/release/deployment-branch-policies"
-  if [[ "$(gh api "$policies" --jq '[.branch_policies[].name] | join(" ")')" != *main* ]]; then
+  local policies="repos/$REPOSITORY/environments/release/deployment-branch-policies" allowed
+  allowed="$(allowed_refs "$policies")"
+  if [[ -z "$allowed" ]]; then
     gh api --method POST "$policies" -f name=main -f type=branch >/dev/null
+    allowed="$(allowed_refs "$policies")"
   fi
+  [[ "$allowed" == "branch main" ]] || fail "only the branch main may use the environment release, but its settings allow: $allowed"
 }
 
 store_certificate() {
