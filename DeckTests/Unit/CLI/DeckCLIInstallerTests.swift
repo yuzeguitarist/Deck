@@ -68,6 +68,33 @@ struct DeckCLIInstallerTests {
         #expect(try String(contentsOf: zshrc, encoding: .utf8) == afterFirst)
     }
 
+    @Test("A file in another encoding keeps every byte and gets the line once")
+    func otherEncoding() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let zshrc = home.appendingPathComponent(".zshrc")
+        let original = Data([0x23, 0x20, 0xD6, 0xD0, 0xCE, 0xC4, 0x0A])
+        try original.write(to: zshrc)
+
+        #expect(install(home: home) == .appended(zshrc))
+        #expect(install(home: home) == .alreadyPresent(zshrc))
+        #expect(try Data(contentsOf: zshrc) == original + Data("\(managedLine)\n".utf8))
+    }
+
+    @Test("A .zshrc that links to another file stays a link, and that file keeps its content")
+    func linkedZshrc() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dotfile = home.appendingPathComponent("dotfiles-zshrc")
+        try write("alias a=b\n", to: dotfile)
+        let zshrc = home.appendingPathComponent(".zshrc")
+        try FileManager.default.createSymbolicLink(at: zshrc, withDestinationURL: dotfile)
+
+        #expect(install(home: home) == .appended(zshrc))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: zshrc.path) == dotfile.path)
+        #expect(try String(contentsOf: dotfile, encoding: .utf8) == "alias a=b\n\(managedLine)\n")
+    }
+
     @Test("An existing line in .zprofile counts as already configured")
     func alreadyPresentInZprofile() throws {
         let home = try makeHome()
