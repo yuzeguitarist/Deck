@@ -6,7 +6,7 @@
 //     swift scripts/press-kit/render.swift <name>...    only these pictures of press/scenes.json
 //
 // The panel is the app's own, drawn by its Debug build from an isolated history; the icons come from
-// Deck/Resources/deck.icon. Needs macOS 26 or later, Xcode with Icon Composer, a Retina main display,
+// Deck/Resources/deck.icon. Needs macOS 26 or later, Xcode with Icon Composer, Rust, a Retina main display,
 // a network connection for link cards, and cwebp and cjpeg (brew install webp jpeg-turbo).
 
 import AppKit
@@ -57,6 +57,8 @@ struct Manifest: Decodable {
         var clips: [String]
         /// The conversation of a picture of the chat window.
         var chat: [Turn]?
+        /// The conversation of a picture of deckclip in a terminal.
+        var terminal: [Turn]?
     }
 
     /// The Liquid Glass slider in System Settings > Appearance, from 0 (clear) to 1 (tinted).
@@ -76,6 +78,8 @@ struct Scene: Encodable {
     var queued: Int?
     var clips: [Manifest.Clip]
     var chat: [Manifest.Turn]?
+    var terminal: [Manifest.Turn]?
+    var deckclip: String?
 }
 
 func fail(_ message: String) -> Never {
@@ -266,6 +270,11 @@ func buildApp() throws -> URL {
     return derivedData.appending(path: "Build/Products/Debug/Deck.app/Contents/MacOS/Deck")
 }
 
+func buildDeckclip() throws -> String {
+    try run("cargo", ["build", "--quiet", "--locked", "--release", "--manifest-path", root.appending(path: "deckclip/Cargo.toml").path, "-p", "deckclip"])
+    return root.appending(path: "deckclip/target/release/deckclip").path
+}
+
 func renderBackdrop(_ picture: Manifest.Picture, icon: NSImage) -> CGImage {
     let painting = image(sources.appending(path: "alaskan-coast-range.jpg"))
     let scale = CGFloat(2)
@@ -284,7 +293,10 @@ func renderBackdrop(_ picture: Manifest.Picture, icon: NSImage) -> CGImage {
 
 func render(_ picture: Manifest.Picture, _ manifest: Manifest, app: URL, icon: NSImage) throws {
     let folder = work.appending(path: picture.name)
-    let storage = folder.appending(path: "storage"), home = folder.appending(path: "home")
+    // deckclip's socket is under the home folder, and its path may have 103 characters.
+    let home = picture.terminal == nil ? folder.appending(path: "home") : URL(filePath: "/tmp/deck-press-kit-\(getpid())")
+    defer { if picture.terminal != nil { try? FileManager.default.removeItem(at: home) } }
+    let storage = folder.appending(path: "storage")
     let desk = home.appending(path: "Documents")
     for directory in [storage, desk] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
 
@@ -308,7 +320,8 @@ func render(_ picture: Manifest.Picture, _ manifest: Manifest, app: URL, icon: N
     }
     let scene = Scene(
         backdrop: backdrop.path, width: picture.width, height: picture.height, dark: picture.appearance == "dark",
-        cards: picture.cards, search: picture.search, queued: picture.queued, clips: clips, chat: picture.chat
+        cards: picture.cards, search: picture.search, queued: picture.queued, clips: clips, chat: picture.chat, terminal: picture.terminal,
+        deckclip: picture.terminal == nil ? nil : try buildDeckclip()
     )
     let sceneFile = folder.appending(path: "scene.json")
     try JSONEncoder().encode(scene).write(to: sceneFile)

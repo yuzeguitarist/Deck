@@ -54,6 +54,18 @@
       "appName": "Finder",
       "age": 7500,
       "files": ["Launch Plan.txt", "Launch Notes.rtf"]
+    },
+    "deploy": {
+      "app": "com.apple.Terminal",
+      "appName": "Terminal",
+      "age": 5200,
+      "text": "rsync -az --delete ./out/ deploy@example.com:/var/www/site"
+    },
+    "steps": {
+      "app": "com.apple.Notes",
+      "appName": "Notes",
+      "age": 9100,
+      "text": "Updating the site: build it, look at the pages, then copy the out folder with rsync."
     }
   },
   "pictures": [
@@ -123,6 +135,25 @@
         {
           "question": "Write a short update for the team",
           "answer": "> The final build and the screenshots are done. The press kit and the release notes are next. We launch on Friday at 10."
+        }
+      ]
+    },
+    {
+      "name": "deck-terminal",
+      "width": 1360,
+      "height": 860,
+      "appearance": "dark",
+      "painting": [0.02, 0.1, 0.96],
+      "clips": ["deploy", "steps"],
+      "terminal": [
+        {
+          "question": "Find the rsync command I copied and explain it",
+          "search": "rsync",
+          "answer": "You copied it from Terminal:\n\n```sh\nrsync -az --delete ./out/ deploy@example.com:/var/www/site\n```\n\n- `-a` keeps folders, permissions and dates\n- `-z` compresses the files on the way\n- `--delete` removes files on the server that are no longer in `out`"
+        },
+        {
+          "question": "How do I try it without changing anything?",
+          "answer": "Add `--dry-run`. It lists what would change and copies nothing:\n\n```sh\nrsync -az --delete --dry-run ./out/ deploy@example.com:/var/www/site\n```"
         }
       ]
     }
