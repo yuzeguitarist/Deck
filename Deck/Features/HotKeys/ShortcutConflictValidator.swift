@@ -20,7 +20,7 @@ enum ShortcutRecorderTarget: Equatable {
                 return key
             }
         case .typingPaste:
-            return NSLocalizedString("模拟键盘输入粘贴", comment: "Shortcut target: typing paste")
+            return NSLocalizedString("以键入方式粘贴", comment: "Shortcut target: typing paste")
         case .queuePaste:
             return NSLocalizedString("队列模式的依次粘贴", comment: "Reserved queue paste action")
         case .cursorAssistantCustom:

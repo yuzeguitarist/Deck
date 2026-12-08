@@ -68,7 +68,7 @@ struct AboutSettingsView: View {
 
                 SettingsLinkRow(
                     title: NSLocalizedString("问卷调查", comment: "About: Survey title"),
-                    subtitle: NSLocalizedString("花 1 分钟告诉我们您的使用体验，帮助我们改进服务质量", comment: "About: Survey subtitle"),
+                    subtitle: NSLocalizedString("分享使用体验，帮助改进 Deck", comment: "About: Survey subtitle"),
                     opensExternally: true
                 ) {
                     NSWorkspace.shared.open(DeckSupportLinks.localizedSurveyURL)
@@ -85,8 +85,8 @@ struct AboutSettingsView: View {
 
             SettingsSection(NSLocalizedString("支持作者", comment: "About: Support author section")) {
                 SettingsLinkRow(
-                    title: NSLocalizedString("官网支持开发", comment: "About: Support on website title"),
-                    subtitle: NSLocalizedString("在官网查看定价与支持选项", comment: "About: Support on website subtitle"),
+                    title: NSLocalizedString("支持 Deck", comment: "About: Support on website title"),
+                    subtitle: NSLocalizedString("查看支持方式", comment: "About: Support on website subtitle"),
                     opensExternally: true
                 ) {
                     NSWorkspace.shared.open(DeckSupportLinks.localizedSupportDevelopmentURL)
@@ -94,7 +94,7 @@ struct AboutSettingsView: View {
 
                 SettingsLinkRow(
                     title: NSLocalizedString("GitHub", comment: "About: GitHub repository link title"),
-                    subtitle: NSLocalizedString("在 GitHub 查看源码并加星", comment: "About: GitHub repository link subtitle"),
+                    subtitle: NSLocalizedString("查看源代码", comment: "About: GitHub repository link subtitle"),
                     opensExternally: true,
                     showDivider: false
                 ) {
@@ -112,13 +112,13 @@ struct AboutSettingsView: View {
     private var updateSubtitle: String {
         switch updateState {
         case .idle:
-            return NSLocalizedString("每日 20:00 自动检查更新", comment: "About: Auto update schedule")
+            return NSLocalizedString("每天自动检查更新", comment: "About: Auto update schedule")
         case .checking:
             return NSLocalizedString("正在检查更新…", comment: "Update: checking")
         case .upToDate:
             return NSLocalizedString("已是最新版本", comment: "About: up to date title")
         case .available(let version):
-            return String(format: NSLocalizedString("发现新版本：%@", comment: "Update: new version found"), version)
+            return String(format: NSLocalizedString("有可用更新：%@", comment: "Update: new version found"), version)
         case .failed(let message):
             return message
         }

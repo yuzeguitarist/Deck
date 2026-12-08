@@ -198,7 +198,7 @@ private struct FeedbackDestinationView: View {
                     Text(String(localized: "问卷调查"))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.primary)
-                    Text(String(localized: "花 1 分钟告诉我们您的使用体验，帮助我们改进服务质量"))
+                    Text(String(localized: "分享使用体验，帮助改进 Deck"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

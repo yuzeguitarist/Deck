@@ -68,7 +68,7 @@ struct DeckShortcuts: AppShortcutsProvider {
                 "\(.applicationName) OCR",
                 "用 \(.applicationName) 识别剪贴板图片"
             ],
-            shortTitle: "OCR 识别",
+            shortTitle: "文字识别",
             systemImageName: "text.viewfinder"
         )
 

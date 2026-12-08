@@ -144,8 +144,8 @@ extension StorageSettingsView {
         }
 
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("确定要立即恢复数据库吗？", comment: "Restore recovery backup confirmation title")
-        alert.informativeText = NSLocalizedString("将使用恢复备份覆盖当前数据库。此操作不可撤销。", comment: "Restore recovery backup confirmation message")
+        alert.messageText = NSLocalizedString("从备份恢复数据库？", comment: "Restore recovery backup confirmation title")
+        alert.informativeText = NSLocalizedString("当前数据库将被替换。此操作无法撤销。", comment: "Restore recovery backup confirmation message")
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("确定", comment: "OK"))
         alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))
@@ -388,8 +388,8 @@ extension StorageSettingsView {
     
     func performClearAllData() {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("确认清除所有数据？", comment: "Clear data confirmation title")
-        alert.informativeText = NSLocalizedString("此操作不可撤销，所有剪贴板历史将被删除。", comment: "Clear data confirmation message")
+        alert.messageText = NSLocalizedString("清除所有数据？", comment: "Clear data confirmation title")
+        alert.informativeText = NSLocalizedString("所有剪贴板历史都将删除。此操作无法撤销。", comment: "Clear data confirmation message")
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("清除", comment: "Clear"))
         alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))

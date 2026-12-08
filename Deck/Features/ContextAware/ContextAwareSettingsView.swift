@@ -29,7 +29,7 @@ struct ContextAwareSettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("功能设置", comment: "Feature Settings"),
-                footer: String(format: NSLocalizedString("已内置 %d 个常用应用的偏好。", comment: "Context aware: built-in app count"), builtInCount)
+                footer: String(format: NSLocalizedString("已为 %d 个常用 App 预设偏好。", comment: "Context aware: built-in app count"), builtInCount)
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("启用上下文感知", comment: "Enable Context Aware"),
@@ -42,8 +42,8 @@ struct ContextAwareSettingsView: View {
             }
 
             SettingsSection(
-                NSLocalizedString("应用配置", comment: "App Preferences"),
-                footer: NSLocalizedString("用户修改会覆盖内置配置", comment: "User changes override built-in configuration")
+                NSLocalizedString("App 偏好", comment: "App Preferences"),
+                footer: NSLocalizedString("你的偏好优先于预设偏好。", comment: "User changes override built-in configuration")
             ) {
                 ForEach(preferences.keys.sorted(by: appNameOrder), id: \.self) { bundleID in
                     appRow(bundleID)
@@ -52,7 +52,7 @@ struct ContextAwareSettingsView: View {
                 Button {
                     addApp()
                 } label: {
-                    SettingsAddRowLabel(title: NSLocalizedString("添加应用", comment: "Add app"))
+                    SettingsAddRowLabel(title: NSLocalizedString("添加 App", comment: "Add app"))
                 }
                 .buttonStyle(.plain)
             }

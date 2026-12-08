@@ -12,7 +12,7 @@ struct OrbitSettingsView: View {
         SettingsPage {
             SettingsPageHeader(
                 title: NSLocalizedString("Deck x Orbit", comment: "Branding: Deck x Orbit"),
-                subtitle: NSLocalizedString("长按 option ⌥ 按键，Orbit 圆环弹出后可松开", comment: "Orbit hint: long press option key")
+                subtitle: NSLocalizedString("按住 Option 键以打开 Orbit", comment: "Orbit hint: long press option key")
             ) {
                 SettingsTabIcon(tab: .orbit, size: SettingsMetrics.headerIconSize)
             }

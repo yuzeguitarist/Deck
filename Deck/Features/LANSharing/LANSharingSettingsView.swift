@@ -23,12 +23,12 @@ struct LANSharingSettingsView: View {
         SettingsPage {
             SettingsPageHeader(
                 tab: .lanSharing,
-                subtitle: NSLocalizedString("开启后可被附近的 Deck 设备发现", comment: "Can be discovered by nearby Deck devices")
+                subtitle: NSLocalizedString("与附近的 Mac 共享剪贴板内容", comment: "Can be discovered by nearby Deck devices")
             )
 
             SettingsSection(
                 NSLocalizedString("共享设置", comment: "Sharing settings"),
-                footer: isEnabled ? NSLocalizedString("为降低局域网共享在系统网络栈上的重建频率，运行中的设备名称会在下次重新开启局域网共享后对外生效。", comment: "LAN device name apply hint") : nil
+                footer: isEnabled ? NSLocalizedString("若要使新名称生效，请关闭局域网共享，然后重新启用。", comment: "LAN device name apply hint") : nil
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing"),
@@ -61,8 +61,8 @@ struct LANSharingSettingsView: View {
                 if multipeerService.isLikelyOnVPN {
                     SettingsBanner(
                         .warning,
-                        title: NSLocalizedString("检测到 VPN 连接", comment: "VPN detected"),
-                        message: NSLocalizedString("自动发现可能受影响，请使用下方「手动添加设备」功能通过 IP 直连。", comment: "Auto-discovery may be affected, use manual add device to connect via IP")
+                        title: NSLocalizedString("VPN 已连接", comment: "VPN detected"),
+                        message: NSLocalizedString("使用 VPN 时，可能无法发现附近的设备。请手动添加设备。", comment: "Auto-discovery may be affected, use manual add device to connect via IP")
                     )
                 }
 
@@ -118,16 +118,16 @@ struct LANSharingSettingsView: View {
         let entries = deviceEntries
         return SettingsSection(
             NSLocalizedString("设备", comment: "LAN sharing: devices section"),
-            footer: isSecurityModeEnabled ? NSLocalizedString("所有传输数据使用 AES-GCM 端到端加密", comment: "All data encrypted with AES-GCM") : nil
+            footer: isSecurityModeEnabled ? NSLocalizedString("传输的内容经过端到端加密", comment: "All data encrypted with AES-GCM") : nil
         ) {
             if entries.isEmpty {
-                SettingsEmptyRow(title: NSLocalizedString("暂无已连接的 Deck 设备", comment: "No connected Deck devices"))
+                SettingsEmptyRow(title: NSLocalizedString("没有设备", comment: "No connected Deck devices"))
             }
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 deviceRow(entry, showDivider: index < entries.count - 1)
             }
         } accessory: {
-            SettingsIconButton(systemName: "arrow.clockwise", help: NSLocalizedString("刷新搜索", comment: "Refresh search")) {
+            SettingsIconButton(systemName: "arrow.clockwise", help: NSLocalizedString("重新搜索", comment: "Refresh search")) {
                 multipeerService.refreshDiscovery()
             }
         }
@@ -194,7 +194,7 @@ struct LANSharingSettingsView: View {
     @ViewBuilder
     private func discoveredTrailing(_ peer: PeerDevice) -> some View {
         if multipeerService.connectingPeers.contains(peer.id) {
-            SettingsStatusLabel(state: .working, text: NSLocalizedString("连接中...", comment: "Connecting..."))
+            SettingsStatusLabel(state: .working, text: NSLocalizedString("正在连接…", comment: "Connecting..."))
         } else if let retryAt = multipeerService.rejectedPeersRetryAt[peer.id], retryAt > now {
             Text(String(
                 format: NSLocalizedString("已拒绝，%@后重试", comment: "Status: rejected and manual retry delay"),
@@ -215,7 +215,7 @@ struct LANSharingSettingsView: View {
     private func manualPeerMenu(_ peer: DirectConnectService.ManualPeer) -> [SettingsMenuEntry] {
         var entries: [SettingsMenuEntry] = []
         if !peer.isConnected {
-            entries.append(.item(NSLocalizedString("重连", comment: "Reconnect"), icon: .symbol("arrow.clockwise")) {
+            entries.append(.item(NSLocalizedString("重新连接", comment: "Reconnect"), icon: .symbol("arrow.clockwise")) {
                 directConnectService.reconnectPeer(peer)
             })
         }
@@ -236,7 +236,7 @@ struct LANSharingSettingsView: View {
         if peer.deviceId == nil {
             parts.append(NSLocalizedString("旧版兼容模式", comment: "Legacy compatibility mode"))
         } else {
-            parts.append(NSLocalizedString("已记住，下次会自动连接", comment: "Remembered peer auto reconnect"))
+            parts.append(NSLocalizedString("自动连接", comment: "Remembered peer auto reconnect"))
         }
         if let lastSeenAt = peer.lastSeenAt {
             parts.append(String(
@@ -263,8 +263,8 @@ struct LANSharingSettingsView: View {
         SettingsSection(
             NSLocalizedString("手动添加设备", comment: "Manual add device"),
             footer: isSecurityModeEnabled
-                ? NSLocalizedString("输入对方设备的局域网 IP 地址进行直接连接。安全模式下需要与对方互换配对密钥完成认证。", comment: "Manual IP connection instructions with security mode")
-                : NSLocalizedString("输入对方设备的局域网 IP 地址进行直接连接。收到内容时会弹窗确认。", comment: "Manual IP connection instructions without security mode")
+                ? NSLocalizedString("输入另一台设备的 IP 地址。在安全模式中，两台设备需要交换配对密钥。", comment: "Manual IP connection instructions with security mode")
+                : NSLocalizedString("输入另一台设备的 IP 地址。Deck 会在接收内容前询问。", comment: "Manual IP connection instructions without security mode")
         ) {
             HStack(spacing: 8) {
                 SettingsTextField(placeholder: NSLocalizedString("192.168.1.100", comment: "Example IP"), text: $manualIPAddress, monospaced: true, onSubmit: addManualDevice)
@@ -290,10 +290,10 @@ struct LANSharingSettingsView: View {
     // MARK: - This Mac
 
     private var localNetworkSection: some View {
-        SettingsSection(NSLocalizedString("本机网络", comment: "Local network")) {
+        SettingsSection(NSLocalizedString("此 Mac", comment: "Local network")) {
             let addresses = multipeerService.localIPAddresses
             if addresses.isEmpty {
-                SettingsEmptyRow(title: NSLocalizedString("无法获取本机 IP 地址", comment: "Cannot get local IP address"))
+                SettingsEmptyRow(title: NSLocalizedString("未连接到网络", comment: "Cannot get local IP address"))
             }
             ForEach(Array(addresses.enumerated()), id: \.element) { index, address in
                 SettingsRow(title: address, showDivider: index < addresses.count - 1) {
@@ -316,7 +316,7 @@ private struct PairingKeyRows: View {
 
     var body: some View {
         Group {
-            SettingsRow(title: NSLocalizedString("你的密钥（发给对方）", comment: "Your key (send to peer)")) {
+            SettingsRow(title: NSLocalizedString("此设备的密钥", comment: "Your key (send to peer)")) {
                 HStack(spacing: 6) {
                     Text(peer.psk)
                         .font(.system(size: 12, design: .monospaced))
@@ -326,9 +326,9 @@ private struct PairingKeyRows: View {
                     SettingsCopyButton(value: peer.psk)
                 }
             }
-            SettingsRow(title: NSLocalizedString("对方的密钥", comment: "Peer's key"), showDivider: showDivider) {
+            SettingsRow(title: NSLocalizedString("另一台设备的密钥", comment: "Peer's key"), showDivider: showDivider) {
                 HStack(spacing: 8) {
-                    SettingsTextField(placeholder: NSLocalizedString("粘贴对方的密钥", comment: "Paste peer's key"), text: $peerKey, monospaced: true)
+                    SettingsTextField(placeholder: NSLocalizedString("输入密钥", comment: "Paste peer's key"), text: $peerKey, monospaced: true)
                         .frame(width: 200)
                     Button(NSLocalizedString("更新", comment: "Update")) {
                         DirectConnectService.shared.updatePSK(for: peer.ipAddress, psk: peerKey)

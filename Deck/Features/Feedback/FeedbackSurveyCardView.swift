@@ -72,7 +72,7 @@ struct FeedbackSurveyCardView: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.82)
 
-            Text(NSLocalizedString("花 1 分钟告诉我们您的使用体验，帮助我们改进服务质量", comment: "About: Survey subtitle"))
+            Text(NSLocalizedString("分享使用体验，帮助改进 Deck", comment: "About: Survey subtitle"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
@@ -94,7 +94,7 @@ struct FeedbackSurveyCardView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
 
-            Text(NSLocalizedString("花 1 分钟告诉我们您的使用体验，帮助我们改进服务质量", comment: "About: Survey subtitle"))
+            Text(NSLocalizedString("分享使用体验，帮助改进 Deck", comment: "About: Survey subtitle"))
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

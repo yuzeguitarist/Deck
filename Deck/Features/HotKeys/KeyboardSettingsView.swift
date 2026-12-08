@@ -22,7 +22,7 @@ struct KeyboardSettingsView: View {
 
     private var typingPasteHintText: String {
         String(
-            format: NSLocalizedString("使用 %@ 将剪贴板内容模拟键盘输入粘贴，适合无法直接粘贴的场景。", comment: "Typing paste shortcut hint"),
+            format: NSLocalizedString("按 %@ 以键入剪贴板内容，适用于不允许粘贴的文本栏。", comment: "Typing paste shortcut hint"),
             typingPasteShortcutText
         )
     }
@@ -31,13 +31,13 @@ struct KeyboardSettingsView: View {
         switch queueQuickSelectAnchor {
         case .leftmost:
             return String(
-                format: NSLocalizedString("当前模式下，%@1 始终对应最左侧卡片，%@2 对应左起第二张。", comment: "Queue quick select hint: leftmost anchor"),
+                format: NSLocalizedString("%@1 选择最左侧的卡片，%@2 选择下一张。", comment: "Queue quick select hint: leftmost anchor"),
                 quickPasteNumberModifier.symbol,
                 quickPasteNumberModifier.symbol
             )
         case .focused:
             return String(
-                format: NSLocalizedString("当前模式下，%@1 对应当前聚焦卡片，%@2 会选择它右侧的下一张。", comment: "Queue quick select hint: focused anchor"),
+                format: NSLocalizedString("%@1 选择当前卡片，%@2 选择右侧的下一张。", comment: "Queue quick select hint: focused anchor"),
                 quickPasteNumberModifier.symbol,
                 quickPasteNumberModifier.symbol
             )
@@ -52,7 +52,7 @@ struct KeyboardSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("双击 Option 显示/隐藏", comment: "Double tap Option"),
+                    title: NSLocalizedString("连按两下 Option 键", comment: "Double tap Option"),
                     subtitle: NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission"),
                     isOn: $doubleOptionToggle
                 )
@@ -62,7 +62,7 @@ struct KeyboardSettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("双击 Command 显示/隐藏", comment: "Double tap Command"),
+                    title: NSLocalizedString("连按两下 Command 键", comment: "Double tap Command"),
                     subtitle: NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission"),
                     isOn: $doubleCommandToggle,
                     showDivider: false
@@ -75,8 +75,8 @@ struct KeyboardSettingsView: View {
 
             SettingsSection(NSLocalizedString("标准快捷键", comment: "Settings section: Standard Shortcuts")) {
                 SettingsPickerRow(
-                    title: NSLocalizedString("主面板数字快贴修饰键", comment: "Main panel quick paste modifier title"),
-                    subtitle: NSLocalizedString("用于 Command + P 面板内 1-9 快速粘贴；队列模式下同样用于选择/取消", comment: "Main panel quick paste modifier subtitle"),
+                    title: NSLocalizedString("快速粘贴修饰键", comment: "Main panel quick paste modifier title"),
+                    subtitle: NSLocalizedString("按住此键并按 1 至 9 以粘贴对应的记录", comment: "Main panel quick paste modifier subtitle"),
                     selection: $quickPasteNumberModifier,
                     options: QuickPasteNumberModifier.allCases.map { ($0, $0.displayName) }
                 )
@@ -84,7 +84,7 @@ struct KeyboardSettingsView: View {
                     DeckUserDefaults.quickPasteNumberModifier = newValue
                 }
 
-                SettingsKeysRow(title: NSLocalizedString("导航选择", comment: "Navigate"), keys: ["↑", "↓", "←", "→"])
+                SettingsKeysRow(title: NSLocalizedString("移动所选项", comment: "Navigate"), keys: ["↑", "↓", "←", "→"])
                 SettingsKeysRow(title: NSLocalizedString("下一项 / 上一项", comment: "Emacs next previous"), keys: ["⌃N", "⌃P"])
                 SettingsKeysRow(title: NSLocalizedString("横版模式右移 / 左移", comment: "Emacs forward backward for horizontal layout"), keys: ["⌃F", "⌃B"])
                 SettingsKeysRow(title: NSLocalizedString("粘贴", comment: "Paste"), keys: ["↩"])
@@ -93,11 +93,11 @@ struct KeyboardSettingsView: View {
             }
 
             SettingsSection(
-                NSLocalizedString("模拟键盘输入粘贴", comment: "Typing paste setting title"),
+                NSLocalizedString("以键入方式粘贴", comment: "Typing paste setting title"),
                 footer: typingPasteEnabled ? typingPasteHintText : nil
             ) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("模拟键盘输入粘贴", comment: "Paste by typing"),
+                    title: NSLocalizedString("以键入方式粘贴", comment: "Paste by typing"),
                     isOn: $typingPasteEnabled,
                     showDivider: typingPasteEnabled
                 )
@@ -120,16 +120,16 @@ struct KeyboardSettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("队列模式", comment: "Settings section: Queue Mode"),
-                footer: NSLocalizedString("在队列模式下可批量选择多条记录，按顺序粘贴到任意应用。", comment: "Queue mode hint")
+                footer: NSLocalizedString("在队列模式中，你可以选择多条记录并按顺序粘贴。", comment: "Queue mode hint")
             ) {
-                SettingsKeysRow(title: NSLocalizedString("开启/退出", comment: "Queue mode: toggle"), keys: ["⌥", "Q"])
+                SettingsKeysRow(title: NSLocalizedString("打开或关闭", comment: "Queue mode: toggle"), keys: ["⌥", "Q"])
                 SettingsKeysRow(
                     title: NSLocalizedString("选择/取消", comment: "Queue mode: select"),
                     keys: [quickPasteNumberModifier.symbol, "1–9"]
                 )
 
                 SettingsPickerRow(
-                    title: NSLocalizedString("数字映射起点", comment: "Queue mode quick select anchor title"),
+                    title: NSLocalizedString("编号起点", comment: "Queue mode quick select anchor title"),
                     subtitle: queueQuickSelectHintText,
                     selection: $queueQuickSelectAnchor,
                     options: QueueQuickSelectAnchor.allCases.map { ($0, $0.displayName) }
@@ -139,8 +139,8 @@ struct KeyboardSettingsView: View {
                 }
 
                 SettingsRow(
-                    title: NSLocalizedString("依次粘贴快捷键", comment: "Queue paste shortcut title"),
-                    subtitle: NSLocalizedString("清空即关闭；关闭后可把 ⌘⇧V 设为显示/隐藏 Deck", comment: "Queue paste shortcut subtitle"),
+                    title: NSLocalizedString("按顺序粘贴", comment: "Queue paste shortcut title"),
+                    subtitle: NSLocalizedString("若要停用，请清除快捷键", comment: "Queue paste shortcut subtitle"),
                     showDivider: false
                 ) {
                     CursorAssistantCustomShortcutRecorderView(binding: $queuePasteShortcut, target: .queuePaste)
@@ -153,7 +153,7 @@ struct KeyboardSettingsView: View {
             SettingsSection(NSLocalizedString("VIM 模式", comment: "Settings section: VIM Mode")) {
                 SettingsToggleRow(
                     title: NSLocalizedString("启用 Vim 风格导航", comment: "Enable Vim navigation"),
-                    subtitle: NSLocalizedString("为开发者设计的高效导航方式", comment: "Vim navigation subtitle"),
+                    subtitle: NSLocalizedString("使用 H、J、K 和 L 键浏览面板", comment: "Vim navigation subtitle"),
                     isOn: $vimEnabled,
                     showDivider: vimEnabled
                 )
@@ -164,7 +164,7 @@ struct KeyboardSettingsView: View {
                 if vimEnabled {
                     SettingsToggleRow(
                         title: NSLocalizedString("默认进入插入模式", comment: "Vim: Start in insert mode"),
-                        subtitle: NSLocalizedString("打开面板后直接输入搜索，按 Esc 回到普通模式且保留输入", comment: "Vim insert mode description"),
+                        subtitle: NSLocalizedString("打开面板后即可输入以搜索。按 Esc 键返回普通模式。", comment: "Vim insert mode description"),
                         isOn: $vimStartInInsertMode
                     )
                     .onChange(of: vimStartInInsertMode) { _, newValue in
@@ -173,7 +173,7 @@ struct KeyboardSettingsView: View {
 
                     SettingsPickerRow(
                         title: NSLocalizedString("j/k 竖版导航方向", comment: "Vim vertical direction setting title"),
-                        subtitle: NSLocalizedString("仅影响竖版模式中的 j/k；横版继续按应用默认逻辑", comment: "Vim vertical direction setting subtitle"),
+                        subtitle: NSLocalizedString("仅适用于竖版布局", comment: "Vim vertical direction setting subtitle"),
                         selection: $vimVerticalDirection,
                         options: [
                             (.jDownKUp, NSLocalizedString("j↓ k↑", comment: "Vim vertical direction: j down k up")),

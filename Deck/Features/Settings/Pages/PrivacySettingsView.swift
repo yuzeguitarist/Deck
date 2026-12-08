@@ -19,7 +19,7 @@ struct PrivacySettingsView: View {
             SettingsSection(NSLocalizedString("隐私选项", comment: "Settings section: Privacy Options")) {
                 SettingsToggleRow(
                     title: NSLocalizedString("允许在屏幕共享中显示", comment: "Allow display during screen sharing"),
-                    subtitle: NSLocalizedString("关闭后，在屏幕共享、录屏或演示时，窗口不会被捕获", comment: "Allow display during screen sharing subtitle"),
+                    subtitle: NSLocalizedString("在屏幕共享、录屏和演示时显示 Deck", comment: "Allow display during screen sharing subtitle"),
                     isOn: $showDuringScreenShare
                 )
                 .onChange(of: showDuringScreenShare) { _, newValue in
@@ -28,8 +28,8 @@ struct PrivacySettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("生成链接预览", comment: "Generate link preview"),
-                    subtitle: NSLocalizedString("开启后对链接生成预览，可能会影响一次性和敏感链接", comment: "Generate link preview subtitle"),
+                    title: NSLocalizedString("显示链接预览", comment: "Generate link preview"),
+                    subtitle: NSLocalizedString("Deck 会打开复制的链接以获取预览。一次性链接可能因此失效。", comment: "Generate link preview subtitle"),
                     isOn: $enableLinkPreview
                 )
                 .onChange(of: enableLinkPreview) { _, newValue in
@@ -38,7 +38,7 @@ struct PrivacySettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("忽略机密内容", comment: "Ignore secret content"),
-                    subtitle: NSLocalizedString("检测到密码和敏感数据时不保存", comment: "Ignore secret content subtitle"),
+                    subtitle: NSLocalizedString("不保存密码和其他机密内容", comment: "Ignore secret content subtitle"),
                     isOn: $ignoreSensitiveContent
                 )
                 .onChange(of: ignoreSensitiveContent) { _, newValue in
@@ -46,8 +46,8 @@ struct PrivacySettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("智能窗口标题检测", comment: "Smart window title detection"),
-                    subtitle: NSLocalizedString("检测窗口标题包含「密码」「登录」等敏感关键词时不保存", comment: "Smart window title detection subtitle"),
+                    title: NSLocalizedString("忽略敏感窗口", comment: "Smart window title detection"),
+                    subtitle: NSLocalizedString("不保存从标题包含“密码”或“登录”等字词的窗口复制的内容", comment: "Smart window title detection subtitle"),
                     isOn: $smartWindowTitleDetection
                 )
                 .onChange(of: smartWindowTitleDetection) { _, newValue in
@@ -55,8 +55,7 @@ struct PrivacySettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("银行卡号检测", comment: "Bank card detection"),
-                    subtitle: NSLocalizedString("检测到银行卡号时不保存（使用 Luhn 算法校验）", comment: "Bank card detection subtitle"),
+                    title: NSLocalizedString("忽略银行卡号", comment: "Bank card detection"),
                     isOn: $ignoreBankCardNumbers
                 )
                 .onChange(of: ignoreBankCardNumbers) { _, newValue in
@@ -64,8 +63,8 @@ struct PrivacySettingsView: View {
                 }
 
                 SettingsToggleRow(
-                    title: NSLocalizedString("证件号检测", comment: "Identity number detection"),
-                    subtitle: NSLocalizedString("检测身份证/护照/SSN 等证件号时不保存", comment: "Identity number detection subtitle"),
+                    title: NSLocalizedString("忽略证件号码", comment: "Identity number detection"),
+                    subtitle: NSLocalizedString("不保存包含身份证或护照等证件号码的内容", comment: "Identity number detection subtitle"),
                     isOn: $ignoreIdentityNumbers,
                     showDivider: false
                 )
@@ -80,12 +79,12 @@ struct PrivacySettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("分析数据", comment: "Settings section: Analytics data"),
-                footer: NSLocalizedString("仅上传最近 24 小时内的内存曲线数据及相关报错信息。", comment: "Only upload the last 24 hours of memory curves and related errors.")
-                    + NSLocalizedString("所有上传数据均已脱敏处理，不会上传任何其他个人信息。", comment: "All uploaded data is anonymized and no other personal information is uploaded.")
+                footer: NSLocalizedString("仅包含过去 24 小时的内存用量和错误信息，", comment: "Only upload the last 24 hours of memory curves and related errors.")
+                    + NSLocalizedString("不包含个人信息。", comment: "All uploaded data is anonymized and no other personal information is uploaded.")
             ) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("上传分析数据", comment: "Upload analytics data"),
-                    subtitle: NSLocalizedString("每天 15:00 自动上传分析数据（用于定位稳定性问题）", comment: "Auto upload analytics data daily at 3 PM"),
+                    title: NSLocalizedString("共享分析数据", comment: "Upload analytics data"),
+                    subtitle: NSLocalizedString("每天自动发送分析数据，帮助改进 Deck 的稳定性", comment: "Auto upload analytics data daily at 3 PM"),
                     isOn: $diagnosticsUploadEnabled,
                     showDivider: false
                 )
@@ -98,8 +97,8 @@ struct PrivacySettingsView: View {
 
     private var ignoredAppsSection: some View {
         SettingsSection(
-            NSLocalizedString("忽略应用程序", comment: "Settings section: Ignored Apps"),
-            footer: NSLocalizedString("不要保存从以下应用程序复制的内容。", comment: "Don't save content copied from these apps.")
+            NSLocalizedString("忽略的 App", comment: "Settings section: Ignored Apps"),
+            footer: NSLocalizedString("不保存从这些 App 复制的内容。", comment: "Don't save content copied from these apps.")
         ) {
             ForEach(Array(ignoredApps.enumerated()), id: \.element.id) { index, app in
                 SettingsItemRow(
@@ -117,7 +116,7 @@ struct PrivacySettingsView: View {
             Button {
                 addApp()
             } label: {
-                SettingsAddRowLabel(title: NSLocalizedString("添加应用", comment: "Add app"))
+                SettingsAddRowLabel(title: NSLocalizedString("添加 App", comment: "Add app"))
             }
             .buttonStyle(.plain)
         }

@@ -36,16 +36,16 @@ struct IOSSyncSettingsView: View {
         SettingsPage {
             SettingsPageHeader(
                 tab: .iosSync,
-                subtitle: NSLocalizedString("通过 iPhone 快捷指令收发剪贴板", comment: "iOS sync: page subtitle")
+                subtitle: NSLocalizedString("使用快捷指令在 iPhone 和 Mac 之间传输剪贴板内容", comment: "iOS sync: page subtitle")
             )
 
             SettingsSection(
                 NSLocalizedString("服务状态", comment: ""),
-                footer: NSLocalizedString("下载：历史记录中最近一条可下发的文本、单张图片或单个仍存在的文件。上传：剪贴板为文本时走文本接口；为单个图片或文件时走二进制接口并落盘到 Application Support。暂不支持一次同步多个文件。", comment: "iOS sync channel subtitle")
+                footer: NSLocalizedString("每次可以传输文本、一张图片或一个文件。", comment: "iOS sync channel subtitle")
             ) {
                 SettingsToggleRow(
-                    title: NSLocalizedString("启用 iOS 同步服务", comment: ""),
-                    subtitle: NSLocalizedString("关闭后 iPhone 快捷指令将无法连接", comment: ""),
+                    title: NSLocalizedString("启用 iOS 同步", comment: ""),
+                    subtitle: NSLocalizedString("允许 iPhone 上的快捷指令连接此 Mac", comment: ""),
                     isOn: $iosSync
                 )
                 .onChange(of: iosSync) { _, value in
@@ -53,13 +53,13 @@ struct IOSSyncSettingsView: View {
                     IOSSyncService.shared.applyUserDefaultsState()
                 }
 
-                SettingsRow(title: NSLocalizedString("监听状态", comment: "")) {
+                SettingsRow(title: NSLocalizedString("状态", comment: "")) {
                     SettingsStatusLabel(
                         state: service.isListening ? .on : .off,
                         text: service.isListening ? NSLocalizedString("运行中", comment: "") : NSLocalizedString("未运行", comment: "")
                     )
                 }
-                SettingsValueRow(title: NSLocalizedString("本机 IPv4", comment: ""), value: service.primaryHostIPv4 ?? "—", monospaced: true)
+                SettingsValueRow(title: NSLocalizedString("IP 地址", comment: ""), value: service.primaryHostIPv4 ?? "—", monospaced: true)
                 SettingsValueRow(title: NSLocalizedString("端口", comment: ""), value: portsDescription, monospaced: true)
                 SettingsValueRow(title: NSLocalizedString("最近同步", comment: ""), value: lastSyncText, showDivider: service.lastError != nil)
                 if let error = service.lastError {
@@ -72,7 +72,7 @@ struct IOSSyncSettingsView: View {
                 SettingsRow(
                     title: NSLocalizedString("配对码", comment: ""),
                     subtitle: pairingSaved
-                        ? NSLocalizedString("已生成（内容不可再次查看）", comment: "iOS sync pairing exists")
+                        ? NSLocalizedString("已生成", comment: "iOS sync pairing exists")
                         : NSLocalizedString("未生成", comment: "iOS sync pairing missing"),
                     showDivider: newPairingCode != nil || pairingSaveFailed
                 ) {
@@ -84,8 +84,8 @@ struct IOSSyncSettingsView: View {
 
                 if let code = newPairingCode {
                     SettingsStackedRow(
-                        title: NSLocalizedString("新配对码（仅本次可见）", comment: ""),
-                        subtitle: NSLocalizedString("请立即保存并填入 iPhone 快捷指令中的「配对码」操作。关闭此窗口后无法再次查看原文。", comment: ""),
+                        title: NSLocalizedString("新配对码", comment: ""),
+                        subtitle: NSLocalizedString("在 iPhone 上安装快捷指令时，请输入此配对码。关闭此窗口后，配对码将不再显示。", comment: ""),
                         showDivider: false
                     ) {
                         HStack(spacing: 8) {
@@ -109,7 +109,7 @@ struct IOSSyncSettingsView: View {
                     SettingsBanner(
                         .warning,
                         title: NSLocalizedString("无法保存配对码", comment: ""),
-                        message: NSLocalizedString("钥匙串写入失败，请稍后重试；未成功写入时旧配对码仍然有效。", comment: "")
+                        message: NSLocalizedString("无法保存到钥匙串。原配对码仍然有效。请重试。", comment: "")
                     )
                     .padding(8)
                 }
@@ -117,13 +117,13 @@ struct IOSSyncSettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("快捷指令", comment: ""),
-                footer: NSLocalizedString("生成配对码后，用 iPhone 相机扫二维码并在 Safari 打开链接安装；安装过程中会提示输入配对码一次。也可将本页导出的已签名文件隔空投送到手机。", comment: "iOS sync steps")
+                footer: NSLocalizedString("使用 iPhone 相机扫描二维码，然后安装快捷指令并输入配对码。你也可以保存快捷指令，再通过隔空投送发送到 iPhone。", comment: "iOS sync steps")
             ) {
                 if let warning = service.shortcutSigningWarning {
                     SettingsBanner(.warning, message: warning)
                         .padding(8)
                 }
-                SettingsRow(title: NSLocalizedString("用 iPhone 扫码安装", comment: "iOS sync: install by scanning"), showDivider: true) {
+                SettingsRow(title: NSLocalizedString("使用 iPhone 扫描安装", comment: "iOS sync: install by scanning"), showDivider: true) {
                     Button(showsQRCode ? NSLocalizedString("隐藏二维码", comment: "iOS sync: hide QR code") : NSLocalizedString("显示二维码", comment: "")) {
                         showsQRCode.toggle()
                         if showsQRCode { prepareDownloadAndQR() }
@@ -136,7 +136,7 @@ struct IOSSyncSettingsView: View {
                     qrCodeRow
                 }
 
-                SettingsRow(title: NSLocalizedString("保存已签名快捷指令…", comment: ""), showDivider: false) {
+                SettingsRow(title: NSLocalizedString("保存快捷指令", comment: ""), showDivider: false) {
                     if isPreparingSignedShortcutExport {
                         SettingsStatusLabel(state: .working, text: NSLocalizedString("正在准备快捷指令…", comment: "iOS sync signed shortcut export in progress"))
                     } else {
@@ -151,11 +151,11 @@ struct IOSSyncSettingsView: View {
             SettingsSection(NSLocalizedString("故障排查", comment: "")) {
                 SettingsRow(
                     title: NSLocalizedString("网络", comment: ""),
-                    subtitle: NSLocalizedString("iPhone 与 Mac 需在同一局域网；若 Mac IP 变化请重新显示二维码安装快捷指令。若端口均被占用，检查本机安全软件或释放 38191–38194。若上传提示「暂不支持多个文件同步」，请一次只复制单个文件。", comment: "iOS sync troubleshooting network")
+                    subtitle: NSLocalizedString("确保 iPhone 和 Mac 连接到同一网络。如果 Mac 的 IP 地址已更改，请重新安装快捷指令。如果无法启用同步，请确保端口 38191 至 38194 可用。", comment: "iOS sync troubleshooting network")
                 )
                 SettingsRow(
                     title: NSLocalizedString("无法导入快捷指令", comment: ""),
-                    subtitle: NSLocalizedString("iOS 不接受未签名文件。请用相机扫二维码在 Safari 中下载，或使用本页「保存已签名快捷指令」后用隔空投送；勿直接打开仓库里的范例文件。", comment: ""),
+                    subtitle: NSLocalizedString("请通过二维码安装快捷指令，或保存快捷指令，再通过隔空投送发送到 iPhone。", comment: ""),
                     showDivider: false
                 )
             }
@@ -228,14 +228,14 @@ struct IOSSyncSettingsView: View {
                 guard panel.runModal() == .OK, let url = panel.url else { return }
                 try data.write(to: url, options: .atomic)
                 if let warn {
-                    shortcutExportAlertTitle = NSLocalizedString("已保存，但需注意", comment: "")
+                    shortcutExportAlertTitle = NSLocalizedString("已保存快捷指令", comment: "")
                     shortcutExportAlertMessage = warn
                     showShortcutExportAlert = true
                 }
             } catch IOSSyncService.ShortcutExportError.noHostAddress {
                 isPreparingSignedShortcutExport = false
                 shortcutExportAlertTitle = NSLocalizedString("无法导出", comment: "")
-                shortcutExportAlertMessage = NSLocalizedString("当前没有可用局域网 IPv4，请先启用服务或检查网络后再试。", comment: "")
+                shortcutExportAlertMessage = NSLocalizedString("此 Mac 未连接到网络。请检查网络连接，然后重试。", comment: "")
                 showShortcutExportAlert = true
             } catch {
                 isPreparingSignedShortcutExport = false
@@ -252,7 +252,7 @@ struct IOSSyncSettingsView: View {
             downloadURLForQR = ""
             qrImage = nil
             qrHostUnavailableMessage = NSLocalizedString(
-                "当前没有可用局域网 IPv4，无法生成有效二维码。请先启用服务或检查网络（与导出快捷指令所需条件相同）。",
+                "此 Mac 未连接到网络。请检查网络连接，然后重试。",
                 comment: ""
             )
             return
