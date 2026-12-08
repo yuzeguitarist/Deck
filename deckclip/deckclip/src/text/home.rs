@@ -81,7 +81,7 @@ texts! {
         tw: "建立規則，為從「終端機」複製的內容加上標籤",
         ja: "ターミナルからコピーした項目にタグを付けるルールを作成",
         ko: "터미널에서 복사한 항목에 태그를 추가하는 규칙 생성",
-        de: "Regel erstellen, die Objekte aus dem Terminal mit einem Tag versieht",
+        de: "Regel erstellen, die Einträge aus dem Terminal mit einem Tag versieht",
         fr: "Créer une règle qui ajoute un tag aux éléments copiés depuis le Terminal",
     }
     NUMBERS {
