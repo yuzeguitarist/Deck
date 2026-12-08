@@ -14,6 +14,7 @@ import subprocess
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
 APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh"]
+SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -41,6 +42,8 @@ CHECKS = {
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
     "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/"],
     "ai-providers": ["Deck/Core/AI/", "Deck/Features/AI/", "DeckTests/Integration/AIProviders/", "DeckTests/Integration/Agents/"],
+    "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
+    "sync-models": ["DeckSync/Spec/"],
     "swift-fuzz": ["Deck/Core/Support/", "Deck/Core/Text/", "verification/fuzz-finding.sh", "verification/swift-fuzz/"],
     "rust-formatting": DECKCLIP,
     "rust-clippy": DECKCLIP,
@@ -61,9 +64,9 @@ MACHINERY = [".github/workflows/ci.yml", "scripts/ci/"]
 
 # The other files. docs.yml checks docs/, git-hygiene.yml every file.
 UNUSED = [
-    "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml", "benchmarks/",
-    "deckclip/scripts/", "docs/", "llms*.txt", "photos/", "press/", "scripts/*", "scripts/press-kit/",
-    "scripts/release-protection/", "verification/README.md",
+    "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
+    "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "llms*.txt", "photos/", "press/", "scripts/*",
+    "scripts/press-kit/", "scripts/release-protection/", "verification/README.md",
 ]
 
 # The schedule in ci.yml that fuzzes for hours. The other one runs every check.

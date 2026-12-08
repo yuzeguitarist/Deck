@@ -32,6 +32,8 @@ on:
           - deckclip-with-app
           - unit-tests
           - ai-providers
+          - sync-engine
+          - sync-models
           - swift-fuzz
           - rust-formatting
           - rust-clippy
@@ -409,6 +411,38 @@ jobs:
       - name: Run agent session tests against stand-in agents
         run: sh DeckTests/Integration/Agents/run.sh
 
+  sync-engine:
+    name: Sync engine
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.checks), 'sync-engine')
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-engine'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Test the sync engine
+        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync"
+
+  sync-models:
+    name: TLA+ models of sync
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.checks), 'sync-models')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-models'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check every model, and that every deliberate mistake is found
+        run: DECK_TOOLS="$RUNNER_TEMP" DeckSync/Spec/check
+
   swift-fuzz:
     name: Swift coverage-guided fuzz
     needs: changes
@@ -701,6 +735,8 @@ jobs:
       - deckclip-with-app
       - unit-tests
       - ai-providers
+      - sync-engine
+      - sync-models
       - swift-fuzz
       - rust-formatting
       - rust-clippy

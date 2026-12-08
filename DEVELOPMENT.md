@@ -164,6 +164,8 @@ First-time fork contributors may need a maintainer to approve the workflow.
 | Area | Check |
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| Sync engine | `swift test --package-path DeckSync` |
+| Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, on every model. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
 | Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files and compares the jobs with the inputs. |
 | Source layout | `python3 scripts/check_layout.py` |
