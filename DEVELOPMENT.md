@@ -117,7 +117,8 @@ database into `$STORE/Deck/` first).
 page, a menu or a state of the chat is wrong. They save files under the home folder, so
 they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they
 also write pictures. `ai-chat` answers from a script instead of a model, keeps its window
-behind the desktop and never takes the keyboard. `DECK_MEMOPT_RUN` picks a part of it:
+behind the desktop and never takes the keyboard. `DECK_MEMOPT_PASTEBOARD=<name>` gives a Debug
+build a clipboard of its own instead of the Mac's. `DECK_MEMOPT_RUN` picks a part of `ai-chat`:
 
 | `DECK_MEMOPT_RUN` | What it does |
 | --- | --- |
