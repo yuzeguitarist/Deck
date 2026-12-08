@@ -47,7 +47,7 @@ struct AIChatToolView: View {
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .bold))
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
-                .animation(isMotionReduced ? nil : .easeOut(duration: AIChatDisclosure<EmptyView>.duration), value: isOpen)
+                .animation(AIChatMotion.isReduced ? nil : .easeOut(duration: AIChatDisclosure<EmptyView>.duration), value: isOpen)
                 .opacity(call.result != nil && (isHovered || isOpen) ? 1 : 0)
         }
         .font(.system(size: 13))

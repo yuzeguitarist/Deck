@@ -15,7 +15,6 @@ struct AIChatDisclosure<Content: View>: View {
     @State private var share: CGFloat = 0
     @Environment(AIChatScroller.self) private var scroller: AIChatScroller?
     @Environment(AIChatLayout.self) private var layout: AIChatLayout?
-    @Environment(\.accessibilityReduceMotion) private var isMotionReduced
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -38,7 +37,7 @@ struct AIChatDisclosure<Content: View>: View {
         isThere = true
         // The content needs a layout pass at zero height before its height can be animated.
         Task {
-            withAnimation(isMotionReduced || AIChatMotion.isOff ? nil : .easeOut(duration: Self.duration)) {
+            withAnimation(AIChatMotion.isReduced ? nil : .easeOut(duration: Self.duration)) {
                 share = isOpening ? 1 : 0
             } completion: {
                 guard isOpen == isOpening else { return }

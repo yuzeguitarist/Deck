@@ -8,8 +8,8 @@ extension AIChatStage {
     /// The other chat takes the place of the one before it in one step: never both, never neither, and at its end.
     func switching() async throws {
         startOver()
-        AIChatMotion.isOff = false
-        defer { AIChatMotion.isOff = true }
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
         // Little more than fits the window, which is what used to glide, and much more.
         let answers = ["甲": "甲的开头\n\n" + AIChatWindowCheck.answer, "乙": "乙的开头\n\n" + (1...9).map { "第 \($0) 段" }.joined(separator: "\n\n")]
         for (name, answer) in answers.sorted(by: { $0.key < $1.key }) {

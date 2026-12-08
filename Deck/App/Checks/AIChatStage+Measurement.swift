@@ -35,8 +35,8 @@ extension AIChatStage {
 
     /// What a long answer costs while it is written, in pieces as a model sends them.
     private func measureStreaming() async throws {
-        AIChatMotion.isOff = false
-        defer { AIChatMotion.isOff = true }
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
         startOver()
         var pieces: [AIChatWindowCheck.StandInModel.Step] = []
         var rest = Substring(AIChatWindowCheck.longAnswer)

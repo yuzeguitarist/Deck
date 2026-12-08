@@ -19,7 +19,7 @@ final class AIChatStage {
     }
 
     func everything() async throws {
-        AIChatMotion.isOff = true
+        AIChatMotion.isReducedInCheck = true
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         // Wherever the person goes meanwhile: a window on another space is not drawn.
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
@@ -82,7 +82,7 @@ final class AIChatStage {
     /// Films what moves, to look at frame by frame.
     private func film() async throws {
         guard let folder, let visible = panel.screen?.visibleFrame else { return }
-        AIChatMotion.isOff = false
+        AIChatMotion.isReducedInCheck = false
         panel.appearance = NSAppearance(named: .aqua)
         panel.sharingType = .readOnly
         for question in ["把这段话翻译成英文", "正则表达式怎么匹配邮箱", "周末去哪里玩", "比较三款显示器"] {

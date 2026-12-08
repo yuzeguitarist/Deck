@@ -33,8 +33,8 @@ final class AIChatFrameTimer: NSObject {
 
 /// Whether things move in the chat window.
 enum AIChatMotion {
-    /// Set by checks, which look at states and not at the way between them.
-    static var isOff = false
+    /// Set by checks instead of the system setting, so that their results are the same on every Mac.
+    static var isReducedInCheck: Bool?
 
-    static var isReduced: Bool { isOff || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static var isReduced: Bool { isReducedInCheck ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }

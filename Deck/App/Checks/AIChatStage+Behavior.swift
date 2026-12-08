@@ -44,8 +44,8 @@ extension AIChatStage {
     /// The message field stands still while the conversation grows out of it, and folds up again.
     private func growing() async throws {
         startOver()
-        AIChatMotion.isOff = false
-        defer { AIChatMotion.isOff = true }
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
         let field = controller.content.composer
         for isGrowing in [true, false] {
             let before = place(of: field)
@@ -482,8 +482,8 @@ extension AIChatStage {
     /// A field that gets another line grows there: nothing in it jumps, and the text is never outside of it.
     private func typing() async throws {
         startOver()
-        AIChatMotion.isOff = false
-        defer { AIChatMotion.isOff = true }
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
         let composer = controller.content.composer
         let field = composer.field
         func firstLine() -> CGPoint {
@@ -573,8 +573,8 @@ extension AIChatStage {
     /// What a tool returned unrolls below its line, which stays under the pointer, and rolls up again.
     private func opening() async throws {
         startOver()
-        AIChatMotion.isOff = false
-        defer { AIChatMotion.isOff = true }
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
         let output = AIJSONValue.object(["ok": .bool(true), "text": .string((1...40).map { "opened \($0)" }.joined(separator: "\n"))])
         standIn.script = [.call(AIToolCall(tool: "read_clipboard", parameters: [:], result: output)), .text(String(repeating: "一行回答。\n\n", count: 14))]
         write("打开工具")
