@@ -33,8 +33,10 @@ final class UpdateService {
 
     private let owner = "yuzeguitarist"
     private let repo = "Deck"
-    private let updateProxyBaseURLs = [
-        URL(string: "https://deck-update-proxy.deckclip.app")!
+    /// GitHub is asked when the proxy does not answer. It allows each address few requests, so it comes second.
+    private let updateBaseURLs = [
+        URL(string: "https://deck-update-proxy.deckclip.app")!,
+        GitHubAPI.baseURL
     ]
     private let lastUpdateCheckKey = "deck.lastUpdateCheckAt"
     private let noUpdateCooldownKey = "deck.updateNoUpdateCooldownUntil"
@@ -168,7 +170,7 @@ final class UpdateService {
                 repo: repo,
                 includePrereleases: includePrereleases,
                 expectedDMGName: "Deck.dmg",
-                apiBaseURLs: updateProxyBaseURLs
+                apiBaseURLs: updateBaseURLs
             )
 
             lastCheckedAt = Date()
@@ -435,7 +437,8 @@ final class UpdateService {
             return try await UpdaterCore.fetchLatestReleaseHashWithFallback(
                 owner: owner,
                 repo: repo,
-                apiBaseURLs: updateProxyBaseURLs
+                expectedDMGName: "Deck.dmg",
+                apiBaseURLs: updateBaseURLs
             )
         } catch {
             logger.error("重新拉取更新摘要失败：\((error as NSError).localizedDescription, privacy: .public)")
@@ -450,7 +453,7 @@ final class UpdateService {
             repo: repo,
             includePrereleases: includePrereleases,
             expectedDMGName: "Deck.dmg",
-            apiBaseURLs: updateProxyBaseURLs
+            apiBaseURLs: updateBaseURLs
         )
 
         let detailVersion = normalizedVersionToken(latest.versionString)
@@ -499,7 +502,8 @@ final class UpdateService {
         let latestHash = try await UpdaterCore.fetchLatestReleaseHashWithFallback(
             owner: owner,
             repo: repo,
-            apiBaseURLs: updateProxyBaseURLs
+            expectedDMGName: "Deck.dmg",
+            apiBaseURLs: updateBaseURLs
         )
 
         let latestVersion = normalizedVersionToken(latestHash.version)

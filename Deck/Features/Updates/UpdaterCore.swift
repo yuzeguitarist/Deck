@@ -278,6 +278,7 @@ enum UpdaterCore {
     static func fetchLatestReleaseHashWithFallback(
         owner: String,
         repo: String,
+        expectedDMGName: String,
         apiBaseURLs: [URL]
     ) async throws -> ReleaseHashInfo {
         var lastError: Error?
@@ -286,6 +287,7 @@ enum UpdaterCore {
                 return try await fetchLatestReleaseHash(
                     owner: owner,
                     repo: repo,
+                    expectedDMGName: expectedDMGName,
                     apiBaseURL: baseURL
                 )
             } catch {
@@ -300,22 +302,34 @@ enum UpdaterCore {
     static func fetchLatestReleaseHash(
         owner: String,
         repo: String,
+        expectedDMGName: String,
         apiBaseURL: URL
     ) async throws -> ReleaseHashInfo {
-        let payload = try await GitHubAPI.fetchLatestReleaseHash(owner: owner, repo: repo, baseURL: apiBaseURL)
-        guard let sha = normalizedSHA256(from: payload.sha256) else {
-            throw UpdateError.invalidReleaseSHA256(payload.sha256)
+        let published: (version: String, sha256: String, size: Int64?, assetName: String)
+        if apiBaseURL == GitHubAPI.baseURL {
+            // Only the proxy has an address for the hash alone.
+            let release = try await GitHubAPI.fetchLatestRelease(owner: owner, repo: repo, baseURL: apiBaseURL)
+            guard let dmg = selectDMGAsset(from: release.assets, expectedName: expectedDMGName) else {
+                throw UpdateError.noValidReleaseFound
+            }
+            published = (release.tagName, dmg.digest ?? "", dmg.size, dmg.name)
+        } else {
+            let payload = try await GitHubAPI.fetchLatestReleaseHash(owner: owner, repo: repo, baseURL: apiBaseURL)
+            published = (payload.version, payload.sha256, payload.size, payload.assetName)
+        }
+        guard let sha = normalizedSHA256(from: published.sha256) else {
+            throw UpdateError.invalidReleaseSHA256(published.sha256)
         }
 
-        guard let safeAssetName = normalizedDMGAssetName(payload.assetName) else {
-            throw UpdateError.invalidAssetName(payload.assetName)
+        guard let safeAssetName = normalizedDMGAssetName(published.assetName) else {
+            throw UpdateError.invalidAssetName(published.assetName)
         }
 
-        let version = normalizedVersionPrefix(from: payload.version) ?? payload.version
+        let version = normalizedVersionPrefix(from: published.version) ?? published.version
         return ReleaseHashInfo(
             version: version,
             sha256: sha,
-            size: payload.size,
+            size: published.size,
             assetName: safeAssetName
         )
     }

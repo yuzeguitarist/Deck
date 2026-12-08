@@ -11,6 +11,8 @@ on:
         type: string
         required: true
     secrets:
+      UPDATE_PROXY_URL:
+        required: true
       HOMEBREW_TAP_TOKEN:
         required: true
       WEBSITE_DEPLOY_TOKEN:
@@ -76,9 +78,12 @@ jobs:
       SHA256: ${{ needs.release.outputs.sha256 }}
     steps:
       - name: Wait until the update proxy serves the release
+        env:
+          # The proxy's other address. At deck-update-proxy.deckclip.app Cloudflare takes GitHub's runners for bots.
+          PROXY: ${{ secrets.UPDATE_PROXY_URL }}
         run: |
           for _ in {1..40}; do
-            releases="https://deck-update-proxy.deckclip.app/repos/$GITHUB_REPOSITORY/releases"
+            releases="$PROXY/repos/$GITHUB_REPOSITORY/releases"
             latest="$(curl --silent --max-time 20 "$releases/latest" | jq -r '.tag_name // empty' || true)"
             served="$(curl --silent --max-time 20 "$releases/$VERSION/sha256" | jq -r '.sha256 // empty' || true)"
             if [[ "$latest" == "$TAG" && "$served" == "$SHA256" ]]; then
