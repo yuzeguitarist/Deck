@@ -7,9 +7,26 @@ Chat with AI in a window of its own. The AI can search your clipboard history, u
 
 ## Add an account
 
+> [!WARNING]
+> When you use AI, your messages, attachments and the clipboard items the AI reads are sent to the provider's servers. They may contain personal information. Before you add an account, [check the provider's data policy](#check-the-providers-data-policy).
+
 Open **Settings › AI Assistant**, then select **Add Account** under **Accounts**. You can add one account of each kind. Deck uses the first account you add for chats.
 
 You can also run `deckclip login` in a terminal. Deck and the [command line](cli.md) share accounts, models and chats.
+
+### Check the provider's data policy
+
+Deck can't control what a provider does with the content it receives. Before you add an account, read the provider's privacy and data retention policies carefully, and check the following:
+
+- **Data retention**: What the provider keeps, for how long, and who can access it.
+- **Data use**: Whether the provider uses your content for anything other than the response, or shares it with third parties.
+- **Model training**: Whether the provider trains models on your content. If there is a setting for this, make sure that it is off. Otherwise, your clipboard items and personal information may be used for training.
+
+If a provider doesn't clearly explain how it handles your data, don't add it. Third-party services that forward requests also receive your content, so check them as well.
+
+A provider's subscription and its API may have different policies, so check the one you use. Policies can also change, so review them from time to time.
+
+If you don't want content to leave your Mac, use a model that runs [on this Mac](#on-this-mac).
 
 ### Subscriptions
 
@@ -57,7 +74,7 @@ API keys are stored in the keychain.
 
 ### On this Mac
 
-Choose **Ollama**, **LM Studio** or **Other OpenAI-compatible service**, then check the **API Address**. Enter an API key only if the server requires one. If the account shows "Can't Connect", make sure that the server is running, then select **Retry**.
+Choose **Ollama**, **LM Studio** or **Other OpenAI-compatible service**, then check the **API Address**. Requests go to the address you enter. Enter an API key only if the server requires one. If the account shows "Can't Connect", make sure that the server is running, then select **Retry**.
 
 ### Manage an account
 
@@ -67,9 +84,6 @@ Open the account's menu, then choose:
 - **Edit**: Change the API key or local server.
 - **Sign In in Terminal**: Sign in to Claude, Cursor or Gemini again.
 - **Sign Out** or **Remove**: Remove the account from Deck. API keys are deleted from the keychain. The command-line tools for Claude, Cursor and Gemini stay signed in.
-
-> [!IMPORTANT]
-> Your messages, attachments and the clipboard items the AI reads are sent to the account's provider and are subject to its terms. With a local server, requests go to the address you entered.
 
 ## Choose the default model
 
