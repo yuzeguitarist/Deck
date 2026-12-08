@@ -49,11 +49,11 @@ Press **Tab** and **⇧Tab** in the panel to move between chips.
 
 ## Delete items
 
-Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Delete Confirmation** in **Settings › General**.
+Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Ask Before Deleting** in **Settings › General**.
 
 ## Keep history for a set time
 
-Open **Settings › Storage**. Under **History Retention**, choose **Retention period**:
+Open **Settings › Storage**. Under **History**, choose **Keep Items For**:
 
 - 1 day
 - 3 days
@@ -68,7 +68,7 @@ Deck deletes older items after you close the panel. Items with a tag, including 
 
 ### Clean up now
 
-In **Settings › Storage**, under **Cleanup & Self-Check**, click **Clean Up Now** to remove expired items and items whose files are missing, and to optimize the database. For five minutes afterward you can undo the cleanup.
+In **Settings › Storage**, under **Maintenance**, click **Optimize** to remove expired items and items whose files are missing, and to optimize the database. For five minutes afterward you can undo the cleanup.
 
 ## Storage location
 

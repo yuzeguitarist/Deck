@@ -8,10 +8,10 @@ description: Fixes for common problems with pasting, shortcuts, recording, searc
 If Deck copies an item but does not paste it, Accessibility permission is missing or out of date.
 
 1. Open **Settings › General** and look at **Accessibility Permission**.
-2. If it says it is not authorized, click **Go to Settings** and turn on **Deck**.
+2. If it says it is not authorized, click **Open Settings** and turn on **Deck**.
 3. If Deck is already on in the list, select it, click **−**, then click **+** and add Deck again. This is often needed after an update.
 
-Also check that **Double-click to paste directly** is on in **Settings › General**.
+Also check that **Double-Click to Paste** is on in **Settings › General**.
 
 ## A shortcut does nothing
 

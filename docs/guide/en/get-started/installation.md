@@ -63,11 +63,11 @@ Click the Deck icon in the menu bar to show or hide the panel. Right-click it fo
 - **Check for Updates**
 - **Quit Deck**
 
-To hide the icon, turn off **Show menu bar icon** in **Settings › General**. You can still open Deck with its keyboard shortcut.
+To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut.
 
 ## Launch at login
 
-Turn on **Launch at Login** in **Settings › General** to start Deck when you log in.
+Turn on **Open at Login** in **Settings › General** to start Deck when you log in.
 
 ## Updates
 

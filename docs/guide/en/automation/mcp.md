@@ -3,7 +3,7 @@ title: MCP
 description: Let AI tools such as Claude Desktop, Cursor, Codex and OpenCode use your Deck clipboard history.
 ---
 
-MCP (Model Context Protocol) lets AI tools call programs on your Mac. Deck provides an MCP server through `deckclip`, so a client can read, search and write your clipboard history and run script plugins.
+MCP (Model Context Protocol) connects AI apps to programs on your Mac. After you connect Deck, an AI app can read, search and change your clipboard history, convert text and run script plugins.
 
 ## Set up
 
@@ -56,13 +56,19 @@ OpenCode receives an entry named `deck` under `mcp` with `"type": "local"` and t
 |---|---|---|
 | `deck_health_status` | Checks that Deck is reachable. | No |
 | `deck_read_latest_clipboard` | Reads the latest item. | No |
-| `deck_list_clipboard_items` | Lists recent items (`limit`, default 20). | No |
-| `deck_search_clipboard_items` | Searches history and returns items (`query`, `mode`, `limit`). | No |
+| `deck_list_clipboard_items` | Lists recent items (`limit`, default 20). Use `before` to list items older than the specified one. | No |
+| `deck_search_clipboard_items` | Searches clipboard history (`query`, `mode`, `limit`). Supports [search rules](../reference/search-syntax.md) such as `app:Safari`. | No |
+| `deck_read_clipboard_item` | Reads the full text of an item (`item_id`). Long text is shortened in lists and search results. | No |
 | `deck_search_clipboard_history` | Searches history with AI (`query`, `mode`, `limit`). | No |
 | `deck_transform_clipboard_text` | Transforms text with AI (`prompt`, `text`, `plugin`). Uses the latest item if `text` is empty. | No |
+| `deck_list_transforms` | Lists the built-in text transforms. | No |
+| `deck_run_transform` | Converts text with a built-in transform (`transform`, `input`). | No |
+| `deck_list_tags` | Lists the tags. | No |
 | `deck_list_script_plugins` | Lists installed script plugins (`query`, `limit`). | No |
 | `deck_read_script_plugin` | Reads a plugin's manifest and main file (`plugin_id`). | No |
-| `deck_write_clipboard_text` | Adds text to history (`text`, `tag`, `tag_id`, `raw`). | Yes |
+| `deck_write_clipboard_text` | Saves text to clipboard history (`text`, `tag`, `title`). Use `copy` to also copy it and `raw` to skip smart rules. | Yes |
+| `deck_update_clipboard_items` | Sets the tag or title of items (`item_ids`, `tag`, `title`). | Yes |
+| `deck_copy_clipboard_item` | Copies an item to the clipboard (`item_id`, `plain`). | Yes |
 | `deck_run_script_transform` | Runs a script plugin on text (`plugin_id`, `input`). | Runs code |
 
 The AI tools use the provider you set up in Deck.

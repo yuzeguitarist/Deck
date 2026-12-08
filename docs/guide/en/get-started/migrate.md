@@ -56,4 +56,4 @@ The export contains your items and their tag IDs. It does not contain tag names 
 If Biometric Protection is on, Deck asks you to authenticate before exporting or importing.
 
 > [!NOTE]
-> **Database Recovery Backup** in the same tab is a different feature. It is a safety copy Deck uses to recover from a damaged database, not a file you can move to another Mac.
+> **Recovery Backup** in the same tab is a different feature. It is a safety copy Deck uses to recover from a damaged database, not a file you can move to another Mac.

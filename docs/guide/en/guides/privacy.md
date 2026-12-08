@@ -19,7 +19,7 @@ It is off by default. Until you turn it on, history is stored unencrypted.
 1. Open **Settings › Privacy & Security**.
 2. Under **Biometric Protection**, turn on **Enable Touch ID protection**. The name shows Face ID or Optic ID on Macs that use them.
 3. Authenticate when asked.
-4. Wait for **Encrypting existing data...** to finish. The panel cannot open meanwhile.
+4. Wait for **Encrypting…** to finish. The panel cannot open meanwhile.
 
 The switch is unavailable if your Mac has no biometrics set up.
 
@@ -44,7 +44,7 @@ It also hides your storage location in **Settings › Storage**, and it changes 
 
 1. Turn off **Enable Touch ID protection**.
 2. Authenticate.
-3. Wait for **Decrypting data...** to finish.
+3. Wait for **Decrypting…** to finish.
 
 Your history is decrypted and kept. **Delete Encryption Key**, under **Security Status**, does the same: it decrypts your data, then removes the key.
 
@@ -55,11 +55,11 @@ These switches are under **Privacy Options**. Items that match are not saved at 
 | Setting | What it does | Default |
 |---|---|---|
 | **Show during screen sharing** | When off, the panel stays out of screen sharing, recordings, and presentations. | On |
-| **Generate Link Preview** | Builds previews for copied links. | On |
+| **Show Link Previews** | Builds previews for copied links. | On |
 | **Ignore confidential content** | Skips items that password managers and macOS mark as secret. | On |
-| **Smart Window Title Detection** | Skips copies made while a window title looks sensitive. | On |
-| **Bank Card Detection** | Skips bank card numbers. | On |
-| **ID Number Detection** | Skips ID, passport, and SSN numbers. | On |
+| **Ignore Sensitive Windows** | Skips copies made while a window title looks sensitive. | On |
+| **Ignore Bank Card Numbers** | Skips bank card numbers. | On |
+| **Ignore ID Numbers** | Skips ID, passport, and SSN numbers. | On |
 
 ### Confidential content
 
@@ -67,15 +67,15 @@ When **Ignore confidential content** is on, Deck skips anything an app marks as 
 
 ### Window titles
 
-**Smart Window Title Detection** reads the title of the window you copied from. It skips the copy if the title contains words such as `password`, `login`, `token`, `2FA`, `keychain`, `密码`, or `验证码`. It needs Deck to have Accessibility permission.
+**Ignore Sensitive Windows** reads the title of the window you copied from. It skips the copy if the title contains words such as `password`, `login`, `token`, `2FA`, `keychain`, `密码`, or `验证码`. It needs Deck to have Accessibility permission.
 
 Broad words can match harmless windows. If a copy you want is skipped, turn this setting off.
 
 ### Bank cards and ID numbers
 
-**Bank Card Detection** skips a copy when the whole text is a single card number, with or without spaces or hyphens, that passes the standard card check. A card number inside a longer sentence is not caught.
+**Ignore Bank Card Numbers** skips a copy when the whole text is a single card number, with or without spaces or hyphens, that passes the standard card check. A card number inside a longer sentence is not caught.
 
-**ID Number Detection** skips text that contains:
+**Ignore ID Numbers** skips text that contains:
 
 - a Chinese mainland ID number
 - a Taiwan or Hong Kong ID number
@@ -136,11 +136,11 @@ Click **Clear** to remove it.
 
 ## Link previews
 
-**Generate Link Preview** is on by default. When you copy a link, Deck fetches the page to read its title, description, and image. It also requests the site's icon from public icon services. This visits the link, which can use up a one-time link or reveal that you copied it. Turn the setting off to stop this.
+**Show Link Previews** is on by default. When you copy a link, Deck fetches the page to read its title, description, and image. It also requests the site's icon from public icon services. This visits the link, which can use up a one-time link or reveal that you copied it. Turn the setting off to stop this.
 
 ## Analytics
 
-**Upload Analytics Data**, under **Analytics Data**, is off by default. When on, Deck uploads a report every day at 15:00. The report contains:
+**Share Analytics Data**, under **Analytics Data**, is off by default. When on, Deck uploads a report every day at 15:00. The report contains:
 
 - memory usage from the last 24 hours
 - warning and error lines from Deck's log

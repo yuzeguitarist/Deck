@@ -9,7 +9,7 @@ Select an item and press **Return**, or double-click it. Deck closes the panel a
 
 Pasting into other apps needs Accessibility permission. Without it, Deck copies the item to the clipboard and you paste with **⌘V**. See [Installation](../get-started/installation.md).
 
-If double-clicking or **Return** only copies, check that **Double-click to paste directly** is on in **Settings › General**.
+If double-clicking or **Return** only copies, check that **Double-Click to Paste** is on in **Settings › General**.
 
 ## Paste as plain text
 
@@ -17,8 +17,8 @@ Press **⇧Return** to paste without formatting. You can also right-click a text
 
 Two options in **Settings › General**, under **Smart Features**, adjust text as you paste. Both are on by default:
 
-- **Smart Plain-Text Paste** removes formatting in apps such as Word and Excel. In rich-text editors, it keeps styles but removes background color.
-- **Smart Line Break Removal** removes hard line breaks from text copied out of PDFs and web pages.
+- **Remove Formatting When Pasting** removes formatting in apps such as Word and Excel. In rich-text editors, it keeps styles but removes background color.
+- **Remove Extra Line Breaks** removes hard line breaks from text copied out of PDFs and web pages.
 
 ## Convert and paste
 
@@ -28,7 +28,7 @@ Right-click a text item and choose **Convert and Paste** to change the text as y
 
 Hold **⌘** in the panel to see numbers 1 to 9 on the first nine cards. Press **⌘1** to **⌘9** to paste one at once.
 
-To use **⌥** or **⌃** instead, open **Settings › Shortcuts** and change **Main Panel Number Quick-Paste Modifier Key**.
+To use **⌥** or **⌃** instead, open **Settings › Shortcuts** and change **Quick Paste Modifier**.
 
 ## Queue mode
 
@@ -43,8 +43,8 @@ Queue mode ends after the last item. To leave early, press **⌥Q** in the panel
 
 In **Settings › Shortcuts**, under **Queue Mode**, you can:
 
-- change **Sequential Paste Shortcut**, or clear it to turn it off
-- set **Number mapping anchor** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
+- change **Paste in Order**, or clear it to turn it off
+- set **Number From** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
 
 If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⌘⇧V**.
 
@@ -60,7 +60,7 @@ Deck types the current clipboard text, not the item selected in the panel. It ha
 
 To stop, press **Esc**, press **⌘⌥V** again, or click, scroll, or type anything. Typing also stops when the screen locks or the Mac sleeps.
 
-It needs Accessibility permission. To change the shortcut or turn it off, open **Settings › Shortcuts** and find **Paste by typing**.
+It needs Accessibility permission. To change the shortcut or turn it off, open **Settings › Shortcuts** and find **Paste by Typing**.
 
 ## Cursor Assistant
 

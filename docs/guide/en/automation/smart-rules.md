@@ -186,7 +186,7 @@ A rule cannot run a network plugin you have not authorized.
 
 - Right-click a text item, choose **Convert and Paste**, and pick the plugin from the list under the built-in transforms.
 - Add a **Script Plugins** action to a smart rule.
-- Run it from the command line: `deckclip ai transform "prompt" --plugin my-plugin`. See [The deckclip command line](cli.md).
+- Run it from the command line: `pbpaste | deckclip transform my-plugin`. See [The deckclip command line](cli.md).
 - Let an AI tool use it. See [AI assistant](ai-assistant.md) and [MCP](mcp.md).
 
 To install a plugin someone shared as a `deck://install-plugin?…` link, open the link in Deck.
