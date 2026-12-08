@@ -5,10 +5,10 @@ description: Fixes for common problems with pasting, shortcuts, recording, searc
 
 ## Pasting only copies the item
 
-If Deck copies an item but does not paste it, Accessibility permission is missing or out of date.
+If Deck copies an item but does not paste it, Accessibility permission (**Device Control and Data Access** on macOS 27) is missing or out of date.
 
-1. Open **Settings › General** and look at **Accessibility Permission**.
-2. If it says it is not authorized, click **Open Settings** and turn on **Deck**.
+1. Open **Settings › General** and look under **Permissions**.
+2. If there is an **Open Settings** button, click it and drag **Deck** into the list.
 3. If Deck is already on in the list, select it, click **−**, then click **+** and add Deck again. This is often needed after an update.
 
 Also check that **Double-Click to Paste** is on in **Settings › General**.
