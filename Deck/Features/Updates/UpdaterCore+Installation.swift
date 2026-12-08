@@ -116,10 +116,10 @@ extension UpdaterCore {
     static func verifySignatureMatchesCurrent(newAppURL: URL, currentAppURL: URL) throws {
         // Team ID check (best protection without Sparkle/DSA)
         guard let currentTeam = signingTeamIdentifier(appURL: currentAppURL), !currentTeam.isEmpty else {
-            throw UpdateError.missingSigningTeamIdentifier(target: "当前应用")
+            throw UpdateError.missingSigningTeamIdentifier(target: NSLocalizedString("当前应用", comment: "Update error: the running app"))
         }
         guard let newTeam = signingTeamIdentifier(appURL: newAppURL), !newTeam.isEmpty else {
-            throw UpdateError.missingSigningTeamIdentifier(target: "更新包")
+            throw UpdateError.missingSigningTeamIdentifier(target: NSLocalizedString("更新包", comment: "Update error: the downloaded update"))
         }
         if currentTeam != newTeam {
             throw UpdateError.teamIdMismatch(expected: currentTeam, got: newTeam)

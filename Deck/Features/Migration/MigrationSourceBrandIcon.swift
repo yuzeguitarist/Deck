@@ -23,6 +23,11 @@ enum MigrationSourceBrandImage {
         sourceId == "pastenow" ? 0.8 : 1.0
     }
 
+    /// A black drawing on nothing, which dark mode would swallow. It gets a white tile.
+    static func isDrawnWithoutTile(_ name: String) -> Bool {
+        name == "pastebar-icon-192"
+    }
+
     /// Loose PNGs at the resource root live in `Contents/Resources` and must be loaded via file URL; `Image(_:)` only reads the Asset Catalog and would wrongly report not found.
     static func nsImage(fromBundlePNG name: String) -> NSImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: "png") else { return nil }
@@ -55,10 +60,13 @@ struct MigrationSourceBrandIcon: View {
         ZStack {
             if let bundleImageName,
                let nsImage = MigrationSourceBrandImage.nsImage(fromBundlePNG: bundleImageName) {
+                let hasTile = !MigrationSourceBrandImage.isDrawnWithoutTile(bundleImageName)
                 Image(nsImage: nsImage)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFill()
+                    .padding(hasTile ? 0 : containerSize * 0.17)
+                    .background(hasTile ? Color.clear : Color.white)
                     // Draw on an oversized canvas and scale down so the corners still have pixels; the rounded corners come from the outer `continuous` clip, avoiding the illusion of "only a square image in the middle".
                     .frame(width: containerSize / fill, height: containerSize / fill)
                     .scaleEffect(fill)

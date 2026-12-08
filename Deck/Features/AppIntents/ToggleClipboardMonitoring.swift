@@ -36,20 +36,20 @@ struct ToggleClipboardMonitoring: AppIntent {
             await MainActor.run {
                 ClipboardService.shared.pauseRecording()
             }
-            return .result(value: "已暂停剪贴板记录")
+            return .result(value: String(localized: "已暂停剪贴板记录。"))
 
         case .resume:
             await MainActor.run {
                 ClipboardService.shared.resumeRecording()
             }
-            return .result(value: "已恢复剪贴板记录")
+            return .result(value: String(localized: "已恢复剪贴板记录。"))
 
         case .pauseFor:
             let mins = duration ?? 5
             await MainActor.run {
                 ClipboardService.shared.pauseRecording(for: TimeInterval(mins * 60))
             }
-            return .result(value: "已暂停剪贴板记录 \(mins) 分钟")
+            return .result(value: String(localized: "已暂停剪贴板记录 \(mins) 分钟。"))
         }
     }
 }

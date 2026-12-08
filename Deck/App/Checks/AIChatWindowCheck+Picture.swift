@@ -52,18 +52,26 @@ extension AIChatWindowCheck {
 
     /// A window, and those that hang on it, over a backdrop, as the screen would show them. They stay behind the desktop.
     static func picture(of window: NSWindow, over backdrop: Backdrop, to url: URL) async throws {
-        let windows = [window] + (window.childWindows ?? [])
-        let stage = try await Stage(around: windows.reduce(window.frame) { $0.union($1.frame) }, behind: window, backdrop: backdrop)
+        let frame = (window.childWindows ?? []).reduce(window.frame) { $0.union($1.frame) }
+        try await picture(of: window, in: frame, over: backdrop.image(size: frame.size), to: url)
+    }
+
+    /// A part of the screen with a window in it and an image behind that.
+    static func picture(of window: NSWindow, in frame: CGRect, over image: CGImage?, to url: URL) async throws {
+        let stage = try await Stage(around: frame, behind: window, image: image)
         defer { stage.close() }
         let configuration = stage.configuration(scale: 1)
         configuration.colorSpaceName = CGColorSpace.sRGB
         try write(try await stage.image(configuration), to: url)
     }
 
-    /// What happens to a window while `action` runs and for `seconds` after it: a picture of every frame, half as large.
-    static func film(of window: NSWindow, in area: CGRect, over backdrop: Backdrop, for seconds: Double, to folder: URL, _ action: () throws -> Void) async throws {
+    /// What happens to a window while `action` runs and for `seconds` after it: a picture of every frame, half as large. The
+    /// others are asked for again after the action, which may open some.
+    static func film(
+        of window: NSWindow, and others: () -> [NSWindow] = { [] }, in area: CGRect, over backdrop: Backdrop, for seconds: Double, to folder: URL, _ action: () throws -> Void
+    ) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stage = try await Stage(around: area, behind: window, backdrop: backdrop)
+        let stage = try await Stage(around: area, behind: window, image: backdrop.image(size: area.size))
         defer { stage.close() }
         let configuration = stage.configuration(scale: 0.5)
         configuration.colorSpaceName = CGColorSpace.sRGB
@@ -71,12 +79,14 @@ extension AIChatWindowCheck {
         configuration.queueDepth = 8
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         let frames = Frames()
-        let stream = SCStream(filter: try await stage.filter(), configuration: configuration, delegate: nil)
+        let stream = SCStream(filter: try await stage.filter(and: others()), configuration: configuration, delegate: nil)
         try stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
         try await stream.startCapture()
         try await Task.sleep(for: .milliseconds(300))
         let start = CMClockGetTime(CMClockGetHostTimeClock()).seconds
         try action()
+        try await Task.sleep(for: .milliseconds(40))
+        if !others().isEmpty { try await stream.updateContentFilter(try await stage.filter(and: others())) }
         try await Task.sleep(for: .seconds(seconds))
         try await stream.stopCapture()
         for (time, image) in frames.queue.sync(execute: { frames.images }) where time > start - 0.02 {
@@ -88,7 +98,7 @@ extension AIChatWindowCheck {
     /// show more than that, and a picture does not. Nil where the display cannot.
     static func brightness(of window: NSWindow) async throws -> Float? {
         guard #available(macOS 15.0, *), let screen = window.screen, screen.maximumPotentialExtendedDynamicRangeColorComponentValue > 1 else { return nil }
-        let stage = try await Stage(around: window.frame, behind: window, backdrop: .white)
+        let stage = try await Stage(around: window.frame, behind: window, image: Backdrop.white.image(size: window.frame.size))
         defer { stage.close() }
         try await Task.sleep(for: .milliseconds(500))
         let configuration = stage.configuration(scale: 1, over: SCStreamConfiguration(preset: .captureHDRScreenshotLocalDisplay))
@@ -116,7 +126,7 @@ extension AIChatWindowCheck {
         private let back: NSWindow
         private let window: NSWindow
 
-        init(around frame: CGRect, behind window: NSWindow, backdrop: Backdrop) async throws {
+        init(around frame: CGRect, behind window: NSWindow, image: CGImage?) async throws {
             guard let screen = window.screen else { throw Failure(description: "the chat window is on no screen") }
             self.frame = frame
             self.screen = screen
@@ -127,7 +137,7 @@ extension AIChatWindowCheck {
             back.collectionBehavior = window.collectionBehavior
             let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
             view.wantsLayer = true
-            view.layer?.contents = backdrop.image(size: frame.size)
+            view.layer?.contents = image
             back.contentView = view
             back.orderFrontRegardless()
             try await Task.sleep(for: .milliseconds(120))
@@ -146,12 +156,12 @@ extension AIChatWindowCheck {
             return try await SCScreenshotManager.captureImage(contentFilter: try await filter(), configuration: configuration)
         }
 
-        func filter() async throws -> SCContentFilter {
+        func filter(and others: [NSWindow] = []) async throws -> SCContentFilter {
             guard #available(macOS 14.4, *) else { throw Failure(description: "pictures need macOS 14.4") }
             let content = try await SCShareableContent.currentProcess
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             guard let display = content.displays.first(where: { $0.displayID == number }) else { throw Failure(description: "the screen cannot be recorded") }
-            let numbers = Set(([window, back] + (window.childWindows ?? [])).map { CGWindowID($0.windowNumber) })
+            let numbers = Set(([window, back] + (window.childWindows ?? []) + others).map { CGWindowID($0.windowNumber) })
             return SCContentFilter(display: display, including: content.windows.filter { numbers.contains($0.windowID) })
         }
 

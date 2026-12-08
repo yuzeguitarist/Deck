@@ -28,6 +28,10 @@ private struct SettingsPageRouter: View {
             TemplateLibraryDetailPage(libraryID: id)
         case .pluginGuide:
             ScriptPluginGuidePage()
+        case .statistics:
+            UsageStatisticsPage()
+        case .clipboardMigration:
+            ClipboardMigrationPage()
         case nil:
             page(for: location.tab)
         }

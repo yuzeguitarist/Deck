@@ -14,6 +14,8 @@ enum SettingsSubpage: Hashable {
     case smartRule(UUID?)
     case templateLibrary(UUID)
     case pluginGuide
+    case statistics
+    case clipboardMigration
 }
 
 struct SettingsLocation: Hashable {

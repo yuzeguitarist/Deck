@@ -29,8 +29,8 @@ extension ClipboardItem {
                 return NSLocalizedString("文件", comment: "Clipboard item description: file")
             }
             if paths.count > 1 {
-                return String(
-                    format: NSLocalizedString("%d 个文件", comment: "Clipboard item description: file count"),
+                return String.localizedStringWithFormat(
+                    NSLocalizedString("%d 个文件", comment: "Clipboard item description: file count"),
                     paths.count
                 )
             }

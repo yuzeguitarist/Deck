@@ -9,6 +9,9 @@ struct DeckUserDefaults {
     @UserDefault(key: PrefKey.launchAtLogin.rawValue, defaultValue: false)
     static var launchAtLogin: Bool
 
+    @UserDefault(key: PrefKey.staysActiveInBackground.rawValue, defaultValue: false)
+    static var staysActiveInBackground: Bool
+
     @UserDefault(key: PrefKey.soundEnabled.rawValue, defaultValue: true)
     static var soundEnabled: Bool
 

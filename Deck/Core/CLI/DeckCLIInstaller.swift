@@ -253,11 +253,12 @@ nonisolated enum DeckCLIInstaller {
     }
 
     private static func fileContainsManagedExportLine(at url: URL, exportLine: String) -> Bool {
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let data = try? Data(contentsOf: url) else {
             return false
         }
 
-        return content.split(whereSeparator: \.isNewline).contains { line in
+        // The rest of the file may have any encoding.
+        return String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).contains { line in
             String(line) == exportLine
         }
     }
@@ -269,24 +270,26 @@ nonisolated enum DeckCLIInstaller {
         return (try? fileManager.destinationOfSymbolicLink(atPath: url.path)) != nil
     }
 
+    /// Opened for appending only, so nothing that is in the file can be lost.
     private static func appendLine(_ exportLine: String, toExistingFileAt url: URL) -> Bool {
-        guard let handle = FileHandle(forWritingAtPath: url.path) else {
+        guard let existingData = try? Data(contentsOf: url) else {
             return false
         }
+        let descriptor = open(url.path, O_WRONLY | O_APPEND)
+        guard descriptor >= 0 else {
+            return false
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
 
-        let existingData = (try? Data(contentsOf: url)) ?? Data()
         let needsLeadingNewline = !existingData.isEmpty && existingData.last != 0x0A
         let line = needsLeadingNewline ? "\n\(exportLine)\n" : "\(exportLine)\n"
-
-        handle.seekToEndOfFile()
-        guard let data = line.data(using: .utf8) else {
-            handle.closeFile()
+        do {
+            try handle.write(contentsOf: Data(line.utf8))
+            try handle.close()
+            return true
+        } catch {
             return false
         }
-
-        handle.write(data)
-        handle.closeFile()
-        return true
     }
 
     private static func bundledBinaryPath() -> String? {

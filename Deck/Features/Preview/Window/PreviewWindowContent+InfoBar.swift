@@ -13,7 +13,7 @@ extension PreviewWindowContent {
                     .frame(width: 16, height: 16)
             }
 
-            Text(item.appName.isEmpty ? "未知" : item.appName)
+            Text(item.appName.isEmpty ? NSLocalizedString("未知", comment: "Unknown source app") : item.appName)
                 .font(.system(size: 11, weight: .medium))
                 .lineLimit(1)
 

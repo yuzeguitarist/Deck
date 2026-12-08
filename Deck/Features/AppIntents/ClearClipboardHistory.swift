@@ -11,10 +11,10 @@ struct ClearClipboardHistory: AppIntent {
     
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         guard confirm else {
-            return .result(value: "请将「确认清空」设为 true 以执行清空操作")
+            return .result(value: String(localized: "若要清空，请先开启“确认清空”。"))
         }
         
         await DeckDataStore.shared.clearAll()
-        return .result(value: "已清空所有剪贴板历史")
+        return .result(value: String(localized: "已清空剪贴板历史。"))
     }
 }

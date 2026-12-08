@@ -36,7 +36,7 @@ texts! {
         tw: "範例：\n  deckclip                                       開始對話\n  deckclip -p \"尋找我的航班號碼\"                  提問\n  git diff | deckclip -p \"撰寫提交訊息\" --copy\n  deckclip search \"app:Safari 發票\" --json | jq\n  deckclip pick | pbcopy                         選擇一則記錄",
         ja: "例:\n  deckclip                                       チャットを開始\n  deckclip -p \"フライト番号を検索\"                質問\n  git diff | deckclip -p \"コミットメッセージを作成\" --copy\n  deckclip search \"app:Safari 請求書\" --json | jq\n  deckclip pick | pbcopy                         項目を選択",
         ko: "예:\n  deckclip                                       대화 시작\n  deckclip -p \"항공편 번호 찾기\"                  질문\n  git diff | deckclip -p \"커밋 메시지 작성\" --copy\n  deckclip search \"app:Safari 청구서\" --json | jq\n  deckclip pick | pbcopy                         항목 선택",
-        de: "Beispiele:\n  deckclip                                       Chat beginnen\n  deckclip -p \"Finde meine Flugnummer\"           Frage stellen\n  git diff | deckclip -p \"Schreib eine Commit-Nachricht\" --copy\n  deckclip search \"app:Safari Rechnung\" --json | jq\n  deckclip pick | pbcopy                         Objekt auswählen",
+        de: "Beispiele:\n  deckclip                                       Chat beginnen\n  deckclip -p \"Finde meine Flugnummer\"           Frage stellen\n  git diff | deckclip -p \"Schreib eine Commit-Nachricht\" --copy\n  deckclip search \"app:Safari Rechnung\" --json | jq\n  deckclip pick | pbcopy                         Eintrag auswählen",
         fr: "Exemples :\n  deckclip                                       commencer une conversation\n  deckclip -p \"Trouve mon numéro de vol\"         poser une question\n  git diff | deckclip -p \"Rédige un message de commit\" --copy\n  deckclip search \"app:Safari facture\" --json | jq\n  deckclip pick | pbcopy                         choisir un élément",
     }
     HELP {
@@ -198,7 +198,7 @@ texts! {
         tw: "請使用記錄 ID；@1 為最新記錄，@2 為前一則記錄",
         ja: "項目の ID を使用してください。@1 は最新、@2 はその 1 つ前の項目です",
         ko: "항목 ID를 사용하세요. @1은 최신 항목, @2는 그 이전 항목입니다",
-        de: "verwenden Sie eine Objekt-ID oder @1 für das neueste und @2 für das vorherige Objekt",
+        de: "verwenden Sie eine Eintrags-ID oder @1 für den neuesten und @2 für den vorherigen Eintrag",
         fr: "utilisez l’ID d’un élément, ou @1 pour le plus récent et @2 pour le précédent",
     }
 
@@ -220,20 +220,20 @@ texts! {
         tw: "輸出一則記錄的完整內容",
         ja: "項目の全内容を出力",
         ko: "항목의 전체 내용 출력",
-        de: "Gesamten Inhalt eines Objekts ausgeben",
+        de: "Gesamten Inhalt eines Eintrags ausgeben",
         fr: "Afficher le contenu complet d’un élément",
     }
     CMD_PICK {
-        en: "Choose an item and print it", zh: "选择一条记录并输出", tw: "選擇一則記錄並輸出", ja: "項目を選択して出力", ko: "항목을 선택하고 출력", de: "Objekt auswählen und ausgeben", fr: "Choisir un élément et l’afficher",
+        en: "Choose an item and print it", zh: "选择一条记录并输出", tw: "選擇一則記錄並輸出", ja: "項目を選択して出力", ko: "항목을 선택하고 출력", de: "Einen Eintrag auswählen und ausgeben", fr: "Choisir un élément et l’afficher",
     }
     CMD_COPY {
-        en: "Copy an item to the clipboard", zh: "将一条记录复制到剪贴板", tw: "將一則記錄複製到剪貼板", ja: "項目をクリップボードにコピー", ko: "항목을 클립보드에 복사", de: "Objekt in die Zwischenablage kopieren", fr: "Copier un élément dans le presse-papiers",
+        en: "Copy an item to the clipboard", zh: "将一条记录复制到剪贴板", tw: "將一則記錄複製到剪貼板", ja: "項目をクリップボードにコピー", ko: "항목을 클립보드에 복사", de: "Einen Eintrag in die Zwischenablage kopieren", fr: "Copier un élément dans le presse-papiers",
     }
     CMD_WRITE {
         en: "Save text to clipboard history", zh: "将文本保存到剪贴板历史", tw: "將文字儲存到剪貼板歷史", ja: "テキストをクリップボード履歴に保存", ko: "텍스트를 클립보드 기록에 저장", de: "Text im Zwischenablageverlauf sichern", fr: "Enregistrer du texte dans l’historique du presse-papiers",
     }
     CMD_READ {
-        en: "Print the newest item", zh: "输出最新记录", tw: "輸出最新記錄", ja: "最新の項目を出力", ko: "최신 항목 출력", de: "Neuestes Objekt ausgeben", fr: "Afficher l’élément le plus récent",
+        en: "Print the newest item", zh: "输出最新记录", tw: "輸出最新記錄", ja: "最新の項目を出力", ko: "최신 항목 출력", de: "Neuesten Eintrag ausgeben", fr: "Afficher l’élément le plus récent",
     }
     CMD_WATCH {
         en: "Print new items as they’re copied",
@@ -241,17 +241,17 @@ texts! {
         tw: "持續輸出新複製的內容",
         ja: "コピーした項目を順次出力",
         ko: "새로 복사하는 항목을 계속 출력",
-        de: "Neue Objekte beim Kopieren ausgeben",
+        de: "Neue Einträge beim Kopieren ausgeben",
         fr: "Afficher les nouveaux éléments à mesure qu’ils sont copiés",
     }
     CMD_TAG {
-        en: "Set the tag or title of items", zh: "设置记录的标签或标题", tw: "設定記錄的標籤或標題", ja: "項目のタグやタイトルを設定", ko: "항목의 태그 또는 제목 설정", de: "Tag oder Titel von Objekten festlegen", fr: "Définir le tag ou le titre d’éléments",
+        en: "Set the tag or title of items", zh: "设置记录的标签或标题", tw: "設定記錄的標籤或標題", ja: "項目のタグやタイトルを設定", ko: "항목의 태그 또는 제목 설정", de: "Tag oder Titel von Einträgen festlegen", fr: "Définir le tag ou le titre d’éléments",
     }
     CMD_TAGS {
         en: "List tags", zh: "列出标签", tw: "列出標籤", ja: "タグを一覧表示", ko: "태그 나열", de: "Tags auflisten", fr: "Lister les tags",
     }
     CMD_DELETE {
-        en: "Delete items", zh: "删除记录", tw: "刪除記錄", ja: "項目を削除", ko: "항목 삭제", de: "Objekte löschen", fr: "Supprimer des éléments",
+        en: "Delete items", zh: "删除记录", tw: "刪除記錄", ja: "項目を削除", ko: "항목 삭제", de: "Einträge löschen", fr: "Supprimer des éléments",
     }
     CMD_PASTE {
         en: "Paste an item from the panel into the active app",
@@ -259,7 +259,7 @@ texts! {
         tw: "將面板中的一則記錄貼到目前的 App",
         ja: "パネルの項目を使用中のアプリにペースト",
         ko: "패널의 항목을 현재 앱에 붙여넣기",
-        de: "Objekt aus dem Panel in die aktive App einsetzen",
+        de: "Eintrag aus dem Panel in die aktive App einsetzen",
         fr: "Coller un élément du panneau dans l’app active",
     }
     CMD_TRANSFORM {
@@ -268,7 +268,7 @@ texts! {
         tw: "使用內建轉換或腳本外掛轉換文字",
         ja: "内蔵の変換またはスクリプトプラグインでテキストを変換",
         ko: "내장 변환 또는 스크립트 플러그인으로 텍스트 변환",
-        de: "Text mit einer integrierten Umwandlung oder einem Skript-Plugin umwandeln",
+        de: "Text mit einer integrierten Umwandlung oder einem Skript-Plug-in umwandeln",
         fr: "Convertir du texte avec une transformation intégrée ou un plug-in de script",
     }
     CMD_PANEL {
@@ -446,7 +446,7 @@ texts! {
         tw: "每則記錄的格式：{id} {type} {app} {time} {date} {title} {text} {line}",
         ja: "各項目の形式: {id} {type} {app} {time} {date} {title} {text} {line}",
         ko: "각 항목의 포맷: {id} {type} {app} {time} {date} {title} {text} {line}",
-        de: "Format jedes Objekts: {id} {type} {app} {time} {date} {title} {text} {line}",
+        de: "Format jedes Eintrags: {id} {type} {app} {time} {date} {title} {text} {line}",
         fr: "Format de chaque élément : {id} {type} {app} {time} {date} {title} {text} {line}",
     }
     NUL {
@@ -483,7 +483,7 @@ texts! {
         en: "Filter by programming language", zh: "按编程语言过滤", tw: "依程式語言過濾", ja: "プログラミング言語で絞り込む", ko: "프로그래밍 언어로 필터링", de: "Nach Programmiersprache filtern", fr: "Filtrer par langage de programmation",
     }
     BEFORE {
-        en: "List items older than this one", zh: "列出早于此记录的内容", tw: "列出早於此記錄的內容", ja: "この項目より古い項目を一覧表示", ko: "이 항목보다 오래된 항목 나열", de: "Ältere Objekte als dieses auflisten", fr: "Lister les éléments plus anciens que celui-ci",
+        en: "List items older than this one", zh: "列出早于此记录的内容", tw: "列出早於此記錄的內容", ja: "この項目より古い項目を一覧表示", ko: "이 항목보다 오래된 항목 나열", de: "Ältere Einträge als diesen auflisten", fr: "Lister les éléments plus anciens que celui-ci",
     }
     QUERY {
         en: "Search terms", zh: "搜索词", tw: "搜尋詞", ja: "検索語句", ko: "검색어", de: "Suchbegriffe", fr: "Termes de recherche",
@@ -503,7 +503,7 @@ texts! {
         tw: "記錄 ID；@1 為最新記錄，@2 為前一則記錄",
         ja: "項目の ID。@1 は最新、@2 はその 1 つ前",
         ko: "항목 ID. @1은 최신 항목, @2는 그 이전 항목",
-        de: "Objekt-ID oder @1 für das neueste und @2 für das vorherige",
+        de: "Eintrags-ID oder @1 für den neuesten und @2 für den vorherigen",
         fr: "ID de l’élément, ou @1 pour le plus récent et @2 pour le précédent",
     }
     CLIP_NAMES {
@@ -512,7 +512,7 @@ texts! {
         tw: "一個或多個記錄 ID；@1 為最新記錄",
         ja: "1 つ以上の項目の ID。@1 は最新",
         ko: "하나 이상의 항목 ID. @1은 최신 항목",
-        de: "Eine oder mehrere Objekt-IDs oder @1 für das neueste",
+        de: "Eine oder mehrere Eintrags-IDs oder @1 für den neuesten",
         fr: "Un ou plusieurs ID d’éléments, ou @1 pour le plus récent",
     }
     SAVE_TO {
@@ -527,7 +527,7 @@ texts! {
         tw: "複製記錄，不輸出",
         ja: "出力せずに項目をコピー",
         ko: "출력하지 않고 항목 복사",
-        de: "Objekt kopieren, statt es auszugeben",
+        de: "Eintrag kopieren, statt ihn auszugeben",
         fr: "Copier l’élément au lieu de l’afficher",
     }
     PLAIN {
@@ -558,7 +558,7 @@ texts! {
         fr: "Nom du tag ; créé s’il n’existe pas",
     }
     CLIP_TITLE {
-        en: "Item title", zh: "记录标题", tw: "記錄標題", ja: "項目のタイトル", ko: "항목 제목", de: "Titel des Objekts", fr: "Titre de l’élément",
+        en: "Item title", zh: "记录标题", tw: "記錄標題", ja: "項目のタイトル", ko: "항목 제목", de: "Titel des Eintrags", fr: "Titre de l’élément",
     }
     WRITE_COPY {
         en: "Also copy to the clipboard", zh: "同时复制到剪贴板", tw: "同時複製到剪貼板", ja: "クリップボードにもコピー", ko: "클립보드에도 복사", de: "Auch in die Zwischenablage kopieren", fr: "Copier aussi dans le presse-papiers",
@@ -575,7 +575,7 @@ texts! {
         tw: "記錄在面板中的編號，1 至 9",
         ja: "パネル内の項目番号（1〜9）",
         ko: "패널의 항목 번호(1~9)",
-        de: "Nummer des Objekts im Panel, 1 bis 9",
+        de: "Nummer des Eintrags im Panel, 1 bis 9",
         fr: "Numéro de l’élément dans le panneau, de 1 à 9",
     }
     PASTE_TARGET {
@@ -587,7 +587,7 @@ texts! {
         tw: "轉換或外掛的名稱；省略時列出全部",
         ja: "変換またはプラグインの名前。省略時はすべて一覧表示",
         ko: "변환 또는 플러그인 이름. 생략하면 모두 나열",
-        de: "Name der Umwandlung oder des Plugins; ohne Angabe werden alle aufgelistet",
+        de: "Name der Umwandlung oder des Plug-ins; ohne Angabe werden alle aufgelistet",
         fr: "Nom de la transformation ou du plug-in ; liste tout si omis",
     }
     TRANSFORM_TEXT {

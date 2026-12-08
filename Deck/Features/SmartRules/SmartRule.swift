@@ -166,9 +166,9 @@ enum RuleAction: Codable, Equatable {
             return NSLocalizedString("标记为敏感", comment: "Rule action display: mark sensitive")
         case .autoDelete(let minutes):
             if minutes >= 60 {
-                return String(format: NSLocalizedString("%d 小时后自动删除", comment: "Rule action display: auto delete in hours"), minutes / 60)
+                return String.localizedStringWithFormat(NSLocalizedString("%d 小时后自动删除", comment: "Rule action display: auto delete in hours"), minutes / 60)
             }
-            return String(format: NSLocalizedString("%d 分钟后自动删除", comment: "Rule action display: auto delete in minutes"), minutes)
+            return String.localizedStringWithFormat(NSLocalizedString("%d 分钟后自动删除", comment: "Rule action display: auto delete in minutes"), minutes)
         case .transform(let type):
             let displayType = Self.transformDisplayName(type)
             return String(format: NSLocalizedString("应用转换「%@」", comment: "Rule action display: apply transform"), displayType)

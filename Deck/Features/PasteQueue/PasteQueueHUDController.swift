@@ -7,10 +7,9 @@ import SwiftUI
 final class PasteQueueHUDController {
     static let shared = PasteQueueHUDController()
 
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     private var hostingView: NSHostingView<PasteQueueHUDView>?
     private var viewModel = PasteQueueHUDViewModel()
-    private var windowDragMonitor: Any?
     private var localCursorMonitor: Any?
     private var globalCursorMonitor: Any?
     private var isMouseOverHUD = false
@@ -29,7 +28,10 @@ final class PasteQueueHUDController {
             createWindow()
         }
 
-        updatePosition()
+        // While the queue goes on, the capsule stays where it is.
+        if window?.isVisible != true {
+            updatePosition()
+        }
         window?.orderFront(nil)
         startCursorTracking()
     }
@@ -70,7 +72,7 @@ final class PasteQueueHUDController {
         viewModel.totalCount = service.queue.count
     }
 
-    private func createWindow() {
+    func createWindow() {
         let window = DraggableHUDPanel(
             contentRect: NSRect(x: 0, y: 0, width: 280, height: 70),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -82,7 +84,6 @@ final class PasteQueueHUDController {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.isMovableByWindowBackground = true
         window.isMovable = true
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -93,6 +94,9 @@ final class PasteQueueHUDController {
         let hosting = NSHostingView(rootView: hudView)
 
         window.contentView = hosting
+        // The window would take the height of the capsule only after it was placed, and move away.
+        window.setContentSize(NSSize(width: window.frame.width, height: hosting.fittingSize.height))
+        window.onDragEnd = { DeckUserDefaults.pasteQueueHUDPosition = $0 }
 
         self.hostingView = hosting
         self.window = window
@@ -101,53 +105,17 @@ final class PasteQueueHUDController {
     private func updatePosition() {
         guard let window = window, let screen = NSScreen.main else { return }
 
-        let screenFrame = screen.visibleFrame
-
-        let savedX = DeckUserDefaults.pasteQueueHUDPositionX
-        let savedY = DeckUserDefaults.pasteQueueHUDPositionY
-
-        if savedX >= 0 && savedY >= 0 {
-            // Ensure the saved position is still on a visible screen.
-            let windowSize = window.frame.size
-            let x = min(max(savedX, screenFrame.minX), screenFrame.maxX - windowSize.width)
-            let y = min(max(savedY, screenFrame.minY), screenFrame.maxY - windowSize.height)
-            window.setFrameOrigin(NSPoint(x: x, y: y))
-        } else {
-            // Default: bottom-right corner of the screen.
-            let windowSize = window.frame.size
-            let padding: CGFloat = 20
-            let x = screenFrame.maxX - windowSize.width - padding
-            let y = screenFrame.minY + padding
-            window.setFrameOrigin(NSPoint(x: x, y: y))
-        }
-
-        startTrackingPosition()
-    }
-
-    private func startTrackingPosition() {
-        if let monitor = windowDragMonitor {
-            NotificationCenter.default.removeObserver(monitor)
-            windowDragMonitor = nil
-        }
-
-        guard let window = window else { return }
-
-        windowDragMonitor = NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification,
-            object: window,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.savePosition()
-            }
-        }
-    }
-
-    private func savePosition() {
-        guard let window = window else { return }
-        let origin = window.frame.origin
-        DeckUserDefaults.pasteQueueHUDPositionX = origin.x
-        DeckUserDefaults.pasteQueueHUDPositionY = origin.y
+        // Default: bottom-right corner of the screen.
+        let padding: CGFloat = 20
+        let corner = NSPoint(
+            x: screen.visibleFrame.maxX - window.frame.width - padding,
+            y: screen.visibleFrame.minY + padding
+        )
+        window.setFrameOrigin(PasteQueueHUDPlacement.origin(
+            closestTo: DeckUserDefaults.pasteQueueHUDPosition ?? corner,
+            size: window.frame.size,
+            on: NSScreen.screens.map(\.visibleFrame)
+        ))
     }
 
     // MARK: - Cursor Tracking
@@ -202,8 +170,38 @@ final class PasteQueueHUDController {
     }
 }
 
-/// NSPanel subclass that never becomes key, to avoid a focus ring.
+/// NSPanel subclass that never becomes key, to avoid a focus ring. It follows the pointer itself: the system
+/// does not move a window by what SwiftUI draws in it, and the capsule is drawn all over.
 private final class DraggableHUDPanel: ClearGlassPanel {
+    var onDragEnd: ((NSPoint) -> Void)?
+    /// Where the pointer holds the window.
+    private var grip: NSPoint?
+    private var isDragging = false
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        switch event.type {
+        case .leftMouseDown:
+            grip = event.locationInWindow
+            isDragging = false
+        case .leftMouseDragged:
+            // The location in the window may be from before the last move. That on the screen, from its top, is not.
+            guard let grip, let pointer = event.cgEvent?.location, let top = NSScreen.screens.first?.frame.maxY else { return }
+            isDragging = true
+            setFrameOrigin(PasteQueueHUDPlacement.origin(
+                closestTo: NSPoint(x: pointer.x - grip.x, y: top - pointer.y - grip.y),
+                size: frame.size,
+                on: NSScreen.screens.map(\.visibleFrame)
+            ))
+        case .leftMouseUp:
+            if isDragging { onDragEnd?(frame.origin) }
+            grip = nil
+            isDragging = false
+        default:
+            break
+        }
+    }
 }

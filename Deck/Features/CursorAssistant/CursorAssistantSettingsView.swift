@@ -27,12 +27,13 @@ struct CursorAssistantSettingsView: View {
             if isEnabled && !hasAccessibilityPermission {
                 SettingsBanner(
                     .warning,
-                    message: NSLocalizedString("若要在光标处打开并自动粘贴，请允许辅助功能权限", comment: "Accessibility permission required")
+                    message: String(
+                        format: NSLocalizedString("若要在光标处打开并自动粘贴，请在“系统设置”的“%@”中允许 Deck。", comment: "Cursor assistant needs a permission; the name of the list"),
+                        AccessibilityPermission.listName
+                    )
                 ) {
                     Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                            NSWorkspace.shared.open(url)
-                        }
+                        AccessibilityGuide.shared.start { hasAccessibilityPermission = true }
                     }
                     .buttonStyle(SettingsButtonStyle())
                 }

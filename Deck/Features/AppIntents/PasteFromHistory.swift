@@ -19,13 +19,13 @@ struct PasteFromHistory: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let items = await DeckDataStore.shared.fetchItems(ids: [item.itemId])
         guard let clipboardItem = items.first else {
-            return .result(value: "未找到该记录")
+            return .result(value: String(localized: "找不到此记录。"))
         }
 
         await MainActor.run {
             _ = ClipboardService.shared.paste(clipboardItem, asPlainText: asPlainText)
         }
 
-        return .result(value: "已复制到剪贴板: \(String(item.content.prefix(30)))")
+        return .result(value: String(localized: "已复制到剪贴板：\(String(item.content.prefix(30)))"))
     }
 }

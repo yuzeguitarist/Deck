@@ -57,8 +57,8 @@ final class PasteQueueService: @unchecked Sendable {
     /// Key settings are cached so each keypress avoids JSON decoding and disk sync.
     var cachedTypingPasteEnabled: Bool = DeckUserDefaults.typingPasteEnabled
     var cachedTypingPasteShortcut: KeyboardShortcut = DeckUserDefaults.typingPasteShortcut
-    /// Queue "paste in order" / link-card paste shortcut; empty means disabled.
-    var cachedQueuePasteShortcut: KeyboardShortcut = DeckUserDefaults.queuePasteShortcut
+    /// Queue "paste in order" / link-card paste shortcut; empty means disabled. The panel and the capsule show this one.
+    private(set) var cachedQueuePasteShortcut: KeyboardShortcut = DeckUserDefaults.queuePasteShortcut
     private var userDefaultsObserver: NSObjectProtocol?
 
     private init() {
@@ -242,6 +242,11 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     private func simulatePaste() {
+        #if DEBUG
+        // An isolated run does not type into the person's apps.
+        if MemOptIsolation.isActive { return }
+        #endif
+
         guard AXIsProcessTrusted() else {
             runAppleScriptPaste()
             return

@@ -162,7 +162,7 @@ final class IOSSyncService {
         await MainActor.run {
             self.listeners = bound
             if portInts.isEmpty {
-                let msg = lastBindError?.localizedDescription ?? "无可用端口"
+                let msg = lastBindError?.localizedDescription ?? NSLocalizedString("无可用端口", comment: "iOS sync: no port could be opened")
                 self.updateUIState(listening: false, ports: [], error: msg)
             } else {
                 DeckUserDefaults.iosSyncPortHints = portInts.map(String.init).joined(separator: ",")

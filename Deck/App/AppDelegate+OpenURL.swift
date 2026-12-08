@@ -30,29 +30,32 @@ extension AppDelegate {
 
         guard let rules = SmartRuleService.shared.parseShareURL(url) else {
             showAlert(
-                title: "无法导入规则",
-                message: "链接格式无效或已损坏。",
+                title: NSLocalizedString("无法导入规则", comment: "Smart rule import failed alert title"),
+                message: NSLocalizedString("链接格式无效或已损坏。", comment: "Smart rule link is invalid"),
                 style: .warning
             )
             return
         }
 
         let ruleNames = rules.map { $0.name }.joined(separator: ", ")
-        let message = "是否导入以下规则？\n\n\(ruleNames)"
+        let message = String(
+            format: NSLocalizedString("要导入以下规则吗？\n\n%@", comment: "Smart rule import confirmation, followed by the rule names"),
+            ruleNames
+        )
 
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "导入智能规则"
+        alert.messageText = NSLocalizedString("导入智能规则", comment: "Smart rule import alert title")
         alert.informativeText = message
-        alert.addButton(withTitle: "导入")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: NSLocalizedString("导入", comment: "Import button"))
+        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel button"))
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
             SmartRuleService.shared.addImportedRules(rules)
             showAlert(
-                title: "导入成功",
-                message: "已成功导入 \(rules.count) 条规则。",
+                title: NSLocalizedString("导入成功", comment: "Import succeeded alert title"),
+                message: String.localizedStringWithFormat(NSLocalizedString("已导入 %d 条规则。", comment: "Smart rules imported"), rules.count),
                 style: .informational
             )
         }
@@ -138,28 +141,31 @@ extension AppDelegate {
             let rules = try SmartRuleService.shared.importRules(from: url)
 
             let ruleNames = rules.map { $0.name }.joined(separator: ", ")
-            let message = "是否导入以下规则？\n\n\(ruleNames)"
+            let message = String(
+            format: NSLocalizedString("要导入以下规则吗？\n\n%@", comment: "Smart rule import confirmation, followed by the rule names"),
+            ruleNames
+        )
 
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = "导入智能规则"
+            alert.messageText = NSLocalizedString("导入智能规则", comment: "Smart rule import alert title")
             alert.informativeText = message
-            alert.addButton(withTitle: "导入")
-            alert.addButton(withTitle: "取消")
+            alert.addButton(withTitle: NSLocalizedString("导入", comment: "Import button"))
+            alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel button"))
 
             let response = alert.runModal()
             if response == .alertFirstButtonReturn {
                 SmartRuleService.shared.addImportedRules(rules)
                 showAlert(
-                    title: "导入成功",
-                    message: "已成功导入 \(rules.count) 条规则。",
+                    title: NSLocalizedString("导入成功", comment: "Import succeeded alert title"),
+                    message: String.localizedStringWithFormat(NSLocalizedString("已导入 %d 条规则。", comment: "Smart rules imported"), rules.count),
                     style: .informational
                 )
             }
         } catch {
             showAlert(
-                title: "导入失败",
-                message: "无法读取规则文件: \(error.localizedDescription)",
+                title: NSLocalizedString("导入失败", comment: "Import failed alert title"),
+                message: String(format: NSLocalizedString("无法读取规则文件：%@", comment: "Smart rule file could not be read"), error.localizedDescription),
                 style: .warning
             )
         }
@@ -170,7 +176,7 @@ extension AppDelegate {
         alert.alertStyle = style
         alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: NSLocalizedString("确定", comment: "OK button"))
         alert.runModal()
     }
 }

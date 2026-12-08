@@ -662,7 +662,7 @@ final class DeckViewModel {
     ) {
         guard AXIsProcessTrusted() else {
             log.warn("Accessibility permission not granted")
-            requestAccessibilityPermission()
+            AccessibilityPermission.ask()
             return
         }
         
@@ -686,21 +686,5 @@ final class DeckViewModel {
     
     private func postPasteShortcut(for item: ClipboardItem, targetApplication: NSRunningApplication?) {
         ClipboardService.shared.simulatePaste(item: item, targetApplication: targetApplication)
-    }
-    
-    private func requestAccessibilityPermission() {
-        let alert = NSAlert()
-        alert.messageText = NSLocalizedString("需要辅助功能权限", comment: "Accessibility permission required")
-        alert.informativeText = NSLocalizedString("Deck 需要辅助功能权限才能自动粘贴到其它应用。请在系统偏好设置中授权。", comment: "Accessibility permission description")
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: NSLocalizedString("打开设置", comment: "Open settings"))
-        alert.addButton(withTitle: NSLocalizedString("稍后设置", comment: "Set later"))
-        
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
-            }
-        }
     }
 }

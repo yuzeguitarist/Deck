@@ -1,7 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 #if DEBUG
-// Picture of the clipboard panel for isolated debug runs (DECK_MEMOPT_SCENARIO=panel-picture).
+// Picture of the clipboard panel or the chat window for isolated debug runs (DECK_MEMOPT_SCENARIO=panel-picture).
 // Fills the isolated history with the clips of the scene file DECK_MEMOPT_FIXTURE, puts the app's
 // own panel over the scene's backdrop and writes what the window server composites to the PNG file
 // DECK_MEMOPT_OUTPUT. The window stays below the desktop picture and never takes focus. Scene
@@ -39,6 +39,8 @@ enum PanelPicture {
         /// The number of clips to queue, from the first.
         var queued: Int?
         var clips: [Clip]
+        /// Shows the chat window with this conversation instead of the panel.
+        var chat: [ChatPicture.Turn]?
     }
 
     /// Draws as the key window of the active app, which glass needs for its highlights.
@@ -70,6 +72,10 @@ enum PanelPicture {
                     throw Failure(description: "no title or icon for \(url.absoluteString); link cards need a network connection")
                 }
             }
+        }
+
+        if let chat = scene.chat {
+            return try await ChatPicture.run(chat, size: CGSize(width: scene.width, height: scene.height), isDark: scene.dark, over: backdrop, output: output)
         }
 
         let store = DeckDataStore.shared

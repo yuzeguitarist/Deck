@@ -73,8 +73,8 @@ extension DeckSQLManager {
         } ?? []
     }
 
-    struct Statistics: Sendable {
-        struct Count: Sendable {
+    nonisolated struct Statistics: Sendable {
+        nonisolated struct Count: Sendable {
             let name: String
             let count: Int
         }
@@ -97,5 +97,67 @@ extension DeckSQLManager {
             }
             return Statistics(total: try db.scalar(recent.count), types: try counts(by: Col.itemType), apps: namesApps ? try counts(by: Col.appName) : [])
         } ?? Statistics()
+    }
+
+    nonisolated struct UsageCounts: Sendable {
+        var total = 0
+        /// One count for each range asked for.
+        var ranges: [Int] = []
+        /// The most frequent first.
+        var types: [Statistics.Count] = []
+    }
+
+    /// How many clips there are, how many fall into each range of timestamps, and how many there are of each type.
+    /// Indexes answer all of it.
+    nonisolated func usageCounts(in ranges: [Range<Int64>]) async -> UsageCounts {
+        await withReadDBAsync { db, table in
+            let types = table.select(Col.itemType, Col.itemType.count).group(Col.itemType).order(Col.itemType.count.desc)
+            return UsageCounts(
+                total: try db.scalar(table.count),
+                ranges: try ranges.map { try db.scalar(table.filter(Col.ts >= $0.lowerBound && Col.ts < $0.upperBound).count) },
+                types: try db.prepare(types).map { Statistics.Count(name: try $0.get(Col.itemType), count: try $0.get(Col.itemType.count)) }
+            )
+        } ?? UsageCounts()
+    }
+
+    nonisolated struct AppUsage: Sendable {
+        /// Where the app was when its newest clip was made.
+        var path: String
+        var count: Int
+    }
+
+    /// The apps most clips come from. Protected histories keep paths readable, unlike app names.
+    ///
+    /// No index has the path, and it is stored behind the content of a clip, so this reads the whole history.
+    /// It does so in slices: other reads get their turn in between, and cancelling the task ends it.
+    nonisolated func mostUsedApps(limit: Int) async -> [AppUsage] {
+        let slice = 2_000
+        // By file name, since an app can have been in several places.
+        var apps: [String: (usage: AppUsage, newestID: Int64)] = [:]
+        var lastID: Int64 = 0
+        while !Task.isCancelled {
+            let rows = await withReadDBAsync { [lastID] db, _ in
+                try db.prepare("""
+                    SELECT app_path, COUNT(*), MAX(id)
+                    FROM (SELECT id, app_path FROM ClipboardHistory WHERE id > ? ORDER BY id LIMIT ?)
+                    GROUP BY app_path
+                    """, lastID, slice).map { row in
+                    (path: row[0] as? String ?? "", count: Int(self.bindingToInt64(row[1]) ?? 0), newestID: self.bindingToInt64(row[2]) ?? 0)
+                }
+            } ?? []
+            for row in rows where !row.path.isEmpty {
+                let name = (row.path as NSString).lastPathComponent
+                var app = apps[name] ?? (AppUsage(path: row.path, count: 0), 0)
+                app.usage.count += row.count
+                if row.newestID > app.newestID {
+                    app.usage.path = row.path
+                    app.newestID = row.newestID
+                }
+                apps[name] = app
+            }
+            guard let newest = rows.map(\.newestID).max(), newest > lastID else { break }
+            lastID = newest
+        }
+        return Array(apps.values.map(\.usage).sorted { ($0.count, $1.path) > ($1.count, $0.path) }.prefix(limit))
     }
 }

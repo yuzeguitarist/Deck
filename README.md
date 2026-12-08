@@ -74,7 +74,7 @@
 - **CLI Bridge** — local automation and external integrations from the terminal.
 - **Data export** — export your clipboard history.
 - **Usage statistics** — all computed locally, never uploaded.
-- Migration from Paste, Maccy, CopyClip, and other clipboard apps.
+- Import from Paste, Maccy, PasteNow, Flycut, PasteBar and CliperX.
 - Auto updates with daily checks (or manual check in Settings).
 - Missing-file warnings with auto-cleanup after closing the panel.
 
@@ -95,7 +95,7 @@ brew install --cask deckclip
 
 1. Download the latest `.dmg` from [Releases](https://github.com/yuzeguitarist/Deck/releases).
 2. Drag `Deck.app` into **Applications**.
-3. Grant **Accessibility** (and **Input Monitoring** if prompted) in `System Settings → Privacy & Security`.
+3. Open Deck and follow the welcome window. It helps you set up Deck and grant **Device Control and Data Access** (**Accessibility** before macOS 27), which Deck needs to paste into other apps.
 
 Deck is signed with a Developer ID and notarized by Apple, so it opens normally after download.
 
@@ -103,7 +103,7 @@ Deck is signed with a Developer ID and notarized by Apple, so it opens normally 
 
 Starting with 1.4.6, Deck uses a new signature, so macOS treats it as a new app:
 
-- In `System Settings → Privacy & Security → Accessibility`, select the old Deck entry, click **−** to remove it, then add Deck again and turn it on.
+- In `System Settings → Privacy & Security → Device Control and Data Access` (`Accessibility` before macOS 27), select the old Deck entry, click **−** to remove it, then add Deck again and turn it on.
 - If a keychain prompt appears on first launch, enter your login password and choose **Always Allow**.
 
 > Source code is public for reference only. Please use the official compiled app from Releases.

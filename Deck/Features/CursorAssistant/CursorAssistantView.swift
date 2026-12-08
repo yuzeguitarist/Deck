@@ -3,182 +3,129 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 @Observable
 final class CursorAssistantViewModel {
     var items: [ClipboardItem] = []
-    var selectedIndex: Int = 0 {
-        didSet {
-            CursorAssistantService.shared.selectedIndex = selectedIndex
-        }
-    }
+    var selectedIndex = 0
+    /// Where the pointer was when the list appeared. It selects nothing until it moves.
+    @ObservationIgnored var pointer = NSPoint.zero
 }
 
-// MARK: - Cursor Assistant View
-
+/// The items beside the insertion point, on the same glass and with the same measures as Deck's menus.
 struct CursorAssistantView: View {
+    private static let width: CGFloat = 360
+    private static let rowHeight: CGFloat = 38
+    private static let maximumRows = 8
+    /// From the edge of the list to its icons.
+    static let textInset = SettingsMenuMetrics.textInset
+
+    static func size(for count: Int) -> CGSize {
+        CGSize(width: width, height: CGFloat(min(count, maximumRows)) * rowHeight + SettingsMenuMetrics.padding * 2)
+    }
+
     @Bindable var viewModel: CursorAssistantViewModel
-    let onSelect: (ClipboardItem) -> Void
+    let onSelect: (Int) -> Void
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(Array(viewModel.items.enumerated()), id: \.element.uniqueId) { index, item in
-                        CursorAssistantItemRow(
-                            item: item,
-                            index: index,
-                            isSelected: index == viewModel.selectedIndex,
-                            onTap: {
+                        CursorAssistantRow(item: item, index: index, isSelected: index == viewModel.selectedIndex)
+                            .frame(height: Self.rowHeight)
+                            .id(index)
+                            .onHover { isInside in
+                                guard isInside, NSEvent.mouseLocation != viewModel.pointer else { return }
+                                CursorAssistantService.shared.selectedIndex = index
                                 viewModel.selectedIndex = index
-                                onSelect(item)
                             }
-                        )
-                        .id(index)
+                            .onTapGesture { onSelect(index) }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(SettingsMenuMetrics.padding)
             }
-            // Follow arrow-key selection when items exceed the visible rows (template library, #138)
-            .onChange(of: viewModel.selectedIndex) { _, newIndex in
-                proxy.scrollTo(newIndex)
-            }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: viewModel.selectedIndex) { _, index in proxy.scrollTo(index) }
         }
-        .frame(width: 420)
-        .modifier(PopupGlass(cornerRadius: 12))
+        .modifier(PopupGlass(cornerRadius: SettingsMenuMetrics.cornerRadius))
     }
 }
 
-// MARK: - Item Row
+private struct CursorAssistantRow: View {
+    private static let iconSize: CGFloat = 22
 
-private struct CursorAssistantItemRow: View {
     let item: ClipboardItem
     let index: Int
     let isSelected: Bool
-    let onTap: () -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var thumbnail: CGImage?
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(index < 9 ? "\(index + 1)" : "")
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .frame(width: 18, height: 18)
-                .background {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(isSelected ? Color.primary.opacity(0.15) : Color.clear)
-                }
-
-            Image(systemName: item.itemType.icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .frame(width: 16)
-
-            Text(previewText)
-                .font(.system(size: 12))
-                .foregroundStyle(.primary)
+            icon
+                .frame(width: Self.iconSize, height: Self.iconSize)
+            Text(title)
+                .font(.system(size: SettingsMenuMetrics.fontSize))
+                .foregroundStyle(SettingsColors.textPrimary)
                 .lineLimit(1)
-                .truncationMode(.tail)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(colorScheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.06))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(
-                                colorScheme == .dark ? Color.white.opacity(0.2) : Color.black.opacity(0.15),
-                                lineWidth: 1
-                            )
-                    )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if index < 9 {
+                Text("\(index + 1)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(isSelected ? SettingsColors.textSecondary : SettingsColors.textTertiary)
             }
+        }
+        .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
+        .frame(maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: SettingsMenuMetrics.rowRadius, style: .continuous)
+                .fill(isSelected ? SettingsColors.menuHighlight : .clear)
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .task(id: item.uniqueId) {
+            guard item.itemType == .image else { return }
+            thumbnail = await item.loadHistoryImageThumbnail(maxPixelSize: Int(Self.iconSize * 4))?.image
         }
     }
 
-    private var previewText: String {
-        let maxLength = 80
-
-        if let title = item.displayTitle {
-            return title
+    /// The picture or the colour itself, else the app it was copied from.
+    @ViewBuilder
+    private var icon: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        if let thumbnail {
+            Image(decorative: thumbnail, scale: 2)
+                .resizable()
+                .scaledToFill()
+                .frame(width: Self.iconSize, height: Self.iconSize)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(SettingsColors.divider, lineWidth: 0.5))
+        } else if item.itemType == .color, let color = item.colorValue {
+            shape.fill(Color(nsColor: color)).overlay(shape.strokeBorder(SettingsColors.divider, lineWidth: 0.5))
+        } else if !item.appPath.isEmpty {
+            Image(nsImage: IconCache.shared.icon(forFile: item.appPath, size: NSSize(width: Self.iconSize, height: Self.iconSize)))
+                .resizable()
+        } else {
+            Image(systemName: item.itemType.icon)
+                .font(.system(size: 14))
+                .foregroundStyle(SettingsColors.textSecondary)
         }
+    }
 
+    private var title: String {
+        if let title = item.displayTitle { return title }
         switch item.itemType {
         case .image:
-            if let image = NSImage(data: item.data) {
-                let size = image.size
-                return String.localizedStringWithFormat(
-                    NSLocalizedString("图片 %d×%d", comment: "Cursor Assistant image size"),
-                    Int(size.width),
-                    Int(size.height)
-                )
-            }
             return NSLocalizedString("图片", comment: "Image")
         case .file:
-            if let paths = item.filePaths {
-                if paths.count == 1 {
-                    return URL(fileURLWithPath: paths[0]).lastPathComponent
-                } else {
-                    return String.localizedStringWithFormat(
-                        NSLocalizedString("%d 个文件", comment: "Cursor Assistant file count"),
-                        paths.count
-                    )
-                }
-            }
-            return NSLocalizedString("文件", comment: "File")
-        case .color:
-            return item.searchText.prefix(maxLength).description
-        case .url:
-            return item.searchText.prefix(maxLength).description
-        case .code:
-            let text = item.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return String(text.prefix(maxLength)).replacingOccurrences(of: "\n", with: " ")
+            guard let paths = item.filePaths, let first = paths.first else { return NSLocalizedString("文件", comment: "File") }
+            guard paths.count > 1 else { return URL(fileURLWithPath: first).lastPathComponent }
+            return String.localizedStringWithFormat(NSLocalizedString("%d 个文件", comment: "Cursor Assistant file count"), paths.count)
         default:
-            let text = item.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return String(text.prefix(maxLength)).replacingOccurrences(of: "\n", with: " ")
+            return item.listText.prefix(400).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
     }
-}
-
-#Preview {
-    CursorAssistantView(
-        viewModel: {
-            let vm = CursorAssistantViewModel()
-            vm.items = [
-                ClipboardItem(
-                    pasteboardType: .string,
-                    data: "Hello World".data(using: .utf8)!,
-                    previewData: nil,
-                    timestamp: Int64(Date().timeIntervalSince1970),
-                    appPath: "",
-                    appName: "Safari",
-                    searchText: "Hello World",
-                    contentLength: 11,
-                    tagId: -1
-                ),
-                ClipboardItem(
-                    pasteboardType: .string,
-                    data: "https://example.com".data(using: .utf8)!,
-                    previewData: nil,
-                    timestamp: Int64(Date().timeIntervalSince1970),
-                    appPath: "",
-                    appName: "Chrome",
-                    searchText: "https://example.com",
-                    contentLength: 19,
-                    tagId: -1
-                ),
-            ]
-            vm.selectedIndex = 0
-            return vm
-        }()
-    ) { _ in }
-    .frame(width: 320)
-    .background(Color.black.opacity(0.5))
 }

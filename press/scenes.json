@@ -105,6 +105,26 @@
       "cards": 5,
       "queued": 3,
       "clips": ["message", "checklist", "website", "budget", "painting"]
+    },
+    {
+      "name": "deck-ai-chat",
+      "width": 1360,
+      "height": 860,
+      "appearance": "light",
+      "painting": [0.02, 0.1, 0.96],
+      "readme": "ai-chat.webp",
+      "clips": ["reply", "website", "code", "color", "checklist", "budget", "message"],
+      "chat": [
+        {
+          "question": "What’s left to do before the launch?",
+          "search": "launch",
+          "answer": "Two items are still open on your checklist from Notes:\n\n1. Press kit\n2. Release notes\n\nThe final files are in the shared folder, and the launch is at **10 on Friday**."
+        },
+        {
+          "question": "Write a short update for the team",
+          "answer": "> The final build and the screenshots are done. The press kit and the release notes are next. We launch on Friday at 10."
+        }
+      ]
     }
   ]
 }

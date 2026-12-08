@@ -3,6 +3,7 @@
 enum PrefKey: String {
     case historyRetentionDays
     case launchAtLogin
+    case staysActiveInBackground
     case soundEnabled
     case showInMenuBar
     case pasteDirectly

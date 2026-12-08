@@ -94,9 +94,16 @@ struct StorageSettingsView: View {
             SettingsSection(NSLocalizedString("存储信息", comment: "Settings section: Storage Info")) {
                 SettingsValueRow(
                     title: NSLocalizedString("剪贴板记录", comment: "Clipboard items"),
-                    value: String(format: NSLocalizedString("%d 条", comment: "Item count"), itemCount)
+                    value: String.localizedStringWithFormat(NSLocalizedString("%d 条", comment: "Item count"), itemCount)
                 )
-                SettingsValueRow(title: NSLocalizedString("已用空间", comment: "Storage used"), value: storageSize, showDivider: false)
+                SettingsValueRow(title: NSLocalizedString("已用空间", comment: "Storage used"), value: storageSize)
+                SettingsLinkRow(
+                    title: NSLocalizedString("统计", comment: "Statistics title"),
+                    subtitle: NSLocalizedString("复制数量、内容类型和常用 App", comment: "Storage: what the statistics page shows"),
+                    showDivider: false
+                ) {
+                    SettingsNavigationState.shared.push(.statistics)
+                }
             }
 
             locationSection
@@ -202,6 +209,13 @@ struct StorageSettingsView: View {
                     DataExportService.shared.showImportPanel()
                 }
 
+                SettingsLinkRow(
+                    title: NSLocalizedString("从其他 App 导入", comment: "Import the history of other clipboard apps"),
+                    subtitle: ClipboardMigration.shared.sourceNames
+                ) {
+                    SettingsNavigationState.shared.push(.clipboardMigration)
+                }
+
                 SettingsButtonRow(
                     title: NSLocalizedString("清除所有数据", comment: "Clear all data"),
                     subtitle: NSLocalizedString("删除全部剪贴板历史", comment: "Delete all clipboard history"),
@@ -293,7 +307,7 @@ struct StorageSettingsView: View {
             return [
                 NSLocalizedString("整理完成", comment: "Maintenance report: done"),
                 NSLocalizedString("删除记录", comment: "Maintenance report: deleted records") + " "
-                    + String(format: NSLocalizedString("%d 条", comment: "Item count"), report.deletedItemCount),
+                    + String.localizedStringWithFormat(NSLocalizedString("%d 条", comment: "Item count"), report.deletedItemCount),
                 NSLocalizedString("净释放空间", comment: "Maintenance report: net freed") + " "
                     + Self.formatBytes(freed)
             ].joined(separator: separator)

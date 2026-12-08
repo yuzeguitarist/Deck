@@ -34,6 +34,12 @@ struct Manifest: Decodable {
         var files: [String]?
     }
 
+    struct Turn: Codable {
+        var question: String
+        var search: String?
+        var answer: String
+    }
+
     struct Picture: Decodable {
         var name: String
         var width: Int
@@ -49,6 +55,8 @@ struct Manifest: Decodable {
         /// Also written for the README, with rounded corners.
         var readme: String?
         var clips: [String]
+        /// The conversation of a picture of the chat window.
+        var chat: [Turn]?
     }
 
     /// The Liquid Glass slider in System Settings > Appearance, from 0 (clear) to 1 (tinted).
@@ -67,6 +75,7 @@ struct Scene: Encodable {
     var search: String?
     var queued: Int?
     var clips: [Manifest.Clip]
+    var chat: [Manifest.Turn]?
 }
 
 func fail(_ message: String) -> Never {
@@ -299,7 +308,7 @@ func render(_ picture: Manifest.Picture, _ manifest: Manifest, app: URL, icon: N
     }
     let scene = Scene(
         backdrop: backdrop.path, width: picture.width, height: picture.height, dark: picture.appearance == "dark",
-        cards: picture.cards, search: picture.search, queued: picture.queued, clips: clips
+        cards: picture.cards, search: picture.search, queued: picture.queued, clips: clips, chat: picture.chat
     )
     let sceneFile = folder.appending(path: "scene.json")
     try JSONEncoder().encode(scene).write(to: sceneFile)

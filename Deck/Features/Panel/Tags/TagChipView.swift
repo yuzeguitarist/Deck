@@ -72,7 +72,7 @@ struct TagChipView: View {
 
         menu.addItem(
             makeActionItem(
-                title: "编辑",
+                title: NSLocalizedString("编辑", comment: "Tag menu: edit"),
                 systemImage: "pencil",
                 retainedBy: menu
             ) {
@@ -83,8 +83,9 @@ struct TagChipView: View {
         if DeckUserDefaults.lanSharingEnabled {
             menu.addItem(.separator())
 
-            let shareItem = NSMenuItem(title: "共享分组", action: nil, keyEquivalent: "")
-            shareItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: "共享分组")
+            let shareTitle = NSLocalizedString("共享分组", comment: "Tag menu: share tag")
+            let shareItem = NSMenuItem(title: shareTitle, action: nil, keyEquivalent: "")
+            shareItem.image = NSImage(systemSymbolName: "paperplane", accessibilityDescription: shareTitle)
             shareItem.submenu = makeShareSubmenu(retainedBy: menu)
             menu.addItem(shareItem)
         }
@@ -92,7 +93,7 @@ struct TagChipView: View {
         menu.addItem(.separator())
 
         let deleteItem = makeActionItem(
-            title: "删除",
+            title: NSLocalizedString("删除", comment: "Tag menu: delete"),
             systemImage: "trash",
             retainedBy: menu
         ) {
@@ -165,13 +166,13 @@ struct TagChipView: View {
         }
 
         if multipeerPeers.isEmpty && directPeers.isEmpty {
-            let emptyItem = NSMenuItem(title: "暂无可用设备", action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: NSLocalizedString("暂无可用设备", comment: "Tag share menu: no devices"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
             submenu.addItem(.separator())
             submenu.addItem(
                 makeActionItem(
-                    title: "前往设置添加设备",
+                    title: NSLocalizedString("前往设置添加设备", comment: "Tag share menu: open settings to add a device"),
                     systemImage: "gear",
                     retainedBy: menu
                 ) {

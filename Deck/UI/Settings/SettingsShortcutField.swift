@@ -182,10 +182,13 @@ private struct SettingsShortcutPopover: View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
                 if hasShortcut {
+                    // The key is drawn as one, wherever the language puts it.
+                    let hint = NSLocalizedString("按 ⌫ 可删除", comment: "Shortcut popover: how to remove the shortcut. Keep the symbol ⌫.")
+                        .components(separatedBy: "⌫").map { $0.trimmingCharacters(in: .whitespaces) }
                     HStack(spacing: 4) {
-                        Text(NSLocalizedString("按", comment: "Shortcut popover: text before the delete key"))
+                        if let before = hint.first, !before.isEmpty { Text(before) }
                         SettingsKeyHint(symbol: "⌫")
-                        Text(NSLocalizedString("可删除", comment: "Shortcut popover: text after the delete key"))
+                        if hint.count > 1, let after = hint.last, !after.isEmpty { Text(after) }
                     }
                     .font(.system(size: 12))
                     .foregroundStyle(SettingsColors.textSecondary)

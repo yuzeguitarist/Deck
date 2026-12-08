@@ -213,7 +213,7 @@ extension PreviewWindowContent {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         guard !phones.isEmpty else { return nil }
-        return "电话: " + phones.joined(separator: ", ")
+        return NSLocalizedString("电话: ", comment: "Phone number prefix in preview") + phones.joined(separator: ", ")
     }
 
     func calculationResultView(_ calc: SmartTextService.CalculationResult) -> some View {

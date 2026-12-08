@@ -53,7 +53,7 @@ struct KeyboardSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Option 键", comment: "Double tap Option"),
-                    subtitle: NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission"),
+                    subtitle: AccessibilityPermission.requirement,
                     isOn: $doubleOptionToggle
                 )
                 .onChange(of: doubleOptionToggle) { _, newValue in
@@ -63,7 +63,7 @@ struct KeyboardSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Command 键", comment: "Double tap Command"),
-                    subtitle: NSLocalizedString("需要辅助功能权限", comment: "Requires accessibility permission"),
+                    subtitle: AccessibilityPermission.requirement,
                     isOn: $doubleCommandToggle,
                     showDivider: false
                 )

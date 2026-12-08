@@ -29,7 +29,7 @@ struct ContextAwareSettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("功能设置", comment: "Feature Settings"),
-                footer: String(format: NSLocalizedString("已为 %d 个常用 App 预设偏好。", comment: "Context aware: built-in app count"), builtInCount)
+                footer: String.localizedStringWithFormat(NSLocalizedString("已为 %d 个常用 App 预设偏好。", comment: "Context aware: built-in app count"), builtInCount)
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("启用上下文感知", comment: "Enable Context Aware"),

@@ -4,6 +4,11 @@ import AppKit
 
 extension PasteQueueService {
     func setupGlobalHotkey() {
+        #if DEBUG
+        // An isolated run leaves the person's keys alone.
+        if MemOptIsolation.isActive { return }
+        #endif
+
         // A CGEvent tap is more reliable than NSEvent.addGlobalMonitorForEvents and works in more apps.
         // Only flagsChanged stays resident; specific shortcuts are handled by a temporary keyDown tap.
         let eventMask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
@@ -54,7 +59,7 @@ extension PasteQueueService {
         runLoopSource = nil
     }
 
-    private static func handleEventTapCallback(
+    static func handleEventTapCallback(
         proxy: CGEventTapProxy,
         type: CGEventType,
         event: CGEvent,
@@ -111,7 +116,7 @@ extension PasteQueueService {
 
         if service.cachedTypingPasteEnabled,
            keyCode == typingShortcut.keyCode,
-           matchesShortcut(typingShortcut, keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
+           typingShortcut.matches(keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
             if service.isTypingPasteActiveSnapshot() {
                 _ = service.cancelTypingPasteIfActive(reason: .repeatedShortcut)
                 return nil
@@ -130,7 +135,7 @@ extension PasteQueueService {
         }
 
         if matchesQueueKey,
-           matchesShortcut(queueShortcut, keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
+           queueShortcut.matches(keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
             if service.isQueueMode {
                 if !service.queue.isEmpty {
                     DispatchQueue.main.async {
@@ -299,16 +304,6 @@ extension PasteQueueService {
         return result
     }
 
-    static func matchesShortcut(
-        _ shortcut: KeyboardShortcut,
-        keyCode: UInt16,
-        modifiers: NSEvent.ModifierFlags
-    ) -> Bool {
-        guard !shortcut.isEmpty else { return false }
-        let filtered = modifiers.intersection([.command, .option, .control, .shift])
-        return shortcut.keyCode == keyCode && shortcut.modifiers == filtered
-    }
-
     private func setupFallbackMonitor() {
         // A global monitor can only observe, not intercept; running the action would make both the frontmost app and Deck respond.
         guard fallbackMonitor == nil else { return }
@@ -323,7 +318,7 @@ extension PasteQueueService {
 
         let typingShortcut = cachedTypingPasteShortcut
 
-        if Self.matchesShortcut(typingShortcut, keyCode: keyCode, modifiers: flags) {
+        if typingShortcut.matches(keyCode: keyCode, modifiers: flags) {
             if isTypingPasteActiveSnapshot() {
                 _ = cancelTypingPasteIfActive(reason: .repeatedShortcut)
                 return
@@ -339,8 +334,7 @@ extension PasteQueueService {
             return
         }
 
-        if !cachedQueuePasteShortcut.isEmpty,
-           Self.matchesShortcut(cachedQueuePasteShortcut, keyCode: keyCode, modifiers: flags) {
+        if cachedQueuePasteShortcut.matches(keyCode: keyCode, modifiers: flags) {
             if isQueueMode && !queue.isEmpty {
                 pasteNext()
             } else if LinkCardPasteService.shared.canHandlePasteShortcut() {

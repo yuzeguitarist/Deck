@@ -41,9 +41,18 @@ extension DeckUserDefaults {
         }
     }
 
-    @UserDefault(key: PrefKey.pasteQueueHUDPositionX.rawValue, defaultValue: -1)
-    static var pasteQueueHUDPositionX: Double
-
-    @UserDefault(key: PrefKey.pasteQueueHUDPositionY.rawValue, defaultValue: -1)
-    static var pasteQueueHUDPositionY: Double
+    /// Where the capsule was put, or nil. Left of the main screen and below it the numbers are negative.
+    static var pasteQueueHUDPosition: CGPoint? {
+        get {
+            guard let x = UserDefaults.standard.object(forKey: PrefKey.pasteQueueHUDPositionX.rawValue) as? Double,
+                  let y = UserDefaults.standard.object(forKey: PrefKey.pasteQueueHUDPositionY.rawValue) as? Double else {
+                return nil
+            }
+            return CGPoint(x: x, y: y)
+        }
+        set {
+            UserDefaults.standard.set(newValue.map { Double($0.x) }, forKey: PrefKey.pasteQueueHUDPositionX.rawValue)
+            UserDefaults.standard.set(newValue.map { Double($0.y) }, forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
+        }
+    }
 }

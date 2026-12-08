@@ -76,7 +76,7 @@
 - **CLI Bridge** — 终端调用，用于本地自动化和外部联动。
 - **数据导出** — 导出剪贴板历史。
 - **使用统计** — 纯本地计算，不上传任何数据。
-- 支持从 Paste、Maccy、CopyClip 等剪贴板应用迁移历史。
+- 支持从 Paste、Maccy、PasteNow、Flycut、PasteBar 和 CliperX 导入历史。
 - 自动更新（每日检查 + 设置页手动检查）。
 - 文件缺失提示，面板关闭后自动清理。
 
@@ -99,7 +99,7 @@ brew install --cask deckclip
 
 1. 从 [Releases](https://github.com/yuzeguitarist/Deck/releases) 下载最新 `.dmg`。
 2. 将 `Deck.app` 拖入 **Applications**。
-3. 在 `系统设置 → 隐私与安全性` 中授予**辅助功能**（及可能的**输入监控**）权限。
+3. 打开 Deck，按照欢迎窗口完成设置，并允许**设备控制和数据访问**（macOS 27 之前为**辅助功能**）。Deck 需要此权限才能粘贴到其他 App。
 
 Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接打开。
 
@@ -107,7 +107,7 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 
 从 1.4.6 开始，Deck 使用了新的签名，macOS 会把它当成一个新的 App：
 
-- 在 `系统设置 → 隐私与安全性 → 辅助功能` 中，选中旧的 Deck，点 **−** 删除，再重新添加并打开开关。
+- 在 `系统设置 → 隐私与安全性 → 设备控制和数据访问`（macOS 27 之前为`辅助功能`）中，选中旧的 Deck，点 **−** 删除，再重新添加并打开开关。
 - 首次启动如果弹出钥匙串访问请求，输入登录密码并选择**始终允许**。
 
 > 源码公开仅供查看参考，请使用 Releases 里的官方编译版 App。

@@ -80,11 +80,11 @@ struct ReceiveConfirmationView: View {
 
     private var iconName: String {
         switch itemType {
-        case "图片":
+        case NSLocalizedString("图片", comment: "Received item type"):
             return "photo"
-        case "文件":
+        case NSLocalizedString("文件", comment: "Received item type"):
             return "doc"
-        case "链接":
+        case NSLocalizedString("链接", comment: "Received item type"):
             return "link"
         default:
             return "doc.text"

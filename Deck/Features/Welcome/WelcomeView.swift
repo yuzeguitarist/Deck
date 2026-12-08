@@ -2,500 +2,261 @@
 
 import SwiftUI
 
+/// The first-launch guide: an upright card with Deck's icon, one thing to do at a time, and the buttons always in the same place.
 struct WelcomeView: View {
-    @State private var currentPage = 0
-    @State private var migrationStatuses: [String: MigrationStatus] = [:]
-    @State private var scannedSources: Set<String> = []
-    @State private var migrationTasks: [String: Task<Void, Never>] = [:]
-    @State private var bulkMigrationTask: Task<Void, Never>?
-    @State private var migrationPageVisibilityResolved = false
-    @State private var includeMigrationPage = true
-    var onComplete: () -> Void
+    static let size = CGSize(width: 480, height: 620)
 
-    private let migrationSources: [MigrationSourceInfo] = [
-        MigrationSourceInfo(
-            id: "maccy",
-            adapter: MaccyMigrationAdapter(),
-            icon: "tray.and.arrow.down.fill"
-        ),
-        MigrationSourceInfo(
-            id: "paste",
-            adapter: PasteMigrationAdapter(),
-            icon: "doc.on.clipboard"
-        ),
-        MigrationSourceInfo(
-            id: "pastenow",
-            adapter: PasteNowMigrationAdapter(),
-            icon: "clipboard"
-        ),
-        MigrationSourceInfo(
-            id: "flycut",
-            adapter: FlycutMigrationAdapter(),
-            icon: "scissors"
-        ),
-        MigrationSourceInfo(
-            id: "pastebar",
-            adapter: PasteBarMigrationAdapter(),
-            icon: "square.stack.3d.up.fill"
-        ),
-        MigrationSourceInfo(
-            id: "cliperx",
-            adapter: CliperXMigrationAdapter(),
-            icon: "arrow.down.document.fill"
-        )
-    ]
-    private let pages: [WelcomePage] = [
-        WelcomePage(
-            kind: .intro,
-            title: NSLocalizedString("欢迎使用 Deck", comment: "Welcome: title page 1"),
-            description: NSLocalizedString("Deck 是一款智能剪贴板管理工具，帮助你高效管理和使用复制的内容。", comment: "Welcome: description page 1"),
-            imageName: "welcome_01"
-        ),
-        WelcomePage(
-            kind: .quickAccess,
-            title: NSLocalizedString("快速访问", comment: "Welcome: title page 2"),
-            description: String(
-                format: NSLocalizedString("使用快捷键 %@ 随时呼出 Deck 面板，方向键导航，回车键粘贴。", comment: "Welcome: description page 2"),
-                (HotKeyManager.shared.getHotKey(key: "app_launch")?.shortcut ?? .defaultAppLaunch).displayString
-            ),
-            imageName: "welcome_02"
-        ),
-        WelcomePage(
-            kind: .queueMode,
-            title: NSLocalizedString("队列模式", comment: "Welcome: title page queue mode"),
-            description: String(
-                format: NSLocalizedString("使用 ⌥Q 开启队列模式，⌘+数字选择多条记录，%@ 依次粘贴。", comment: "Welcome: description page queue mode"),
-                DeckUserDefaults.queuePasteShortcut.displayString
-            ),
-            imageName: "welcome_03"
-        ),
-        WelcomePage(
-            kind: .smartRules,
-            title: NSLocalizedString("智能规则", comment: "Welcome: title page 3"),
-            description: NSLocalizedString("创建自动化工作流：自动添加标签、转换文本、复制到指定应用。", comment: "Welcome: description page 3"),
-            imageName: "welcome_04"
-        ),
-        WelcomePage(
-            kind: .contextAware,
-            title: NSLocalizedString("上下文感知", comment: "Welcome: title page 4"),
-            description: NSLocalizedString("根据当前使用的应用智能排序，在 Xcode 中优先显示代码，在设计软件中优先显示颜色。", comment: "Welcome: description page 4"),
-            imageName: "welcome_05"
-        ),
-        WelcomePage(
-            kind: .security,
-            title: NSLocalizedString("安全保护", comment: "Welcome: title page 5"),
-            description: NSLocalizedString("支持 Touch ID 生物识别保护，剪贴板数据加密存储，保障隐私安全。", comment: "Welcome: description page 5"),
-            imageName: "welcome_06"
-        ),
-        WelcomePage(
-            kind: .migration,
-            title: NSLocalizedString("迁移剪贴板记录", comment: "Welcome: title page migration"),
-            description: NSLocalizedString("自动检测已安装的剪贴板应用，并一键迁移历史记录。", comment: "Welcome: description page migration"),
-            imageName: "welcome_07"
-        ),
-        WelcomePage(
-            kind: .start,
-            title: NSLocalizedString("开始使用", comment: "Welcome: title page 6"),
-            description: NSLocalizedString("Deck 已准备就绪！点击下方按钮开始使用，祝你使用愉快！", comment: "Welcome: description page 6"),
-            imageName: "welcome_08"
-        )
-    ]
-
-    @State private var isHoveringClose = false
-
-    private static let welcomeForeground = Color(light: "000000", dark: "FFFFFF")
-    private static let welcomeBackground = Color(light: "FFFFFF", dark: "1A1A1A")
+    @Bindable var model: WelcomeModel
+    @State private var iconFrame = CGRect.zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let activePages = displayedPages
-        let lastPageIndex = max(activePages.count - 1, 0)
-        let safePageIndex = min(max(currentPage, 0), lastPageIndex)
-        let page = activePages[safePageIndex]
+        card
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background(SettingsColors.background)
+            .overlay(alignment: .topLeading) { backButton }
+            .settingsMenuHost()
+    }
 
-        HStack(spacing: 0) {
-            // MARK: - Left panel: text content
-            ZStack(alignment: .leading) {
-                Group {
-                    if page.kind == .migration {
-                        WelcomeMigrationPageView(
-                            page: page,
-                            sources: migrationSources,
-                            statusProvider: { source in status(for: source) },
-                            onImport: { source in startImport(for: source) },
-                            onRescan: { source in scanMigration(source: source, force: true) },
-                            onImportAll: startBulkImport,
-                            isBusy: isMigrationBusy
-                        )
-                    } else {
-                        WelcomePageView(page: page)
-                    }
+    /// As high as it needs to be, so a check can see whether it fits.
+    var card: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            // Outside of the pages, so it moves and shrinks from one to the next.
+            icon
+
+            page
+                .id(model.step)
+                .transition(pageTransition)
+
+            Spacer(minLength: 0)
+
+            buttons
+        }
+        .padding(.horizontal, 40)
+        .padding(.top, 52)
+        .padding(.bottom, 36)
+    }
+
+    /// The next page comes when the icon has made room for it.
+    private var pageTransition: AnyTransition {
+        let change = reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace)
+        return .asymmetric(
+            insertion: change.animation(.smooth(duration: 0.35).delay(0.18)),
+            removal: change.animation(.smooth(duration: 0.18))
+        )
+    }
+
+    private var icon: some View {
+        let side: CGFloat = model.step == .welcome ? 128 : model.step == .ready ? 96 : 72
+        return AppIconView(size: 128)
+            .scaleEffect(side / 128)
+            .frame(width: side, height: side)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { iconFrame = $0 }
+            .accessibilityHidden(true)
+    }
+
+    private var page: some View {
+        VStack(spacing: 0) {
+            Text(title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(SettingsColors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, model.step == .welcome ? 24 : 16)
+
+            Text(subtitle)
+                .font(.system(size: 13.5))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .lineSpacing(2)
+                .padding(.top, 8)
+
+            content
+                .padding(.top, 28)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var title: String {
+        switch model.step {
+        case .welcome:
+            return NSLocalizedString("欢迎使用 Deck", comment: "Welcome: window title")
+        case .setup:
+            return NSLocalizedString("设置 Deck", comment: "Welcome: title of the setup step")
+        case .permission:
+            return model.isPermissionGranted
+                ? NSLocalizedString("已允许 Deck", comment: "Welcome: title once the permission is there")
+                : NSLocalizedString("直接粘贴到其他 App", comment: "Welcome: title of the permission step")
+        case .migration:
+            return NSLocalizedString("导入剪贴板历史", comment: "Import clipboard history")
+        case .ready:
+            return NSLocalizedString("一切就绪", comment: "Welcome: title of the last step")
+        }
+    }
+
+    private var subtitle: String {
+        switch model.step {
+        case .welcome:
+            return NSLocalizedString("注重隐私的原生 macOS 剪贴板管理器。", comment: "Welcome: what Deck is")
+        case .setup:
+            return NSLocalizedString("你可以随时在设置中更改。", comment: "Welcome: setup step")
+        case .permission:
+            return model.isPermissionGranted
+                ? NSLocalizedString("Deck 可以直接粘贴到其他 App", comment: "Accessibility granted")
+                : AccessibilityPermission.instruction
+        case .migration:
+            return NSLocalizedString("Deck 在这台 Mac 上找到了其他 App 的剪贴板历史。", comment: "Welcome: import step")
+        case .ready:
+            return shortcut.isEmpty
+                ? NSLocalizedString("从菜单栏打开 Deck，查看复制的内容。", comment: "Welcome: last step without a shortcut")
+                : NSLocalizedString("在任何 App 中按下快捷键，查看复制的内容。", comment: "Welcome: last step")
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.step {
+        case .welcome:
+            EmptyView()
+        case .setup:
+            WelcomeSetup(model: model)
+        case .permission:
+            WelcomePermissionPicture(isGranted: model.isPermissionGranted)
+        case .migration:
+            WelcomeMigration(migration: model.migration)
+        case .ready:
+            HStack(spacing: 8) {
+                ForEach(Array(SettingsKeySymbols.symbols(modifiers: shortcut.modifiers, key: shortcut.displayKey).enumerated()), id: \.offset) { _, symbol in
+                    SettingsKeycap(symbol: symbol, size: 24)
                 }
-                .id(safePageIndex)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(shortcut.displayString)
+        }
+    }
+
+    private var shortcut: KeyboardShortcut {
+        HotKeyManager.shared.getHotKey(key: "app_launch")?.shortcut ?? .empty
+    }
+
+    // MARK: - Buttons
+
+    @ViewBuilder
+    private var backButton: some View {
+        if model.previous != nil {
+            SettingsIconButton(systemName: "chevron.left", help: NSLocalizedString("返回", comment: "Settings: navigate back"), size: 24, action: model.back)
+                .keyboardShortcut("[", modifiers: .command)
+                // Beside the buttons of the window.
+                .padding(.leading, 92)
+                .padding(.top, 14)
                 .transition(.opacity)
-                .padding(.leading, 12)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .layoutPriority(1)
+        }
+    }
 
-            // MARK: - Right panel: image + overlay controls
-            ZStack {
-                // Background image — fill height, anchor bottom-trailing, clip overflow
-                Image(page.imageName)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 418, height: 500)
-                    .frame(width: 418, height: 500, alignment: .bottomTrailing)
-                    .clipped()
-                    .id(page.imageName)
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            if let other = secondaryButton {
+                Button(other, action: model.next)
+                    .buttonStyle(WelcomeButtonStyle(isPrimary: false))
                     .transition(.opacity)
-
-                welcomeSymbolOverlay(for: safePageIndex)
-                    .id(safePageIndex)
-                    .transition(.opacity)
-
-                VStack(spacing: 0) {
-                    HStack {
-                        Spacer()
-                        Button {
-                            onComplete()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Self.welcomeForeground)
-                                .frame(width: 28, height: 28)
-                                .background(
-                                    Circle()
-                                        .fill(.ultraThinMaterial)
-                                        .shadow(color: .black.opacity(isHoveringClose ? 0.3 : 0), radius: 6, y: 2)
-                                )
-                                .clipShape(Circle())
-                                .opacity(isHoveringClose ? 1.0 : 0.7)
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                        .onHover { hovering in
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                isHoveringClose = hovering
-                            }
-                        }
-                        .padding(.top, 12)
-                        .padding(.trailing, 12)
-                    }
-
-                    Spacer()
-
-                    HStack {
-                        if safePageIndex > 0 {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.3)) {
-                                    currentPage = max(safePageIndex - 1, 0)
-                                }
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Self.welcomeForeground)
-                                    .frame(width: 34, height: 34)
-                                    .background(.ultraThinMaterial)
-                                    .clipShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .focusable(false)
-                        }
-
-                        Spacer()
-
-                        Button {
-                            if safePageIndex < lastPageIndex {
-                                withAnimation(.easeInOut(duration: 0.3)) {
-                                    currentPage = min(safePageIndex + 1, lastPageIndex)
-                                }
-                            } else {
-                                onComplete()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(welcomeActionTitle(for: safePageIndex, totalPages: activePages.count))
-                                    .font(.system(size: 13, weight: .semibold))
-                                if safePageIndex == lastPageIndex {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                            }
-                            .foregroundStyle(Self.welcomeForeground)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 9)
-                            .background(.ultraThinMaterial)
-                            .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .focusable(false)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                }
             }
-            .frame(width: 418, height: 500)
-            .clipped()
+            Button(primaryButton, action: goOn)
+                .buttonStyle(WelcomeButtonStyle(isPrimary: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.step == .migration && model.migration.isImporting)
         }
-        .frame(width: 1026, height: 500)
-        .background(Self.welcomeBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 30))
-        .onAppear {
-            scanMigrationSources()
-        }
-        .onChange(of: currentPage) { _, newValue in
-            let safeIndex = min(max(newValue, 0), max(activePages.count - 1, 0))
-            if safeIndex != newValue {
-                currentPage = safeIndex
-                return
-            }
-            if !activePages.isEmpty, activePages[safeIndex].kind == .migration {
-                scanMigrationSources()
-            }
+        .animation(.smooth(duration: 0.3), value: primaryButton)
+    }
+
+    private var primaryButton: String {
+        switch model.step {
+        case .welcome:
+            return NSLocalizedString("开始使用", comment: "Welcome: title page 6")
+        case .permission where !model.isPermissionGranted:
+            return NSLocalizedString("打开系统设置", comment: "Open System Settings")
+        case .migration where !model.migration.importableSources.isEmpty:
+            return NSLocalizedString("导入", comment: "Import")
+        case .setup, .permission, .migration:
+            return NSLocalizedString("继续", comment: "Welcome: go to the next step")
+        case .ready:
+            return NSLocalizedString("打开 Deck", comment: "Open Deck")
         }
     }
 
-    private var displayedPages: [WelcomePage] {
-        if migrationPageVisibilityResolved, !includeMigrationPage {
-            return pages.filter { $0.kind != .migration }
-        }
-        return pages
-    }
-
-    private func welcomeActionTitle(for index: Int, totalPages: Int) -> String {
-        let lastPageIndex = max(totalPages - 1, 0)
-        if index == 0 {
-            return NSLocalizedString("Get Started!", comment: "Welcome: first page action")
-        } else if index < lastPageIndex {
-            return NSLocalizedString("Next", comment: "Welcome: next page action")
-        } else {
-            return NSLocalizedString("Let's go!", comment: "Welcome: last page action")
-        }
-    }
-
-    @ViewBuilder
-    private func welcomeSymbolOverlay(for pageIndex: Int) -> some View {
-        let page = displayedPages[pageIndex]
-        let symbolName: String? = {
-            switch page.kind {
-            case .intro: return "hand.palm.facing"
-            case .quickAccess: return "bolt"
-            case .queueMode: return "list.number"
-            case .smartRules: return "wand.and.sparkles"
-            case .contextAware: return "sparkles.rectangle.stack"
-            case .security: return "touchid"
-            case .migration: return "tray.and.arrow.down"
-            case .start: return nil
-            }
-        }()
-
-        if let symbolName {
-            if #available(macOS 15.0, *) {
-                welcomeAnimatedSymbol(name: symbolName, kind: page.kind)
-            } else {
-                Image(systemName: symbolName)
-                    .font(.system(size: 64, weight: .medium))
-                    .foregroundStyle(.black)
-                    .symbolRenderingMode(.monochrome)
-            }
-        }
-    }
-
-    @available(macOS 15.0, *)
-    @ViewBuilder
-    private func welcomeAnimatedSymbol(name: String, kind: WelcomePageKind) -> some View {
-        switch kind {
-        case .intro:
-            Image(systemName: name)
-                .font(.system(size: 64, weight: .medium))
-                .foregroundStyle(.black)
-                .symbolRenderingMode(.monochrome)
-                .symbolEffect(.wiggle, options: .nonRepeating)
-        case .security:
-            Image(systemName: name)
-                .font(.system(size: 64, weight: .medium))
-                .foregroundStyle(.black)
-                .symbolRenderingMode(.monochrome)
-                .symbolEffect(.bounce, options: .nonRepeating)
+    /// Goes on without doing what the step is for.
+    private var secondaryButton: String? {
+        switch model.step {
+        case .permission where !model.isPermissionGranted:
+            return NSLocalizedString("稍后", comment: "Welcome: do this later")
+        case .migration where !model.migration.importableSources.isEmpty || model.migration.isImporting:
+            return NSLocalizedString("跳过", comment: "Welcome: skip the import")
         default:
-            Image(systemName: name)
-                .font(.system(size: 64, weight: .medium))
-                .foregroundStyle(.black)
-                .symbolRenderingMode(.monochrome)
-                .symbolEffect(.bounce, options: .nonRepeating)
+            return nil
         }
     }
 
-    private var isMigrationBusy: Bool {
-        migrationStatuses.values.contains { $0.isBusy }
-    }
-
-    private func status(for source: MigrationSourceInfo) -> MigrationStatus {
-        migrationStatuses[source.id] ?? .idle
-    }
-
-    private func setStatus(_ status: MigrationStatus, for source: MigrationSourceInfo) {
-        migrationStatuses[source.id] = status
-        resolveMigrationPageVisibilityIfNeeded()
-    }
-
-    private func resolveMigrationPageVisibilityIfNeeded() {
-        guard !migrationPageVisibilityResolved else { return }
-
-        let statuses = migrationSources.map { status(for: $0) }
-        let allScanFinished = statuses.allSatisfy { $0.isScanSettled }
-        guard allScanFinished else { return }
-
-        includeMigrationPage = statuses.contains { $0.hasImportableContent }
-        migrationPageVisibilityResolved = true
-
-        guard !includeMigrationPage else { return }
-        let hiddenMigrationPages = pages.filter { $0.kind != .migration }
-        let maxIndex = max(hiddenMigrationPages.count - 1, 0)
-        if currentPage > maxIndex {
-            currentPage = maxIndex
+    private func goOn() {
+        switch model.step {
+        case .permission where !model.isPermissionGranted:
+            model.askForPermission(from: iconOnScreen)
+        case .migration where !model.migration.importableSources.isEmpty:
+            model.migration.importAll()
+        default:
+            model.next()
         }
     }
 
-    private func scanMigrationSources(force: Bool = false) {
-        for source in migrationSources {
-            scanMigration(source: source, force: force)
+    private var iconOnScreen: CGRect? {
+        guard let window = WelcomeWindowController.shared.window, let height = window.contentView?.bounds.height else { return nil }
+        return window.convertToScreen(CGRect(x: iconFrame.minX, y: height - iconFrame.maxY, width: iconFrame.width, height: iconFrame.height))
+    }
+}
+
+/// A large round button: Liquid Glass on macOS 26 and later, in black or white for the main action.
+struct WelcomeButtonStyle: ButtonStyle {
+    let isPrimary: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Label(configuration: configuration, isPrimary: isPrimary)
+    }
+
+    private struct Label: View {
+        let configuration: ButtonStyleConfiguration
+        let isPrimary: Bool
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 14, weight: .semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isPrimary ? Color(light: "FFFFFF", dark: "1C1C1E") : SettingsColors.textPrimary)
+                .padding(.horizontal, 24)
+                .frame(minWidth: 120, minHeight: 38)
+                .modifier(Surface(color: isPrimary ? SettingsColors.accentButton.opacity(isHovered ? 0.86 : 0.94) : isHovered ? SettingsColors.controlPressed : SettingsColors.surfaceVariant))
+                .opacity(isEnabled ? 1 : 0.4)
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .animation(.spring(duration: 0.25, bounce: 0.3), value: configuration.isPressed)
+                .contentShape(Capsule())
+                .onHover { isHovered = $0 }
         }
     }
 
-    private func scanMigration(source: MigrationSourceInfo, force: Bool = false) {
-        guard force || !scannedSources.contains(source.id) else { return }
-        scannedSources.insert(source.id)
-        setStatus(.scanning, for: source)
-        migrationTasks[source.id]?.cancel()
+    private struct Surface: ViewModifier {
+        let color: Color
 
-        migrationTasks[source.id] = Task {
-            guard source.adapter.storageURL() != nil else {
-                await MainActor.run { setStatus(.notFound, for: source) }
-                return
-            }
-
-            do {
-                let count = try await source.adapter.scanItemCount()
-                await MainActor.run {
-                    setStatus(.ready(count: count), for: source)
-                }
-            } catch {
-                await MainActor.run {
-                    setStatus(.failed(message: migrationErrorMessage(error, appName: source.displayName)), for: source)
-                }
+        func body(content: Content) -> some View {
+            if #available(macOS 26.0, *) {
+                content.modifier(GlassSheet(color: color, shape: Capsule()))
+            } else {
+                content.background(color, in: Capsule())
             }
         }
     }
+}
 
-    private func startImport(for source: MigrationSourceInfo) {
-        migrationTasks[source.id]?.cancel()
-
-        let estimatedTotal: Int
-        if case .ready(let count) = status(for: source) {
-            estimatedTotal = count
-        } else {
-            estimatedTotal = 0
-        }
-        setStatus(.importing(progress: ClipboardMigrationProgress(imported: 0, total: estimatedTotal)), for: source)
-
-        migrationTasks[source.id] = Task {
-            do {
-                let authReason = String(
-                    format: NSLocalizedString("验证身份以导入 %@ 数据", comment: "Migration auth reason"),
-                    source.displayName
-                )
-                let imported = try await importItems(from: source.adapter, authenticationReason: authReason) { progress in
-                    Task { @MainActor in
-                        setStatus(.importing(progress: progress), for: source)
-                    }
-                }
-                await MainActor.run {
-                    setStatus(.success(count: imported), for: source)
-                }
-            } catch {
-                await MainActor.run {
-                    setStatus(.failed(message: migrationErrorMessage(error, appName: source.displayName)), for: source)
-                }
-            }
-        }
-    }
-
-    private func startBulkImport() {
-        bulkMigrationTask?.cancel()
-
-        let readySources = migrationSources.filter {
-            if case .ready(let count) = status(for: $0) {
-                return count > 0
-            }
-            return false
-        }
-        guard !readySources.isEmpty else { return }
-
-        bulkMigrationTask = Task {
-            for source in readySources {
-                if Task.isCancelled { break }
-                let estimatedTotal: Int
-                if case .ready(let count) = status(for: source) {
-                    estimatedTotal = count
-                } else {
-                    estimatedTotal = 0
-                }
-                await MainActor.run {
-                    setStatus(.importing(progress: ClipboardMigrationProgress(imported: 0, total: estimatedTotal)), for: source)
-                }
-
-                do {
-                    let authReason = String(
-                        format: NSLocalizedString("验证身份以导入 %@ 数据", comment: "Migration auth reason"),
-                        source.displayName
-                    )
-                    let imported = try await importItems(from: source.adapter, authenticationReason: authReason) { progress in
-                        Task { @MainActor in
-                            setStatus(.importing(progress: progress), for: source)
-                        }
-                    }
-                    await MainActor.run {
-                        setStatus(.success(count: imported), for: source)
-                    }
-                } catch {
-                    await MainActor.run {
-                        setStatus(.failed(message: migrationErrorMessage(error, appName: source.displayName)), for: source)
-                    }
-                }
-            }
-        }
-    }
-
-    private func importItems(
-        from adapter: ClipboardMigrationAdapter,
-        authenticationReason: String,
-        progress: @escaping (ClipboardMigrationProgress) -> Void
-    ) async throws -> Int {
-        if let maccy = adapter as? MaccyMigrationAdapter {
-            return try await maccy.importItems(authenticationReason: authenticationReason, progress: progress)
-        }
-        if let cliperX = adapter as? CliperXMigrationAdapter {
-            return try await cliperX.importItems(authenticationReason: authenticationReason, progress: progress)
-        }
-        return try await adapter.importItems(progress: progress)
-    }
-
-    private func migrationErrorMessage(_ error: Error, appName: String) -> String {
-        if let migrationError = error as? MigrationError {
-            switch migrationError {
-            case .sourceNotFound:
-                return String(format: NSLocalizedString("未找到 %@ 数据库", comment: "Welcome: migration error not found"), appName)
-            case .authenticationFailed:
-                return NSLocalizedString("身份验证失败", comment: "Welcome: migration error auth failed")
-            case .schemaUnsupported:
-                return String(format: NSLocalizedString("%@ 数据库结构不支持迁移", comment: "Welcome: migration error schema"), appName)
-            case .openFailed(let message):
-                return String(format: NSLocalizedString("无法打开 %@ 数据库：%@", comment: "Welcome: migration error open"), appName, message)
-            case .queryFailed(let message):
-                return String(format: NSLocalizedString("读取 %@ 数据失败：%@", comment: "Welcome: migration error query"), appName, message)
-            }
-        }
-        return error.localizedDescription
-    }
+#Preview {
+    WelcomeView(model: WelcomeModel())
 }

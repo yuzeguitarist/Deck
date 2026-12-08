@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import ServiceManagement
 import SwiftUI
 
 // MARK: - General Settings
@@ -14,8 +13,8 @@ struct OCRLanguageOption: Identifiable, Hashable {
 }
 
 struct GeneralSettingsView: View {
-    @State private var launchAtLogin = DeckUserDefaults.launchAtLogin
-    @State private var isChangingLaunchAtLogin = false
+    @State private var launchAtLogin = LaunchAtLogin.isOn
+    @State private var staysActiveInBackground = BackgroundActivity.isOn
     @State private var showInMenuBar = DeckUserDefaults.showInMenuBar
     @State private var soundEnabled = DeckUserDefaults.soundEnabled
     @State private var pasteDirectly = DeckUserDefaults.pasteDirectly
@@ -73,26 +72,6 @@ struct GeneralSettingsView: View {
         }
     }
 
-    private var launchAtLoginBinding: Binding<Bool> {
-        Binding(
-            get: { launchAtLogin },
-            set: { newValue in
-                setLaunchAtLogin(newValue)
-            }
-        )
-    }
-
-    private var launchAtLoginSystemState: Bool {
-        switch SMAppService.mainApp.status {
-        case .enabled, .requiresApproval:
-            return true
-        case .notRegistered, .notFound:
-            return false
-        @unknown default:
-            return false
-        }
-    }
-
     private func applyOCRLanguages() {
         DeckUserDefaults.ocrRecognitionLanguages = selectedOCRLanguageCodes
     }
@@ -102,9 +81,17 @@ struct GeneralSettingsView: View {
             SettingsSection(NSLocalizedString("启动", comment: "Settings section: Launch")) {
                 SettingsToggleRow(
                     title: NSLocalizedString("登录时打开", comment: "Launch at login"),
-                    isOn: launchAtLoginBinding
+                    isOn: Binding(get: { launchAtLogin }, set: { launchAtLogin = LaunchAtLogin.set($0) })
                 )
-                .disabled(isChangingLaunchAtLogin)
+
+                SettingsToggleRow(
+                    title: NSLocalizedString("在后台保持活跃", comment: "Setting that keeps macOS from slowing Deck down in the background"),
+                    subtitle: NSLocalizedString("避免 macOS 在后台减慢 Deck，及时保存复制的内容", comment: "Stay active in the background: explanation"),
+                    isOn: $staysActiveInBackground
+                )
+                .onChange(of: staysActiveInBackground) { _, newValue in
+                    BackgroundActivity.isOn = newValue
+                }
 
                 SettingsToggleRow(
                     title: NSLocalizedString("在菜单栏中显示", comment: "Show menu bar icon"),
@@ -227,19 +214,19 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("辅助功能权限", comment: "Settings section: Accessibility Permission")) {
+            SettingsSection(NSLocalizedString("权限", comment: "Settings section: permissions")) {
                 SettingsRow(
-                    title: NSLocalizedString("辅助功能权限", comment: "Accessibility permission"),
+                    title: AccessibilityPermission.listName,
                     subtitle: hasAccessibilityPermission
                         ? NSLocalizedString("Deck 可以直接粘贴到其他 App", comment: "Accessibility granted")
-                        : NSLocalizedString("若要直接粘贴到其他 App，请允许辅助功能权限", comment: "Accessibility not granted"),
+                        : NSLocalizedString("若要直接粘贴到其他 App，请允许 Deck", comment: "Accessibility not granted"),
                     showDivider: false
                 ) {
                     if hasAccessibilityPermission {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
                     } else {
                         Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
-                            openAccessibilitySettings()
+                            AccessibilityGuide.shared.start(onGranted: refreshPermissionStatus)
                         }
                         .buttonStyle(SettingsButtonStyle())
                     }
@@ -356,7 +343,7 @@ struct GeneralSettingsView: View {
             }
         }
         .onAppear {
-            syncLaunchAtLoginState()
+            launchAtLogin = LaunchAtLogin.isOn
             refreshPermissionStatus()
             startPermissionTimer()
         }
@@ -440,14 +427,6 @@ struct GeneralSettingsView: View {
         NSApp.terminate(nil)
     }
     
-    private func syncLaunchAtLoginState() {
-        let systemState = launchAtLoginSystemState
-        if systemState != launchAtLogin {
-            launchAtLogin = systemState
-        }
-        DeckUserDefaults.launchAtLogin = systemState
-    }
-    
     private func applyAppearance(_ mode: Int) {
         let appearanceMode = AppearanceMode(rawValue: mode) ?? .system
         DispatchQueue.main.async {
@@ -462,50 +441,7 @@ struct GeneralSettingsView: View {
         }
     }
     
-    private func setLaunchAtLogin(_ enabled: Bool) {
-        guard !isChangingLaunchAtLogin else { return }
-
-        launchAtLogin = enabled
-        isChangingLaunchAtLogin = true
-        defer { isChangingLaunchAtLogin = false }
-
-        guard launchAtLoginSystemState != enabled else {
-            DeckUserDefaults.launchAtLogin = enabled
-            return
-        }
-
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-                log.info("Registered for launch at login")
-            } else {
-                try SMAppService.mainApp.unregister()
-                log.info("Unregistered from launch at login")
-            }
-            syncLaunchAtLoginState()
-        } catch {
-            log.error("Failed to set launch at login: \(error)")
-            // Do not blindly flip the toggle. After app replacement/version
-            // changes, ServiceManagement may already be in the requested state
-            // or may be waiting for user approval. Reflect the real status once
-            // instead of feeding another programmatic state change back into
-            // register()/unregister().
-            syncLaunchAtLoginState()
-        }
-    }
-
     // MARK: - Accessibility Settings
-
-    private func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                MainActor.assumeIsolated {
-                    refreshPermissionStatus()
-                }
-            }
-        }
-    }
 
     private func refreshPermissionStatus() {
         hasAccessibilityPermission = AXIsProcessTrusted()
