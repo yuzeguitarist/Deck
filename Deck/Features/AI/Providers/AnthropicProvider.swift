@@ -95,6 +95,11 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
+    func prepare() async {
+        let baseURL = AIProviderConfiguration.fromUserDefaults().anthropicBaseURL
+        await AIConnection.open(to: try? AIProviderHTTP.makeAnthropicMessagesURL(baseURL: baseURL), session: session)
+    }
+
     func cancelCurrentRequest() {
         requests.cancelCurrent()
     }
@@ -106,7 +111,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         let config = AIProviderConfiguration.fromUserDefaults()
         guard let apiKey = AIKeychainService.shared.getAPIKey(for: .anthropic),
               !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIProviderError.notConfigured("Anthropic API Key 未配置。")
+            throw AIProviderError.notConfigured(NSLocalizedString("未添加 API 密钥。请在 AI 设置中添加。", comment: "AI error: the account has no API key"))
         }
 
         let url = try AIProviderHTTP.makeAnthropicMessagesURL(baseURL: config.anthropicBaseURL)
@@ -119,7 +124,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
 
         let payload = requestPayload(
             systemPrompt: messages.first(where: { $0.role == .system })?.content.text,
-            messages: messages.compactMap { $0.anthropicMessagePayload() },
+            messages: AIMessage.anthropicPayloads(messages),
             tools: tools.map { $0.anthropicToolPayload() },
             stream: false
         )
@@ -128,7 +133,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))
@@ -136,7 +141,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
 
             let json = try AIProviderHTTP.decodeJSONDictionary(data)
             guard let content = json["content"] as? [[String: Any]] else {
-                throw AIProviderError.invalidResponse("content 缺失")
+                throw AIProviderError.invalidResponse("The response has no content")
             }
             let parsed = parseAnthropicContentBlocks(content)
             return (parsed.text, parsed.toolCalls)
@@ -193,12 +198,12 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         let config = AIProviderConfiguration.fromUserDefaults()
         guard let apiKey = AIKeychainService.shared.getAPIKey(for: .anthropic),
               !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIProviderError.notConfigured("Anthropic API Key 未配置。")
+            throw AIProviderError.notConfigured(NSLocalizedString("未添加 API 密钥。请在 AI 设置中添加。", comment: "AI error: the account has no API key"))
         }
 
         let url = try AIProviderHTTP.makeAnthropicMessagesURL(baseURL: config.anthropicBaseURL)
         let systemPrompt = messages.first(where: { $0.role == .system })?.content.text
-        var messageHistory = messages.compactMap { $0.anthropicMessagePayload() }
+        var messageHistory = AIMessage.anthropicPayloads(messages)
         var accumulatedText = ""
         var executedToolCalls: [AIToolCall] = []
         let room = roomWithinAnswer(instructions: systemPrompt ?? "", tools: tools)
@@ -210,35 +215,29 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 messageHistory = messageHistory.map(Self.withoutReasoning)
             }
 
-            let turn: StreamedTurn
-            do {
-                turn = try await streamOneTurn(
-                    url: url,
-                    apiKey: apiKey,
-                    model: currentModel,
-                    systemPrompt: systemPrompt,
-                    messagesPayload: messageHistory,
-                    tools: tools,
-                    mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
-                    eagerInputStreaming: true,
-                    continuation: continuation
-                )
-            } catch {
-                if shouldRetryWithoutEagerInputStreaming(error) {
-                    turn = try await streamOneTurn(
+            let calls = AIToolRound()
+            let stream = { (eagerInputStreaming: Bool) in
+                try await AIToolRound.$current.withValue(calls) {
+                    try await self.streamOneTurn(
                         url: url,
                         apiKey: apiKey,
-                        model: currentModel,
+                        model: self.currentModel,
                         systemPrompt: systemPrompt,
                         messagesPayload: messageHistory,
                         tools: tools,
                         mayCallTools: round < AIAgentLoopControl.maxToolLoopIterations,
-                        eagerInputStreaming: false,
+                        eagerInputStreaming: eagerInputStreaming,
                         continuation: continuation
                     )
-                } else {
-                    throw error
                 }
+            }
+            let turn: StreamedTurn
+            do {
+                turn = try await stream(true)
+            } catch {
+                calls.cancel()
+                guard shouldRetryWithoutEagerInputStreaming(error) else { throw error }
+                turn = try await stream(false)
             }
 
             if !turn.text.isEmpty {
@@ -263,7 +262,8 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 messageHistory.append(assistantMessagePayload)
             }
 
-            let executions = try await AIToolService.shared.executeBatch(turn.toolCalls) { execution in
+            continuation.yield(.toolRound)
+            let executions = try await AIToolService.shared.executeBatch(turn.toolCalls, round: calls) { execution in
                 continuation.yield(.toolCall(execution.toolCall))
             }
             executedToolCalls.append(contentsOf: executions.map(\.toolCall))
@@ -275,7 +275,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 var block: [String: Any] = [
                     "type": "tool_result",
                     "tool_use_id": call.id,
-                    "content": toolResultContentString(execution)
+                    "content": execution.modelText
                 ]
                 if isErrorToolCall(execution.toolCall) {
                     block["is_error"] = true
@@ -333,7 +333,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else {
-                throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+                throw AIProviderError.invalidResponse("No HTTP response")
             }
             guard (200..<300).contains(http.statusCode) else {
                 let errorBody = try await collectErrorBody(from: bytes, limit: 1_048_576)
@@ -478,7 +478,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
     ) throws -> StreamedTurn {
         let json = try AIProviderHTTP.decodeJSONDictionary(data)
         guard let content = json["content"] as? [[String: Any]] else {
-            throw AIProviderError.invalidResponse("content 缺失")
+            throw AIProviderError.invalidResponse("The response has no content")
         }
 
         let parsed = parseAnthropicContentBlocks(content)
@@ -594,7 +594,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
 
         guard let payloadData = payloadText.data(using: .utf8),
               let payload = try JSONSerialization.jsonObject(with: payloadData, options: [.fragmentsAllowed]) as? [String: Any] else {
-            throw AIProviderError.invalidResponse("SSE 事件解析失败：\(String(payloadText.prefix(200)))")
+            throw AIProviderError.invalidResponse("An event is not valid JSON")
         }
 
         let type = (payload["type"] as? String)
@@ -669,6 +669,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                     name: trimmedName,
                     input: input
                 )
+                AIToolRound.current?.written(AIToolCall(id: accumulator.id, tool: trimmedName, parameters: input.mapValues { AIJSONValue.from(any: $0) }))
             }
             toolAccumulators[index] = nil
 
@@ -683,8 +684,8 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
             let errorPayload = payload["error"] as? [String: Any]
             let message = (errorPayload?["message"] as? String)
                 ?? (errorPayload?["type"] as? String)
-                ?? "未知错误"
-            throw AIProviderError.invalidResponse("Anthropic error: \(message)")
+                ?? "unknown"
+            throw AIProviderError.service(message)
 
         default:
             break
@@ -739,7 +740,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
         guard !patchRaw.isEmpty else { return base }
 
         guard let parsed = parseJSONObject(patchRaw) else {
-            throw AIProviderError.invalidResponse("Anthropic tool_use 参数不是完整 JSON：\(String(patchRaw.prefix(200)))")
+            throw AIProviderError.invalidResponse("The parameters of a tool call are not complete JSON")
         }
 
         return base.merging(parsed) { _, new in new }
@@ -779,34 +780,6 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
             "role": "assistant",
             "content": content
         ]
-    }
-
-    private func toolResultContentString(_ execution: AIToolExecutionResult) -> String {
-        guard let result = execution.toolCall.result else {
-            return execution.outputText
-        }
-
-        switch result {
-        case .string(let value):
-            return value
-        case .number(let value):
-            if value.rounded() == value {
-                return String(Int(value))
-            }
-            return String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let object = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(object),
-                  let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-                  let text = String(data: data, encoding: .utf8) else {
-                return String(describing: object)
-            }
-            return text
-        }
     }
 
     private func isErrorToolCall(_ call: AIToolCall) -> Bool {
@@ -898,7 +871,7 @@ final class AnthropicProvider: AIProviderProtocol, @unchecked Sendable {
                 return lower.contains("eager_input_streaming")
                     || lower.contains("unknown field")
                     || lower.contains("invalid_request_error")
-            case .invalidResponse(let message):
+            case .invalidResponse(let message), .service(let message):
                 return message.lowercased().contains("eager_input_streaming")
             default:
                 return false

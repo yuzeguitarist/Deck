@@ -24,6 +24,9 @@ nonisolated struct AIMessageContent: Codable, Sendable, Equatable {
     var reasoningContent: String?
     /// The answer was stopped, or failed, before it was complete.
     var interrupted: Bool?
+    /// What Deck told the model with a message of the person: the time, and facts that were new then. It
+    /// stays with the message, so that a service finds the chat as it was and reads only what is new.
+    var context: String?
 
     var attachment: AIMessageAttachment? {
         get { attachments.first }
@@ -67,6 +70,7 @@ nonisolated struct AIMessageContent: Codable, Sendable, Equatable {
         case toolCallId
         case reasoningContent
         case interrupted
+        case context
     }
 
     init(from decoder: Decoder) throws {
@@ -77,6 +81,7 @@ nonisolated struct AIMessageContent: Codable, Sendable, Equatable {
         toolCallId = try container.decodeIfPresent(String.self, forKey: .toolCallId)
         reasoningContent = try container.decodeIfPresent(String.self, forKey: .reasoningContent)
         interrupted = try container.decodeIfPresent(Bool.self, forKey: .interrupted)
+        context = try container.decodeIfPresent(String.self, forKey: .context)
 
         let decodedAttachments = try container.decodeIfPresent([AIMessageAttachment].self, forKey: .attachments) ?? []
         if !decodedAttachments.isEmpty {
@@ -96,6 +101,7 @@ nonisolated struct AIMessageContent: Codable, Sendable, Equatable {
         try container.encodeIfPresent(toolCallId, forKey: .toolCallId)
         try container.encodeIfPresent(reasoningContent, forKey: .reasoningContent)
         try container.encodeIfPresent(interrupted, forKey: .interrupted)
+        try container.encodeIfPresent(context, forKey: .context)
 
         if attachments.count == 1 {
             try container.encode(attachments[0], forKey: .attachment)
@@ -171,6 +177,36 @@ nonisolated struct AIMessage: Codable, Sendable, Identifiable, Equatable {
         case .assistant:
             return !isInternalToolDispatchMessage
         }
+    }
+
+    /// The messages as they go into a request: what the model said right before it called tools belongs to
+    /// the call, as it did when the model wrote it.
+    static func joined(_ messages: [AIMessage]) -> [AIMessage] {
+        var joined: [AIMessage] = []
+        for message in messages {
+            if message.isInternalToolDispatchMessage, let last = joined.last, last.role == .assistant, last.content.toolCalls?.isEmpty != false {
+                joined[joined.count - 1].content.toolCalls = message.content.toolCalls
+            } else {
+                joined.append(message)
+            }
+        }
+        return joined
+    }
+
+    /// For Anthropic's API, where the results of a round are one message.
+    static func anthropicPayloads(_ messages: [AIMessage]) -> [[String: Any]] {
+        func blocks(_ message: [String: Any]) -> [[String: Any]] {
+            message["content"] as? [[String: Any]] ?? [["type": "text", "text": message["content"] as? String ?? ""]]
+        }
+        var payloads: [[String: Any]] = []
+        for payload in joined(messages).compactMap({ $0.anthropicMessagePayload() }) {
+            if let last = payloads.last, last["role"] as? String == "user", payload["role"] as? String == "user" {
+                payloads[payloads.count - 1]["content"] = blocks(last) + blocks(payload)
+            } else {
+                payloads.append(payload)
+            }
+        }
+        return payloads
     }
 
     func openAIMessagePayload() -> [String: Any] {
@@ -287,7 +323,7 @@ nonisolated struct AIMessage: Codable, Sendable, Identifiable, Equatable {
                 return attachmentText
             }
 
-            return originalText + "\n\nHere is the clipboard content you attached:\n" + attachmentText
+            return originalText + "\n\nAttached:\n" + attachmentText
         }
 
         let whitespace = CharacterSet.whitespacesAndNewlines
@@ -330,13 +366,9 @@ nonisolated struct AIMessage: Codable, Sendable, Identifiable, Equatable {
     }
 
     private func toolCallArgumentsString(_ call: AIToolCall) -> String {
-        let object = call.parameters.mapValues(\.foundationObject)
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: []),
-              let text = String(data: data, encoding: .utf8) else {
-            return "{}"
-        }
-        return text
+        // Services reject truncated arguments, so incomplete JSON is replaced.
+        if let arguments = call.arguments, (try? JSONSerialization.jsonObject(with: Data(arguments.utf8))) is [String: Any] { return arguments }
+        return AIJSONValue.object(call.parameters).compactJSON
     }
 }
 

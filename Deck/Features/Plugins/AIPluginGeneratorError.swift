@@ -39,69 +39,69 @@ enum AIPluginGeneratorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingManifest:
-            return NSLocalizedString("manifest_json 不能为空", comment: "AI plugin generator error: manifest missing")
+            return "manifest_json cannot be empty"
         case .invalidManifest:
-            return NSLocalizedString("manifest_json 不是合法 JSON", comment: "AI plugin generator error: manifest invalid JSON")
+            return "manifest_json is not valid JSON"
         case .missingScriptCode:
-            return NSLocalizedString("script_code 不能为空", comment: "AI plugin generator error: script code missing")
+            return "script_code cannot be empty"
         case .missingPluginName:
-            return NSLocalizedString("插件名称不能为空", comment: "AI plugin generator error: plugin name missing")
+            return "Plugin name can't be empty"
         case .invalidPluginId:
-            return NSLocalizedString("plugin_id 无效，需使用字母/数字/短横线/下划线/点号，且不能以符号开头或结尾", comment: "AI plugin generator error: invalid plugin id")
+            return "Invalid plugin_id: use only letters, digits, hyphen, underscore, and dot; it cannot start or end with a symbol"
         case .invalidMainFile:
-            return NSLocalizedString("manifest.main 无效，仅支持当前插件目录下的文件名", comment: "AI plugin generator error: invalid manifest.main file")
+            return "Invalid manifest.main: only file names in the current plugin folder are allowed"
         case .missingPatch:
-            return NSLocalizedString("patch 不能为空", comment: "AI plugin generator error: patch missing")
+            return "patch cannot be empty"
         case .missingPatchPluginId:
-            return NSLocalizedString("修改插件时 plugin_id 不能为空", comment: "AI plugin generator error: patch plugin id missing")
+            return "plugin_id can't be empty when editing a plugin"
         case .missingReadPluginId:
-            return NSLocalizedString("读取插件时 plugin_id 不能为空", comment: "AI plugin generator error: read plugin id missing")
+            return "plugin_id can't be empty when reading a plugin"
         case .missingDeletePluginId:
-            return NSLocalizedString("删除插件时 plugin_id 不能为空", comment: "AI plugin generator error: delete plugin id missing")
+            return "plugin_id cannot be empty when deleting a plugin"
         case .pluginNotFound(let pluginId):
-            return String(format: NSLocalizedString("插件 %@ 不存在，请先确认插件 ID", comment: "AI plugin generator error: plugin not found"), pluginId)
+            return String(format: "Plugin %@ doesn't exist; check the plugin ID first.", pluginId)
         case .invalidPatchFormat(let reason):
-            return String(format: NSLocalizedString("patch 格式无效：%@", comment: "AI plugin generator error: invalid patch format"), reason)
+            return String(format: "Invalid patch format: %@", reason)
         case .invalidPatchPath(let path):
-            return String(format: NSLocalizedString("patch 文件路径无效：%@", comment: "AI plugin generator error: invalid patch path"), path)
+            return String(format: "Invalid patch file path: %@", path)
         case .patchTargetNotFound(let path):
-            return String(format: NSLocalizedString("patch 目标文件不存在：%@", comment: "AI plugin generator error: patch target missing"), path)
+            return String(format: "Couldn't find patch target file: %@", path)
         case .patchTargetAlreadyExists(let path):
-            return String(format: NSLocalizedString("patch 要新增的文件已存在：%@", comment: "AI plugin generator error: patch target already exists"), path)
+            return String(format: "File to be added by patch already exists: %@", path)
         case .patchHunkNotFound(let path):
-            return String(format: NSLocalizedString("patch 无法命中原内容：%@", comment: "AI plugin generator error: patch hunk not found"), path)
+            return String(format: "Couldn't match patch to original content: %@", path)
         case .patchWouldEscapePluginDirectory(let path):
-            return String(format: NSLocalizedString("patch 路径越界（禁止访问插件目录外）：%@", comment: "AI plugin generator error: patch path escapes plugin directory"), path)
+            return String(format: "Patch path escapes plugin directory: %@", path)
         case .scriptTooLarge(let limitBytes):
-            return String(format: NSLocalizedString("脚本内容过大，超过限制（%d bytes）", comment: "AI plugin generator error: script too large"), limitBytes)
+            return String(format: "Script is too large (limit: %d bytes)", limitBytes)
         case .manifestTooLarge(let limitBytes):
-            return String(format: NSLocalizedString("manifest 过大，超过限制（%d bytes）", comment: "AI plugin generator error: manifest too large"), limitBytes)
+            return String(format: "manifest is too large (limit: %d bytes)", limitBytes)
         case .missingTransformFunction:
-            return NSLocalizedString("脚本必须包含 transform(input) 函数", comment: "AI plugin generator error: missing transform function")
+            return "The script must define a transform(input) function"
         case .pluginAlreadyExists(let pluginId):
-            return String(format: NSLocalizedString("插件 %@ 已存在，请更换 plugin_id 或开启 overwrite", comment: "AI plugin generator error: plugin already exists"), pluginId)
+            return String(format: "Plugin %@ already exists; change plugin_id or enable overwrite", pluginId)
         case .failedToCreateDirectory(let path):
-            return String(format: NSLocalizedString("创建插件目录失败：%@", comment: "AI plugin generator error: failed to create directory"), path)
+            return String(format: "Couldn't create plugin folder: %@", path)
         case .failedToWriteManifest:
-            return NSLocalizedString("写入 manifest.json 失败", comment: "AI plugin generator error: failed to write manifest")
+            return "Couldn't write manifest.json"
         case .failedToWriteScript:
-            return NSLocalizedString("写入脚本文件失败", comment: "AI plugin generator error: failed to write script")
+            return "Couldn't write script file"
         case .failedToWriteFile(let path):
-            return String(format: NSLocalizedString("写入文件失败：%@", comment: "AI plugin generator error: failed to write file"), path)
+            return String(format: "Couldn't write file: %@", path)
         case .failedToDeleteFile(let path):
-            return String(format: NSLocalizedString("删除文件失败：%@", comment: "AI plugin generator error: failed to delete file"), path)
+            return String(format: "Couldn't delete file: %@", path)
         case .failedToDeletePlugin(let reason):
-            return String(format: NSLocalizedString("删除插件失败：%@", comment: "AI plugin generator error: failed to delete plugin"), reason)
+            return String(format: "Couldn't delete plugin: %@", reason)
         case .failedToReadFile(let path):
-            return String(format: NSLocalizedString("读取文件失败：%@", comment: "AI plugin generator error: failed to read file"), path)
+            return String(format: "Couldn't read file: %@", path)
         case .failedToEnumeratePluginFiles(let pluginId):
-            return String(format: NSLocalizedString("遍历插件文件失败：%@", comment: "AI plugin generator error: failed to enumerate plugin files"), pluginId)
+            return String(format: "Couldn't list plugin files: %@", pluginId)
         case .failedToInstallPlugin(let reason):
-            return String(format: NSLocalizedString("安装插件失败：%@", comment: "AI plugin generator error: failed to install plugin"), reason)
+            return String(format: "Couldn't install plugin: %@", reason)
         case .patchValidationFailed(let reason):
-            return String(format: NSLocalizedString("插件补丁校验失败：%@", comment: "AI plugin generator error: patch validation failed"), reason)
+            return String(format: "Plugin patch validation failed: %@", reason)
         case .pluginDiagnosticsFailed(let report):
-            return String(format: NSLocalizedString("插件预检失败：%@", comment: "AI plugin generator error: diagnostics failed"), report.summary)
+            return String(format: "Plugin preflight failed: %@", report.summary)
         }
     }
 

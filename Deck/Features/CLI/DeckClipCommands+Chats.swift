@@ -8,12 +8,18 @@ import AppKit
 extension DeckClipCommands {
     static let chats: [String: Command] = [
         "chat.send": { request in try await DeckClipChatTurn(request).run() },
+        "chat.prepare": { request in
+            AIService.shared.prepareAnswer(in: request.string("chat") == nil ? nil : try await load(request))
+            return [:]
+        },
         "chat.approve": { request in
             guard let answer = AIToolApproval(rawValue: try request.requiredString("answer")) else {
                 throw DeckClipRefusal.badRequest("answer must be allow, allow_for_chat or deny")
             }
-            guard DeckClipChatTurn.answer(try request.requiredString("call"), with: answer) else {
-                throw DeckClipRefusal.notFound(NSLocalizedString("这个操作已经不再等待批准。", comment: "DeckClip: the tool call no longer waits for approval"))
+            let call = try request.requiredString("call")
+            if answer == .deny, let reason = request.string("reason") { AIToolService.shared.refusals[call] = reason }
+            guard DeckClipChatTurn.answer(call, with: answer) else {
+                throw DeckClipRefusal.notFound(NSLocalizedString("此操作不再需要确认。", comment: "DeckClip: the tool call no longer waits for approval"))
             }
             return [:]
         },
@@ -41,14 +47,19 @@ extension DeckClipCommands {
         "chat.compact": { request in
             let id = try await load(request).id
             guard !AIService.shared.isAnswering(id) else {
-                throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("这个对话正在回答，请先等它结束。", comment: "DeckClip: the chat is being answered"))
+                throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))
             }
             guard let compacted = try await AIService.shared.compactConversation(id: id, focus: request.string("focus")) else {
-                throw DeckClipRefusal(code: "NOTHING", message: NSLocalizedString("当前会话还没有可压缩的历史上下文。", comment: "DeckClip chat error: nothing to compact"))
+                throw DeckClipRefusal(code: "NOTHING", message: NSLocalizedString("此对话中没有可生成摘要的消息。", comment: "DeckClip chat error: nothing to compact"))
             }
             return await describe(compacted)
         },
         "chat.prompts": prompts,
+        "chat.newest": { _ in
+            // The newest item, for suggestions. Skipped when reading the history requires authentication.
+            guard !DeckUserDefaults.securityModeEnabled, let clip = await DeckDataStore.shared.fetchRecentItems(limit: 1, types: []).first else { return [:] }
+            return ["clip": payload(clip, textLimit: 600)]
+        },
         "chat.attachment": attachment
     ]
 
@@ -99,7 +110,7 @@ extension DeckClipCommands {
             let matching = name == "last" ? Array(newest.prefix(1)) : newest.filter { $0.uuidString.lowercased().hasPrefix(name) }
             if matching.count == 1, let chat = try? await AIService.shared.loadConversation(id: matching[0]) { return chat }
         }
-        throw DeckClipRefusal.notFound(NSLocalizedString("找不到这个对话。", comment: "DeckClip: no such chat"))
+        throw DeckClipRefusal.notFound(NSLocalizedString("找不到此对话。", comment: "DeckClip: no such chat"))
     }
 
     static func describe(_ chat: AIConversation) async -> [String: Any] {
@@ -129,7 +140,7 @@ extension DeckClipCommands {
         }
         guard message.isVisibleToUser else { return [] }
         var fields: [String: Any] = [
-            "role": message.role.rawValue, "text": message.content.text, "time": Int(message.timestamp.timeIntervalSince1970)
+            "id": message.id.uuidString, "role": message.role.rawValue, "text": message.content.text, "time": Int(message.timestamp.timeIntervalSince1970)
         ]
         if message.content.interrupted == true { fields["interrupted"] = true }
         if !message.content.attachments.isEmpty { fields["attachments"] = message.content.attachments.map(describe) }
@@ -139,9 +150,17 @@ extension DeckClipCommands {
     static func describe(_ call: AIToolCall) -> [String: Any] {
         let shown = AIToolPresentation(call)
         var fields: [String: Any] = ["call": call.id, "tool": call.tool, "title": shown.title, "state": shown.state.rawValue]
+        fields["reads"] = AIToolService.shared.runsConcurrently(call.tool)
         fields["detail"] = shown.detail
         fields["outcome"] = shown.outcome
+        if shown.state != .running {
+            fields["result"] = AIToolResultPreview(call).lines.map(describe)
+        }
         return fields
+    }
+
+    static func describe(_ line: AIToolApprovalPreview.Line) -> [String: Any] {
+        ["kind": line.kind.rawValue, "text": line.text]
     }
 
     // MARK: - Attachments
@@ -152,6 +171,7 @@ extension DeckClipCommands {
         ]
         fields["ocrText"] = attachment.ocrText
         fields["sourceItemId"] = attachment.sourceItemId
+        fields["path"] = attachment.path
         if let picture = attachment.picture {
             pictures.keep(picture)
             fields["picture"] = picture.id.uuidString
@@ -182,7 +202,8 @@ extension DeckClipCommands {
             guard let type = fields["type"]?.stringValue.flatMap(AIAttachmentType.init(rawValue:)), let content = fields["fullContent"]?.stringValue else { return nil }
             return AIMessageAttachment(
                 type: type, displayText: fields["displayText"]?.stringValue ?? content.aiAttachmentPreview(maxCharacters: 40), fullContent: content,
-                ocrText: fields["ocrText"]?.stringValue, sourceItemId: fields["sourceItemId"]?.stringValue, picture: pictures.picture(fields["picture"]?.stringValue))
+                ocrText: fields["ocrText"]?.stringValue, sourceItemId: fields["sourceItemId"]?.stringValue, picture: pictures.picture(fields["picture"]?.stringValue),
+                path: fields["path"]?.stringValue)
         }
     }
 
@@ -191,9 +212,12 @@ extension DeckClipCommands {
         if let id = request.integer("id") {
             try await requireHistoryAccess()
             guard let item = await DeckDataStore.shared.fetchItems(ids: [Int64(id)]).first else {
-                throw DeckClipRefusal.notFound(NSLocalizedString("找不到这条剪贴板记录。", comment: "DeckClip: no such clip"))
+                throw DeckClipRefusal.notFound(NSLocalizedString("找不到此剪贴板记录。", comment: "DeckClip: no such clip"))
             }
             return ["attachment": describe(try await attachment(from: item))]
+        }
+        if let path = request.string("folder") {
+            return ["attachment": describe(try await readable { try await AIMessageAttachment.folder(at: URL(fileURLWithPath: path)) })]
         }
         if let data = request["data"]?.stringValue.flatMap({ Data(base64Encoded: $0) }) {
             return ["attachment": describe(try await readable { try await AIMessageAttachment.file(data, name: request.string("name") ?? "") })]
@@ -209,7 +233,7 @@ extension DeckClipCommands {
 
     private static var nothingToAttach: DeckClipRefusal {
         DeckClipRefusal(
-            code: "NOTHING", message: NSLocalizedString("当前剪贴板没有可用于聊天的文本或图片。", comment: "DeckClip chat clipboard error: nothing usable"))
+            code: "NOTHING", message: NSLocalizedString("剪贴板中没有可附加的文本或图片。", comment: "DeckClip chat clipboard error: nothing usable"))
     }
 
     private static func attachment(from item: ClipboardItem) async throws -> AIMessageAttachment {
@@ -227,8 +251,10 @@ extension DeckClipCommands {
 }
 
 extension AIConversation {
-    /// The newest answer the person can see.
+    /// The newest answer, with what was said between its tools.
     var lastAnswer: String? {
-        messages.last { $0.role == .assistant && $0.isVisibleToUser }?.content.text
+        let start = messages.lastIndex { $0.role == .user }.map { $0 + 1 } ?? 0
+        let said = messages[start...].filter { $0.role == .assistant && $0.isVisibleToUser }.map { $0.content.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return said.isEmpty ? nil : said.joined(separator: "\n\n")
     }
 }

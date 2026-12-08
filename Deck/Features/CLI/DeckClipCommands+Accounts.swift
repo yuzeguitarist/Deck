@@ -150,7 +150,7 @@ extension DeckClipCommands {
         let name = try request.requiredString("provider").lowercased()
         let aliases: [String: AIProviderType] = ["openai": .openaiAPI, "local": .ollama, "google": .gemini, "antigravity": .gemini]
         guard let provider = AIProviderType(rawValue: name) ?? aliases[name] else {
-            throw DeckClipRefusal.notFound(String(format: NSLocalizedString("没有名为 %@ 的 AI 账户。", comment: "DeckClip: unknown AI account"), name))
+            throw DeckClipRefusal.notFound(String(format: NSLocalizedString("找不到 AI 账户“%@”。", comment: "DeckClip: unknown AI account"), name))
         }
         return provider
     }
@@ -177,7 +177,7 @@ extension DeckClipCommands {
                 throw DeckClipRefusal(
                     code: "AMBIGUOUS",
                     message: String(
-                        format: NSLocalizedString("有多个模型符合“%@”：%@", comment: "DeckClip: several models match"), typed, names.prefix(8).joined(separator: ", ")))
+                        format: NSLocalizedString("多个模型与“%@”匹配：%@", comment: "DeckClip: several models match"), typed, names.prefix(8).joined(separator: ", ")))
             case .none where typed.lowercased() == "default":
                 choice.model = ""
             case .none:
@@ -193,7 +193,7 @@ extension DeckClipCommands {
         if !offered.contains(choice.effort) {
             guard request.string("effort") == nil || choice.effort.isEmpty else {
                 throw DeckClipRefusal.badRequest(String(
-                    format: NSLocalizedString("这个模型可选的推理强度：%@", comment: "DeckClip: reasoning efforts of a model"), (["auto"] + offered).joined(separator: ", ")))
+                    format: NSLocalizedString("此模型支持的思考强度：%@", comment: "DeckClip: reasoning efforts of a model"), (["auto"] + offered).joined(separator: ", ")))
             }
             choice.effort = ""
         }
@@ -219,7 +219,7 @@ extension DeckClipCommands {
             return ["status": "ready"]
         }
         guard let tool = AgentCLITool(provider: provider) else {
-            throw DeckClipRefusal.badRequest(NSLocalizedString("这个账户用 API Key 连接。", comment: "DeckClip: the account needs an API key, not a sign-in"))
+            throw DeckClipRefusal.badRequest(NSLocalizedString("此账户需要使用 API 密钥连接。", comment: "DeckClip: the account needs an API key, not a sign-in"))
         }
         switch await store.addIfSignedIn(provider) {
         case .ready:
@@ -235,7 +235,7 @@ extension DeckClipCommands {
     private static func saveKey(_ request: DeckClipRequest) async throws -> [String: Any] {
         let provider = try provider(request)
         guard provider.isAPIKey || provider == .ollama else {
-            throw DeckClipRefusal.badRequest(NSLocalizedString("这个账户需要登录，不用 API Key。", comment: "DeckClip: the account signs in, it has no API key"))
+            throw DeckClipRefusal.badRequest(NSLocalizedString("此账户需要登录，不使用 API 密钥。", comment: "DeckClip: the account signs in, it has no API key"))
         }
         let key = request.string("key") ?? ""
         guard provider == .ollama || !key.isEmpty else {
@@ -250,7 +250,7 @@ extension DeckClipCommands {
         }
         guard AIAccountStore.shared.saveKey(key, baseURL: request.string("base_url"), for: provider) else {
             throw DeckClipRefusal(
-                code: "FAILED", message: NSLocalizedString("无法保存到钥匙串，请稍后重试。", comment: "AI settings: key save failed"))
+                code: "FAILED", message: NSLocalizedString("无法保存到钥匙串。请重试。", comment: "AI settings: key save failed"))
         }
         // The key is saved either way; whether it works is worth knowing at once.
         do {

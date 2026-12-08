@@ -68,31 +68,31 @@ enum AISmartRuleDraftError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .emptyRuleName:
-            return NSLocalizedString("rule_name 不能为空", comment: "AI smart rule error: empty rule name")
+            return "rule_name cannot be empty"
         case .missingConditions:
-            return NSLocalizedString("conditions 不能为空", comment: "AI smart rule error: missing conditions")
+            return "conditions can't be empty"
         case .missingActions:
-            return NSLocalizedString("actions 不能为空", comment: "AI smart rule error: missing actions")
+            return "actions cannot be empty"
         case .invalidConditionType(let type):
-            return String(format: NSLocalizedString("不支持的条件类型：%@", comment: "AI smart rule error: invalid condition type"), type)
+            return String(format: "Unsupported condition type: %@", type)
         case .emptyConditionValue(let type):
-            return String(format: NSLocalizedString("条件 %@ 缺少有效内容", comment: "AI smart rule error: empty condition value"), type)
+            return String(format: "Condition %@ is missing a valid value", type)
         case .invalidContentType(let type):
-            return String(format: NSLocalizedString("不支持的内容类型：%@", comment: "AI smart rule error: invalid content type"), type)
+            return String(format: "Unsupported content type: %@", type)
         case .invalidLength(let length):
-            return String(format: NSLocalizedString("内容长度条件无效：%d", comment: "AI smart rule error: invalid length"), length)
+            return String(format: "Invalid content length condition: %d", length)
         case .invalidActionType(let type):
-            return String(format: NSLocalizedString("不支持的动作类型：%@", comment: "AI smart rule error: invalid action type"), type)
+            return String(format: "Unsupported action type: %@", type)
         case .emptyTagName:
-            return NSLocalizedString("add_tag 动作缺少标签名", comment: "AI smart rule error: empty tag name")
+            return "add_tag action is missing a tag name"
         case .invalidAutoDeleteMinutes(let minutes):
-            return String(format: NSLocalizedString("auto_delete 分钟数无效：%d", comment: "AI smart rule error: invalid auto delete minutes"), minutes)
+            return String(format: "Invalid auto_delete minutes: %d", minutes)
         case .invalidTransform(let transform):
-            return String(format: NSLocalizedString("不支持的内置转换：%@", comment: "AI smart rule error: invalid transform"), transform)
+            return String(format: "Unsupported built-in transform: %@", transform)
         case .pluginNotFound(let pluginId):
-            return String(format: NSLocalizedString("脚本插件不存在：%@", comment: "AI smart rule error: plugin not found"), pluginId)
+            return String(format: "Script plugin not found: %@", pluginId)
         case .emptyAIPrompt:
-            return NSLocalizedString("ai_prompt 动作的提示词不能为空", comment: "AI smart rule error: empty AI prompt")
+            return "Prompt for ai_prompt action cannot be empty"
         }
     }
 }

@@ -30,13 +30,17 @@ struct AIToolApprovalPreview {
         case "delete_clipboard":
             for text in Self.strings(parameters["item_texts"]) { add(.removed, text) }
 
+        case "web_fetch":
+            if let address = string("url") { add(.text, address) }
+            add(.warning, NSLocalizedString("此网址并非由你提供，也不在搜索结果中。打开后，网址中包含的信息会发送给该网站。", comment: "AI approval: an address the AI made up after it has seen private things"))
+
         case "generate_script_plugin":
             addPlugin(call, as: .label)
             if parameters["overwrite"] == .bool(true) {
-                add(.warning, NSLocalizedString("会覆盖已有的同名插件。", comment: "AI approval: an existing plugin is replaced"))
+                add(.warning, NSLocalizedString("将替换现有的同名插件。", comment: "AI approval: an existing plugin is replaced"))
             }
             if parameters["requires_network"] == .bool(true) {
-                add(.warning, NSLocalizedString("网络权限：已声明（安装后仍需手动授权）", comment: "AI tool approval network note: declared"))
+                add(.warning, NSLocalizedString("此插件需要访问网络。安装后，你可以在设置中允许。", comment: "AI tool approval network note: declared"))
             }
             if let code = string("script_code") { add(.added, code) }
 
@@ -46,11 +50,11 @@ struct AIToolApprovalPreview {
 
         case "delete_script_plugin":
             addPlugin(call, as: .removed)
-            add(.warning, NSLocalizedString("此操作会删除整个插件目录，且不可撤销。", comment: "AI tool approval delete plugin warning"))
+            add(.warning, NSLocalizedString("此插件的所有文件都将删除。此操作无法撤销。", comment: "AI tool approval delete plugin warning"))
 
         case "run_script_transform":
             addPlugin(call, as: .label)
-            add(.warning, NSLocalizedString("该插件声明了网络权限。授权后将允许 AI 调用其联网能力。", comment: "AI tool approval run plugin network note"))
+            add(.warning, NSLocalizedString("此插件会访问网络。允许后，AI 可以通过它收发数据。", comment: "AI tool approval run plugin network note"))
             if let input = string("input_preview") { add(.text, input) }
 
         case "generate_smart_rule", "modify_smart_rule", "delete_smart_rule":
@@ -105,7 +109,7 @@ struct AIToolApprovalPreview {
         }
         for title in titles("warnings") { add(.warning, title) }
         if isDeletion {
-            add(.warning, NSLocalizedString("此操作会永久删除该规则，且不可撤销。", comment: "AI tool approval smart rule delete warning"))
+            add(.warning, NSLocalizedString("此规则将删除。此操作无法撤销。", comment: "AI tool approval smart rule delete warning"))
         }
     }
 

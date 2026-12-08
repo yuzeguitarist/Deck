@@ -22,7 +22,8 @@ struct AIChatTranscriptView: View {
                 .id(id)
                 .transition(.opacity)
         }
-        .animation(AIChatMotion.isReduced ? nil : .easeOut(duration: 0.14), value: id)
+        // Cross-fading two chats is unreadable. Only a switch to an empty chat is animated.
+        .animation(AIChatMotion.isReduced || !model.thread.isEmpty ? nil : .easeOut(duration: 0.14), value: id)
     }
 }
 
@@ -64,12 +65,14 @@ private struct AIChatThreadView: View {
             .padding(.bottom, layout.bottomInset + (items.last.map(spacing(below:)) ?? 0))
             .background(AIChatScrollerAttachment(scroller: scroller))
         }
+        .environment(scroller)
+        .environment(layout)
         .contentMargins(.top, AIChatMetrics.headerHeight, for: .scrollIndicators)
         .contentMargins(.bottom, layout.bottomInset, for: .scrollIndicators)
         .overlay(alignment: .bottom) {
             if scroller.isAway {
                 AIChatIconButton(
-                    symbol: "arrow.down", tip: AIChatTip(NSLocalizedString("回到最新", comment: "AI chat: scroll to the end of the conversation")), size: 32,
+                    symbol: "arrow.down", tip: AIChatTip(NSLocalizedString("跳到最新消息", comment: "AI chat: scroll to the end of the conversation")), size: 32,
                     action: scroller.scrollToEnd
                 )
                 .modifier(AIChatFloatingSurface(shape: Circle()))
@@ -100,7 +103,7 @@ private struct AIChatCompactionView: View {
     var body: some View {
         HStack(spacing: 12) {
             AIChatColors.hairline.frame(height: 1)
-            Text(NSLocalizedString("较早的内容已整理成摘要", comment: "AI chat: earlier messages were summarized for the model"))
+            Text(NSLocalizedString("已为较早的消息生成摘要", comment: "AI chat: earlier messages were summarized for the model"))
                 .font(.system(size: 12))
                 .foregroundStyle(AIChatColors.tertiary)
                 .fixedSize()

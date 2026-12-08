@@ -15,7 +15,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: NSLocalizedString("记忆写入失败：memory 不能为空。", comment: "AI tool record memory failure summary")
+                outputText: "Couldn't save memory: memory can't be empty."
             )
         }
 
@@ -39,8 +39,8 @@ extension AIToolService {
         ])
 
         let outputText = outcome.saved
-            ? "记忆已记录。"
-            : "记忆未写入：\(outcome.reason)"
+            ? "Remembered."
+            : "Not remembered: \(outcome.reason)"
         return AIToolExecutionResult(toolCall: updated, outputText: outputText)
     }
 
@@ -78,8 +78,8 @@ extension AIToolService {
         ])
 
         let outputText = outcome.deleted
-            ? "已删除 \(outcome.deletedCount) 条记忆。"
-            : "未删除记忆：\(outcome.reason)"
+            ? "Memories deleted: \(outcome.deletedCount)"
+            : "No memory deleted: \(outcome.reason)"
         return AIToolExecutionResult(toolCall: updated, outputText: outputText)
     }
 
@@ -110,14 +110,14 @@ extension AIToolService {
         ])
 
         let outputText = outcome.saved
-            ? NSLocalizedString("会话上下文已保存。", comment: "AI tool save session context success")
-            : String(format: NSLocalizedString("会话上下文未保存：%@", comment: "AI tool save session context failure"), outcome.reason)
+            ? "Session context saved."
+            : String(format: "Session context not saved: %@", outcome.reason)
         return AIToolExecutionResult(toolCall: updated, outputText: outputText)
     }
 
     func executeReadSessionContext(_ call: AIToolCall) async -> AIToolExecutionResult {
         let rawID = call.parameters["context_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let id = UUID(uuidString: rawID) else {
+        guard let id = await contextNoteService.id(of: rawID) else {
             var updated = call
             updated.approved = true
             updated.result = .object([
@@ -126,7 +126,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: NSLocalizedString("读取失败：context_id 无效。", comment: "AI tool read session context invalid id")
+                outputText: "Read failed: invalid context_id."
             )
         }
 
@@ -142,7 +142,7 @@ extension AIToolService {
             ])
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("读取失败：%@", comment: "AI tool read session context failure"), result.reason)
+                outputText: String(format: "Reading failed: %@", result.reason)
             )
         }
 
@@ -166,8 +166,8 @@ extension AIToolService {
         ])
 
         let summary = truncated
-            ? NSLocalizedString("已加载会话上下文（正文已截断）。", comment: "AI tool read session context truncated")
-            : NSLocalizedString("已加载会话上下文。", comment: "AI tool read session context ok")
+            ? "Loaded session context (body truncated)."
+            : "Loaded session context."
         return AIToolExecutionResult(toolCall: updated, outputText: summary)
     }
 
@@ -180,6 +180,7 @@ extension AIToolService {
             ids.append(contentsOf: Self.parseStringArray(arr))
         }
 
+        for (index, name) in ids.enumerated() { ids[index] = await contextNoteService.id(of: name)?.uuidString ?? name }
         let outcome = await contextNoteService.deleteFromTool(ids: ids)
 
         var updated = call
@@ -194,8 +195,8 @@ extension AIToolService {
         ])
 
         let outputText = outcome.deleted
-            ? String(format: NSLocalizedString("已删除 %d 条会话上下文。", comment: "AI tool delete session context success"), outcome.deletedCount)
-            : String(format: NSLocalizedString("未删除会话上下文：%@", comment: "AI tool delete session context failure"), outcome.reason)
+            ? String(format: "Removed %d session context entries.", outcome.deletedCount)
+            : String(format: "Couldn't remove session context: %@", outcome.reason)
         return AIToolExecutionResult(toolCall: updated, outputText: outputText)
     }
 }

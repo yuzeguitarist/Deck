@@ -1,7 +1,7 @@
 ---
 name: smart-rule-writer
 description: Guidance for creating Deck Smart Rules with supported conditions, actions, and automation safety boundaries.
-when_to_use: Use when the user wants to create or revise a Deck Smart Rule, translate natural-language automation into Deck's supported condition/action schema, understand AI automation or script-plugin actions inside rules, or decide whether a Smart Rule is more appropriate than a script plugin. Examples: "帮我写一个智能规则", "把这个自动化做成 Smart Rule", "这个需求该用智能规则还是脚本插件", "给我生成 generate_smart_rule 参数".
+when_to_use: Use when the user wants to create or revise a Deck Smart Rule, translate natural-language automation into Deck's supported condition/action schema, understand AI automation or script-plugin actions inside rules, or decide whether a Smart Rule is more appropriate than a script plugin. Examples: "Write a smart rule for me", "Turn this automation into a smart rule", "Should this be a smart rule or a script plugin?", "Give me the parameters for generate_smart_rule".
 allowed-tools:
   - list_script_plugins
   - read_script_plugin
@@ -135,7 +135,7 @@ Avoid vague conditions like:
 
 ```json
 {
-  "rule_name": "检测 API Key",
+  "rule_name": "Tag API keys",
   "is_enabled": true,
   "condition_logic": "all",
   "conditions": [
@@ -153,7 +153,7 @@ Avoid vague conditions like:
 
 ```json
 {
-  "rule_name": "格式化来自 Xcode 的 JSON",
+  "rule_name": "Format JSON from Xcode",
   "is_enabled": true,
   "condition_logic": "all",
   "conditions": [

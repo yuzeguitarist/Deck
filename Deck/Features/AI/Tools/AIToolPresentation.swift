@@ -5,7 +5,7 @@ import Foundation
 /// How a tool call reads to the person, in the chat window and in deckclip.
 struct AIToolPresentation {
     enum State: String {
-        case running, done, failed, denied
+        case running, done, failed, denied, stopped
     }
 
     let symbol: String
@@ -27,15 +27,18 @@ struct AIToolPresentation {
         } else if succeeded {
             state = .done
         } else {
-            state = result?["denied"] == .bool(true) ? .denied : .failed
+            state = result?["denied"] == .bool(true) ? .denied : result?["stopped"] == .bool(true) ? .stopped : .failed
         }
         switch state {
         case .running:
             outcome = nil
         case .denied:
             outcome = NSLocalizedString("已拒绝", comment: "AI tool outcome: the person said no")
+        case .stopped:
+            outcome = NSLocalizedString("已停止", comment: "AI chat: the answer was stopped before its end")
         case .failed:
-            outcome = result?["error"]?.stringValue.map(Self.oneLine)
+            // Error texts are written for the model. They are shown only in the expanded result.
+            outcome = NSLocalizedString("无法完成", comment: "AI tool outcome: it failed")
         case .done:
             outcome = result?["count"]?.intValue.map {
                 String(format: NSLocalizedString("%lld 条", comment: "AI tool outcome: number of results"), $0)
@@ -46,13 +49,13 @@ struct AIToolPresentation {
     private static func name(of tool: String) -> (String, String) {
         switch tool {
         case "search_clipboard": return ("magnifyingglass", NSLocalizedString("搜索剪贴板", comment: "AI tool name"))
-        case "read_clipboard": return ("doc.text.magnifyingglass", NSLocalizedString("读取剪贴板内容", comment: "AI tool name"))
-        case "clipboard_stats": return ("chart.bar", NSLocalizedString("统计剪贴板", comment: "AI tool name"))
-        case "write_clipboard": return ("square.and.pencil", NSLocalizedString("写入剪贴板历史", comment: "AI tool name"))
-        case "update_clipboard": return ("tag", NSLocalizedString("整理剪贴板", comment: "AI tool name"))
-        case "delete_clipboard": return ("trash", NSLocalizedString("删除剪贴板内容", comment: "AI tool name"))
-        case "copy_to_pasteboard": return ("doc.on.clipboard", NSLocalizedString("放到剪贴板", comment: "AI tool name: copy to the system clipboard"))
-        case "queue_clipboard": return ("list.number", NSLocalizedString("加入粘贴队列", comment: "AI tool name"))
+        case "read_clipboard": return ("doc.text.magnifyingglass", NSLocalizedString("读取剪贴板记录", comment: "AI tool name"))
+        case "clipboard_stats": return ("chart.bar", NSLocalizedString("统计剪贴板记录", comment: "AI tool name"))
+        case "write_clipboard": return ("square.and.pencil", NSLocalizedString("保存到剪贴板历史", comment: "AI tool name"))
+        case "update_clipboard": return ("tag", NSLocalizedString("更新剪贴板记录", comment: "AI tool name"))
+        case "delete_clipboard": return ("trash", NSLocalizedString("删除剪贴板记录", comment: "AI tool name"))
+        case "copy_to_pasteboard": return ("doc.on.clipboard", NSLocalizedString("复制到剪贴板", comment: "AI tool name: copy to the system clipboard"))
+        case "queue_clipboard": return ("list.number", NSLocalizedString("添加到粘贴队列", comment: "AI tool name"))
         case "transform_text": return ("wand.and.rays", NSLocalizedString("转换文本", comment: "AI tool name"))
         case "list_tags": return ("tag", NSLocalizedString("查看标签", comment: "AI tool name"))
         case "list_templates": return ("square.stack", NSLocalizedString("查看模版", comment: "AI tool name"))
@@ -68,12 +71,14 @@ struct AIToolPresentation {
         case "generate_smart_rule": return ("gearshape.2", NSLocalizedString("新建智能规则", comment: "AI tool name"))
         case "modify_smart_rule": return ("gearshape.2", NSLocalizedString("修改智能规则", comment: "AI tool name"))
         case "delete_smart_rule": return ("trash", NSLocalizedString("删除智能规则", comment: "AI tool name"))
-        case "record_memory": return ("brain", NSLocalizedString("记住", comment: "AI tool name: save a memory"))
-        case "delete_memory": return ("brain", NSLocalizedString("忘记", comment: "AI tool name: delete a memory"))
-        case "save_session_context": return ("tray.and.arrow.down", NSLocalizedString("保存上下文", comment: "AI tool name"))
-        case "read_session_context": return ("tray.and.arrow.up", NSLocalizedString("读取上下文", comment: "AI tool name"))
-        case "delete_session_context": return ("trash", NSLocalizedString("删除上下文", comment: "AI tool name"))
-        case "read_skill_detail": return ("book", NSLocalizedString("查阅指南", comment: "AI tool name: read a built-in guide"))
+        case "record_memory": return ("brain", NSLocalizedString("保存记忆", comment: "AI tool name: save a memory"))
+        case "delete_memory": return ("brain", NSLocalizedString("删除记忆", comment: "AI tool name: delete a memory"))
+        case "save_session_context": return ("tray.and.arrow.down", NSLocalizedString("保存工作笔记", comment: "AI tool name"))
+        case "read_session_context": return ("tray.and.arrow.up", NSLocalizedString("读取工作笔记", comment: "AI tool name"))
+        case "delete_session_context": return ("trash", NSLocalizedString("删除工作笔记", comment: "AI tool name"))
+        case "read_skill_detail": return ("book", NSLocalizedString("读取指南", comment: "AI tool name: read a built-in guide"))
+        case "look_in_folder": return ("folder", NSLocalizedString("读取文件夹", comment: "AI tool name: look into an attached folder"))
+        case "run_script": return ("curlybraces", NSLocalizedString("运行脚本", comment: "AI tool name: run a script that uses other tools"))
         case "web_search": return ("globe", NSLocalizedString("搜索网页", comment: "AI tool name"))
         case "web_fetch": return ("globe", NSLocalizedString("读取网页", comment: "AI tool name"))
         default: return ("wrench.and.screwdriver", tool)
@@ -81,11 +86,19 @@ struct AIToolPresentation {
     }
 
     private static func detail(of call: AIToolCall) -> String? {
+        if let steps = call.steps {
+            var parts: [(title: String, times: Int)] = []
+            for title in steps.map({ name(of: $0.tool).1 }) {
+                if parts.last?.title == title { parts[parts.count - 1].times += 1 } else { parts.append((title, 1)) }
+            }
+            let shown = parts.prefix(4).map { $0.times > 1 ? "\($0.title) ×\($0.times)" : $0.title }.joined(separator: " → ")
+            return parts.count > 4 ? shown + " …" : shown.isEmpty ? nil : shown
+        }
         if let clips = clips(of: call), let first = clips.first {
             return oneLine(first) + (clips.count > 1 ? " +\(clips.count - 1)" : "")
         }
         let keys = [
-            "query", "rule_query", "url", "plugin_name", "rule_name", "existing_rule_name", "title", "tag", "library",
+            "find", "path", "query", "rule_query", "url", "plugin_name", "rule_name", "existing_rule_name", "title", "tag", "library",
             "memory", "operation", "text", "skill_id", "plugin_id", "rule_id"
         ]
         for key in keys {

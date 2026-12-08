@@ -5,11 +5,12 @@ import Foundation
 extension AIToolService {
     /// Whether the tool may go on: the permission mode lets it, the person allowed it for this chat
     /// before, or says yes now. Without anyone to ask, the answer is no.
-    func mayRun(_ call: AIToolCall, risk: AIToolRisk) async -> Bool {
+    /// `scope` limits an approval for the chat, for example to one host.
+    func mayRun(_ call: AIToolCall, risk: AIToolRisk, scope: String? = nil) async -> Bool {
         guard !Task.isCancelled else { return false }
         let context = currentExecutionContext
         guard (context?.permissions ?? .ask).asks(before: risk) else { return true }
-        if let chat = context?.conversationID, toolsAllowedInChat[chat]?.contains(call.tool) == true { return true }
+        if let chat = context?.conversationID, toolsAllowedInChat[chat]?.contains(call.tool + (scope ?? "")) == true { return true }
         var handler = context?.approvalHandler
         #if DEBUG
         if context == nil { handler = approvalHandler }
@@ -18,7 +19,7 @@ extension AIToolService {
         let answer = await handler(call)
         guard answer != .deny, !Task.isCancelled else { return false }
         if answer == .allowForChat, let chat = context?.conversationID {
-            toolsAllowedInChat[chat, default: []].insert(call.tool)
+            toolsAllowedInChat[chat, default: []].insert(call.tool + (scope ?? ""))
         }
         return true
     }

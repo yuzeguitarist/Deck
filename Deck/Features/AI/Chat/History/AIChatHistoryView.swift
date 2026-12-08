@@ -47,7 +47,7 @@ struct AIChatHistoryView: View {
         .mask(fade)
         .overlay {
             if history.groups.isEmpty, !history.isLoading {
-                Text(history.query.isEmpty ? NSLocalizedString("暂无对话", comment: "AI chat history: there are no chats")
+                Text(history.query.isEmpty ? NSLocalizedString("没有对话", comment: "AI chat history: there are no chats")
                      : NSLocalizedString("没有结果", comment: "AI chat history: nothing matches the search"))
                     .font(.system(size: 13))
                     .foregroundStyle(AIChatColors.tertiary)
@@ -116,7 +116,7 @@ private struct AIChatHistoryRow: View {
     @FocusState private var isNaming: Bool
 
     var body: some View {
-        let isShown = model.thread.conversation?.id == chat.id
+        let isShown = model.shownChat == chat.id
         let isNamed = model.history.renamed == chat.id
         HStack(spacing: 6) {
             if isNamed {
@@ -142,7 +142,7 @@ private struct AIChatHistoryRow: View {
                     AIChatIconButton(
                         symbol: "trash",
                         tip: AIChatTip(
-                            NSLocalizedString("删除", comment: "Delete"), detail: NSLocalizedString("几秒内可以撤销", comment: "AI chat tip: a chat that is deleted can be brought back")
+                            NSLocalizedString("删除", comment: "Delete"), detail: NSLocalizedString("删除后可立即撤销", comment: "AI chat tip: a chat that is deleted can be brought back")
                         ),
                         size: 24, symbolSize: 11.5, isDestructive: true
                     ) { model.delete(chat) }
@@ -182,8 +182,8 @@ private struct AIChatHistoryRow: View {
 
     private var status: String {
         switch model.activity(in: chat) {
-        case .answering: return NSLocalizedString("正在回答", comment: "AI chat: the answer has not begun, for VoiceOver")
-        case .asking: return NSLocalizedString("等你确认", comment: "AI chat: a chat that waits for a yes or no")
+        case .answering: return NSLocalizedString("正在回复", comment: "AI chat: the answer has not begun, for VoiceOver")
+        case .asking: return NSLocalizedString("等待确认", comment: "AI chat: a chat that waits for a yes or no")
         case nil: return ""
         }
     }

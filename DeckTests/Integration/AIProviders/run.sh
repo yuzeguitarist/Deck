@@ -23,7 +23,7 @@ swiftc -swift-version 5 -parse-as-library \
     Deck/Features/AI/Providers/ChatGPTProvider+Streaming.swift \
     Deck/Features/AI/Providers/OpenAIAPIProvider.swift \
     Deck/Features/AI/Providers/OllamaProvider.swift \
-    Deck/Features/AI/Tools/AIToolExecutionResult.swift \
+    Deck/Features/AI/Tools/AIToolExecutionResult.swift Deck/Features/AI/Tools/AIToolResultText.swift Deck/Features/AI/Tools/AIToolRound.swift Deck/Features/AI/Providers/AIConnection.swift \
     DeckTests/Integration/AIProviders/TestSupport.swift DeckTests/Integration/AIProviders/ContextTests.swift \
     DeckTests/Integration/AIProviders/PictureTests.swift DeckTests/Integration/AIProviders/RegressionTests.swift \
     -o "$test_dir/ai-provider-tests"

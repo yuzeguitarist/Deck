@@ -35,19 +35,19 @@ enum AIOAuthError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notLoggedIn:
-            return NSLocalizedString("ChatGPT 未登录，请先完成登录授权。", comment: "OAuth error: ChatGPT not logged in")
+            return NSLocalizedString("未登录 ChatGPT。请在 AI 设置中登录。", comment: "OAuth error: ChatGPT not logged in")
         case .loginCancelled:
             return NSLocalizedString("登录已取消。", comment: "OAuth error: login cancelled")
         case .loginInProgress:
-            return NSLocalizedString("登录流程正在进行中，请稍候。", comment: "OAuth error: login in progress")
+            return NSLocalizedString("正在登录。请在浏览器中完成登录。", comment: "OAuth error: login in progress")
         case .browserOpenFailed:
-            return NSLocalizedString("无法打开浏览器，请手动复制链接登录。", comment: "OAuth error: browser open failed")
-        case .authorizationFailed(let reason):
-            return String(format: NSLocalizedString("登录失败：%@", comment: "OAuth error: authorization failed"), reason)
-        case .refreshFailed(let reason):
-            return String(format: NSLocalizedString("刷新登录状态失败：%@", comment: "OAuth error: refresh failed"), reason)
+            return NSLocalizedString("无法打开浏览器。请检查默认浏览器，然后重试。", comment: "OAuth error: browser open failed")
+        case .authorizationFailed:
+            return NSLocalizedString("无法登录 ChatGPT。请重试。", comment: "OAuth error: authorization failed")
+        case .refreshFailed:
+            return NSLocalizedString("无法更新 ChatGPT 登录状态。请检查网络连接，或重新登录。", comment: "OAuth error: refresh failed")
         case .invalidTokenFile:
-            return NSLocalizedString("登录状态文件损坏，请重新登录。", comment: "OAuth error: invalid token file")
+            return NSLocalizedString("登录信息已损坏。请重新登录。", comment: "OAuth error: invalid token file")
         }
     }
 }

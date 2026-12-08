@@ -16,6 +16,7 @@ extension AIChatStage {
         try await placing()
         try await resizing()
         try await composing()
+        try await opening()
         try await keys()
         try await attaching()
         try await seeing()
@@ -23,11 +24,12 @@ extension AIChatStage {
         try await tipping()
         try await hiding()
         try await managingHistory()
+        try await switching()
         try await longChat()
         try await narrow()
     }
 
-    private func expect(_ condition: Bool, _ what: @autoclosure () -> String, line: UInt = #line) throws {
+    func expect(_ condition: Bool, _ what: @autoclosure () -> String, line: UInt = #line) throws {
         guard !condition else { return }
         throw AIChatWindowCheck.Failure(description: "line \(line): \(what())")
     }
@@ -566,6 +568,52 @@ extension AIChatStage {
             }
             try expect(steps > 4, "\(what) took \(steps) frames")
         }
+    }
+
+    /// What a tool returned unrolls below its line, which stays under the pointer, and rolls up again.
+    private func opening() async throws {
+        startOver()
+        AIChatMotion.isOff = false
+        defer { AIChatMotion.isOff = true }
+        let output = AIJSONValue.object(["ok": .bool(true), "text": .string((1...40).map { "opened \($0)" }.joined(separator: "\n"))])
+        standIn.script = [.call(AIToolCall(tool: "read_clipboard", parameters: [:], result: output)), .text(String(repeating: "一行回答。\n\n", count: 14))]
+        write("打开工具")
+        model.submit()
+        try await answered()
+        try await settle(600)
+        guard let bubble = texts.last(where: { $0.string == "打开工具" }) else { throw AIChatWindowCheck.Failure(description: "the message is not shown") }
+        func opened() -> NSView? { texts.last { $0.string.contains("opened 40") } }
+        let end = place(of: bubble)
+        // At the end of the conversation, and with all the room there is below the line.
+        for hasRoom in [false, true] {
+            if hasRoom {
+                model.scroller?.page(-1)
+                try await settle(300)
+            }
+            let before = place(of: bubble)
+            for isOpening in [true, false] {
+                var last = place(of: bubble).minY
+                try await openTool(after: "打开工具")
+                for _ in 0..<30 {
+                    let now = place(of: bubble).minY
+                    try expect(isOpening ? now >= last - 1 : now <= last + 1, "the line goes back and forth: \(last) → \(now)")
+                    last = now
+                    try await settle(16)
+                }
+                if isOpening {
+                    guard let opened = opened() else { throw AIChatWindowCheck.Failure(description: "the tool does not open") }
+                    let visible = opened.visibleRect.height
+                    try expect(visible > 180, "only \(visible) of what was opened is in sight")
+                    if hasRoom { try expect(abs(last - before.minY) <= 1, "the line moved by \(last - before.minY)") }
+                } else {
+                    try expect(opened() == nil, "what was closed is still there")
+                    try expect(abs(last - before.minY) <= 1, "closed, the line is \(last - before.minY) away")
+                }
+            }
+        }
+        model.scrollToEnd()
+        try await settle(600)
+        try expect(abs(place(of: bubble).minY - end.minY) <= 1, "the end is not where it was")
     }
 
     /// The attachments are pushed sideways and come back by themselves, in one go.

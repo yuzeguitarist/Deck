@@ -129,10 +129,10 @@ extension AIPluginGeneratorService {
         let firstLine = lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let lastLine = lines.last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard firstLine == "*** Begin Patch" else {
-            throw AIPluginGeneratorError.invalidPatchFormat("首行必须是 *** Begin Patch")
+            throw AIPluginGeneratorError.invalidPatchFormat("the first line must be *** Begin Patch")
         }
         guard lastLine == "*** End Patch" else {
-            throw AIPluginGeneratorError.invalidPatchFormat("末行必须是 *** End Patch")
+            throw AIPluginGeneratorError.invalidPatchFormat("the last line must be *** End Patch")
         }
 
         var operations: [AIPluginPatchOperation] = []
@@ -150,13 +150,13 @@ extension AIPluginGeneratorService {
             if let rawPath = value(afterPrefix: "*** Update File: ", in: trimmed) {
                 let path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !path.isEmpty else {
-                    throw AIPluginGeneratorError.invalidPatchFormat("Update File 缺少路径")
+                    throw AIPluginGeneratorError.invalidPatchFormat("Update File has no path")
                 }
                 index += 1
 
                 if index < endIndex,
                    lines[index].trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("*** Move to: ") {
-                    throw AIPluginGeneratorError.invalidPatchFormat("暂不支持 *** Move to")
+                    throw AIPluginGeneratorError.invalidPatchFormat("*** Move to is not supported")
                 }
 
                 var hunks: [AIPluginPatchHunk] = []
@@ -175,7 +175,7 @@ extension AIPluginGeneratorService {
                     if hasContextMarker {
                         index += 1
                     } else if !hunks.isEmpty {
-                        throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) 缺少 @@ 区块头")
+                        throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) has no @@ line before its changes")
                     }
 
                     var oldLines: [String] = []
@@ -206,7 +206,7 @@ extension AIPluginGeneratorService {
                         }
 
                         guard let marker = diffLine.first else {
-                            throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) 存在空白差异行")
+                            throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) has an empty line; unchanged empty lines begin with a space")
                         }
                         let payload = String(diffLine.dropFirst())
 
@@ -220,7 +220,7 @@ extension AIPluginGeneratorService {
                             oldLines.append(payload)
                         default:
                             throw AIPluginGeneratorError.invalidPatchFormat(
-                                "Update File \(path) 的差异行必须以空格/+/-开头"
+                                "every changed line of Update File \(path) must begin with a space, + or -"
                             )
                         }
 
@@ -229,13 +229,13 @@ extension AIPluginGeneratorService {
                     }
 
                     guard parsedAnyLine else {
-                        throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) 的 hunk 为空")
+                        throw AIPluginGeneratorError.invalidPatchFormat("a hunk of Update File \(path) is empty")
                     }
                     hunks.append(AIPluginPatchHunk(oldLines: oldLines, newLines: newLines))
                 }
 
                 guard !hunks.isEmpty else {
-                    throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) 缺少任何变更")
+                    throw AIPluginGeneratorError.invalidPatchFormat("Update File \(path) changes nothing")
                 }
                 operations.append(.update(path: path, hunks: hunks))
                 continue
@@ -244,7 +244,7 @@ extension AIPluginGeneratorService {
             if let rawPath = value(afterPrefix: "*** Add File: ", in: trimmed) {
                 let path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !path.isEmpty else {
-                    throw AIPluginGeneratorError.invalidPatchFormat("Add File 缺少路径")
+                    throw AIPluginGeneratorError.invalidPatchFormat("Add File has no path")
                 }
                 index += 1
 
@@ -255,14 +255,14 @@ extension AIPluginGeneratorService {
                         break
                     }
                     guard current.hasPrefix("+") else {
-                        throw AIPluginGeneratorError.invalidPatchFormat("Add File \(path) 的每行都必须以 + 开头")
+                        throw AIPluginGeneratorError.invalidPatchFormat("every line of Add File \(path) must begin with +")
                     }
                     contentLines.append(String(current.dropFirst()))
                     index += 1
                 }
 
                 guard !contentLines.isEmpty else {
-                    throw AIPluginGeneratorError.invalidPatchFormat("Add File \(path) 不能为空")
+                    throw AIPluginGeneratorError.invalidPatchFormat("Add File \(path) is empty")
                 }
                 operations.append(.add(path: path, content: contentLines.joined(separator: "\n") + "\n"))
                 continue
@@ -271,18 +271,18 @@ extension AIPluginGeneratorService {
             if let rawPath = value(afterPrefix: "*** Delete File: ", in: trimmed) {
                 let path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !path.isEmpty else {
-                    throw AIPluginGeneratorError.invalidPatchFormat("Delete File 缺少路径")
+                    throw AIPluginGeneratorError.invalidPatchFormat("Delete File has no path")
                 }
                 operations.append(.delete(path: path))
                 index += 1
                 continue
             }
 
-            throw AIPluginGeneratorError.invalidPatchFormat("未知补丁段落：\(trimmed)")
+            throw AIPluginGeneratorError.invalidPatchFormat("unknown part of the patch: \(trimmed)")
         }
 
         guard !operations.isEmpty else {
-            throw AIPluginGeneratorError.invalidPatchFormat("补丁为空")
+            throw AIPluginGeneratorError.invalidPatchFormat("the patch is empty")
         }
         return operations
     }

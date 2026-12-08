@@ -115,6 +115,7 @@ struct AIProviderRegressionTests {
             switch event {
             case .textDelta(let text): events.append("delta:" + text)
             case .toolCall(let call): events.append("tool:" + call.id)
+            case .toolRound: break
             case .done(let message): events.append("done:" + message.content.text)
             default: throw TestFailure.failed("Unexpected Ollama event")
             }
@@ -154,6 +155,7 @@ struct AIProviderRegressionTests {
             switch event {
             case .textDelta(let text): events.append("delta:" + text)
             case .toolCall(let call): events.append("tool:" + call.id)
+            case .toolRound: break
             case .done(let message):
                 events.append("done:" + message.content.text)
                 try expect(message.content.reasoningContent == "final", "Chat Completions preserves trimmed final reasoning")
@@ -175,7 +177,7 @@ struct AIProviderRegressionTests {
                 if case .textDelta(let text) = event { deltas.append(text) }
             }
             throw TestFailure.failed("Chat Completions resumed after a visible delta and retryable error")
-        } catch AIProviderError.invalidResponse(let reason) {
+        } catch AIProviderError.service(let reason) {
             try expect(attempts == 1 && deltas == [" "] && reason.contains("Provider returned error"), "Chat Completions never retries an attempt after emitting even whitespace")
         }
     }
@@ -227,6 +229,80 @@ struct AIProviderRegressionTests {
         let repeated = (bodies[1]["messages"] as? [[String: Any]])?[3]["content"] as? [[String: Any]] ?? []
         try expect(repeated.first?["thinking"] as? String == "Let me see" && repeated.first?["signature"] as? String == "c2ln", "Reasoning goes back as it came")
         try expect(repeated.last?["type"] as? String == "tool_use", "Followed by the call")
+    }
+
+    /// What a tool returned is written out without the weight of JSON, and the same way every time.
+    static func checkResultText() throws {
+        let found = AIJSONValue.object(["ok": .bool(true), "count": .number(2), "more": .bool(true), "items": .array([
+            .object(["item_id": .number(7), "app": .string("Mail"), "snippet": .string("Invoice B42\n1,280.00 EUR")]),
+            .object(["item_id": .number(3), "app": .string("Notes, old"), "snippet": .string("Call back")])
+        ])])
+        try expect(AIToolResultText(found).text == """
+            more: true
+            items:
+            ## item_id: 7, app: Mail
+            Invoice B42
+            1,280.00 EUR
+            ## item_id: 3, app: "Notes, old"
+            Call back
+            """, "Rows as text:\n\(AIToolResultText(found).text)")
+        try expect(AIToolResultText(.object(["ok": .bool(true)])).text == "Done.", "Nothing more to say")
+        try expect(AIToolResultText(.object(["ok": .bool(true), "text": .string("all")])).text == "all", "One text is that text")
+        try expect(AIToolResultText(.object(["items": .array([])])).text == "items: none", "Nothing found is said")
+        try expect(AIToolResultText(.object(["ok": .bool(true), "text": .string("")])).text == "Empty.", "So is an empty text")
+
+        // A service refuses a call without its output, and arguments that were cut off.
+        let calls = [AIToolCall(id: "a", tool: "read", parameters: [:], arguments: #"{"query": "inv"#), AIToolCall(id: "b", tool: "read", parameters: [:])]
+        let chat: [AIMessage] = [.user(text: "Hi"), .assistant(text: "", toolCalls: calls), .tool(toolCallId: "a", text: "")]
+        let items = ChatGPTProvider.shared.buildResponsesInput(from: chat).inputItems
+        func ids(_ type: String) -> Set<String> { Set(items.filter { $0["type"] as? String == type }.compactMap { $0["call_id"] as? String }) }
+        try expect(ids("function_call") == ["a", "b"] && ids("function_call_output") == ["a", "b"], "Every call has its output")
+        try expect(items.contains { $0["call_id"] as? String == "a" && $0["arguments"] as? String == "{}" }, "Broken arguments are left out: \(items)")
+    }
+
+    /// While a message is being written a connection is opened once, without the key, and Ollama loads its model.
+    static func checkPreparation(session: URLSession, ollama: OllamaProvider) async throws {
+        var requests: [URLRequest] = []
+        FixtureURLProtocol.handler = { request in
+            requests.append(request)
+            return (200, "application/json", "{}")
+        }
+        for _ in 0..<2 { await AnthropicProvider(session: session).prepare() }
+        try expect(requests.map(\.httpMethod) == ["HEAD"] && requests[0].url?.path == "/", "One connection: \(requests)")
+        try expect(requests[0].value(forHTTPHeaderField: "x-api-key") == nil, "Opened without the key")
+        var loading: [String: Any] = [:]
+        FixtureURLProtocol.handler = { request in
+            loading = try jsonBody(request)
+            return (200, "application/json", "{}")
+        }
+        await ollama.prepare()
+        try expect((loading["messages"] as? [Any])?.isEmpty == true, "No messages load the model")
+        try expect((loading["options"] as? [String: Any])?["num_ctx"] as? Int == ollama.contextWindowSize, "With the context it will have")
+    }
+
+    /// Tools that only read begin while the model writes, up to the first that changes something.
+    static func checkEarlyTools(session: URLSession) async throws {
+        var rounds = 0
+        FixtureURLProtocol.handler = { _ in
+            rounds += 1
+            guard rounds == 1 else {
+                return (200, "text/event-stream", #"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done"}}"# + "\n\n")
+            }
+            let names = ["read_one", "read_two", "change", "read_three"]
+            let frames = names.enumerated().flatMap { index, name in [
+                #"data: {"type":"content_block_start","index":\#(index),"content_block":{"type":"tool_use","id":"\#(name)","name":"\#(name)","input":{}}}"#,
+                #"data: {"type":"content_block_delta","index":\#(index),"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+                #"data: {"type":"content_block_stop","index":\#(index)}"#
+            ] }
+            return (200, "text/event-stream", frames.map { $0 + "\n\n" }.joined())
+        }
+        var order: [String] = []
+        let tool = AIToolDefinition(name: "read_one", description: "Read")
+        for try await event in AnthropicProvider(session: session).sendMessage(messages: [.user(text: "Go")], tools: [tool], stream: true) {
+            if case .toolCall(let call) = event { order.append(call.id) }
+        }
+        try expect(Set(AIToolService.shared.early) == ["read_one", "read_two"], "Reading begins early: \(AIToolService.shared.early)")
+        try expect(order == ["read_one", "read_two", "change", "read_three"] && rounds == 2, "Every tool runs once")
     }
 
     static func checkContextErrors() throws {
@@ -440,12 +516,15 @@ struct AIProviderRegressionTests {
         let anthropicFrames = deltas.map { "event: content_block_delta\r\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\($0)\"}}" }
         try await expectStreamFraming(AnthropicProvider(session: session), contentType: "text/event-stream", body: anthropicFrames.joined(separator: "\r\n\r\n"), deltas: deltas)
         try await checkAnthropicRounds(session: session)
+        try await checkEarlyTools(session: session)
         try checkContextErrors()
+        try checkResultText()
 
         let ndjson = "{\"message\":{\"content\":\"\(first)\"},\"done\":false}\r\n\r\n{\"message\":{\"content\":\"\(second)\"},\"done\":true}"
         let ollama = OllamaProvider(session: session)
         try await expectStreamFraming(ollama, contentType: "application/x-ndjson", body: ndjson, deltas: deltas)
         try await expectOllamaRoundText(ollama)
+        try await checkPreparation(session: session, ollama: ollama)
 
         try await expectIndependentStreamCancellation(apiProvider)
         print("Passed \(checks) AI provider regression checks")

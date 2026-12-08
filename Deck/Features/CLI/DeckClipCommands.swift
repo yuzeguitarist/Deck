@@ -38,12 +38,12 @@ enum DeckClipCommands {
     static func requireHistoryAccess() async throws {
         guard DeckUserDefaults.securityModeEnabled else { return }
         let reason = NSLocalizedString(
-            "验证身份以允许 DeckClip 读取剪贴板历史", comment: "DeckClip socket authentication reason for reading clipboard history")
+            "读取剪贴板历史", comment: "DeckClip socket authentication reason for reading clipboard history")
         guard await SecurityService.shared.authenticate(reason: reason) else {
             throw DeckClipRefusal(
                 code: "AUTHENTICATION_REQUIRED",
                 message: NSLocalizedString(
-                    "需要验证身份后才能读取剪贴板历史", comment: "DeckClip socket error: clipboard history read requires authentication")
+                    "若要读取剪贴板历史，请验证身份。", comment: "DeckClip socket error: clipboard history read requires authentication")
             )
         }
     }

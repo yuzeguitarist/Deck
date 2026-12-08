@@ -6,25 +6,9 @@ struct AIToolExecutionResult: Sendable {
     var toolCall: AIToolCall
     var outputText: String
 
-    /// What a model reads back: the structured result as JSON when there is one, else the text.
+    /// What a model reads back: the structured result when there is one, else the text.
     nonisolated var modelText: String {
-        guard let result = toolCall.result else { return outputText }
-        switch result {
-        case .string(let value):
-            return value
-        case .number(let value):
-            return value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let object = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(object),
-                  let data = try? JSONSerialization.data(withJSONObject: object),
-                  let text = String(data: data, encoding: .utf8) else { return outputText }
-            return text
-        }
+        toolCall.resultText ?? outputText
     }
 
     /// Whether the call was refused or reported failure.

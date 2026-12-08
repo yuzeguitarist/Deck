@@ -95,10 +95,8 @@ final class AIChatAnswer: Identifiable {
         finishText()
         status = nil
         messageIDs = Set(messages.map(\.id))
-        // A tool that was running when the answer was stopped did not finish.
-        if state == .interrupted {
-            parts.removeAll { if case .tool(let call) = $0 { call.result == nil && call.approved == nil } else { false } }
-        }
+        // Removes tool calls that were interrupted by a stop or a resend.
+        parts.removeAll { if case .tool(let call) = $0 { call.result == nil && call.approved == nil } else { false } }
         self.state = state
     }
 

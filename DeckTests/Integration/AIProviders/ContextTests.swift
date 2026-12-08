@@ -48,9 +48,24 @@ enum ContextTests {
         let short = chat(turns: 2, result: 400)
         let shortened = try await compactor(window: 200_000, Model("Summary")).shortened(short) {}
         try expect(shortened == nil, "A short chat stays as it is")
-        let sent = AICompactService.messages(for: short, instructions: "Help.", context: "Today is Monday.")
+        var told = short
+        told.messages[4].content.context = "Today is Monday."
+        let sent = AICompactService.messages(for: told, instructions: "Help.")
         try expect(sent.count == short.messages.count + 1 && sent[0].content.text == "Help.", "All of it is sent")
-        try expect(sent[5].content.text.contains("Today is Monday.") && sent[1].content.text == short.messages[0].content.text, "What changes each turn goes with the newest message")
+        try expect(sent[5].content.text.contains("Today is Monday.") && sent[1].content.text == short.messages[0].content.text, "What Deck adds goes with its message")
+        told.append(.assistant(text: "Done"))
+        told.append(.user(text: "And now?"))
+        let later = AICompactService.messages(for: told, instructions: "Help.")
+        try expect(later.prefix(sent.count).map(\.content.text) == sent.map(\.content.text), "And stays with it, so that a service knows the chat again")
+
+        // Said, called, returned: as in the answer it is from.
+        let call = AIToolCall(id: "1", tool: "search_clipboard", parameters: ["query": .string("a")], arguments: #"{ "query": "a" }"#)
+        let round: [AIMessage] = [.user(text: "Find a"), .assistant(text: "Let me look."), .assistant(text: "", toolCalls: [call, call]), .tool(toolCallId: "1", text: "x"), .tool(toolCallId: "1", text: "y")]
+        let openAI = AIMessage.joined(round).map { $0.openAIMessagePayload() }
+        let function = ((openAI[1]["tool_calls"] as? [[String: Any]])?.first?["function"] as? [String: Any])?["arguments"] as? String
+        try expect(openAI.count == 4 && openAI[1]["content"] as? String == "Let me look." && function == #"{ "query": "a" }"#, "What was said before a call goes with it")
+        let anthropic = AIMessage.anthropicPayloads(round)
+        try expect(anthropic.count == 3 && (anthropic[2]["content"] as? [Any])?.count == 2, "The results of a round are one message")
 
         let log = AIMessageAttachment(
             type: .text, displayText: "Log", fullContent: String(repeating: "line of a log file\n", count: 4_000), ocrText: nil, sourceItemId: nil)

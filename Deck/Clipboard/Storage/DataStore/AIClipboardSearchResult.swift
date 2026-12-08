@@ -3,4 +3,6 @@
 struct AIClipboardSearchResult {
     let items: [ClipboardItem]
     let usedMode: SearchMode
+    /// Whether matches were left out.
+    var hasMore = false
 }

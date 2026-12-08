@@ -26,7 +26,10 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     private var settling: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var hiddenAt = Date.distantPast
-    private var previousApp: NSRunningApplication?
+    /// The app the person used last, apart from this one.
+    private var previousApp: NSRunningApplication? {
+        didSet { model.targetApp = previousApp }
+    }
 
     /// A chat that was put away for longer than this is not the one to come back to.
     private static let chatLifetime: TimeInterval = 10 * 60
@@ -45,6 +48,19 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         model.onClose = { [weak self] in self?.hide(returnsFocus: $0) }
         model.onQuestion = { [weak self] in self?.appear() }
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    /// The window stays while the person works in other apps.
+    @objc private func appActivated(_ notification: Notification) {
+        remember(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+
+    /// The login window, the Dock and their like come to the front as well, but nobody works in them.
+    private func remember(_ app: NSRunningApplication?) {
+        guard let app, app.activationPolicy == .regular, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        previousApp = app
     }
 
     @available(*, unavailable)
@@ -63,7 +79,6 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         if !isShown {
             prepareToShow()
             AIAccountStore.shared.refreshAll()
-            if model.thread.isEmpty { AIService.shared.prepareAgentForNewChat() }
         }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -100,9 +115,8 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
 
     /// Everything before the window comes to the front: whose place it takes, which chat it shows and where.
     func prepareToShow(at time: Date = Date()) {
-        let front = NSWorkspace.shared.frontmostApplication
-        previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
-        model.targetApp = previousApp
+        if previousApp?.isTerminated == true { previousApp = nil }
+        remember(NSWorkspace.shared.frontmostApplication)
         expiry?.cancel()
         if time.timeIntervalSince(max(hiddenAt, model.thread.lastActivity)) > Self.chatLifetime { model.startAfresh() }
         isShown = true

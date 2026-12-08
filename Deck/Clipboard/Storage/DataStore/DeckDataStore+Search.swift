@@ -18,7 +18,7 @@ extension DeckDataStore {
         let normalizedKeyword = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTypeFilter = (typeFilter?.isEmpty == false) ? typeFilter : nil
         let normalizedTagId = tagId
-        let safeLimit = max(1, min(200, limit))
+        let safeLimit = max(1, min(1_000, limit))
 
         if normalizedKeyword.isEmpty {
             var filter: Expression<Bool>?
@@ -47,7 +47,7 @@ extension DeckDataStore {
                 (DeckUserDefaults.securityModeEnabled && (!ruleFilters.appNames.isEmpty || !ruleFilters.appNamesExclude.isEmpty))
             let scanLimit = needsInMemoryRuleFiltering
                 ? max(Const.pageSize * 200, safeLimit * 80)
-                : max(Const.pageSize, safeLimit * 2)
+                : max(Const.pageSize, min(safeLimit * 2, safeLimit + 100))
 
             let rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: nil)
             var results = await mapRowsToItems(rows)
@@ -59,7 +59,8 @@ extension DeckDataStore {
             let usedMode = preferredMode ?? .exact
             return AIClipboardSearchResult(
                 items: Array(results.prefix(safeLimit)),
-                usedMode: usedMode
+                usedMode: usedMode,
+                hasMore: results.count > safeLimit
             )
         }
 
@@ -74,7 +75,8 @@ extension DeckDataStore {
         if isExplicitRegex {
             modeChain = [.regex]
         } else if useAutoMode {
-            modeChain = [.semantic, .mixed, .exact]
+            // Semantic search returns only the best matches.
+            modeChain = safeLimit > Const.pageSize ? [.exact, .mixed, .semantic] : [.semantic, .mixed, .exact]
         } else if let preferredMode {
             modeChain = [preferredMode]
         } else {
@@ -83,7 +85,9 @@ extension DeckDataStore {
 
         var lastMode = modeChain.last ?? .exact
         for mode in modeChain {
-            let candidateLimit = defaultCandidateLimit(mode: mode, isExplicitRegex: isExplicitRegex)
+            // Filters run on the candidates, so more are fetched than requested.
+            let wanted = ruleFilters.isEmpty ? safeLimit + 1 : max(safeLimit + 1, 2_000)
+            let candidateLimit = max(defaultCandidateLimit(mode: mode, isExplicitRegex: isExplicitRegex), wanted)
             guard let matches = await searchKeywordResults(
                 keyword: normalizedKeyword,
                 searchPattern: searchPattern,
@@ -101,7 +105,8 @@ extension DeckDataStore {
             if !results.isEmpty {
                 return AIClipboardSearchResult(
                     items: Array(results.prefix(safeLimit)),
-                    usedMode: mode
+                    usedMode: mode,
+                    hasMore: results.count > safeLimit || matches.isCut
                 )
             }
         }
@@ -565,9 +570,10 @@ extension DeckDataStore {
         }
         await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
         guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
+        let isCut = results.count >= candidateLimit
         if !ruleFilters.isEmpty {
             results = ruleFilters.apply(to: results)
         }
-        return KeywordResults(items: results)
+        return KeywordResults(items: results, isCut: isCut)
     }
 }

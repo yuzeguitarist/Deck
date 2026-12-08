@@ -9,6 +9,8 @@ nonisolated enum AIAttachmentType: String, Codable, Sendable, Equatable {
     case color
     /// The picture itself for models that can see it, and the text in it for the others.
     case picture = "image_ocr"
+    /// A folder the model can read. The attachment stores its path and an overview of its contents.
+    case folder
 }
 
 nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
@@ -20,6 +22,8 @@ nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
     var ocrText: String?
     var sourceItemId: String?
     var picture: AIPicture?
+    /// Path of an attached folder.
+    var path: String?
 
     init(
         type: AIAttachmentType,
@@ -27,7 +31,8 @@ nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
         fullContent: String,
         ocrText: String?,
         sourceItemId: String?,
-        picture: AIPicture? = nil
+        picture: AIPicture? = nil,
+        path: String? = nil
     ) {
         self.type = type
         self.displayText = displayText
@@ -35,6 +40,7 @@ nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
         self.ocrText = ocrText.map(Self.limitedFullContent)
         self.sourceItemId = sourceItemId
         self.picture = picture
+        self.path = path
     }
 
     /// Whether the model gets the picture itself.
@@ -53,7 +59,8 @@ nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
             fullContent: fullContent,
             ocrText: ocrText,
             sourceItemId: sourceItemId,
-            picture: try container.decodeIfPresent(AIPicture.self, forKey: .picture)
+            picture: try container.decodeIfPresent(AIPicture.self, forKey: .picture),
+            path: try container.decodeIfPresent(String.self, forKey: .path)
         )
     }
 
@@ -64,6 +71,7 @@ nonisolated struct AIMessageAttachment: Codable, Sendable, Equatable {
         case ocrText
         case sourceItemId
         case picture
+        case path
     }
 
     private static func limitedFullContent(_ text: String) -> String {

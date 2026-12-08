@@ -82,6 +82,17 @@ nonisolated struct AIToolDefinition: Codable, Sendable {
         self.required = required
     }
 
+    /// The tool's signature and description for scripts.
+    var signature: String {
+        let fields = parameters.keys.sorted { (required.contains($0) ? 0 : 1, $0) < (required.contains($1) ? 0 : 1, $1) }.map { name in
+            let parameter = parameters[name]!
+            let kinds = ["integer": "number", "array": "\(parameter.items?.type == "integer" ? "number" : parameter.items?.type ?? "any")[]"]
+            let kind = parameter.enumValues?.map { "\"\($0)\"" }.joined(separator: " | ") ?? kinds[parameter.type] ?? parameter.type
+            return "  \(name)\(required.contains(name) ? "" : "?"): \(kind)  // \(parameter.description)"
+        }
+        return "tools.\(name)(" + (fields.isEmpty ? "" : "{\n\(fields.joined(separator: "\n"))\n}") + ")\n" + description
+    }
+
     func openAIToolPayload() -> [String: Any] {
         var properties: [String: Any] = [:]
         for (key, value) in parameters {

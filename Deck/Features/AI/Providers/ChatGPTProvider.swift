@@ -62,7 +62,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
     }
 
     var providerType: AIProviderType { apiMode ? .openaiAPI : .chatgpt }
-    var name: String { apiMode ? "OpenAI API" : "ChatGPT 订阅" }
+    var name: String { apiMode ? "OpenAI API" : "ChatGPT" }
 
     var currentModel: String {
         AIProviderConfiguration.fromUserDefaults().model(for: apiMode ? .openaiAPI : .chatgpt)
@@ -132,13 +132,13 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
     func credentials() async throws -> (token: String, accountID: String) {
         if apiMode {
             guard let key = AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
-                throw AIProviderError.notConfigured("OpenAI API Key 未配置。")
+                throw AIProviderError.notConfigured(NSLocalizedString("未添加 API 密钥。请在 AI 设置中添加。", comment: "AI error: the account has no API key"))
             }
             return (key, "")
         }
         let token = try await AIOAuthService.shared.validAccessToken()
         guard let accountID = AIOAuthService.shared.currentAccountId()?.trimmingCharacters(in: .whitespacesAndNewlines), !accountID.isEmpty else {
-            throw AIProviderError.notConfigured("ChatGPT 账户信息缺失，请在设置里重新登录 ChatGPT。")
+            throw AIProviderError.notConfigured(NSLocalizedString("登录信息已损坏。请重新登录。", comment: "OAuth error: invalid token file"))
         }
         return (token, accountID)
     }
@@ -193,6 +193,12 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
         }
     }
 
+    /// Also renews the sign-in when it has expired.
+    func prepare() async {
+        guard (try? await credentials()) != nil else { return }
+        await AIConnection.open(to: try? responsesURL(), session: session)
+    }
+
     func cancelCurrentRequest() {
         requests.cancelCurrent()
     }
@@ -203,7 +209,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
         wireContext: AIProviderCallContext?
     ) async throws -> (text: String, toolCalls: [AIToolCall]) {
         guard isConfigured else {
-            throw AIProviderError.notConfigured("ChatGPT 尚未登录。")
+            throw AIProviderError.notConfigured(NSLocalizedString("未登录 ChatGPT。请在 AI 设置中登录。", comment: "OAuth error: ChatGPT not logged in"))
         }
 
         let auth = try await credentials()
@@ -302,7 +308,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                     inputItems.append(
                         responsesFunctionCallOutputInputItem(
                             callID: call.id,
-                            output: functionCallOutputString(from: execution)
+                            output: execution.modelText
                         )
                     )
                 }
@@ -335,14 +341,14 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+            throw AIProviderError.invalidResponse("No HTTP response")
         }
         return (data, http)
     }
 
     func parseResponsesOutput(_ json: [String: Any]) throws -> (text: String, toolCalls: [AIToolCall]) {
         guard let output = json["output"] as? [[String: Any]] else {
-            throw AIProviderError.invalidResponse("responses output 缺失")
+            throw AIProviderError.invalidResponse("The response has no output")
         }
 
         var textParts: [String] = []
@@ -371,7 +377,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
                     ?? UUID().uuidString
                 let rawArguments = (item["arguments"] as? String) ?? "{}"
                 let params = AIToolCall.parseOpenAIArguments(rawArguments)
-                toolCalls.append(AIToolCall(id: id, tool: name, parameters: params, timestamp: Date()))
+                toolCalls.append(AIToolCall(id: id, tool: name, parameters: params, timestamp: Date(), arguments: rawArguments))
 
             default:
                 continue
@@ -385,7 +391,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
 
     func parseResponsesSSE(_ data: Data) throws -> (text: String, toolCalls: [AIToolCall]) {
         guard let raw = String(data: data, encoding: .utf8) else {
-            throw AIProviderError.invalidResponse("SSE 数据不是有效的 UTF-8 文本")
+            throw AIProviderError.invalidResponse("The event stream is not UTF-8 text")
         }
 
         let normalized = raw
@@ -422,7 +428,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
 
             guard let payloadData = payloadText.data(using: .utf8),
                   let payload = try JSONSerialization.jsonObject(with: payloadData, options: [.fragmentsAllowed]) as? [String: Any] else {
-                throw AIProviderError.invalidResponse("SSE 事件解析失败：\(String(payloadText.prefix(200)))")
+                throw AIProviderError.invalidResponse("An event is not valid JSON")
             }
 
             guard let type = payload["type"] as? String else { continue }

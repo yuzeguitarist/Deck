@@ -9,7 +9,7 @@ struct AIUsageButton: View {
     let account: AIAccountStore.Account
 
     var body: some View {
-        let help = NSLocalizedString("额度", comment: "AI settings: plan usage button")
+        let help = NSLocalizedString("用量", comment: "AI settings: plan usage button")
         SettingsCardTrigger {
             AIUsageCard(title: AIUsageCard.title(provider, usage: usage, account: account), email: account.email, usage: usage)
         } label: { isOpen in
@@ -65,7 +65,7 @@ struct AIUsageCard: View {
                     .foregroundStyle(SettingsColors.textSecondary)
                     .padding(.top, 2)
             }
-            if let context { share(context, of: NSLocalizedString("这个对话的上下文", comment: "AI usage: the context of the chat that is open")) }
+            if let context { share(context, of: NSLocalizedString("当前对话的上下文", comment: "AI usage: the context of the chat that is open")) }
             if let usage {
                 ForEach(usage.windows(at: now), id: \.span) { share($0.used, of: $0.span.title) }
                 if let resetsAt = usage.fullest(at: now)?.resetsAt {

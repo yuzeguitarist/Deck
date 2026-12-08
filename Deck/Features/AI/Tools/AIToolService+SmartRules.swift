@@ -12,15 +12,15 @@ private enum AISmartRuleToolParseError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidConditionLogic(let value):
-            return String(format: NSLocalizedString("condition_logic 无效：%@", comment: "AI smart rule parse error: invalid condition logic"), value)
+            return String(format: "Invalid condition_logic: %@", value)
         case .invalidConditionsFormat:
-            return NSLocalizedString("conditions 必须是对象数组", comment: "AI smart rule parse error: invalid conditions format")
+            return "conditions must be an array of objects"
         case .invalidActionsFormat:
-            return NSLocalizedString("actions 必须是对象数组", comment: "AI smart rule parse error: invalid actions format")
+            return "actions must be an array of objects"
         case .invalidConditionObject(let index):
-            return String(format: NSLocalizedString("第 %d 个条件对象无效", comment: "AI smart rule parse error: invalid condition object"), index + 1)
+            return String(format: "Condition object %d is invalid", index + 1)
         case .invalidActionObject(let index):
-            return String(format: NSLocalizedString("第 %d 个动作对象无效", comment: "AI smart rule parse error: invalid action object"), index + 1)
+            return String(format: "Action object %d is invalid", index + 1)
         }
     }
 }
@@ -34,13 +34,13 @@ private enum AISmartRuleMutationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidRuleID:
-            return NSLocalizedString("rule_id 缺失或无效", comment: "AI smart rule error: invalid rule id")
+            return "Missing or invalid rule_id"
         case .ruleNotFound(let ruleID):
-            return String(format: NSLocalizedString("智能规则不存在：%@", comment: "AI smart rule error: rule not found"), ruleID)
+            return String(format: "Smart rule not found: %@", ruleID)
         case .missingUpdatePayload:
-            return NSLocalizedString("缺少可修改内容：请提供 new_rule，或至少一个可更新字段", comment: "AI smart rule error: missing update payload")
+            return "Missing editable content: provide new_rule or at least one updatable field"
         case .invalidRuleFormat:
-            return NSLocalizedString("new_rule 必须是对象或 JSON 对象字符串", comment: "AI smart rule error: invalid new rule format")
+            return "new_rule must be an object or a JSON object string"
         }
     }
 }
@@ -174,13 +174,15 @@ extension AIToolService {
         }
     }
 
-    private static func parseSmartRuleID(from parameters: [String: AIJSONValue]) throws -> UUID {
-        let normalizedParameters = normalizeKeys(parameters)
-        let rawRuleID = stringValue(in: normalizedParameters, keys: ["rule_id", "id"]) ?? ""
-        guard let ruleID = UUID(uuidString: rawRuleID) else {
-            throw AISmartRuleMutationError.invalidRuleID
-        }
-        return ruleID
+    /// The rule a call names by its id, the beginning of it, or its name.
+    private func smartRuleID(in parameters: [String: AIJSONValue]) throws -> UUID {
+        let name = Self.stringValue(in: Self.normalizeKeys(parameters), keys: ["rule_id", "id"]) ?? ""
+        if let id = UUID(uuidString: name) { return id }
+        let rules = smartRuleService.listRules(limit: 1_000)
+        let matching = rules.filter { $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        let beginning = name.count >= 6 ? rules.filter { $0.id.uuidString.lowercased().hasPrefix(name.lowercased()) } : []
+        guard let rule = matching.first ?? beginning.first, matching.count <= 1, beginning.count <= 1 else { throw AISmartRuleMutationError.ruleNotFound(name) }
+        return rule.id
     }
 
     private static func canonicalConditionType(from raw: String) -> String {
@@ -227,8 +229,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止读取智能规则", comment: "AI tool Smart Rule restriction: list smart rules blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能读取智能规则。", comment: "AI tool Smart Rule restriction summary for list smart rules")
+                error: "Smart Rule mode cannot read smart rules",
+                outputText: "Blocked: Smart Rule mode cannot read smart rules."
             )
         }
 
@@ -241,14 +243,20 @@ extension AIToolService {
         updated.result = .object([
             "ok": .bool(true),
             "count": .number(Double(rules.count)),
-            "rules": .array(rules.map { .object(smartRuleSummaryObject(from: $0)) })
+            "rules": .array(rules.map { rule in
+                .object([
+                    "rule_id": .string(String(rule.id.uuidString.prefix(8))), "rule_name": .string(rule.name), "is_enabled": .bool(rule.isEnabled),
+                    "condition_logic": .string(rule.conditionLogic.rawValue),
+                    "conditions": .array(rule.conditions.map(smartRuleConditionPayload)), "actions": .array(rule.actions.map(smartRuleActionPayload))
+                ])
+            })
         ])
 
         return AIToolExecutionResult(
             toolCall: updated,
             outputText: rules.isEmpty
-                ? NSLocalizedString("未找到匹配的智能规则。", comment: "AI tool list smart rules empty result")
-                : String(format: NSLocalizedString("已读取 %d 条智能规则。", comment: "AI tool list smart rules success summary"), rules.count)
+                ? "No matching smart rules found."
+                : String(format: "Loaded %d smart rules.", rules.count)
         )
     }
 
@@ -256,13 +264,13 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止读取智能规则", comment: "AI tool Smart Rule restriction: read smart rule blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能读取智能规则。", comment: "AI tool Smart Rule restriction summary for read smart rule")
+                error: "Smart Rule mode cannot read smart rules",
+                outputText: "Blocked: Smart Rule mode cannot read smart rules."
             )
         }
 
         do {
-            let ruleID = try Self.parseSmartRuleID(from: call.parameters)
+            let ruleID = try smartRuleID(in: call.parameters)
             guard let rule = smartRuleService.rule(id: ruleID) else {
                 throw AISmartRuleMutationError.ruleNotFound(ruleID.uuidString)
             }
@@ -277,13 +285,13 @@ extension AIToolService {
 
             return AIToolExecutionResult(
                 toolCall: updated,
-                outputText: String(format: NSLocalizedString("已读取智能规则：%@", comment: "AI tool read smart rule success summary"), rule.name)
+                outputText: String(format: "Read smart rule: %@", rule.name)
             )
         } catch {
             return smartRuleToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("读取", comment: "AI tool smart rule action: read"),
+                action: "Reading",
                 stage: "lookup",
                 error: error
             )
@@ -294,8 +302,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止修改智能规则", comment: "AI tool Smart Rule restriction: modify smart rule blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能修改智能规则。", comment: "AI tool Smart Rule restriction summary for modify smart rule")
+                error: "Smart Rule mode cannot modify smart rules",
+                outputText: "Blocked: Smart Rule mode cannot modify smart rules."
             )
         }
 
@@ -305,7 +313,7 @@ extension AIToolService {
         let changeSummary: [String]
 
         do {
-            let ruleID = try Self.parseSmartRuleID(from: call.parameters)
+            let ruleID = try smartRuleID(in: call.parameters)
             guard let currentRule = smartRuleService.rule(id: ruleID) else {
                 throw AISmartRuleMutationError.ruleNotFound(ruleID.uuidString)
             }
@@ -325,7 +333,7 @@ extension AIToolService {
             return smartRuleToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("修改", comment: "AI tool smart rule action: modify"),
+                action: "Changing",
                 stage: "prepare",
                 error: error
             )
@@ -349,25 +357,13 @@ extension AIToolService {
         approvalCall.parameters["smart_rule_change_summary"] = .array(changeSummary.map(AIJSONValue.string))
 
         let approved = await mayRun(approvalCall, risk: risk(of: updatedRule))
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "denied": .bool(true),
-                "error": .string(NSLocalizedString("用户取消修改智能规则", comment: "AI tool modify smart rule cancelled by user"))
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: NSLocalizedString("已取消修改智能规则。", comment: "AI tool modify smart rule cancelled summary")
-            )
-        }
+        guard approved else { return denied(approvalCall) }
 
         guard let savedRule = smartRuleService.updateRule(updatedRule) else {
             return smartRuleToolFailureResult(
                 for: approvalCall,
                 approved: true,
-                action: NSLocalizedString("修改", comment: "AI tool smart rule action: modify"),
+                action: "Changing",
                 stage: "apply",
                 error: AISmartRuleMutationError.ruleNotFound(existingRule.id.uuidString)
             )
@@ -389,7 +385,7 @@ extension AIToolService {
 
         return AIToolExecutionResult(
             toolCall: updated,
-            outputText: String(format: NSLocalizedString("智能规则修改成功：%@", comment: "AI tool modify smart rule success summary"), savedRule.name)
+            outputText: String(format: "Smart rule updated: %@", savedRule.name)
         )
     }
 
@@ -397,14 +393,14 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止删除智能规则", comment: "AI tool Smart Rule restriction: delete smart rule blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能删除智能规则。", comment: "AI tool Smart Rule restriction summary for delete smart rule")
+                error: "Smart Rule mode cannot delete smart rules",
+                outputText: "Blocked: Smart Rule mode cannot delete smart rules."
             )
         }
 
         let rule: SmartRule
         do {
-            let ruleID = try Self.parseSmartRuleID(from: call.parameters)
+            let ruleID = try smartRuleID(in: call.parameters)
             guard let existingRule = smartRuleService.rule(id: ruleID) else {
                 throw AISmartRuleMutationError.ruleNotFound(ruleID.uuidString)
             }
@@ -413,7 +409,7 @@ extension AIToolService {
             return smartRuleToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("删除", comment: "AI tool smart rule action: delete"),
+                action: "Deleting",
                 stage: "lookup",
                 error: error
             )
@@ -430,25 +426,13 @@ extension AIToolService {
         approvalCall.parameters["smart_rule_preview"] = smartRulePreviewPayload(from: preview)
 
         let approved = await mayRun(approvalCall, risk: .destroys)
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "denied": .bool(true),
-                "error": .string(NSLocalizedString("用户取消删除智能规则", comment: "AI tool delete smart rule cancelled by user"))
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: NSLocalizedString("已取消删除智能规则。", comment: "AI tool delete smart rule cancelled summary")
-            )
-        }
+        guard approved else { return denied(approvalCall) }
 
         guard let deletedRule = smartRuleService.deleteRule(id: rule.id) else {
             return smartRuleToolFailureResult(
                 for: approvalCall,
                 approved: true,
-                action: NSLocalizedString("删除", comment: "AI tool smart rule action: delete"),
+                action: "Deleting",
                 stage: "apply",
                 error: AISmartRuleMutationError.ruleNotFound(rule.id.uuidString)
             )
@@ -464,7 +448,7 @@ extension AIToolService {
 
         return AIToolExecutionResult(
             toolCall: updated,
-            outputText: String(format: NSLocalizedString("智能规则删除成功：%@", comment: "AI tool delete smart rule success summary"), deletedRule.name)
+            outputText: String(format: "Smart rule deleted: %@", deletedRule.name)
         )
     }
 
@@ -472,8 +456,8 @@ extension AIToolService {
         if isSmartRuleMode {
             return smartRuleBlockedResult(
                 for: call,
-                error: NSLocalizedString("Smart Rule 模式禁止创建智能规则", comment: "AI tool Smart Rule restriction: create smart rule blocked"),
-                outputText: NSLocalizedString("已拦截：Smart Rule 模式下不能创建新的智能规则。", comment: "AI tool Smart Rule restriction summary for create smart rule")
+                error: "Smart Rule mode cannot create new smart rules.",
+                outputText: "Blocked: cannot create new smart rules in Smart Rule mode."
             )
         }
 
@@ -488,7 +472,7 @@ extension AIToolService {
             return smartRuleToolFailureResult(
                 for: call,
                 approved: false,
-                action: NSLocalizedString("创建", comment: "AI tool smart rule action: create"),
+                action: "Creating",
                 stage: "prepare",
                 error: error
             )
@@ -505,19 +489,7 @@ extension AIToolService {
         approvalCall.parameters["smart_rule_preview"] = smartRulePreviewPayload(from: preview)
 
         let approved = await mayRun(approvalCall, risk: risk(of: rule))
-        guard approved else {
-            var updated = approvalCall
-            updated.approved = false
-            updated.result = .object([
-                "ok": .bool(false),
-                "denied": .bool(true),
-                "error": .string(NSLocalizedString("用户取消创建智能规则", comment: "AI tool create smart rule cancelled by user"))
-            ])
-            return AIToolExecutionResult(
-                toolCall: updated,
-                outputText: NSLocalizedString("已取消创建智能规则。", comment: "AI tool create smart rule cancelled summary")
-            )
-        }
+        guard approved else { return denied(approvalCall) }
 
         do {
             let savedRule = try smartRuleService.addAIGeneratedRule(from: draft)
@@ -536,7 +508,7 @@ extension AIToolService {
             return AIToolExecutionResult(
                 toolCall: updated,
                 outputText: String(
-                    format: NSLocalizedString("智能规则创建成功：%@", comment: "AI tool create smart rule success summary"),
+                    format: "Smart rule created: %@",
                     savedRule.name
                 )
             )
@@ -544,7 +516,7 @@ extension AIToolService {
             return smartRuleToolFailureResult(
                 for: approvalCall,
                 approved: true,
-                action: NSLocalizedString("创建", comment: "AI tool smart rule action: create"),
+                action: "Creating",
                 stage: "save",
                 error: error
             )
@@ -563,12 +535,12 @@ extension AIToolService {
         updated.result = .object([
             "ok": .bool(false),
             "stage": .string(stage),
-            "error": .string(error.localizedDescription)
+            "error": .string(error.localizedDescription + (stage == "prepare" ? "\n" + (definition(of: call.tool)?.signature ?? "") : ""))
         ])
         return AIToolExecutionResult(
             toolCall: updated,
             outputText: String(
-                format: NSLocalizedString("智能规则%@失败：%@", comment: "AI tool smart rule action failure summary"),
+                format: "%@ the smart rule failed: %@",
                 action,
                 error.localizedDescription
             )
@@ -719,43 +691,43 @@ extension AIToolService {
         var changes: [String] = []
 
         if oldRule.name != newRule.name {
-            changes.append(String(format: NSLocalizedString("名称：%@ -> %@", comment: "AI tool smart rule change summary: name"), oldRule.name, newRule.name))
+            changes.append(String(format: NSLocalizedString("名称：%@ → %@", comment: "AI approval: what changes in a smart rule"), oldRule.name, newRule.name))
         }
         if oldRule.isEnabled != newRule.isEnabled {
             let oldStatus = oldRule.isEnabled
-                ? NSLocalizedString("启用", comment: "AI tool smart rule status enabled")
-                : NSLocalizedString("关闭", comment: "AI tool smart rule status disabled")
+                ? NSLocalizedString("已开启", comment: "Settings: permission granted state")
+                : NSLocalizedString("已关闭", comment: "AI approval: a smart rule that is off")
             let newStatus = newRule.isEnabled
-                ? NSLocalizedString("启用", comment: "AI tool smart rule status enabled")
-                : NSLocalizedString("关闭", comment: "AI tool smart rule status disabled")
-            changes.append(String(format: NSLocalizedString("状态：%@ -> %@", comment: "AI tool smart rule change summary: enabled state"), oldStatus, newStatus))
+                ? NSLocalizedString("已开启", comment: "Settings: permission granted state")
+                : NSLocalizedString("已关闭", comment: "AI approval: a smart rule that is off")
+            changes.append(String(format: NSLocalizedString("状态：%@ → %@", comment: "AI approval: what changes in a smart rule"), oldStatus, newStatus))
         }
         if oldRule.conditionLogic != newRule.conditionLogic {
             let oldLogic = oldRule.conditionLogic == .all
-                ? NSLocalizedString("全部满足", comment: "AI tool smart rule logic all")
-                : NSLocalizedString("任一满足", comment: "AI tool smart rule logic any")
+                ? NSLocalizedString("全部满足", comment: "Smart rule: all conditions")
+                : NSLocalizedString("任一满足", comment: "Smart rule: any condition")
             let newLogic = newRule.conditionLogic == .all
-                ? NSLocalizedString("全部满足", comment: "AI tool smart rule logic all")
-                : NSLocalizedString("任一满足", comment: "AI tool smart rule logic any")
-            changes.append(String(format: NSLocalizedString("条件逻辑：%@ -> %@", comment: "AI tool smart rule change summary: logic"), oldLogic, newLogic))
+                ? NSLocalizedString("全部满足", comment: "Smart rule: all conditions")
+                : NSLocalizedString("任一满足", comment: "Smart rule: any condition")
+            changes.append(String(format: NSLocalizedString("满足条件：%@ → %@", comment: "AI approval: what changes in a smart rule"), oldLogic, newLogic))
         }
         if oldRule.conditions != newRule.conditions {
             if oldRule.conditions.count != newRule.conditions.count {
-                changes.append(String(format: NSLocalizedString("条件：%d 项 -> %d 项", comment: "AI tool smart rule change summary: condition count"), oldRule.conditions.count, newRule.conditions.count))
+                changes.append(String(format: NSLocalizedString("条件：%d 项 → %d 项", comment: "AI approval: what changes in a smart rule"), oldRule.conditions.count, newRule.conditions.count))
             } else {
-                changes.append(String(format: NSLocalizedString("条件内容已更新（共 %d 项）", comment: "AI tool smart rule change summary: condition content updated"), newRule.conditions.count))
+                changes.append(String(format: NSLocalizedString("更新条件（共 %d 项）", comment: "AI approval: what changes in a smart rule"), newRule.conditions.count))
             }
         }
         if oldRule.actions != newRule.actions {
             if oldRule.actions.count != newRule.actions.count {
-                changes.append(String(format: NSLocalizedString("动作：%d 项 -> %d 项", comment: "AI tool smart rule change summary: action count"), oldRule.actions.count, newRule.actions.count))
+                changes.append(String(format: NSLocalizedString("动作：%d 项 → %d 项", comment: "AI approval: what changes in a smart rule"), oldRule.actions.count, newRule.actions.count))
             } else {
-                changes.append(String(format: NSLocalizedString("动作内容已更新（共 %d 项）", comment: "AI tool smart rule change summary: action content updated"), newRule.actions.count))
+                changes.append(String(format: NSLocalizedString("更新动作（共 %d 项）", comment: "AI approval: what changes in a smart rule"), newRule.actions.count))
             }
         }
 
         if changes.isEmpty {
-            changes.append(NSLocalizedString("未检测到结构变化，将重新保存当前规则。", comment: "AI tool smart rule change summary: no structural change"))
+            changes.append(NSLocalizedString("没有更改", comment: "AI approval: what changes in a smart rule"))
         }
 
         return Array(changes.prefix(5))

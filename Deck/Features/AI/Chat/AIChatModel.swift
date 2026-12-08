@@ -8,6 +8,8 @@ import SwiftUI
 @Observable
 final class AIChatModel {
     private(set) var thread: AIChatThread
+    /// The chat that is being loaded from disk.
+    private var opening: UUID?
     private(set) var attachments: [AIChatAttachment] = []
     /// The sent message that is being changed in the field.
     private(set) var edited: AIChatSentMessage?
@@ -66,12 +68,13 @@ final class AIChatModel {
     func textChanged() {
         let isWritten = field?.string.contains { !$0.isWhitespace } ?? false
         if isWritten != hasText { hasText = isWritten }
+        if isWritten { service.prepareAnswer(in: thread.conversation) }
         onLayoutChange?()
     }
 
     func submit() {
         guard canSend else { return }
-        guard !isLoadingAttachment else {
+        guard !isLoadingAttachment, opening == nil else {
             isSendingWhenLoaded = true
             return
         }
@@ -166,6 +169,7 @@ final class AIChatModel {
             return
         }
         attachments.append(attachment)
+        service.prepareAnswer(in: thread.conversation)
         onLayoutChange?()
     }
 
@@ -204,7 +208,7 @@ final class AIChatModel {
 
     func chooseFiles() {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         // The chat window floats over everything else, so this has to as well.
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
@@ -257,10 +261,10 @@ final class AIChatModel {
     /// What is written in the field is not part of a chat yet and stays.
     func startNew() {
         cancelEditing()
+        opening = nil
         if !thread.isEmpty {
             leaveThread()
             thread = makeThread()
-            service.prepareAgentForNewChat()
             onLayoutChange?()
         }
         focusField()
@@ -271,32 +275,47 @@ final class AIChatModel {
         guard !thread.isAnswering, !hasText else { return }
         edited = nil
         attachments = []
+        opening = nil
         if !thread.isEmpty { thread = makeThread() }
         showHistory(false)
         onLayoutChange?()
     }
 
+    /// The chat that is highlighted in the history.
+    var shownChat: UUID? { opening ?? thread.conversation?.id }
+
+    /// Opens a chat. The current one stays on screen until the new one is loaded, so the view is never empty.
     func open(_ chat: AIConversationSummary) {
-        guard chat.id != thread.conversation?.id else { return }
+        guard chat.id != shownChat else { return }
         cancelEditing()
-        leaveThread()
-        if let index = background.firstIndex(where: { $0.conversation?.id == chat.id }) {
-            thread = background.remove(at: index)
+        if chat.id == thread.conversation?.id {
+            opening = nil
+        } else if let running = background.first(where: { $0.conversation?.id == chat.id }) {
+            show(running)
         } else {
+            opening = chat.id
             let opened = makeThread()
-            thread = opened
             Task { [weak self] in
                 await opened.load(chat.id)
-                guard let self, self.thread === opened else { return }
-                self.scrollToEnd()
-                self.onLayoutChange?()
+                if self?.opening == chat.id { self?.show(opened) }
             }
         }
-        scrollToEnd()
+    }
+
+    private func show(_ other: AIChatThread) {
+        cancelEditing()
+        leaveThread()
+        background.removeAll { $0 === other }
+        thread = other
         onLayoutChange?()
+        if isSendingWhenLoaded, !isLoadingAttachment {
+            isSendingWhenLoaded = false
+            submit()
+        }
     }
 
     private func leaveThread() {
+        opening = nil
         if thread.isAnswering { background.append(thread) }
     }
 
@@ -405,6 +424,7 @@ final class AIChatModel {
     func delete(_ chat: AIConversationSummary) {
         history.delete(chat)
         background.first { $0.conversation?.id == chat.id }?.stop()
+        if chat.id == opening { opening = nil }
         if chat.id == thread.conversation?.id {
             thread.stop()
             thread = makeThread()

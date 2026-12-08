@@ -48,10 +48,10 @@ extension DeckClipCommands {
         "transform.run": { request in
             let operation = try request.requiredString("operation")
             guard let type = TransformType.fromStableCode(operation) else {
-                throw DeckClipRefusal.notFound(String(format: NSLocalizedString("没有名为 %@ 的转换。", comment: "DeckClip: unknown text transform"), operation))
+                throw DeckClipRefusal.notFound(String(format: NSLocalizedString("找不到文本转换“%@”。", comment: "DeckClip: unknown text transform"), operation))
             }
             guard let output = TextTransformer.shared.transform(request.text("input") ?? "", type: type) else {
-                throw DeckClipRefusal(code: "FAILED", message: NSLocalizedString("这段文本无法这样转换。", comment: "DeckClip: the text does not suit the transform"))
+                throw DeckClipRefusal(code: "FAILED", message: NSLocalizedString("此转换不适用于这段文本。", comment: "DeckClip: the text does not suit the transform"))
             }
             return ["output": output]
         }
@@ -94,7 +94,7 @@ extension DeckClipCommands {
         )
         guard let result else {
             throw DeckClipRefusal(
-                code: "FAILED", message: NSLocalizedString("搜索执行失败（可能是正则表达式无效）", comment: "AI tool search execution failed"))
+                code: "FAILED", message: NSLocalizedString("无法搜索。请检查正则表达式。", comment: "AI tool search execution failed"))
         }
         return [
             "query": query, "count": result.items.count, "limit": limit, "used_mode": result.usedMode.rawValue,
@@ -126,7 +126,7 @@ extension DeckClipCommands {
     }
 
     private static var noSuchClip: DeckClipRefusal {
-        .notFound(NSLocalizedString("找不到这条剪贴板记录。", comment: "DeckClip: no such clip"))
+        .notFound(NSLocalizedString("找不到此剪贴板记录。", comment: "DeckClip: no such clip"))
     }
 
     /// The clip a request names: by `id`, or by `index` counted from the newest, which is 1.

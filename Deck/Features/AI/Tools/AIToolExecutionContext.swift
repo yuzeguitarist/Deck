@@ -11,7 +11,7 @@ struct AIToolScopedSource: Sendable {
     let timestamp: Int64
 }
 
-struct AIToolExecutionContext: Sendable {
+nonisolated struct AIToolExecutionContext: Sendable {
     enum Mode: Sendable {
         case chat
         case smartRule
@@ -23,6 +23,27 @@ struct AIToolExecutionContext: Sendable {
     let conversationID: UUID?
     let memoryTurnID: UUID?
     let approvalHandler: AIToolApprovalHandler?
+    /// Folders attached to the chat.
+    var folders: [URL] = []
+    /// The tools a script may call; nil for all.
+    var tools: Set<String>?
+    /// Told about a call that begins, and about a script that gets on.
+    var progress: (@Sendable (AIToolCall) -> Void)?
+    /// The chat up to this turn.
+    var history: [AIMessage] = []
+    /// Whether the caller is a script. Results are not shortened for scripts.
+    var isInScript = false
+
+    /// The same context, in which `other` is told about progress, too.
+    func reporting(to other: @escaping @Sendable (AIToolCall) -> Void) -> AIToolExecutionContext {
+        guard let progress else { return self }
+        var context = self
+        context.progress = { call in
+            progress(call)
+            other(call)
+        }
+        return context
+    }
 
     static let chat = chatContext()
 
@@ -54,6 +75,6 @@ struct AIToolExecutionContext: Sendable {
     }
 }
 
-enum AIToolExecutionContextScope {
+nonisolated enum AIToolExecutionContextScope {
     @TaskLocal static var current: AIToolExecutionContext?
 }

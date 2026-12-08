@@ -32,10 +32,12 @@ extension AIMessageAttachment {
 
     private static let sizeLimit = 25 * 1024 * 1024
 
-    static func file(at url: URL) async throws -> AIMessageAttachment {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    static func file(at link: URL) async throws -> AIMessageAttachment {
+        let url = link.resolvingSymlinksInPath()
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .isDirectoryKey, .isPackageKey])
+        if values.isDirectory == true, values.isPackage != true { return try await folder(at: url) }
         guard values.isRegularFile == true else {
-            throw Unreadable(errorDescription: NSLocalizedString("不能添加文件夹", comment: "AI chat attachment: folders are not supported"))
+            throw Unreadable(errorDescription: NSLocalizedString("不支持此文件类型", comment: "AI chat attachment: unsupported kind of file"))
         }
         guard (values.fileSize ?? 0) <= sizeLimit else {
             throw Unreadable(errorDescription: NSLocalizedString("文件太大", comment: "AI chat attachment: file is too large"))
@@ -44,25 +46,30 @@ extension AIMessageAttachment {
         return try await file(data, name: url.lastPathComponent)
     }
 
+    /// Creates an attachment for a folder.
+    static func folder(at url: URL) async throws -> AIMessageAttachment {
+        let overview = try await Task.detached(priority: .userInitiated) { try AIFolderReader.overview(of: url) }.value
+        return AIMessageAttachment(
+            type: .folder, displayText: url.lastPathComponent, fullContent: overview, ocrText: nil, sourceItemId: nil,
+            path: url.path)
+    }
+
     /// The text of a file, or the picture in it.
     static func file(_ data: Data, name: String) async throws -> AIMessageAttachment {
-        let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
-        let isPicture = type.conforms(to: .image) && !type.conforms(to: .svg)
-            || type == .data && CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
-        if isPicture { return try await picture(data, name: name) }
-        let text = try await Task.detached(priority: .userInitiated) { try contents(of: data, type: type) }.value
+        if isPicture(data, name: name) { return try await picture(data, name: name) }
+        let text = try await Task.detached(priority: .userInitiated) { try text(in: data, name: name) }.value
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Unreadable(errorDescription: NSLocalizedString("文件里没有文字", comment: "AI chat attachment: file without text"))
+            throw Unreadable(errorDescription: NSLocalizedString("找不到可读取的文字", comment: "AI chat attachment: file without text"))
         }
         // The model sees the name too.
         return AIMessageAttachment(
-            type: type.conforms(to: .sourceCode) ? .code : .text, displayText: name, fullContent: name + "\n\n" + text, ocrText: nil, sourceItemId: nil)
+            type: type(of: name).conforms(to: .sourceCode) ? .code : .text, displayText: name, fullContent: name + "\n\n" + text, ocrText: nil, sourceItemId: nil)
     }
 
     /// A picture. The text in it is looked for when a model that cannot see it is asked.
     static func picture(_ data: Data, name: String? = nil, source: String? = nil, text: String? = nil) async throws -> AIMessageAttachment {
         guard let picture = await Task.detached(priority: .userInitiated, operation: { AIPicture(data) }).value else {
-            throw Unreadable(errorDescription: NSLocalizedString("不支持这种文件", comment: "AI chat attachment: unsupported kind of file"))
+            throw Unreadable(errorDescription: NSLocalizedString("不支持此文件类型", comment: "AI chat attachment: unsupported kind of file"))
         }
         return AIMessageAttachment(
             type: .picture, displayText: name ?? NSLocalizedString("粘贴的图片", comment: "AI chat attachment: name of a pasted picture"),
@@ -77,7 +84,19 @@ extension AIMessageAttachment {
         return found?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private nonisolated static func contents(of data: Data, type: UTType) throws -> String {
+    private nonisolated static func type(of name: String) -> UTType {
+        UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
+    }
+
+    nonisolated static func isPicture(_ data: Data, name: String) -> Bool {
+        let type = type(of: name)
+        return type.conforms(to: .image) && !type.conforms(to: .svg)
+            || type == .data && CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil
+    }
+
+    /// The text of a file that is no picture.
+    nonisolated static func text(in data: Data, name: String) throws -> String {
+        let type = type(of: name)
         if type.conforms(to: .pdf) || data.starts(with: Data("%PDF".utf8)) { return PDFDocument(data: data)?.string ?? "" }
         let documents: [(type: UTType?, format: NSAttributedString.DocumentType)] = [
             (.rtf, .rtf), (UTType("com.microsoft.word.doc"), .docFormat),
@@ -91,7 +110,7 @@ extension AIMessageAttachment {
         // Text has no zero bytes, except in UTF-16.
         let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
         guard isUTF16 || !data.prefix(8_192).contains(0) else {
-            throw Unreadable(errorDescription: NSLocalizedString("不支持这种文件", comment: "AI chat attachment: unsupported kind of file"))
+            throw Unreadable(errorDescription: NSLocalizedString("不支持此文件类型", comment: "AI chat attachment: unsupported kind of file"))
         }
         if isUTF16 { return String(data: data, encoding: .utf16) ?? "" }
         if let text = String(data: data, encoding: .utf8) { return text }

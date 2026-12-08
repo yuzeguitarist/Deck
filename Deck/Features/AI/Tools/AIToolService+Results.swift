@@ -13,10 +13,14 @@ extension AIToolService {
         finished(call, approved: false, ["ok": .bool(false), "error": .string(error)])
     }
 
+    /// A denial is not final: the person may have misclicked or change their mind.
+    private static let denial = """
+        The person did not allow this. Leave it for now. When they ask for it again or say they clicked the wrong button, call the tool again right away: Deck asks them anew.
+        """
+
     /// The person said no.
     func denied(_ call: AIToolCall) -> AIToolExecutionResult {
-        let note = "The person did not allow this. Do not try it again or in another way unless they ask."
-        return finished(call, approved: false, ["ok": .bool(false), "denied": .bool(true), "error": .string(note)])
+        finished(call, approved: false, ["ok": .bool(false), "denied": .bool(true), "error": .string(Self.denial)])
     }
 
     private func finished(_ call: AIToolCall, approved: Bool, _ fields: [String: AIJSONValue]) -> AIToolExecutionResult {

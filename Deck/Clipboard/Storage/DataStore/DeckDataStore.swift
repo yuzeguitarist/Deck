@@ -103,6 +103,8 @@ final class DeckDataStore {
     struct KeywordResults {
         let items: [ClipboardItem]
         var orderedIDs: [Int64]? = nil
+        /// The candidate limit was reached, so there may be more matches.
+        var isCut = false
     }
     var lastSearchContext: SearchContext?
     var searchCacheCandidateLimit: Int = 0

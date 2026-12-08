@@ -17,17 +17,17 @@ struct AIChatHeaderView: View {
                     // Another chat waits for a yes or no; which one, the list says.
                     if model.isAskedElsewhere, !model.isHistoryShown {
                         Circle().fill(AIChatColors.text).frame(width: 6, height: 6).padding(5)
-                            .accessibilityLabel(NSLocalizedString("等你确认", comment: "AI chat: a chat that waits for a yes or no"))
+                            .accessibilityLabel(NSLocalizedString("等待确认", comment: "AI chat: a chat that waits for a yes or no"))
                     }
                 }
             Spacer(minLength: 0)
             button("square.and.pencil", AIChatTip(
                 NSLocalizedString("新对话", comment: "Default AI conversation title"), keys: "⌘N",
-                detail: NSLocalizedString("现在的对话会留在历史里", comment: "AI chat tip: what becomes of the chat when a new one begins")
+                detail: NSLocalizedString("当前对话保留在历史对话中", comment: "AI chat tip: what becomes of the chat when a new one begins")
             ), action: model.startNew)
             button("xmark", AIChatTip(
                 NSLocalizedString("关闭", comment: "Close"), keys: "⌘W",
-                detail: NSLocalizedString("对话会保留，正在写的回答会继续", comment: "AI chat tip: what becomes of the chat when its window is closed")
+                detail: NSLocalizedString("保留对话，并在后台继续生成回复", comment: "AI chat tip: what becomes of the chat when its window is closed")
             )) { model.onClose?(true) }
         }
         .padding(.horizontal, AIChatMetrics.buttonInset)

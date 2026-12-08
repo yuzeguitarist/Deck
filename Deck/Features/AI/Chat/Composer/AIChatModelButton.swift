@@ -49,7 +49,7 @@ struct AIChatModelButton: View {
         .background(AIChatMenuAnchor(menu: menu))
         .tip(AIChatTip(
             NSLocalizedString("模型与权限", comment: "AI chat: button for the model, its effort and its permissions"),
-            detail: NSLocalizedString("选择模型、推理强度和操作权限", comment: "AI chat tip: what the model button is for")
+            detail: NSLocalizedString("选择模型、思考强度和操作权限", comment: "AI chat tip: what the model button is for")
         ))
         .accessibilityLabel(NSLocalizedString("模型与权限", comment: "AI chat: button for the model, its effort and its permissions"))
         .accessibilityValue([title.name, title.effort].compactMap { $0 }.joined(separator: " "))
@@ -89,7 +89,7 @@ struct AIChatModelButton: View {
             ))
         }
         let others = accounts.providers.filter { $0 != provider }.map(entry(for:))
-        let account = SettingsMenuEntry.item(NSLocalizedString("管理账户", comment: "AI chat menu: open the AI accounts in settings"), action: model.openAccountSettings)
+        let account = SettingsMenuEntry.item(NSLocalizedString("管理账户…", comment: "AI chat menu: open the AI accounts in settings"), action: model.openAccountSettings)
         guard !others.isEmpty else { return entries + [.separator] + settings + [account] }
         return entries + [.separator] + others + [account, .separator] + settings
     }
@@ -118,8 +118,8 @@ struct AIChatModelButton: View {
         let efforts = accounts.models(for: choice.provider).first { $0.id == choice.model }?.efforts ?? []
         if !efforts.isEmpty {
             let name = { (effort: String) in effort.isEmpty ? NSLocalizedString("自动", comment: "AI settings: automatic effort") : AIModelEfforts.title(effort) }
-            settings.append(.submenu(NSLocalizedString("推理强度", comment: "AI chat menu: reasoning effort"), value: name(choice.effort), .entries {
-                [.note(NSLocalizedString("越高想得越久，用量也越多。", comment: "AI chat menu: what the reasoning effort does"))] + ([""] + efforts).map { effort in
+            settings.append(.submenu(NSLocalizedString("思考强度", comment: "AI chat menu: reasoning effort"), value: name(choice.effort), .entries {
+                [.note(NSLocalizedString("强度越高，回复越详尽，耗时和用量也越多。", comment: "AI chat menu: what the reasoning effort does"))] + ([""] + efforts).map { effort in
                     .item(name(effort), isChecked: effort == choice.effort) {
                         accounts.select(AIModelChoice(provider: choice.provider, model: choice.model, effort: effort))
                     }

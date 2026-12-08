@@ -20,7 +20,7 @@ extension AIService {
         let provider = provider(for: choice.provider)
         return try await AIModelOverride.$current.withValue(choice) {
             guard provider.isConfigured else {
-                throw AIProviderError.notConfigured(NSLocalizedString("当前提供商未完成配置，请先在 AI 设置中检查。", comment: "Smart Rule error: provider not configured"))
+                throw AIProviderError.notConfigured(NSLocalizedString("未连接 AI 账户。请在 AI 设置中添加账户。", comment: "Smart Rule error: provider not configured"))
             }
 
             var conversation = conversation ?? AIConversation(provider: choice.provider, model: provider.currentModel)
@@ -28,7 +28,9 @@ extension AIService {
             try Task.checkCancellation()
             conversation.provider = choice.provider
             conversation.model = provider.currentModel
-            conversation.append(AIMessage.user(text: text, attachments: attachments))
+            var message = AIMessage.user(text: text, attachments: attachments)
+            message.content.context = await messageContext(in: conversation)
+            conversation.append(message)
             try await conversationStore.saveConversation(conversation)
             conversation.releasePictures()
 
@@ -58,13 +60,19 @@ extension AIService {
     ) -> AsyncThrowingStream<AIStreamEvent, Error> {
         let id = UUID()
         let turnID = UUID()
-        let toolContext = AIToolExecutionContext.chatContext(
+        var toolContext = AIToolExecutionContext.chatContext(
             permissions: options.permissions ?? DeckUserDefaults.aiPermissionMode,
             conversationID: conversation.id,
             memoryTurnID: turnID,
             approvalHandler: approvalHandler
         )
+        toolContext.tools = options.tools
+        toolContext.folders = conversation.folders
+        toolContext.history = conversation.messages
         return AsyncThrowingStream { continuation in
+            let scripts = AIRunningScripts()
+            toolContext.progress = { scripts.note($0) }
+            let toolContext = toolContext
             let task = Task(priority: .userInitiated) {
                 defer { self.endAnswer(in: conversation.id, id: id) }
                 var draft = AIAnswerDraft(conversation: conversation)
@@ -78,7 +86,7 @@ extension AIService {
                             await AIContextNoteService.shared.endTurn(turnID)
                         }
                     }
-                    let turn = Turn(prompt: prompt, provider: provider, tools: self.defaultTools(options.tools), toolContext: toolContext)
+                    let turn = Turn(prompt: prompt, provider: provider, tools: self.tools(options.tools, for: provider, in: conversation), toolContext: toolContext)
                     do {
                         try await self.write(&draft, turn: turn, window: nil, continuation: continuation)
                     } catch where draft.isEmpty && self.learnsBlindness(from: error, in: draft.conversation, of: provider) {
@@ -93,6 +101,11 @@ extension AIService {
                     }
                 } catch {
                     let wasCancelled = Task.isCancelled
+                    if !wasCancelled, case AIProviderError.invalidResponse(let reason) = error { await log.error("AI service: \(reason)") }
+                    for script in scripts.stopped(except: draft.callIDs) {
+                        draft.add(script, output: script.resultText)
+                        continuation.yield(.toolCall(script))
+                    }
                     // Saving must outlive the cancelled task. A newer answer in the chat has its own copy.
                     if self.isAnswer(id, in: conversation.id), let saved = draft.interrupted() {
                         await Task.detached { try? await self.conversationStore.saveConversation(saved) }.value
@@ -137,14 +150,17 @@ extension AIService {
             guard !Task.isCancelled else { throw AIProviderError.cancelled }
             switch event {
             case .textDelta(let delta):
-                draft.text += delta
+                draft.write(delta)
                 continuation.yield(.textDelta(delta))
+            case .toolRound:
+                draft.beginRound()
             case .toolCall(let call) where call.result != nil || call.approved != nil:
-                draft.add(call, output: Self.toolResultText(from: call))
+                draft.add(call, output: call.resultText)
                 continuation.yield(.toolCall(call))
             case .toolCall(let call):
                 continuation.yield(.toolCall(call))
-                let execution = try await toolService.withExecutionContext(turn.toolContext) {
+                let context = turn.toolContext.reporting { continuation.yield(.toolProgress($0)) }
+                let execution = try await toolService.withExecutionContext(context) {
                     try Task.checkCancellation()
                     return await toolService.execute(call)
                 }
@@ -158,6 +174,8 @@ extension AIService {
                 continuation.yield(.done(final))
                 continuation.finish()
                 isComplete = true
+            case .toolProgress(let call):
+                continuation.yield(.toolProgress(call))
             case .error, .conversationUpdated, .compacting, .compactCompleted:
                 continue // An error also ends the stream.
             }
@@ -168,62 +186,95 @@ extension AIService {
     }
 }
 
-/// What an answer has produced so far.
+/// What an answer has produced so far, as it is saved: what was said, the tools called after that and
+/// what they returned, and so on. A service that is sent the chat again finds it as it was.
 private struct AIAnswerDraft {
     var conversation: AIConversation
-    var text = ""
-    private var toolCalls: [AIToolCall] = []
-    private var toolMessages: [AIMessage] = []
+    private var messages: [AIMessage] = []
+    /// Text of the current round that is not saved yet.
+    private var text = ""
+    /// The current or most recent round of tool calls.
+    private var calls: [AIToolCall] = []
+    private var results: [AIMessage] = []
 
     init(conversation: AIConversation) {
         self.conversation = conversation
     }
 
     var isEmpty: Bool {
-        text.isEmpty && toolCalls.isEmpty
+        messages.isEmpty && text.isEmpty && calls.isEmpty
+    }
+
+    var callIDs: Set<String> {
+        Set((messages.flatMap { $0.content.toolCalls ?? [] } + calls).map(\.id))
+    }
+
+    mutating func write(_ delta: String) {
+        endRound()
+        text += delta
+    }
+
+    mutating func beginRound() {
+        endRound()
+        endText()
     }
 
     mutating func add(_ call: AIToolCall, output: String?) {
-        toolCalls.append(call)
-        if let output {
-            toolMessages.append(AIMessage.tool(toolCallId: call.id, text: output))
-        }
+        endText()
+        calls.append(call)
+        if let output { results.append(.tool(toolCallId: call.id, text: output)) }
     }
 
-    /// The conversation with the finished answer, and the answer as the person sees it.
+    private mutating func endText() {
+        let said = AIHiddenTagFilter.strip(text)
+        if !Self.trimmed(said).isEmpty { messages.append(.assistant(text: said)) }
+        text = ""
+    }
+
+    private mutating func endRound() {
+        guard !calls.isEmpty else { return }
+        // Tool calls are a message of their own, followed by their results, as providers want them.
+        messages.append(.assistant(text: "", toolCalls: calls))
+        messages += results
+        (calls, results) = ([], [])
+    }
+
+    /// The conversation with the finished answer, and the whole answer as the person sees it.
     func finished(with message: AIMessage) -> (conversation: AIConversation, message: AIMessage) {
-        var final = message
-        let streamed = Self.visible(text)
-        final.content.text = streamed.isEmpty ? Self.visible(message.content.text) : streamed
-        final.content.toolCalls = nil
-        let saved = ending(with: final)
-        if !toolCalls.isEmpty { final.content.toolCalls = toolCalls }
-        return (saved, final)
+        var draft = self
+        let last = Self.trimmed(AIHiddenTagFilter.strip(text))
+        draft.endRound()
+        let calls = draft.messages.flatMap { $0.content.toolCalls ?? [] }
+        let said = (draft.messages.filter { $0.role == .assistant }.map { Self.trimmed($0.content.text) } + [last]).filter { !$0.isEmpty }
+        var whole = message
+        whole.content.text = said.isEmpty ? Self.trimmed(AIHiddenTagFilter.strip(message.content.text)) : said.joined(separator: "\n\n")
+        whole.content.toolCalls = calls.isEmpty ? nil : calls
+        var end = message
+        end.content.text = said.isEmpty ? whole.content.text : last
+        end.content.toolCalls = nil
+        return (saved(draft.messages + (end.content.text.isEmpty ? [] : [end])), whole)
     }
 
     /// The conversation with the part of the answer that was written; nil when there is none.
     func interrupted() -> AIConversation? {
-        let streamed = Self.visible(text)
-        guard !streamed.isEmpty else { return toolCalls.isEmpty ? nil : ending(with: nil) }
-        var message = AIMessage.assistant(text: streamed)
-        message.content.interrupted = true
-        return ending(with: message)
+        var draft = self
+        draft.endRound()
+        draft.endText()
+        guard let last = draft.messages.lastIndex(where: { $0.role == .assistant }) else { return nil }
+        draft.messages[last].content.text = Self.trimmed(draft.messages[last].content.text)
+        draft.messages[last].content.interrupted = true
+        return saved(draft.messages)
     }
 
-    private func ending(with message: AIMessage?) -> AIConversation {
+    private func saved(_ messages: [AIMessage]) -> AIConversation {
         var result = conversation
-        if !toolCalls.isEmpty {
-            // Tool calls are a message of their own, followed by their results, as providers want them.
-            result.messages.append(AIMessage.assistant(text: "", toolCalls: toolCalls))
-            result.messages.append(contentsOf: toolMessages)
-        }
         // A chat without words of the person is named now.
-        if let message { result.append(message) }
+        for message in messages { result.append(message) }
         result.updatedAt = Date()
         return result
     }
 
-    private static func visible(_ text: String) -> String {
-        AIHiddenTagFilter.strip(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

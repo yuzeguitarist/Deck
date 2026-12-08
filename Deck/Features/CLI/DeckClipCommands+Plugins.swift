@@ -33,7 +33,7 @@ extension DeckClipCommands {
         guard let input = request.text("input") else { throw DeckClipRefusal.badRequest("input is required") }
         let plugins = ScriptPluginService.shared
         guard let plugin = plugins.plugin(by: id) else {
-            return ["ok": false, "plugin_id": id, "error": NSLocalizedString("插件不存在", comment: "Script plugin does not exist")]
+            return ["ok": false, "plugin_id": id, "error": NSLocalizedString("找不到此插件。", comment: "Script plugin does not exist")]
         }
         var reply: [String: Any] = [
             "plugin_id": plugin.id, "plugin_name": plugin.name, "requires_network": plugin.requiresNetwork,
@@ -43,7 +43,7 @@ extension DeckClipCommands {
             reply["ok"] = false
             reply["error_code"] = "NETWORK_PERMISSION_REQUIRED"
             reply["error"] = String(
-                format: NSLocalizedString("插件「%@」需要网络权限。请先在脚本插件设置中授权。", comment: "DeckClip socket script plugin run: network permission required"),
+                format: NSLocalizedString("插件“%@”需要访问网络。请在脚本插件设置中允许。", comment: "DeckClip socket script plugin run: network permission required"),
                 plugin.name)
             return reply
         }

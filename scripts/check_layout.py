@@ -35,6 +35,12 @@ KIND_FOLDERS = {
     "Base", "Common", "Components", "Controllers", "Extensions", "Helpers", "Managers", "Misc", "Models",
     "Protocols", "Services", "Shared", "Utilities", "Utils", "ViewModels", "Views",
 }
+# Models read English. Texts for people go through NSLocalizedString.
+AI_FOLDERS = ("Core/AI/", "Features/AI/")
+HAN = re.compile("[\u4e00-\u9fff]")
+LOCALIZED = re.compile(r'(?:NSLocalizedString|\blocalized)\(\s*"(?:\\.|[^"\\\n])*"', re.S)
+COMMENT = re.compile(r"(?m)(?<![:\"])//[^\n]*")
+
 VAGUE_TOPICS = {"Additions", "Convenience", "Extensions", "Helpers", "Misc", "Other", "Private", "Utilities", "Utils"}
 
 NOT_CODE = re.compile(r'(#+)".*?"\1|""".*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
@@ -111,6 +117,10 @@ def main():
         lines = text.count("\n")
         if lines > MAX_LINES:
             problem(path, f"has {lines} lines; split it by topic (limit {MAX_LINES})")
+        if path.relative_to(APP).as_posix().startswith(AI_FOLDERS):
+            plain = COMMENT.sub("", LOCALIZED.sub("", text)).replace("潘禹泽", "")
+            for line in (line.strip() for line in plain.splitlines() if HAN.search(line)):
+                problem(path, f"has a text that is neither English nor localized: {line[:80]}")
         code[path] = NOT_CODE.sub(" ", text)
         declared = DECLARATION.findall(code[path])
         check_name(path, declared, problem)

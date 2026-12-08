@@ -6,7 +6,7 @@ import AppKit
 extension AIChatWindowCheck {
     /// Opens the window in front and leaves it to whoever started this, until the app is quit. The
     /// history and the chats are samples. The plans of this Mac's command-line agents answer; with
-    /// DECK_DECKCLIP naming a deckclip they can use Deck's tools on the samples.
+    /// DECK_DECKCLIP naming a deckclip they can use Deck's tools on the samples. deckclip itself works, too.
     static func trial() async throws {
         UserDefaults.standard.set(true, forKey: "aiAccountsMigrated")
         var providers: [AIProviderType] = []
@@ -14,8 +14,12 @@ extension AIChatWindowCheck {
         DeckUserDefaults.aiConnectedProviders = providers.map(\.rawValue)
         DeckUserDefaults.aiPermissionMode = .auto
         AIAccountStore.shared.select(AIModelChoice(provider: providers.first ?? .claude, model: "haiku", effort: ""))
-        try await DeckClipHost.addClips()
-        for (question, text) in [("写个脚本整理剪贴板里的链接", codeAnswer), ("季度总结怎么写", answer)] {
+        // A trial that is started again in the same folders goes on with what it has.
+        let isNew = await AIService.shared.listConversations(query: "", cursor: nil, limit: 1).items.isEmpty
+        if isNew { try await DeckClipHost.addClips() }
+        DeckUserDefaults.cliBridgeEnabled = true
+        DeckClipSocketService.shared.updateRunning()
+        for (question, text) in isNew ? [("写个脚本整理剪贴板里的链接", codeAnswer), ("季度总结怎么写", answer)] : [] {
             var chat = AIConversation(provider: .claude, model: "haiku")
             chat.append(.user(text: question))
             chat.append(.assistant(text: text))

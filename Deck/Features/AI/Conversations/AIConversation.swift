@@ -54,6 +54,13 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
     /// What tools returned in the messages before this one is no longer sent to the model.
     var toolResultsSentFrom: Int
 
+    /// The folders the person attached anywhere in the chat.
+    var folders: [URL] {
+        var seen = Set<String>()
+        let paths = messages.filter { $0.role == .user }.flatMap(\.content.attachments).filter { $0.type == .folder }.compactMap(\.path)
+        return paths.filter { seen.insert($0).inserted }.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
     init(
         id: UUID = UUID(),
         title: String = AIConversation.defaultTitle,
@@ -196,10 +203,6 @@ nonisolated struct AIConversation: Codable, Sendable, Identifiable {
         }
 
         return false
-    }
-
-    var lastUserBodyText: String? {
-        messages.last(where: { $0.role == .user })?.content.text
     }
 
     func summary() -> AIConversationSummary {

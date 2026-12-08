@@ -41,7 +41,7 @@ struct AIAccountRow: View {
                     .controlSize(.small)
             case .signedOut:
                 if provider.isAPIKey {
-                    Button(NSLocalizedString("添加 Key", comment: "AI settings: add API key"), action: onEdit)
+                    Button(NSLocalizedString("添加密钥", comment: "AI settings: add API key"), action: onEdit)
                         .buttonStyle(SettingsButtonStyle())
                 } else {
                     Button(NSLocalizedString("登录", comment: "AI settings: sign in"), action: { store.signIn(provider) })
@@ -68,8 +68,8 @@ struct AIAccountRow: View {
     private func subtitle(_ account: AIAccountStore.Account) -> String? {
         if store.signingIn == provider {
             return provider == .chatgpt
-                ? NSLocalizedString("正在等待浏览器授权...", comment: "AI settings: waiting browser auth")
-                : NSLocalizedString("在终端里完成登录", comment: "AI settings: finish sign-in in Terminal")
+                ? NSLocalizedString("请在浏览器中完成登录", comment: "AI settings: waiting browser auth")
+                : NSLocalizedString("请在终端中完成登录", comment: "AI settings: finish sign-in in Terminal")
         }
         switch account.status {
         case .checking:
@@ -79,12 +79,12 @@ struct AIAccountRow: View {
             return identity.isEmpty ? (account.detail ?? provider.toolName) : identity
         case .signedOut:
             return provider.isAPIKey
-                ? NSLocalizedString("未添加 API Key", comment: "AI settings: no API key saved")
+                ? NSLocalizedString("未添加 API 密钥", comment: "AI settings: no API key saved")
                 : NSLocalizedString("未登录", comment: "AI settings: not signed in")
         case .missingTool:
             return String(format: NSLocalizedString("未安装 %@", comment: "AI settings: tool not installed"), provider.toolName ?? provider.settingsTitle)
         case .unreachable:
-            return String(format: NSLocalizedString("无法连接 %@", comment: "AI settings: server unreachable"), account.detail ?? "")
+            return NSLocalizedString("无法连接", comment: "AI settings: server unreachable")
         case .failed(let message):
             return message
         }

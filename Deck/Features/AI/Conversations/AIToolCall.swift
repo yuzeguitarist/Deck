@@ -9,6 +9,10 @@ nonisolated struct AIToolCall: Codable, Sendable, Identifiable, Equatable {
     var result: AIJSONValue?
     var approved: Bool?
     var timestamp: Date
+    /// The raw arguments as received. Sending them back unchanged keeps prompt caches valid.
+    var arguments: String?
+    /// Summaries of the tool calls a script made.
+    var steps: [AIToolCall]?
 
     init(
         id: String = UUID().uuidString,
@@ -16,7 +20,8 @@ nonisolated struct AIToolCall: Codable, Sendable, Identifiable, Equatable {
         parameters: [String: AIJSONValue],
         result: AIJSONValue? = nil,
         approved: Bool? = nil,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        arguments: String? = nil
     ) {
         self.id = id
         self.tool = tool
@@ -24,6 +29,12 @@ nonisolated struct AIToolCall: Codable, Sendable, Identifiable, Equatable {
         self.result = result
         self.approved = approved
         self.timestamp = timestamp
+        self.arguments = arguments
+    }
+
+    /// What the tool returned, as a model reads it; nil before it has run.
+    var resultText: String? {
+        result.map { AIToolResultText($0).text }
     }
 
     static func parseOpenAIArguments(_ raw: String) -> [String: AIJSONValue] {

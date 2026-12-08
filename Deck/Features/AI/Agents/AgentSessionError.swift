@@ -18,22 +18,22 @@ nonisolated enum AgentSessionError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .cannotResume:
-            return NSLocalizedString("无法继续这段对话。", comment: "AI agent: the saved session cannot be continued")
+            return NSLocalizedString("无法继续此对话。请开始新对话。", comment: "AI agent: the saved session cannot be continued")
         case .signedOut(let tool):
             return String(
-                format: NSLocalizedString("%@ 还没有登录。请在 AI 设置里登录后再试。", comment: "AI agent: the command-line tool is signed out"),
+                format: NSLocalizedString("未登录“%@”。请在 AI 设置中登录，然后重试。", comment: "AI agent: the command-line tool is signed out"),
                 tool.displayName
             )
         case .couldNotStart(let tool, let detail):
-            let message = String(format: NSLocalizedString("%@ 没能启动。", comment: "AI agent: the command-line tool failed to start"), tool.displayName)
+            let message = String(format: NSLocalizedString("无法启动“%@”。", comment: "AI agent: the command-line tool failed to start"), tool.displayName)
             return detail.isEmpty ? message : message + "\n" + detail
         case .notResponding(let tool):
-            return String(format: NSLocalizedString("%@ 没有回应。", comment: "AI agent: the command-line tool stopped answering"), tool.displayName)
+            return String(format: NSLocalizedString("“%@”没有响应。请重试。", comment: "AI agent: the command-line tool stopped answering"), tool.displayName)
         case .exited(let tool, let detail):
-            let message = String(format: NSLocalizedString("%@ 意外退出了。", comment: "AI agent: the command-line tool exited during a reply"), tool.displayName)
+            let message = String(format: NSLocalizedString("“%@”意外退出。请重试。", comment: "AI agent: the command-line tool exited during a reply"), tool.displayName)
             return detail.isEmpty ? message : message + "\n" + detail
         case .cannotSee(let tool):
-            return String(format: NSLocalizedString("%@ 看不了图片。", comment: "AI agent: the command-line tool takes no pictures"), tool.displayName)
+            return String(format: NSLocalizedString("“%@”不支持图片。", comment: "AI agent: the command-line tool takes no pictures"), tool.displayName)
         }
     }
 

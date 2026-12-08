@@ -6,7 +6,7 @@ nonisolated enum AIToolRisk: Int, Comparable, Sendable {
     case reads
     /// Adds or changes something that can be taken back in Deck.
     case changes
-    /// Deletes, overwrites, opens the network to a plugin, or sets up something that will.
+    /// Deletes, overwrites, sends something out, opens the network to a plugin, or sets up something that will.
     case destroys
 
     static func < (lhs: AIToolRisk, rhs: AIToolRisk) -> Bool {

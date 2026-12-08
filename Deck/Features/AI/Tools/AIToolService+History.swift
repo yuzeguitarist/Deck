@@ -11,8 +11,8 @@ extension AIToolService {
     func executeRead(_ call: AIToolCall) async -> AIToolExecutionResult {
         let items = await items(in: call)
         guard !items.isEmpty else { return failed(call, "There is no item with this item_id. Search for it first.") }
-        let share = max(2_000, Self.readingLimit / items.count)
-        let rows = items.prefix(20).map { item -> AIJSONValue in
+        let share = isInScript ? .max : max(2_000, Self.readingLimit / items.count)
+        let rows = items.prefix(isInScript ? 1_000 : 20).map { item -> AIJSONValue in
             let text = item.searchText
             let start = max(0, call.parameters["offset"]?.intValue ?? 0)
             let shown = text.dropFirst(start).prefix(share)
@@ -100,8 +100,9 @@ extension AIToolService {
     }
 
     func executeQueue(_ call: AIToolCall) async -> AIToolExecutionResult {
-        let items = await items(in: call)
-        guard !items.isEmpty else { return failed(call, "There is no item with this item_id. Search for it first.") }
+        let texts = call.parameters["texts"].map(Self.parseStringArray) ?? []
+        let items = texts.isEmpty ? await items(in: call) : texts.map { ClipboardItem.makeFromAI(text: $0) }
+        guard !items.isEmpty else { return failed(call, "Give item_ids of clips that exist, or texts.") }
         let call = naming(items, in: call)
         guard await mayRun(call, risk: .changes) else { return denied(call) }
         let queue = PasteQueueService.shared
@@ -131,7 +132,7 @@ extension AIToolService {
         }
         guard let input = await subject(of: call) else { return failed(call, "Give a text, or the item_id of a clip.") }
         guard let output = TextTransformer.shared.transform(input, type: type) else { return failed(call, "This text cannot be converted that way.") }
-        return succeeded(call, ["output": .string(String(output.prefix(Self.readingLimit)))])
+        return succeeded(call, ["output": .string(isInScript ? output : String(output.prefix(Self.readingLimit)))])
     }
 
     func executeListTemplates(_ call: AIToolCall) async -> AIToolExecutionResult {

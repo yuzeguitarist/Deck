@@ -532,7 +532,7 @@ extension CLIBridgeService {
                 toolCalls.append(call)
             case .conversationUpdated:
                 continue
-            case .compacting, .compactCompleted:
+            case .compacting, .compactCompleted, .toolProgress, .toolRound:
                 continue
             case .done(let message):
                 doneMessage = message

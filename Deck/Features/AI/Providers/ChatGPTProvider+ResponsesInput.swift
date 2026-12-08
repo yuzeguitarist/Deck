@@ -36,14 +36,10 @@ extension ChatGPTProvider {
                     inputItems.append(responsesFunctionCallInputItem(for: call))
 
                     let callID = call.id.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !callID.isEmpty,
-                          !explicitToolOutputIDs.contains(callID),
-                          let output = functionCallOutputString(from: call),
-                          !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        continue
-                    }
+                    guard !callID.isEmpty, !explicitToolOutputIDs.contains(callID) else { continue }
+                    // The service refuses a call without its output.
                     inputItems.append(
-                        responsesFunctionCallOutputInputItem(callID: callID, output: output)
+                        responsesFunctionCallOutputInputItem(callID: callID, output: call.resultText ?? "The call was stopped.")
                     )
                 }
 
@@ -61,7 +57,7 @@ extension ChatGPTProvider {
             case .tool:
                 let callID = message.content.toolCallId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let output = message.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !callID.isEmpty, !output.isEmpty else { continue }
+                guard !callID.isEmpty else { continue }
                 inputItems.append(
                     responsesFunctionCallOutputInputItem(callID: callID, output: output)
                 )
@@ -150,54 +146,6 @@ extension ChatGPTProvider {
             return "{}"
         }
         return text
-    }
-
-    func functionCallOutputString(from toolCall: AIToolCall) -> String? {
-        guard let result = toolCall.result else { return nil }
-
-        switch result {
-        case .string(let text):
-            return text
-        case .number(let value):
-            return String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let value = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(value),
-                  let data = try? JSONSerialization.data(withJSONObject: value, options: []),
-                  let text = String(data: data, encoding: .utf8) else {
-                return nil
-            }
-            return text
-        }
-    }
-
-    func functionCallOutputString(from execution: AIToolExecutionResult) -> String {
-        guard let result = execution.toolCall.result else {
-            return execution.outputText
-        }
-
-        switch result {
-        case .string(let text):
-            return text
-        case .number(let value):
-            return String(value)
-        case .bool(let value):
-            return value ? "true" : "false"
-        case .null:
-            return "null"
-        case .object, .array:
-            let value = result.foundationObject
-            guard JSONSerialization.isValidJSONObject(value),
-                  let data = try? JSONSerialization.data(withJSONObject: value, options: []),
-                  let text = String(data: data, encoding: .utf8) else {
-                return execution.outputText
-            }
-            return text
-        }
     }
 
     func parseModelAndReasoning(from rawModel: String) -> (model: String, reasoningEffort: String?) {

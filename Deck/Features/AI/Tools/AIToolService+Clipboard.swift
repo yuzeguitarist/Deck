@@ -4,7 +4,7 @@ import Foundation
 import AppKit
 
 extension AIToolService {
-    static func parseSearchRequestParameters(_ parameters: [String: AIJSONValue]) throws -> ParsedAISearchRequest {
+    static func parseSearchRequestParameters(_ parameters: [String: AIJSONValue], usual: Int = 10, most: Int = 50) throws -> ParsedAISearchRequest {
         let rawMode = parameters["mode"]?.stringValue?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased() ?? "auto"
@@ -12,7 +12,7 @@ extension AIToolService {
             throw AISearchRequestParseError.invalidMode(rawMode)
         }
 
-        let limit = max(1, min(50, parameters["limit"]?.intValue ?? 10))
+        let limit = max(1, min(most, parameters["limit"]?.intValue ?? usual))
 
         let rawQuery = parameters["query"]?.stringValue ?? ""
         let parsedQuery = SearchRuleParser.parseForAISearchText(rawQuery)
@@ -76,7 +76,7 @@ extension AIToolService {
     }
 
     /// What the texts of all results take together. Whole texts are there for the asking.
-    private static let snippetsLimit = 14_000
+    private static let snippetsLimit = 12_000
 
     func executeSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
         if let scope = sourceScope {
@@ -90,7 +90,7 @@ extension AIToolService {
         }
         let request: ParsedAISearchRequest
         do {
-            request = try Self.parseSearchRequestParameters(call.parameters)
+            request = try Self.parseSearchRequestParameters(call.parameters, usual: isInScript ? 1_000 : 10, most: isInScript ? 1_000 : 50)
         } catch {
             return failed(call, error.localizedDescription)
         }
@@ -100,15 +100,23 @@ extension AIToolService {
         guard let result else { return failed(call, "The search failed. A regular expression may be invalid.") }
 
         let found = result.items.filter { !looksLikeSearchRuleItem($0.searchText) }.prefix(request.limit)
-        let share = min(max(Self.snippetsLimit / max(found.count, 1), 200), 1_500)
+        let share = min(max(Self.snippetsLimit / max(found.count, 1), 200), 5_000)
         let rows = found.map { item -> AIJSONValue in
             let text = item.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             var row = description(of: item)
+            if isInScript {
+                row["text"] = .string(text)
+                return .object(row)
+            }
             row["snippet"] = .string(String(text.prefix(share)))
             if text.count > share { row["length"] = .number(Double(text.count)) }
             return .object(row)
         }
-        return succeeded(call, ["count": .number(Double(rows.count)), "used_mode": .string(result.usedMode.rawValue), "items": .array(rows)])
+        var fields: [String: AIJSONValue] = [
+            "count": .number(Double(rows.count)), "used_mode": .string(result.usedMode.rawValue), "items": .array(rows)
+        ]
+        if result.hasMore { fields["more"] = .bool(true) }
+        return succeeded(call, fields)
     }
 
     private static func parseStructuredRuleFilters(_ raw: [String: AIJSONValue]) -> SearchRuleFilters {

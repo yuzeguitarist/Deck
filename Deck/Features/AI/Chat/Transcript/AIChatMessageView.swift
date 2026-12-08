@@ -66,7 +66,7 @@ struct AIChatMessageView: View {
                 symbol: "pencil",
                 tip: AIChatTip(
                     NSLocalizedString("编辑", comment: "Edit"),
-                    detail: NSLocalizedString("改好后重新发送，后面的内容会被替换", comment: "AI chat tip: what comes of editing a sent message")
+                    detail: NSLocalizedString("重新发送后，此消息之后的内容将被替换", comment: "AI chat tip: what comes of editing a sent message")
                 )
             ) { model.edit(message) }
         }

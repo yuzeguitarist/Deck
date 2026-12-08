@@ -53,10 +53,9 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
         let model = Self.launchModel(tool: tool, model: currentModel, effort: currentEffort)
         let effort = tool == .claudeCode ? currentEffort : ""
         let missing = String(
-            format: NSLocalizedString("没有找到 %@。请先在终端里安装。", comment: "AI: command-line tool missing"),
+            format: NSLocalizedString("未安装“%@”。请在 AI 设置中安装，然后重试。", comment: "AI: command-line tool missing"),
             tool.displayName
         )
-        let toolContext = AIToolService.currentExecutionContext
         // A request outside any chat gets a folder of its own where the agent needs one.
         let folderID = context?.conversationID ?? UUID()
         return requests.stream { continuation in
@@ -82,7 +81,7 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
                 let runner = AgentTurnRunner(
                     tool: tool,
                     request: AgentTurnRequest(text: "", model: model, effort: effort),
-                    toolContext: toolContext,
+                    toolContext: AIToolExecutionContextScope.current,
                     continuation: continuation
                 )
                 if let conversation = context?.conversationID {
@@ -110,16 +109,17 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
         requests.cancelCurrent()
     }
 
-    /// Starts the agent before a new chat's first message, so that message does not wait for it.
-    /// Cursor is left out: each Cursor chat runs in a folder named after the chat.
-    func prepareForNewChat(standingInstructions: String, tools: [AIToolDefinition]) {
-        guard tool != .cursor, isConfigured else { return }
+    /// Starts the agent for a message that is being written in `chat`, nil for a new one, so the message
+    /// does not wait for it.
+    func prepare(chat: AIConversation?, standingInstructions: String, tools: [AIToolDefinition]) {
+        guard isConfigured else { return }
         let tool = tool
         let model = Self.launchModel(tool: tool, model: currentModel, effort: currentEffort)
         let effort = tool == .claudeCode ? currentEffort : ""
         let hasTools = !tools.isEmpty && AgentToolBridge.isAvailable
         let instructions = AgentChatTurn.instructions(standing: standingInstructions, tool: tool, hasTools: hasTools)
-        Task.detached(priority: .utility) {
+        let folderID = chat?.id ?? UUID()
+        Task.detached(priority: .userInitiated) {
             guard let executable = await AgentCLI.locate(tool) else { return }
             let environment = await AgentCLI.environment()
             let makeLaunch: AgentSessionPool.LaunchMaker = { resume, key, persistent in
@@ -127,7 +127,7 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
                     tool: tool,
                     executable: executable,
                     environment: environment,
-                    workspace: Self.workspace(for: tool, id: UUID()),
+                    workspace: Self.workspace(for: tool, id: folderID),
                     tools: hasTools ? AgentToolBridge.access(key: key, tools: tools) : nil,
                     instructions: instructions,
                     model: model,
@@ -136,7 +136,10 @@ final class AgentCLIProvider: AIProviderProtocol, @unchecked Sendable {
                     persistent: persistent
                 )
             }
-            await AgentSessionPool.shared.prepareSpare(tool: tool, tools: tools, model: model, effort: effort, makeLaunch: makeLaunch)
+            let earlier = chat.map { AgentChatTurn.fingerprints(in: AICompactService.messages(forAgent: $0, instructions: "")) } ?? []
+            await AgentSessionPool.shared.prepare(
+                conversation: chat?.id, tool: tool, earlier: earlier, instructions: instructions, tools: tools,
+                model: model, effort: effort, makeLaunch: makeLaunch)
         }
     }
 

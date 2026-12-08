@@ -17,7 +17,8 @@ swiftc -swift-version 5 -parse-as-library \
     Deck/Features/AI/Agents/AgentLaunch.swift Deck/Features/AI/Agents/AgentSession.swift Deck/Features/AI/Agents/AgentSessionError.swift \
     Deck/Features/AI/Agents/AgentTurnQueue.swift Deck/Features/AI/Agents/ClaudeCodeSession.swift \
     Deck/Features/AI/Agents/ACPSession.swift Deck/Features/AI/Agents/ACPAgent.swift Deck/Features/AI/Agents/CursorWorkspace.swift \
-    Deck/Features/AI/Tools/AIToolExecutionResult.swift DeckTests/Integration/AIProviders/TestSupport.swift \
+    Deck/Features/AI/Tools/AIToolExecutionResult.swift Deck/Features/AI/Tools/AIToolResultText.swift Deck/Features/AI/Tools/AIToolRound.swift \
+    DeckTests/Integration/AIProviders/TestSupport.swift \
     DeckTests/Integration/Agents/StandInAgents.swift DeckTests/Integration/Agents/SessionTests.swift \
     -o "$test_dir/agent-session-tests"
 "$test_dir/agent-session-tests"

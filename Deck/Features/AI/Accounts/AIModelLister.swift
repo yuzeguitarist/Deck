@@ -83,7 +83,7 @@ enum AIModelLister {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+            throw AIProviderError.invalidResponse("No HTTP response")
         }
         guard (200..<300).contains(http.statusCode) else {
             throw AIProviderError.httpStatus(http.statusCode, AIProviderHTTP.stringBody(data))

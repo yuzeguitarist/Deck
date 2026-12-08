@@ -9,7 +9,7 @@ nonisolated enum AIConversationStoreError: LocalizedError {
     case conversationChangedDuringCompaction
 
     var errorDescription: String? {
-        NSLocalizedString("会话已变更，请重新压缩。", comment: "Manual AI compaction conflicted with a conversation change")
+        NSLocalizedString("对话已更改。请重新生成摘要。", comment: "Manual AI compaction conflicted with a conversation change")
     }
 }
 
@@ -87,7 +87,7 @@ final class AIConversationStore {
         NotificationCenter.default.post(name: .aiConversationChanged, object: conversation.id)
 
         let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-        await log.debug("AIConversationStore: 保存会话 \(conversation.id.uuidString) 完成，耗时 \(elapsedMs)ms")
+        await log.debug("AIConversationStore: saved \(conversation.id.uuidString) in \(elapsedMs)ms")
     }
 
     func loadConversation(id: UUID) async throws -> AIConversation {
@@ -140,13 +140,13 @@ final class AIConversationStore {
             try Task.checkCancellation()
 
             let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-            await log.debug("AIConversationStore: 列表查询完成，query=\(normalized.isEmpty ? "<empty>" : normalized), count=\(page.items.count), hasMore=\(page.hasMore), 耗时 \(elapsedMs)ms")
+            await log.debug("AIConversationStore: listed, query=\(normalized.isEmpty ? "<empty>" : normalized), count=\(page.items.count), hasMore=\(page.hasMore), time=\(elapsedMs)ms")
 
             return page
         } catch is CancellationError {
             return AIConversationPage(items: [], nextCursor: nil, hasMore: false)
         } catch {
-            await log.error("AIConversationStore: 列表查询失败: \(error.localizedDescription)")
+            await log.error("AIConversationStore: listing failed: \(error.localizedDescription)")
             return AIConversationPage(items: [], nextCursor: nil, hasMore: false)
         }
     }
@@ -278,7 +278,7 @@ final class AIConversationStore {
             } catch is CancellationError {
                 return
             } catch {
-                await log.error("AIConversationStore: 索引合并写失败: \(error.localizedDescription)")
+                await log.error("AIConversationStore: writing the index failed: \(error.localizedDescription)")
             }
 
             if self?.indexPersistSequence == sequence {
@@ -445,7 +445,7 @@ final class AIConversationStore {
                 throw CancellationError()
             } catch {
                 if query == nil {
-                    await log.warn("AIConversationStore: 跳过损坏会话文件 \(file.lastPathComponent): \(error.localizedDescription)")
+                    await log.warn("AIConversationStore: skipped the damaged file \(file.lastPathComponent): \(error.localizedDescription)")
                 }
             }
         }

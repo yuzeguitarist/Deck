@@ -90,11 +90,11 @@ final class AIChatComposerView: NSView {
     /// Works out where things go in `width`, and how high that is.
     func prepare(width: CGFloat, accounts: AIAccountStore = .shared) -> CGFloat {
         field.placeholder = if model.isDropTarget {
-            NSLocalizedString("松开即可添加", comment: "AI chat: placeholder while something is dragged over the window")
+            NSLocalizedString("松开以附加", comment: "AI chat: placeholder while something is dragged over the window")
         } else if model.thread.isEmpty {
-            NSLocalizedString("有问题，尽管问", comment: "AI chat: placeholder of the message field in a new chat")
+            NSLocalizedString("询问任何问题", comment: "AI chat: placeholder of the message field in a new chat")
         } else {
-            NSLocalizedString("继续问", comment: "AI chat: placeholder of the message field in a chat that has begun")
+            NSLocalizedString("继续提问", comment: "AI chat: placeholder of the message field in a chat that has begun")
         }
         dropOutline.isHidden = !model.isDropTarget
         let layout = AIChatComposerLayout(

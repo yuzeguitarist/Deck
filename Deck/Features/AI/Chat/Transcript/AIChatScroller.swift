@@ -21,6 +21,10 @@ final class AIChatScroller {
     }
     @ObservationIgnored private var hidingBar: Task<Void, Never>?
     @ObservationIgnored private var isAddingAbove = false
+    /// Set while a disclosure animates. The scroll offset is not adjusted meanwhile.
+    @ObservationIgnored private var isHeld = false
+    /// Content changes before this time jump to the end without animation, because layout is still settling.
+    @ObservationIgnored private var settles = ContinuousClock.now
     @ObservationIgnored private var contentHeight: CGFloat = 0
     @ObservationIgnored private var offset: CGFloat = 0
 
@@ -46,6 +50,7 @@ final class AIChatScroller {
             if $0.isFollowing { $0.follow() }
         }
         contentHeight = content.frame.height
+        settles = .now + .milliseconds(400)
         if isFollowing { jump(to: end) }
     }
 
@@ -79,6 +84,8 @@ final class AIChatScroller {
             // What was in sight stays there.
             isAddingAbove = false
             jump(to: offset + added)
+        } else if isHeld {
+            if offset > end { jump(to: end) }
         } else if isFollowing {
             follow()
         }
@@ -90,7 +97,7 @@ final class AIChatScroller {
         let distance = end - scrollView.contentView.bounds.minY
         guard abs(distance) >= 0.5 else { return }
         // Only what is written glides in; a conversation that is opened is there at once.
-        if AIChatMotion.isReduced || distance < 0 || distance > scrollView.contentView.bounds.height * 0.8 {
+        if AIChatMotion.isReduced || ContinuousClock.now < settles || distance < 0 || distance > scrollView.contentView.bounds.height * 0.8 {
             jump(to: end)
         } else if timer == nil {
             timer = AIChatFrameTimer(in: scrollView) { [weak self] elapsed in self?.glide(elapsed) ?? false }
@@ -157,9 +164,31 @@ final class AIChatScroller {
     }
 
     private func updateAway() {
-        guard let scrollView else { return }
+        guard !isHeld, let scrollView else { return }
         let isAway = !isFollowing && end - scrollView.contentView.bounds.minY > 60
         if isAway != self.isAway { self.isAway = isAway }
+    }
+
+    /// Freezes the scroll offset while a disclosure animates, so the clicked line stays under the pointer.
+    func hold() {
+        timer?.stop()
+        timer = nil
+        isHeld = true
+    }
+
+    /// Ends `hold()`. Following resumes when the end is still visible.
+    func release() {
+        isHeld = false
+        isFollowing = end - offset < 12
+        updateAway()
+    }
+
+    /// Scrolls an opening disclosure out from under the message field, at most until its first line reaches the top.
+    func show(from top: CGFloat, to bottom: CGFloat, above inset: CGFloat) {
+        guard isHeld, let scrollView else { return }
+        let hidden = bottom - (scrollView.contentView.bounds.height - inset)
+        let room = top - AIChatMetrics.headerHeight - 8
+        if min(hidden, room) > 0 { jump(to: offset + min(hidden, room)) }
     }
 
     /// More is about to be shown above what is there.
@@ -169,6 +198,7 @@ final class AIChatScroller {
 
     func scrollToEnd() {
         isFollowing = true
+        settles = .now
         guard let scrollView else { return }
         offset = scrollView.contentView.bounds.minY
         follow()

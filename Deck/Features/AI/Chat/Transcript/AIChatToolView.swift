@@ -11,7 +11,7 @@ struct AIChatToolView: View {
 
     var body: some View {
         let presentation = AIToolPresentation(call)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             Button { isOpen.toggle() } label: { line(presentation) }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
@@ -20,9 +20,10 @@ struct AIChatToolView: View {
                 .onHover { isHovered = $0 }
                 .accessibilityLabel([presentation.title, presentation.detail, presentation.outcome].compactMap { $0 }.joined(separator: ", "))
                 .accessibilityHint(call.result == nil ? "" : NSLocalizedString("显示结果", comment: "AI chat: what opening a tool line does, for VoiceOver"))
-            if isOpen { AIChatToolResultView(text: Self.text(of: call)) }
+            AIChatDisclosure(isOpen: isOpen) {
+                AIChatToolResultView(text: Self.text(of: call)).padding(.top, 6)
+            }
         }
-        .animation(isMotionReduced ? nil : .easeOut(duration: 0.18), value: isOpen)
     }
 
     private func line(_ presentation: AIToolPresentation) -> some View {
@@ -46,6 +47,7 @@ struct AIChatToolView: View {
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .bold))
                 .rotationEffect(.degrees(isOpen ? 90 : 0))
+                .animation(isMotionReduced ? nil : .easeOut(duration: AIChatDisclosure<EmptyView>.duration), value: isOpen)
                 .opacity(call.result != nil && (isHovered || isOpen) ? 1 : 0)
         }
         .font(.system(size: 13))
@@ -57,6 +59,9 @@ struct AIChatToolView: View {
 
     /// What was asked and what came back, as an outline.
     static func text(of call: AIToolCall) -> String {
+        if call.tool == AIToolService.scriptTool {
+            return AIToolResultPreview(call).lines.map { $0.kind == .label ? "\n\($0.text)" : $0.text }.joined(separator: "\n")
+        }
         var parts = [outline(.object(call.parameters))]
         if let result = call.result {
             // Whether it went well is in the line already.

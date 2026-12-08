@@ -23,7 +23,7 @@ extension AIPluginGeneratorService {
         do {
             manifestData = try Data(contentsOf: manifestURL)
         } catch {
-            throw AIPluginGeneratorError.patchValidationFailed("缺少 manifest.json")
+            throw AIPluginGeneratorError.patchValidationFailed("manifest.json is missing")
         }
 
         guard manifestData.count <= maxManifestBytes else {
@@ -31,7 +31,7 @@ extension AIPluginGeneratorService {
         }
 
         guard let manifest = try? JSONDecoder().decode(ScriptManifest.self, from: manifestData) else {
-            throw AIPluginGeneratorError.patchValidationFailed("manifest.json 不是合法格式")
+            throw AIPluginGeneratorError.patchValidationFailed("manifest.json has the wrong structure")
         }
 
         guard isValidMainFilename(manifest.main) else {
@@ -40,7 +40,7 @@ extension AIPluginGeneratorService {
 
         let mainURL = try resolvedPluginFileURL(relativePath: manifest.main, pluginDirectory: pluginDirectory)
         guard FileManager.default.fileExists(atPath: mainURL.path) else {
-            throw AIPluginGeneratorError.patchValidationFailed("主脚本不存在：\(manifest.main)")
+            throw AIPluginGeneratorError.patchValidationFailed("The main script is missing: \(manifest.main)")
         }
 
         let scriptData: Data
@@ -54,7 +54,7 @@ extension AIPluginGeneratorService {
             throw AIPluginGeneratorError.scriptTooLarge(limitBytes: maxScriptBytes)
         }
         guard let scriptText = String(data: scriptData, encoding: .utf8) else {
-            throw AIPluginGeneratorError.patchValidationFailed("主脚本不是 UTF-8 文本")
+            throw AIPluginGeneratorError.patchValidationFailed("The main script is not UTF-8 text")
         }
         guard containsTransformFunction(in: scriptText) else {
             throw AIPluginGeneratorError.missingTransformFunction
@@ -86,7 +86,7 @@ extension AIPluginGeneratorService {
                 continue
             }
             if values.isSymbolicLink == true {
-                throw AIPluginGeneratorError.patchValidationFailed("插件目录内不允许使用符号链接：\(itemURL.lastPathComponent)")
+                throw AIPluginGeneratorError.patchValidationFailed("A plugin folder cannot contain symbolic links: \(itemURL.lastPathComponent)")
             }
             guard values.isRegularFile == true else { continue }
 

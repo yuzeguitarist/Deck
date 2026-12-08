@@ -5,17 +5,17 @@ import Foundation
 extension AIPermissionMode {
     var title: String {
         switch self {
-        case .ask: return NSLocalizedString("每次都问", comment: "AI permission mode: ask before every change")
+        case .ask: return NSLocalizedString("每次询问", comment: "AI permission mode: ask before every change")
         case .auto: return NSLocalizedString("自动", comment: "AI permission mode: ask only before what cannot be undone")
-        case .full: return NSLocalizedString("全部允许", comment: "AI permission mode: never ask")
+        case .full: return NSLocalizedString("始终允许", comment: "AI permission mode: never ask")
         }
     }
 
     var explanation: String {
         switch self {
-        case .ask: return NSLocalizedString("改动前都会问你", comment: "AI permission mode: what asking every time means")
-        case .auto: return NSLocalizedString("无法撤销的操作才会问你", comment: "AI permission mode: what automatic means")
-        case .full: return NSLocalizedString("不再询问", comment: "AI permission mode: what allowing everything means")
+        case .ask: return NSLocalizedString("在更改任何内容前询问", comment: "AI permission mode: what asking every time means")
+        case .auto: return NSLocalizedString("仅在操作无法撤销时询问", comment: "AI permission mode: what automatic means")
+        case .full: return NSLocalizedString("执行所有操作而不询问", comment: "AI permission mode: what allowing everything means")
         }
     }
 }

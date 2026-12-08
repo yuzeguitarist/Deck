@@ -58,14 +58,40 @@ actor SilentLog {
 }
 let log = SilentLog()
 
+struct AIToolExecutionContext: Sendable {
+    func reporting(to other: @escaping @Sendable (AIToolCall) -> Void) -> AIToolExecutionContext { self }
+}
+
+enum AIToolExecutionContextScope {
+    @TaskLocal static var current: AIToolExecutionContext?
+}
+
 final class AIToolService: @unchecked Sendable {
     static let shared = AIToolService()
-    func executeBatch(_ calls: [AIToolCall], onProgress: (@Sendable (AIToolExecutionResult) async -> Void)? = nil) async throws -> [AIToolExecutionResult] {
+    /// The tools that were run before their round was complete.
+    private(set) var early: [String] = []
+
+    func runsConcurrently(_ tool: String) -> Bool { tool.hasPrefix("read") }
+
+    func execute(_ call: AIToolCall) async -> AIToolExecutionResult {
+        early.append(call.id)
+        return Self.result(of: call)
+    }
+
+    private static func result(of call: AIToolCall) -> AIToolExecutionResult {
+        var call = call
+        call.result = .string("fixture tool result")
+        return AIToolExecutionResult(toolCall: call, outputText: "fixture tool result")
+    }
+
+    func executeBatch(
+        _ calls: [AIToolCall], round: AIToolRound? = nil, onProgress: (@Sendable (AIToolExecutionResult) async -> Void)? = nil
+    ) async throws -> [AIToolExecutionResult] {
         try Task.checkCancellation()
         var results: [AIToolExecutionResult] = []
-        for var call in calls {
-            call.result = .string("fixture tool result")
-            let result = AIToolExecutionResult(toolCall: call, outputText: "fixture tool result")
+        for call in calls {
+            let begun = await round?.result(of: call)
+            let result = begun ?? Self.result(of: call)
             results.append(result)
             await onProgress?(result)
         }

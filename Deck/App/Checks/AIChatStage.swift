@@ -107,12 +107,26 @@ final class AIChatStage {
         try await answered()
         try await film("2-history-opens") { self.model.showHistory(true) }
         if let chat = model.history.visibleChats.dropFirst(2).first { try await film("2b-deleted", for: 0.6) { self.model.delete(chat) } }
+        if let chat = model.history.visibleChats.first(where: { $0.title == "比较三款显示器" }), let shown = model.history.visibleChats.first(where: { $0.id == model.shownChat }) {
+            try await film("2c-switch-short", for: 0.5) { self.model.open(chat) }
+            try await film("2d-switch-long", for: 0.5) { self.model.open(shown) }
+        }
         try await film("3-history-closes") { self.model.showHistory(false) }
         standIn.script = [.call(AIToolCall(tool: "write_clipboard", parameters: ["text": .string("发票抬头：某某科技有限公司")])), .text("完成了。")]
         write("记下来")
         try await film("3b-question") { self.model.submit() }
         model.confirm(.allow)
         try await answered()
+        let guide = AIJSONValue.object(["ok": .bool(true), "content": .string((1...40).map { "Line \($0) of the guide" }.joined(separator: "\n"))])
+        standIn.script = [.call(AIToolCall(tool: "read_skill_detail", parameters: ["skill_id": .string("smart-rule-writer")], result: guide)), .text(AIChatWindowCheck.answer)]
+        write("你能创建一个规则吗？")
+        model.submit()
+        try await answered()
+        model.scroller?.page(-0.5)
+        try await settle()
+        for name in ["3c-tool-opens", "3d-tool-closes"] {
+            try await film(name, for: 0.6) { Task { try? await self.openTool(after: "你能创建一个规则吗？") } }
+        }
         try await film("4-fold") { self.model.startNew() }
         try await film("5-history-from-bar") { self.model.showHistory(true) }
         model.showHistory(false)
@@ -219,12 +233,30 @@ final class AIChatStage {
             .text("找到两条和发票有关的记录，金额是 **1,280.00 欧元**。网页没有打开，税率我没能核对。")
         )
         try await pictures("tools")
-        // The first line of the answer is under the bubble.
-        guard let bubble = texts.last(where: { $0.string == "找一下最近的发票" }) else { throw AIChatWindowCheck.Failure(description: "the message is not shown") }
+        try await openTool(after: "找一下最近的发票")
+        try await pictures("tool-opened")
+
+        model.attach([URL(fileURLWithPath: "/usr/share/zoneinfo")])
+        try await settle(600)
+        try await pictures("folder")
+        let code = """
+            const { entries } = await tools.look_in_folder({ path: "Europe" });
+            const { item_id } = await tools.write_clipboard({ text: entries.map(it => it.path).join("\\n"), title: "欧洲时区" });
+            return `${entries.length} 个时区，存为 ${item_id}`;
+            """
+        DeckUserDefaults.aiPermissionMode = .auto
+        try await ask("把欧洲的时区存成一条", .call(AIToolCall(tool: AIToolService.scriptTool, parameters: ["code": .string(code)])), .text("存好了，标题是「欧洲时区」。"))
+        DeckUserDefaults.aiPermissionMode = .ask
+        try await openTool(after: "把欧洲的时区存成一条")
+        try await pictures("script")
+    }
+
+    /// Opens the first line of the answer, which is under the bubble.
+    func openTool(after message: String) async throws {
+        guard let bubble = texts.last(where: { $0.string == message }) else { throw AIChatWindowCheck.Failure(description: "the message is not shown") }
         let frame = bubble.convert(bubble.bounds, to: nil)
         click(NSPoint(x: controller.content.composer.frame.minX + 80, y: controller.content.convert(frame.origin, from: nil).y - 9 - AIChatMetrics.itemSpacing - 12))
         try await settle()
-        try await pictures("tool-opened")
     }
 
     private func approvals() async throws {
@@ -349,7 +381,7 @@ final class AIChatStage {
             .item("Claude Fable") {}, .item("Claude Opus", isChecked: true) {}, .item("Claude Sonnet") {}, .item("Claude Haiku") {}, .separator,
             .submenu("Cursor", models("Auto", "Composer 2", "Claude Sonnet 5", "Gemini 3.5 Pro", "GPT-5.5")),
             .submenu("Gemini", models("Gemini 3.5 Pro", "Gemini 3.5 Flash", "Gemini Neo")),
-            .item("管理账户") {}, .separator, .submenu("推理强度", value: "高", models("自动", "低", "中", "高")), .submenu("操作权限", value: "自动", models("每次都问", "自动"))
+            .item("管理账户…") {}, .separator, .submenu("思考强度", value: "高", models("自动", "低", "中", "高")), .submenu("操作权限", value: "自动", models("每次询问", "自动"))
         ]
         AIChatMenu.last?.toggle(entries, isTrailing: true)
         try await settle(400)

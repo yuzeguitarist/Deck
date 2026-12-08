@@ -31,7 +31,7 @@ struct AIChatApprovalView: View {
                     .foregroundStyle(AIChatColors.text)
                 Spacer(minLength: 0)
                 if waiting > 0 {
-                    Text(String(format: NSLocalizedString("还有 %lld 项", comment: "AI approval: number of further questions"), waiting))
+                    Text(String(format: NSLocalizedString("另有 %lld 项", comment: "AI approval: number of further questions"), waiting))
                         .font(.system(size: 12))
                         .foregroundStyle(AIChatColors.tertiary)
                 }
@@ -65,12 +65,12 @@ struct AIChatApprovalView: View {
             button(NSLocalizedString("拒绝", comment: "AI tool approval reject button: reject"), key: showsKeys ? "esc" : nil, kind: .quiet) { respond(.deny) }
             Spacer(minLength: 0)
             button(
-                NSLocalizedString("本次对话都允许", comment: "AI approval: allow this kind of change for the rest of the chat"),
+                NSLocalizedString("在此对话中始终允许", comment: "AI approval: allow this kind of change for the rest of the chat"),
                 key: showsKeys ? "⌥⌘↩" : nil, kind: .quiet
             ) { respond(.allowForChat) }
                 .tip(AIChatTip(
-                    NSLocalizedString("本次对话都允许", comment: "AI approval: allow this kind of change for the rest of the chat"),
-                    detail: NSLocalizedString("这次对话里，同类操作不再询问", comment: "AI chat tip: what allowing a change for the whole chat means")
+                    NSLocalizedString("在此对话中始终允许", comment: "AI approval: allow this kind of change for the rest of the chat"),
+                    detail: NSLocalizedString("在此对话中不再询问同类操作", comment: "AI chat tip: what allowing a change for the whole chat means")
                 ))
             button(
                 isDeletion ? NSLocalizedString("删除", comment: "AI tool approval approve button: delete")
@@ -145,8 +145,8 @@ private struct AIChatApprovalText: View {
                             .overlay(alignment: .leading) { color.opacity(0.7).frame(width: 2) }
                             .accessibilityLabel(
                                 part.kind == .added
-                                    ? String(format: NSLocalizedString("添加：%@", comment: "AI approval: added text, for VoiceOver"), part.text)
-                                    : String(format: NSLocalizedString("删除：%@", comment: "AI approval: removed text, for VoiceOver"), part.text)
+                                    ? String(format: NSLocalizedString("已添加：%@", comment: "AI approval: added text, for VoiceOver"), part.text)
+                                    : String(format: NSLocalizedString("已删除：%@", comment: "AI approval: removed text, for VoiceOver"), part.text)
                             )
                     } else {
                         text(part, in: AIChatColors.text)

@@ -45,12 +45,17 @@ protocol AIProviderProtocol: Sendable {
 
     func cancelCurrentRequest()
 
+    /// Gets ready for a message that is being written, so its answer comes sooner.
+    func prepare() async
+
     /// Whether the provider keeps the conversation itself, so Deck sends no compacted history.
     var managesOwnContext: Bool { get }
 }
 
 extension AIProviderProtocol {
     var managesOwnContext: Bool { false }
+
+    func prepare() async {}
 
     func sendMessage(
         messages: [AIMessage],
@@ -74,7 +79,9 @@ final class AIProviderRequests: @unchecked Sendable {
             // Register before the producer can clear the handle, even when it finishes synchronously.
             let task = lock.withLock {
                 let task = Task {
-                    await produce(continuation)
+                    // Progress of running tools is reported through the same stream, in order with the text.
+                    let context = AIToolExecutionContextScope.current?.reporting { continuation.yield(.toolProgress($0)) }
+                    await AIToolExecutionContextScope.$current.withValue(context) { await produce(continuation) }
                     self.lock.withLock {
                         if self.current?.id == id { self.current = nil }
                     }
@@ -100,6 +107,11 @@ final class AIProviderRequests: @unchecked Sendable {
 
 enum AIStreamEvent {
     case textDelta(String)
+    /// The model has written the calls of a round, which are now run.
+    case toolRound
+    /// A tool call that is already running has started or made progress.
+    case toolProgress(AIToolCall)
+    /// A tool call that ended, or one to run.
     case toolCall(AIToolCall)
     case conversationUpdated(AIConversation)
     case compacting(attempt: Int)
@@ -111,7 +123,10 @@ enum AIStreamEvent {
 enum AIProviderError: LocalizedError {
     case notConfigured(String)
     case invalidBaseURL(String)
+    /// What the service sent cannot be read. The reason is for the log.
     case invalidResponse(String)
+    /// What the service itself says went wrong.
+    case service(String)
     case network(Error)
     /// The status and what the server sent with it.
     case httpStatus(Int, String)
@@ -126,36 +141,40 @@ enum AIProviderError: LocalizedError {
         case .notConfigured(let message):
             return message
         case .invalidBaseURL(let url):
-            return String(format: NSLocalizedString("无效的 API 地址：%@", comment: "AI error: invalid server address"), url)
-        case .invalidResponse(let reason):
-            return String(format: NSLocalizedString("看不懂服务器的回复：%@", comment: "AI error: unexpected reply, with details"), reason)
+            return String(format: NSLocalizedString("API 地址“%@”无效。请在 AI 设置中检查。", comment: "AI error: invalid server address"), url)
+        case .invalidResponse:
+            return NSLocalizedString("无法读取 AI 服务的响应。请重试。", comment: "AI error: unexpected reply")
+        case .service(let message):
+            return String(format: NSLocalizedString("AI 服务报告错误：%@", comment: "AI error: what the service says went wrong"), message)
         case .network(let error):
-            return String(format: NSLocalizedString("网络请求失败：%@", comment: "AI error: network failure, with details"), error.localizedDescription)
+            return String(format: NSLocalizedString("无法连接 AI 服务。%@", comment: "AI error: network failure, with details"), error.localizedDescription)
         case .httpStatus(let code, let body):
-            let summary = Self.summary(of: code)
-            guard let message = Self.message(in: body) else { return summary }
-            return String(format: NSLocalizedString("%@：%@", comment: "AI error: what happened, then what the server said"), summary, message)
+            if let known = Self.description(of: code) { return known }
+            let refused = String(format: NSLocalizedString("AI 服务拒绝了此请求（HTTP %lld）。", comment: "AI error: the server refused the request"), code)
+            guard let message = Self.message(in: body) else { return refused }
+            return String(format: NSLocalizedString("%@%@", comment: "AI error: what happened, then what the server said"), refused, message)
         case .cancelled:
-            return NSLocalizedString("请求已取消", comment: "AI error: the request was cancelled")
+            return NSLocalizedString("请求已取消。", comment: "AI error: the request was cancelled")
         case .incomplete:
-            return NSLocalizedString("回答没有写完就断开了。", comment: "AI error: the answer ended early")
+            return NSLocalizedString("连接已中断，回复不完整。", comment: "AI error: the answer ended early")
         case .refused:
-            return NSLocalizedString("模型的安全机制拒绝了这个请求。", comment: "AI error: the model's safeguards declined")
+            return NSLocalizedString("模型拒绝了此请求。请修改后重试。", comment: "AI error: the model's safeguards declined")
         }
     }
 
-    private static func summary(of code: Int) -> String {
+    /// A description of status codes that mean the same for all services; nil for others.
+    private static func description(of code: Int) -> String? {
         switch code {
         case 401, 403:
-            return String(format: NSLocalizedString("账户验证没有通过（HTTP %lld）", comment: "AI error: the key or sign-in was refused"), code)
+            return NSLocalizedString("无法验证账户。请重新登录或检查 API 密钥。", comment: "AI error: the key or sign-in was refused")
         case 402:
-            return String(format: NSLocalizedString("账户余额不足（HTTP %lld）", comment: "AI error: the account has no credit left"), code)
+            return NSLocalizedString("账户余额不足。请充值后重试。", comment: "AI error: the account has no credit left")
         case 429:
-            return String(format: NSLocalizedString("请求太频繁或额度已用完（HTTP %lld）", comment: "AI error: rate limit or quota"), code)
+            return NSLocalizedString("已达到用量上限。请稍后重试。", comment: "AI error: rate limit or quota")
         case 500...:
-            return String(format: NSLocalizedString("AI 服务暂时出错（HTTP %lld）", comment: "AI error: the server failed"), code)
+            return NSLocalizedString("AI 服务暂时不可用。请稍后重试。", comment: "AI error: the server failed")
         default:
-            return String(format: NSLocalizedString("请求失败（HTTP %lld）", comment: "AI error: the server refused the request"), code)
+            return nil
         }
     }
 
@@ -305,7 +324,7 @@ enum AIProviderHTTP {
     static func decodeJSONDictionary(_ data: Data) throws -> [String: Any] {
         let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
         guard let dict = object as? [String: Any] else {
-            throw AIProviderError.invalidResponse("根节点不是对象")
+            throw AIProviderError.invalidResponse("The JSON is not an object")
         }
         return dict
     }

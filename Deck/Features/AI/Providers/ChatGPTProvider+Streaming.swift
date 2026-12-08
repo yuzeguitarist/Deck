@@ -22,6 +22,7 @@ extension ChatGPTProvider {
         mutating func appendToolCalls(_ calls: [AIToolCall]) {
             for call in calls where seenToolCallIDs.insert(call.id).inserted {
                 toolCalls.append(call)
+                AIToolRound.current?.written(call)
             }
         }
     }
@@ -33,7 +34,7 @@ extension ChatGPTProvider {
         wireContext: AIProviderCallContext?
     ) async throws -> (text: String, toolCalls: [AIToolCall]) {
         guard isConfigured else {
-            throw AIProviderError.notConfigured("ChatGPT 尚未登录。")
+            throw AIProviderError.notConfigured(NSLocalizedString("未登录 ChatGPT。请在 AI 设置中登录。", comment: "OAuth error: ChatGPT not logged in"))
         }
 
         let auth = try await credentials()
@@ -78,14 +79,23 @@ extension ChatGPTProvider {
                 }
                 let payloadData = try JSONSerialization.data(withJSONObject: payload, options: .sortedKeys)
 
-                let parsed = try await streamResponsesTurnOnceWithRetry(
-                    url: url,
-                    payloadData: payloadData,
-                    accessToken: &accessToken,
-                    accountId: &accountId,
-                    wireSessionID: wireSessionID,
-                    continuation: continuation
-                )
+                let calls = AIToolRound()
+                let parsed: (text: String, toolCalls: [AIToolCall], outputItems: [[String: Any]])
+                do {
+                    parsed = try await AIToolRound.$current.withValue(calls) {
+                        try await streamResponsesTurnOnceWithRetry(
+                            url: url,
+                            payloadData: payloadData,
+                            accessToken: &accessToken,
+                            accountId: &accountId,
+                            wireSessionID: wireSessionID,
+                            continuation: continuation
+                        )
+                    }
+                } catch {
+                    calls.cancel()
+                    throw error
+                }
 
                 if !parsed.text.isEmpty {
                     finalText = parsed.text
@@ -95,7 +105,8 @@ extension ChatGPTProvider {
                     return (text: finalText, toolCalls: executedToolCalls)
                 }
 
-                let executions = try await AIToolService.shared.executeBatch(parsed.toolCalls) { execution in
+                continuation.yield(.toolRound)
+                let executions = try await AIToolService.shared.executeBatch(parsed.toolCalls, round: calls) { execution in
                     continuation.yield(.toolCall(execution.toolCall))
                 }
                 executedToolCalls.append(contentsOf: executions.map(\.toolCall))
@@ -106,7 +117,7 @@ extension ChatGPTProvider {
                     inputItems.append(
                         responsesFunctionCallOutputInputItem(
                             callID: call.id,
-                            output: functionCallOutputString(from: execution)
+                            output: execution.modelText
                         )
                     )
                 }
@@ -177,7 +188,7 @@ extension ChatGPTProvider {
                     } else if let json = try? AIProviderHTTP.decodeJSONDictionary(bodyData) {
                         parsed = try parseResponsesOutput(json)
                     } else {
-                        throw AIProviderError.invalidResponse("无法解析 ChatGPT 响应（Content-Type: \(contentType)）")
+                        throw AIProviderError.invalidResponse("Unexpected content type: \(contentType)")
                     }
                     emitFallbackTextIfNeeded(
                         parsed.text,
@@ -226,7 +237,7 @@ extension ChatGPTProvider {
             }
         }
 
-        throw lastError ?? AIProviderError.invalidResponse("流式请求失败")
+        throw lastError ?? AIProviderError.invalidResponse("The stream failed")
     }
 
     private func shouldRetryStreamingError(_ error: Error) -> Bool {
@@ -240,9 +251,9 @@ extension ChatGPTProvider {
                 return [408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524].contains(code)
             case .network(let inner):
                 return isTransientNetworkError(inner)
-            case .invalidResponse(let reason):
+            case .invalidResponse(let reason), .service(let reason):
                 let lower = reason.lowercased()
-                return lower.contains("sse 事件解析失败")
+                return lower.contains("not valid json")
                     || lower.contains("stream closed before")
                     || lower.contains("response.completed")
                     || lower.contains("timed out")
@@ -296,7 +307,7 @@ extension ChatGPTProvider {
 
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw AIProviderError.invalidResponse("无效的 HTTP 响应")
+            throw AIProviderError.invalidResponse("No HTTP response")
         }
         return (bytes, http)
     }
@@ -317,7 +328,7 @@ extension ChatGPTProvider {
             if Task.isCancelled { throw AIProviderError.cancelled }
             receivedByteCount += 1
             if receivedByteCount > 8_388_608 {
-                throw AIProviderError.invalidResponse("SSE 响应体过大（超过 8MB）")
+                throw AIProviderError.invalidResponse("The response is larger than 8 MB")
             }
 
             if byte == 0x0A {
@@ -420,7 +431,7 @@ extension ChatGPTProvider {
 
         guard let payloadData = payloadText.data(using: .utf8),
               let payload = try JSONSerialization.jsonObject(with: payloadData, options: [.fragmentsAllowed]) as? [String: Any] else {
-            throw AIProviderError.invalidResponse("SSE 事件解析失败：\(String(payloadText.prefix(200)))")
+            throw AIProviderError.invalidResponse("An event is not valid JSON")
         }
 
         let type = (payload["type"] as? String) ?? currentEventName ?? ""
@@ -540,7 +551,7 @@ extension ChatGPTProvider {
         for try await byte in bytes {
             if Task.isCancelled { throw AIProviderError.cancelled }
             if data.count >= limit {
-                throw AIProviderError.invalidResponse("响应体过大（超过 \(limit) 字节）")
+                throw AIProviderError.invalidResponse("The response is larger than \(limit) bytes")
             }
             data.append(byte)
         }

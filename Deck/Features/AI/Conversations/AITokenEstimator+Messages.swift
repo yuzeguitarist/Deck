@@ -6,11 +6,6 @@ nonisolated extension AITokenEstimator {
     private static let messageOverhead = 6
     private static let toolCallOverhead = 12
 
-    @concurrent
-    static func estimateContextTokens(for messages: [AIMessage], tools: [AIToolDefinition] = []) async -> Int {
-        estimateTokenCount(for: messages) + estimateTokenCount(for: tools)
-    }
-
     static func estimateTokenCount(for messages: [AIMessage]) -> Int {
         messages.reduce(0) { $0 + estimateTokenCount(for: $1) }
     }

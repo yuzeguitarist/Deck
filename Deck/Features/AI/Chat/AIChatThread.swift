@@ -66,7 +66,7 @@ final class AIChatThread {
         do {
             show(try await service.loadConversation(id: id))
         } catch {
-            failure = Failure(text: NSLocalizedString("这个对话打不开。", comment: "AI chat error: a saved chat cannot be read"), isAboutAccount: false)
+            failure = Failure(text: NSLocalizedString("无法打开此对话。", comment: "AI chat error: a saved chat cannot be read"), isAboutAccount: false)
         }
     }
 
@@ -154,17 +154,17 @@ final class AIChatThread {
         case .textDelta(let delta):
             arriving += delta
             showArriving(in: answer)
-        case .toolCall(let call):
+        case .toolCall(let call), .toolProgress(let call):
             showAll(in: answer)
             answer.update(call)
         case .conversationUpdated(let updated):
             conversation = updated
         case .compacting(let attempt):
-            answer.status = attempt > 0 ? NSLocalizedString("正在整理对话…", comment: "AI chat: earlier messages are being summarized") : nil
+            answer.status = attempt > 0 ? NSLocalizedString("正在为较早的消息生成摘要…", comment: "AI chat: earlier messages are being summarized") : nil
         case .compactCompleted(let boundary):
             answer.status = nil
             if let index = items.firstIndex(where: { $0.id == answer.id }) { items.insert(.compaction(boundary.id), at: index) }
-        case .done:
+        case .done, .toolRound:
             break
         case .error(let error):
             failed = error
@@ -276,7 +276,7 @@ final class AIChatThread {
         }
         let text = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         return Failure(
-            text: text.isEmpty ? NSLocalizedString("没有得到回答。", comment: "AI chat error without a description") : text, isAboutAccount: isAboutAccount
+            text: text.isEmpty ? NSLocalizedString("未收到回复。请重试。", comment: "AI chat error without a description") : text, isAboutAccount: isAboutAccount
         )
     }
 }

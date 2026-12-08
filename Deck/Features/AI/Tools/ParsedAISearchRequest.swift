@@ -49,11 +49,11 @@ enum AISearchRequestParseError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidMode(let mode):
-            return String(format: NSLocalizedString("mode 无效：%@", comment: "AI tool search parse error: invalid mode"), mode)
+            return String(format: "Invalid mode: %@", mode)
         case .invalidTagId:
-            return NSLocalizedString("tag_id 无效", comment: "AI tool search parse error: invalid tag id")
+            return "Invalid tag_id"
         case .unknownTag(let name):
-            return String(format: NSLocalizedString("没有名为 %@ 的标签。", comment: "DeckClip: unknown tag"), name)
+            return String(format: NSLocalizedString("找不到标签“%@”。", comment: "DeckClip: unknown tag"), name)
         }
     }
 }

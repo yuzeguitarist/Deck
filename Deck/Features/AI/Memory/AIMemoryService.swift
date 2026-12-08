@@ -197,7 +197,7 @@ actor AIMemoryService {
         var lines: [String] = []
         lines.append("What you remember about the person, newest first:")
         for memory in selected {
-            lines.append("- \(memory.content) (id \(memory.id.uuidString))")
+            lines.append("- \(memory.content)")
         }
         return lines.joined(separator: "\n")
     }

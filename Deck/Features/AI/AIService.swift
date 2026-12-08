@@ -24,6 +24,8 @@ final class AIService {
     let memoryService: AIMemoryService
     private var providerCache: [AIProviderType: AIProviderProtocol] = [:]
     private var cachedLocalAIClient: LocalAIClient = .ollama
+    private var lastPreparation = Date.distantPast
+    private var preparedChat: UUID?
     /// The answer being written in each chat. Chats answer side by side; a new message in a chat ends its answer.
     private var answers: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
 
@@ -34,17 +36,27 @@ final class AIService {
         self.memoryService = .shared
     }
 
-    /// Gets the agent of a plan that runs through a command-line tool ready before a new chat's
-    /// first message.
-    func prepareAgentForNewChat() {
-        guard let agent = configuredProvider() as? AgentCLIProvider else { return }
-        agent.prepareForNewChat(standingInstructions: standingInstructions(for: agent.providerType), tools: defaultTools())
+    /// Gets the model ready while a message is being written in `chat`, nil for a new one. Can be called
+    /// again and again.
+    func prepareAnswer(in chat: AIConversation?) {
+        guard -lastPreparation.timeIntervalSinceNow > 15 || preparedChat != chat?.id else { return }
+        (lastPreparation, preparedChat) = (Date(), chat?.id)
+        let provider = configuredProvider()
+        guard provider.isConfigured, chat.map({ !isAnswering($0.id) }) ?? true else { return }
+        if let agent = provider as? AgentCLIProvider {
+            agent.prepare(chat: chat, standingInstructions: standingInstructions(for: agent.providerType), tools: tools(for: agent, in: chat))
+        } else {
+            Task(priority: .userInitiated) { await provider.prepare() }
+        }
     }
 
-    func defaultTools(_ names: Set<String>? = nil) -> [AIToolDefinition] {
-        let all = toolService.defaultToolDefinitions()
-        guard let names else { return all }
-        return all.filter { names.contains($0.name) }
+    /// The tools a model gets in `chat`. An agent asks for them once, and a folder may come later.
+    func tools(_ names: Set<String>? = nil, for provider: AIProviderProtocol, in chat: AIConversation?) -> [AIToolDefinition] {
+        defaultTools(names, hasFolders: provider is AgentCLIProvider || chat?.folders.isEmpty == false)
+    }
+
+    func defaultTools(_ names: Set<String>? = nil, hasFolders: Bool = false) -> [AIToolDefinition] {
+        toolService.toolDefinitions(named: names, hasFolders: hasFolders)
     }
 
     func listConversations(
@@ -84,7 +96,7 @@ final class AIService {
         try Task.checkCancellation()
         let provider = configuredProvider()
         guard provider.isConfigured else {
-            throw AIProviderError.notConfigured(NSLocalizedString("当前提供商未完成配置，请先在 AI 设置中检查。", comment: "Smart Rule error: provider not configured"))
+            throw AIProviderError.notConfigured(NSLocalizedString("未连接 AI 账户。请在 AI 设置中添加账户。", comment: "Smart Rule error: provider not configured"))
         }
         var (conversation, revision) = try await conversationStore.loadConversationForCompaction(id: id)
         conversation.messages = await Self.normalizedConversationMessagesAsync(conversation.messages)
@@ -103,7 +115,7 @@ final class AIService {
         guard let conversation, !conversation.messages.isEmpty else {
             return ContextUsageSnapshot(estimatedTokens: 0, contextWindowSize: budget.limit)
         }
-        let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: defaultTools())
+        let compactor = compactor(for: provider, instructions: standingInstructions(for: provider.providerType), tools: tools(for: provider, in: conversation))
         let size = await Task.detached { compactor.size(of: conversation) }.value
         return ContextUsageSnapshot(estimatedTokens: size, contextWindowSize: budget.limit)
     }
@@ -154,12 +166,17 @@ final class AIService {
             let boundary = shortened.latestCompactBoundary
             let isNew = boundary != nil && boundary?.id != conversation.latestCompactBoundary?.id
             conversation = shortened
+            if isNew, let last = conversation.messages.lastIndex(where: { $0.role == .user }) {
+                // Context that was attached to the removed messages.
+                conversation.messages[last].content.context = nil
+                conversation.messages[last].content.context = await messageContext(in: conversation)
+            }
             try await conversationStore.saveConversation(conversation)
             continuation.yield(.conversationUpdated(conversation))
             if let boundary, isNew { continuation.yield(.compactCompleted(boundary)) }
         }
         let (sent, kept) = await showingPictures(of: conversation, to: provider)
-        let messages = AICompactService.messages(for: sent, instructions: prompt.standing, context: prompt.turnContext)
+        let messages = AICompactService.messages(for: sent, instructions: prompt.standing)
         return (kept, await Task.detached { compactor.fitted(messages) }.value)
     }
 

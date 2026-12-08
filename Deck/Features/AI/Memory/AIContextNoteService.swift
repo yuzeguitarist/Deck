@@ -99,6 +99,14 @@ actor AIContextNoteService {
     // MARK: - Injected index (lightweight)
 
     /// Injected every turn: only id / title / source info / time; the body requires `read_session_context`.
+    /// The note an id names, or the beginning of one.
+    func id(of name: String) async -> UUID? {
+        if let id = UUID(uuidString: name) { return id }
+        guard name.count >= 6 else { return nil }
+        let matching = await readIndexEntries().map(\.id).filter { $0.uuidString.lowercased().hasPrefix(name.lowercased()) }
+        return matching.count == 1 ? matching[0] : nil
+    }
+
     func runtimeSessionContextIndex() async -> String {
         guard await MainActor.run(resultType: Bool.self, body: { DeckUserDefaults.aiSessionContextEnabled }) else {
             return ""
@@ -119,9 +127,9 @@ actor AIContextNoteService {
 
         let selected = Array(active.prefix(maxInjectedIndexEntries))
         var lines: [String] = []
-        lines.append("Notes about ongoing work you saved, to read with read_session_context when they matter:")
+        lines.append("Notes about ongoing work you saved, to read with read_session_context in run_script when they matter:")
         for entry in selected {
-            lines.append("- \(entry.title): \(entry.source) (context_id \(entry.id.uuidString), saved \(entry.createdAt.formatted(.iso8601.year().month().day())))")
+            lines.append("- \(entry.title): \(entry.source) (context_id \(entry.id.uuidString.prefix(8)), saved \(entry.createdAt.formatted(.iso8601.year().month().day())))")
         }
         return lines.joined(separator: "\n")
     }

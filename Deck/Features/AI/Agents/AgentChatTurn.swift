@@ -11,6 +11,8 @@ import Foundation
 nonisolated struct AgentChatTurn: Sendable {
     let instructions: String
     let turnContext: String?
+    /// The part of the context that is new in the chat with this message.
+    let newContext: String?
     let history: [AgentHistoryEntry]
     /// Fingerprints of the user messages before the new one.
     let earlier: [String]
@@ -51,10 +53,16 @@ nonisolated struct AgentChatTurn: Sendable {
         self.earlierPictures = earlierPictures
         message = lastUser.map { conversation[$0].serializedTextForProvider() } ?? ""
         messageFingerprint = lastUser.map { Self.fingerprint(of: conversation[$0]) } ?? AgentSessionLedger.fingerprint("")
+        newContext = lastUser.flatMap { conversation[$0].content.context }
         pictures = lastUser.map { conversation[$0].seenPictures } ?? []
 
         instructions = Self.instructions(standing: context?.standingInstructions ?? systemText, tool: tool, hasTools: hasTools)
         turnContext = context?.standingInstructions == nil ? nil : context?.turnContext
+    }
+
+    /// Fingerprints of what the person wrote in a chat.
+    static func fingerprints(in messages: [AIMessage]) -> [String] {
+        messages.filter { $0.role == .user }.map(fingerprint)
     }
 
     /// The same words with another picture are another message.

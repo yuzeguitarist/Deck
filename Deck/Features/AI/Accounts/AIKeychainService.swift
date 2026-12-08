@@ -68,7 +68,7 @@ final class AIKeychainService {
             return true
         }
         if updateStatus != errSecItemNotFound {
-            AppLogger.shared.error("AIKeychainService: 更新 keychain 失败 status=\(updateStatus)")
+            AppLogger.shared.error("AIKeychainService: updating the keychain failed status=\(updateStatus)")
             return false
         }
 
@@ -77,7 +77,7 @@ final class AIKeychainService {
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         if addStatus != errSecSuccess {
-            AppLogger.shared.error("AIKeychainService: 写入 keychain 失败 status=\(addStatus)")
+            AppLogger.shared.error("AIKeychainService: adding to the keychain failed status=\(addStatus)")
             return false
         }
         rememberHint(of: trimmed, for: provider)
@@ -114,7 +114,7 @@ final class AIKeychainService {
         let status = SecItemDelete(query as CFDictionary)
         #endif
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            AppLogger.shared.error("AIKeychainService: 删除 keychain 失败 status=\(status)")
+            AppLogger.shared.error("AIKeychainService: deleting from the keychain failed status=\(status)")
             return false
         }
         #if DEBUG

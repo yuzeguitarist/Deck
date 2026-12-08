@@ -5,7 +5,7 @@ import Testing
 @Suite("Agent session ledger")
 struct AgentSessionLedgerTests {
     private var ledger: AgentSessionLedger {
-        AgentSessionLedger(tool: "claudeCode", sessionID: "s", userMessages: ["a", "b"], context: nil)
+        AgentSessionLedger(tool: "claudeCode", sessionID: "s", userMessages: ["a", "b"])
     }
 
     @Test("A session continues only a chat whose earlier messages it has seen exactly")
@@ -18,17 +18,6 @@ struct AgentSessionLedgerTests {
         #expect(!ledger.canContinue(tool: "claudeCode", earlierUserMessages: ["a", "b", "c"]))
         // Another agent answered in between.
         #expect(!ledger.canContinue(tool: "cursor", earlierUserMessages: ["a", "b"]))
-    }
-
-    @Test("Context is sent again only when it changed")
-    func context() {
-        var ledger = ledger
-        #expect(ledger.contextToSend(" memories ") == "memories")
-        ledger.record(userMessage: "c", context: "memories")
-        #expect(ledger.userMessages == ["a", "b", "c"])
-        #expect(ledger.contextToSend("memories") == nil)
-        #expect(ledger.contextToSend("memories, updated") == "memories, updated")
-        #expect(ledger.contextToSend("   ") == nil)
     }
 
     @Test("Fingerprints are FNV-1a and stable across launches")

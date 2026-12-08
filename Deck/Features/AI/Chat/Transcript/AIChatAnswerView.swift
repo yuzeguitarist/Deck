@@ -35,7 +35,7 @@ struct AIChatAnswerView: View {
                 .frame(height: AIChatTypesetter.bodyLine)
                 .padding(.top, answer.parts.isEmpty ? 0 : 8)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(answer.status ?? NSLocalizedString("正在回答", comment: "AI chat: the answer has not begun, for VoiceOver"))
+                .accessibilityLabel(answer.status ?? NSLocalizedString("正在回复", comment: "AI chat: the answer has not begun, for VoiceOver"))
             }
             if answer.state != .writing { footer }
         }
@@ -43,7 +43,7 @@ struct AIChatAnswerView: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(NSLocalizedString("回答", comment: "AI chat: an answer, for VoiceOver"))
+        .accessibilityLabel(NSLocalizedString("回复", comment: "AI chat: an answer, for VoiceOver"))
     }
 
     private func spacing(above index: Int) -> CGFloat {
@@ -76,7 +76,7 @@ struct AIChatAnswerView: View {
                     AIChatCopyButton(
                         tip: AIChatTip(
                             NSLocalizedString("复制", comment: "Copy"), keys: isLast ? "⇧⌘C" : nil,
-                            detail: NSLocalizedString("右键选择 Markdown 或纯文本", comment: "AI chat tip: other ways to copy an answer")
+                            detail: NSLocalizedString("右键点按以选择格式", comment: "AI chat tip: other ways to copy an answer")
                         ),
                         copy: AIChatPasteboard.copyFormatted
                     ) { [answer] in answer.text }
@@ -94,7 +94,7 @@ struct AIChatAnswerView: View {
                         symbol: "arrow.clockwise",
                         tip: AIChatTip(
                             NSLocalizedString("重新生成", comment: "AI chat: answer again"), keys: "⌘R",
-                            detail: NSLocalizedString("换掉这个回答", comment: "AI chat tip: what comes of answering again")
+                            detail: NSLocalizedString("生成新回复并替换当前回复", comment: "AI chat tip: what comes of answering again")
                         ),
                         symbolSize: 12, action: model.regenerate
                     )
@@ -110,7 +110,7 @@ struct AIChatAnswerView: View {
     }
 
     private func pasteButton(_ app: NSRunningApplication, name: String) -> some View {
-        let help = String(format: NSLocalizedString("粘贴到 %@", comment: "AI chat: paste an answer into the app that was in front"), name)
+        let help = String(format: NSLocalizedString("粘贴到“%@”", comment: "AI chat: paste an answer into the app that was in front"), name)
         return Button { model.paste(answer.text) } label: {
             if let icon = app.icon {
                 Image(nsImage: icon)
@@ -121,7 +121,7 @@ struct AIChatAnswerView: View {
             }
         }
         .buttonStyle(AIChatRoundButtonStyle())
-        .tip(AIChatTip(help, detail: NSLocalizedString("你刚才使用的 App", comment: "AI chat tip: which app an answer is pasted into")))
+        .tip(AIChatTip(help, detail: NSLocalizedString("粘贴回复并关闭此窗口", comment: "AI chat tip: which app an answer is pasted into")))
         .accessibilityLabel(help)
     }
 }
@@ -133,7 +133,7 @@ private struct AIChatSaveButton: View {
 
     var body: some View {
         AIChatIconButton(
-            symbol: isSaved ? "checkmark" : "tray.and.arrow.down", tip: AIChatTip(NSLocalizedString("存入剪贴板历史", comment: "AI chat: save an answer as a clip")),
+            symbol: isSaved ? "checkmark" : "tray.and.arrow.down", tip: AIChatTip(NSLocalizedString("保存到剪贴板历史", comment: "AI chat: save an answer as a clip")),
             symbolSize: 12
         ) {
             guard !isSaved else { return }

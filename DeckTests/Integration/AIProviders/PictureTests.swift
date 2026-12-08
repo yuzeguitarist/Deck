@@ -82,8 +82,9 @@ enum PictureTests {
         try expect(empty.contains("Bill.png") && empty.contains("cannot be shown"), "And is told when there is none")
 
         let note = AIMessageAttachment(type: .text, displayText: "Note", fullContent: "A note", ocrText: nil, sourceItemId: nil)
-        let chat = AIConversation(provider: .anthropic, model: "test", messages: [.user(text: "Both", attachments: [note, attachment(picture), attachment(picture)])])
-        let sent = AICompactService.messages(for: chat, instructions: "Help.", context: "Monday")
+        var chat = AIConversation(provider: .anthropic, model: "test", messages: [.user(text: "Both", attachments: [note, attachment(picture), attachment(picture)])])
+        chat.messages[0].content.context = "Monday"
+        let sent = AICompactService.messages(for: chat, instructions: "Help.")
         let content = sent[1].anthropicMessagePayload()?["content"] as? [[String: Any]] ?? []
         let written = content.last?["text"] as? String ?? ""
         try expect(content.count == 3 && written.contains("A note") && written.contains("Monday"), "Pictures stay when Deck adds something to the message")

@@ -25,14 +25,21 @@ struct DeckClipChatTurn {
     func run() async throws -> [String: Any] {
         // The model can read the history, so a protected one has to be opened for it as well.
         try await DeckClipCommands.requireHistoryAccess()
-        let chat = request.string("chat") == nil ? nil : try await DeckClipCommands.load(request)
+        var chat = request.string("chat") == nil ? nil : try await DeckClipCommands.load(request)
         if let chat, AIService.shared.isAnswering(chat.id) {
-            throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("这个对话正在回答，请先等它结束。", comment: "DeckClip: the chat is being answered"))
+            throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))
+        }
+        // A message that is written again takes the place of that one and of everything after it.
+        if let replaced = request.string("instead").flatMap(UUID.init(uuidString:)), let messages = chat?.messages {
+            guard let index = messages.firstIndex(where: { $0.id == replaced }) else {
+                throw DeckClipRefusal.notFound(NSLocalizedString("找不到此消息。", comment: "DeckClip: no such message in the chat"))
+            }
+            chat?.replaceMessages(Array(messages[..<index]))
         }
         let attachments = DeckClipCommands.attachments(request)
         let text = request.text("text") ?? ""
         guard request.string("text") != nil || !attachments.isEmpty else {
-            throw DeckClipRefusal.badRequest(NSLocalizedString("消息内容不能为空。", comment: "DeckClip chat error: invalid prompt"))
+            throw DeckClipRefusal.badRequest(NSLocalizedString("请输入消息。", comment: "DeckClip chat error: invalid prompt"))
         }
         let choice = try DeckClipCommands.choice(request) ?? AIAccountStore.shared.selection
         let options = AITurnOptions(
@@ -43,14 +50,15 @@ struct DeckClipChatTurn {
         )
         guard AIAccountStore.shared.isUsable(choice.provider) else {
             throw DeckClipRefusal(
-                code: "NO_ACCOUNT", message: NSLocalizedString("当前 AI Provider 尚未配置，请先完成登录。", comment: "DeckClip chat error: login required"))
+                code: "NO_ACCOUNT", message: NSLocalizedString("未连接 AI 账户。请在 AI 设置中添加账户。", comment: "DeckClip chat error: login required"))
         }
         let inBackground = request.flag("background")
         let request = request
         let askAtTerminal: AIToolApprovalHandler = { call in await Self.ask(call, request) }
         let (conversation, answer) = try await AIService.shared.sendUserMessage(
             text: text, attachments: attachments, in: chat, options: options, approvalHandler: inBackground ? nil : askAtTerminal)
-        let about: [String: Any] = ["id": conversation.id.uuidString, "title": conversation.title, "model": DeckClipCommands.describe(choice)]
+        var about: [String: Any] = ["id": conversation.id.uuidString, "title": conversation.title, "model": DeckClipCommands.describe(choice)]
+        about["message"] = conversation.messages.last?.id.uuidString
         if inBackground {
             finishInBackground(answer, conversation.title)
             return ["chat": about]
@@ -97,11 +105,12 @@ struct DeckClipChatTurn {
         for try await event in answer {
             switch event {
             case .textDelta(let text): request.event("text", ["text": text])
-            case .toolCall(let call): request.event("tool", DeckClipCommands.describe(call))
+            case .toolCall(let call), .toolProgress(let call): request.event("tool", DeckClipCommands.describe(call))
             case .compacting(let attempt): request.event("compacting", ["active": attempt > 0])
             case .compactCompleted(let boundary): request.event("compacting", ["active": false, "count": boundary.compressedCount])
             case .conversationUpdated(let conversation): latest = conversation
             case .done(let message): final = message.content.text
+            case .toolRound: continue
             case .error: continue // It also ends the stream.
             }
         }
@@ -118,7 +127,9 @@ struct DeckClipChatTurn {
                 guard !Task.isCancelled else { return continuation.resume(returning: .deny) }
                 waiting[call.id] = continuation
                 var fields = DeckClipCommands.describe(call)
-                fields["preview"] = AIToolApprovalPreview(call).lines.map { ["kind": $0.kind.rawValue, "text": $0.text] }
+                fields["preview"] = AIToolApprovalPreview(call).lines.map(DeckClipCommands.describe)
+                // What an approval for the chat covers, if it is narrower than the tool.
+                if call.tool == "web_fetch" { fields["scope"] = call.parameters["url"]?.stringValue.flatMap { URL(string: $0)?.host } }
                 request.event("approval", fields)
             }
         } onCancel: {

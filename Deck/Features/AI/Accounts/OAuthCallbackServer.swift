@@ -51,9 +51,9 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
             group.addTask {
                 let duration = max(1, Int(timeout))
                 try? await Task.sleep(nanoseconds: UInt64(duration) * 1_000_000_000)
-                return .failed("登录超时，请重试。")
+                return .failed("timed out")
             }
-            let first = await group.next() ?? .failed("登录流程中断")
+            let first = await group.next() ?? .failed("interrupted")
             group.cancelAll()
             return first
         }
@@ -120,7 +120,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
                 listenerBox.value.stateUpdateHandler = nil
                 let resolvedPort = listenerBox.value.port?.rawValue ?? 0
                 if resolvedPort == 0 {
-                    continuationBox.value.resume(throwing: AIOAuthError.authorizationFailed("回调端口解析失败"))
+                    continuationBox.value.resume(throwing: AIOAuthError.authorizationFailed("invalid callback port"))
                 } else {
                     continuationBox.value.resume(returning: resolvedPort)
                 }
@@ -129,7 +129,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
                 continuationBox.value.resume(throwing: error)
             case .cancelled:
                 listenerBox.value.stateUpdateHandler = nil
-                continuationBox.value.resume(throwing: AIOAuthError.authorizationFailed("本地回调服务已取消"))
+                continuationBox.value.resume(throwing: AIOAuthError.authorizationFailed("the callback server was cancelled"))
             default:
                 break
             }
@@ -174,7 +174,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
             guard let self else { return }
             if error != nil {
                 self.sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-                self.finish(.failed("本地回调接收失败"))
+                self.finish(.failed("the callback was not received"))
                 return
             }
 
@@ -185,7 +185,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
 
             if current.count > 64 * 1024 {
                 self.sendResponse(on: connection, status: "413 Payload Too Large", body: "Too Large")
-                self.finish(.failed("回调请求过大"))
+                self.finish(.failed("the callback is too large"))
                 return
             }
 
@@ -202,14 +202,14 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
               let requestLine = request.components(separatedBy: "\r\n").first,
               !requestLine.isEmpty else {
             sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("回调请求格式无效"))
+            finish(.failed("the callback is malformed"))
             return
         }
 
         let parts = requestLine.split(separator: " ")
         guard parts.count >= 2 else {
             sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("回调请求格式无效"))
+            finish(.failed("the callback is malformed"))
             return
         }
 
@@ -217,7 +217,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
         guard let url = URL(string: "http://localhost\(rawPath)"),
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("回调参数解析失败"))
+            finish(.failed("the parameters of the callback are malformed"))
             return
         }
 
@@ -243,7 +243,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
                     contentType: "text/html; charset=utf-8",
                     body: statusPageHTML(for: .failed)
                 )
-                finish(.failed("state 校验失败"))
+                finish(.failed("the state does not match"))
                 return
             }
             if let error = query["error"], !error.isEmpty {
@@ -263,7 +263,7 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
                     contentType: "text/html; charset=utf-8",
                     body: statusPageHTML(for: .failed)
                 )
-                finish(.failed("授权码缺失"))
+                finish(.failed("no authorization code"))
                 return
             }
             sendResponse(
@@ -302,9 +302,9 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
     }
 
     private func statusPageHTML(for state: OAuthPageState) -> String {
-        let pageTitle = htmlEscaped(localized("Deck · 安全登录"))
+        let pageTitle = htmlEscaped(localized("登录 ChatGPT"))
         let openDeckButton = htmlEscaped(localized("打开 Deck"))
-        let hint = htmlEscaped(localized("这个页面可以直接关闭。"))
+        let hint = htmlEscaped(localized("你可以关闭此页面。"))
 
         let icon: String
         let title: String
@@ -313,16 +313,16 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
         switch state {
         case .success:
             icon = "✓"
-            title = localized("授权已完成")
-            subtitle = localized("你已完成 ChatGPT 授权，可以返回 Deck 继续使用。")
+            title = localized("已登录")
+            subtitle = localized("返回 Deck 以继续。")
         case .cancelled:
             icon = "×"
-            title = localized("已取消授权")
-            subtitle = localized("本次登录流程已取消，你可以返回 Deck 重新登录。")
+            title = localized("登录已取消")
+            subtitle = localized("若要重新登录，请返回 Deck。")
         case .failed:
             icon = "!"
-            title = localized("授权遇到问题")
-            subtitle = localized("请关闭此页面并在 Deck 中重试。")
+            title = localized("无法登录")
+            subtitle = localized("请返回 Deck 并重试。")
         }
 
         let escapedTitle = htmlEscaped(title)

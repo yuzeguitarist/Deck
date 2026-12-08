@@ -31,7 +31,7 @@ private struct AIChatAddButton: View {
     var body: some View {
         let tip = AIChatTip(
             NSLocalizedString("添加", comment: "AI chat: add something to the message"),
-            detail: NSLocalizedString("文件、图片，或最近复制的内容", comment: "AI chat tip: what can be added to a message")
+            detail: NSLocalizedString("附加文件、图片或最近复制的内容", comment: "AI chat tip: what can be added to a message")
         )
         Button {
             menu.toggle(entries)
@@ -52,7 +52,7 @@ private struct AIChatAddButton: View {
 
     private var entries: [SettingsMenuEntry] {
         var entries: [SettingsMenuEntry] = [
-            .item(NSLocalizedString("添加文件…", comment: "AI chat: choose files to attach"), icon: .symbol("paperclip")) { model.chooseFiles() },
+            .item(NSLocalizedString("附加文件…", comment: "AI chat: choose files to attach"), icon: .symbol("paperclip")) { model.chooseFiles() },
             .item(
                 model.isHistoryShown ? NSLocalizedString("隐藏历史对话", comment: "AI chat: hide the list of chats")
                     : NSLocalizedString("显示历史对话", comment: "AI chat: show the list of chats"),
@@ -80,7 +80,7 @@ private struct AIChatHistoryButton: View {
             symbol: "clock.arrow.circlepath",
             tip: AIChatTip(
                 NSLocalizedString("历史对话", comment: "AI chat: show the list of chats"), keys: "⌘F",
-                detail: NSLocalizedString("查找和打开以前的对话", comment: "AI chat tip: what the history is for")
+                detail: NSLocalizedString("查找并打开以往的对话", comment: "AI chat tip: what the history is for")
             ),
             size: AIChatMetrics.buttonSize, symbolSize: 13.5
         ) { model.search() }

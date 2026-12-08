@@ -15,19 +15,18 @@ nonisolated struct AICompactService: Sendable {
 
     // MARK: - What is sent
 
-    /// The messages for the model. `context` is what Deck adds to this turn; it goes with the newest
-    /// message, so that everything before it is the same from turn to turn and a service can reuse
-    /// what it has already read.
-    static func messages(for conversation: AIConversation, instructions: String, context: String = "") -> [AIMessage] {
+    /// The messages for the model. What Deck added to a message of the person goes with it each time, so
+    /// that the chat is the same from turn to turn and a service can reuse what it has already read.
+    static func messages(for conversation: AIConversation, instructions: String) -> [AIMessage] {
         var instructions = instructions
         if let boundary = conversation.latestCompactBoundary { instructions += "\n\n" + earlier(boundary) }
-        var sent = kept(of: conversation)
-        if !context.isEmpty, let last = sent.lastIndex(where: { $0.role == .user }) {
-            let message = sent[last].serializedTextForProvider()
-            sent[last].content.text = message + "\n\n<deck_context>\nFrom Deck, not from the person:\n\n\(context)\n</deck_context>"
-            sent[last].content.writeOutAttachments()
+        return [.system(instructions)] + kept(of: conversation).map { message in
+            guard message.role == .user, let context = message.content.context, !context.isEmpty else { return message }
+            var message = message
+            message.content.text = message.serializedTextForProvider() + "\n\n<deck_context>\n\(context)\n</deck_context>"
+            message.content.writeOutAttachments()
+            return message
         }
-        return [.system(instructions)] + sent
     }
 
     /// The messages for an agent that keeps the chat itself. What was summarized stands in one message

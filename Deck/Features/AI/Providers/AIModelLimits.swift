@@ -65,7 +65,7 @@ extension AIProviderError {
         let text: String
         switch self {
         case .httpStatus(_, let body): text = body.lowercased()
-        case .invalidResponse(let reason): text = reason.lowercased()
+        case .invalidResponse(let reason), .service(let reason): text = reason.lowercased()
         default: return nil
         }
         let signs = [

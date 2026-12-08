@@ -27,7 +27,7 @@ struct AIChatChip: View {
 
     /// The whole name where it is cut off, and why only text is sent.
     private var tip: AIChatTip? {
-        let detail = isTextOnly ? NSLocalizedString("这个模型看不了图片，只会收到图里的文字。", comment: "AI chat: the model gets the text in a picture") : nil
+        let detail = isTextOnly ? NSLocalizedString("此模型不支持图片，仅发送图片中的文字。", comment: "AI chat: the model gets the text in a picture") : nil
         let isCut = (attachment.name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5)]).width > 170
         return isCut || detail != nil ? AIChatTip(attachment.name, detail: detail) : nil
     }
@@ -54,7 +54,7 @@ struct AIChatChip: View {
             Text(attachment.name)
                 .foregroundStyle(AIChatColors.text)
             if isTextOnly {
-                Text(NSLocalizedString("只发文字", comment: "AI chat: only the text in a picture is sent"))
+                Text(NSLocalizedString("仅文字", comment: "AI chat: only the text in a picture is sent"))
                     .foregroundStyle(AIChatColors.tertiary)
                     .fixedSize()
             }
