@@ -8376,6 +8376,7 @@
       }
     },
     "Deck 会打开复制的链接以获取预览。一次性链接可能因此失效。" : {
+      "comment" : "Generate link preview subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -8470,6 +8471,7 @@
       }
     },
     "Deck 可以直接粘贴到其他 App" : {
+      "comment" : "Accessibility granted",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -9690,6 +9692,7 @@
       }
     },
     "Estimated chat context usage: %@ / %@ tokens" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -10774,7 +10777,6 @@
     },
     "IP 地址" : {
       "comment" : "IP address",
-      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -16801,6 +16803,7 @@
     },
     "Skill not found" : {
       "comment" : "AI tool read skill error: skill not found",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -16848,6 +16851,7 @@
     },
     "Skill read failed: skill_id cannot be empty." : {
       "comment" : "AI tool read skill failure summary",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -16895,6 +16899,7 @@
     },
     "skill_id cannot be empty" : {
       "comment" : "AI tool read skill error: skill id empty",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -17878,6 +17883,7 @@
     },
     "text 不能为空" : {
       "comment" : "AI tool write error: text empty",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -18820,6 +18826,7 @@
       }
     },
     "VPN 已连接" : {
+      "comment" : "VPN detected",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -20188,6 +20195,7 @@
       }
     },
     "不保存从标题包含“密码”或“登录”等字词的窗口复制的内容" : {
+      "comment" : "Smart window title detection subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -20234,6 +20242,7 @@
       }
     },
     "不保存从这些 App 复制的内容。" : {
+      "comment" : "Don't save content copied from these apps.",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -20374,6 +20383,7 @@
       }
     },
     "不保存密码和其他机密内容" : {
+      "comment" : "Ignore secret content subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -21363,7 +21373,7 @@
       }
     },
     "仅在服务器要求时填写" : {
-      "comment" : "AI provider settings and model discovery",
+      "comment" : "AI settings: local token hint",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -21977,7 +21987,7 @@
       }
     },
     "代码" : {
-      "comment" : "Code\nContent type: code\nContext aware preferred type: code",
+      "comment" : "AI chat: title of a code block without a language\nCode\nContent type: code\nContext aware preferred type: code",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -22305,7 +22315,7 @@
       }
     },
     "任一满足" : {
-      "comment" : "AI tool smart rule logic any\nAny condition",
+      "comment" : "Any condition\nSmart rule: any condition",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -22493,7 +22503,7 @@
       }
     },
     "优化存储空间" : {
-      "comment" : "AI settings: memory cleanup button\nRun maintenance",
+      "comment" : "Run maintenance",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -22683,6 +22693,7 @@
     },
     "你可以关闭此页面。" : {
       "comment" : "OAuth callback page hint",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -22729,6 +22740,7 @@
       }
     },
     "你的偏好优先于预设偏好。" : {
+      "comment" : "User changes override built-in configuration",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -23198,6 +23210,7 @@
       }
     },
     "使用 VPN 时，可能无法发现附近的设备。请手动添加设备。" : {
+      "comment" : "Auto-discovery may be affected, use manual add device to connect via IP",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -23669,7 +23682,7 @@
       }
     },
     "保存到剪贴板历史" : {
-      "comment" : "AI tool name",
+      "comment" : "AI chat: save an answer as a clip\nAI tool name",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -24894,7 +24907,7 @@
       }
     },
     "全部满足" : {
-      "comment" : "AI tool smart rule logic all\nAll conditions",
+      "comment" : "All conditions\nSmart rule: all conditions",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -25268,7 +25281,7 @@
       }
     },
     "关闭" : {
-      "comment" : "AI tool smart rule status disabled\nClose\nShortcut: Close",
+      "comment" : "Close\nShortcut: Close",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -26592,7 +26605,7 @@
       }
     },
     "分享使用体验，帮助改进 Deck" : {
-      "comment" : "Survey entry subtitle",
+      "comment" : "About: Survey subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -26922,7 +26935,7 @@
       }
     },
     "删除" : {
-      "comment" : "AI tool approval action: delete\nAI tool approval approve button: delete\nAI tool smart rule action: delete\nDelete\nVim: delete",
+      "comment" : "AI tool approval approve button: delete\nDelete\nVim: delete",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -27157,6 +27170,7 @@
       }
     },
     "删除前询问" : {
+      "comment" : "Delete confirmation",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -27203,6 +27217,7 @@
       }
     },
     "删除剪贴板记录" : {
+      "comment" : "AI tool name",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -27249,7 +27264,7 @@
       }
     },
     "删除加密密钥" : {
-      "comment" : "Delete encryption key\nDelete key alert title",
+      "comment" : "Delete encryption key",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -27577,7 +27592,7 @@
       }
     },
     "删除文件失败：%@" : {
-      "comment" : "AI plugin generator error: failed to delete file\nFailed to remove file",
+      "comment" : "Failed to remove file",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28284,6 +28299,7 @@
       }
     },
     "剪贴板历史已加密" : {
+      "comment" : "Data encrypted",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28376,6 +28392,7 @@
       }
     },
     "剪贴板记录" : {
+      "comment" : "Clipboard items",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28702,7 +28719,7 @@
       }
     },
     "动作" : {
-      "comment" : "Actions",
+      "comment" : "AI approval: actions of a smart rule\nActions",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28749,7 +28766,7 @@
       }
     },
     "动作：%d 项 → %d 项" : {
-      "comment" : "AI tool smart rule change summary: action count",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28984,6 +29001,7 @@
       }
     },
     "即时计算" : {
+      "comment" : "Instant calculation",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -29171,6 +29189,7 @@
       }
     },
     "原位置的数据会保留。" : {
+      "comment" : "Storage tip 2",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -29879,7 +29898,7 @@
       }
     },
     "取消" : {
-      "comment" : "AI tool approval reject button: cancel\nCancel\nCommon: Cancel\nPanel Cmd+Q quit confirm: cancel",
+      "comment" : "Cancel\nCommon: Cancel\nPanel Cmd+Q quit confirm: cancel",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -30587,7 +30606,7 @@
       }
     },
     "名称：%@ → %@" : {
-      "comment" : "AI tool smart rule change summary: name",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -31579,7 +31598,7 @@
       }
     },
     "图片" : {
-      "comment" : "Clipboard item description: image\nContent type: image\nContext aware preferred type: image\nImage",
+      "comment" : "AI chat attachment: a picture without a name\nClipboard item description: image\nContent type: image\nContext aware preferred type: image\nImage",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -32287,6 +32306,7 @@
       }
     },
     "在屏幕共享、录屏和演示时显示 Deck" : {
+      "comment" : "Allow display during screen sharing subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -32994,7 +33014,7 @@
       }
     },
     "复制" : {
-      "comment" : "Copy command",
+      "comment" : "Copy\nCopy command",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -33417,6 +33437,7 @@
       }
     },
     "复制到剪贴板" : {
+      "comment" : "AI tool name: copy to the system clipboard",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -33745,7 +33766,7 @@
       }
     },
     "多个模型与“%@”匹配：%@" : {
-      "comment" : "DeckClip: a model name fits several models",
+      "comment" : "DeckClip: several models match",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -35440,7 +35461,7 @@
       }
     },
     "密钥（可选）" : {
-      "comment" : "AI provider settings and model discovery",
+      "comment" : "AI settings: optional token",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -38119,7 +38140,7 @@
       }
     },
     "已完成" : {
-      "comment" : "Welcome: migration status completed",
+      "comment" : "AI chat: a task that is done, for VoiceOver\nWelcome: migration status completed",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -39013,6 +39034,7 @@
       }
     },
     "已用空间" : {
+      "comment" : "Storage used",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -39060,6 +39082,7 @@
     },
     "已登录" : {
       "comment" : "OAuth callback success title",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -41220,6 +41243,7 @@
       }
     },
     "忽略敏感窗口" : {
+      "comment" : "Smart window title detection",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -42114,7 +42138,7 @@
       }
     },
     "打开" : {
-      "comment" : "Open",
+      "comment" : "Open\nShortcut: Invoke",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -42396,6 +42420,7 @@
       }
     },
     "打开插件文件夹" : {
+      "comment" : "Open scripts directory",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -42537,7 +42562,7 @@
       }
     },
     "打开设置" : {
-      "comment" : "Open settings",
+      "comment" : "Go to settings\nOpen settings",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -42727,7 +42752,7 @@
       }
     },
     "执行失败" : {
-      "comment" : "AI tool run plugin generic failure\nScript execution failed",
+      "comment" : "Script execution failed",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -43056,7 +43081,7 @@
       }
     },
     "找不到标签“%@”。" : {
-      "comment" : "AI search: unknown tag",
+      "comment" : "DeckClip: unknown tag",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -43150,7 +43175,7 @@
       }
     },
     "找不到此剪贴板记录。" : {
-      "comment" : "DeckClip: unknown clip",
+      "comment" : "DeckClip: no such clip",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -43197,7 +43222,7 @@
       }
     },
     "找不到此对话。" : {
-      "comment" : "DeckClip: unknown chat",
+      "comment" : "DeckClip: no such chat",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -43244,7 +43269,7 @@
       }
     },
     "找不到此插件。" : {
-      "comment" : "AI tool run plugin error: plugin not found\nScript plugin does not exist",
+      "comment" : "Script plugin does not exist",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -45123,6 +45148,7 @@
       }
     },
     "搜索剪贴板历史" : {
+      "comment" : "Deck CLI: search",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -45215,6 +45241,7 @@
       }
     },
     "搜索对话" : {
+      "comment" : "AI chat history: search field",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -45449,7 +45476,7 @@
       }
     },
     "撤销" : {
-      "comment" : "AI chat history: bring a deleted chat back",
+      "comment" : "AI chat history: bring a deleted chat back\nUndo",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -47567,6 +47594,7 @@
       }
     },
     "文本长度上限" : {
+      "comment" : "Max input/output length",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -49118,6 +49146,7 @@
     },
     "无法登录" : {
       "comment" : "OAuth callback error title",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -49258,7 +49287,7 @@
       }
     },
     "无法获取模型列表。请检查 API 地址和服务类型。" : {
-      "comment" : "AI provider settings and model discovery",
+      "comment" : "AI discovery: invalid model list",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -49399,7 +49428,7 @@
       }
     },
     "无法读取 AI 服务的响应。请重试。" : {
-      "comment" : "AI error: unexpected reply, with details",
+      "comment" : "AI error: unexpected reply",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -50388,6 +50417,7 @@
       }
     },
     "显示链接预览" : {
+      "comment" : "Generate link preview",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -51516,6 +51546,7 @@
       }
     },
     "更改位置时，现有数据会复制到新位置。" : {
+      "comment" : "Storage tip 1",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -51703,7 +51734,7 @@
       }
     },
     "更新动作（共 %d 项）" : {
-      "comment" : "AI tool smart rule change summary: action content updated",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -51985,7 +52016,7 @@
       }
     },
     "更新条件（共 %d 项）" : {
-      "comment" : "AI tool smart rule change summary: condition content updated",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -54152,7 +54183,7 @@
       }
     },
     "未连接 AI 账户。请在 AI 设置中添加账户。" : {
-      "comment" : "Smart Rule error: provider not configured",
+      "comment" : "DeckClip chat error: login required\nSmart Rule error: provider not configured",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -54340,7 +54371,7 @@
       }
     },
     "未选择本地模型。请在 AI 设置中选择模型。" : {
-      "comment" : "AI provider settings and model discovery",
+      "comment" : "Local AI: model required",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -54672,7 +54703,7 @@
       }
     },
     "条件" : {
-      "comment" : "Conditions",
+      "comment" : "AI approval: conditions of a smart rule\nConditions",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -54719,7 +54750,7 @@
       }
     },
     "条件：%d 项 → %d 项" : {
-      "comment" : "AI tool smart rule change summary: condition count",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -56743,7 +56774,7 @@
       }
     },
     "模型拒绝了此请求。请修改后重试。" : {
-      "comment" : "AI error: the model's safeguards declined",
+      "comment" : "AI agent: the model refused\nAI error: the model's safeguards declined",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -58209,7 +58240,7 @@
       }
     },
     "正在生成回复。请等待完成，然后重试。" : {
-      "comment" : "DeckClip: the chat is still being answered",
+      "comment" : "DeckClip: the chat is being answered",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -58963,7 +58994,7 @@
       }
     },
     "此插件需要访问网络。安装后，你可以在设置中允许。" : {
-      "comment" : "AI tool approval network note declared",
+      "comment" : "AI tool approval network note: declared",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -59010,7 +59041,7 @@
       }
     },
     "此操作不再需要确认。" : {
-      "comment" : "DeckClip: the approval is over",
+      "comment" : "DeckClip: the tool call no longer waits for approval",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -59292,7 +59323,7 @@
       }
     },
     "此账户需要使用 API 密钥连接。" : {
-      "comment" : "DeckClip: the account takes a key, not a sign-in",
+      "comment" : "DeckClip: the account needs an API key, not a sign-in",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -59339,7 +59370,7 @@
       }
     },
     "此账户需要登录，不使用 API 密钥。" : {
-      "comment" : "DeckClip: the account takes a sign-in, not a key",
+      "comment" : "DeckClip: the account signs in, it has no API key",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -60236,6 +60267,7 @@
       }
     },
     "没有对话" : {
+      "comment" : "AI chat history: there are no chats",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -60423,7 +60455,7 @@
       }
     },
     "没有更改" : {
-      "comment" : "AI tool smart rule change summary: no structural change",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -60849,7 +60881,7 @@
       }
     },
     "添加" : {
-      "comment" : "Add",
+      "comment" : "AI chat: add something to the message\nAdd",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -61365,7 +61397,7 @@
       }
     },
     "添加规则" : {
-      "comment" : "AI tool approval action: add smart rule\nAdd rule",
+      "comment" : "Add rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -62164,7 +62196,7 @@
       }
     },
     "满足条件：%@ → %@" : {
-      "comment" : "AI tool smart rule change summary: logic",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -62539,7 +62571,7 @@
       }
     },
     "状态：%@ → %@" : {
-      "comment" : "AI tool smart rule change summary: enabled state",
+      "comment" : "AI approval: what changes in a smart rule",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -63106,7 +63138,7 @@
       }
     },
     "用量" : {
-      "comment" : "AI chat menu: how much of the plan and the context is used",
+      "comment" : "AI chat menu: how much of the plan and the context is used\nAI settings: plan usage button",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -63343,6 +63375,7 @@
     },
     "登录 ChatGPT" : {
       "comment" : "OAuth callback page title",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -63437,6 +63470,7 @@
     },
     "登录已取消" : {
       "comment" : "OAuth callback cancelled title",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -63530,6 +63564,7 @@
       }
     },
     "登录时打开" : {
+      "comment" : "Launch at login",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -64701,6 +64736,7 @@
       }
     },
     "移除链接跟踪" : {
+      "comment" : "Clean tracking params",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -68081,6 +68117,7 @@
       }
     },
     "若要直接粘贴到其他 App，请允许辅助功能权限" : {
+      "comment" : "Accessibility not granted",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -68175,6 +68212,7 @@
     },
     "若要重新登录，请返回 Deck。" : {
       "comment" : "OAuth callback cancelled subtitle",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -70603,6 +70641,7 @@
       }
     },
     "询问任何问题" : {
+      "comment" : "AI chat: placeholder of the message field in a new chat",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -71481,6 +71520,7 @@
     },
     "请返回 Deck 并重试。" : {
       "comment" : "OAuth callback error subtitle",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -74113,6 +74153,7 @@
     },
     "返回 Deck 以继续。" : {
       "comment" : "OAuth callback success subtitle",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -74671,6 +74712,7 @@
       }
     },
     "连按以粘贴" : {
+      "comment" : "Double click to paste",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -76078,6 +76120,7 @@
       }
     },
     "重命名" : {
+      "comment" : "Rename",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -76449,7 +76492,7 @@
       }
     },
     "重新生成" : {
-      "comment" : "iOS sync: regenerate pairing code",
+      "comment" : "AI chat: answer again\niOS sync: regenerate pairing code",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -78419,6 +78462,7 @@
       }
     },
     "验证后 5 分钟内不再要求" : {
+      "comment" : "Auth timeout subtitle",
       "localizations" : {
         "de" : {
           "stringUnit" : {
