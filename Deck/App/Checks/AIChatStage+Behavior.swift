@@ -71,7 +71,16 @@ extension AIChatStage {
             try expect(isGrowing ? panel.surfaceFrame.height > 400 : panel.surfaceFrame.height == AIChatMetrics.barHeight, "the window ended \(panel.surfaceFrame.height) high")
             if isGrowing { try await answered() }
         }
-        // The history moves neither the conversation nor the field.
+        // Where there is room on its left, the history moves neither the conversation nor the field.
+        guard let screen = panel.screen else { throw AIChatWindowCheck.Failure(description: "the window is on no screen") }
+        let usual = AIChatPlacement(in: screen.visibleFrame)
+        let right = screen.visibleFrame.maxX - AIChatPlacement.margin - usual.size.width / 2
+        AIChatPlaces.save(AIChatPlacement(anchor: CGPoint(x: right, y: usual.anchor.y), size: usual.size), on: screen)
+        controller.place(on: screen)
+        defer {
+            AIChatPlaces.save(usual, on: screen)
+            controller.place(on: screen)
+        }
         try await ask("你好", .text("好的。"))
         let before = place(of: field)
         model.showHistory(true)
@@ -199,6 +208,7 @@ extension AIChatStage {
     private func resizing() async throws {
         guard let screen = panel.screen else { return }
         startOver()
+        AIChatPlaces.save(AIChatPlacement(in: screen.visibleFrame), on: screen)
         controller.place(on: screen)
         let edges = controller.content.edges
         let corner = CGPoint(x: 8, y: 8)
@@ -576,7 +586,10 @@ extension AIChatStage {
         AIChatMotion.isReducedInCheck = false
         defer { AIChatMotion.isReducedInCheck = true }
         let output = AIJSONValue.object(["ok": .bool(true), "text": .string((1...40).map { "opened \($0)" }.joined(separator: "\n"))])
-        standIn.script = [.call(AIToolCall(tool: "read_clipboard", parameters: [:], result: output)), .text(String(repeating: "一行回答。\n\n", count: 14))]
+        // The answer nearly fills the window, so that the line of the tool is in sight at the end of the conversation.
+        guard let visible = panel.screen?.visibleFrame else { return }
+        let paragraphs = Int((AIChatPlacement(in: visible).size.height - 190) / 32)
+        standIn.script = [.call(AIToolCall(tool: "read_clipboard", parameters: [:], result: output)), .text(String(repeating: "一行回答。\n\n", count: paragraphs))]
         write("打开工具")
         model.submit()
         try await answered()
