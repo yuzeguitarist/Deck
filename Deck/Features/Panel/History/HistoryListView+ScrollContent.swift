@@ -31,8 +31,7 @@ extension HistoryListView {
                             cardSize: vm.horizontalCardSize,
                             isHorizontalLayout: true,
                             onOpenSurvey: openFeedbackSurvey,
-                            onHideForCurrentSession: { requestHideFeedbackSurvey(.currentSession) },
-                            onHidePermanently: { requestHideFeedbackSurvey(.permanently) }
+                            onHide: hideFeedbackSurvey
                         )
                     }
                 }
@@ -87,8 +86,7 @@ extension HistoryListView {
                         cardSize: vm.horizontalCardSize,
                         isHorizontalLayout: false,
                         onOpenSurvey: openFeedbackSurvey,
-                        onHideForCurrentSession: hideFeedbackSurveyForCurrentSession,
-                        onHidePermanently: hideFeedbackSurveyPermanently
+                        onHide: hideFeedbackSurvey
                     )
                 }
 

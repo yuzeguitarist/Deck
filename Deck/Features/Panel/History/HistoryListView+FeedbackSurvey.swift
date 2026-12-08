@@ -6,20 +6,12 @@ extension HistoryListView {
     func openFeedbackSurvey() {
         feedbackSurveyCard.openSurvey()
         // Do not show the card once the survey has been opened (#196)
-        requestHideFeedbackSurvey(.permanently)
+        hideFeedbackSurvey()
     }
 
-    func hideFeedbackSurveyForCurrentSession() {
-        requestHideFeedbackSurvey(.currentSession)
-    }
-
-    func hideFeedbackSurveyPermanently() {
-        requestHideFeedbackSurvey(.permanently)
-    }
-
-    func requestHideFeedbackSurvey(_ action: FeedbackSurveyHideAction) {
+    func hideFeedbackSurvey() {
         guard vm.layoutMode == .horizontal else {
-            commitFeedbackSurveyHide(action)
+            commitFeedbackSurveyHide()
             return
         }
         guard !isFeedbackSurveyCardBlurring else { return }
@@ -29,7 +21,7 @@ extension HistoryListView {
             setFading: { isFeedbackSurveyCardFading = $0 },
             setCollapsing: { isFeedbackSurveyCardCollapsing = $0 },
             shouldContinue: { isFeedbackSurveyCardBlurring },
-            commit: { commitFeedbackSurveyHide(action) },
+            commit: { commitFeedbackSurveyHide() },
             rollback: {
                 isFeedbackSurveyCardBlurring = false
                 isFeedbackSurveyCardFading = false
@@ -38,13 +30,8 @@ extension HistoryListView {
         )
     }
 
-    func commitFeedbackSurveyHide(_ action: FeedbackSurveyHideAction) {
-        switch action {
-        case .currentSession:
-            feedbackSurveyCard.hideForCurrentSession()
-        case .permanently:
-            feedbackSurveyCard.hidePermanently()
-        }
+    func commitFeedbackSurveyHide() {
+        feedbackSurveyCard.hide()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             isFeedbackSurveyCardBlurring = false

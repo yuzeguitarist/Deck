@@ -7,8 +7,7 @@ struct FeedbackSurveyCardView: View {
     let cardSize: CGFloat
     let isHorizontalLayout: Bool
     let onOpenSurvey: () -> Void
-    let onHideForCurrentSession: () -> Void
-    let onHidePermanently: () -> Void
+    let onHide: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -131,7 +130,7 @@ struct FeedbackSurveyCardView: View {
     }
 
     private var closeButton: some View {
-        SettingsIconButton(systemName: "xmark", help: String(localized: "永久删除（从此不再显示该内容）"), size: 20, action: onHidePermanently)
+        SettingsIconButton(systemName: "xmark", help: String(localized: "不再显示"), size: 20, action: onHide)
             .focusable(false)
     }
 
@@ -144,15 +143,9 @@ struct FeedbackSurveyCardView: View {
         }
 
         Button(role: .destructive) {
-            onHideForCurrentSession()
+            onHide()
         } label: {
-            Label(String(localized: "删除（本次隐藏）"), systemImage: "trash")
-        }
-
-        Button(role: .destructive) {
-            onHidePermanently()
-        } label: {
-            Label(String(localized: "永久删除（从此不再显示该内容）"), systemImage: "trash.slash")
+            Label(String(localized: "不再显示"), systemImage: "trash")
         }
     }
 }
