@@ -833,7 +833,12 @@ extension AIChatStage {
         try await look(.refusePictures, .text("合计 1,280 欧元。"))
         let text = standIn.received.filter { $0.role == .user }.map { $0.serializedTextForProvider() }.joined(separator: "\n")
         try expect(model.thread.failure == nil && model.thread.lastAnswer?.text == "合计 1,280 欧元。", "a model that cannot see did not answer: \(model.thread.failure?.text ?? model.thread.lastAnswer?.text ?? "nothing")")
-        try expect(text.components(separatedBy: "Invoice 2026-114").count == 3, "it did not get the text in both pictures: \(text)")
+        if try AIChatWindowCheck.canReadPictures() {
+            try expect(text.components(separatedBy: "Invoice 2026-114").count == 3, "it did not get the text in both pictures: \(text)")
+        }
+        // Vision rejects pictures of one or two pixels.
+        let found = await AIMessageAttachment.text(in: try AIChatWindowCheck.samplePicture(size: CGSize(width: 1, height: 1)))
+        try expect(found.isEmpty, "a picture of one pixel says “\(found)”")
         try expect(!AIModelLimits.seesPictures(.claude, model: "haiku") && AIModelLimits.seesPictures(.claude, model: "opus"), "Deck forgot that it cannot see")
 
         let folder = AIConversationStore.shared.url(of: picture, in: chat.id).deletingLastPathComponent()

@@ -2,6 +2,7 @@
 
 #if DEBUG
 import AppKit
+import Vision
 
 extension AIChatWindowCheck {
     /// Answers from a script, so nothing leaves the Mac and every state can be held still.
@@ -84,8 +85,8 @@ extension AIChatWindowCheck {
     }
 
     /// A picture with words in it.
-    static func samplePicture() throws -> Data {
-        let image = NSImage(size: NSSize(width: 720, height: 460), flipped: true) { frame in
+    static func samplePicture(size: CGSize = CGSize(width: 720, height: 460)) throws -> Data {
+        let image = NSImage(size: size, flipped: true) { frame in
             NSGradient(colors: [NSColor(red: 0.99, green: 0.93, blue: 0.82, alpha: 1), NSColor(red: 0.98, green: 0.74, blue: 0.62, alpha: 1)])?.draw(in: frame, angle: 60)
             NSColor.white.setFill()
             NSBezierPath(roundedRect: frame.insetBy(dx: 90, dy: 70), xRadius: 22, yRadius: 22).fill()
@@ -100,6 +101,12 @@ extension AIChatWindowCheck {
             throw Failure(description: "there is no picture to attach")
         }
         return data
+    }
+
+    /// Whether Vision can recognize text on this Mac. On the virtual machines of GitHub it fails with an error.
+    static func canReadPictures() throws -> Bool {
+        let handler = VNImageRequestHandler(data: try samplePicture())
+        return (try? handler.perform([VNRecognizeTextRequest()])) != nil
     }
 
     static let answer = """
