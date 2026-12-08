@@ -48,7 +48,8 @@ jobs:
           if [[ -z "$BASE" ]]; then
             python3 scripts/check_git_hygiene.py --snapshot "$HEAD"
           else
-            if [[ "$BASE" =~ ^0+$ ]]; then
+            # A new branch has no earlier commit, and one that was rewritten no longer has it.
+            if [[ "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
               BASE=refs/remotes/origin/main
             fi
             python3 scripts/check_git_hygiene.py --range "$BASE" "$HEAD"
