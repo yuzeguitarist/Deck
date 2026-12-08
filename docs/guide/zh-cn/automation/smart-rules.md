@@ -186,7 +186,7 @@ function transform(input) {
 
 - 右键点击文本条目，选择 **转换后粘贴**，在内置转换下方的列表中选择插件。
 - 在智能规则里添加 **脚本插件** 动作。
-- 在命令行运行：`deckclip ai transform "提示词" --plugin my-plugin`，见 [deckclip 命令行](cli.md)。
+- 在命令行运行：`pbpaste | deckclip transform my-plugin`，见 [deckclip 命令行](cli.md)。
 - 让 AI 工具调用，见 [AI 助手](ai-assistant.md) 和 [MCP](mcp.md)。
 
 别人分享了 `deck://install-plugin?…` 链接时，在 Deck 中打开链接即可安装插件。

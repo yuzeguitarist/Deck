@@ -3,7 +3,7 @@ title: MCP
 description: 让 Claude Desktop、Cursor、Codex、OpenCode 等 AI 工具使用你的 Deck 剪贴板历史。
 ---
 
-MCP（Model Context Protocol）让 AI 工具能调用你 Mac 上的程序。Deck 通过 `deckclip` 提供 MCP 服务，客户端可以读取、搜索、写入剪贴板历史，也可以运行脚本插件。
+MCP（Model Context Protocol）可将 AI App 连接到 Mac 上的程序。连接 Deck 后，AI App 可以读取、搜索和更改剪贴板历史，转换文本，以及运行脚本插件。
 
 ## 设置
 
@@ -56,13 +56,19 @@ OpenCode 会在 `mcp` 下写入名为 `deck` 的条目，`"type"` 为 `"local"`�
 |---|---|---|
 | `deck_health_status` | 检查 Deck 能否连上。 | 否 |
 | `deck_read_latest_clipboard` | 读取最近一条记录。 | 否 |
-| `deck_list_clipboard_items` | 列出最近的记录（`limit`，默认 20）。 | 否 |
-| `deck_search_clipboard_items` | 搜索历史并返回条目（`query`、`mode`、`limit`）。 | 否 |
+| `deck_list_clipboard_items` | 列出最近的记录（`limit`，默认 20）。使用 `before` 可列出早于指定记录的内容。 | 否 |
+| `deck_search_clipboard_items` | 搜索剪贴板历史（`query`、`mode`、`limit`）。`query` 支持 `app:Safari` 等 [搜索规则](../reference/search-syntax.md)。 | 否 |
+| `deck_read_clipboard_item` | 读取一条记录的完整文本（`item_id`）。列表和搜索结果中的长文本会截断。 | 否 |
 | `deck_search_clipboard_history` | 用 AI 搜索历史（`query`、`mode`、`limit`）。 | 否 |
 | `deck_transform_clipboard_text` | 用 AI 转换文本（`prompt`、`text`、`plugin`）；`text` 为空时使用最近一条记录。 | 否 |
+| `deck_list_transforms` | 列出内置的文本转换。 | 否 |
+| `deck_run_transform` | 使用内置转换处理文本（`transform`、`input`）。 | 否 |
+| `deck_list_tags` | 列出标签。 | 否 |
 | `deck_list_script_plugins` | 列出已安装的脚本插件（`query`、`limit`）。 | 否 |
 | `deck_read_script_plugin` | 读取插件的清单和主文件（`plugin_id`）。 | 否 |
-| `deck_write_clipboard_text` | 把文本写入历史（`text`、`tag`、`tag_id`、`raw`）。 | 是 |
+| `deck_write_clipboard_text` | 将文本保存到剪贴板历史（`text`、`tag`、`title`）。使用 `copy` 可同时复制，使用 `raw` 可跳过智能规则。 | 是 |
+| `deck_update_clipboard_items` | 设置记录的标签或标题（`item_ids`、`tag`、`title`）。 | 是 |
+| `deck_copy_clipboard_item` | 将记录复制到剪贴板（`item_id`、`plain`）。 | 是 |
 | `deck_run_script_transform` | 对文本运行脚本插件（`plugin_id`、`input`）。 | 运行代码 |
 
 使用 AI 的工具会用你在 Deck 里配置的服务商。

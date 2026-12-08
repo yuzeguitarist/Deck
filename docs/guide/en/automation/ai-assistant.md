@@ -1,28 +1,28 @@
 ---
 title: AI assistant
-description: Chat with an AI that can search your clipboard history, and choose which account and model it uses.
+description: Chat with an AI that can search your clipboard history, and choose its account and model.
 ---
 
-Deck's AI assistant is a chat window that can look through your history, use tools and, with your approval, change things in Deck.
+Chat with AI in a window of its own. The AI can search your clipboard history, use tools and, with your permission, make changes in Deck.
 
 ## Add an account
 
-Add accounts in **Settings › AI Assistant › Accounts** with **Add Account**. You can add several, one of each kind. The first account you add is used for chats.
+Open **Settings › AI Assistant**, then select **Add Account** under **Accounts**. You can add one account of each kind. Deck uses the first account you add for chats.
 
-You can also run `deckclip login` in a terminal to set up ChatGPT, an OpenAI or Anthropic API key, or a local server.
+You can also run `deckclip login` in a terminal. Deck and the [command line](cli.md) share accounts, models and chats.
 
 ### Subscriptions
 
-These accounts use a plan you already pay for.
+Use an AI subscription you already have.
 
-| Account | How it signs in |
+| Account | How to sign in |
 |---|---|
-| **Claude** | Through Claude Code. |
-| **ChatGPT** | In your browser. Deck does not store your password. |
-| **Cursor** | Through the Cursor CLI. |
-| **Gemini** | Through the Antigravity CLI, with your Google AI plan. |
+| **Claude** | With Claude Code. |
+| **ChatGPT** | In your browser. Deck doesn't store your password. |
+| **Cursor** | With Cursor CLI. |
+| **Gemini** | With Antigravity CLI and a Google AI subscription. |
 
-Claude, Cursor and Gemini each need their command-line tool installed and signed in on your Mac:
+Claude, Cursor and Gemini require a command-line tool that is installed and signed in:
 
 | Tool | Sign-in command |
 |---|---|
@@ -30,7 +30,7 @@ Claude, Cursor and Gemini each need their command-line tool installed and signed
 | Cursor CLI | `cursor-agent login` |
 | Antigravity CLI | `agy` |
 
-The install commands, in the same order:
+To install them, in the same order:
 
 ```sh
 curl -fsSL https://claude.ai/install.sh | bash
@@ -38,82 +38,126 @@ curl -fsSL https://cursor.com/install | bash
 curl -fsSL https://antigravity.google/cli/install.sh | bash
 ```
 
-- If the tool is missing, the account shows "Claude Code is not installed" (or the name of the other tool). Select **Install** to run the install command in Terminal.
-- If the tool is not signed in, Terminal opens with its sign-in command. The account shows "Finish signing in in Terminal" and is ready once the sign-in is done. Deck waits up to ten minutes. Select **Cancel** to stop waiting.
-- To sign in again later, choose **Sign In in Terminal** from the account's menu.
+- If an account shows "Claude Code is not installed" or the name of another tool, select **Install**. Deck runs the install command in Terminal.
+- If an account shows "Finish signing in from Terminal", sign in from the Terminal window that opens. Deck waits up to ten minutes. To stop waiting, select **Cancel**.
+- To sign in again, choose **Sign In in Terminal** from the account's menu.
 
-Deck runs these tools in an empty folder of its own, without API keys from your environment. Each chat keeps a session with the tool between messages. The tool can use only Deck's tools: its own file, command and web tools are turned off.
+Deck runs these tools in an empty folder, without the API keys in your environment. They can use only what Deck provides, not their own file, command and web features.
 
 ### API keys
 
-| Account | What you enter |
+| Account | What to enter |
 |---|---|
-| **Anthropic API** | An API token. Change the **API Base URL** to use an Anthropic-compatible service. |
-| **OpenAI API** | An API token. Change the **API Base URL** to use an OpenAI-compatible service such as DeepSeek, Groq or Together. |
-| **OpenRouter** | An API token. |
+| **Anthropic API** | An API key. To use an Anthropic-compatible service, change the **API Address**. |
+| **OpenAI API** | An API key. To use an OpenAI-compatible service such as DeepSeek, Groq or Together, change the **API Address**. |
+| **OpenRouter** | An API key. |
 
-API keys are stored in the macOS Keychain, not in Deck's settings.
+API keys are stored in the keychain.
 
 ### On this Mac
 
-Choose **Ollama**, **LM Studio** or **Other OpenAI-compatible service**, then check the **API Base URL**. An **API token** is optional and only needed if your server requires one. If the server does not answer, the account shows "Can't connect to" and the address, with a **Retry** button.
+Choose **Ollama**, **LM Studio** or **Other OpenAI-compatible service**, then check the **API Address**. Enter an API key only if the server requires one. If the account shows "Can't Connect", make sure that the server is running, then select **Retry**.
 
 ### Manage an account
 
-A signed-in account shows its email and plan, a key's last characters, or a server's address. The account's menu has:
+Open the account's menu, then choose:
 
-- **Reload**: checks the sign-in again and reads the model list from the provider.
-- **Edit**: changes an API key or a local server.
-- **Sign In in Terminal**: for Claude, Cursor and Gemini.
-- **Sign Out** for ChatGPT, **Remove** for the others. Removing an API key or local account deletes its key from the Keychain. Removing Claude, Cursor or Gemini leaves the command-line tool signed in.
+- **Reload**: Check the sign-in and update the list of models.
+- **Edit**: Change the API key or local server.
+- **Sign In in Terminal**: Sign in to Claude, Cursor or Gemini again.
+- **Sign Out** or **Remove**: Remove the account from Deck. API keys are deleted from the keychain. The command-line tools for Claude, Cursor and Gemini stay signed in.
 
 > [!IMPORTANT]
-> Your messages and any clipboard content you attach or let the AI search are sent to the account's provider. Follow its terms of use. With a local server, requests go to the address you entered.
+> Your messages, attachments and the clipboard items the AI reads are sent to the account's provider and are subject to its terms. With a local server, requests go to the address you entered.
 
 ## Choose the default model
 
-Once an account is added, **Default Model** has two choices:
+After you add an account, you can change these settings under **Default Model**:
 
 | Setting | Used for |
 |---|---|
-| **Chat** | Chats in the AI chat window and on the command line. |
-| **Smart Rules** | AI actions in rules. **Same as Chat** uses the chat model. |
+| **Chat** | Chats in the chat window and on the command line. |
+| **Smart Rules** | AI actions in smart rules. Choose **Same as Chat** to use the chat model. |
 
-The menu lists the models of every account, read from each provider. A model with effort levels shows a second menu beside it: **Auto** or a level. Models of an account that is not signed in or not installed cannot be chosen.
+Some models support effort levels. Choose **Auto** or another level from the menu next to the model.
 
-## Plan usage
+## Check subscription usage
 
-Claude, ChatGPT and Gemini show a ring at the end of their row: how much of the plan is used, taken from the fullest limit. It turns red when a limit is used up. Select it to see the plan and account, the share used of each limit (**5 hours**, **Weekly**, **Monthly**), when the fullest one resets, and when the usage was read.
+The ring next to a Claude, ChatGPT or Gemini account shows how much of the subscription is used. It turns red when you reach a limit. Select the ring to see the usage and reset time of each limit.
 
-## Open the chat
+## Chat
 
-Press **⌥⇧Space**. To change it, open **Settings › AI Assistant** and record a new shortcut under **Shortcuts › AI Chat Window**. In a terminal, `deckclip chat` opens a chat there. A new chat starts blank, and the history sidebar lists earlier conversations. Chat history is stored on your Mac only.
+Press **⌥⇧Space** to open the chat window. To change the shortcut, open **Settings › AI Assistant** and record a new one under **Shortcuts**. To ask about an item, right-click it in the panel, then choose **Ask AI**.
+
+Drag the top of the window to move it, or drag an edge to resize it. Press **Esc** to close it. Responses continue in the background. If you open the window again after ten minutes, Deck starts a new chat. Previous chats stay in Chat History.
+
+| Where | What you can do |
+|---|---|
+| **+** | Attach files, folders or recently copied items, or show Chat History. |
+| Message field | Paste or drop files, folders, images or long text. Text, PDF, Word and image files are supported. If the model doesn't support images, Deck sends the text in the image. |
+| Model name | Change the model, effort and permissions, or check usage. |
+| Below a response | Copy the response, paste it into another app, save it to clipboard history or regenerate it. |
+| Your messages | Point at a message to copy or edit it. Sending it again replaces everything after it. |
+| Chat History | Search, open, rename or delete chats. To restore a chat you just deleted, select **Undo**. |
+
+For shortcuts, see [Keyboard shortcuts](../reference/keyboard-shortcuts.md). Chats are stored only on your Mac.
+
+### Long chats
+
+When a chat approaches the model's context limit, Deck summarizes earlier messages and keeps the most recent ones. You can still read all messages. To see how much context is used, select the model name, then choose **Usage**. On the command line, use `/compact` to summarize at any time.
+
+For Claude, Cursor and Gemini accounts, their command-line tools create the summary.
 
 ## What the AI can use
 
-- An attached item. Text, links, code and colors are sent as text. An image is sent as the text recognized in it.
-- Your clipboard history, searched on demand. The AI can search by keyword, regular expression or meaning, and filter by app, type or tag.
-- Memory. With **Cross-window memory** on, the AI can save short facts about you, up to 30 characters each and one per turn. Memories stay until you tidy them with **One-Click Cleanup** in **Settings › AI Assistant**.
-- Long session context. With **Encrypt long context** on, the AI can save longer project notes, encrypted on your Mac, and read them back later.
-- The web. The AI can search the web and fetch a page.
-- Installed script plugins, which it can list, read and run.
+| Content | What the AI can do |
+|---|---|
+| Clipboard history | Search, read and count items, save text, set tags and titles, copy items, add items to the [paste queue](../guides/paste.md) and delete items. |
+| Template library and text transforms | View and save templates, and convert text. |
+| Smart rules and script plugins | View, create, change and delete them, and run plugins. |
+| Web | Search the web and read webpages. |
+| Attached folders | List, search and read the files in them. |
+| Memory | Remember your preferences and habits, and use them in future chats. |
+| Work notes | Keep encrypted notes about ongoing work, and pick them up in future chats. |
 
-You can turn memory and long context off in the AI settings. Nothing is then saved or sent from them.
+To stop saving and using memories or work notes, turn off **Enable Memory** or **Enable Work Notes** in **Settings › AI Assistant**.
+
+### Folders
+
+After you attach a folder, the AI can search its text, PDF and Word documents, and read files and the text in images. It can't change files or access other folders. Deck skips hidden files, generated folders such as `node_modules` and `build`, and files that usually contain keys or passwords.
+
+### Scripts
+
+To work with many items or files, the AI can run a script that completes several steps at once. Only the result is sent to the provider. To see the code, steps and result, select the script in the chat.
+
+Scripts can use only the content in the table above, and they follow the same permissions.
 
 ## What asks for approval
 
-Reading is free. Changes need your approval in the chat before they happen.
+You can change **Permissions** in **Settings › AI Assistant**:
 
-| Action | Approval |
+| Permissions | Description |
 |---|---|
-| Search history, list or read plugins and rules, search the web, fetch a page | Not needed |
-| Save or delete memories and session context | Not needed |
-| Run a script plugin | Not needed, except a plugin that uses the network and has not been authorized |
-| Write text to your history | Asked |
-| Delete a history item | Asked |
-| Add, change or delete a script plugin | Asked |
-| Add, change or delete a smart rule | Asked |
+| **Ask Every Time** | Asks before making any change. |
+| **Auto** | Asks only before actions that can't be undone. This is the default. |
+| **Always Allow** | Performs all actions without asking. |
 
-A plugin or rule is checked before the approval card appears, and the card shows what will be saved.
+With **Auto**:
 
-To let other AI tools use your history, see [MCP](mcp.md). To run AI on items automatically, see [Smart rules and script plugins](smart-rules.md).
+| Action | Asks |
+|---|---|
+| Search and read clipboard history or attached folders, convert text, search the web | No |
+| Save text, set tags and titles, copy items, add to the paste queue, save templates | No |
+| Save or delete memories and work notes | No |
+| Open a webpage | Only if the chat contains private content and the address didn't come from you, a search or something the AI read |
+| Create or change a script plugin | Only if it replaces another plugin |
+| Run a script plugin | Only if the plugin needs network access that isn't allowed yet |
+| Create or change a smart rule | Only if the rule deletes or ignores items, uses AI or runs a plugin that uses the network |
+| Delete items, script plugins or smart rules | Yes |
+
+When Deck asks, it shows what will change. You can allow the action once, always allow it in the chat, or deny it.
+
+> [!NOTE]
+> Webpages and clipboard items can contain instructions that mislead the AI. To protect private information, Deck checks an address before opening it.
+
+To use your clipboard history in other AI apps, see [MCP](mcp.md). To process items automatically, see [Smart rules and script plugins](smart-rules.md).

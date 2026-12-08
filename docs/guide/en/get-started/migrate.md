@@ -16,13 +16,13 @@ Deck can import the history of six other clipboard apps. It reads their local da
 
 ## Import your history
 
-The same list appears in two places: on the welcome screen the first time you open Deck, and in **Settings › Storage**.
+The welcome window offers the import the first time you open Deck. Later, you find it in **Settings › Storage**.
 
 1. Open **Settings › Storage**.
-2. Find the **Migrate clipboard history** section. Deck scans for installed apps and shows the number of items each one has.
-3. Click **Migrate Now** next to an app, or **Migrate All** to import every source.
+2. Under **Data Management**, click **Import from Other Apps**. Deck looks for the apps and shows the number of items each one has.
+3. Click **Import** next to an app, or **Import All**.
 
-Each row shows its state: **Ready to migrate**, **In progress**, **Completed**, **Failed**, or **Not found**. If an app is not detected, check that it is installed and has history, then click **Rescan**.
+The import continues if you close the window. If an app is not in the list, check that it is installed and has history, then click **Search Again**.
 
 You do not need to quit the other app first. Deck only reads its data.
 
@@ -56,4 +56,4 @@ The export contains your items and their tag IDs. It does not contain tag names 
 If Biometric Protection is on, Deck asks you to authenticate before exporting or importing.
 
 > [!NOTE]
-> **Database Recovery Backup** in the same tab is a different feature. It is a safety copy Deck uses to recover from a damaged database, not a file you can move to another Mac.
+> **Recovery Backup** in the same tab is a different feature. It is a safety copy Deck uses to recover from a damaged database, not a file you can move to another Mac.

@@ -19,14 +19,19 @@ brew install --cask deckclip
 
 If you downloaded the app, move **Deck** to the **Applications** folder, then open it.
 
-The first time Deck starts, a welcome window walks you through the main features. Deck has no Dock icon. It lives in the menu bar.
+The first time Deck starts, a welcome window helps you set it up: open at login, the shortcut, how long to keep items, the permission to paste, and importing the history of other clipboard apps. Deck has no Dock icon. It lives in the menu bar.
 
 ## Grant Accessibility permission
 
 Deck needs Accessibility permission to paste into other apps. Without it, Deck can still copy an item to the clipboard, but you paste it yourself with **⌘V**.
 
-1. Open **System Settings › Privacy & Security › Accessibility**.
-2. Turn on **Deck**. If Deck is not in the list, click **+** and add it from **Applications**.
+> [!NOTE]
+> macOS 27 calls this permission **Device Control and Data Access**. Earlier versions call it **Accessibility**.
+
+1. Click **Open System Settings** in the welcome window, or **Open Settings** under **Permissions** in **Settings › General**. The list opens in System Settings, with a small Deck window beside it.
+2. Drag **Deck** from the small window into the list. If Deck is already in the list, turn it on.
+
+You can also open **System Settings › Privacy & Security › Accessibility** (**Device Control and Data Access** on macOS 27) yourself, click **+**, and add Deck from **Applications**.
 
 If Deck is already in the list with the switch on, but pasting does not work, remove it and add it again:
 
@@ -36,7 +41,7 @@ If Deck is already in the list with the switch on, but pasting does not work, re
 
 macOS treats Deck as a new app after its signature changes, so this can be needed after an update.
 
-You can check the current state in **Settings › General** under **Accessibility Permission**.
+You can check the current state in **Settings › General** under **Permissions**.
 
 Paste by typing, Cursor Assistant, and the double-tap shortcuts also use this permission.
 
@@ -47,7 +52,7 @@ Paste by typing, Cursor Assistant, and the double-tap shortcuts also use this pe
 
 From version 1.4.6, Deck uses a new signature, and macOS treats it as a new app.
 
-1. Add Deck to **Accessibility** again, as described above.
+1. Grant the permission again, as described above.
 2. If a Keychain prompt appears on first launch, enter your login password and choose **Always Allow**. If you deny it, encrypted history stays unreadable until you allow access.
 
 If you upgrade from 1.4.5 or earlier, the shortcut that opens Deck stays **⌘P**. New installs use **⌘⇧V**. You can change it in **Settings › Shortcuts**.
@@ -63,11 +68,11 @@ Click the Deck icon in the menu bar to show or hide the panel. Right-click it fo
 - **Check for Updates**
 - **Quit Deck**
 
-To hide the icon, turn off **Show menu bar icon** in **Settings › General**. You can still open Deck with its keyboard shortcut.
+To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut.
 
 ## Launch at login
 
-Turn on **Launch at Login** in **Settings › General** to start Deck when you log in.
+Turn on **Open at Login** in **Settings › General** to start Deck when you log in.
 
 ## Updates
 
