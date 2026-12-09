@@ -720,7 +720,11 @@ class Chatting(unittest.TestCase):
         chat.wait_for("Stopped")
         # Before there is an answer the message comes back to be changed.
         chat.type("think 5\r")
-        time.sleep(0.5)
+        # Once it is saved: Deck may still be starting the answer.
+        for _ in range(30):
+            if deckclip("chats", "show", "--json")["messages"][-1]["text"] == "think 5":
+                break
+            time.sleep(0.1)
         chat.type("\x1b")
         chat.wait_for("Edit message")
         chat.type("\x1b")

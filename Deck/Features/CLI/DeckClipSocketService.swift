@@ -160,7 +160,7 @@ final class DeckClipSocketService {
             }
             let connection = DeckClipConnection(socket: client, peer: peer) { [weak self] connection in
                 guard let self else { return }
-                connectionsLock.withLock { connections[ObjectIdentifier(connection)] = nil }
+                connectionsLock.withLock { self.connections[ObjectIdentifier(connection)] = nil }
             }
             let isRoom = connectionsLock.withLock {
                 guard connections.count < Self.maxConnections else { return false }
