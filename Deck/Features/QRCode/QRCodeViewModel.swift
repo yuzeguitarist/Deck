@@ -61,7 +61,7 @@ final class QRCodeViewModel {
     private func loadMetadata(for url: URL) {
         metadataTask?.cancel()
         pageTitle = ""
-        guard LinkMetadataService.canFetchPreview(for: url) else {
+        guard DeckUserDefaults.enableLinkPreview, LinkMetadataService.canFetchPreview(for: url) else {
             isLoadingMeta = false
             return
         }
