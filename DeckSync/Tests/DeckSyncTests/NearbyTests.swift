@@ -86,9 +86,10 @@ struct NearbyTests {
         // The first message is a short one, or the other side takes it for a stranger.
         try await caller.post(.refusal)
         guard case .refusal = try await host.next() else { throw ChannelError.closed }
+        await caller.setSource { nil }
         try await caller.post(.blob(number: 1, Self.noise(100_000)))
         try await caller.post(.thanks)
-        // The short message overtakes the long one.
+        // Once the exchange has begun, the short message overtakes the long one.
         guard case .thanks = try await host.next() else { throw ChannelError.closed }
         guard case .blob(1, let data) = try await host.next() else { throw ChannelError.closed }
         #expect(data == Self.noise(100_000))
@@ -118,6 +119,22 @@ struct NearbyTests {
             guard case .blob(UInt64(number), _) = try await host.next() else { throw ChannelError.closed }
         }
         #expect(await count.asked <= 103)
+        await caller.close()
+    }
+
+    /// Until the exchange begins, the other side waits for one message after the other. A short message does not
+    /// overtake a long one before it, also when both wait to be sent.
+    @Test(arguments: [NearbyWay.network, .bluetooth]) func theBeginningKeepsItsOrder(way: NearbyWay) async throws {
+        let key = VaultKey()
+        // The other side reads nothing for now, so everything after the first frame waits.
+        let (a, b) = Pipe.pair(way, room: 1)
+        let (caller, host) = (NearbyConnection(a, profile: .quick), NearbyConnection(b, profile: .quick))
+        async let open = caller.open(as: .caller(key))
+        _ = try await (host.open(as: .host([key])), open)
+        // The long one is as long as an identity with the keys of the apps: one frame of the network.
+        let messages: [NearbyMessage] = [.refusal, .met(generation: 1), .blob(number: 1, Self.noise(57_000)), .thanks]
+        for message in messages { try await caller.post(message) }
+        for message in messages { #expect(try await host.next().encoded() == message.encoded()) }
         await caller.close()
     }
 

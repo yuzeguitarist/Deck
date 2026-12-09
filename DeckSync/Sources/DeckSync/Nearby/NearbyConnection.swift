@@ -130,12 +130,15 @@ actor NearbyConnection {
 
     // MARK: Sending
 
+    /// Until the exchange begins, the other side waits for one message after the other. So until then every
+    /// message goes in the first lane: in the order in which it was posted, and before anything that comes later.
+    ///
     /// - Parameter slot: See `Outbox.append`.
     func post(_ message: NearbyMessage, slot: String? = nil) throws {
         guard session != nil, !isClosed, outbox.size < Self.queueLimit else { throw ChannelError.closed }
         let packed = Padding.pack(try message.encoded())
         guard packed.count <= Self.messageLimit else { throw SealError.malformed }
-        outbox.append(packed, .lane(for: packed.count), slot: slot)
+        outbox.append(packed, source == nil ? .short : .lane(for: packed.count), slot: slot)
         wake()
     }
 
@@ -173,6 +176,7 @@ actor NearbyConnection {
 
     private func take(_ number: UInt64) -> CheckedContinuation<Void, any Error>? { letters.removeValue(forKey: number)?.continuation }
 
+    /// Begins the exchange. From now on a short message goes before long ones that wait.
     func setSource(_ source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?) {
         self.source = source
         wake()

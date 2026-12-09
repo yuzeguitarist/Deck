@@ -301,6 +301,19 @@ struct PairingTests {
         #expect(try await eventually { await mac.log.joined == ["phone", "phone"] })
         for device in [mac, phone] { await device.link.stop() }
     }
+
+    /// With the keys of the apps the guest says who it is in many frames of Bluetooth, and then its number in
+    /// one. The host hears them in that order.
+    @Test func aPhoneJoinsOverBluetoothWithTheKeysOfTheApps() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], profile: .real)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], profile: .real)
+        try await mac.link.start()
+        try await phone.link.start()
+        #expect(try await phone.link.join(mac.link.makeOffer(), within: .seconds(30)) == "mac")
+        #expect(try await eventually(.seconds(30)) { await phone.log.peers["mac"] == .bluetooth })
+        for device in [mac, phone] { await device.link.stop() }
+    }
 }
 
 extension DeviceIdentity {
