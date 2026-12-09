@@ -61,13 +61,16 @@ NEED_APP = {"storage-and-settings", "chat-window", "sync-with-app", "deckclip-wi
 # This compares two commits, so it only runs for a change.
 NEEDS_CHANGE = "dependency-review"
 
-# Checks with inputs of the app or the engine that "Check that the tests ran" in release.yml does not look for. For
-# every other one, the last commit up to the released one that ran it has to have passed it.
+# Checks with inputs of the app, the deckclip in it or the engine that "Check that the tests ran" in release.yml does
+# not look for. For every other one, the last commit up to the released one that ran it has to have passed it.
 RELEASE_EXEMPT = {
     "choice-of-checks",  # It tests the choice of checks, not the app.
     "dependency-review",  # It judges the dependencies that one change adds, not a commit.
     "dependency-advisories",  # Its result changes with the advisories published each day, not with the commit.
-    "swift-fuzz",  # It tries random inputs, so one run can fail where the next passes.
+    # On main it also runs each night for hours with random inputs, under the same name as its runs with a fixed seed,
+    # so the result that a release reads by that name changes with the run it finds, not with the commit.
+    "swift-fuzz",
+    "deckclip-fuzz",  # As swift-fuzz, and its runs started by hand use random inputs too.
 }
 
 # What decides how the checks run is an input of every check.
