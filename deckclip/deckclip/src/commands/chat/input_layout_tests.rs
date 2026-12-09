@@ -26,17 +26,24 @@ fn is_between_words(line: &str, at: usize) -> bool {
 }
 
 /// Each row is the longest beginning of what is left of its line that fits and ends between words,
-/// or else the longest that fits.
+/// or else the longest that fits. The first character of a row always fits.
 fn reference_rows(text: &str, width: usize) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
     let mut offset = 0;
     for line in text.split('\n') {
+        let places = places(line);
         let mut start = 0;
         loop {
-            let fits =
-                |end: &usize| cells(line[start..*end].trim_end_matches([' ', '\t'])) <= width;
-            let mut ends = places(line);
-            ends.retain(|end| *end > start && fits(end));
+            let first = line[start..].graphemes(true).next().map_or(0, str::len);
+            let fits = |end: &usize| {
+                let mut row = &line[start..*end];
+                while let Some(" " | "\t") = row.graphemes(true).next_back() {
+                    row = &row[..row.len() - 1];
+                }
+                row.len() <= first || cells(row) <= width
+            };
+            let rest = places.iter().copied().filter(|end| *end > start);
+            let ends: Vec<usize> = rest.take_while(fits).collect();
             let is_end = |at: &&usize| **at == line.len() || is_between_words(line, **at);
             let longest = ends.iter().rev().find(is_end).or(ends.last());
             let end = longest.copied().unwrap_or(start);
@@ -106,6 +113,25 @@ fn exhaustive_small_layouts_match_reference() {
                 for click in [(cursor, 2), (cursor + 1, width)] {
                     check_layout(&text, width, cursor, click);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn unusual_characters_match_reference() {
+    let texts = [
+        // Characters wider than a row.
+        "\u{1100}\u{1100}",
+        "a \u{1100}\u{1100}\u{1100} \tb",
+        "क्ष्म界",
+        // A space that is part of the character before it.
+        "a\u{601} b",
+    ];
+    for text in texts {
+        for width in 0..8 {
+            for cursor in 0..=text.graphemes(true).count() {
+                check_layout(text, width, cursor, (cursor, width));
             }
         }
     }
