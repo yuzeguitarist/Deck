@@ -136,6 +136,11 @@ animations. It needs `CFFIXED_USER_HOME`.
 `cursor-assistant` finds the insertion point of text fields behind the desktop, on every display, and
 fails when it is not where AppKit draws it or when the list is not beside it.
 
+`panel` selects, pastes, edits and deletes items, recognizes the text of an image and pins the panel, behind
+the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+`DECK_MEMOPT_RUN=dark` does it in the dark appearance. `DECK_MEMOPT_RUN=soak` uses the panel for
+a few minutes instead and fails when it keeps the processor busy or its memory grows.
+
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
 through the accessibility interface of its own process.

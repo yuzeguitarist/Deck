@@ -40,6 +40,25 @@ extension DeckSQLManager {
         return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
     }
 
+    /// Images with a smaller id, the newest first. Nil if the history can't be read.
+    func fetchImages(below id: Int64, limit: Int) async -> [ClipboardItem]? {
+        let rows: [Row]? = await withReadDBAsync { db, table in
+            Array(try db.prepare(
+                self.listModeBaseQuery(table: table)
+                    .filter(Col.itemType == ClipItemType.image.rawValue && Col.id < id)
+                    .order(Col.id.desc).limit(limit)
+            ))
+        }
+        guard let rows else { return nil }
+        return await mapRowsToClipboardItems(rows)
+    }
+
+    func countImages(below id: Int64) async -> Int {
+        await withReadDBAsync { db, table in
+            try db.scalar(table.filter(Col.itemType == ClipItemType.image.rawValue && Col.id < id).count)
+        } ?? 0
+    }
+
     func fetch(id: Int64) async -> Row? {
         return await withReadDBAsync { db, table in
             let query = table.filter(Col.id == id)

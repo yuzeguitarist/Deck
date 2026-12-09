@@ -16,8 +16,11 @@ extension Const {
     static let verticalWindowWidth: CGFloat = 380.0
     static let verticalWindowInset: CGFloat = 7.0
     static let verticalRowHeight: CGFloat = 72.0
+    static let verticalCompactRowHeight: CGFloat = 34.0
     static let verticalRowSpace: CGFloat = 4.0
+    static let verticalCompactRowSpace: CGFloat = 1.0
     static let verticalRowIconSize: CGFloat = 40.0
+    static let verticalCompactRowIconSize: CGFloat = 20.0
     static let verticalRowTrailingWidth: CGFloat = 60.0
 
     static let windowHeight: CGFloat = 305.0

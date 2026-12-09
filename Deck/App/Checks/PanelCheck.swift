@@ -1,0 +1,379 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+#if DEBUG
+// Panel check for isolated debug runs (DECK_MEMOPT_SCENARIO=panel).
+// Selects several items with clicks and keys, pastes, copies, edits and deletes them, recognizes the text of
+// an image that was stored without it, and pins the panel. With DECK_MEMOPT_OUTPUT set to a folder it also
+// writes pictures there. The panel stays behind the desktop and never takes the keyboard.
+
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+@MainActor
+enum PanelCheck {
+    struct Failure: Error, CustomStringConvertible {
+        var description: String
+    }
+
+    static let store = DeckDataStore.shared
+    static let viewModel = DeckViewModel.shared
+    static let panel = MainWindowController.shared
+    private static var pasteboard: NSPasteboard { ClipboardService.shared.pasteboard }
+    private static var problems: [String] = []
+    private static var itemCount = 13
+    private static var backdrop = AIChatWindowCheck.Backdrop.light
+
+    static func run(manager: DeckSQLManager, output: String) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["DECK_MEMOPT_PASTEBOARD"] != nil, environment["CFFIXED_USER_HOME"] != nil else {
+            throw Failure(description: "set DECK_MEMOPT_PASTEBOARD to a name and CFFIXED_USER_HOME to an empty folder; the panel writes to the clipboard")
+        }
+        NSApp.setActivationPolicy(.accessory)
+        // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
+        DeckUserDefaults.pasteDirectly = false
+        DeckUserDefaults.contextAwareEnabled = false
+        let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
+        if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+
+        if environment["DECK_MEMOPT_RUN"] == "soak" {
+            try await soak(manager)
+            return try finish()
+        }
+        if environment["DECK_MEMOPT_RUN"] == "dark" { backdrop = .dark }
+        NSApp.appearance = NSAppearance(named: backdrop.appearance)
+        let image = try await fill(manager)
+        try await recognition(of: image, manager)
+        try await open(.horizontal)
+        try await severalItems(folder)
+        try await imageText(folder)
+        try await pinning(folder)
+        try await editing(manager)
+        try await rows(folder)
+        try finish()
+    }
+
+    private static func finish() throws {
+        for problem in problems { print("PANEL_PROBLEM \(problem)") }
+        guard problems.isEmpty else { throw Failure(description: "\(problems.count) problems") }
+    }
+
+    static func expect(_ condition: Bool, _ problem: String) {
+        if !condition { problems.append(problem) }
+    }
+
+    static func settle(_ milliseconds: Int = 350) async throws {
+        try await Task.sleep(for: .milliseconds(milliseconds))
+    }
+
+    // MARK: - History
+
+    private static let apps = [("/System/Applications/Notes.app", "Notes"), ("/System/Applications/Mail.app", "Mail"), ("/System/Applications/Calendar.app", "Calendar")]
+
+    /// The newest first: an image, then "Item 1" to "Item 12".
+    private static func fill(_ manager: DeckSQLManager) async throws -> Int64 {
+        let now = Int64(Date().timeIntervalSince1970)
+        for index in (1...12).reversed() {
+            let app = apps[index % apps.count]
+            let text = "Item \(index): " + ["the address of the office", "a link to the notes", "the number of the order"][index % 3]
+            let item = ClipboardItem(
+                pasteboardType: .string, data: Data(text.utf8), previewData: nil, timestamp: now - Int64(index) * 700,
+                appPath: app.0, appName: app.1, searchText: text, contentLength: text.count
+            )
+            guard await manager.insert(item: item, scheduleSemanticEmbedding: false) > 0 else { throw Failure(description: "could not store an item") }
+        }
+        let data = try picture(saying: "Invoice 4711\nDue on Friday")
+        let image = ClipboardItem(
+            pasteboardType: .png, data: data, previewData: nil, timestamp: now, appPath: apps[0].0, appName: apps[0].1,
+            searchText: "", contentLength: data.count
+        )
+        // As an import does, without recognizing the text.
+        return await manager.insert(item: image, scheduleSemanticEmbedding: false)
+    }
+
+    private static func picture(saying text: String) throws -> Data {
+        let size = NSSize(width: 900, height: 420)
+        let image = NSImage(size: size, flipped: false) { bounds in
+            NSColor.white.setFill()
+            bounds.fill()
+            NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 92, weight: .medium), .foregroundColor: NSColor.black])
+                .draw(in: bounds.insetBy(dx: 60, dy: 60))
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            throw Failure(description: "could not draw the image")
+        }
+        return png
+    }
+
+    private static func recognition(of id: Int64, _ manager: DeckSQLManager) async throws {
+        OCRBacklog.shared.start()
+        guard await MemOptBenchmark.wait(240, { !OCRBacklog.shared.isRunning }) else { throw Failure(description: "recognition does not end") }
+        expect(DeckUserDefaults.ocrBacklogNextID == 0, "recognition would start again with the next launch")
+        guard await MemOptBenchmark.wait(5, { manager.fetchSearchText(for: id)?.contains("4711") == true }) else {
+            problems.append("the text of the image is not in the history: \(manager.fetchSearchText(for: id) ?? "nothing")")
+            return
+        }
+    }
+
+    // MARK: - Panel
+
+    private static func open(_ layout: LayoutMode) async throws {
+        if panel.window?.isVisible == true {
+            panel.setPresented(false, animated: false)
+            try await settle(900)
+        }
+        viewModel.layoutMode = layout
+        panel.applyWindowLevelPreference()
+        panel.setPresented(true, animated: false)
+        guard await MemOptBenchmark.wait(10, { store.items.count == itemCount && !store.isPreparingInitialPresentation }) else {
+            throw Failure(description: "the panel shows \(store.items.count) of \(itemCount) items; \(problems)")
+        }
+        try await settle(1_200)
+    }
+
+    private static func item(_ index: Int) throws -> ClipboardItem {
+        guard let item = store.items.first(where: { $0.searchText.hasPrefix("Item \(index):") }) else { throw Failure(description: "item \(index) is missing") }
+        return item
+    }
+
+    static func press(_ code: UInt16, _ characters: String, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+        guard let window = panel.window, let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: code
+        ) else { throw Failure(description: "the panel takes no keys") }
+        NSApp.postEvent(event, atStart: false)
+        try await settle()
+    }
+
+    private static func textView(in view: NSView?) -> NSTextView? {
+        (view as? NSTextView) ?? view?.subviews.lazy.compactMap { textView(in: $0) }.first
+    }
+
+    private static func list(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let list = view as? NSScrollView, list.frame.height >= viewModel.horizontalCardSize { return list }
+        return view.subviews.lazy.compactMap { self.list(in: $0) }.first
+    }
+
+    /// Clicks the card at a place in the horizontal list, 0 is the first.
+    private static func click(_ position: Int, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+        guard let window = panel.window, await MemOptBenchmark.wait(5, { list(in: window.contentView) != nil }),
+              let list = list(in: window.contentView) else {
+            throw Failure(description: "the panel has no list")
+        }
+        // The list moves to the card that was clicked before.
+        var offset = CGFloat.infinity
+        while offset != list.contentView.bounds.minX {
+            offset = list.contentView.bounds.minX
+            try await settle(400)
+        }
+        let width = viewModel.horizontalCardSize + Const.cardSpace
+        let left = Const.cardSpace + width * CGFloat(position)
+        // Bring the card into view, as the pointer can only reach what is on the screen.
+        if left < offset || left + width > offset + list.contentView.bounds.width {
+            list.contentView.scroll(to: NSPoint(x: max(0, left - width), y: list.contentView.bounds.minY))
+            list.reflectScrolledClipView(list.contentView)
+            try await settle()
+        }
+        let place = list.contentView.convert(NSPoint(x: left + width / 2, y: list.contentView.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: place, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ) else { continue }
+            NSApp.postEvent(event, atStart: false)
+        }
+        try await settle(600)
+    }
+
+    private static func picture(_ name: String, of window: NSWindow? = nil, _ folder: URL?) async throws {
+        guard let folder, let window = window ?? panel.window else { return }
+        try await AIChatWindowCheck.picture(of: window, over: backdrop, to: folder.appendingPathComponent("\(name).png"))
+    }
+
+    // MARK: - Checks
+
+    private static func ids(_ numbers: [Int]) throws -> [Int64] {
+        try numbers.compactMap { try item($0).id }
+    }
+
+    private static func position(_ number: Int) throws -> Int {
+        let wanted = try item(number)
+        return store.items.firstIndex(of: wanted) ?? 0
+    }
+
+    private static func severalItems(_ folder: URL?) async throws {
+        // The panel selects the first item by itself; a ⌘-click starts with the item clicked.
+        try await click(try position(3), .command)
+        try await click(try position(1), .command)
+        expect(viewModel.markedItemIDs == (try ids([3, 1])), "⌘-clicks after opening select \(viewModel.markedItemIDs)")
+        try await picture("several", folder)
+
+        try await press(KeyCode.c, "c", .command)
+        let copied = pasteboard.string(forType: .string)
+        expect(copied == "\(try item(3).searchText)\n\(try item(1).searchText)", "⌘C copies \(copied ?? "nothing")")
+
+        try await open(.horizontal)
+        try await click(1)
+        try await click(4, .shift)
+        expect(viewModel.markedItemIDs.count == 4, "a ⇧-click selects \(viewModel.markedItemIDs.count) items")
+        try await press(KeyCode.leftArrow, "\u{F702}", .shift)
+        expect(viewModel.markedItemIDs == store.items[1...3].compactMap(\.id), "⇧← leaves \(viewModel.markedItemIDs)")
+        try await press(KeyCode.escape, "\u{1B}")
+        expect(viewModel.markedItemIDs.isEmpty && panel.window?.isVisible == true, "Esc does not only end the selection")
+
+        // ⇧ extends from the last ⌘-click and keeps the items chosen before.
+        try await click(1)
+        try await click(4, .command)
+        try await click(6, .shift)
+        expect(viewModel.markedItemIDs == store.items[1...1].compactMap(\.id) + store.items[4...6].compactMap(\.id),
+               "⌘-click, then ⇧-click select \(viewModel.markedItemIDs)")
+
+        // A copy made elsewhere appears without moving the list or the selection.
+        let marked = viewModel.markedItemIDs, selected = store.items[6].id
+        let fresh = ClipboardItem(pasteboardType: .string, data: Data("Fresh".utf8), previewData: nil, timestamp: Int64(Date().timeIntervalSince1970),
+                                  appPath: apps[0].0, appName: apps[0].1, searchText: "Fresh", contentLength: 5)
+        store.insertItem(fresh)
+        try await settle(1_000)
+        itemCount += 1
+        expect(store.items.first?.searchText == "Fresh" && viewModel.markedItemIDs == marked, "a new copy changes the selection to \(viewModel.markedItemIDs)")
+        try await press(KeyCode.a, "a", .command)
+        expect(viewModel.markedItemIDs.count == store.items.count, "⌘A selects \(viewModel.markedItemIDs.count) of \(store.items.count)")
+        try await press(KeyCode.escape, "\u{1B}")
+        _ = selected
+
+        // With the image, its file comes along.
+        try await click(store.items.firstIndex { $0.itemType == .image } ?? 0)
+        try await click(store.items.firstIndex(of: try item(1)) ?? 0, .command)
+        try await press(KeyCode.return, "\r")
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        expect(files.count == 1 && files.first?.pathExtension == "png", "an image and a text paste the files \(files)")
+        expect(pasteboard.string(forType: .string)?.contains("Item 1") == true, "an image and a text paste \(pasteboard.string(forType: .string) ?? "no text")")
+        expect(viewModel.markedItemIDs.isEmpty, "the selection stays after pasting")
+    }
+
+    private static func imageText(_ folder: URL?) async throws {
+        try await open(.horizontal)
+        guard let image = store.items.first(where: { $0.itemType == .image }) else { throw Failure(description: "the image is missing") }
+        let types = image.dragItemProvider().registeredTypeIdentifiers
+        expect(types.contains("public.png") && types.contains("public.file-url"), "a dragged image offers \(types)")
+
+        if image.hasOCRTextForImage {
+            let position = store.items.firstIndex(of: image) ?? 0
+            try await click(position)
+            PreviewWindowController.shared.show(item: image, relativeTo: panel.window)
+            try await settle(2_500)
+            if let preview = NSApp.windows.first(where: { $0 !== panel.window && $0.isVisible && $0.styleMask.contains(.nonactivatingPanel) }) {
+                try await picture("image-preview", of: preview, folder)
+            }
+            PreviewWindowController.shared.hide()
+            try await press(KeyCode.return, "\r", .shift)
+            expect(pasteboard.string(forType: .string)?.contains("4711") == true, "⇧Return pastes \(pasteboard.string(forType: .string) ?? "no text")")
+        }
+    }
+
+    private static func pinning(_ folder: URL?) async throws {
+        try await open(.horizontal)
+        try await press(UInt16(kVK_ANSI_P), "π", .option)
+        // The check keeps every window behind the desktop, so the level is not what it is in use.
+        expect(viewModel.isPanelPinned && panel.window?.collectionBehavior.contains(.canJoinAllSpaces) == true, "⌥P does not keep the panel open on every Space")
+        try await picture("pinned", folder)
+        panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        try await settle(600)
+        expect(panel.window?.isVisible == true, "a pinned panel closes when another window takes the keyboard")
+        viewModel.pasteItem(try item(2))
+        try await settle(600)
+        expect(panel.window?.isVisible == true, "a pinned panel closes after pasting")
+        try await press(KeyCode.escape, "\u{1B}")
+        try await settle(600)
+        expect(panel.window?.isVisible == true && viewModel.isPanelPinned, "Esc closes a pinned panel")
+        try await press(UInt16(kVK_ANSI_W), "w", .command)
+        try await settle(600)
+        expect(panel.window?.isVisible == false && !viewModel.isPanelPinned, "⌘W does not close a pinned panel")
+        try await open(.horizontal)
+        panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        try await settle(600)
+        expect(panel.window?.isVisible == false, "a panel that is not pinned stays open")
+    }
+
+    private static func editing(_ manager: DeckSQLManager) async throws {
+        try await open(.horizontal)
+        let old = try item(5)
+        guard let id = old.id else { return }
+        await manager.updateItemTag(id: id, tagId: 7)
+        old.updateTag(7)
+        expect(await store.replaceText(of: old, with: "Item 5: changed"), "the edit is not saved")
+        try await settle(1_000)
+        try await open(.horizontal)
+        let new = try item(5)
+        expect(new.searchText == "Item 5: changed" && new.id == id, "the edited item says \(new.searchText) and has the id \(new.id ?? 0)")
+        expect(new.timestamp == old.timestamp && new.tagId == 7 && new.appName == old.appName, "the edited item lost its place, tag or app")
+        expect(store.items.filter { $0.searchText.hasPrefix("Item 5:") }.count == 1, "the item is there twice after editing")
+
+        // ⌘E edits over the panel, which stays open behind it; closing with changes asks first.
+        try await click(try position(4))
+        try await press(UInt16(kVK_ANSI_E), "e", .command)
+        try await settle(800)
+        guard let editor = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) && $0 !== panel.window }),
+              let text = textView(in: editor.contentView) else { throw Failure(description: "⌘E opens no editor") }
+        expect(panel.window?.isVisible == true, "the panel closes while its item is edited")
+        text.insertText(" more", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.performClose(nil)
+        try await settle(600)
+        expect(editor.isVisible && editor.attachedSheet != nil, "closing an editor with changes asks nothing")
+        if let sheet = editor.attachedSheet { editor.endSheet(sheet, returnCode: .alertThirdButtonReturn) }
+        try await settle(800)
+        let kept = try item(4).searchText
+        expect(!editor.isVisible && kept.hasSuffix("notes"), "\"Don't Save\" keeps \(kept)")
+
+        let doomed = try [item(6), item(7)]
+        try await click(store.items.firstIndex(of: doomed[0]) ?? 0)
+        try await click(store.items.firstIndex(of: doomed[1]) ?? 0, .command)
+        expect(viewModel.markedItemIDs == doomed.compactMap(\.id), "before deleting, \(viewModel.markedItemIDs) are selected")
+        let after = store.items.firstIndex(of: doomed[1]).map { store.items[$0 + 1].id } ?? nil
+        // Several items are deleted after a question; the check answers it.
+        let answer = Timer(timeInterval: 0.2, repeats: true) { _ in
+            MainActor.assumeIsolated { if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertFirstButtonReturn) } }
+        }
+        RunLoop.main.add(answer, forMode: .modalPanel)
+        try await press(KeyCode.delete, "\u{7F}")
+        answer.invalidate()
+        try await settle(1_500)
+        itemCount -= 2
+        expect(store.items.count == itemCount, "deleting two items leaves \(store.items.count) instead of \(itemCount)")
+        expect(after != nil && store.items.first(where: { $0.id == after }) != nil, "the item after the deleted ones is gone")
+        viewModel.showItems(fromApp: "Mail")
+        guard await MemOptBenchmark.wait(15, { !viewModel.hasPendingSearch }) else {
+            throw Failure(description: "the search does not end; panel active \(store.isPanelActive), visible \(panel.window?.isVisible ?? false), pending result \(store.isSearchResultPending)")
+        }
+        expect(!store.items.isEmpty && store.items.allSatisfy { $0.appName == "Mail" }, "the filter shows items of \(Set(store.items.map(\.appName)))")
+    }
+
+    private static func rows(_ folder: URL?) async throws {
+        for isCompact in [false, true] {
+            viewModel.usesCompactRows = isCompact
+            try await open(.vertical)
+            viewModel.markedItemIDs = try [2, 3].compactMap { try item($0).id }
+            try await settle()
+            try await picture(isCompact ? "rows-compact" : "rows", folder)
+        }
+        for isCode in [false, true] {
+            TextEditorWindow.shared.show(
+                name: "Mail", icon: IconCache.shared.icon(forFile: apps[1].0),
+                text: isCode ? "func greet(_ name: String) {\n    print(\"Hello, \\(name)\")\n}" : "Deck 办公室\n上海市徐汇区漕溪北路 100 号 12 楼\n电话 021-5555 0100",
+                monospaced: isCode
+            ) { _ in true }
+            guard let editor = NSApp.windows.first(where: { $0.isVisible && $0.title == "Mail" }) else { throw Failure(description: "the editor does not open") }
+            try await settle(600)
+            if !isCode, let text = textView(in: editor.contentView) {
+                text.insertText(" 分机 8", replacementRange: NSRange(location: NSNotFound, length: 0))
+                try await settle()
+            }
+            try await picture(isCode ? "editor-code" : "editor", of: editor, folder)
+            editor.close()
+        }
+    }
+}
+#endif

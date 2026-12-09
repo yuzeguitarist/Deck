@@ -80,7 +80,7 @@ final class PreviewWindowController {
     }
 
     private func resolvedWindowLevel() -> NSWindow.Level {
-        guard DeckUserDefaults.keepPanelAboveOtherApps else { return .normal }
+        guard DeckUserDefaults.keepPanelAboveOtherApps else { return DeckViewModel.shared.isPanelPinned ? .floating : .normal }
         return isClipItemDragLevelRelaxed ? .statusBar : .popUpMenu
     }
 
