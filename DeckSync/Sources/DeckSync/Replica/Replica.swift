@@ -80,6 +80,7 @@ public actor Replica {
                     body BLOB NOT NULL,
                     unsent INTEGER NOT NULL DEFAULT 0,
                     copied INTEGER NOT NULL DEFAULT 0,
+                    alive INTEGER NOT NULL DEFAULT 1,
                     base BLOB,
                     base_revision INTEGER NOT NULL DEFAULT 0,
                     sequence INTEGER NOT NULL DEFAULT 0,
@@ -88,6 +89,7 @@ public actor Replica {
                 CREATE UNIQUE INDEX IF NOT EXISTS sync_documents_name ON sync_documents(name) WHERE name IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS sync_documents_unsent ON sync_documents(unsent) WHERE unsent > 0;
                 CREATE INDEX IF NOT EXISTS sync_documents_sequence ON sync_documents(sequence);
+                CREATE INDEX IF NOT EXISTS sync_documents_deleted ON sync_documents(alive) WHERE alive = 0;
                 CREATE TABLE IF NOT EXISTS sync_parked(
                     name TEXT PRIMARY KEY, body BLOB NOT NULL, base BLOB NOT NULL
                 ) WITHOUT ROWID;
@@ -417,7 +419,7 @@ public actor Replica {
     public func expiredTombstones(before date: Date, limit: Int) throws -> [String] {
         let horizon = Self.milliseconds(date)
         let expired = try database.query(
-            "SELECT name, body FROM sync_documents WHERE unsent = 0 AND base IS NOT NULL AND name IS NOT NULL AND length(body) < 128"
+            "SELECT name, body FROM sync_documents WHERE alive = 0 AND unsent = 0 AND base IS NOT NULL AND name IS NOT NULL"
         ) { row -> String? in
             let document = try decode(row.data(1))
             return !document.isAlive && document.newest.milliseconds < horizon ? row.string(0) : nil
@@ -752,12 +754,12 @@ public actor Replica {
         try database.run("DELETE FROM sync_graves WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
         try database.run(
             """
-            INSERT INTO sync_documents(kind, id, name, body, unsent, copied, sequence) VALUES(?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sync_documents(kind, id, name, body, unsent, copied, alive, sequence) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(kind, id) DO UPDATE SET name = COALESCE(excluded.name, name), body = excluded.body,
-                unsent = excluded.unsent, copied = excluded.copied, sequence = excluded.sequence
+                unsent = excluded.unsent, copied = excluded.copied, alive = excluded.alive, sequence = excluded.sequence
             """,
             Int(key.kind.rawValue), key.id, name ?? sealer?.name(of: key), try protection?.seal(body) ?? body, unsent?.rawValue ?? 0, copied,
-            nextSequence())
+            document.isAlive, nextSequence())
         try setBase(base, of: key)
     }
 

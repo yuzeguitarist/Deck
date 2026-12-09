@@ -323,6 +323,25 @@ struct ReplicaTests {
         #expect(try await replica.expiredTombstones(before: horizon, limit: .max).count == 250)
     }
 
+    /// A clip that was renamed after it was deleted, on a device that had not heard of the delete yet, keeps
+    /// its title. It goes all the same, however long the title is.
+    @Test func aTombstoneWithALongTitleIsPruned() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let (deleted, alive) = (DocumentKey(.clip, "deleted"), DocumentKey(.clip, "alive"))
+        try await replica.edit(at: Date(timeIntervalSinceNow: -200 * 86_400)) { editor in
+            try editor.set(deleted, Document.content, to: Data([1]))
+            try editor.delete(deleted)
+            try editor.set(deleted, Clip.Field.title, to: Data(String(repeating: "a", count: 200).utf8))
+            try editor.set(alive, Document.content, to: Data([1]))
+        }
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        #expect(try await replica.document(deleted)?.isAlive == false)
+        let horizon = Date(timeIntervalSinceNow: -Replica.tombstoneLifetime)
+        #expect(try await replica.expiredTombstones(before: horizon, limit: 9) == [sealer.name(of: deleted)])
+    }
+
     /// A process without the key writes rows without names.
     @Test func whatAnExtensionSavedIsSentByTheRunningApp() async throws {
         let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
