@@ -51,7 +51,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var originalsHaveNoRoom = false
     /// Bytes of originals that iCloud does not have yet.
     private var blobBytes = 0
-    private var isVerifying = false
+    /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
+    private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
     private var lateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
@@ -97,7 +98,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     private lazy var originals = CloudOriginals(
         replica: replica, original: original, partials: partials,
         stores: { [database] in CloudBlobStore(database: database, zoneID: CloudZones($0).blobs) },
-        sealer: { [weak self] in await self?.sealer }, oldKeys: { [vault] in try await vault.oldKeys() },
+        sealer: { [weak self] in await self?.sealer }, verified: { [weak self] in await self?.verified() ?? false },
+        oldKeys: { [vault] in try await vault.oldKeys() },
         report: { [weak self] in await self?.take($0) })
 
     // MARK: Starting and stopping
@@ -202,11 +204,26 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     /// Whether the account and the key are still those that this device knows. Asked after the
-    /// start, because the answer needs a connection.
+    /// start, because the answer needs a connection. It returns when the look that is under way has ended.
     private func verify() async {
-        guard engine != nil, !isVerified, !isVerifying else { return }
-        isVerifying = true
-        defer { isVerifying = false }
+        guard engine != nil, !isVerified else { return }
+        if verifying == nil {
+            verifying = Task {
+                await look()
+                verifying = nil
+            }
+        }
+        await verifying?.value
+    }
+
+    /// Whether sending may go on: the account and the key were looked at a short while ago. When that is long ago, as
+    /// in a task of the system hours later, it looks now and waits for the answer.
+    private func verified() async -> Bool {
+        await verify()
+        return isVerified
+    }
+
+    private func look() async {
         do {
             let user = try await container.userRecordID().recordName
             if let known = try await knownAccount(), known != user {
@@ -574,9 +591,10 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     /// Sends and deletes parts of originals until nothing is left that may move now, for a background task of the
-    /// system. It returns early when its task is cancelled, and the work goes on as long as the app runs.
+    /// system. It looks at the account and the key first when the last look is old. It returns early when its task is
+    /// cancelled, and the work goes on as long as the app runs.
     public func moveOriginals() async {
-        guard isVerified, sealer != nil else { return }
+        guard sealer != nil else { return }
         await originals.moveAll()
     }
 
@@ -586,7 +604,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func moveBlobs() {
-        guard isVerified, sealer != nil else { return }
+        guard sealer != nil else { return }
         Task { await originals.move() }
     }
 

@@ -30,6 +30,7 @@ actor CloudOriginals {
     private let partials: Partials
     private let stores: @Sendable (VaultKey.ID) -> any BlobStore
     private let currentSealer: @Sendable () async -> Sealer?
+    private let verified: @Sendable () async -> Bool
     private let oldKeys: @Sendable () async throws -> [VaultKey]
     private let report: @Sendable (Event) async -> Void
     private let largeData: Int
@@ -48,10 +49,13 @@ actor CloudOriginals {
     /// - Parameters:
     ///   - stores: Where the parts are that are sealed with a key.
     ///   - sealer: The key that counts now, or nil while there is none.
+    ///   - verified: Whether the account and the key were those that this device knows a short while ago. Asked before
+    ///     anything is sent or deleted. When the last look is old, it looks again and returns with the answer.
     ///   - oldKeys: Keys that counted before and may still have parts.
     init(
         replica: Replica, original: @escaping @Sendable (String) async throws -> Original?, partials: Partials,
         stores: @escaping @Sendable (VaultKey.ID) -> any BlobStore, sealer: @escaping @Sendable () async -> Sealer?,
+        verified: @escaping @Sendable () async -> Bool,
         oldKeys: @escaping @Sendable () async throws -> [VaultKey], report: @escaping @Sendable (Event) async -> Void = { _ in },
         largeData: Int = CloudOriginals.largeData, patience: Duration = CloudOriginals.partPatience
     ) {
@@ -60,6 +64,7 @@ actor CloudOriginals {
         self.partials = partials
         self.stores = stores
         self.currentSealer = sealer
+        self.verified = verified
         self.oldKeys = oldKeys
         self.report = report
         self.largeData = largeData
@@ -135,7 +140,11 @@ actor CloudOriginals {
         wants = true
         guard moving == nil else { return }
         moving = Task {
-            guard let sealer = await currentSealer() else { return moving = nil }
+            // The key may have been replaced since the last look, which a task of the system may find hours old.
+            guard await verified(), let sealer = await currentSealer() else {
+                if !Task.isCancelled { moving = nil }
+                return
+            }
             let blobs = blobs(sealer)
             while wants {
                 wants = false

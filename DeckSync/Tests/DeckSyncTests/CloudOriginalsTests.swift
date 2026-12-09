@@ -18,6 +18,25 @@ struct CloudOriginalsTests {
         var wishes: Int { all.filter { if case .wantsToMove = $0 { true } else { false } }.count }
     }
 
+    /// What the link knows of the account and the key. A look takes a moment, and holds until the test ends.
+    private actor Looks {
+        private(set) var asked = 0
+        private var isFresh: Bool
+        private let keyCounts: Bool
+
+        init(isFresh: Bool, keyCounts: Bool) {
+            (self.isFresh, self.keyCounts) = (isFresh, keyCounts)
+        }
+
+        func verified() async -> Bool {
+            guard !isFresh else { return true }
+            asked += 1
+            try? await Task.sleep(for: .milliseconds(50))
+            isFresh = keyCounts
+            return isFresh
+        }
+    }
+
     /// One device, and the parts in iCloud under the key that counts and under one that counted before.
     private final class Place: Sendable {
         let replica: Replica
@@ -27,18 +46,27 @@ struct CloudOriginalsTests {
         let oldStore = MemoryBlobStore()
         let partials: Partials
         let events = Events()
+        let looks: Looks
         let originals: CloudOriginals
 
-        /// - Parameter holds: The originals that this device has.
-        init(holds: [String: Data] = [:], largeData: Int = CloudOriginals.largeData, patience: Duration = .milliseconds(10)) async throws {
+        /// - Parameters:
+        ///   - holds: The originals that this device has.
+        ///   - isVerified: Whether the link has looked at the account and the key a short while ago.
+        ///   - keyCounts: What a look at them finds.
+        init(
+            holds: [String: Data] = [:], largeData: Int = CloudOriginals.largeData, patience: Duration = .milliseconds(10),
+            isVerified: Bool = true, keyCounts: Bool = true
+        ) async throws {
             replica = try Replica(path: ":memory:", device: 1)
             try await replica.adopt(sealer)
             partials = Partials(folder: FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)"))
+            let looks = Looks(isFresh: isVerified, keyCounts: keyCounts)
+            self.looks = looks
             let (sealer, old, store, oldStore, events) = (sealer, old, store, oldStore, events)
             originals = CloudOriginals(
                 replica: replica, original: { holds[$0].map(Original.data) }, partials: partials,
-                stores: { $0 == old.key.id ? oldStore : store }, sealer: { sealer }, oldKeys: { [old.key] },
-                report: { await events.add($0) }, largeData: largeData, patience: patience)
+                stores: { $0 == old.key.id ? oldStore : store }, sealer: { sealer }, verified: { await looks.verified() },
+                oldKeys: { [old.key] }, report: { await events.add($0) }, largeData: largeData, patience: patience)
         }
 
         deinit { try? FileManager.default.removeItem(at: partials.folder) }
@@ -205,6 +233,28 @@ struct CloudOriginalsTests {
         }
         defer { limit.cancel() }
         #expect(try await reader.value == nil)
+    }
+
+    /// A task of the system starts hours after the link looked at the account and the key, or with a link that has
+    /// just started. It waits for a look, and then sends.
+    @Test func originalsMoveAfterALookAtTheKey() async throws {
+        let data = Self.bytes(3000, seed: 10)
+        let place = try await Place(holds: ["video": data], isVerified: false)
+        try await place.copy("video", size: 3000)
+        await place.originals.moveAll()
+        #expect(await place.looks.asked == 1)
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(await place.store.names == Set(try await place.names(of: "video", parts: 3)))
+    }
+
+    /// The look finds that the key does not count any more: nothing is sent under it.
+    @Test func nothingMovesUnderAKeyThatDoesNotCount() async throws {
+        let place = try await Place(holds: ["video": Self.bytes(3000, seed: 11)], isVerified: false, keyCounts: false)
+        try await place.copy("video", size: 3000)
+        await place.originals.moveAll()
+        #expect(await place.looks.asked == 1)
+        #expect(await place.store.saves == 0)
+        #expect(try await place.replica.blobTasks().count == 1)
     }
 
     /// In Low Data Mode a large original waits and a small one goes. When it ends, the link is asked to send again.
