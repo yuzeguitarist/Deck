@@ -28,8 +28,9 @@ final class AIService {
     private var preparedChat: UUID?
     /// The answer being written in each chat. Chats answer side by side; a new message in a chat ends its answer.
     private var answers: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
-    /// Chats that got a message and have no answer yet. Deck and deckclip can write in the same chat.
-    private var starting: Set<UUID> = []
+    /// Chats that got a message and have no answer yet, each with a task that ends when its start has.
+    /// Deck and deckclip can write in the same chat.
+    private var starting: [UUID: Task<Void, Never>] = [:]
 
     private init() {
         self.conversationStore = .shared
@@ -186,17 +187,24 @@ final class AIService {
 
     /// Whether the chat is being answered.
     func isAnswering(_ conversation: UUID) -> Bool {
-        answers[conversation] != nil || starting.contains(conversation)
+        answers[conversation] != nil || starting[conversation] != nil
     }
 
-    /// Keeps other messages out of a chat until the answer to this one begins.
-    func whileStarting<T>(_ conversation: UUID?, _ body: () async throws -> T) async throws -> T {
+    /// Keeps other messages out of a chat until the answer to this one begins. Stopping the answer
+    /// meanwhile cancels the start, or, once the message is saved, the answer it begins.
+    func whileStarting<T: Sendable>(_ conversation: UUID?, _ body: @escaping () async throws -> T) async throws -> T {
         guard let conversation else { return try await body() }
-        guard starting.insert(conversation).inserted else {
+        guard starting[conversation] == nil else {
             throw AIProviderError.service(NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))
         }
-        defer { starting.remove(conversation) }
-        return try await body()
+        // In a task of its own, which stopping can cancel; the caller's is out of reach.
+        let start = Task { try await body() }
+        starting[conversation] = Task {
+            await withTaskCancellationHandler { _ = await start.result } onCancel: { start.cancel() }
+            await self.answerEnd(in: conversation)
+        }
+        defer { starting[conversation] = nil }
+        return try await withTaskCancellationHandler { try await start.value } onCancel: { start.cancel() }
     }
 
     /// Waits until the answer being written in the chat, if any, has ended and is saved.
@@ -219,8 +227,9 @@ final class AIService {
         answers[conversation]?.id == id
     }
 
+    /// Stops the answer in the chat, or its start, and returns what ends when it has stopped.
     func cancelAnswer(in conversation: UUID) -> Task<Void, Never>? {
-        let task = answers[conversation]?.task
+        let task = answers[conversation]?.task ?? starting[conversation]
         task?.cancel()
         return task
     }
