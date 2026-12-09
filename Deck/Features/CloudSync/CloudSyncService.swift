@@ -6,7 +6,8 @@ import DeckSync
 import Observation
 import SystemConfiguration
 
-/// Syncs the history and the tags with the person's other devices through their iCloud.
+/// Syncs the history and the tags with the person's other devices: through their iCloud, directly with
+/// those nearby, or both.
 ///
 /// `HistoryLink` connects the history with a replica of all documents, `CloudLink` connects the
 /// replica with iCloud, and `DeviceLinks` reaches devices directly. This class opens and closes them
@@ -29,28 +30,32 @@ final class CloudSyncService {
         return services?.contains("CloudKit") ?? false
     }()
 
-    /// Whether sync exists in this build.
-    nonisolated static let isAvailable: Bool = {
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["DECK_CLOUD_SYNC"] == "replica" { return true }
-        #endif
-        return usesICloud
-    }()
+    private(set) var isCloudOn = usesICloud && DeckUserDefaults.cloudSyncEnabled
+    private(set) var isNearbyOn = DeckUserDefaults.nearbySyncEnabled
+    var isOn: Bool { isCloudOn || isNearbyOn }
 
-    private(set) var isOn = isAvailable && DeckUserDefaults.cloudSyncEnabled
+    /// Of iCloud.
     private(set) var status = CloudStatus.off
+    /// How the devices get the key of iCloud. Nil until iCloud was asked.
+    private(set) var mode: VaultMode?
+    private(set) var isChangingMode = false
     /// All devices that take part, this Mac first.
     private(set) var devices: [DeviceProfile] = []
     private(set) var thisDevice = ""
-    /// Ids of the devices that are connected directly.
-    private(set) var nearbyDevices: Set<String> = []
+    /// The devices that are connected directly, and how.
+    private(set) var nearbyDevices: [String: NearbyWay] = [:]
+    private(set) var bluetooth = BluetoothState.idle
+    /// Devices that were refused because they have other keys than before.
+    private(set) var changedDevices: Set<String> = []
+    /// What another device scans to join, while it is shown.
+    private(set) var pairingCode: PairingCode?
 
     private struct Connection {
         let file: ReplicaFile
         let replica: Replica
         let history: HistoryLink
         let cloud: CloudLink?
-        var links: DeviceLinks?
+        let links: DeviceLinks
         let listener: Task<Void, Never>
     }
 
@@ -62,6 +67,8 @@ final class CloudSyncService {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var lastPrune = Date.distantPast
+    @ObservationIgnored private var offers: Task<Void, Never>?
+    @ObservationIgnored private var joining: Task<Void, Never>?
 
     private init() {}
 
@@ -76,15 +83,36 @@ final class CloudSyncService {
         begin()
     }
 
-    func setOn(_ isOn: Bool) {
-        guard Self.isAvailable, self.isOn != isOn else { return }
-        self.isOn = isOn
+    func setCloudOn(_ isOn: Bool) {
+        guard Self.usesICloud, isCloudOn != isOn else { return }
+        let wasOn = self.isOn
+        isCloudOn = isOn
         DeckUserDefaults.cloudSyncEnabled = isOn
-        if isOn { begin(isAskedFor: true) } else { end() }
+        change(wasOn: wasOn, isAskedFor: isOn)
+    }
+
+    func setNearbyOn(_ isOn: Bool) {
+        guard isNearbyOn != isOn else { return }
+        let wasOn = self.isOn
+        isNearbyOn = isOn
+        DeckUserDefaults.nearbySyncEnabled = isOn
+        change(wasOn: wasOn)
+    }
+
+    private func change(wasOn: Bool, isAskedFor: Bool = false) {
+        if !isOn {
+            end()
+        } else if !wasOn {
+            begin(isAskedFor: isAskedFor)
+        } else {
+            // One of the two stays on, and what is known stays.
+            status = isCloudOn ? .starting : .off
+            schedule { await $0.close(); await $0.open(isAskedFor: isAskedFor) }
+        }
     }
 
     private func begin(isAskedFor: Bool = false) {
-        status = .starting
+        status = isCloudOn ? .starting : .off
         observe()
         // The triggers have written. A few changes usually come together.
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
@@ -109,6 +137,7 @@ final class CloudSyncService {
         outboxListener = nil
         DeckDataStore.shared.encryptionChanged = nil
         if Self.usesICloud { NSApp.unregisterForRemoteNotifications() }
+        hideCode()
         schedule { service in
             await service.leave()
             let file = service.connection?.file ?? service.file
@@ -117,6 +146,7 @@ final class CloudSyncService {
             file.remove()
             service.status = .off
             service.devices = []
+            service.changedDevices = []
         }
     }
 
@@ -145,34 +175,46 @@ final class CloudSyncService {
     private func open(isAskedFor: Bool = false) async {
         guard isOn, connection == nil else { return }
         do {
+            if isCloudOn { NSApp.registerForRemoteNotifications() } else if Self.usesICloud { NSApp.unregisterForRemoteNotifications() }
             let (file, isProtected) = (file, isProtected)
-            let number = try DeviceNumber.current()
+            let number = try DeviceSecrets.number()
             let device = String(number, radix: 16)
             let (commits, commit) = AsyncStream.makeStream(of: [Replica.Change].self)
             let replica = try await Self.openFile(file, device: number, isProtected: isProtected) { commit.yield($0) }
             let identity = try await ReplicaFile.identity(of: replica)
 
-            let cloud = Self.usesICloud
+            let links = DeviceLinks(
+                device: device, replica: replica, isNearbyOn: isNearbyOn,
+                event: { [weak self] in self?.take($0) },
+                paceChanged: { [weak self] in Task { await self?.updateProfile(in: replica) } })
+            let cloud = isCloudOn && Self.usesICloud
                 ? CloudLink(
-                    replica: replica, container: CKContainer(identifier: Self.container), keys: KeychainKeyStore(group: nil),
+                    replica: replica, container: CKContainer(identifier: Self.container),
+                    keys: VaultKeyring(shared: KeychainKeyStore(group: nil), own: DeviceSecrets.store),
                     original: { try await HistoryBlobSource(store: .shared).blob(for: $0) },
                     report: { status in Task { @MainActor in CloudSyncService.shared.report(status) } })
                 : nil
             let history = HistoryLink(
-                replica: replica, identity: identity, device: device, remoteBlobs: cloud,
+                replica: replica, identity: identity, device: device, remoteBlobs: RemoteBlobSource(nearby: links.nearby, cloud: cloud),
                 devicesChanged: { Task { @MainActor in await CloudSyncService.shared.loadDevices() } })
             let listener = Task(priority: .utility) {
                 for await changes in commits {
-                    guard changes.first?.origin == .person else {
+                    // Whoever made the change, a third device may hear it only from here.
+                    await links.nearby?.push()
+                    if changes.first?.origin == .person {
+                        await cloud?.push()
+                    } else {
                         Task(priority: .utility) { await history.run() }
-                        continue
                     }
-                    await CloudSyncService.shared.connection?.links?.hand(changes)
-                    await cloud?.push()
                 }
             }
-            connection = Connection(file: file, replica: replica, history: history, cloud: cloud, links: nil, listener: listener)
+            connection = Connection(file: file, replica: replica, history: history, cloud: cloud, links: links, listener: listener)
             thisDevice = device
+            if links.nearby != nil {
+                await updateProfile(in: replica)
+                await start(links)
+                await cloud?.share(with: links.nearby)
+            }
             // What was not sent before the app ended goes first, so that it is older than news.
             runHistory()
             await loadDevices()
@@ -189,13 +231,25 @@ final class CloudSyncService {
         try file.open(device: device, isProtected: isProtected, committed: committed)
     }
 
+    /// Tried again later when the Keychain could not be read.
+    private func start(_ links: DeviceLinks) async {
+        do {
+            try await links.start()
+        } catch {
+            await log.error("Sync with nearby devices could not start: \(error)")
+        }
+    }
+
     private func close() async {
         guard let connection else { return }
         self.connection = nil
         connection.listener.cancel()
         refreshTask?.cancel()
         refreshTask = nil
-        await connection.links?.stop()
+        joining?.cancel()
+        joining = nil
+        await connection.links.stop()
+        (nearbyDevices, bluetooth) = ([:], .idle)
         await connection.history.stop()
         await connection.cloud?.stop()
     }
@@ -208,9 +262,11 @@ final class CloudSyncService {
 
     /// Takes this Mac off the list of devices, if that is possible within a few seconds.
     private func leave() async {
-        guard let connection, let cloud = connection.cloud else { return }
+        guard let connection else { return }
         let key = DocumentKey(.device, thisDevice)
         guard (try? await connection.replica.edit { try $0.delete(key) }) != nil else { return }
+        await connection.links.nearby?.push()
+        guard let cloud = connection.cloud else { return _ = try? await Task.sleep(for: .milliseconds(nearbyDevices.isEmpty ? 0 : 500)) }
         await cloud.push(after: .zero)
         for _ in 0..<30 {
             guard let unsent = try? await connection.replica.unsentNames(.now), !unsent.isEmpty else { return }
@@ -219,9 +275,15 @@ final class CloudSyncService {
     }
 
     private func report(_ status: CloudStatus) {
-        guard isOn, connection != nil else { return }
+        guard connection?.cloud != nil else { return }
         // The link is off for a moment when it changes its key.
         self.status = status == .off ? .starting : status
+        Task {
+            guard let connection, let cloud = connection.cloud else { return }
+            mode = await cloud.mode
+            await connection.links.setRelay(cloud.sealer, database: CKContainer(identifier: Self.container).privateCloudDatabase)
+            await connection.links.nearby?.setCloudWorks(status.isWorking)
+        }
     }
 
     // MARK: Looking for news
@@ -233,7 +295,7 @@ final class CloudSyncService {
             }))
         }
         on(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { service in
-            Task { await service.connection?.links?.restart() }
+            Task { await service.connection?.links.nearby?.reconnect() }
             service.refresh()
         }
         on(.default, NSApplication.didBecomeActiveNotification) { service in
@@ -254,7 +316,6 @@ final class CloudSyncService {
         timer.tolerance = Self.pullInterval / 4
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        if Self.usesICloud { NSApp.registerForRemoteNotifications() }
     }
 
     /// Asks iCloud for news. Call it when they are likely or about to be seen.
@@ -270,26 +331,49 @@ final class CloudSyncService {
         guard refreshTask == nil else { return }
         refreshTask = Task(priority: .userInitiated) {
             defer { if !Task.isCancelled { refreshTask = nil } }
+            guard !Task.isCancelled else { return }
+            await start(connection.links)
             if let cloud = connection.cloud {
                 await cloud.start(isAskedFor: isAskedFor)
-                if [.problem(.accountChanged), .problem(.dataDeleted)].contains(await cloud.status) { return await unlink() }
-                await link(to: connection.replica, with: cloud.sealer)
                 guard await cloud.pull() else { return runHistory() }
+                await join(connection)
+            } else {
+                joinNearby()
             }
             guard !Task.isCancelled else { return }
-            do {
-                try await connection.history.join()
-                await updateProfile(in: connection.replica)
-            } catch {
-                await log.warn("Sync could not begin: \(error)")
-            }
-            if connection.cloud == nil { status = .upToDate(Date()) }
-            Task(priority: .utility) { await connection.history.caughtUp() }
             if let cloud = connection.cloud, lastPrune.timeIntervalSinceNow < -Self.pruneInterval {
                 lastPrune = Date()
                 await cloud.prune()
-                await self.connection?.links?.sweep()
+                await connection.links.sweep()
             }
+        }
+    }
+
+    /// The replica has what the other devices have, so the history can meet it.
+    private func join(_ connection: Connection) async {
+        guard !Task.isCancelled else { return }
+        do {
+            try await connection.history.join()
+            await updateProfile(in: connection.replica)
+        } catch {
+            await log.warn("Sync could not begin: \(error)")
+        }
+        Task(priority: .utility) { await connection.history.caughtUp() }
+    }
+
+    /// Without iCloud the history waits for the first device that comes near, and for everything that it has.
+    private func joinNearby() {
+        guard joining == nil, let connection, let nearby = connection.links.nearby else { return }
+        if connection.cloud != nil { guard case .problem = status else { return } }
+        joining = Task {
+            while !Task.isCancelled, !nearbyDevices.isEmpty {
+                if await nearby.isCaughtUp {
+                    await join(connection)
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            if !Task.isCancelled { joining = nil }
         }
     }
 
@@ -301,23 +385,80 @@ final class CloudSyncService {
 
     // MARK: Other devices
 
-    private func link(to replica: Replica, with sealer: Sealer?) async {
-        guard let sealer, !Task.isCancelled, connection?.replica === replica, connection?.links?.key != sealer.key.id else { return }
-        let old = connection?.links
-        let links = DeviceLinks(
-            sealer: sealer, database: CKContainer(identifier: Self.container).privateCloudDatabase, device: thisDevice, replica: replica,
-            peersChanged: { [weak self] in self?.nearbyDevices = $0 },
-            paceChanged: { [weak self] in Task { await self?.updateProfile(in: replica) } })
-        connection?.links = links
-        await old?.stop()
-        await links.start()
+    private func take(_ event: NearbyLink.Event) {
+        switch event {
+        case .peers(let peers):
+            nearbyDevices = peers
+            changedDevices.subtract(peers.keys)
+            joinNearby()
+        case .bluetooth(let state): bluetooth = state
+        case .joined(let device):
+            changedDevices.remove(device)
+            hideCode()
+        case .identityChanged(let device): changedDevices.insert(device)
+        case .relay: break
+        }
     }
 
-    /// Sync has stopped until the person turns it on again.
-    private func unlink() async {
-        let links = connection?.links
-        connection?.links = nil
-        await links?.stop()
+    /// Shows a code for another device until it has joined or `hideCode` is called. A code counts for a few
+    /// minutes, and then there is a new one.
+    func showCode() {
+        guard offers == nil, let nearby = connection?.links.nearby else { return }
+        offers = Task {
+            while !Task.isCancelled {
+                do {
+                    let code = try await nearby.makeOffer()
+                    guard !Task.isCancelled else { return await nearby.cancelOffer() }
+                    pairingCode = code
+                    try await Task.sleep(for: .seconds(max(code.expires.timeIntervalSinceNow, 1)))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    await log.error("A code for another device could not be made: \(error)")
+                    return hideCode()
+                }
+            }
+        }
+    }
+
+    func hideCode() {
+        offers?.cancel()
+        offers = nil
+        guard pairingCode != nil else { return }
+        pairingCode = nil
+        if let nearby = connection?.links.nearby { Task { await nearby.cancelOffer() } }
+    }
+
+    /// Joins the device that shows the code.
+    func join(_ code: PairingCode) async throws {
+        setNearbyOn(true)
+        await settle()
+        guard let nearby = connection?.links.nearby else { throw PairingError.notFound }
+        _ = try await nearby.join(code)
+    }
+
+    /// Whether the other paired devices have to be added again when this one is removed.
+    func isPaired(with device: String) async -> Bool { await connection?.links.nearby?.isPaired(with: device) ?? false }
+
+    /// Takes a device off the list and ends the pairing with it. It keeps what it has.
+    func remove(_ device: String) async throws {
+        guard let connection else { return }
+        if let nearby = connection.links.nearby {
+            if await nearby.isPaired(with: device) { try await nearby.forgetPairing() }
+            try await nearby.forget(device)
+        }
+        try await connection.replica.edit { try $0.delete(DocumentKey(.device, device)) }
+        changedDevices.remove(device)
+        await loadDevices()
+    }
+
+    /// - Parameter devices: Those that get the new key of the mode `pairedOnly` without a code.
+    func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
+        guard let cloud = connection?.cloud, !isChangingMode else { return }
+        isChangingMode = true
+        defer { isChangingMode = false }
+        try await cloud.setMode(new, for: devices)
+        mode = await cloud.mode
     }
 
     /// The history moved to another folder, and the replica follows.
@@ -358,8 +499,11 @@ final class CloudSyncService {
 
     #if DEBUG
     /// Shows a state in the settings without being in it.
-    func show(_ status: CloudStatus, devices: [DeviceProfile], nearby: Set<String> = [], isOn: Bool = true) {
-        self.isOn = isOn
+    func show(
+        _ status: CloudStatus, devices: [DeviceProfile], nearby: [String: NearbyWay] = [:], isCloudOn: Bool = true, isNearbyOn: Bool = true,
+        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected
+    ) {
+        (self.isCloudOn, self.isNearbyOn, self.mode, self.bluetooth) = (isCloudOn, isNearbyOn, mode, bluetooth)
         nearbyDevices = nearby
         self.status = status
         self.devices = devices
@@ -368,4 +512,14 @@ final class CloudSyncService {
 
     var debugReplica: Replica? { connection?.replica }
     #endif
+}
+
+extension CloudStatus {
+    /// Whether iCloud brings documents right now.
+    fileprivate nonisolated var isWorking: Bool {
+        switch self {
+        case .sending, .resealing, .upToDate: true
+        case .off, .starting, .problem: false
+        }
+    }
 }

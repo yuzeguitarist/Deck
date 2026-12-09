@@ -12,7 +12,7 @@ struct RemoteAISettingsSection: View {
     var body: some View {
         SettingsSection(
             footer: NSLocalizedString(
-                "此 Mac 使用自己的 AI 账户回复，提问和回复通过你的 iCloud 加密传输。删除内容前，会在 iPhone 上请求确认。", comment: "AI on iPhone: how it works")
+                "此 Mac 使用自己的 AI 账户回复，提问和回复在你的设备之间加密传输。删除内容前，会在 iPhone 上请求确认。", comment: "AI on iPhone: how it works")
         ) {
             SettingsToggleRow(
                 title: NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch"),

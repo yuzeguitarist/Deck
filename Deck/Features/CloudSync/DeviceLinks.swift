@@ -5,91 +5,118 @@ import DeckSync
 import Foundation
 
 /// The ways to the person's other devices beside the documents in iCloud: directly over the local
-/// network, and messages of the AI through a small zone of their own.
+/// network and Bluetooth, and messages of the AI through a small zone in iCloud.
 @MainActor
 final class DeviceLinks {
-    /// The key that the links were made with. With another key they have to be made anew.
-    let key: VaultKey.ID
+    /// Nil when the person does not sync with nearby devices.
+    let nearby: NearbyLink?
     private let device: String
-    private let nearby: NearbyLink
-    private let relay: CloudRelay
-    private let peersChanged: (Set<String>) -> Void
     private let paceChanged: () -> Void
+    private var relay: (key: VaultKey.ID, link: CloudRelay)?
     private var peers: Set<String> = []
     private var pace = RelayPace.off
+    private var isStarted = false
 
-    /// - Parameter paceChanged: Called when this Mac begins or stops to answer questions.
+    /// - Parameters:
+    ///   - event: Told about everything from nearby devices apart from messages of the AI.
+    ///   - paceChanged: Called when this Mac begins or stops to answer questions.
     init(
-        sealer: Sealer, database: CKDatabase, device: String, replica: Replica, peersChanged: @escaping (Set<String>) -> Void,
-        paceChanged: @escaping () -> Void
+        device: String, replica: Replica, isNearbyOn: Bool, event: @escaping @MainActor @Sendable (NearbyLink.Event) -> Void, paceChanged: @escaping () -> Void
     ) {
-        key = sealer.key.id
         self.device = device
-        self.peersChanged = peersChanged
         self.paceChanged = paceChanged
-        let owner = Owner()
-        nearby = NearbyLink(key: sealer.key, device: device) { event in
-            switch event {
-            case .documents(let documents):
-                do {
-                    try await replica.receive(documents)
-                } catch {
-                    await log.warn("Documents from a device nearby were not stored: \(error)")
-                }
-            case .peers(let ids): await owner.links?.see(ids)
-            case .relay(let message): await RemoteAIService.shared.receive(message)
-            }
+        guard isNearbyOn else {
+            nearby = nil
+            return
         }
-        relay = CloudRelay(database: database, sealer: sealer, device: device) { await RemoteAIService.shared.receive($0) }
+        let owner = Owner()
+        nearby = Self.makeNearby(replica, device) { await owner.links?.take($0, event) }
         owner.links = self
     }
+
+    private static func makeNearby(_ replica: Replica, _ device: String, receive: @escaping @Sendable (NearbyLink.Event) async -> Void) -> NearbyLink {
+        let original: @Sendable (String) async throws -> Data? = { try await HistoryBlobSource(store: .shared).blob(for: $0) }
+        #if DEBUG
+        // Isolated runs neither show up on the network nor ask for Bluetooth.
+        if MemOptIsolation.isActive {
+            return NearbyLink(
+                replica: replica, device: device, model: .mac, network: debugNetwork, secrets: DeviceSecrets.store, original: original, receive: receive)
+        }
+        #endif
+        return NearbyLink(
+            replica: replica, device: device, model: .mac, ways: Set(NearbyWay.allCases), secrets: DeviceSecrets.store, original: original, receive: receive)
+    }
+
+    #if DEBUG
+    static let debugNetwork = MemoryNetwork()
+    #endif
 
     private final class Owner {
         weak var links: DeviceLinks?
     }
 
-    private func see(_ ids: Set<String>) {
-        peers = ids
-        peersChanged(ids)
+    private func take(_ received: NearbyLink.Event, _ event: @MainActor (NearbyLink.Event) -> Void) {
+        if case .relay(let message) = received { return RemoteAIService.shared.receive(message) }
+        if case .peers(let ways) = received {
+            let isNew = !Set(ways.keys).isSubset(of: peers)
+            peers = Set(ways.keys)
+            if isNew { RemoteAIService.shared.deviceCameNear() }
+        }
+        event(received)
     }
 
-    func start() async {
-        await nearby.start()
+    /// Does nothing when it has started already.
+    func start() async throws {
+        guard let nearby, !isStarted else { return }
+        isStarted = true
+        do {
+            try await nearby.start()
+            connect()
+        } catch {
+            isStarted = false
+            throw error
+        }
+    }
+
+    /// Messages go through iCloud as long as there is a key for them.
+    func setRelay(_ sealer: Sealer?, database: @autoclosure () -> CKDatabase) async {
+        guard relay?.key != sealer?.key.id else { return }
+        let old = relay?.link
+        relay = sealer.map { sealer in
+            (sealer.key.id, CloudRelay(database: database(), sealer: sealer, device: device) { await RemoteAIService.shared.receive($0) })
+        }
+        pace = .off
+        connect()
+        await old?.setPace(.off)
+    }
+
+    private func connect() {
+        guard nearby != nil || relay != nil else { return RemoteAIService.shared.disconnect() }
         RemoteAIService.shared.isHistoryOpen = { SecurityService.shared.isRecentlyAuthenticated }
         RemoteAIService.shared.connect(.init(
-            device: device, nearby: nearby, cloud: relay, isNearby: { [weak self] in self?.peers.contains($0) ?? false },
+            device: device, nearby: nearby, cloud: relay?.link, isNearby: { [weak self] in self?.peers.contains($0) ?? false },
             setPace: { [weak self] in self?.setPace($0) }))
     }
 
     func stop() async {
         RemoteAIService.shared.disconnect()
-        await nearby.stop()
-        await relay.setPace(.off)
-        see([])
-    }
-
-    /// Connections do not survive sleep.
-    func restart() async {
-        await nearby.stop()
-        see([])
-        await nearby.start()
-    }
-
-    func hand(_ changes: [Replica.Change]) async {
-        await nearby.hand(changes.map { ($0.key, $0.after) })
+        await nearby?.stop()
+        await relay?.link.setPace(.off)
+        relay = nil
+        peers = []
     }
 
     private func setPace(_ pace: RelayPace) {
         guard pace != self.pace else { return }
         self.pace = pace
-        Task { await relay.setPace(self.pace) }
+        if let relay = relay?.link { Task { await relay.setPace(self.pace) } }
         paceChanged()
     }
 
     /// A notification may be about a message.
     func poll() async {
-        if pace != .off { await relay.poll() }
+        if pace != .off { await relay?.link.poll() }
     }
 
-    func sweep() async { await relay.sweep() }
+    func sweep() async { await relay?.link.sweep() }
 }

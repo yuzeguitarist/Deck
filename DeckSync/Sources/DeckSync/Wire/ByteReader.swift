@@ -47,6 +47,10 @@ public struct ByteReader {
         return Data(try take(count))
     }
 
+    mutating func raw(_ count: Int) throws(WireError) -> Data { Data(try take(count)) }
+
+    var left: Int { data.distance(from: position, to: data.endIndex) }
+
     public mutating func string() throws(WireError) -> String {
         guard let value = String(data: try bytes(), encoding: .utf8) else { throw .malformed }
         return value

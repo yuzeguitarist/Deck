@@ -10,6 +10,7 @@
 
 import AppKit
 import DeckSync
+import os
 import SQLite
 
 @MainActor
@@ -41,7 +42,7 @@ final class CloudSyncCheck {
         try await check.replays()
         try await check.goneRecords()
         try await check.protection()
-        try await check.switching()
+        try await check.nearby()
         guard check.problems.isEmpty else {
             for problem in check.problems { print("CLOUD_SYNC_PROBLEM \(problem)") }
             throw Failure(description: "\(check.problems.count) problems")
@@ -580,11 +581,8 @@ final class CloudSyncCheck {
         try await expect(anew.0 != first.0 && anew.1 == 0, "a file without its key was not made anew")
     }
 
-    /// The service without iCloud: switching on reads the history, switching off leaves nothing.
-    private func switching() async throws {
-        guard CloudSyncService.isAvailable else {
-            throw Failure(description: "set DECK_CLOUD_SYNC=replica")
-        }
+    /// The service without iCloud, and a phone that joins it with a code over a network in memory.
+    private func nearby() async throws {
         await history.stop()
         database.stopSyncRecording()
         try await expect(try await triggers() == 0, "triggers are left")
@@ -592,24 +590,78 @@ final class CloudSyncCheck {
         file.remove()
 
         let service = CloudSyncService.shared
-        service.setOn(true)
+        service.setNearbyOn(true)
         await service.settle()
-        try await eventually("the service reads the history", seconds: 20) { try await self.database.syncPlace().isComplete }
         guard let replica = service.debugReplica else { throw Failure(description: "the service has no replica") }
-        func shared() async throws -> Int { try await replica.documents(.clip).filter(\.1.isAlive).count }
-        let expected = try await historyRecords().filter { $0.canLeave && !($0.isFile && $0.text.contains("/private/tmp")) }.count
-        try await expect(try await shared() == expected, "the service read \(try await shared()) of \(expected) clips")
-        try await expect(service.devices.map(\.id) == [service.thisDevice], "the list of devices is wrong")
-        let id = try await save("while the service runs", age: 0)
-        try await eventually("the service hears of a new clip") { try await replica.document(DocumentKey(.clip, id))?.isAlive == true }
+        try await expect(try await replica.documents(.clip).isEmpty, "the history was read before a device came near")
 
-        service.setOn(false)
+        let other = try Replica(path: ":memory:", device: 3)
+        let picture = ClipPayload(data: Self.png(side: 300))
+        let pictureID = picture.data.sha256Hex
+        let textID = Self.id("only on the phone")
+        try await other.edit { [now] editor in
+            let used = Date(timeIntervalSince1970: TimeInterval(now))
+            try editor.write(DeviceProfile(id: "phone", name: "iPhone", model: .phone, seen: Date()))
+            try editor.write(Clip(id: textID, content: .init(kind: .text, type: "public.utf8-plain-text", text: "only on the phone"), used: used), copied: true)
+            try editor.write(
+                Clip(id: pictureID, content: .init(kind: .image, type: "public.png", text: "", blob: .init(size: picture.blob.count)), used: used), copied: true)
+        }
+        let desks = OSAllocatedUnfairLock(initialState: 0)
+        let phone = NearbyLink(
+            replica: other, device: "phone", model: .phone, network: DeviceLinks.debugNetwork, secrets: PhoneSecrets(),
+            original: { $0 == pictureID ? picture.blob : nil },
+            receive: { if case .relay(let message) = $0, case .desk = message.body { desks.withLock { $0 += 1 } } })
+        try await phone.start()
+
+        service.showCode()
+        try await eventually("the service shows a code") { service.pairingCode != nil }
+        guard let code = service.pairingCode else { return }
+        _ = try await phone.join(PairingCode(code.text))
+        try await eventually("the code is gone after it was used") { service.pairingCode == nil }
+        try await eventually("the phone is nearby") { service.nearbyDevices == ["phone": .network] }
+        try await eventually("the service reads the history", seconds: 20) { try await self.database.syncPlace().isComplete }
+        let expected = try await historyRecords().filter { $0.canLeave && !($0.isFile && $0.text.contains("/private/tmp")) }.count
+        try await eventually("the phone has everything") { try await other.documents(.clip).filter(\.1.isAlive).count == expected }
+        try await expect(try await historyTexts().contains("only on the phone"), "a clip of the phone did not arrive")
+        try await eventually("the picture of the phone arrives") { try await self.database.historyPayload(pictureID)?.data == picture.data }
+        try await eventually("both are in the list of devices") { service.devices.map(\.id) == [service.thisDevice, "phone"] }
+
+        var start = ContinuousClock.now
+        let id = try await save("while the service runs", age: 0)
+        try await eventually("the phone hears of a new clip") { try await other.document(DocumentKey(.clip, id))?.isAlive == true }
+        print("CLOUD_SYNC_COST a new clip to a phone nearby: \(start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))")
+        start = .now
+        try await other.edit { [now] in
+            try $0.write(Clip(id: Self.id("later"), content: .init(kind: .text, type: "public.utf8-plain-text", text: "later"), used: Date(timeIntervalSince1970: TimeInterval(now + 5))), copied: true)
+        }
+        await phone.push()
+        try await eventually("the history hears of a new clip") { try await self.historyTexts().contains("later") }
+        print("CLOUD_SYNC_COST a new clip from a phone nearby: \(start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))")
+        let large = try await save(picture: Self.png(side: 310), age: 1)
+        try await eventually("the phone gets a picture") { try await phone.blob(large) != nil }
+
+        // The AI needs no iCloud either.
+        RemoteAIService.shared.isOn = true
+        try await eventually("the phone hears which models there are") { desks.withLock { $0 } > 0 }
+        RemoteAIService.shared.isOn = false
+
+        // A device that was removed cannot come back.
+        try await expect(await service.isPaired(with: "phone"), "the phone does not count as paired")
+        try await service.remove("phone")
+        try await eventually("the phone is gone") { service.nearbyDevices.isEmpty && service.devices.map(\.id) == [service.thisDevice] }
+        let secret = try await save("after the phone was removed", age: 0)
+        try await Task.sleep(for: .milliseconds(500))
+        try await expect(service.nearbyDevices.isEmpty, "a removed device is connected")
+        try await expect(try await other.document(DocumentKey(.clip, secret)) == nil, "a removed device still gets clips")
+        await phone.stop()
+
+        service.setNearbyOn(false)
         await service.settle()
         try await expect(try await triggers() == 0, "triggers are left after switching off")
         try await save("after switching off", age: 0)
         try await expect(try await outbox().isEmpty, "something is recorded after switching off")
         try await expect(!FileManager.default.fileExists(atPath: file.path), "the sync file is left after switching off")
-        try await expect(service.status == .off, "the status is \(service.status)")
+        try await expect(service.status == .off && service.devices.isEmpty, "the status is \(service.status)")
 
         // Clearing the history is something that a person does.
         database.startSyncRecording {}
@@ -617,6 +669,12 @@ final class CloudSyncCheck {
         _ = store.clearHistoryAndReset()
         try await expect(try await outbox().count == count, "clearing the history recorded \(try await outbox().count) of \(count) deletes")
         database.stopSyncRecording()
+    }
+
+    private struct PhoneSecrets: SecretStore {
+        private let items = OSAllocatedUnfairLock(initialState: [String: Data]())
+        func read(_ name: String) throws -> Data? { items.withLock { $0[name] } }
+        func write(_ name: String, _ data: Data?) throws { items.withLock { $0[name] = data } }
     }
 
     // MARK: Cost

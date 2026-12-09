@@ -10,10 +10,10 @@ public import Foundation
 public struct CloudCourier: Sendable {
     private let replica: Replica
     private let database: CKDatabase
-    private let keys: any KeyStore
+    private let keys: VaultKeyring
     private let original: @Sendable (String) async -> Data?
 
-    public init(replica: Replica, database: CKDatabase, keys: any KeyStore, original: @escaping @Sendable (String) async -> Data?) {
+    public init(replica: Replica, database: CKDatabase, keys: VaultKeyring, original: @escaping @Sendable (String) async -> Data?) {
         self.replica = replica
         self.database = database
         self.keys = keys
@@ -28,8 +28,9 @@ public struct CloudCourier: Sendable {
     /// waits for the person to turn it on again.
     public func send(limit: Int = 20) async throws {
         guard try await replica.state(CloudLink.StateKey.pause) == nil, let known = try await replica.state("key").map({ String(decoding: $0, as: UTF8.self) }),
-            let key = try keys.keys().first(where: { $0.id == known })
+            let key = try keys.key(known), try await CloudKeyClaim(database: database).current()?.key == known
         else { return }
+        // The app has not heard yet when another key counts. Then it sends everything with that one.
         let sealer = Sealer(key: key)
         try await replica.adopt(sealer)
 
@@ -37,7 +38,7 @@ public struct CloudCourier: Sendable {
         var records: [CKRecord] = []
         for name in try await replica.unsentNames(.now).prefix(limit) {
             guard let outgoing = try await replica.outgoing(name) else { continue }
-            let id = CKRecord.ID(recordName: name, zoneID: CloudLink.zoneID)
+            let id = CKRecord.ID(recordName: name, zoneID: CloudZones(known).documents)
             let record = outgoing.base.flatMap(CKRecord.init(systemFields:)) ?? CKRecord(recordType: CloudLink.recordType, recordID: id)
             record["body"] = try SealedDocument.seal(outgoing.key, outgoing.document, as: name, with: sealer)
             records.append(record)

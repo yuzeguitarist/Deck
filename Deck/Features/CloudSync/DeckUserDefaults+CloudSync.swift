@@ -3,4 +3,7 @@
 extension DeckUserDefaults {
     @UserDefault(key: PrefKey.cloudSyncEnabled.rawValue, defaultValue: false)
     static var cloudSyncEnabled: Bool
+
+    @UserDefault(key: PrefKey.nearbySyncEnabled.rawValue, defaultValue: false)
+    static var nearbySyncEnabled: Bool
 }

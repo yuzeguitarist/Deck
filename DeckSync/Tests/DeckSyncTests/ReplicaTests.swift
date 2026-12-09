@@ -91,8 +91,10 @@ struct ReplicaTests {
         }
 
         func hand(from: Int, to: Int, _ key: DocumentKey) async throws {
-            guard from != to, let document = try await replicas[from].document(key) else { return }
-            try await replicas[to].receive([(key, document)])
+            // Also the floor of a document whose record is gone.
+            let news = try await replicas[from].news(after: 0, limit: .max, size: .max).entries
+            guard from != to, let document = news.first(where: { $0.key == key })?.document else { return }
+            try await replicas[to].receive([(key, document)], now: now)
         }
 
         /// The server deletes by name, also a version that came after the last fetch.
@@ -154,6 +156,7 @@ struct ReplicaTests {
                 if let stamp = truth.field(Document.content)?.stamp, Double(stamp.milliseconds) > world.horizon.timeIntervalSince1970 * 1000 {
                     #expect(!shown.contains { !$0.isAlive }, "seed \(seed): a clip that is not old is gone")
                 }
+                if !truth.isAlive { #expect(shown.allSatisfy { !$0.isAlive }, "seed \(seed): a deleted clip is back") }
                 if !prunes {
                     #expect(documents.allSatisfy { $0 == world.truth[key] ?? Document() }, "seed \(seed)")
                 }
@@ -245,6 +248,46 @@ struct ReplicaTests {
         for replica in world.replicas { #expect(try await replica.document(key)?.isAlive == true) }
     }
 
+    /// A phone that only meets the Mac directly was away when the Mac deleted the clip, and the record of
+    /// the delete is gone by now.
+    @Test func aClipThatWasDeletedLongAgoDoesNotComeBack() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let (mac, phone) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await mac.adopt(sealer)
+        let key = DocumentKey(.clip, "a")
+        let day = { (number: Double) in Date(timeIntervalSinceNow: (number - 200) * 86_400) }
+        try await mac.edit(at: day(1)) { try $0.set(key, 1, to: Data([1])) }
+        let old = try #require(try await mac.document(key))
+        try await phone.receive([(key, old)])
+        try await mac.edit(at: day(2)) { try $0.delete(key) }
+        let sent = try #require(try await mac.outgoing(sealer.name(of: key)))
+        try await mac.confirm(sent, base: Data([1]))
+        try await mac.gone([sealer.name(of: key)])
+        #expect(try await mac.document(key) == nil)
+
+        try await mac.receive([(key, old)])
+        #expect(try await mac.document(key)?.isAlive != true, "the clip is back")
+        let news = try #require(try await mac.news(after: 0, limit: 9, size: .max).entries.first)
+        #expect(news.document.floor > old.newest)
+        try await phone.receive([(news.key, news.document)])
+        #expect(try await phone.document(key)?.isAlive == false, "the phone still has it")
+
+        // A third device hears of the delete and has nothing to show or to send.
+        let third = try Replica(path: ":memory:", device: 3)
+        try await third.adopt(sealer)
+        #expect(try await third.receive([(news.key, news.document)]).isEmpty)
+        #expect(try await third.unsentNames().isEmpty)
+        #expect(try await third.goneIDs(.clip) == ["a"])
+        try await third.receive([(key, old)])
+        #expect(try await third.document(key)?.isAlive != true)
+
+        // Copied again it is back everywhere.
+        try await mac.edit { try $0.set(key, 1, to: Data([1]), again: true) }
+        let again = try #require(try await mac.document(key))
+        try await third.receive([(key, again)])
+        #expect(try await third.document(key)?.isAlive == true)
+    }
+
     /// iCloud tells a device what it has sent itself. Nobody who reads changes hears of it again.
     @Test func theSameVersionAgainIsNoNews() async throws {
         let sealer = Sealer(key: VaultKey())
@@ -320,5 +363,21 @@ struct ReplicaTests {
             }
         }
         #expect(stamps.count == 40)
+    }
+
+    /// A clip that came directly, from a device that may have no iCloud. Its data may have to go from here.
+    @Test func dataOfClipsFromNearbyIsNoticed() async throws {
+        let (phone, mac) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await mac.adopt(Sealer(key: VaultKey()))
+        func bring(_ clip: Clip) async throws {
+            try await phone.edit { try $0.write(clip, copied: true) }
+            let key = DocumentKey(.clip, clip.id)
+            try await mac.receive([(key, try #require(try await phone.document(key)))])
+        }
+        try await mac.edit { try $0.write(Clip(id: "own", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()), copied: true) }
+        try await bring(Clip(id: "text", content: .init(kind: .text, type: "", text: "a"), used: Date()))
+        #expect(try await !mac.hasLateBlobs())
+        try await bring(Clip(id: "picture", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()))
+        #expect(try await mac.hasLateBlobs())
     }
 }

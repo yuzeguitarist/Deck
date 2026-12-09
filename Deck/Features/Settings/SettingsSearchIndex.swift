@@ -220,8 +220,10 @@ enum SettingsSearchIndex {
             .init(.cliBridge, NSLocalizedString("常用命令", comment: "Deck CLI quick start title")),
 
             // cloudSync
-            .init(.cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
-                  NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does")),
+            .init(.cloudSync, NSLocalizedString("与附近的设备同步", comment: "Nearby sync: switch"),
+                  NSLocalizedString("使用局域网和蓝牙，无需互联网", comment: "Nearby sync: how it works")),
+            .init(.cloudSync, NSLocalizedString("添加设备", comment: "Nearby sync: add a device"),
+                  NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device")),
             .init(.cloudSync, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
             .init(.cloudSync, NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch")),
 
@@ -241,7 +243,14 @@ enum SettingsSearchIndex {
         let subtitle: SearchText?
     }
 
-    private static let prepared: [Prepared] = entries.map {
+    /// The row for iCloud is only in builds that may use it.
+    private static let iCloud = SettingsSearchEntry(
+        .cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
+        NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does"))
+
+    private static let shown = entries + (CloudSyncService.usesICloud ? [iCloud] : [])
+
+    private static let prepared: [Prepared] = shown.map {
         Prepared(entry: $0, title: SearchText($0.title), subtitle: $0.subtitle.map(SearchText.init))
     }
 
@@ -257,7 +266,7 @@ enum SettingsSearchIndex {
         guard !query.isEmpty else { return [] }
 
         var groups: [SettingsSearchGroup] = []
-        for tab in SettingsTab.available {
+        for tab in SettingsTab.allCases {
             let pageScore = preparedTabNames[tab].map { $0.score(for: query, base: 110) } ?? 0
             let matches: [(SettingsSearchEntry, Int, Int)] = prepared.enumerated().compactMap { index, item in
                 guard item.entry.tab == tab else { return nil }

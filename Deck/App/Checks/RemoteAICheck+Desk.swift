@@ -211,6 +211,20 @@ extension RemoteAICheck {
         let (kept, tries) = (await offline.revisions, await offline.tries)
         expect(kept == [2] && tries == 4, "after a lost connection came \(kept) in \(tries) tries")
 
+        // Without iCloud a phone nearby gets everything once, and one that is away gets the end when it is back.
+        let only = Channel()
+        let withoutCloud = RemoteAIPost(nearby: only, cloud: nil, pause: .milliseconds(20), retry: .milliseconds(20))
+        for revision in 1...5 { await withoutCloud.send(report(revision)) }
+        await withoutCloud.send(report(6, .done))
+        try await pause(100)
+        let once = await only.revisions
+        expect(once == Array(1...6), "without iCloud came \(once)")
+        let away = Channel(failures: 4)
+        let waiting = RemoteAIPost(nearby: away, cloud: nil, pause: .milliseconds(20), retry: .milliseconds(20))
+        await waiting.send(report(7, .done))
+        let late = await away.revisions
+        expect(late == [7], "a phone that was away got \(late)")
+
         // After the end of sync nothing is tried again but the end of a request.
         let gone = Channel(failures: 5)
         let ended = RemoteAIPost(nearby: Channel(failures: .max), cloud: gone, pause: .milliseconds(20), retry: .milliseconds(20))

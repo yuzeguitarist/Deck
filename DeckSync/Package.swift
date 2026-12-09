@@ -11,7 +11,14 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "DeckPQ",
+            exclude: ["upstream"],
+            sources: ["src"],
+            cSettings: [.headerSearchPath("upstream/mlkem-native/mlkem"), .headerSearchPath("upstream/mldsa-native/mldsa")]
+        ),
+        .target(
             name: "DeckSync",
+            dependencies: ["DeckPQ"],
             swiftSettings: [
                 .enableUpcomingFeature("ExistentialAny"),
                 .enableUpcomingFeature("InternalImportsByDefault"),
@@ -19,7 +26,7 @@ let package = Package(
             ],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),
-        .testTarget(name: "DeckSyncTests", dependencies: ["DeckSync"]),
+        .testTarget(name: "DeckSyncTests", dependencies: ["DeckSync", "DeckPQ"], resources: [.copy("Vectors")]),
     ],
     swiftLanguageModes: [.v6]
 )

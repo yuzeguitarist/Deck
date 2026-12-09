@@ -9,8 +9,13 @@ nonisolated protocol ClipBlobSource: Sendable {
     func blob(for clipID: String) async throws -> Data?
 }
 
-extension CloudLink: ClipBlobSource {
-    public func blob(for clipID: String) async throws -> Data? {
-        try await blob(clipID)
+/// Asks devices nearby first, and iCloud when none of them has it.
+nonisolated struct RemoteBlobSource: ClipBlobSource {
+    let nearby: NearbyLink?
+    let cloud: CloudLink?
+
+    func blob(for clipID: String) async throws -> Data? {
+        if let data = try? await nearby?.blob(clipID) { return data }
+        return try await cloud?.blob(clipID)
     }
 }

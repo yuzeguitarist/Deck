@@ -35,6 +35,7 @@ on:
           - ai-providers
           - sync-engine
           - sync-models
+          - sync-upstream
           - swift-fuzz
           - rust-formatting
           - rust-clippy
@@ -333,13 +334,13 @@ jobs:
         with:
           name: Deck.app.tar.zst
       - run: tar -xf Deck.app.tar.zst
-      - name: Sync two stores through a stand-in iCloud and answer questions from iPhone
+      - name: Sync with a stand-in iCloud and with a phone nearby, and answer questions from iPhone
         run: |
           for scenario in cloud-sync remote-ai; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             mkdir "$store/home"
             env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
-              DECK_MEMOPT_PASTEBOARD=deck-ci DECK_CLOUD_SYNC=replica Deck.app/Contents/MacOS/Deck | tee "$scenario.log"
+              DECK_MEMOPT_PASTEBOARD=deck-ci Deck.app/Contents/MacOS/Deck | tee "$scenario.log"
             grep -qx MEMOPT_OK "$scenario.log"
           done
 
@@ -455,7 +456,7 @@ jobs:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.checks), 'sync-models')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -464,6 +465,21 @@ jobs:
           persist-credentials: false
       - name: Check every model, and that every deliberate mistake is found
         run: DECK_TOOLS="$RUNNER_TEMP" DeckSync/Spec/check
+
+  sync-upstream:
+    name: Cryptography of other projects
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.checks), 'sync-upstream')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-upstream'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check that the code is the one of the named commits
+        run: DeckSync/Sources/DeckPQ/upstream/check --fetch
 
   swift-fuzz:
     name: Swift coverage-guided fuzz
@@ -760,6 +776,7 @@ jobs:
       - ai-providers
       - sync-engine
       - sync-models
+      - sync-upstream
       - swift-fuzz
       - rust-formatting
       - rust-clippy

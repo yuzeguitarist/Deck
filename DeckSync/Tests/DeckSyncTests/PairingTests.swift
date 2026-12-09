@@ -1,0 +1,295 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import DeckSync
+
+struct PairingCodeTests {
+    private static let card = IdentityCard(keys: [.init(algorithm: 1, publicKey: Data([1, 2, 3]))])
+    private let code = PairingOffer(host: card, lasting: .seconds(300)).code
+
+    @Test func aCodeSurvivesItsText() throws {
+        #expect(try PairingCode(code.text) == code)
+        #expect(try PairingCode("  \(code.text)\n") == code)
+        #expect(code.text.hasPrefix("deck://pair/") && code.text.count == 132)
+        #expect(PairingCode.isCode(code.text))
+        #expect(PairingOffer(host: Self.card, lasting: .seconds(300)).code != code)
+    }
+
+    @Test func anythingElseIsRefused() throws {
+        let text = code.text
+        let body = text.dropFirst("deck://pair/".count)
+        for wrong in ["", "deck://pair/", "https://deckclip.app", "deck://rule/\(body)", String(body), "deck://pair/ä", String(text.dropLast()), text + "AAAA", text + "="] {
+            #expect(throws: PairingError.malformed, "\(wrong)") { try PairingCode(wrong) }
+        }
+        // Every letter counts.
+        for index in stride(from: 13, to: text.count, by: 1) {
+            var letters = Array(text)
+            letters[index] = letters[index] == "A" ? "B" : "A"
+            let changed = String(letters)
+            #expect(throws: PairingError.self, "\(index)") { try PairingCode(changed) }
+        }
+    }
+
+    @Test func anExpiredOrNewerCodeSaysSo() throws {
+        #expect(throws: PairingError.expired) { try PairingCode(code.text, now: code.expires.addingTimeInterval(301)) }
+        // The clock of the guest may be a little ahead.
+        #expect(try PairingCode(code.text, now: code.expires.addingTimeInterval(200)) == code)
+        #expect(throws: PairingError.newer) { try PairingCode("deck://pair/" + Data([2, 1, 2]).base64EncodedString()) }
+    }
+
+    @Test func aCodeNamesOneHost() {
+        #expect(code.isFromHost(Self.card))
+        #expect(!code.isFromHost(IdentityCard(keys: [.init(algorithm: 1, publicKey: Data([1, 2, 4]))])))
+        #expect(!code.isFromHost(IdentityCard(keys: [.init(algorithm: 2, publicKey: Data([1, 2, 3]))])))
+        #expect(!code.isFromHost(IdentityCard(keys: Self.card.keys + [.init(algorithm: 2, publicKey: Data([1]))])))
+    }
+
+    /// Takes the steps of Spec/Pairing.tla in random order: guests that ask again and again, answers that
+    /// get lost, and a thief that has seen the code.
+    @Test func atMostOneGuestGetsTheKey() throws {
+        for seed in 0..<2000 {
+            var dice = Dice(seed)
+            let start = ContinuousClock.now
+            var offer = PairingOffer(host: Self.card, lasting: .seconds(100), now: start)
+            let guests = (0..<3).map { Data(repeating: UInt8($0), count: 16) }
+            var given: Set<Int> = []
+            var now = start
+            for _ in 0..<20 {
+                now += .seconds(dice.roll(12))
+                let guest = dice.roll(guests.count)
+                switch dice.roll(10) {
+                case 0: offer.close()
+                default:
+                    let wasOver = offer.isOver(at: now)
+                    let gets = offer.take(guests[guest], device: "\(guest)", at: now)
+                    if wasOver { #expect(!gets, "seed \(seed): a code that is over gave the key away") }
+                    if !wasOver, given.contains(guest) { #expect(gets, "seed \(seed): a guest cannot ask again") }
+                    if gets { given.insert(guest) }
+                }
+            }
+            #expect(given.count <= 1, "seed \(seed)")
+        }
+    }
+}
+
+/// Devices that join over connections in memory.
+@Suite(.timeLimit(.minutes(2)))
+struct PairingTests {
+    @Test(arguments: [NearbyWay.network, .bluetooth]) func aDeviceJoinsAndSyncs(way: NearbyWay) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [way])
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [way])
+        try await mac.copy(["a", "b"])
+        try await phone.copy(["c"])
+        try await mac.link.start()
+        try await phone.link.start()
+        #expect(try await mac.link.isPaired == false)
+        let code = try await mac.link.makeOffer()
+        #expect(try await phone.link.join(PairingCode(code.text)) == "mac")
+        #expect(try await eventually { try await (mac.texts, phone.texts) == (["a", "b", "c"], ["a", "b", "c"]) })
+        #expect(try await eventually { await mac.log.joined == ["phone"] })
+        let key = try #require(mac.secrets.pairedKey)
+        #expect(phone.secrets.pairedKey == key)
+        #expect(key != code.secret)
+
+        // The code is of no use any more.
+        let late = try Device("late", 3, in: room, ways: [way])
+        try await late.link.start()
+        await #expect(throws: PairingError.notFound) { try await late.link.join(code, within: .milliseconds(300)) }
+
+        // A second code brings another device to the same key.
+        let second = try await mac.link.makeOffer()
+        #expect(try await late.link.join(second) == "mac")
+        #expect(try await eventually { try await late.texts == ["a", "b", "c"] })
+        #expect(late.secrets.pairedKey == key)
+        for device in [mac, phone, late] { await device.link.stop() }
+    }
+
+    @Test func onlyOneOfTwoGuestsJoins() async throws {
+        for _ in 0..<10 {
+            let room = Room()
+            let mac = try Device("mac", 1, in: room)
+            let guests = try [2, 3, 4].map { try Device("guest \($0)", UInt64($0), in: room) }
+            for device in [mac] + guests { try await device.link.start() }
+            let code = try await mac.link.makeOffer()
+            let results = await withTaskGroup(of: Bool.self) { group in
+                for guest in guests { group.addTask { (try? await guest.link.join(code, within: .milliseconds(400))) != nil } }
+                return await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
+            }
+            #expect(results == 1)
+            #expect(try guests.count { $0.secrets.pairedKey != nil } == 1)
+            for device in [mac] + guests { await device.link.stop() }
+        }
+    }
+
+    /// The connection ends at every possible point. The guest tries again and gets the key in the end.
+    @Test func aGuestThatLostTheAnswerTriesAgain() async throws {
+        for cut in stride(from: 1, to: 24, by: 1) {
+            let scanned = Scanned()
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            var left = cut
+            for _ in 0..<3 where !join.isCancelled {
+                let (a, b) = Pipe.pair()
+                let end = Cut(a, after: left)
+                left = .max
+                async let call = phone.link.serve(end, as: .caller(code.secret))
+                async let answer = mac.link.serve(b, as: nil)
+                _ = await (call, answer)
+                if phone.secrets.pairedKey != nil { break }
+            }
+            #expect(try await join.value == "mac", "cut after \(cut) steps")
+            #expect(phone.secrets.pairedKey == mac.secrets.pairedKey, "cut after \(cut) steps")
+            await mac.link.stop()
+            await phone.link.stop()
+        }
+    }
+
+    private struct Scanned: NearbyFinder { func follow(_ plan: FinderPlan) async {} }
+
+    /// Ends after so many reads and writes.
+    private final class Cut: ByteChannel, @unchecked Sendable {
+        let way = NearbyWay.network
+        private let pipe: Pipe
+        private let lock = NSLock()
+        private var left: Int
+        init(_ pipe: Pipe, after steps: Int) { (self.pipe, left) = (pipe, steps) }
+        private func step() throws {
+            let isOver = lock.withLock {
+                left -= 1
+                return left < 0
+            }
+            guard isOver else { return }
+            pipe.close()
+            throw ChannelError.closed
+        }
+        func read(_ count: Int) async throws -> Data {
+            try step()
+            return try await pipe.read(count)
+        }
+        func write(_ data: Data) async throws {
+            try step()
+            try await pipe.write(data)
+        }
+        func close() { pipe.close() }
+    }
+
+    /// Somebody has photographed the code and answers the phone before the Mac does. The phone says
+    /// nothing to them, not even its number, and gets the key of the Mac or none.
+    @Test func whoOnlySawTheCodeIsNotTakenForTheHost() async throws {
+        let scanned = Scanned()
+        let mac = try Device("mac", 1) { _, _, _ in scanned }
+        let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+        try await mac.link.start()
+        try await phone.link.start()
+        let code = try await mac.link.makeOffer()
+        let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+        try await Task.sleep(for: .milliseconds(5))
+
+        // The thief knows the code and has keys of its own.
+        do {
+            let thief = try DeviceIdentity([MadeUpScheme()])
+            let (a, b) = Pipe.pair()
+            let host = NearbyConnection(b, profile: .quick)
+            async let call = phone.link.serve(a, as: .caller(code.secret))
+            let opened = try await host.open(as: .host([code.secret]))
+            try await host.post(.identity(device: "mac", thief.card, signatures: thief.signatures(for: opened, "mac", thief.card), generation: 0))
+            await #expect(throws: (any Error).self) { try await host.next() }
+            #expect(await call == nil)
+        }
+        // The thief passes on what the Mac said to it. It was said about another connection.
+        do {
+            let (toMac, fromMac) = Pipe.pair()
+            let guest = NearbyConnection(toMac, profile: .quick)
+            async let answer = mac.link.serve(fromMac, as: nil)
+            _ = try await guest.open(as: .caller(code.secret))
+            let message = try await guest.next()
+            guard case .identity = message else { throw ChannelError.closed }
+            let (a, b) = Pipe.pair()
+            let host = NearbyConnection(b, profile: .quick)
+            async let call = phone.link.serve(a, as: .caller(code.secret))
+            _ = try await host.open(as: .host([code.secret]))
+            try await host.post(message)
+            await #expect(throws: (any Error).self) { try await host.next() }
+            await guest.close()
+            _ = await (answer, call)
+        }
+        #expect(phone.secrets.pairedKey == nil)
+
+        // The thief takes the key for itself. Then the phone is told that the code was used.
+        let (toMac, fromMac) = Pipe.pair()
+        let guest = NearbyConnection(toMac, profile: .quick)
+        let thief = try DeviceIdentity([MadeUpScheme()])
+        async let answer = mac.link.serve(fromMac, as: nil)
+        let opened = try await guest.open(as: .caller(code.secret))
+        _ = try await guest.next()
+        try await guest.post(.identity(device: "thief", thief.card, signatures: thief.signatures(for: opened, "thief", thief.card, .caller), generation: 1))
+        try await guest.post(.join(guest: Data(count: 16)))
+        guard case .key = try await guest.next() else { throw ChannelError.closed }
+        let (a, b) = Pipe.pair()
+        async let call = phone.link.serve(a, as: .caller(code.secret))
+        async let second = mac.link.serve(b, as: nil)
+        await #expect(throws: PairingError.used) { try await join.value }
+        await guest.close()
+        _ = await (answer, call, second)
+        await mac.link.stop()
+        await phone.link.stop()
+    }
+
+    @Test func anOfferEndsInTimeAndWhenItIsTakenBack() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room)
+        let phone = try Device("phone", 2, in: room, model: .phone)
+        try await mac.link.start()
+        try await phone.link.start()
+        let short = try await mac.link.makeOffer(lasting: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(100))
+        await #expect(throws: PairingError.notFound) { try await phone.link.join(short, within: .milliseconds(200)) }
+        let taken = try await mac.link.makeOffer()
+        await mac.link.cancelOffer()
+        await #expect(throws: PairingError.notFound) { try await phone.link.join(taken, within: .milliseconds(200)) }
+        // Only the last one counts.
+        let old = try await mac.link.makeOffer()
+        let new = try await mac.link.makeOffer()
+        await #expect(throws: PairingError.notFound) { try await phone.link.join(old, within: .milliseconds(200)) }
+        #expect(try await phone.link.join(new) == "mac")
+        for device in [mac, phone] { await device.link.stop() }
+    }
+
+    /// Either side can end it. The other one finds nobody under the old key any more.
+    @Test(arguments: [true, false]) func beingPairedEnds(isMac: Bool) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room)
+        let phone = try Device("phone", 2, in: room, model: .phone)
+        try await mac.link.start()
+        try await phone.link.start()
+        _ = try await phone.link.join(mac.link.makeOffer())
+        #expect(try await eventually { await mac.log.peers["phone"] != nil })
+        let old = mac.secrets.pairedKey
+        try await (isMac ? mac : phone).link.forgetPairing()
+        #expect(try (isMac ? mac : phone).secrets.pairedKey == nil)
+        #expect(try await eventually { await (mac.log.peers, phone.log.peers) == ([:], [:]) })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await (mac.log.peers, phone.log.peers) == ([:], [:]))
+        // Joining again brings them together.
+        _ = try await phone.link.join(mac.link.makeOffer())
+        #expect(try await eventually { await mac.log.peers["phone"] != nil })
+        #expect(try (mac.secrets.pairedKey != old) == isMac)
+        for device in [mac, phone] { await device.link.stop() }
+    }
+}
+
+extension DeviceIdentity {
+    /// What `NearbyLink` signs.
+    func signatures(for opened: NearbyHandshake.Opened, _ device: String, _ card: IdentityCard, _ purpose: IdentityPurpose = .host) throws -> [Data] {
+        try sign(NearbyLink.statement(opened, device, card), for: purpose, opened.suite.signatures)
+    }
+}

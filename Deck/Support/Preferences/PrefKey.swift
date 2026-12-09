@@ -65,8 +65,9 @@ enum PrefKey: String {
     case lanSharingDeviceIdentifier
     case lanSharingRememberedPeers
     case directConnectPortHints
-    // iCloud sync
+    // Sync
     case cloudSyncEnabled
+    case nearbySyncEnabled
     case remoteAIEnabled
     case remoteAIWhenLocked
     // Cursor Assistant

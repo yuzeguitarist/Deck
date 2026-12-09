@@ -151,7 +151,7 @@ final class SettingsNavigationState: ObservableObject {
     }
 
     func cycleTab(forward: Bool) {
-        let tabs = SettingsTab.available
+        let tabs = SettingsTab.allCases
         guard let index = tabs.firstIndex(of: selectedTab) else { return }
         let step = forward ? 1 : -1
         open(tabs[(index + step + tabs.count) % tabs.count])

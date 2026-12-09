@@ -33,6 +33,11 @@ public struct ByteWriter {
         data.append(value)
     }
 
+    /// Without a length. The reader has to know it.
+    mutating func raw(_ value: Data) {
+        data.append(value)
+    }
+
     public mutating func string(_ value: String) {
         bytes(Data(value.utf8))
     }

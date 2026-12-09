@@ -8,7 +8,7 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `Deck/` | The app. Everything in it ships in `Deck.app`. |
 | `DeckTests/` | App tests. `Unit/` is the `DeckTests` target. `Integration/` runs app sources against stand-in providers and agents, and `deckclip` against the app. |
 | `Config/` | Info.plist, build settings and bridging headers |
-| `DeckSync/` | Swift package with the [sync engine](#icloud-sync) that all Decks share: documents, replica, encryption, iCloud and the local network |
+| `DeckSync/` | Swift package with the [sync engine](#sync) that all Decks share: documents, replica, encryption, iCloud, the local network and Bluetooth |
 | `deckclip/` | DeckClip, the command line tool (Rust) |
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
@@ -39,7 +39,7 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `AI/` | AI assistant: accounts, providers, agent sessions, conversations, chat window, tools and memory |
 | `AppIntents/` | Actions for the Shortcuts app |
 | `CLI/` | Local server for the `deckclip` command line tool |
-| `CloudSync/` | Sync of the history and the tags through iCloud and the local network |
+| `CloudSync/` | Sync of the history and the tags through iCloud and with nearby devices |
 | `ContextAware/` | History order by the app in front |
 | `CursorAssistant/` | Suggestions at the text cursor |
 | `Diagnostics/` | Optional diagnostics upload |
@@ -91,7 +91,7 @@ enable diagnostics uploads. Without it the app builds and runs with uploads off.
 xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug build
 ```
 
-### iCloud sync
+### Sync
 
 `DECK_ICLOUD=YES` signs the app with `Config/Deck-iCloud.entitlements`: the CloudKit container
 `iCloud.app.deckclip.Deck`, which Deck for iPhone uses as well, notifications and a Keychain group. It
@@ -101,8 +101,8 @@ needs a provisioning profile of the team for these, which Xcode makes with `-all
 xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug DECK_ICLOUD=YES -allowProvisioningUpdates build
 ```
 
-A build without the entitlements has no iCloud sync and no settings page for it. With
-`DECK_CLOUD_SYNC=replica` a Debug build has both and keeps everything on this Mac.
+A build without the entitlements syncs only with nearby devices. Isolated runs do that over a network in
+memory, `MemoryNetwork` of `DeckSync`, and use neither the network nor Bluetooth nor the Keychain.
 
 | Part | Role |
 |---|---|
@@ -110,6 +110,7 @@ A build without the entitlements has no iCloud sync and no settings page for it.
 | `HistoryLink` | Keeps the history and the replica the same, in both directions |
 | `Sync.sqlite` | The replica, beside the history. Encrypted with the key of the history in security mode. |
 | `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
+| `DeviceSecrets` | The number, the identity and the keys of this Mac, in the login keychain under a name that belongs to the machine |
 
 Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
 as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.
@@ -130,6 +131,9 @@ model checker on them and needs Java.
 swift test --package-path DeckSync
 DeckSync/Spec/check
 ```
+
+`DeckSync/Sources/DeckPQ/upstream/check` compares the C code of other projects with its manifest, and with
+`--fetch` also with their repositories.
 
 Database and search behaviour is exercised headlessly by the Debug build's
 memory-benchmark host, which uses an isolated store under the temporary directory
@@ -177,10 +181,9 @@ a few minutes instead and fails when it keeps the processor busy or its memory g
 
 `cloud-sync` connects the isolated history with a phone and an iCloud in memory, does what people do
 on both sides, and fails when one side does not get it, when upkeep of the Mac reaches
-the phone, or when doing a step twice makes a difference. It needs `DECK_CLOUD_SYNC=replica` and, on a
-Mac that has Deck, a build with a `PRODUCT_BUNDLE_IDENTIFIER` of its own. `DECK_MEMOPT_RUN=measure`
-prints what a large history costs. With `DECK_CLOUD_SYNC=replica`, `settings` also shows the page of
-iCloud sync in every state.
+the phone, or when doing a step twice makes a difference. Then a phone joins with a code and syncs directly,
+without iCloud. On a Mac that has Deck it needs a build with a `PRODUCT_BUNDLE_IDENTIFIER` of its own.
+`DECK_MEMOPT_RUN=measure` prints what a large history costs.
 
 `remote-ai` asks the AI as an iPhone does, and fails when a request runs twice, late or without its
 approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
@@ -210,6 +213,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | Sync engine | `swift test --package-path DeckSync` |
 | Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, on every model. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
+| Cryptography of other projects | `DeckSync/Sources/DeckPQ/upstream/check --fetch` compares the vendored C code with its manifest and with the named commits of its repositories. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
 | Sync with the app | The Debug app syncs two stores through a stand-in iCloud (`cloud-sync`) and answers questions from a stand-in iPhone (`remote-ai`). |
 | Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files and compares the jobs with the inputs. |

@@ -81,6 +81,9 @@ final class RemoteAIService {
         connection = nil
     }
 
+    /// Without iCloud a device hears only while it is near which models and chats there are.
+    func deviceCameNear() { desk?.sendAgain() }
+
     /// Deck quits. What runs now is reported after the next launch.
     func quit() {
         turns.values.forEach { $0.abandon() }

@@ -5,6 +5,10 @@ import SwiftUI
 
 struct CloudSyncSettingsView: View {
     @State private var service = CloudSyncService.shared
+    /// Set while the person chooses who gets the new key.
+    @State private var isChoosingDevices = false
+    @State private var isAskingForAutomatic = false
+    @State private var modeFailure: String?
 
     var body: some View {
         SettingsPage {
@@ -13,60 +17,89 @@ struct CloudSyncSettingsView: View {
                 subtitle: NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does")
             )
 
-            SettingsSection(
-                footer: NSLocalizedString(
-                    "记录和标签在上传前加密，只有你的设备可以解密。标记为临时或敏感的记录仅保存在此 Mac 上。",
-                    comment: "iCloud sync: what is encrypted and what stays on the Mac")
-            ) {
-                SettingsToggleRow(
-                    title: NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
-                    isOn: Binding { service.isOn } set: { service.setOn($0) },
-                    showDivider: service.isOn
-                )
-                if service.isOn {
-                    SettingsRow(title: NSLocalizedString("状态", comment: "iCloud sync: status"), showDivider: false) {
-                        SettingsStatusLabel(state: service.status.labelState, text: service.status.summary)
-                    }
+            if CloudSyncService.usesICloud || service.isCloudOn {
+                cloudSection
+                if isChoosingDevices {
+                    KeyGuestsSection { isChoosingDevices = false } change: { change(to: .pairedOnly, for: $0) }
                 }
             }
-
+            NearbySyncSettingsSection()
             if service.isOn {
-                if case .problem(let problem) = service.status {
-                    SettingsBanner(.warning, message: problem.advice) {
-                        if problem.isSolvedInSystemSettings {
-                            Button(NSLocalizedString("打开系统设置", comment: "Open System Settings"), action: openAccountSettings)
-                                .buttonStyle(SettingsButtonStyle())
-                        }
-                    }
-                }
-                devicesSection
+                SyncDevicesSettingsSection()
                 RemoteAISettingsSection()
+            }
+        }
+        .alert(NSLocalizedString("自动共享加密密钥？", comment: "iCloud sync: title before the key goes into iCloud Keychain"), isPresented: $isAskingForAutomatic) {
+            Button(NSLocalizedString("更改", comment: "Change button")) { change(to: .automatic) }
+            Button(NSLocalizedString("取消", comment: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("密钥会储存到 iCloud 钥匙串。登录你的 Apple 账户的设备会自动获得密钥。", comment: "iCloud sync: what happens when the key goes into iCloud Keychain"))
+        }
+        .alert(
+            NSLocalizedString("无法更改加密密钥", comment: "iCloud sync: the key could not be changed"),
+            isPresented: Binding { modeFailure != nil } set: { if !$0 { modeFailure = nil } }
+        ) {
+            Button(NSLocalizedString("好", comment: "OK")) {}
+        } message: {
+            Text(modeFailure ?? "")
+        }
+    }
+
+    @ViewBuilder private var cloudSection: some View {
+        let showsMode = service.isCloudOn && service.isNearbyOn && service.mode != nil
+        SettingsSection(
+            footer: NSLocalizedString(
+                "记录和标签在上传前加密，只有你的设备可以解密。标记为临时或敏感的记录仅保存在此 Mac 上。",
+                comment: "iCloud sync: what is encrypted and what stays on the Mac")
+        ) {
+            SettingsToggleRow(
+                title: NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
+                isOn: Binding { service.isCloudOn } set: { service.setCloudOn($0) },
+                showDivider: service.isCloudOn
+            )
+            if service.isCloudOn {
+                SettingsRow(title: NSLocalizedString("状态", comment: "iCloud sync: status"), showDivider: showsMode) {
+                    SettingsStatusLabel(state: service.status.labelState, text: service.status.summary)
+                }
+            }
+            if showsMode {
+                SettingsPickerRow(
+                    title: NSLocalizedString("共享加密密钥", comment: "iCloud sync: how devices get the key"),
+                    subtitle: service.mode == .pairedOnly
+                        ? NSLocalizedString("密钥仅在你的设备之间直接传输", comment: "iCloud sync: the key goes only from device to device")
+                        : NSLocalizedString("通过 iCloud 钥匙串", comment: "iCloud sync: the key goes through iCloud Keychain"),
+                    selection: Binding { service.mode ?? .automatic } set: { ask(for: $0) },
+                    options: [
+                        (VaultMode.automatic, NSLocalizedString("自动（共享密钥）", comment: "iCloud sync: devices get the key automatically")),
+                        (VaultMode.pairedOnly, NSLocalizedString("仅通过配对", comment: "iCloud sync: devices get the key only by pairing"))
+                    ],
+                    showDivider: false
+                )
+                .disabled(service.isChangingMode || !service.status.isOpen)
+            }
+        }
+        if service.isCloudOn, case .problem(let problem) = service.status {
+            SettingsBanner(.warning, message: problem.advice) {
+                if problem.isSolvedInSystemSettings {
+                    Button(NSLocalizedString("打开系统设置", comment: "Open System Settings"), action: openAccountSettings)
+                        .buttonStyle(SettingsButtonStyle())
+                }
             }
         }
     }
 
-    private var devicesSection: some View {
-        SettingsSection(NSLocalizedString("设备", comment: "LAN sharing: devices section")) {
-            if service.devices.isEmpty {
-                SettingsEmptyRow(title: NSLocalizedString("没有设备", comment: "No connected Deck devices"))
-            }
-            ForEach(service.devices) { device in
-                let isThisMac = device.id == service.thisDevice
-                let isNearby = service.nearbyDevices.contains(device.id)
-                SettingsItemRow(
-                    icon: SettingsItemIcon(source: .tile(symbol: device.model.symbol, top: "8E8E93", bottom: "636366")),
-                    title: device.name,
-                    subtitle: isThisMac
-                        ? NSLocalizedString("此 Mac", comment: "Local network")
-                        : isNearby ? nil : String(
-                            format: NSLocalizedString("上次见到 %@", comment: "Remembered peer last seen"),
-                            device.seen.formatted(date: .numeric, time: .shortened)),
-                    showDivider: device.id != service.devices.last?.id
-                ) {
-                    if isNearby, !isThisMac {
-                        SettingsStatusLabel(state: .on, text: NSLocalizedString("在附近", comment: "iCloud sync: a device that is connected directly"))
-                    }
-                }
+    private func ask(for mode: VaultMode) {
+        guard mode != service.mode else { return isChoosingDevices = false }
+        if mode == .pairedOnly { isChoosingDevices = true } else { isAskingForAutomatic = true }
+    }
+
+    private func change(to mode: VaultMode, for devices: Set<String> = []) {
+        isChoosingDevices = false
+        Task {
+            do {
+                try await service.setMode(mode, for: devices)
+            } catch {
+                modeFailure = NSLocalizedString("连接到互联网，然后重试。", comment: "iCloud sync: why the key could not be changed")
             }
         }
     }
@@ -77,12 +110,48 @@ struct CloudSyncSettingsView: View {
     }
 }
 
-extension DeviceProfile.Model {
-    fileprivate var symbol: String {
+/// Who gets the new key of iCloud without scanning a code.
+private struct KeyGuestsSection: View {
+    let cancel: () -> Void
+    let change: (Set<String>) -> Void
+    @State private var service = CloudSyncService.shared
+    @State private var left: Set<String> = []
+
+    private var others: [DeviceProfile] { service.devices.filter { $0.id != service.thisDevice } }
+
+    var body: some View {
+        SettingsSection(
+            NSLocalizedString("选择获得新密钥的设备", comment: "iCloud sync: who gets the new key"),
+            footer: NSLocalizedString(
+                "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
+                comment: "iCloud sync: what a new key means")
+        ) {
+            ForEach(others) { device in
+                SettingsToggleRow(
+                    title: device.name,
+                    isOn: Binding { !left.contains(device.id) } set: { if $0 { left.remove(device.id) } else { left.insert(device.id) } }
+                )
+            }
+            SettingsRow(title: NSLocalizedString("仅通过配对", comment: "iCloud sync: devices get the key only by pairing"), showDivider: false) {
+                HStack(spacing: 8) {
+                    Button(NSLocalizedString("取消", comment: "Cancel"), action: cancel)
+                        .buttonStyle(SettingsButtonStyle())
+                    Button(NSLocalizedString("创建新密钥", comment: "iCloud sync: button that makes a new key")) {
+                        change(Set(others.map(\.id)).subtracting(left))
+                    }
+                    .buttonStyle(SettingsButtonStyle(role: .primary))
+                }
+            }
+        }
+    }
+}
+
+extension CloudStatus {
+    /// Whether this Mac has the key and knows what is in iCloud.
+    fileprivate var isOpen: Bool {
         switch self {
-        case .mac: "desktopcomputer"
-        case .phone: "iphone"
-        case .tablet: "ipad"
+        case .sending, .upToDate: true
+        case .off, .starting, .resealing, .problem: false
         }
     }
 }
@@ -91,7 +160,7 @@ extension CloudStatus {
     fileprivate var labelState: SettingsStatusLabel.State {
         switch self {
         case .off: .off
-        case .starting, .sending: .working
+        case .starting, .sending, .resealing: .working
         case .upToDate: .on
         case .problem: .warning
         }
@@ -102,6 +171,7 @@ extension CloudStatus {
         case .off: NSLocalizedString("已关闭", comment: "iCloud sync status: off")
         case .starting: NSLocalizedString("正在连接…", comment: "Connecting...")
         case .sending: NSLocalizedString("正在上传…", comment: "iCloud sync status: uploading")
+        case .resealing: NSLocalizedString("正在使用新密钥重新加密…", comment: "iCloud sync status: sealing everything with a new key")
         case .upToDate(let date):
             String(
                 format: NSLocalizedString("上次同步：%@", comment: "iCloud sync status: up to date since"),
@@ -109,6 +179,8 @@ extension CloudStatus {
         case .problem(.noAccount): NSLocalizedString("未登录 iCloud", comment: "iCloud sync status: no account")
         case .problem(.restricted): NSLocalizedString("iCloud 受到限制", comment: "iCloud sync status: restricted")
         case .problem(.waitingForKey): NSLocalizedString("正在等待加密密钥", comment: "iCloud sync status: waiting for the key")
+        case .problem(.needsPairing): NSLocalizedString("需要配对", comment: "iCloud sync status: the key comes only from another device")
+        case .problem(.claimChanged): NSLocalizedString("iCloud 中的密钥已被替换", comment: "iCloud sync status: somebody replaced the key")
         case .problem(.storageFull): NSLocalizedString("iCloud 储存空间已满", comment: "iCloud sync status: storage full")
         case .problem(.offline): NSLocalizedString("未连接到互联网", comment: "iCloud sync status: offline")
         case .problem(.unavailable): NSLocalizedString("iCloud 暂时不可用", comment: "iCloud sync status: unavailable")
@@ -125,6 +197,10 @@ extension CloudStatus.Problem {
         case .restricted: NSLocalizedString("屏幕使用时间或描述文件不允许使用 iCloud。", comment: "iCloud sync advice: restricted")
         case .waitingForKey:
             NSLocalizedString("密钥由你的另一台设备创建，通过 iCloud 钥匙串传到此 Mac。在两台设备上打开 iCloud 钥匙串。", comment: "iCloud sync advice: waiting for the key")
+        case .needsPairing:
+            NSLocalizedString("你选择了仅通过配对共享加密密钥。让此 Mac 靠近拥有密钥的设备，或在该设备上显示配对码，然后在此 Mac 上打开其链接。", comment: "iCloud sync advice: the key comes only from another device")
+        case .claimChanged:
+            NSLocalizedString("iCloud 中的加密密钥被替换，而此 Mac 无法确认是由你的设备进行的。Deck 已停止上传，此 Mac 上的历史未受影响。请检查登录你的 Apple 账户的设备，然后关闭 iCloud 同步并重新打开。", comment: "iCloud sync advice: somebody replaced the key")
         case .storageFull: NSLocalizedString("新记录仅保存在此 Mac 上。在系统设置中管理 iCloud 储存空间。", comment: "iCloud sync advice: storage full")
         case .offline: NSLocalizedString("连接到互联网后，同步会自动继续。", comment: "iCloud sync advice: offline")
         case .unavailable: NSLocalizedString("同步会自动重试。", comment: "iCloud sync advice: unavailable")
@@ -138,7 +214,7 @@ extension CloudStatus.Problem {
     fileprivate var isSolvedInSystemSettings: Bool {
         switch self {
         case .noAccount, .waitingForKey, .storageFull: true
-        case .restricted, .offline, .unavailable, .accountChanged, .dataDeleted: false
+        case .needsPairing, .claimChanged, .restricted, .offline, .unavailable, .accountChanged, .dataDeleted: false
         }
     }
 }

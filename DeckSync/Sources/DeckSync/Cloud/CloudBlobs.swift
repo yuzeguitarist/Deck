@@ -3,9 +3,8 @@
 public import CloudKit
 public import Foundation
 
-/// Pictures and files, in a zone of their own that nobody reads as a whole.
+/// Pictures and files.
 public struct CloudBlobs: Sendable {
-    static let zoneID = CKRecordZone.ID(zoneName: "Blobs")
     /// The largest original that is synced.
     public static let sizeLimit = 45 * 1024 * 1024
 
@@ -17,7 +16,9 @@ public struct CloudBlobs: Sendable {
         self.sealer = sealer
     }
 
-    private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: Self.zoneID) }
+    private var zoneID: CKRecordZone.ID { CloudZones(sealer.key.id).blobs }
+
+    private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: zoneID) }
 
     /// Data over the limit stays on this device.
     public func upload(_ data: Data, as blob: Replica.Blob) async throws {
@@ -28,10 +29,12 @@ public struct CloudBlobs: Sendable {
         defer { try? FileManager.default.removeItem(at: file) }
         let record = CKRecord(recordType: "Blob", recordID: recordID(name))
         record["body"] = CKAsset(fileURL: file)
+        // Says without a download whether it has to be sealed again.
+        record["suite"] = Int(sealer.suite.rawValue)
         do {
             try await save(record)
         } catch let error as CKError where error.code == .zoneNotFound {
-            _ = try await database.save(CKRecordZone(zoneID: Self.zoneID))
+            _ = try await database.save(CKRecordZone(zoneID: zoneID))
             try await save(record)
         }
     }
@@ -53,14 +56,20 @@ public struct CloudBlobs: Sendable {
         }
     }
 
-    /// Those of `blobs` that are not in iCloud.
+    /// Those of `blobs` that are not in iCloud, or sealed with a suite that this device would not use any
+    /// more.
     func missing(_ blobs: [Replica.Blob]) async throws -> [Replica.Blob] {
         var missing: [Replica.Blob] = []
         for start in stride(from: 0, to: blobs.count, by: 200) {
             let part = Dictionary(blobs[start..<min(start + 200, blobs.count)].map { (recordID(sealer.name(of: $0)), $0) }) { first, _ in first }
             do {
-                for (id, result) in try await database.records(for: Array(part.keys), desiredKeys: []) {
-                    if case .failure(let error as CKError) = result, error.code == .unknownItem, let blob = part[id] { missing.append(blob) }
+                for (id, result) in try await database.records(for: Array(part.keys), desiredKeys: ["suite"]) {
+                    guard let blob = part[id] else { continue }
+                    switch result {
+                    case .success(let record): if record["suite"] as? Int != Int(sealer.suite.rawValue) { missing.append(blob) }
+                    case .failure(let error as CKError) where error.code == .unknownItem: missing.append(blob)
+                    case .failure: break
+                    }
                 }
             } catch let error as CKError where error.code == .zoneNotFound {
                 return blobs

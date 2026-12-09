@@ -3,13 +3,14 @@
 import DeckSync
 import Foundation
 
-/// Brings messages to the other devices: at once to those nearby, and to all through iCloud.
+/// Brings messages to the other devices: at once to those nearby, and to all through iCloud. Without
+/// iCloud those that are away get them when they come back.
 ///
 /// Reports of one request share a record there, so they are saved one after another, and a newer one
 /// takes the place of those that wait. What cannot be saved is tried again.
 actor RemoteAIPost {
-    private let nearby: any RelayChannel
-    private let cloud: any RelayChannel
+    private let nearby: (any RelayChannel)?
+    private let cloud: (any RelayChannel)?
     private let pause: Duration
     private let retry: Duration
     private static let longestRetry = Duration.seconds(60)
@@ -20,19 +21,21 @@ actor RemoteAIPost {
     private var workers: [String: Task<Void, Never>] = [:]
     private var pauses: [String: Task<Void, Never>] = [:]
 
-    init(nearby: any RelayChannel, cloud: any RelayChannel, pause: Duration = .milliseconds(900), retry: Duration = .seconds(2)) {
+    init(nearby: (any RelayChannel)?, cloud: (any RelayChannel)?, pause: Duration = .milliseconds(900), retry: Duration = .seconds(2)) {
         self.nearby = nearby
         self.cloud = cloud
         self.pause = pause
         self.retry = retry
     }
 
-    /// Returns when the message is on its way, and for the end of a request when it is in iCloud.
+    /// Returns when the message is on its way, and for the end of a request when it is in iCloud, or without
+    /// iCloud with the other device.
     func send(_ message: RelayMessage) async {
         let (slot, isLast) = Self.slot(of: message)
         newest[slot] = message
         // It throws when the device is not nearby.
-        try? await nearby.send(message)
+        let isThere = (try? await nearby?.send(message)) != nil
+        if cloud == nil, isThere, newest[slot]?.id == message.id { newest[slot] = nil }
         if isLast { pauses[slot]?.cancel() }
         guard newest[slot] != nil else { return }
         let worker = workers[slot] ?? Task { await deliver(slot) }
@@ -49,7 +52,7 @@ actor RemoteAIPost {
         var wait = retry
         while let message = newest[slot], message.sent.timeIntervalSinceNow > -Self.lifetime {
             do {
-                try await cloud.send(message)
+                try await (cloud ?? nearby)?.send(message)
                 if newest[slot]?.id == message.id { newest[slot] = nil }
                 wait = retry
                 if Self.slot(of: message).isLast { break }
@@ -81,7 +84,7 @@ actor RemoteAIPost {
 
 extension RemoteAIService.Connection {
     /// - Parameter isNearby: Whether a device is connected directly.
-    init(device: String, nearby: any RelayChannel, cloud: any RelayChannel, isNearby: @escaping (String) -> Bool, setPace: @escaping (RelayPace) -> Void) {
+    init(device: String, nearby: (any RelayChannel)?, cloud: (any RelayChannel)?, isNearby: @escaping (String) -> Bool, setPace: @escaping (RelayPace) -> Void) {
         let post = RemoteAIPost(nearby: nearby, cloud: cloud)
         self.init(device: device, isNearby: isNearby, setPace: setPace, send: { await post.send($0) }, close: { await post.stop() })
     }

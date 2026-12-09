@@ -1,0 +1,341 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+
+/// Brings two replicas together over one connection, and the large data of clips to whoever asks for
+/// it. The steps for documents are those of Spec/Direct.tla.
+///
+/// The other device says how far it has read the changes of this one and gets what came after that:
+/// the newest first, then the rest in order, so that it can go on from there the next time. When there
+/// are many, it first hears which versions there are and picks those that it does not have. Over
+/// Bluetooth that is the difference between seconds and minutes for devices that also use iCloud.
+actor Exchange {
+    struct Limits: Sendable {
+        /// Documents in one message, in bytes.
+        var message: Int
+        /// The largest document while there is another way for it.
+        var document: Int
+        /// The largest original of a clip.
+        var blob: Int
+        var part: Int
+        /// How many changes are read at once, and how many bytes about.
+        var pageCount = 200
+        var pageSize = 1024 * 1024
+        /// So few documents are sent without asking what is known.
+        var unaskedCount = 8
+        var unaskedSize = 16 * 1024
+        /// With more changes than that the last ones go first.
+        var longBacklog = 200
+        var newestCount = 50
+
+        static func of(_ way: NearbyWay) -> Limits {
+            switch way {
+            case .network: Limits(message: 256 * 1024, document: .max, blob: CloudBlobs.sizeLimit, part: 60 * 1024)
+            // About a second, half a second, a minute and half a second at 30 KB/s.
+            case .bluetooth: Limits(message: 32 * 1024, document: 16 * 1024, blob: 2 * 1024 * 1024, part: 16 * 1024)
+            }
+        }
+    }
+
+    private let replica: Replica
+    private let device: String
+    private let connection: NearbyConnection
+    private let limits: Limits
+    private let original: @Sendable (String) async throws -> Data?
+    /// Whether iCloud would bring a large document as well.
+    private var hasOtherWay = false
+
+    /// - Parameter device: The other one.
+    init(
+        _ replica: Replica, with device: String, over connection: NearbyConnection, limits: Limits? = nil,
+        original: @escaping @Sendable (String) async throws -> Data?
+    ) {
+        self.replica = replica
+        self.device = device
+        self.connection = connection
+        self.limits = limits ?? .of(connection.way)
+        self.original = original
+    }
+
+    func setHasOtherWay(_ hasOtherWay: Bool) { self.hasOtherWay = hasOtherWay }
+
+    // MARK: Sending documents
+
+    /// What the other device got over this connection: everything up to `done`, and everything from
+    /// `gap` to `live`.
+    private struct Sent {
+        var done: Int
+        var gap: Int
+        var live: Int
+
+        /// Whether nothing is missing in between.
+        var isWhole: Bool { done == gap }
+        static func whole(_ end: Int) -> Sent { Sent(done: end, gap: end, live: end) }
+    }
+
+    private struct Page {
+        let number: UInt64
+        var entries: [(DocumentKey, Document)]
+        let end: Int
+        let place: Replica.Place?
+        let isLive: Bool
+        /// Whether the other device has said what it wants.
+        var isReady = false
+    }
+
+    private var sent: Sent?
+    private var page: Page?
+    private var pages: UInt64 = 0
+    /// Counts how often the other device said where to begin.
+    private var beginnings = 0
+    /// Changes that came from the other device over this connection, in the version that it has.
+    private var heard: Set<Int> = []
+    /// A document was too large for this way. The other device may not go on after it the next time.
+    private var isIncomplete = false
+
+    /// The other device wants to be told over this connection, beginning after this place.
+    func begin(after place: Replica.Place?) async throws {
+        beginnings += 1
+        let mine = beginnings
+        let (start, last) = (try await replica.resume(place), try await replica.lastSequence())
+        guard mine == beginnings else { return }
+        let first = last - start > limits.longBacklog ? last - limits.newestCount : start
+        sent = Sent(done: start, gap: first, live: first)
+        page = nil
+        isIncomplete = false
+        await connection.wake()
+    }
+
+    /// It is told over another connection now.
+    func halt() {
+        beginnings += 1
+        (sent, page) = (nil, nil)
+    }
+
+    /// The other device has said which documents of the last offer it does not have.
+    func want(_ number: UInt64, _ bits: Data) async {
+        guard var page, page.number == number, !page.isReady, bits.count * 8 >= page.entries.count else { return }
+        let wanted = page.entries.enumerated().filter { bits[bits.startIndex + $0.offset / 8] & 1 << ($0.offset % 8) != 0 }.map(\.element)
+        page.entries = hasOtherWay ? wanted.filter { $0.1.size <= limits.document } : wanted
+        if page.entries.count < wanted.count { isIncomplete = true }
+        page.isReady = true
+        self.page = page
+        await connection.wake()
+    }
+
+    private func nextNews() async throws -> (NearbyMessage, Outbox.Lane)? {
+        while let now = sent {
+            if page?.isReady == true { return nextOfPage() }
+            let mine = beginnings
+
+            if page?.isLive != true {
+                let news = try await replica.news(after: now.live, limit: limits.pageCount, size: limits.pageSize)
+                guard mine == beginnings else { continue }
+                if news.end > now.live {
+                    let entries = news.entries.filter { !heard.contains($0.sequence) }.map { ($0.key, $0.document) }
+                    // One question at a time. The answer wakes the connection.
+                    guard isSmall(entries) else { return page == nil ? offer(entries, news, isLive: true) : nil }
+                    heard.subtract(news.entries.map(\.sequence))
+                    sent = now.isWhole ? .whole(news.end) : Sent(done: now.done, gap: now.gap, live: news.end)
+                    if entries.isEmpty, !now.isWhole { continue }
+                    return (.documents(entries, place: now.isWhole && !isIncomplete ? news.place : nil), .live)
+                }
+            }
+
+            guard page == nil, now.done < now.live else { return nil }
+            if !now.isWhole {
+                let news = try await replica.news(after: now.done, through: now.gap, limit: limits.pageCount, size: limits.pageSize)
+                guard mine == beginnings, page == nil else { continue }
+                if !news.entries.isEmpty {
+                    return offer(news.entries.filter { !heard.contains($0.sequence) }.map { ($0.key, $0.document) }, news, isLive: false)
+                }
+            }
+            // Nothing is missing any more up to the newest. The place is asked for now, because it counts for
+            // the state in which the file is now.
+            let place = try await replica.place(upTo: now.live)
+            guard mine == beginnings else { continue }
+            sent = .whole(now.live)
+            if let place, !isIncomplete { return (.documents([], place: place), .bulk) }
+        }
+        return nil
+    }
+
+    private func isSmall(_ entries: [(DocumentKey, Document)]) -> Bool {
+        entries.count <= limits.unaskedCount && entries.reduce(0) { $0 + $1.1.size } <= limits.unaskedSize
+    }
+
+    private func offer(_ entries: [(DocumentKey, Document)], _ news: Replica.News, isLive: Bool) -> (NearbyMessage, Outbox.Lane)? {
+        heard.subtract(news.entries.map(\.sequence))
+        pages += 1
+        page = Page(number: pages, entries: entries, end: news.end, place: news.place, isLive: isLive, isReady: entries.isEmpty)
+        if entries.isEmpty { return nextOfPage() }
+        return (.offer(number: pages, entries.map { Replica.digest($0.0, $0.1) }), .bulk)
+    }
+
+    /// The last message of a page says how far the other device has everything.
+    private func nextOfPage() -> (NearbyMessage, Outbox.Lane)? {
+        guard var page, let before = sent else { return nil }
+        var size = 0
+        let count = page.entries.prefix { entry in
+            defer { size += entry.1.size }
+            return size == 0 || size + entry.1.size <= limits.message
+        }.count
+        let part = Array(page.entries.prefix(count))
+        page.entries.removeFirst(count)
+        let lane = page.isLive ? Outbox.Lane.live : .bulk
+        guard page.entries.isEmpty else {
+            self.page = page
+            return (.documents(part, place: nil), lane)
+        }
+        self.page = nil
+        let isWhole = !page.isLive || before.isWhole
+        sent = page.isLive
+            ? before.isWhole ? .whole(page.end) : Sent(done: before.done, gap: before.gap, live: page.end)
+            : Sent(done: page.end, gap: before.gap, live: before.live)
+        return (.documents(part, place: isWhole && !isIncomplete ? page.place : nil), lane)
+    }
+
+    // MARK: Receiving documents
+
+    private var known: Set<UInt64>?
+
+    /// Answers an offer.
+    func missing(_ digests: [UInt64]) async throws -> Data {
+        if known == nil { known = try await replica.digests() }
+        var bits = Data(count: (digests.count + 7) / 8)
+        for (index, digest) in digests.enumerated() where known?.contains(digest) != true { bits[index / 8] |= 1 << (index % 8) }
+        return bits
+    }
+
+    /// Returns whether something changed.
+    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?) async throws -> Bool {
+        let result = try await replica.receive(documents, upTo: place.map { (device, $0) })
+        heard.formUnion(result.heard)
+        if known != nil { for (key, document) in documents { known?.insert(Replica.digest(key, document)) } }
+        return !result.changes.isEmpty || !result.heard.isEmpty
+    }
+
+    // MARK: Large data
+
+    private struct Delivery {
+        let number: UInt64
+        var rest: Data
+    }
+
+    private struct Download {
+        var data = Data()
+        let size: Int
+        let continuation: CheckedContinuation<Data?, Never>
+        var progress = ContinuousClock.now
+    }
+
+    private static let mostRequests = 32
+    /// How long the other device may send nothing of what it was asked for.
+    private static let downloadPatience = Duration.seconds(20)
+
+    private var requests: [(number: UInt64, blob: Replica.Blob)] = []
+    private var delivery: Delivery?
+    private var wasPart = false
+    private var downloads: [UInt64: Download] = [:]
+    private var downloadCount: UInt64 = 0
+    private var isOver = false
+
+    /// Asks the other device for the large data of a clip. Nil when it does not have it, when that is too
+    /// much for this way, or when the connection ends.
+    ///
+    /// - Parameter size: What the clip says about it. Anything else is not taken.
+    func ask(for blob: Replica.Blob, size: Int) async -> Data? {
+        guard !isOver, size > 0, size <= limits.blob else { return nil }
+        downloadCount += 1
+        let number = downloadCount
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                downloads[number] = Download(size: size, continuation: continuation)
+                Task {
+                    do { try await connection.post(.askForBlob(number: number, blob)) } catch { finish(number, nil) }
+                    while let progress = downloads[number]?.progress {
+                        if progress + Self.downloadPatience < .now { return await giveUp(number) }
+                        try? await Task.sleep(until: progress + Self.downloadPatience + .milliseconds(10))
+                    }
+                }
+            }
+        } onCancel: {
+            Task { await giveUp(number) }
+        }
+    }
+
+    private func giveUp(_ number: UInt64) async {
+        guard downloads[number] != nil else { return }
+        finish(number, nil)
+        try? await connection.post(.dropBlob(number: number))
+    }
+
+    private func finish(_ number: UInt64, _ data: Data?) {
+        downloads.removeValue(forKey: number)?.continuation.resume(returning: data)
+    }
+
+    /// A part has come.
+    func receive(_ part: Data, of number: UInt64) async {
+        guard var download = downloads[number] else { return }
+        if part.isEmpty { return finish(number, nil) }
+        guard download.data.count + part.count <= download.size else { return await giveUp(number) }
+        download.data.append(part)
+        download.progress = .now
+        downloads[number] = download
+        if download.data.count == download.size { finish(number, download.data) }
+    }
+
+    /// The other device asks.
+    func give(_ blob: Replica.Blob, number: UInt64) async {
+        if requests.count < Self.mostRequests { requests.append((number, blob)) }
+        await connection.wake()
+    }
+
+    func drop(_ number: UInt64) {
+        requests.removeAll { $0.number == number }
+        if delivery?.number == number { delivery = nil }
+    }
+
+    /// Only one original is in memory at a time.
+    private func nextPart() async -> NearbyMessage? {
+        if delivery == nil, !requests.isEmpty {
+            let request = requests.removeFirst()
+            var data: Data?
+            if let size = try? await replica.size(of: request.blob), size <= limits.blob {
+                data = (try? await original(request.blob.id)).flatMap { $0?.count == size ? $0 : nil }
+            }
+            guard let data else { return .blob(number: request.number, Data()) }
+            delivery = Delivery(number: request.number, rest: data)
+        }
+        guard var current = delivery else { return nil }
+        let part = Data(current.rest.prefix(limits.part))
+        current.rest = current.rest.dropFirst(part.count)
+        delivery = current.rest.isEmpty ? nil : current
+        return .blob(number: current.number, part)
+    }
+
+    // MARK: Both
+
+    /// What to send when nothing else is waiting. Documents and data take turns.
+    func next() async -> (NearbyMessage, Outbox.Lane)? {
+        if !wasPart, let part = await nextPart() {
+            wasPart = true
+            return (part, .bulk)
+        }
+        wasPart = false
+        if let news = try? await nextNews() { return news }
+        return await nextPart().map { ($0, .bulk) }
+    }
+
+    /// The connection is over.
+    func end() {
+        isOver = true
+        halt()
+        for number in Array(downloads.keys) { finish(number, nil) }
+    }
+}
+
+extension Document {
+    /// About how many bytes it has.
+    fileprivate var size: Int { fields.reduce(40) { $0 + $1.value.count + 24 } }
+}

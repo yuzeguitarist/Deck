@@ -14,19 +14,18 @@ final class RemoteAIDesk {
     private var last: RelayDesk?
     private var pace = ReportPace()
     private let send: (RelayDesk) async -> Void
+    private let change: AsyncStream<Void>.Continuation
     private var subscriptions: Set<AnyCancellable> = []
 
     init(timing: RemoteAIService.Timing, send: @escaping (RelayDesk) async -> Void) {
         self.send = send
         // Several changes usually come together.
         let (changes, change) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        self.change = change
         NotificationCenter.default.publisher(for: .aiConversationChanged).sink { _ in change.yield() }.store(in: &subscriptions)
         AIAccountStore.shared.objectWillChange.sink { change.yield() }.store(in: &subscriptions)
         Timer.publish(every: Self.renewal, tolerance: Self.renewal / 10, on: .main, in: .common).autoconnect()
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.last = nil }
-                change.yield()
-            }.store(in: &subscriptions)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.sendAgain() } }.store(in: &subscriptions)
         let work = Task { [weak self] in
             await self?.post()
             for await _ in changes {
@@ -37,6 +36,12 @@ final class RemoteAIDesk {
             }
         }
         AnyCancellable(work.cancel).store(in: &subscriptions)
+    }
+
+    /// Although nothing has changed.
+    func sendAgain() {
+        last = nil
+        change.yield()
     }
 
     private func post() async {

@@ -1,13 +1,14 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CryptoKit
 public import Foundation
 
 /// What this device knows of all documents, in one SQLite file.
 ///
 /// Every step here is one transaction and has its counterpart in Spec/Replica.tla: `edit` is
 /// Copy, Rename and Delete, `outgoing` is Send, `confirm` is Saved, `merge` and `gone` are
-/// Absorb. The app can end between any two of them. What becomes of the large data of clips is
-/// in Spec/Blobs.tla.
+/// Absorb, `receive` is Hand. The app can end between any two of them. What becomes of the large
+/// data of clips is in Spec/Blobs.tla, and how two devices catch up directly in Spec/Direct.tla.
 public actor Replica {
     public struct Change: Sendable {
         public let key: DocumentKey
@@ -44,6 +45,8 @@ public actor Replica {
     private let committed: @Sendable ([Change]) -> Void
     private var clock: HybridClock
     private var sealer: Sealer?
+    /// Whether the run of the app that this is has a mark in the list of changes.
+    private var isMarked = false
 
     /// - Parameters:
     ///   - device: A number that belongs to this installation alone. After a restore from a
@@ -93,10 +96,12 @@ public actor Replica {
                     PRIMARY KEY(id, time, device)
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS sync_blobs_time ON sync_blobs(time);
-                CREATE TABLE IF NOT EXISTS sync_gone(
-                    kind INTEGER NOT NULL, id TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY(kind, id)
+                CREATE TABLE IF NOT EXISTS sync_graves(
+                    kind INTEGER NOT NULL, id TEXT NOT NULL, time INTEGER NOT NULL, device INTEGER NOT NULL, sequence INTEGER NOT NULL,
+                    PRIMARY KEY(kind, id)
                 ) WITHOUT ROWID;
-                CREATE INDEX IF NOT EXISTS sync_gone_sequence ON sync_gone(sequence);
+                CREATE INDEX IF NOT EXISTS sync_graves_sequence ON sync_graves(sequence);
+                CREATE TABLE IF NOT EXISTS sync_runs(start INTEGER PRIMARY KEY, id INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS sync_state(key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
                 INSERT OR IGNORE INTO sync_state(key, value) VALUES('sequence', 0);
                 """)
@@ -118,22 +123,30 @@ public actor Replica {
     /// Documents that changed after `sequence`, in the order of their last change. Those that are
     /// gone come as empty ones.
     public func changes(after sequence: Int, limit: Int) throws -> [(sequence: Int, key: DocumentKey, document: Document)] {
-        try database.query(
-            """
-            SELECT sequence, kind, id, body FROM (
-                SELECT * FROM (SELECT sequence, kind, id, body FROM sync_documents WHERE sequence > ?1 ORDER BY sequence LIMIT ?2)
-                UNION ALL
-                SELECT * FROM (SELECT sequence, kind, id, NULL FROM sync_gone WHERE sequence > ?1 ORDER BY sequence LIMIT ?2)
-            ) ORDER BY sequence LIMIT ?2
-            """, sequence, limit
-        ) { row in
+        try rows(after: sequence, through: .max, limit: limit) { row in
             (row.int(0), DocumentKey(try kind(row.int(1)), row.string(2)), try row.optionalData(3).map(decode) ?? Document())
         }
     }
 
+    /// Rows have the sequence, the kind, the id, the body and the floor. Those that are gone have no body.
+    private func rows<T>(after sequence: Int, through end: Int, limit: Int, _ row: (Row) throws -> T) throws -> [T] {
+        try database.query(
+            """
+            SELECT sequence, kind, id, body, time, device FROM (
+                SELECT * FROM (
+                    SELECT sequence, kind, id, body, 0 AS time, 0 AS device FROM sync_documents
+                    WHERE sequence > ?1 AND sequence <= ?2 ORDER BY sequence LIMIT ?3)
+                UNION ALL
+                SELECT * FROM (
+                    SELECT sequence, kind, id, NULL, time, device FROM sync_graves
+                    WHERE sequence > ?1 AND sequence <= ?2 ORDER BY sequence LIMIT ?3)
+            ) ORDER BY sequence LIMIT ?3
+            """, sequence, end, limit, row: row)
+    }
+
     /// Ids of documents that were here once and whose records no longer exist.
     public func goneIDs(_ kind: DocumentKey.Kind) throws -> [String] {
-        try database.query("SELECT id FROM sync_gone WHERE kind = ?", Int(kind.rawValue)) { $0.string(0) }
+        try database.query("SELECT id FROM sync_graves WHERE kind = ?", Int(kind.rawValue)) { $0.string(0) }
     }
 
     private func kind(_ value: Int) throws -> DocumentKey.Kind {
@@ -162,7 +175,7 @@ public actor Replica {
     public func edit(at date: Date = Date(), _ body: @Sendable (inout Editor) throws -> Void) throws -> [Change] {
         try commit(origin: .person) { changes in
             var editor = Editor(milliseconds: UInt64(max(0, date.timeIntervalSince1970 * 1000)), clock: clock) { key in
-                try self.stored(key)?.document
+                try self.known(key)
             }
             try body(&editor)
             clock = editor.clock
@@ -227,6 +240,8 @@ public actor Replica {
         case now = 1
         /// Another device that is nearby has it too and will most likely send it first.
         case later = 2
+        /// The record is right, but sealed with a suite that this device would not use any more.
+        case whenever = 3
     }
 
     public struct Outgoing: Sendable {
@@ -283,12 +298,19 @@ public actor Replica {
         public let key: DocumentKey
         public let document: Document
         public let base: Data?
+        /// Whether the record should be sealed again when there is time.
+        let isOutdated: Bool
 
         public init(name: String, key: DocumentKey, document: Document, base: Data?) {
+            self.init(name: name, key: key, document: document, base: base, isOutdated: false)
+        }
+
+        init(name: String, key: DocumentKey, document: Document, base: Data?, isOutdated: Bool) {
             self.name = name
             self.key = key
             self.document = document
             self.base = base
+            self.isOutdated = isOutdated
         }
     }
 
@@ -299,10 +321,10 @@ public actor Replica {
         try commit(origin: .sync) { changes in
             for item in incoming {
                 let entry = try stored(item.key)
-                let merged = (entry?.document ?? Document()).joined(with: item.document)
+                let merged = (try known(item.key, entry) ?? Document()).joined(with: item.document)
                 observe(item.document)
                 try write(
-                    item.key, merged, isNews: merged != entry?.document, unsent: merged == item.document ? nil : .now,
+                    item.key, merged, isNews: merged != entry?.document, unsent: merged != item.document ? .now : item.isOutdated ? .whenever : nil,
                     copied: merged != item.document && entry?.copied == true, name: item.name, base: .some(item.base))
                 try clearBlob(item.key, of: entry?.document, replacedIn: merged)
                 try clearBlob(item.key, of: item.document, replacedIn: merged, always: true)
@@ -323,19 +345,39 @@ public actor Replica {
 
     /// Takes in documents that another device handed over directly.
     @discardableResult
-    public func receive(_ documents: [(DocumentKey, Document)]) throws -> [Change] {
-        try commit(origin: .sync) { changes in
+    public func receive(_ documents: [(DocumentKey, Document)], now: Date = Date()) throws -> [Change] {
+        try receive(documents, upTo: nil, now: now).changes
+    }
+
+    /// - Parameter upTo: How far the changes of that device are here with these documents. It is stored
+    ///   with them, so that a crash leaves both or none.
+    /// - Returns: Also the numbers of changes that the other device has in the same version.
+    func receive(
+        _ documents: [(DocumentKey, Document)], upTo: (device: String, place: Place)?, now: Date = Date()
+    ) throws -> (changes: [Change], heard: [Int]) {
+        let horizon = Self.horizon(now)
+        var heard: [Int] = []
+        let changes = try commit(origin: .sync) { changes in
             for (key, document) in documents {
                 let entry = try stored(key)
-                let merged = (entry?.document ?? Document()).joined(with: document)
+                let known = try known(key, entry) ?? Document()
+                let merged = known.joined(with: document)
                 observe(document)
-                guard merged != entry?.document else { continue }
-                let copied = merged.isAlive && (entry?.copied == true || merged.field(Document.content) != entry?.document.field(Document.content))
-                try write(key, merged, unsent: entry?.unsent == Urgency.now.rawValue ? .now : .later, copied: copied)
-                try clearBlob(key, of: entry?.document, replacedIn: merged)
-                changes.append(Change(key: key, before: entry?.document, after: merged, origin: .sync))
+                guard merged != known else { continue }
+                if entry == nil, merged.fields.isEmpty, merged.floor.milliseconds <= horizon {
+                    // An old delete of something that is not here has no record any more.
+                    try bury(key, floor: merged.floor)
+                } else {
+                    let copied = merged.isAlive && (entry?.copied == true || merged.field(Document.content) != entry?.document.field(Document.content))
+                    try write(key, merged, unsent: entry?.unsent == Urgency.now.rawValue ? .now : .later, copied: copied)
+                    try clearBlob(key, of: entry?.document, replacedIn: merged)
+                    changes.append(Change(key: key, before: entry?.document, after: merged, origin: .sync))
+                }
+                if merged == document { heard.append(try lastSequence()) }
             }
+            if let upTo { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
         }
+        return (changes, heard)
     }
 
     /// Records that no longer exist. Only old tombstones are ever removed, so the clip was
@@ -343,7 +385,7 @@ public actor Replica {
     /// not meant: it stays and is sent again.
     @discardableResult
     public func gone(_ names: [String], state: (key: String, value: Data)? = nil, now: Date = Date()) throws -> [Change] {
-        let horizon = Self.milliseconds(now.addingTimeInterval(-Self.tombstoneLifetime))
+        let horizon = Self.horizon(now)
         return try commit(origin: .sync) { changes in
             for name in names {
                 try database.run("DELETE FROM sync_parked WHERE name = ?", name)
@@ -352,14 +394,23 @@ public actor Replica {
                 if entry.copied || (entry.base == nil && entry.unsent > 0) || isRecent {
                     try write(entry.key, entry.document, isNews: false, unsent: .now, copied: entry.copied, base: .some(nil))
                 } else {
-                    let key = (Int(entry.key.kind.rawValue), entry.key.id)
-                    try database.run("DELETE FROM sync_documents WHERE kind = ? AND id = ?", key.0, key.1)
-                    try database.run("INSERT OR REPLACE INTO sync_gone(kind, id, sequence) VALUES(?, ?, ?)", key.0, key.1, nextSequence())
+                    // The delete came after the content that is here. When exactly is not known any more.
+                    try bury(entry.key, floor: entry.document.field(Document.content)?.stamp ?? entry.document.floor)
                     changes.append(Change(key: entry.key, before: entry.document, after: Document(), origin: .sync))
                 }
             }
             if let state { try setState(state.key, state.value) }
         }
+    }
+
+    /// Keeps of a document only when it was deleted. A device that was away for long cannot bring it
+    /// back with that.
+    private func bury(_ key: DocumentKey, floor: Stamp) throws {
+        try database.run("DELETE FROM sync_documents WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
+        let (time, device) = Self.columns(of: floor)
+        try database.run(
+            "INSERT OR REPLACE INTO sync_graves(kind, id, time, device, sequence) VALUES(?, ?, ?, ?, ?)",
+            Int(key.kind.rawValue), key.id, time, device, nextSequence())
     }
 
     /// Records of deleted documents that every device has had time to see.
@@ -373,6 +424,8 @@ public actor Replica {
         }
         return Array(expired.lazy.compactMap { $0 }.prefix(limit))
     }
+
+    private static func horizon(_ now: Date) -> UInt64 { milliseconds(now.addingTimeInterval(-tombstoneLifetime)) }
 
     private static func milliseconds(_ date: Date) -> UInt64 {
         UInt64(min(max(0, date.timeIntervalSince1970 * 1000), 0xFFFF_FFFF_FFFF))
@@ -413,11 +466,17 @@ public actor Replica {
         return try document(key).flatMap { Blob(of: key, $0) }
     }
 
+    /// How large the data is, or nil when it does not belong to the clip any more.
+    func size(of blob: Blob) throws -> Int? {
+        let key = DocumentKey(.clip, blob.id)
+        guard let document = try document(key), Blob(of: key, document) == blob else { return nil }
+        return Clip(id: blob.id, document)?.content.blob?.size
+    }
+
     /// What is still to do for large data, the newest first.
     public func blobTasks(limit: Int = .max) throws -> [BlobTask] {
         try database.query("SELECT id, time, device, action FROM sync_blobs ORDER BY time DESC LIMIT ?", limit) { row in
-            let stamp = Stamp(time: UInt64(row.int(1)), device: UInt64(bitPattern: Int64(row.int(2))))
-            return BlobTask(blob: Blob(id: row.string(0), stamp: stamp), action: BlobTask.Action(rawValue: row.int(3)) ?? .upload)
+            BlobTask(blob: Blob(id: row.string(0), stamp: Self.stamp(row.int(1), row.int(2))), action: BlobTask.Action(rawValue: row.int(3)) ?? .upload)
         }
     }
 
@@ -439,6 +498,8 @@ public actor Replica {
 
     private static func columns(of stamp: Stamp) -> (Int, Int) { (Int(stamp.time), Int(Int64(bitPattern: stamp.device))) }
 
+    private static func stamp(_ time: Int, _ device: Int) -> Stamp { Stamp(time: UInt64(time), device: UInt64(bitPattern: Int64(device))) }
+
     /// Clears away the data of a version that lost: the device that made it does that, and
     /// the one whose version takes the place of another on the server.
     private func clearBlob(_ key: DocumentKey, of old: Document?, replacedIn merged: Document, always: Bool = false) throws {
@@ -451,6 +512,14 @@ public actor Replica {
     /// All large data that belongs to a clip now.
     func blobs() throws -> [Blob] {
         try documents(.clip).compactMap { Blob(of: $0.0, $0.1) }
+    }
+
+    /// Whether a clip with large data came from a device that has not sent it to the cloud so far.
+    func hasLateBlobs() throws -> Bool {
+        try unsentNames(.later).contains { name in
+            guard let entry = try stored(named: name), entry.unsent == Urgency.later.rawValue else { return false }
+            return Blob(of: entry.key, entry.document) != nil
+        }
     }
 
     /// Sends data that the cloud turned out not to have, if this device has it.
@@ -468,16 +537,24 @@ public actor Replica {
 
     // MARK: Keys
 
-    /// Names the records. With another key all names are new and the cloud has none of them.
+    /// Names the records. With another key all names are new and the cloud has none of them. With another
+    /// suite the names stay, and the records are sealed again when there is time.
     public func adopt(_ sealer: Sealer) throws {
         self.sealer = sealer
         let known = try state("key").flatMap { String(data: $0, encoding: .utf8) }
+        let suite = Data(String(sealer.suite.rawValue).utf8)
         try database.transaction {
             if known != sealer.key.id {
                 try database.run("UPDATE sync_documents SET name = NULL, base = NULL, base_revision = base_revision + 1, unsent = 1")
+                try database.run("DELETE FROM sync_parked")
+                try database.run("DELETE FROM sync_state WHERE key LIKE 'cloud.%'")
                 try queueAllBlobs()
                 try setState("key", Data(sealer.key.id.utf8))
+            } else if try state("suite") != suite {
+                try database.run("UPDATE sync_documents SET unsent = ? WHERE unsent = 0 AND base IS NOT NULL", Urgency.whenever.rawValue)
+                try setState("cloud.checked-blobs", nil)
             }
+            try setState("suite", suite)
             try nameRows(with: sealer)
         }
     }
@@ -521,6 +598,99 @@ public actor Replica {
         }
     }
 
+    // MARK: Catching up directly
+
+    /// How far the changes of a device were read, and the state of its file in which that is true.
+    struct Place: Hashable, Sendable {
+        let run: UInt64
+        let last: Int
+        let upTo: Int
+    }
+
+    struct News: Sendable {
+        var entries: [(sequence: Int, key: DocumentKey, document: Document)] = []
+        /// All changes up to here are in `entries`, or have nothing to say any more.
+        var end = 0
+        /// For the other device, when it has everything up to `end`.
+        var place: Place?
+    }
+
+    /// Changes for another device, with the floors of documents that are gone.
+    ///
+    /// - Parameter size: About how many bytes to read at most.
+    func news(after sequence: Int, through end: Int = .max, limit: Int, size: Int) throws -> News {
+        var news = News()
+        var left = size
+        var isWhole = true
+        let last = try lastSequence()
+        let rows = try rows(after: sequence, through: end, limit: limit) { row -> Int? in
+            guard left > 0 else {
+                isWhole = false
+                return nil
+            }
+            let body = row.optionalData(3)
+            left -= (body?.count ?? 0) + 100
+            let floor = Document(floor: Self.stamp(row.int(4), row.int(5)), fields: [])
+            news.entries.append((row.int(0), DocumentKey(try kind(row.int(1)), row.string(2)), try body.map(decode) ?? floor))
+            return row.int(0)
+        }
+        news.end = isWhole && rows.count < limit ? min(end, last) : news.entries.last?.sequence ?? sequence
+        news.place = try place(upTo: news.end)
+        return news
+    }
+
+    /// Nil as long as nothing was ever written.
+    func place(upTo end: Int) throws -> Place? {
+        let last = try lastSequence()
+        return try database.first("SELECT id FROM sync_runs ORDER BY start DESC LIMIT 1") { row in
+            Place(run: UInt64(bitPattern: Int64(row.int(0))), last: last, upTo: end)
+        }
+    }
+
+    func lastSequence() throws -> Int {
+        try database.first("SELECT value FROM sync_state WHERE key = 'sequence'") { $0.int(0) } ?? 0
+    }
+
+    /// How far the changes of another device are here.
+    func seen(_ device: String) throws -> Place? {
+        try state(Self.seenKey(device)).flatMap(Place.init(encoded:))
+    }
+
+    private static func seenKey(_ device: String) -> String { "seen." + device }
+
+    /// Where to go on with a device that has seen so much. From the beginning, when this file is an
+    /// older copy of the one that gave out the place, or a new one.
+    func resume(_ place: Place?) throws -> Int {
+        guard let place, let start = try database.first("SELECT start FROM sync_runs WHERE id = ?", Int(Int64(bitPattern: place.run)), row: { $0.int(0) })
+        else { return 0 }
+        let next = try database.first("SELECT start FROM sync_runs WHERE start > ? ORDER BY start LIMIT 1", start) { $0.int(0) }
+        return try place.last <= next ?? lastSequence() ? place.upTo : 0
+    }
+
+    /// Stands for one version of one document.
+    static func digest(_ key: DocumentKey, _ document: Document) -> UInt64 {
+        digest(Int(key.kind.rawValue), key.id, document.encoded())
+    }
+
+    private static func digest(_ kind: Int, _ id: String, _ body: Data) -> UInt64 {
+        var hash = SHA256()
+        hash.update(data: Data("\(kind) \(id) ".utf8))
+        hash.update(data: body)
+        return hash.finalize().prefix(8).reduce(0) { $0 << 8 | UInt64($1) }
+    }
+
+    /// The digests of all versions that are here.
+    func digests() throws -> Set<UInt64> {
+        var digests: Set<UInt64> = []
+        _ = try database.query("SELECT kind, id, body FROM sync_documents") { row in
+            digests.insert(Self.digest(row.int(0), row.string(1), try protection?.open(row.data(2)) ?? row.data(2)))
+        }
+        _ = try database.query("SELECT kind, id, time, device FROM sync_graves") { row in
+            digests.insert(Self.digest(row.int(0), row.string(1), Document(floor: Self.stamp(row.int(2), row.int(3)), fields: []).encoded()))
+        }
+        return digests
+    }
+
     // MARK: Storage
 
     private struct Entry {
@@ -537,6 +707,15 @@ public actor Replica {
     private func stored(_ key: DocumentKey) throws -> Entry? {
         try database.first(
             "SELECT \(Self.columns) FROM sync_documents WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id, row: entry)
+    }
+
+    /// What is known of a document, also when its record is gone.
+    private func known(_ key: DocumentKey) throws -> Document? { try known(key, stored(key)) }
+
+    private func known(_ key: DocumentKey, _ entry: Entry?) throws -> Document? {
+        try entry?.document ?? database.first("SELECT time, device FROM sync_graves WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id) { row in
+            Document(floor: Self.stamp(row.int(0), row.int(1)), fields: [])
+        }
     }
 
     private func stored(named name: String) throws -> Entry? {
@@ -570,7 +749,7 @@ public actor Replica {
             return try setBase(base, of: key)
         }
         let body = document.encoded()
-        try database.run("DELETE FROM sync_gone WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
+        try database.run("DELETE FROM sync_graves WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
         try database.run(
             """
             INSERT INTO sync_documents(kind, id, name, body, unsent, copied, sequence) VALUES(?, ?, ?, ?, ?, ?, ?)
@@ -588,13 +767,24 @@ public actor Replica {
             "UPDATE sync_documents SET base = ?, base_revision = base_revision + 1 WHERE kind = ? AND id = ?", base, Int(key.kind.rawValue), key.id)
     }
 
-    /// Never gives a number twice, also when the row that had the last one is gone.
+    /// How many runs of the app are remembered. A device that was away for longer begins anew.
+    private static let runLimit = 1000
+
+    /// Never gives a number twice, also when the row that had the last one is gone. The first one of
+    /// every run of the app is marked: a file that is replaced by an older copy belongs to another run
+    /// from then on. See `resume`.
     private func nextSequence() throws -> Int {
-        try database.first("UPDATE sync_state SET value = value + 1 WHERE key = 'sequence' RETURNING value") { $0.int(0) } ?? 0
+        if !isMarked {
+            isMarked = true
+            let run = Int(Int64(bitPattern: UInt64.random(in: .min ... .max)))
+            try database.run("INSERT OR REPLACE INTO sync_runs(start, id) VALUES(?, ?)", lastSequence(), run)
+            try database.run("DELETE FROM sync_runs WHERE start <= (SELECT start FROM sync_runs ORDER BY start DESC LIMIT 1 OFFSET ?)", Self.runLimit)
+        }
+        return try database.first("UPDATE sync_state SET value = value + 1 WHERE key = 'sequence' RETURNING value") { $0.int(0) } ?? 0
     }
 
     private func commit(origin: Origin, _ body: (inout [Change]) throws -> Void) throws -> [Change] {
-        let before = clock
+        let before = (clock, isMarked)
         var changes: [Change] = []
         do {
             try database.transaction {
@@ -609,7 +799,7 @@ public actor Replica {
                 if !changes.isEmpty { try projection?(database, changes) }
             }
         } catch {
-            clock = before
+            (clock, isMarked) = before
             throw error
         }
         if !changes.isEmpty { committed(changes) }

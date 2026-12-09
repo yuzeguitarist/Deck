@@ -41,11 +41,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The pages of this build.
-    static let available = allCases.filter { $0 != .cloudSync || CloudSyncService.isAvailable }
-
     static func tabs(in group: Group) -> [SettingsTab] {
-        available.filter { $0.group == group }
+        allCases.filter { $0.group == group }
     }
 
     var displayName: String {
@@ -63,7 +60,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return NSLocalizedString("脚本插件", comment: "Settings tab: Script Plugins")
         case .cliBridge: return NSLocalizedString("Deck CLI", comment: "Settings tab: Deck CLI")
         case .orbit: return NSLocalizedString("Orbit", comment: "Settings tab: Orbit")
-        case .cloudSync: return NSLocalizedString("iCloud 同步", comment: "iCloud sync")
+        case .cloudSync: return NSLocalizedString("同步", comment: "Settings tab: Sync")
         case .lanSharing: return NSLocalizedString("局域网", comment: "Settings tab: LAN Sharing")
         }
     }
@@ -83,7 +80,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return "curlybraces"
         case .cliBridge: return "terminal.fill"
         case .orbit: return "circle.dashed"
-        case .cloudSync: return "icloud.fill"
+        case .cloudSync: return "arrow.triangle.2.circlepath"
         case .lanSharing: return "wifi"
         }
     }

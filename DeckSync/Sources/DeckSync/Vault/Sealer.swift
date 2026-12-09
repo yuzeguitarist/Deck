@@ -1,12 +1,15 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-public import CryptoKit
+import CryptoKit
 public import Foundation
 
 public enum SealError: Error, Equatable {
     case malformed
     /// Sealed by a newer Deck in a new way.
     case unknownVersion(UInt8)
+    case unknownSuite(SuiteID)
+    /// Sealed in a way that is no longer trusted.
+    case refusedSuite(SuiteID)
     /// Sealed with a key that this device does not have, or not yet.
     case unknownKey(VaultKey.ID)
     /// Changed, or moved to another record.
@@ -15,17 +18,33 @@ public enum SealError: Error, Equatable {
 
 /// Turns documents into bytes that say nothing to anyone without the key: not what they
 /// are, not which clip they belong to, and only roughly how long they are.
+///
+/// Everything sealed begins with the version of this format, the suite and the id of the key, so that a
+/// reader knows what it needs. Then come a random nonce and the encrypted content. All of that and
+/// the name are authenticated.
 public struct Sealer: Sendable {
-    private static let version: UInt8 = 1
-    private static let keyIDLength = 16
+    public enum Purpose: String, Sendable { case records, blobs, relay }
+
+    private static let version: UInt8 = 2
+    private static let keyIDLength = 32
+    private static let headerLength = 1 + 2 + keyIDLength
 
     public let key: VaultKey
+    private let keyID: Data
     private let names: SymmetricKey
+    private let profile: CryptoProfile
 
-    public init(key: VaultKey) {
+    public init(key: VaultKey) { self.init(key: key, profile: .standard) }
+
+    init(key: VaultKey, profile: CryptoProfile) {
         self.key = key
-        names = key.derive(.names)
+        self.profile = profile
+        keyID = Data(hex: key.id) ?? Data()
+        names = key.names
     }
+
+    /// The suite that this device seals with.
+    var suite: SuiteID { profile.storage.current }
 
     /// The name of a record. Equal on all devices and not to be traced back to the content.
     public func name(of document: DocumentKey) -> String {
@@ -43,48 +62,49 @@ public struct Sealer: Sendable {
     }
 
     private func name(of message: Data) -> String {
-        Data(HMAC<SHA256>.authenticationCode(for: message, using: names).prefix(20)).hex
+        Data(HMAC<SHA384>.authenticationCode(for: message, using: names).prefix(20)).hex
     }
 
     /// Seals `plain` so that it opens only under `name`.
-    public func seal(_ plain: Data, as name: String, for purpose: VaultKey.Purpose = .records) throws -> Data {
-        let aad = Data(name.utf8)
-        let box = try AES.GCM.seal(
-            Padding.pack(plain), using: key.derive(purpose, salt: aad), authenticating: aad)
-        guard let combined = box.combined, let keyID = Data(hex: key.id) else { throw SealError.malformed }
-        var sealed = Data([Self.version])
-        sealed.append(keyID)
-        sealed.append(combined)
-        return sealed
+    public func seal(_ plain: Data, as name: String, for purpose: Purpose = .records) throws -> Data {
+        guard let suite = profile[suite] else { throw SealError.malformed }
+        var header = Data([Self.version])
+        header.append(suite.id.rawValue)
+        header.append(keyID)
+        let nonce = try Data.random(suite.cipher.nonceLength)
+        let sealed = try suite.cipher.seal(
+            Padding.pack(plain), recordKey(purpose, suite, name), nonce: nonce, authenticating: header + Data(name.utf8))
+        return header + nonce + sealed
     }
 
-    public func open(_ sealed: Data, as name: String, for purpose: VaultKey.Purpose = .records) throws(SealError) -> Data {
-        guard let version = sealed.first, sealed.count > 1 + Self.keyIDLength else { throw .malformed }
-        guard version == Self.version else { throw .unknownVersion(version) }
-        let body = sealed.dropFirst()
-        let keyID = Data(body.prefix(Self.keyIDLength)).hex
-        guard keyID == key.id else { throw .unknownKey(keyID) }
-        let aad = Data(name.utf8)
-        guard let box = try? AES.GCM.SealedBox(combined: body.dropFirst(Self.keyIDLength)),
-            let packed = try? AES.GCM.open(box, using: key.derive(purpose, salt: aad), authenticating: aad),
+    public func open(_ sealed: Data, as name: String, for purpose: Purpose = .records) throws(SealError) -> Data {
+        let id = try Self.suite(of: sealed)
+        guard let suite = profile[id] else { throw .unknownSuite(id) }
+        guard profile.storage.allows(id) else { throw .refusedSuite(id) }
+        let header = sealed.prefix(Self.headerLength)
+        // Runs for every record, so no text is made of the id.
+        guard header.suffix(Self.keyIDLength) == keyID else { throw .unknownKey(Data(header.suffix(Self.keyIDLength)).hex) }
+        let body = sealed.dropFirst(Self.headerLength)
+        let length = suite.cipher.nonceLength
+        guard body.count > length,
+            let packed = try? suite.cipher.open(
+                Data(body.dropFirst(length)), recordKey(purpose, suite, name), nonce: Data(body.prefix(length)), authenticating: header + Data(name.utf8)),
             let plain = Padding.unpack(packed)
         else { throw .rejected }
         return plain
     }
-}
 
-extension Data {
-    init?(hex: String) {
-        let digits = Array(hex.utf8)
-        guard digits.count.isMultiple(of: 2) else { return nil }
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(digits.count / 2)
-        for index in stride(from: 0, to: digits.count, by: 2) {
-            guard let high = Character(UnicodeScalar(digits[index])).hexDigitValue,
-                let low = Character(UnicodeScalar(digits[index + 1])).hexDigitValue
-            else { return nil }
-            bytes.append(UInt8(high << 4 | low))
-        }
-        self = Data(bytes)
+    /// Every record has a key of its own.
+    private func recordKey(_ purpose: Purpose, _ suite: Suite, _ name: String) -> SymmetricKey {
+        key.derive(purpose.rawValue, with: suite, salt: Data(name.utf8))
     }
+
+    private static func suite(of sealed: Data) throws(SealError) -> SuiteID {
+        guard let version = sealed.first, sealed.count > headerLength else { throw .malformed }
+        guard version == Self.version else { throw .unknownVersion(version) }
+        return SuiteID(rawValue: UInt16(sealed[sealed.startIndex + 1]) << 8 | UInt16(sealed[sealed.startIndex + 2]))
+    }
+
+    /// Whether something was sealed in a way that this device would not use any more.
+    func isOutdated(_ sealed: Data) -> Bool { (try? Self.suite(of: sealed)).map { $0 != suite } ?? false }
 }

@@ -46,7 +46,7 @@ enum SettingsWindowCheck {
 
         try await settle(milliseconds: 1200)
         let navigation = SettingsNavigationState.shared
-        var pages: [(String, () async throws -> Void)] = SettingsTab.available.map { tab in
+        var pages: [(String, () async throws -> Void)] = SettingsTab.allCases.map { tab in
             (tab.rawValue, { navigation.open(tab) })
         }
         pages.append(("smart-rule-editor", {
@@ -142,9 +142,8 @@ enum SettingsWindowCheck {
         ]
     }
 
-    /// iCloud sync in every state, in builds that have it and with DECK_CLOUD_SYNC=replica.
+    /// Sync in every state.
     private static func cloudSyncPages(_ navigation: SettingsNavigationState) -> [(String, () async throws -> Void)] {
-        guard CloudSyncService.isAvailable else { return [] }
         let now = Date()
         let devices = [
             DeviceProfile(id: "1", name: "MacBook Pro", model: .mac, seen: now),
@@ -152,22 +151,32 @@ enum SettingsWindowCheck {
             DeviceProfile(id: "3", name: "iPad", model: .tablet, seen: now.addingTimeInterval(-40 * 86_400))
         ]
         let problems: [CloudStatus.Problem] = [
-            .noAccount, .restricted, .waitingForKey, .storageFull, .offline, .unavailable, .accountChanged, .dataDeleted
+            .noAccount, .restricted, .waitingForKey, .needsPairing, .claimChanged, .storageFull, .offline, .unavailable, .accountChanged, .dataDeleted
         ]
         let states: [(String, CloudStatus, [DeviceProfile])] = [
-            ("starting", .starting, []), ("sending", .sending(12), devices), ("up-to-date", .upToDate(now), devices)
+            ("starting", .starting, []), ("sending", .sending(12), devices), ("resealing", .resealing(120), devices), ("up-to-date", .upToDate(now), devices)
         ] + problems.map { ($0.rawValue, .problem($0), devices) }
         return states.map { name, status, devices in
             ("cloudSync-\(name)", {
                 navigation.open(.general)
                 try await settle(milliseconds: 100)
-                CloudSyncService.shared.show(status, devices: devices, nearby: ["2"])
+                CloudSyncService.shared.show(status, devices: devices, nearby: ["2": .network])
                 navigation.open(.cloudSync)
             })
-        } + [("cloudSync-off", {
-            CloudSyncService.shared.show(.off, devices: [], isOn: false)
-            navigation.open(.cloudSync)
-        })]
+        } + [
+            ("cloudSync-nearby", {
+                CloudSyncService.shared.show(.off, devices: devices, nearby: ["2": .bluetooth], isCloudOn: false, mode: nil)
+                navigation.open(.cloudSync)
+            }),
+            ("cloudSync-no-bluetooth", {
+                CloudSyncService.shared.show(.off, devices: devices, isCloudOn: false, mode: nil, bluetooth: .notAllowed)
+                navigation.open(.cloudSync)
+            }),
+            ("cloudSync-off", {
+                CloudSyncService.shared.show(.off, devices: [], isCloudOn: false, isNearbyOn: false, mode: nil)
+                navigation.open(.cloudSync)
+            })
+        ]
     }
 
     /// The statistics without a history, with one, and while the history is protected.

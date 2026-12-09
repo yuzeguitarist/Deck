@@ -10,7 +10,6 @@ import OSLog
 /// The zone is small and read directly with its own change token, so a message does not wait
 /// behind clips.
 public actor CloudRelay: RelayChannel {
-    static let zoneID = CKRecordZone.ID(zoneName: "Relay")
     private static let recordType = "Message"
     private static let lifetime: TimeInterval = 24 * 3600
     static let dateTolerance: TimeInterval = 2 * 24 * 3600
@@ -21,6 +20,7 @@ public actor CloudRelay: RelayChannel {
     private let receive: @Sendable (RelayMessage) async -> Void
     private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "relay")
 
+    private nonisolated var zoneID: CKRecordZone.ID { CloudZones(sealer.key.id).relay }
     private var token: CKServerChangeToken?
     private var loop: Task<Void, Never>?
     private var pace: RelayPace = .off
@@ -48,12 +48,12 @@ public actor CloudRelay: RelayChannel {
 
     public func send(_ message: RelayMessage) async throws {
         let name = name(of: message)
-        let record = CKRecord(recordType: Self.recordType, recordID: CKRecord.ID(recordName: name, zoneID: Self.zoneID))
+        let record = CKRecord(recordType: Self.recordType, recordID: CKRecord.ID(recordName: name, zoneID: zoneID))
         record["body"] = try sealer.seal(JSONEncoder().encode(message), as: name, for: .relay)
         do {
             try await save(record)
         } catch let error as CKError where error.code == .zoneNotFound {
-            _ = try await database.save(CKRecordZone(zoneID: Self.zoneID))
+            _ = try await database.save(CKRecordZone(zoneID: zoneID))
             try await save(record)
         }
     }
@@ -88,7 +88,7 @@ public actor CloudRelay: RelayChannel {
         do {
             var more = true
             while more {
-                let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token)
+                let page = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
                 token = page.changeToken
                 more = page.moreComing
                 let records = page.modificationResultsByID.values.compactMap { try? $0.get().record }
@@ -120,7 +120,7 @@ public actor CloudRelay: RelayChannel {
 
     /// Removes messages of the past days. The Mac does this now and then.
     public func sweep(now: Date = Date()) async {
-        guard let page = try? await database.recordZoneChanges(inZoneWith: Self.zoneID, since: nil) else { return }
+        guard let page = try? await database.recordZoneChanges(inZoneWith: zoneID, since: nil) else { return }
         let old = page.modificationResultsByID.filter { _, result in
             guard let date = (try? result.get())?.record.modificationDate else { return false }
             return now.timeIntervalSince(date) > Self.lifetime

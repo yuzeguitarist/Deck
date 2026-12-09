@@ -15,6 +15,7 @@ CONSTANTS
     MaxOps,         \* how many times people change the document
     Pruning,        \* TRUE: old tombstones are removed from the server
     Nearby,         \* TRUE: devices also hand documents to each other directly
+    Suites,         \* TRUE: devices get a newer Deck that seals records in a new way
     Bug             \* "none", or the name of a mistake that must be found
 
 Fields == {"content", "title"}
@@ -31,9 +32,13 @@ VARIABLES
     clock,          \* the hybrid clock, shared here: stamps only have to be unique and ordered
     ops,            \* how many changes people made
     horizon,        \* what was written at or before this stamp is old
-    truth           \* ghost: the join of everything that was ever written
+    truth,          \* ghost: the join of everything that was ever written
+    newer,          \* devices with the newer Deck
+    isNew,          \* whether the record is sealed in the new way
+    again           \* again[d]: the record is right, and device d would seal it in the new way
 
-vars == <<doc, dirty, base, flight, server, tags, cursor, copied, clock, ops, horizon, truth>>
+suites == <<newer, isNew, again>>
+vars == <<doc, dirty, base, flight, server, tags, cursor, copied, clock, ops, horizon, truth, newer, isNew, again>>
 
 ------------------------------------------------------------------------------
 (* The algebra: Document.swift *)
@@ -73,6 +78,9 @@ Init ==
     /\ ops = 0
     /\ horizon = 0
     /\ truth = Empty
+    /\ newer = {}
+    /\ isNew = FALSE
+    /\ again = [d \in Devices |-> FALSE]
 
 ------------------------------------------------------------------------------
 (* What people do: Replica.edit *)
@@ -84,7 +92,8 @@ Write(d, new) ==
     /\ doc' = [doc EXCEPT ![d] = new]
     /\ dirty' = [dirty EXCEPT ![d] = TRUE]
     /\ truth' = Join(truth, new)
-    /\ UNCHANGED <<base, flight, server, tags, cursor, horizon>>
+    /\ again' = [again EXCEPT ![d] = FALSE]
+    /\ UNCHANGED <<base, flight, server, tags, cursor, horizon, newer, isNew>>
 
 Copy(d) ==
     /\ Write(d, [doc[d] EXCEPT !.f["content"] = clock + 1])
@@ -104,28 +113,31 @@ Delete(d) ==
 (* Saving: CloudTransport.nextRecordZoneChangeBatch, then the server *)
 
 Send(d) ==
-    /\ dirty[d]
+    /\ dirty[d] \/ again[d]
     /\ flight[d].state = "idle"
     /\ flight' = [flight EXCEPT ![d] =
                     [NoFlight EXCEPT !.state = "sent", !.doc = doc[d], !.base = base[d]]]
-    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth>>
+    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth, suites>>
 
 ServerAccepts(d) ==
     /\ flight[d].state = "sent"
     /\ \/ flight[d].base = server.tag
        \/ Bug = "overwrite"
+       \/ Bug = "reseal-blind" /\ again[d]
     /\ tags' = tags + 1
     /\ server' = [doc |-> flight[d].doc, tag |-> tags + 1]
     /\ flight' = [flight EXCEPT ![d].state = "saved", ![d].tag = tags + 1]
-    /\ UNCHANGED <<doc, dirty, base, cursor, copied, clock, ops, horizon, truth>>
+    /\ isNew' = (d \in newer)
+    /\ UNCHANGED <<doc, dirty, base, cursor, copied, clock, ops, horizon, truth, newer, again>>
 
 ServerRefuses(d) ==
     /\ flight[d].state = "sent"
     /\ flight[d].base # server.tag
     /\ Bug # "overwrite"
+    /\ ~(Bug = "reseal-blind" /\ again[d])
     /\ flight' = [flight EXCEPT ![d] =
                     [@ EXCEPT !.state = "conflict", !.doc = server.doc, !.tag = server.tag]]
-    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth>>
+    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth, suites>>
 
 (* The answer comes: Replica.confirm. It counts only when no fetch came    *)
 (* between. Change tags have no order, so nothing else can tell an old     *)
@@ -140,8 +152,12 @@ Saved(d) ==
             /\ dirty' = [dirty EXCEPT ![d] =
                             IF Bug = "blind-ack" THEN FALSE ELSE doc[d] # flight[d].doc]
             /\ copied' = [copied EXCEPT ![d] = @ /\ doc[d] # flight[d].doc]
-       ELSE UNCHANGED <<base, dirty, copied>>
-    /\ UNCHANGED <<doc, server, tags, cursor, clock, ops, horizon, truth>>
+            /\ again' = [again EXCEPT ![d] = FALSE]
+       ELSE UNCHANGED <<base, dirty, copied, again>>
+    /\ UNCHANGED <<doc, server, tags, cursor, clock, ops, horizon, truth, newer, isNew>>
+
+(* What is left of a document whose record is gone: Replica.bury *)
+Buried(a) == [Empty EXCEPT !.del = IF Alive(a) THEN a.f["content"] ELSE a.del]
 
 (* Replica.merge. `tag` = 0 says that the record is gone. *)
 Absorb(d, new, tag) ==
@@ -151,15 +167,21 @@ Absorb(d, new, tag) ==
              /\ base' = [base EXCEPT ![d] = tag]
              /\ dirty' = [dirty EXCEPT ![d] = merged # new]
              /\ copied' = [copied EXCEPT ![d] = @ /\ merged # new]
+             /\ again' = [again EXCEPT ![d] = d \in newer /\ ~isNew /\ merged = new]
         ELSE (* Only old tombstones are removed. A clip that was copied since, *)
              (* or that is not old, was not meant: it stays and is sent again. *)
              /\ base' = [base EXCEPT ![d] = 0]
+             /\ again' = [again EXCEPT ![d] = FALSE]
              /\ IF \/ copied[d]
                    \/ base[d] = 0 /\ dirty[d]
                    \/ Alive(doc[d]) /\ doc[d].f["content"] > horizon /\ Bug # "trust-gone"
                 THEN /\ dirty' = [dirty EXCEPT ![d] = TRUE]
                      /\ UNCHANGED <<doc, copied>>
-                ELSE /\ doc' = [doc EXCEPT ![d] = Empty]
+                ELSE (* The floor stays, so that a device that was away for long   *)
+                     (* cannot bring back over a direct connection what was        *)
+                     (* deleted. A device that had not heard of the delete knows   *)
+                     (* only that it came after what it has.                       *)
+                     /\ doc' = [doc EXCEPT ![d] = IF Bug = "forget-floor" THEN Empty ELSE Buried(doc[d])]
                      /\ dirty' = [dirty EXCEPT ![d] = FALSE]
                      /\ copied' = [copied EXCEPT ![d] = FALSE]
 
@@ -168,15 +190,15 @@ Conflict(d) ==
     /\ flight' = [flight EXCEPT ![d] = NoFlight]
     /\ IF Counts(d)
        THEN Absorb(d, flight[d].doc, flight[d].tag)
-       ELSE UNCHANGED <<doc, dirty, base, copied>>
-    /\ UNCHANGED <<server, tags, cursor, clock, ops, horizon, truth>>
+       ELSE UNCHANGED <<doc, dirty, base, copied, again>>
+    /\ UNCHANGED <<server, tags, cursor, clock, ops, horizon, truth, newer, isNew>>
 
 (* The network or the app ends while a request is under way. Whether the  *)
 (* server had already saved it is not known.                               *)
 LoseAnswer(d) ==
     /\ flight[d].state # "idle"
     /\ flight' = [flight EXCEPT ![d] = NoFlight]
-    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth>>
+    /\ UNCHANGED <<doc, dirty, base, server, tags, cursor, copied, clock, ops, horizon, truth, suites>>
 
 ------------------------------------------------------------------------------
 (* Fetching: CloudTransport, fetchedRecordZoneChanges. The document and the *)
@@ -186,32 +208,38 @@ Fetch(d) ==
     /\ cursor' = [cursor EXCEPT ![d] = tags]
     /\ Absorb(d, server.doc, server.tag)
     /\ flight' = [flight EXCEPT ![d].stale = flight[d].state # "idle"]
-    /\ UNCHANGED <<server, tags, clock, ops, horizon, truth>>
+    /\ UNCHANGED <<server, tags, clock, ops, horizon, truth, newer, isNew>>
 
-(* NearbyLink: the other device still has to learn it from somewhere if    *)
-(* this one never comes back, so what is new is also marked as unsent.     *)
+Newest(a) == Max(a.del, Max(a.f["content"], a.f["title"]))
+
+(* Replica.receive: the server still has to learn it from somewhere if the *)
+(* other device never comes back, so what is new is also marked as unsent. *)
+(* An old delete of something that is not here has no record any more.     *)
 Hand(d, e) ==
-    /\ Nearby
-    /\ d # e
-    /\ ~Leq(doc[d], doc[e])
-    /\ doc' = [doc EXCEPT ![e] = Join(doc[e], doc[d])]
-    /\ dirty' = [dirty EXCEPT ![e] = TRUE]
-    /\ copied' = [copied EXCEPT ![e] = @ \/ copied[d]]
-    /\ UNCHANGED <<base, flight, server, tags, cursor, clock, ops, horizon, truth>>
+    LET joined == Join(doc[e], doc[d])
+        isBuried == /\ base[e] = 0 /\ ~dirty[e]
+                    /\ joined = [Empty EXCEPT !.del = joined.del] /\ joined.del <= horizon
+    IN  /\ Nearby
+        /\ d # e
+        /\ joined # doc[e]
+        /\ doc' = [doc EXCEPT ![e] = joined]
+        /\ dirty' = [dirty EXCEPT ![e] = ~isBuried]
+        /\ copied' = [copied EXCEPT ![e] =
+                        Alive(joined) /\ (@ \/ joined.f["content"] # doc[e].f["content"])]
+        /\ again' = [again EXCEPT ![e] = FALSE]
+        /\ UNCHANGED <<base, flight, server, tags, cursor, clock, ops, horizon, truth, newer, isNew>>
 
 (* Time goes by. *)
 Age ==
     /\ Pruning
     /\ horizon < clock
     /\ horizon' = horizon + 1
-    /\ UNCHANGED <<doc, dirty, base, flight, server, tags, cursor, copied, clock, ops, truth>>
+    /\ UNCHANGED <<doc, dirty, base, flight, server, tags, cursor, copied, clock, ops, truth, suites>>
 
 (* A tombstone that is old enough is removed: CloudLink.prune. The server   *)
 (* deletes by name and not by version, so it may remove a newer version    *)
 (* that device d does not know. That version is not old: d fetches before  *)
 (* it prunes.                                                              *)
-Newest(a) == Max(a.del, Max(a.f["content"], a.f["title"]))
-
 Prune(d) ==
     /\ Pruning
     /\ server.tag # 0
@@ -224,14 +252,23 @@ Prune(d) ==
     /\ flight[d].state = "idle"
     /\ tags' = tags + 1
     /\ server' = [doc |-> Empty, tag |-> 0]
-    /\ UNCHANGED <<doc, dirty, base, flight, cursor, copied, clock, ops, horizon, truth>>
+    /\ UNCHANGED <<doc, dirty, base, flight, cursor, copied, clock, ops, horizon, truth, suites>>
+
+(* Replica.adopt: what this device knows of the cloud is sealed in the old *)
+(* way, or somebody else has done it already. It finds out.                *)
+Update(d) ==
+    /\ Suites
+    /\ d \notin newer
+    /\ newer' = newer \cup {d}
+    /\ again' = [again EXCEPT ![d] = base[d] # 0 /\ ~dirty[d]]
+    /\ UNCHANGED <<doc, dirty, base, flight, server, tags, cursor, copied, clock, ops, horizon, truth, isNew>>
 
 ------------------------------------------------------------------------------
 System(d) == Send(d) \/ ServerAccepts(d) \/ ServerRefuses(d) \/ Saved(d) \/ Conflict(d) \/ Fetch(d)
 
 Next ==
     \/ \E d \in Devices : \/ Copy(d) \/ Rename(d) \/ Delete(d)
-                          \/ System(d) \/ LoseAnswer(d) \/ Prune(d)
+                          \/ System(d) \/ LoseAnswer(d) \/ Prune(d) \/ Update(d)
     \/ \E d, e \in Devices : Hand(d, e)
     \/ Age
 
@@ -273,7 +310,7 @@ CleanMeansSaved ==
     \A d \in Devices : (~Pruning /\ ~dirty[d]) => Leq(doc[d], server.doc)
 
 Quiet ==
-    /\ \A d \in Devices : ~dirty[d] /\ flight[d].state = "idle" /\ cursor[d] = tags
+    /\ \A d \in Devices : ~dirty[d] /\ ~again[d] /\ flight[d].state = "idle" /\ cursor[d] = tags
 
 (* When all is sent and fetched, all devices show the same.                *)
 Shown(a) == IF Alive(a) THEN a ELSE Empty
@@ -285,8 +322,13 @@ RecentStays ==
 
 (* A deleted clip does not come back by itself: when all is quiet, it is   *)
 (* there only if somebody copied it after the delete.                      *)
-NoResurrection ==
-    (Quiet /\ ~Pruning) => \A d \in Devices : Alive(doc[d]) <=> Alive(truth)
+NoResurrection == (Quiet /\ ~Alive(truth)) => \A d \in Devices : ~Alive(doc[d])
+
+(* And a clip that nobody deleted is there. *)
+AllThere == (Quiet /\ ~Pruning /\ Alive(truth)) => \A d \in Devices : Alive(doc[d])
+
+(* When all devices have the newer Deck, nothing is left in the old way.    *)
+AllSealedAgain == (Quiet /\ newer = Devices /\ server.tag # 0) => isNew
 
 ------------------------------------------------------------------------------
 (* What must happen in the end *)

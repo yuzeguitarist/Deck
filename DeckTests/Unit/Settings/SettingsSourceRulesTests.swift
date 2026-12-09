@@ -51,7 +51,7 @@ struct SettingsSourceRulesTests {
         "scriptPlugins": ["ScriptPluginsSettingsView.swift"],
         "cliBridge": ["CLIBridgeSettingsView.swift"],
         "orbit": ["OrbitSettingsView.swift"],
-        "cloudSync": ["CloudSyncSettingsView.swift", "RemoteAISettingsSection.swift"],
+        "cloudSync": ["CloudSyncSettingsView.swift", "NearbySyncSettingsSection.swift", "SyncDevicesSettingsSection.swift", "RemoteAISettingsSection.swift"],
         "lanSharing": ["LANSharingSettingsView.swift"]
     ]
 

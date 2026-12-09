@@ -225,6 +225,53 @@
         }
       }
     },
+    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。" : {
+      "comment" : "iCloud sync: what a new key means",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck erstellt einen neuen Schlüssel und verschlüsselt alle Inhalte in iCloud neu. Ausgewählte Geräte müssen innerhalb von 90 Tagen einmal in der Nähe dieses Mac sein. Andere Geräte müssen einen QR-Code scannen. Wenn Sie alle Geräte mit dem Schlüssel verlieren, kann niemand mehr die Inhalte in iCloud lesen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck creates a new key and encrypts everything in iCloud again. The devices you choose need to come near this Mac once within 90 days. Other devices need to scan a QR code. If you lose all devices that have the key, what’s in iCloud can’t be read anymore."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck crée une nouvelle clé et chiffre à nouveau tout ce qui se trouve dans iCloud. Les appareils choisis doivent se trouver une fois à proximité de ce Mac dans les 90 jours. Les autres appareils doivent scanner un code QR. Si vous perdez tous les appareils qui possèdent la clé, le contenu dans iCloud ne pourra plus être lu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck は新しいキーを作成し、iCloud 内のすべての内容を暗号化し直します。選択したデバイスは 90 日以内に一度この Mac の近くに置く必要があります。ほかのデバイスでは QR コードをスキャンする必要があります。キーを持つデバイスをすべて失うと、iCloud 内の内容は読み取れなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 새로운 키를 생성하고 iCloud에 있는 모든 내용을 다시 암호화합니다. 선택한 기기는 90일 이내에 한 번 이 Mac 근처에 있어야 합니다. 다른 기기는 QR 코드를 스캔해야 합니다. 키가 있는 기기를 모두 분실하면 iCloud에 있는 내용을 더 이상 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 會製作新密鑰，並重新加密 iCloud 中的所有內容。所選裝置需在 90 天內靠近此 Mac 一次。其他裝置需要掃描 QR 碼。如果你遺失了所有擁有密鑰的裝置，iCloud 中的內容將無法讀取。"
+          }
+        }
+      }
+    },
     "Deck 只读取这些 App 的数据，不会更改。" : {
       "comment" : "Import from other apps: their data stays as it is",
       "localizations" : {
@@ -362,6 +409,194 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 在這台 Mac 上找到其他 App 的剪貼板歷史。"
+          }
+        }
+      }
+    },
+    "Deck 无法使用蓝牙，仅通过局域网与附近的设备同步。在“隐私与安全性”中允许 Deck 使用蓝牙。" : {
+      "comment" : "Nearby sync: Bluetooth is not allowed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck darf Bluetooth nicht verwenden und synchronisiert Geräte in der Nähe nur über das lokale Netzwerk. Erlauben Sie Bluetooth für Deck unter „Datenschutz & Sicherheit“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck can’t use Bluetooth, so it syncs with nearby devices only over your local network. Allow Bluetooth for Deck in Privacy & Security."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck ne peut pas utiliser Bluetooth et se synchronise avec les appareils à proximité uniquement par le réseau local. Autorisez Bluetooth pour Deck dans « Confidentialité et sécurité »."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck は Bluetooth を使用できないため、ローカルネットワークでのみ近くのデバイスと同期します。「プライバシーとセキュリティ」で Deck に Bluetooth を許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 Bluetooth를 사용할 수 없어 로컬 네트워크로만 근처 기기와 동기화합니다. ‘개인정보 보호 및 보안’에서 Deck의 Bluetooth 사용을 허용하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 无法使用蓝牙，仅通过局域网与附近的设备同步。在“隐私与安全性”中允许 Deck 使用蓝牙。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 無法使用藍牙，僅透過區域網路與附近的裝置同步。在「隱私權與安全性」中允許 Deck 使用藍牙。"
+          }
+        }
+      }
+    },
+    "Deck 无法确认“%@”的身份，因此没有连接。如果你在该设备上重新安装了 Deck，请移除此设备，然后重新添加。" : {
+      "comment" : "Sync: a device has other keys than before",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck konnte die Identität von „%@“ nicht bestätigen und hat daher keine Verbindung hergestellt. Wenn Sie Deck auf diesem Gerät neu installiert haben, entfernen Sie es und fügen Sie es erneut hinzu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck couldn’t verify the identity of “%@”, so it didn’t connect. If you reinstalled Deck on that device, remove it, then add it again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck n’a pas pu vérifier l’identité de « %@ » et ne s’est donc pas connecté. Si vous avez réinstallé Deck sur cet appareil, retirez-le, puis ajoutez-le à nouveau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の本人確認ができなかったため、Deck は接続しませんでした。そのデバイスに Deck を再インストールした場合は、デバイスを削除してからもう一度追加してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 ‘%@’의 신원을 확인할 수 없어 연결하지 않았습니다. 해당 기기에 Deck을 다시 설치했다면 기기를 제거한 다음 다시 추가하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 无法确认“%@”的身份，因此没有连接。如果你在该设备上重新安装了 Deck，请移除此设备，然后重新添加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 無法確認「%@」的身分，因此沒有連線。如果你在該裝置上重新安裝了 Deck，請移除此裝置，然後重新加入。"
+          }
+        }
+      }
+    },
+    "iCloud 中的加密密钥被替换，而此 Mac 无法确认是由你的设备进行的。Deck 已停止上传，此 Mac 上的历史未受影响。请检查登录你的 Apple 账户的设备，然后关闭 iCloud 同步并重新打开。" : {
+      "comment" : "iCloud sync advice: somebody replaced the key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Schlüssel in iCloud wurde ersetzt, und dieser Mac kann nicht bestätigen, dass es eines Ihrer Geräte war. Deck lädt nichts mehr hoch. Der Verlauf auf diesem Mac ist nicht betroffen. Prüfen Sie, welche Geräte bei Ihrem Apple Account angemeldet sind, und schalten Sie die iCloud-Sync dann aus und wieder ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The encryption key in iCloud was replaced, and this Mac can’t confirm that one of your devices did it. Deck stopped uploading, and the history on this Mac isn’t affected. Check which devices are signed in to your Apple Account, then turn iCloud Sync off and on again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de chiffrement dans iCloud a été remplacée, et ce Mac ne peut pas confirmer que l’un de vos appareils en est à l’origine. Deck a cessé d’envoyer des données, et l’historique sur ce Mac n’est pas affecté. Vérifiez quels appareils sont connectés à votre compte Apple, puis désactivez et réactivez la synchronisation iCloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 内の暗号化キーが置き換えられましたが、あなたのデバイスによるものかどうかをこの Mac で確認できません。Deck はアップロードを停止しました。この Mac の履歴に影響はありません。Apple Account にサインインしているデバイスを確認してから、iCloud 同期をいったんオフにして、もう一度オンにしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud의 암호화 키가 교체되었으며, 사용자의 기기에서 교체한 것인지 이 Mac에서 확인할 수 없습니다. Deck이 업로드를 중단했으며 이 Mac의 기록에는 영향이 없습니다. Apple 계정으로 로그인한 기기를 확인한 다음 iCloud 동기화를 껐다가 다시 켜십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中的加密密钥被替换，而此 Mac 无法确认是由你的设备进行的。Deck 已停止上传，此 Mac 上的历史未受影响。请检查登录你的 Apple 账户的设备，然后关闭 iCloud 同步并重新打开。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中的加密密鑰被取代，而此 Mac 無法確認是由你的裝置進行的。Deck 已停止上傳，此 Mac 上的歷史未受影響。請檢查登入你的 Apple 帳號的裝置，然後關閉 iCloud 同步並重新打開。"
+          }
+        }
+      }
+    },
+    "iCloud 中的密钥已被替换" : {
+      "comment" : "iCloud sync status: somebody replaced the key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel in iCloud wurde ersetzt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key in iCloud was replaced"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé dans iCloud a été remplacée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 内のキーが置き換えられました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud의 키가 교체됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中的密钥已被替换"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 中的密鑰已被取代"
           }
         }
       }
@@ -1309,6 +1544,147 @@
         }
       }
     },
+    "与显示此配对码的设备同步？" : {
+      "comment" : "Pairing link: title",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit dem Gerät synchronisieren, das diesen Code anzeigt?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync with the Device That Shows This Pairing Code?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniser avec l’appareil qui affiche ce code de jumelage ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このペアリングコードを表示しているデバイスと同期しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 페어링 코드를 표시하는 기기와 동기화하겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与显示此配对码的设备同步？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與顯示此配對碼的裝置同步？"
+          }
+        }
+      }
+    },
+    "与附近的设备同步" : {
+      "comment" : "Nearby sync: switch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Geräten in der Nähe synchronisieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync with Nearby Devices"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchroniser avec les appareils à proximité"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近くのデバイスと同期"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "근처 기기와 동기화"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与附近的设备同步"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與附近的裝置同步"
+          }
+        }
+      }
+    },
+    "仅通过配对" : {
+      "comment" : "iCloud sync: devices get the key only by pairing",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur durch Koppeln"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only by Pairing"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uniquement par jumelage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングのみ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링으로만"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅通过配对"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅透過配對"
+          }
+        }
+      }
+    },
     "从其他 App 导入" : {
       "comment" : "Import the history of other clipboard apps",
       "localizations" : {
@@ -1446,6 +1822,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你可以隨時在設定中更改。"
+          }
+        }
+      }
+    },
+    "你选择了仅通过配对共享加密密钥。让此 Mac 靠近拥有密钥的设备，或在该设备上显示配对码，然后在此 Mac 上打开其链接。" : {
+      "comment" : "iCloud sync advice: the key comes only from another device",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie haben festgelegt, dass der Schlüssel nur durch Koppeln geteilt wird. Bringen Sie diesen Mac in die Nähe eines Geräts mit dem Schlüssel, oder zeigen Sie dort einen Kopplungscode an und öffnen Sie dessen Link auf diesem Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You chose to share the encryption key only by pairing. Bring this Mac near a device that has the key, or show a pairing code on that device and open its link on this Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez choisi de partager la clé de chiffrement uniquement par jumelage. Rapprochez ce Mac d’un appareil qui possède la clé, ou affichez un code de jumelage sur cet appareil et ouvrez son lien sur ce Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化キーをペアリングでのみ共有するように設定されています。この Mac をキーを持つデバイスの近くに置くか、そのデバイスでペアリングコードを表示し、この Mac でリンクを開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호화 키를 페어링으로만 공유하도록 선택했습니다. 이 Mac을 키가 있는 기기 근처에 두거나, 해당 기기에서 페어링 코드를 표시하고 이 Mac에서 링크를 여십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你选择了仅通过配对共享加密密钥。让此 Mac 靠近拥有密钥的设备，或在该设备上显示配对码，然后在此 Mac 上打开其链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你選擇了僅透過配對共享加密密鑰。讓此 Mac 靠近擁有密鑰的裝置，或在該裝置上顯示配對碼，然後在此 Mac 上打開其連結。"
+          }
+        }
+      }
+    },
+    "使用局域网和蓝牙，无需互联网" : {
+      "comment" : "Nearby sync: how it works",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Über das lokale Netzwerk und Bluetooth, ohne Internet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uses your local network and Bluetooth, without the internet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Par le réseau local et Bluetooth, sans Internet"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワークと Bluetooth を使用し、インターネットは不要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 네트워크와 Bluetooth를 사용하며 인터넷이 필요하지 않음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用局域网和蓝牙，无需互联网"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用區域網路和藍牙，無需網際網路"
           }
         }
       }
@@ -1638,6 +2108,147 @@
         }
       }
     },
+    "共享加密密钥" : {
+      "comment" : "iCloud sync: how devices get the key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel teilen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Encryption Key"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partager la clé de chiffrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化キーを共有"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호화 키 공유"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享加密密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享加密密鑰"
+          }
+        }
+      }
+    },
+    "创建新密钥" : {
+      "comment" : "iCloud sync: button that makes a new key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuen Schlüssel erstellen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create New Key"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Créer une nouvelle clé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいキーを作成"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로운 키 생성"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建新密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "製作新密鑰"
+          }
+        }
+      }
+    },
+    "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。" : {
+      "comment" : "Pairing link: what happens",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ihr Zwischenablageverlauf und Ihre Tags werden mit diesem Gerät synchronisiert, und „Mit Geräten in der Nähe synchronisieren“ wird eingeschaltet. Fahren Sie nur fort, wenn der Code auf Ihrem eigenen Gerät angezeigt wird."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your clipboard history and tags sync with that device, and Sync with Nearby Devices is turned on. Continue only if the code is shown on a device of your own."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre historique du presse-papiers et vos tags seront synchronisés avec cet appareil, et « Synchroniser avec les appareils à proximité » sera activé. Continuez uniquement si le code est affiché sur l’un de vos propres appareils."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボード履歴とタグがそのデバイスと同期され、「近くのデバイスと同期」がオンになります。コードが自分のデバイスに表示されている場合にのみ続けてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드 기록과 태그가 해당 기기와 동기화되고 ‘근처 기기와 동기화’가 켜집니다. 코드가 본인의 기기에 표시된 경우에만 계속하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剪貼板歷史和標籤會與該裝置同步，並打開「與附近的裝置同步」。僅當配對碼顯示在你自己的裝置上時才繼續。"
+          }
+        }
+      }
+    },
     "删除 %lld 项…" : {
       "comment" : "Context menu: delete the selected items, after a question",
       "localizations" : {
@@ -1728,6 +2339,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "剪貼板統計"
+          }
+        }
+      }
+    },
+    "同步" : {
+      "comment" : "Settings tab: Sync",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisierung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisation"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步"
           }
         }
       }
@@ -1916,6 +2574,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在任何 App 中顯示 Deck"
+          }
+        }
+      }
+    },
+    "在另一台设备上打开 Deck，然后扫描二维码" : {
+      "comment" : "Nearby sync: how to add a device",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnen Sie Deck auf dem anderen Gerät und scannen Sie den QR-Code"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Deck on your other device, then scan the QR code"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrez Deck sur l’autre appareil, puis scannez le code QR"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一方のデバイスで Deck を開き、QR コードをスキャンします"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기에서 Deck을 열고 QR 코드를 스캔하십시오"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在另一台设备上打开 Deck，然后扫描二维码"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在另一部裝置上打開 Deck，然後掃描 QR 碼"
           }
         }
       }
@@ -2249,6 +2954,100 @@
         }
       }
     },
+    "密钥仅在你的设备之间直接传输" : {
+      "comment" : "iCloud sync: the key goes only from device to device",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Schlüssel wird nur direkt zwischen Ihren Geräten übertragen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key goes only directly between your devices"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé est transmise uniquement directement entre vos appareils"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーはあなたのデバイス間でのみ直接転送されます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키는 사용자의 기기 간에만 직접 전송됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密钥仅在你的设备之间直接传输"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰僅在你的裝置之間直接傳輸"
+          }
+        }
+      }
+    },
+    "密钥会储存到 iCloud 钥匙串。登录你的 Apple 账户的设备会自动获得密钥。" : {
+      "comment" : "iCloud sync: what happens when the key goes into iCloud Keychain",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Schlüssel wird im iCloud-Schlüsselbund gespeichert. Geräte, die bei Ihrem Apple Account angemeldet sind, erhalten ihn automatisch."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key is saved to iCloud Keychain. Devices signed in to your Apple Account get it automatically."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé est enregistrée dans le trousseau iCloud. Les appareils connectés à votre compte Apple la reçoivent automatiquement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーは iCloud キーチェーンに保存されます。あなたの Apple Account にサインインしているデバイスは自動的にキーを取得します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키가 iCloud 키체인에 저장됩니다. 사용자의 Apple 계정으로 로그인한 기기는 자동으로 키를 받습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密钥会储存到 iCloud 钥匙串。登录你的 Apple 账户的设备会自动获得密钥。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密鑰會儲存到 iCloud 鑰匙圈。登入你的 Apple 帳號的裝置會自動取得密鑰。"
+          }
+        }
+      }
+    },
     "如果不保存，你更改的内容将会丢失。" : {
       "comment" : "Text editor: what happens to unsaved changes",
       "localizations" : {
@@ -2339,6 +3138,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "將 Deck 拖到列表中"
+          }
+        }
+      }
+    },
+    "局域网（连接方式）" : {
+      "comment" : "Sync: connected over the local network",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lokales Netzwerk"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Network"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Réseau local"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワーク"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 네트워크"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路"
           }
         }
       }
@@ -3203,6 +4049,100 @@
         }
       }
     },
+    "所有传输内容均经过加密。其他人无法识别你的设备。" : {
+      "comment" : "Nearby sync: what others see",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles wird verschlüsselt übertragen. Andere können Ihre Geräte nicht erkennen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything is encrypted in transit. Other people can’t identify your devices."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout est chiffré pendant le transfert. Les autres personnes ne peuvent pas identifier vos appareils."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "転送される内容はすべて暗号化されます。ほかの人があなたのデバイスを識別することはできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송되는 모든 내용은 암호화됩니다. 다른 사람은 사용자의 기기를 식별할 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有传输内容均经过加密。其他人无法识别你的设备。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有傳輸內容均經過加密。其他人無法識別你的裝置。"
+          }
+        }
+      }
+    },
+    "所有剪贴板历史都将从此 Mac 和与其同步的设备中删除。此操作无法撤销。" : {
+      "comment" : "Clear data confirmation message with sync",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der gesamte Zwischenablageverlauf wird von diesem Mac und den damit synchronisierten Geräten gelöscht. Diese Aktion kann nicht widerrufen werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All clipboard history will be deleted from this Mac and the devices that sync with it. You can’t undo this action."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout l’historique du presse-papiers sera supprimé de ce Mac et des appareils synchronisés avec lui. Cette action est irréversible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac と同期しているデバイスから、クリップボード履歴がすべて削除されます。この操作は取り消せません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac 및 동기화하는 기기에서 모든 클립보드 기록이 삭제됩니다. 이 작업은 실행 취소할 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有剪贴板历史都将从此 Mac 和与其同步的设备中删除。此操作无法撤销。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有剪貼板歷史都會從此 Mac 和與其同步的裝置中刪除。此操作無法還原。"
+          }
+        }
+      }
+    },
     "打开方式" : {
       "comment" : "Context menu: open an item in an app",
       "localizations" : {
@@ -3434,6 +4374,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "找不到圖片。"
+          }
+        }
+      }
+    },
+    "找不到显示配对码的设备。让两台设备彼此靠近，并保持配对码可见，然后重试。" : {
+      "comment" : "Pairing: the other device was not found",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Gerät, das den Code anzeigt, wurde nicht gefunden. Bringen Sie beide Geräte nah zueinander, lassen Sie den Code angezeigt und versuchen Sie es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device that shows the code wasn’t found. Bring both devices close together, keep the code visible, then try again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’appareil qui affiche le code est introuvable. Rapprochez les deux appareils, gardez le code affiché, puis réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを表示しているデバイスが見つかりませんでした。2 台のデバイスを近づけ、コードを表示したまま、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드를 표시하는 기기를 찾을 수 없습니다. 두 기기를 가까이 두고 코드를 표시한 상태에서 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到显示配对码的设备。让两台设备彼此靠近，并保持配对码可见，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到顯示配對碼的裝置。讓兩部裝置彼此靠近，並保持配對碼可見，然後再試一次。"
           }
         }
       }
@@ -3767,6 +4754,100 @@
         }
       }
     },
+    "无法更改加密密钥" : {
+      "comment" : "iCloud sync: the key could not be changed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel konnte nicht geändert werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Change the Encryption Key"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de modifier la clé de chiffrement"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化キーを変更できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호화 키를 변경할 수 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法更改加密密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法更改加密密鑰"
+          }
+        }
+      }
+    },
+    "无法添加设备" : {
+      "comment" : "Pairing link: failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerät konnte nicht hinzugefügt werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t Add the Device"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’ajouter l’appareil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスを追加できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기를 추가할 수 없음"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法添加设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法加入裝置"
+          }
+        }
+      }
+    },
     "无法渲染 Markdown" : {
       "comment" : "Markdown preview failed",
       "localizations" : {
@@ -4002,6 +5083,53 @@
         }
       }
     },
+    "更改" : {
+      "comment" : "Change button",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändern"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modifier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "변경"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改"
+          }
+        }
+      }
+    },
     "显示来自“%@”的记录" : {
       "comment" : "Context menu: show only the items copied from this app",
       "localizations" : {
@@ -4092,6 +5220,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新套件"
+          }
+        }
+      }
+    },
+    "更新此 Mac 上的 Deck，然后重试。" : {
+      "comment" : "Pairing: the code is from a newer Deck",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisieren Sie Deck auf diesem Mac und versuchen Sie es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Deck on this Mac, then try again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour Deck sur ce Mac, puis réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の Deck をアップデートしてから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 Deck을 업데이트한 다음 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此 Mac 上的 Deck，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此 Mac 上的 Deck，然後再試一次。"
           }
         }
       }
@@ -4237,6 +5412,53 @@
         }
       }
     },
+    "正在使用新密钥重新加密…" : {
+      "comment" : "iCloud sync status: sealing everything with a new key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird mit neuem Schlüssel verschlüsselt …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypting with the new key…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiffrement avec la nouvelle clé…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいキーで暗号化中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로운 키로 암호화 중…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在使用新密钥重新加密…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在使用新密鑰重新加密⋯"
+          }
+        }
+      }
+    },
     "正在查找…" : {
       "comment" : "Import: looking for other clipboard apps",
       "localizations" : {
@@ -4327,6 +5549,241 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台 Mac 上的 App"
+          }
+        }
+      }
+    },
+    "此 Mac 使用自己的 AI 账户回复，提问和回复在你的设备之间加密传输。删除内容前，会在 iPhone 上请求确认。" : {
+      "comment" : "AI on iPhone: how it works",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac antwortet mit seinen eigenen KI-Konten. Fragen und Antworten werden verschlüsselt zwischen Ihren Geräten übertragen. Bevor etwas gelöscht wird, müssen Sie es auf dem iPhone bestätigen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac responds with its own AI accounts, and questions and responses are sent encrypted between your devices. Before anything is deleted, you’re asked to confirm on iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac répond avec ses propres comptes IA, et les questions et réponses sont transmises chiffrées entre vos appareils. Avant toute suppression, une confirmation est demandée sur l’iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac が自身の AI アカウントで回答し、質問と回答は暗号化されてデバイス間で送信されます。何かを削除する前に、iPhone で確認が求められます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac이 자체 AI 계정으로 답변하며, 질문과 답변은 암호화되어 기기 간에 전송됩니다. 항목을 삭제하기 전에 iPhone에서 확인을 요청합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 使用自己的 AI 账户回复，提问和回复在你的设备之间加密传输。删除内容前，会在 iPhone 上请求确认。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 使用自己的 AI 帳號回覆，提問和回覆在你的裝置之間加密傳輸。刪除內容前，會在 iPhone 上要求確認。"
+          }
+        }
+      }
+    },
+    "此二维码只能使用一次，并在 5 分钟后更新。请勿分享。" : {
+      "comment" : "Nearby sync: about the code",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser QR-Code kann nur einmal verwendet werden und wird nach 5 Minuten erneuert. Teilen Sie ihn nicht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This QR code works once and is replaced after 5 minutes. Don’t share it."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce code QR ne peut être utilisé qu’une fois et est remplacé au bout de 5 minutes. Ne le partagez pas."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この QR コードは 1 回だけ使用でき、5 分後に更新されます。共有しないでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 QR 코드는 한 번만 사용할 수 있으며 5분 후에 바뀝니다. 공유하지 마십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此二维码只能使用一次，并在 5 分钟后更新。请勿分享。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 QR 碼只能使用一次，並會在 5 分鐘後更新。請勿分享。"
+          }
+        }
+      }
+    },
+    "此设备会保留已同步的内容。如果它仍使用你的 iCloud 同步，则会重新出现。" : {
+      "comment" : "Sync: what happens when a device is removed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Gerät behält, was bereits synchronisiert wurde. Wenn es weiterhin über Ihr iCloud synchronisiert, wird es wieder angezeigt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device keeps what has already synced. If it still syncs through your iCloud, it will appear again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’appareil conserve ce qui est déjà synchronisé. S’il se synchronise encore avec votre iCloud, il réapparaîtra."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスには同期済みの内容が残ります。まだあなたの iCloud で同期している場合は、再び表示されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에는 이미 동기화된 내용이 남습니다. 계속 사용자의 iCloud로 동기화하면 다시 나타납니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备会保留已同步的内容。如果它仍使用你的 iCloud 同步，则会重新出现。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置會保留已同步的內容。如果它仍使用你的 iCloud 同步，則會重新出現。"
+          }
+        }
+      }
+    },
+    "此设备会保留已同步的内容。已配对的设备共用一个密钥，因此你需要重新添加其他已配对的设备。" : {
+      "comment" : "Sync: what happens when a paired device is removed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Gerät behält, was bereits synchronisiert wurde. Gekoppelte Geräte verwenden einen gemeinsamen Schlüssel, daher müssen Sie die anderen gekoppelten Geräte erneut hinzufügen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device keeps what has already synced. Paired devices share one key, so you’ll need to add your other paired devices again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’appareil conserve ce qui est déjà synchronisé. Les appareils jumelés partagent une même clé ; vous devrez donc ajouter à nouveau les autres appareils jumelés."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスには同期済みの内容が残ります。ペアリングしたデバイスは 1 つのキーを共有しているため、ほかのペアリング済みデバイスをもう一度追加する必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기에는 이미 동기화된 내용이 남습니다. 페어링된 기기는 하나의 키를 공유하므로 다른 페어링된 기기를 다시 추가해야 합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备会保留已同步的内容。已配对的设备共用一个密钥，因此你需要重新添加其他已配对的设备。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此裝置會保留已同步的內容。已配對的裝置共用一個密鑰，因此你需要重新加入其他已配對的裝置。"
+          }
+        }
+      }
+    },
+    "此配对码已失效。在另一台设备上显示新的配对码，然后重试。" : {
+      "comment" : "Pairing: the code was used or is too old",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Kopplungscode ist nicht mehr gültig. Zeigen Sie auf dem anderen Gerät einen neuen an und versuchen Sie es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This pairing code is no longer valid. Show a new one on your other device, then try again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce code de jumelage n’est plus valide. Affichez-en un nouveau sur l’autre appareil, puis réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このペアリングコードは無効になりました。もう一方のデバイスで新しいコードを表示してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 페어링 코드는 더 이상 유효하지 않습니다. 다른 기기에서 새로운 코드를 표시한 다음 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配对码已失效。在另一台设备上显示新的配对码，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配對碼已失效。在另一部裝置上顯示新的配對碼，然後再試一次。"
           }
         }
       }
@@ -4562,6 +6019,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "直接貼到其他 App"
+          }
+        }
+      }
+    },
+    "移除“%@”？" : {
+      "comment" : "Sync: title before a device is removed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ entfernen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer « %@ » ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”を削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’을(를) 제거하겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除“%@”？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除「%@」？"
+          }
+        }
+      }
+    },
+    "移除…" : {
+      "comment" : "Sync: remove a device",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "削除…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제거…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除…"
           }
         }
       }
@@ -4895,6 +6446,53 @@
         }
       }
     },
+    "自动共享加密密钥？" : {
+      "comment" : "iCloud sync: title before the key goes into iCloud Keychain",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüssel automatisch teilen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share the Encryption Key Automatically?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partager automatiquement la clé de chiffrement ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暗号化キーを自動的に共有しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호화 키를 자동으로 공유하겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动共享加密密钥？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動共享加密密鑰？"
+          }
+        }
+      }
+    },
     "编辑文本" : {
       "comment" : "Shortcuts: edit the text of an item",
       "localizations" : {
@@ -5032,6 +6630,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動刪除較早的記錄"
+          }
+        }
+      }
+    },
+    "自动（共享密钥）" : {
+      "comment" : "iCloud sync: devices get the key automatically",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatique"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動"
           }
         }
       }
@@ -5220,6 +6865,100 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "若要直接貼到其他 App，請允許 Deck"
+          }
+        }
+      }
+    },
+    "蓝牙" : {
+      "comment" : "Sync: connected over Bluetooth",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "藍牙"
+          }
+        }
+      }
+    },
+    "蓝牙已关闭。Deck 仅通过局域网与附近的设备同步。" : {
+      "comment" : "Nearby sync: Bluetooth is off",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth ist deaktiviert. Deck synchronisiert Geräte in der Nähe nur über das lokale Netzwerk."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth is off. Deck syncs with nearby devices only over your local network."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth est désactivé. Deck se synchronise avec les appareils à proximité uniquement par le réseau local."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth がオフです。Deck はローカルネットワークでのみ近くのデバイスと同期します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth가 꺼져 있습니다. Deck은 로컬 네트워크로만 근처 기기와 동기화합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙已关闭。Deck 仅通过局域网与附近的设备同步。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "藍牙已關閉。Deck 僅透過區域網路與附近的裝置同步。"
           }
         }
       }
@@ -5647,6 +7386,147 @@
         }
       }
     },
+    "连接到互联网，然后重试。" : {
+      "comment" : "iCloud sync: why the key could not be changed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stellen Sie eine Internetverbindung her und versuchen Sie es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to the internet, then try again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectez-vous à Internet, puis réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インターネットに接続してから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "인터넷에 연결한 다음 다시 시도하십시오."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接到互联网，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線到網際網路，然後再試一次。"
+          }
+        }
+      }
+    },
+    "选择获得新密钥的设备" : {
+      "comment" : "iCloud sync: who gets the new key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geräte für den neuen Schlüssel auswählen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the Devices That Get the New Key"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez les appareils qui reçoivent la nouvelle clé"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいキーを受け取るデバイスを選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새로운 키를 받을 기기 선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择获得新密钥的设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇取得新密鑰的裝置"
+          }
+        }
+      }
+    },
+    "通过 iCloud 钥匙串" : {
+      "comment" : "iCloud sync: the key goes through iCloud Keychain",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Über den iCloud-Schlüsselbund"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Through iCloud Keychain"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Par le trousseau iCloud"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud キーチェーン経由"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 키체인 사용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 iCloud 钥匙串"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "透過 iCloud 鑰匙圈"
+          }
+        }
+      }
+    },
     "此记录可能已被删除。" : {
       "comment" : "Text editor: why the text could not be saved",
       "localizations" : {
@@ -5925,6 +7805,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要「%@」權限"
+          }
+        }
+      }
+    },
+    "需要配对" : {
+      "comment" : "iCloud sync status: the key comes only from another device",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koppeln erforderlich"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pairing required"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jumelage nécessaire"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングが必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 필요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要配对"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要配對"
           }
         }
       }
@@ -52583,7 +54510,7 @@
       }
     },
     "显示二维码" : {
-      "comment" : "Context menu: show QR code",
+      "comment" : "Nearby sync: button that shows the code",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -52612,7 +54539,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "QR 코드 표시"
+            "value" : "QR 코드 보기"
           }
         },
         "zh-Hans" : {
@@ -80120,100 +82047,6 @@
         }
       }
     },
-    "所有剪贴板历史都将从此 Mac 和通过 iCloud 同步的设备中删除。此操作无法撤销。" : {
-      "comment" : "Clear data confirmation message with iCloud sync",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der gesamte Zwischenablageverlauf wird von diesem Mac und den über iCloud synchronisierten Geräten gelöscht. Diese Aktion kann nicht widerrufen werden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "All clipboard history will be deleted from this Mac and the devices that sync with it through iCloud. You can’t undo this action."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tout l’historique du presse-papiers sera supprimé de ce Mac et des appareils synchronisés avec iCloud. Cette action est irréversible."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac と iCloud で同期しているデバイスから、クリップボード履歴がすべて削除されます。この操作は取り消せません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac 및 iCloud로 동기화하는 기기에서 모든 클립보드 기록이 삭제됩니다. 이 작업은 실행 취소할 수 없습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "所有剪贴板历史都将从此 Mac 和通过 iCloud 同步的设备中删除。此操作无法撤销。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "所有剪貼板歷史都會從此 Mac 和透過 iCloud 同步的裝置中刪除。此操作無法還原。"
-          }
-        }
-      }
-    },
-    "在附近" : {
-      "comment" : "iCloud sync: a device that is connected directly",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In der Nähe"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nearby"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "À proximité"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "近くにあります"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "근처에 있음"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在附近"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在附近"
-          }
-        }
-      }
-    },
     "Apple 账户已更改" : {
       "comment" : "iCloud sync status: another account",
       "localizations" : {
@@ -80398,53 +82231,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 在 iCloud 中的資料已在系統設定中刪除，同步已停止。此 Mac 上的歷史未受影響。若要繼續同步，請關閉 iCloud 同步，然後重新打開。"
-          }
-        }
-      }
-    },
-    "此 Mac 使用自己的 AI 账户回复，提问和回复通过你的 iCloud 加密传输。删除内容前，会在 iPhone 上请求确认。" : {
-      "comment" : "AI on iPhone: how it works",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieser Mac antwortet mit seinen eigenen KI-Konten. Fragen und Antworten werden verschlüsselt über iCloud übertragen. Bevor etwas gelöscht wird, müssen Sie es auf dem iPhone bestätigen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac responds with its own AI accounts, and questions and responses are sent encrypted through your iCloud. Before anything is deleted, you’re asked to confirm on iPhone."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ce Mac répond avec ses propres comptes IA, et les questions et réponses sont transmises chiffrées via votre iCloud. Avant toute suppression, une confirmation est demandée sur l’iPhone."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac が自身の AI アカウントで回答し、質問と回答は暗号化されて iCloud 経由で送信されます。何かを削除する前に、iPhone で確認が求められます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac이 자체 AI 계정으로 답변하며, 질문과 답변은 암호화되어 iCloud를 통해 전송됩니다. 항목을 삭제하기 전에 iPhone에서 확인을 요청합니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac 使用自己的 AI 账户回复，提问和回复通过你的 iCloud 加密传输。删除内容前，会在 iPhone 上请求确认。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此 Mac 使用自己的 AI 帳號回覆，提問和回覆透過你的 iCloud 加密傳輸。刪除內容前，會在 iPhone 上要求確認。"
           }
         }
       }

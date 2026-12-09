@@ -11,7 +11,8 @@ public struct KeychainError: Error {
 /// keys, and with them nothing that Deck puts into iCloud.
 ///
 /// Every key is an item of its own under its own id and is never changed. Two devices that
-/// make a key at the same time therefore cannot overwrite each other.
+/// make a key at the same time therefore cannot overwrite each other. A key is removed when nothing is
+/// sealed with it any more.
 public struct KeychainKeyStore: KeyStore {
     private let service: String
     private let group: String?
@@ -51,6 +52,13 @@ public struct KeychainKeyStore: KeyStore {
             else { return nil }
             return key
         }
+    }
+
+    public func remove(_ id: VaultKey.ID) throws {
+        var item = query
+        item[kSecAttrAccount] = id
+        let status = SecItemDelete(item as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
     }
 
     public func add(_ key: VaultKey) throws {

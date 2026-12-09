@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the model checker on every configuration of this folder, or on the ones named.
 # A configuration named *-bug-* contains a mistake on purpose and has to fail.
+# Outside of CI it takes four cores at the lowest priority. TLC_WORKERS changes the number.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -8,6 +9,13 @@ VERSION=1.8.0
 SHA256=28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
 CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
 JAR="$CACHE/tla2tools-$VERSION.jar"
+
+if [ -n "${CI:-}" ]; then
+    WORKERS=auto
+else
+    WORKERS=4
+    renice -n 19 -p $$ > /dev/null
+fi
 
 mkdir -p "$CACHE"
 if [ ! -f "$JAR" ]; then
@@ -26,11 +34,11 @@ for config in "$@"; do
     module="${name%%-*}"
     log="$WORK/$name.log"
     started=$SECONDS
-    if java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers "${TLC_WORKERS:-auto}" -noGenerateSpecTE \
+    if java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers "${TLC_WORKERS:-$WORKERS}" -noGenerateSpecTE \
         -metadir "$WORK/$name" -config "$name.cfg" "$module.tla" > "$log" 2>&1; then
         verdict=holds
-    elif grep -qE 'is violated|properties were violated' "$log"; then
-        verdict="violates $(grep -oE '(Invariant|Action property|Property) [A-Za-z]+|Temporal properties' "$log" | head -1)"
+    elif grep -qE 'is violated|was violated|properties were violated' "$log"; then
+        verdict="violates $(grep -oE '(Invariant|Action property|Temporal property|Property) [A-Za-z]+|Temporal properties' "$log" | head -1)"
     else
         verdict=broken
     fi

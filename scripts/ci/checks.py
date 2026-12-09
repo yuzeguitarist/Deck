@@ -45,6 +45,7 @@ CHECKS = {
     "ai-providers": ["Deck/Core/AI/", "Deck/Features/AI/", "DeckTests/Integration/AIProviders/", "DeckTests/Integration/Agents/"],
     "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
     "sync-models": ["DeckSync/Spec/"],
+    "sync-upstream": ["DeckSync/Sources/DeckPQ/upstream/"],
     "swift-fuzz": ["Deck/Core/Support/", "Deck/Core/Text/", "verification/fuzz-finding.sh", "verification/swift-fuzz/"],
     "rust-formatting": DECKCLIP,
     "rust-clippy": DECKCLIP,

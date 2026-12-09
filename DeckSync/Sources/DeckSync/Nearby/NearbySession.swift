@@ -3,51 +3,62 @@
 import CryptoKit
 import Foundation
 
-/// Protects one connection between two devices that have the same vault key.
+/// Protects the frames of one connection after `NearbyHandshake`.
 ///
-/// Both sides send a random number first. The keys of the connection come from the vault key
-/// and both numbers, one for each direction, and every frame has the next counter. A frame
-/// that is repeated, left out, turned around or from another connection does not open.
-struct NearbySession {
-    static let greetingLength = 32
-    static let frameLimit = 8 * 1024 * 1024
+/// Each direction has a chain of keys. A frame takes the next key and the one before is dropped, so
+/// somebody who gets into a device cannot open what it received earlier on the same connection. A
+/// frame that is repeated, left out, turned around or from another connection does not open.
+struct NearbySession: Sendable {
+    /// Stands for everything that was said at the beginning of this connection, and so for the
+    /// connection itself.
+    let transcript: Data
+    /// What a frame is longer than its content.
+    var overhead: Int { suite.cipher.overhead }
+    private let suite: Suite
+    private var sending: Chain
+    private var receiving: Chain
 
-    private let sending: SymmetricKey
-    private let receiving: SymmetricKey
-    private var sent: UInt64 = 0
-    private var received: UInt64 = 0
-
-    init(key: VaultKey, mine: Data, theirs: Data, isCaller: Bool) {
-        let salt = isCaller ? mine + theirs : theirs + mine
-        let secret = key.derive(.nearby, salt: salt)
-        func side(_ name: String) -> SymmetricKey {
-            HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, info: Data("deck.v1.nearby.\(name)".utf8), outputByteCount: 32)
-        }
-        (sending, receiving) = isCaller ? (side("caller"), side("host")) : (side("host"), side("caller"))
-    }
-
-    static func greeting() -> Data {
-        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    /// - Parameter root: The secret of this connection.
+    init(_ suite: Suite, root: SymmetricKey, transcript: Data, isCaller: Bool) {
+        func chain(_ side: String) -> Chain { Chain(key: suite.derivation.expand(root, suite.label(side) + transcript, count: 32)) }
+        self.suite = suite
+        self.transcript = transcript
+        (sending, receiving) = isCaller ? (chain("caller"), chain("host")) : (chain("host"), chain("caller"))
     }
 
     mutating func seal(_ plain: Data) throws -> Data {
-        let box = try AES.GCM.seal(plain, using: sending, nonce: Self.nonce(sent))
-        sent += 1
-        return box.ciphertext + box.tag
+        let frame = try suite.cipher.seal(plain, sending.message(suite), nonce: Chain.nonce(suite, sending.count), authenticating: Data())
+        sending.advance(suite)
+        return frame
     }
 
     mutating func open(_ frame: Data) throws -> Data {
-        guard frame.count >= 16 else { throw SealError.malformed }
-        let nonce = try Self.nonce(received)
-        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: frame.dropLast(16), tag: frame.suffix(16))
-        let plain = try AES.GCM.open(box, using: receiving)
-        received += 1
+        let plain = try open(frame, number: receiving.count)
+        receiving.advance(suite)
         return plain
     }
 
-    private static func nonce(_ counter: UInt64) throws -> AES.GCM.Nonce {
-        var bytes = Data(count: 4)
-        withUnsafeBytes(of: counter.bigEndian) { bytes.append(contentsOf: $0) }
-        return try AES.GCM.Nonce(data: bytes)
+    /// Tries the key that is in memory now.
+    func open(_ frame: Data, number: UInt64) throws -> Data {
+        try suite.cipher.open(frame, receiving.message(suite), nonce: Chain.nonce(suite, number), authenticating: Data())
+    }
+
+    private struct Chain {
+        private var key: SymmetricKey
+        private(set) var count: UInt64 = 0
+
+        init(key: SymmetricKey) { self.key = key }
+
+        func message(_ suite: Suite) -> SymmetricKey { suite.derivation.expand(key, suite.label("message"), count: 32) }
+
+        /// Every key is for one frame. The number of the frame is in the nonce as well.
+        static func nonce(_ suite: Suite, _ number: UInt64) -> Data {
+            Data(count: suite.cipher.nonceLength - 8) + withUnsafeBytes(of: number.bigEndian) { Data($0) }
+        }
+
+        mutating func advance(_ suite: Suite) {
+            key = suite.derivation.expand(key, suite.label("next message"), count: 32)
+            count += 1
+        }
     }
 }
