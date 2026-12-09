@@ -282,6 +282,8 @@ final class CloudSyncService {
         guard connection?.cloud != nil else { return }
         // The link is off for a moment when it changes its key.
         self.status = status == .off ? .starting : status
+        // A device that came near while iCloud was starting was left to iCloud.
+        if case .problem = status { joinNearby() }
         Task {
             guard let connection, let cloud = connection.cloud else { return }
             mode = await cloud.mode
