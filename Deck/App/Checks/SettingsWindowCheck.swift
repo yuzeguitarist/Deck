@@ -179,13 +179,20 @@ enum SettingsWindowCheck {
         ] + keyGuestPages(navigation, devices + [DeviceProfile(id: "4", name: "Mac mini", model: .mac, seen: now)])
     }
 
-    /// The choice of who gets the new key: this Mac has met only the iPhone, and without nearby sync nobody.
+    /// The choice of who gets the new key: this Mac has met only the iPhone, nearby sync is off, and the Mac has not
+    /// answered yet.
     private static func keyGuestPages(_ navigation: SettingsNavigationState, _ devices: [DeviceProfile]) -> [(String, () async throws -> Void)] {
-        [("cloudSync-key-guests", true), ("cloudSync-key-guests-no-nearby", false)].map { name, isNearbyOn in
+        let states: [(String, isNearbyOn: Bool, nearby: [String: NearbyWay], guests: Set<String>, isAsking: Bool)] = [
+            ("cloudSync-key-guests", true, ["2": .network], ["2"], false),
+            ("cloudSync-key-guests-no-nearby", false, ["2": .network], ["2"], false),
+            ("cloudSync-key-guests-asking", true, ["2": .network], ["2"], true)
+        ]
+        return states.map { name, isNearbyOn, nearby, guests, isAsking in
             (name, {
                 navigation.open(.general)
                 try await settle(milliseconds: 100)
-                CloudSyncService.shared.show(.upToDate(Date()), devices: devices, nearby: ["2": .network], isNearbyOn: isNearbyOn, keyGuests: ["2"])
+                CloudSyncService.shared.show(
+                    .upToDate(Date()), devices: devices, nearby: nearby, isNearbyOn: isNearbyOn, keyGuests: guests, isAskingForKeyGuests: isAsking)
                 navigation.open(.cloudSync)
             })
         }

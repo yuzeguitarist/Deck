@@ -648,6 +648,15 @@ final class CloudSyncCheck {
         await service.settle()
         guard let replica = service.debugReplica else { throw Failure(description: "the service has no replica") }
         try await expect(try await replica.documents(.clip).isEmpty, "the history was read before a device came near")
+        // Without iCloud the key cannot change, and the settings say so.
+        let isRefused: Bool
+        do {
+            try await service.setMode(.pairedOnly)
+            isRefused = false
+        } catch {
+            isRefused = true
+        }
+        try await expect(isRefused, "changing the key without iCloud did nothing and said nothing")
 
         let other = try Replica(path: ":memory:", device: 3)
         let picture = ClipPayload(data: Self.png(side: 300))

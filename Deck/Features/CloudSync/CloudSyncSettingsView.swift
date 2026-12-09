@@ -118,7 +118,7 @@ struct CloudSyncSettingsView: View {
 
 /// Who gets the new key of iCloud without scanning a code. Only devices that this Mac has met can get it from
 /// this Mac, and none without nearby sync. What the section shows is asked once, and again when nearby sync is
-/// switched.
+/// switched. Until the answer is there, the key cannot be made.
 private struct KeyGuestsSection: View {
     let cancel: () -> Void
     let change: (Set<String>) -> Void
@@ -174,14 +174,21 @@ private struct KeyGuestsSection: View {
                 HStack(spacing: 8) {
                     Button(NSLocalizedString("取消", comment: "Cancel"), action: cancel)
                         .buttonStyle(SettingsButtonStyle())
-                    Button(NSLocalizedString("创建新密钥", comment: "iCloud sync: button that makes a new key")) {
-                        if let choice { change(choice.guests.subtracting(left)) }
+                    // Only once it is known who gets the key, and sync has opened again after nearby sync was switched.
+                    if let choice, service.status != .starting {
+                        Button(NSLocalizedString("创建新密钥", comment: "iCloud sync: button that makes a new key")) {
+                            change(choice.guests.subtracting(left))
+                        }
+                        .buttonStyle(SettingsButtonStyle(role: .primary))
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
                     }
-                    .buttonStyle(SettingsButtonStyle(role: .primary))
                 }
             }
         }
         .task(id: service.isNearbyOn) {
+            choice = nil
             let others = service.devices.filter { $0.id != service.thisDevice }
             let isNearbyOn = service.isNearbyOn
             let guests = isNearbyOn ? await service.keyGuests(among: Set(others.map(\.id))) : []
