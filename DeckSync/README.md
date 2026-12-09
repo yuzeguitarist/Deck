@@ -5,7 +5,7 @@ of them is special.
 
 | Folder in `Sources/DeckSync/` | Contents |
 |---|---|
-| `Documents/` | The unit of sync and its merge rule, the clock, and the typed views of clips, tags and devices |
+| `Documents/` | The unit of sync and its merge rule, the clock, the typed views of clips, tags and devices, and originals in memory or in files |
 | `Wire/` | The binary format |
 | `Crypto/` | Algorithms, the suites that they form, and which of them are in use |
 | `Vault/` | The key of a person's iCloud, sealing, and how several devices come to one key |
@@ -42,7 +42,8 @@ send, the other device first gets eight bytes for each version and picks those t
 | Carried by | TCP | An L2CAP channel without pairing |
 | Who calls | Of two devices the one with the smaller random name | An iPhone or iPad calls Macs. Of two Macs the one with the smaller name |
 | One frame | 64 KB | 4 KB |
-| Largest original of a clip | 45 MB, as in iCloud | 2 MB |
+| Largest original of a clip | 2 GB, as in iCloud | 2 MB |
+| An original that was cut off | Goes on from where it was, when the same device gives it again | The same |
 | Largest document while iCloud works | No limit | 16 KB |
 
 Names on the network and all ids over Bluetooth come from a shared secret and the day. Others see
@@ -60,7 +61,7 @@ was paired, or for one connection the secret of a pairing code.
 
 | | From | Contents |
 |---|---|---|
-| 1 Call | Caller | Version 3, its suites, 32 random bytes, tags of secrets that it keeps for known devices filled up with random ones, a code under the shared secret for each hash function |
+| 1 Call | Caller | Version 4, its suites, 32 random bytes, tags of secrets that it keeps for known devices filled up with random ones, a code under the shared secret for each hash function |
 | 2 Answer | Host | Its suites, the chosen one, 32 random bytes, which tag it knows or none, a code over 1 and 2 |
 | 3 Offer | Caller | A new public key for each key agreement of the suite, a code over 1 to 3 |
 | 4 Accepted | Host | A ciphertext for each, a code over 1 to 4 |
@@ -132,11 +133,19 @@ the strongest suite that both have, and both work that out from the lists of 1 a
 
 | Field of a record | What can be seen |
 |---|---|
-| Record name | An HMAC. It is the same on all devices and does not lead back to the content. |
-| `body` | Version, suite, id of the key, a random nonce and ciphertext, padded to one of a few lengths |
+| Record name | An HMAC. It is the same on all devices and does not lead back to the content. That of a part of an original is made of the clip, the stamp of the copy and the number of the part. |
+| `body` | Version, suite, id of the key, a random nonce and ciphertext, padded to one of a few lengths. All parts of an original but the last have the same length. |
 | `suite` of a `Blob` | The same number as in `body` |
-| Record type | `Sealed`, `Blob`, `Message` or `Vault` |
+| Record type | `Sealed`, `Blob` for each part of an original, `Message` or `Vault` |
 | `body` of the record `claim` | Which key counts, how devices get it, which older ones still have zones, and how often that changed. Keys are named by a hash. |
+
+An original of up to 2 GB is a row of parts of 16 MiB, each sealed on its own under its own name, so that it
+cannot be moved to another place, copy or clip. A device saves the parts in order, two at a time, and
+counts in the replica how many iCloud has. An upload that was cut goes on from there, and a download goes on
+from the parts that its file has. A reader takes the parts of another device while that one still sends
+them. When iCloud has no room for an original, only originals of that size or larger wait, for an hour or
+until iCloud takes another one. Originals over 100 MB wait while the app says that the network is
+constrained, as in Low Data Mode.
 
 Every key has zones of its own. There are two ways for a device to get the key:
 
@@ -192,7 +201,8 @@ Limits:
   slhdsa-c calls itself work in progress and not for production, and PQCrypto-LWEKE was made for
   experiments. Both give the official known answers. Nobody outside has reviewed how Deck puts all of
   this together.
-- Time and size of what is sent can be seen, the size only roughly.
+- Time and size of what is sent can be seen, the size only roughly: that of an original in steps of 16 MiB and
+  a padded rest.
 - Whoever controls the database in iCloud can delete records, hold them back, and show a device an older
   state. Older documents do not undo newer ones, and a device notices an older claim than the one that it
   knows. A device that was away may not hear of a change for as long as they like, and a new one may see
@@ -224,7 +234,7 @@ tests take the steps of the models in random order on the real code.
 |---|---|
 | `Replica` | Nothing that was written is lost, also while old tombstones are removed and records are sealed again with another suite. A device with nothing to send can be lost without loss. Deleted clips do not come back, also not from a device that was away for long. All devices show the same in the end. |
 | `Direct` | A device has everything up to the place from which the next connection goes on, also after a file was replaced by an older copy. Two connected devices have the same in the end. |
-| `Blobs` | When all is done, the data of every clip is in iCloud, and no other data is. |
+| `Blobs` | When all is done, every part of the data of every clip is in iCloud, and no other part is, also when iCloud lost everything while parts were on their way. A file that a reader puts together has every part of one copy and of no other. |
 | `Vault` | Devices that start at the same time use one key. The key that counts is stored before it counts. |
 | `Switch` | When the key is replaced, all devices end with one key, and what a device has saved stays where others find it. The key of the paired mode was never in iCloud Keychain, and only chosen devices get it without a code. Somebody who writes any claim and any key into iCloud, and knows every key that was ever in its keychain, does not bring a device that has followed the paired mode to seal with a key that they have. |
 | `Resume` | Two devices that have met always have a secret in common. One that belongs to a connection that is over does not come back. |
