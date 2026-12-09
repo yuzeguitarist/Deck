@@ -220,7 +220,7 @@ points, the same ones in both languages.
 | Check that the version is ready | The notes are complete and in the changelogs, the version is new, and every check of the commit passed. |
 | Build, sign and notarize | `scripts/release/package.sh` makes `Deck.dmg`, with the secrets of the environment `release`. |
 | Publish | Creates the GitHub release from the notes, with the image, checksums and the encrypted debug symbols. |
-| Announce | Waits until updates in the app, Homebrew and the website have the release. `announce-release.yml` can run again for a tag. |
+| Announce | Waits until updates in the app and the website have the release. `announce-release.yml` can run again for a tag. |
 
 With **Publish** switched off, the workflow only makes the image and keeps it with the run.
 `gh attestation verify Deck.dmg --repo yuzeguitarist/Deck` names the run that an image comes from.
