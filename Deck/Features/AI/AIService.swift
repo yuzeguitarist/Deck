@@ -191,7 +191,7 @@ final class AIService {
     }
 
     /// Keeps other messages out of a chat until the answer to this one begins. Stopping the answer
-    /// meanwhile cancels the start.
+    /// meanwhile cancels the start, or, once the message is saved, the answer it begins.
     func whileStarting<T: Sendable>(_ conversation: UUID?, _ body: @escaping () async throws -> T) async throws -> T {
         guard let conversation else { return try await body() }
         guard starting[conversation] == nil else {
@@ -199,7 +199,10 @@ final class AIService {
         }
         // In a task of its own, which stopping can cancel; the caller's is out of reach.
         let start = Task { try await body() }
-        starting[conversation] = Task { await withTaskCancellationHandler { _ = await start.result } onCancel: { start.cancel() } }
+        starting[conversation] = Task {
+            await withTaskCancellationHandler { _ = await start.result } onCancel: { start.cancel() }
+            await self.answerEnd(in: conversation)
+        }
         defer { starting[conversation] = nil }
         return try await withTaskCancellationHandler { try await start.value } onCancel: { start.cancel() }
     }

@@ -50,8 +50,10 @@ extension AIService {
             if let instructions = options.instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !instructions.isEmpty {
                 prompt.standing += "\n\n<instructions_for_this_chat>\n\(instructions)\n</instructions_for_this_chat>"
             }
-            try Task.checkCancellation()
-            return (conversation, answer(conversation, prompt: prompt, provider: provider, options: options, approvalHandler: approvalHandler))
+            // The message is saved, so the start goes on: stopping now ends the answer as soon as it begins.
+            let stream = answer(conversation, prompt: prompt, provider: provider, options: options, approvalHandler: approvalHandler)
+            if Task.isCancelled { _ = cancelAnswer(in: conversation.id) }
+            return (conversation, stream)
         }
     }
 
