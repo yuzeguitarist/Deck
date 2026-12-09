@@ -14,6 +14,7 @@ extension StorageMaintenanceService {
         if let previous, previous.id != snapshot.id {
             let previousDir = URL(fileURLWithPath: previous.snapshotDirectory, isDirectory: true)
             try? FileManager.default.removeItem(at: previousDir)
+            removeReceivedFiles(of: previous)
         }
 
         scheduleExpiry(for: snapshot)
@@ -99,6 +100,14 @@ extension StorageMaintenanceService {
         try? FileManager.default.removeItem(at: snapshotDir)
         cachedSnapshot = nil
         UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+        removeReceivedFiles(of: snapshot)
+    }
+
+    /// Once the deletion can no longer be undone, the files from other devices of the clips that it deleted go,
+    /// unless they are back in the history.
+    private func removeReceivedFiles(of snapshot: SnapshotMetadata) {
+        guard let ids = snapshot.receivedClipIDs, !ids.isEmpty else { return }
+        Task(priority: .utility) { await DeckSQLManager.shared.removeReceivedFiles(of: ids) }
     }
 
     static func loadSnapshotFromDefaults(key: String) -> SnapshotMetadata? {
@@ -220,7 +229,8 @@ extension StorageMaintenanceService {
             snapshotDBCompressed: dbCompressed,
             blobs: snapshotBlobs,
             affectedItemCount: deleteIds.count,
-            snapshotBytes: snapshotBytes
+            snapshotBytes: snapshotBytes,
+            receivedClipIDs: await DeckSQLManager.shared.fileClipIDs(rows: deleteIds)
         )
         return (metadata, blobRecords)
     }

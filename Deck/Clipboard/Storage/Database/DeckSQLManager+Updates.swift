@@ -311,8 +311,12 @@ extension DeckSQLManager {
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
             let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
             var kept: Int64?
+            var file: String?
+            defer { if let file { Self.removeReceivedFiles(of: [file], using: db) } }
             try db.transaction(.immediate) {
-                guard let old = try db.pluck(row.select(state)) else { return }
+                guard let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
+                // A file clip that the edit turns into another clip leaves its folder among the received files.
+                if try old.get(Col.type) == PasteboardType.fileURL.rawValue, try old.get(Col.uniqueId) != uniqueId { file = try old.get(Col.uniqueId) }
                 guard let existing = try db.pluck(twin.select(state)) else {
                     if try db.run(row.update(setters)) > 0 { kept = id }
                     return

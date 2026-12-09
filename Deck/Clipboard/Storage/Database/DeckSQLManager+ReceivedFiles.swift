@@ -24,6 +24,23 @@ extension DeckSQLManager {
         ReceivedFiles(storage: storage.path).remove(gone)
     }
 
+    /// The ids of the file clips among the rows with these numbers.
+    nonisolated func fileClipIDs(rows ids: [Int64]) async -> [String] {
+        await withDBAsyncBackground { () throws -> [String] in
+            guard let db = self.db, let table = self.table else { return [] }
+            return try ids.chunked(into: 500).flatMap { try Self.fileClipIDs(table.filter($0.contains(Col.id)), using: db) }
+        } ?? []
+    }
+
+    /// Removes the received files of these clips, unless the history has them again.
+    nonisolated func removeReceivedFiles(of clipIDs: [String]) async {
+        guard !clipIDs.isEmpty else { return }
+        _ = await withDBAsyncBackground { () throws -> Void in
+            guard let db = self.db else { return }
+            Self.removeReceivedFiles(of: clipIDs, using: db)
+        }
+    }
+
     /// Points file clips at the copies of their files from other devices, after the storage folder was copied from
     /// `oldStorage` to `newStorage`. It works on the copied database file before the history opens it.
     static func moveReceivedPaths(inDatabaseAt path: String, from oldStorage: String, to newStorage: String) {
