@@ -35,10 +35,10 @@ public actor CloudLink: CKSyncEngineDelegate {
     private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "sync")
 
     private var engine: CKSyncEngine?
-    /// When the account and the key were those that this device knows. Nothing is sent without a look at
-    /// them a short while ago: the key may have been replaced.
-    private var lastCheck: ContinuousClock.Instant?
-    private var isVerified: Bool { lastCheck.map { $0.duration(to: .now) < .seconds(Vault.checkInterval) } ?? false }
+    /// The key of this run, and when the account and the key were those that this device knows. Nothing is sent
+    /// without a look at them: another account may have signed in, or the key may have been replaced.
+    private var trust = KeyTrust() { didSet { tell() } }
+    private var isVerified: Bool { trust.isVerified() }
     /// The zone is made once it is clear that the key counts.
     private var needsZone = false
     private var near: NearbyLink?
@@ -61,20 +61,25 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var movingCount: Int?
     /// How the devices of the person get the key. Nil until iCloud was asked once.
     public private(set) var mode: VaultMode?
-    /// Nil while there is no key that may be used.
-    public private(set) var sealer: Sealer?
+    /// The key for messages. Nil while there is no key that may be used: until this run has seen that the account
+    /// and the key are those that this device knows, and from the moment that one of them may have changed.
+    public var sealer: Sealer? { trust.forMessages }
     public private(set) var status: CloudStatus = .off {
         didSet {
             guard status != oldValue else { return }
-            if !status.allowsKey { sealer = nil }
-            report(status)
+            if !status.allowsKey { trust.drop() }
+            tell()
             // Nearby devices of somebody else are not told anything any more.
             if status.allowsKey != oldValue.allowsKey { Task { await shareKeys() } }
         }
     }
+    /// What `report` said last.
+    private var told: (status: CloudStatus, key: VaultKey.ID?) = (.off, nil)
 
-    /// - Parameter original: Gives the data of a clip that is too large for its record, or nil when it
-    ///   is not on this device. It is asked again later when it throws.
+    /// - Parameters:
+    ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not on this
+    ///     device. It is asked again later when it throws.
+    ///   - report: Hears when the status changes, and when `sealer` does.
     public init(
         replica: Replica, container: CKContainer, keys: VaultKeyring, original: @escaping @Sendable (String) async throws -> Data? = { _ in nil },
         report: @escaping @Sendable (CloudStatus) -> Void = { _ in }
@@ -138,7 +143,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             if !isAskedFor, let key = try await knownKey(), claim.map({ $0.key == key.id }) ?? true {
                 // The key was agreed on before, so sync also starts without a connection.
                 mode = claim?.mode
-                return try await run(with: Sealer(key: key))
+                return try await run(with: Sealer(key: key), isChecked: false)
             }
             // Without a known key another person may have signed in, whose devices have another one.
             let user = try await container.userRecordID().recordName
@@ -158,9 +163,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     private func settle(_ standing: Vault.Standing) async throws {
         mode = try await vault.known()?.mode
         switch standing {
-        case .open(let key):
-            lastCheck = .now
-            try await run(with: Sealer(key: key))
+        case .open(let key): try await run(with: Sealer(key: key), isChecked: true)
         case .waiting: await halt(.waitingForKey)
         case .needsPairing: await halt(.needsPairing)
         case .changed: await halt(.claimChanged)
@@ -170,8 +173,16 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Waits for the key. A device that has it can still be found with the one that counted before.
     private func halt(_ problem: CloudStatus.Problem) async {
         await close(.problem(problem))
-        sealer = nil
+        trust.drop()
         await shareKeys()
+    }
+
+    /// The app hears when the status changes, and when the key for messages does.
+    private func tell() {
+        let now = (status: status, key: sealer?.key.id)
+        guard now != told else { return }
+        told = now
+        report(status)
     }
 
     private func knownAccount() async throws -> String? {
@@ -197,24 +208,31 @@ public actor CloudLink: CKSyncEngineDelegate {
         guard engine != nil, !isVerified, !isVerifying else { return }
         isVerifying = true
         defer { isVerifying = false }
+        let look = trust.look()
         do {
             let user = try await container.userRecordID().recordName
             if let known = try await knownAccount(), known != user {
+                trust.doubt()
                 return await inOrder { link in
                     do { try await link.pause(.accountChanged) } catch { link.fail(error) }
                 }
             }
-            guard let mine = sealer?.key.id else { return }
+            guard let mine = trust.sealer?.key.id else { return }
             let standing = try await vault.check()
             guard engine != nil else { return }
             mode = try await vault.known()?.mode
             guard case .open(let key) = standing, key.id == mine else {
+                trust.doubt()
                 return await inOrder { link in
                     await link.close(.starting)
                     do { try await link.settle(standing) } catch { link.fail(error) }
                 }
             }
-            lastCheck = .now
+            guard trust.found(look) else {
+                // Something changed while it looked. What runs now gets a look of its own.
+                Task { await verify() }
+                return
+            }
             makeZone()
             await shareKeys()
             push(after: .zero)
@@ -245,15 +263,16 @@ public actor CloudLink: CKSyncEngineDelegate {
         (pushTask, blobTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil, nil)
         let old = engine
         engine = nil
-        (lastCheck, movingCount, needsZone) = (nil, nil, false)
+        trust.doubt()
+        (movingCount, needsZone) = (nil, false)
         flights = [:]
         (refusals, blobRefusals) = (Refusals(), Refusals())
         status = next
         await old?.cancelOperations()
     }
 
-    private func run(with sealer: Sealer) async throws {
-        self.sealer = sealer
+    private func run(with sealer: Sealer, isChecked: Bool) async throws {
+        trust.run(with: sealer, isChecked: isChecked)
         try await replica.adopt(sealer)
         try await openParked(with: sealer)
         let saved = try await replica.state(StateKey.engine).flatMap {
@@ -278,7 +297,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zoneID))])
     }
 
-    private var zoneID: CKRecordZone.ID { CloudZones(sealer?.key.id ?? "").documents }
+    private var zoneID: CKRecordZone.ID { CloudZones(trust.sealer?.key.id ?? "").documents }
     private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: zoneID) }
 
     // MARK: The key
@@ -316,7 +335,8 @@ public actor CloudLink: CKSyncEngineDelegate {
         do {
             if try await vault.take(offer) {
                 let standing = try await vault.check()
-                if case .open(let key) = standing, key.id != sealer?.key.id || engine == nil {
+                if case .open(let key) = standing, key.id != trust.sealer?.key.id || engine == nil {
+                    trust.doubt()
                     await inOrder { link in
                         await link.close(.starting)
                         do { try await link.settle(standing) } catch { link.fail(error) }
@@ -343,7 +363,9 @@ public actor CloudLink: CKSyncEngineDelegate {
     public func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
         guard new != mode else { return }
         try await vault.ask(for: new, guests: await near?.guests(among: devices) ?? VaultGuests())
-        guard let standing = try? await vault.check() else { return lastCheck = nil }
+        // The key may be a new one now.
+        trust.doubt()
+        guard let standing = try? await vault.check() else { return }
         await inOrder { link in
             await link.close(.starting)
             do { try await link.settle(standing) } catch { link.fail(error) }
@@ -520,7 +542,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Only records of the zone of documents count. The other zones have their own readers.
     private func absorb(_ records: [CKRecord], deleted: [CKRecord.ID], state: (key: String, value: Data)? = nil) async throws {
-        guard let sealer else { return }
+        guard let sealer = trust.sealer else { return }
         let deleted = deleted.filter { $0.zoneID == zoneID }
         var incoming: [Replica.Incoming] = []
         incoming.reserveCapacity(records.count)
@@ -550,7 +572,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     // MARK: Blobs
 
-    private var blobs: CloudBlobs? { sealer.map { CloudBlobs(database: database, sealer: $0) } }
+    private var blobs: CloudBlobs? { trust.sealer.map { CloudBlobs(database: database, sealer: $0) } }
 
     /// The whole data of a clip from another device, or nil while that device is still sending it.
     public func blob(_ id: String) async throws -> Data? {
@@ -701,7 +723,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func record(for id: CKRecord.ID) async -> CKRecord? {
-        guard let sealer, let outgoing = try? await replica.outgoing(id.recordName),
+        guard let sealer = trust.sealer, let outgoing = try? await replica.outgoing(id.recordName),
             let body = try? SealedDocument.seal(outgoing.key, outgoing.document, as: outgoing.name, with: sealer)
         else { return nil }
         let record = outgoing.base.flatMap(CKRecord.init(systemFields:)) ?? CKRecord(recordType: Self.recordType, recordID: id)
@@ -749,7 +771,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Returns false when the record was written by a newer Deck and has to stay as it is.
     private func resolve(_ flight: Replica.Outgoing, with server: CKRecord) async throws -> Bool {
-        guard let sealer else { return false }
+        guard let sealer = trust.sealer else { return false }
         do {
             guard let body = server["body"] as? Data else { throw SealError.malformed }
             let (key, document) = try SealedDocument.open(body, as: flight.name, with: sealer)
@@ -769,7 +791,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         switch change.changeType {
         case .signIn: break
         case .signOut:
-            lastCheck = nil
+            trust.doubt()
             Task {
                 await stop()
                 status = .problem(.noAccount)
@@ -783,7 +805,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     ///   device stays and is not sent again by itself.
     private func zoneDeleted(isByPerson: Bool) {
         if isByPerson { return haltForGood(.dataDeleted) }
-        lastCheck = nil
+        trust.doubt()
         Task {
             await inOrder { link in
                 await link.close()
@@ -794,7 +816,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func haltForGood(_ problem: CloudStatus.Problem) {
-        lastCheck = nil
+        trust.doubt()
         Task {
             await inOrder { link in
                 do { try await link.pause(problem) } catch { link.fail(error) }
