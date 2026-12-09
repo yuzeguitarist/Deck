@@ -54,7 +54,7 @@ From version 1.4.6, Deck uses a new signature, and macOS treats it as a new app.
 1. Grant the permission again, as described above.
 2. If a Keychain prompt appears on first launch, enter your login password and choose **Always Allow**. If you deny it, encrypted history stays unreadable until you allow access.
 
-If you upgrade from 1.4.5 or earlier, the shortcut that opens Deck stays **⌘P**. New installs use **⌘⇧V**. You can change it in **Settings › Shortcuts**.
+If you upgrade from 1.4.5 or earlier, the shortcut that opens Deck stays **⌘P**. New installs use **⇧⌘V**. You can change it in **Settings › Shortcuts**.
 
 ## The menu bar icon
 
