@@ -22,7 +22,8 @@ final class RemoteAITurn {
     /// The chat the answer is in, once it has begun.
     private(set) var chat: UUID?
 
-    private let device: String
+    /// The device that asked.
+    let device: String
     private let service: RemoteAIService
     /// The chat the question names.
     private var namedChat: String?
@@ -38,6 +39,8 @@ final class RemoteAITurn {
     private var pace = ReportPace()
     private var hasNews = false
     private var reporting: Task<Void, Never>?
+    /// The question in the last report.
+    private var reported: String?
 
     init(_ request: String, device: String, service: RemoteAIService) {
         self.request = request
@@ -255,18 +258,33 @@ final class RemoteAITurn {
     private func changed() {
         guard !isOver else { return }
         hasNews = true
-        guard reporting == nil else { return }
+        guard reporting == nil, isWorthSending else { return }
         reporting = Task {
-            while hasNews {
+            while hasNews, isWorthSending {
                 let pause = service.connection?.isNearby(device) == true ? service.timing.nearbyPause : service.timing.cloudPause
                 try? await Task.sleep(for: pace.wait(at: .now, pause: pause))
                 guard !isOver else { return }
+                // Nobody may look any more.
+                guard isWorthSending else { break }
                 hasNews = false
                 pace.sent(at: .now)
-                await service.send(.report(service.number(report(.running))), to: device)
+                let report = report(.running)
+                reported = report.question?.id
+                await service.send(.report(service.number(report)), to: device)
             }
             reporting = nil
         }
+    }
+
+    /// Whether the news goes now: somebody looks at the device, or a question came, changed or went.
+    /// The end is always sent.
+    private var isWorthSending: Bool {
+        !service.isAway(device) || questions.first?.approval.id != reported
+    }
+
+    /// Somebody looks at the device again: it gets at once what was held back.
+    func reportHeldBack() {
+        if hasNews { changed() }
     }
 
     private func report(_ state: RelayReport.State, problem: String? = nil) -> RelayReport {
