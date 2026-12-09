@@ -88,9 +88,14 @@ struct PairingTests {
         try await phone.link.start()
         #expect(try await mac.link.isPaired == false)
         let code = try await mac.link.makeOffer()
+        // Showing a code pairs nothing.
+        #expect(try await mac.link.isPaired == false)
+        #expect(mac.secrets.pairedKey == nil)
         #expect(try await phone.link.join(PairingCode(code.text)) == "mac")
         #expect(try await eventually { try await (mac.texts, phone.texts) == (["a", "b", "c"], ["a", "b", "c"]) })
         #expect(try await eventually { await mac.log.joined == ["phone"] })
+        #expect(try await mac.link.isPaired)
+        #expect(try await phone.link.isPaired)
         let key = try #require(mac.secrets.pairedKey)
         #expect(phone.secrets.pairedKey == key)
         #expect(key != code.secret)
@@ -152,6 +157,39 @@ struct PairingTests {
             await mac.link.stop()
             await phone.link.stop()
         }
+    }
+
+    /// Takes the steps of Spec/Pairing.tla with the key of the host. The connection ends at every possible point, and
+    /// the guest gives up then. The host is paired only from the point at which the guest took the code on, and keeps
+    /// every key that a guest stored.
+    @Test func theHostIsPairedOnlyByAGuest() async throws {
+        var wasPaired = false
+        for cut in stride(from: 1, to: 24, by: 1) {
+            let scanned = Scanned()
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            #expect(try await !mac.link.isPaired, "cut after \(cut) steps")
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            async let call = phone.link.serve(Cut(a, after: cut), as: .caller(code.secret))
+            async let answer = mac.link.serve(b, as: nil)
+            _ = await (call, answer)
+            join.cancel()
+            _ = try? await join.value
+            let isPaired = try await mac.link.isPaired
+            if let key = phone.secrets.pairedKey { #expect(mac.secrets.pairedKey == key, "cut after \(cut) steps") }
+            #expect(isPaired == (mac.secrets.pairedKey != nil), "cut after \(cut) steps")
+            #expect(isPaired || !wasPaired, "cut after \(cut) steps: paired before, but not now")
+            #expect(!isPaired || cut > 1, "cut after \(cut) steps")
+            wasPaired = wasPaired || isPaired
+            await mac.link.stop()
+            await phone.link.stop()
+        }
+        #expect(wasPaired)
     }
 
     private struct Scanned: NearbyFinder { func follow(_ plan: FinderPlan) async {} }
