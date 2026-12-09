@@ -60,7 +60,7 @@ jobs:
         run: |
           xcodebuild build -quiet \
             -project Deck.xcodeproj -scheme Deck -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination 'generic/platform=macOS' ARCHS=arm64 \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
             CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO
