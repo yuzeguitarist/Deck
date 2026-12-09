@@ -9,8 +9,9 @@ public struct DocumentKey: Hashable, Sendable {
     }
 
     public let kind: Kind
-    /// For a clip the hash of its content, so that the same thing copied on two devices is
-    /// one document. Otherwise a random UUID.
+    /// Chosen by the device that wrote the document. Deck names a clip by a hash of what was copied,
+    /// so that the same thing copied on two devices is one document. Nothing checks that: an id from
+    /// another device can be any text.
     public let id: String
 
     public init(_ kind: Kind, _ id: String) {
