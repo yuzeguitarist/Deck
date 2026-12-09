@@ -50,7 +50,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode || 'none' }}
-          config-file: ./.github/codeql/codeql-config.yml
       - name: Build the app
         if: matrix.language == 'swift'
         env:
@@ -65,4 +64,12 @@ jobs:
             EXCLUDED_SOURCE_FILE_NAMES='*.metal' SWIFT_VERSION=5 SWIFT_STRICT_CONCURRENCY=minimal
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
+          category: /language:${{ matrix.language }}
+          output: ${{ runner.temp }}/codeql-results
+          upload: failure-only
+      - name: Leave out what was found in the code of other projects
+        run: python3 scripts/ci/codeql_results.py "$RUNNER_TEMP/codeql-results"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
           category: /language:${{ matrix.language }}
