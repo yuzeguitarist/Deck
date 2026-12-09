@@ -538,6 +538,7 @@ final class CloudSyncService {
     }
 
     var debugReplica: Replica? { connection?.replica }
+    var debugNearby: NearbyLink? { connection?.links.nearby }
     #endif
 }
 
