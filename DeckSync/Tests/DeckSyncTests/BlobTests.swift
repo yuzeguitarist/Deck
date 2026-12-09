@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CloudKit
 import Foundation
 import Testing
 
@@ -177,6 +178,30 @@ struct BlobTests {
         try await replica.edit { try $0.delete(Self.key) }
         try await replica.sendAgain(missing)
         #expect(try await replica.blobTasks() == missing.map { .init(blob: $0, action: .delete) })
+    }
+
+    /// A record that could not be looked up is not taken to be in iCloud. The search ends without an answer,
+    /// so it is not marked as done and starts again later.
+    @Test func aLookupThatFailedIsNoAnswer() throws {
+        let sealer = Sealer(key: VaultKey())
+        let blobs = (1...5).map { Replica.Blob(id: "clip \($0)", stamp: Stamp(time: UInt64($0), device: 1)) }
+        let ids = blobs.map { CKRecord.ID(recordName: sealer.name(of: $0), zoneID: CloudZones(sealer.key.id).blobs) }
+        let part = Dictionary(uniqueKeysWithValues: zip(ids, blobs))
+        func found(_ index: Int, suite: Int) -> Result<CKRecord, any Error> {
+            let record = CKRecord(recordType: "Blob", recordID: ids[index])
+            record["suite"] = suite
+            return .success(record)
+        }
+        let current = Int(sealer.suite.rawValue)
+        var results: [CKRecord.ID: Result<CKRecord, any Error>] = [
+            ids[0]: found(0, suite: current), ids[1]: found(1, suite: current - 1), ids[2]: .failure(CKError(.unknownItem)),
+            ids[3]: .failure(CKError(.zoneNotFound)), ids[4]: found(4, suite: current),
+        ]
+        #expect(try Set(CloudBlobs.missing(part, by: results, suite: sealer.suite)) == Set(blobs[1...3]))
+        results[ids[4]] = .failure(CKError(.serviceUnavailable))
+        #expect(throws: CKError.self) { try CloudBlobs.missing(part, by: results, suite: sealer.suite) }
+        results[ids[4]] = nil
+        #expect(throws: CKError.self) { try CloudBlobs.missing(part, by: results, suite: sealer.suite) }
     }
 
     @Test func whatWasRefusedWaitsLongerEachTime() {

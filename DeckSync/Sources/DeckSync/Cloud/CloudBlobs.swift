@@ -63,16 +63,27 @@ public struct CloudBlobs: Sendable {
         for start in stride(from: 0, to: blobs.count, by: 200) {
             let part = Dictionary(blobs[start..<min(start + 200, blobs.count)].map { (recordID(sealer.name(of: $0)), $0) }) { first, _ in first }
             do {
-                for (id, result) in try await database.records(for: Array(part.keys), desiredKeys: ["suite"]) {
-                    guard let blob = part[id] else { continue }
-                    switch result {
-                    case .success(let record): if record["suite"] as? Int != Int(sealer.suite.rawValue) { missing.append(blob) }
-                    case .failure(let error as CKError) where error.code == .unknownItem: missing.append(blob)
-                    case .failure: break
-                    }
-                }
+                let results = try await database.records(for: Array(part.keys), desiredKeys: ["suite"])
+                missing += try Self.missing(part, by: results, suite: sealer.suite)
             } catch let error as CKError where error.code == .zoneNotFound {
                 return blobs
+            }
+        }
+        return missing
+    }
+
+    /// Throws when a record could not be looked up, since it may be missing as well. Then the search is not
+    /// over and starts again later.
+    static func missing(
+        _ part: [CKRecord.ID: Replica.Blob], by results: [CKRecord.ID: Result<CKRecord, any Error>], suite: SuiteID
+    ) throws -> [Replica.Blob] {
+        var missing: [Replica.Blob] = []
+        for (id, blob) in part {
+            guard let result = results[id] else { throw CKError(.internalError) }
+            do {
+                if try result.get()["suite"] as? Int != Int(suite.rawValue) { missing.append(blob) }
+            } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
+                missing.append(blob)
             }
         }
         return missing
