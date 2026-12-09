@@ -18,12 +18,17 @@ nonisolated struct HistoryWindow<Item> {
     let place: (Item) -> Place
 
     /// Puts a clip where its time belongs, and takes it from where it was. A place outside the
-    /// window is left to loading, which finds the clip there.
+    /// window is left to loading, which finds the clip there. The window ends where it ended
+    /// before, so a clip at an end stays when only what it says changes.
     mutating func put(_ item: Item) {
         let target = place(item)
+        guard let newest = items.first.map(place), let oldest = items.last.map(place) else {
+            if !hasNewer, !hasOlder { items.append(item) }
+            return
+        }
         items.removeAll { place($0).id == target.id }
+        guard !(hasNewer && newest < target), !(hasOlder && target < oldest) else { return }
         let index = items.firstIndex { place($0) < target } ?? items.endIndex
-        guard !(index == items.startIndex && hasNewer), !(index == items.endIndex && hasOlder) else { return }
         items.insert(item, at: index)
     }
 }

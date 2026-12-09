@@ -37,5 +37,14 @@ struct HistoryWindowTests {
         #expect(put(Clip(id: 9, timestamp: 10), into: clips, hasOlder: true) == [4, 3, 2])
         #expect(put(Clip(id: 9, timestamp: 25), into: clips, hasNewer: true, hasOlder: true) == [4, 3, 9, 2])
         #expect(put(Clip(id: 3, timestamp: 50), into: clips, hasNewer: true) == [4, 2])
+        #expect(put(Clip(id: 2, timestamp: 15), into: clips, hasOlder: true) == [4, 3])
+    }
+
+    @Test("A clip at an end stays when only what it says changes")
+    func ends() {
+        #expect(put(Clip(id: 2, timestamp: 20), into: clips, hasOlder: true) == [4, 3, 2])
+        #expect(put(Clip(id: 4, timestamp: 40), into: clips, hasNewer: true) == [4, 3, 2])
+        #expect(put(Clip(id: 2, timestamp: 20), into: clips, hasNewer: true, hasOlder: true) == [4, 3, 2])
+        #expect(put(Clip(id: 4, timestamp: 40), into: [Clip(id: 4, timestamp: 40)], hasNewer: true, hasOlder: true) == [4])
     }
 }
