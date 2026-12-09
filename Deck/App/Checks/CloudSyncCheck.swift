@@ -42,6 +42,7 @@ final class CloudSyncCheck {
         try await check.replays()
         try await check.goneRecords()
         try await check.clearing()
+        try await check.clearingWithAClockAhead()
         try await check.protection()
         try await check.nearby()
         guard check.problems.isEmpty else {
@@ -564,7 +565,8 @@ final class CloudSyncCheck {
     /// before, but not one that is copied afterwards, here or on the phone, also before this Mac
     /// hears of it.
     private func clearing() async throws {
-        // Clearing compares its time of day with when clips were last changed, so the clocks have to agree.
+        // Whether the clip that the phone copies again outlives the deletes of the clearing depends on
+        // their stamps, so here the clocks have to agree.
         try await waitForTimeOfDay()
         let removed = try await save("removed by upkeep before clearing", age: 1)
         try await save("copied again on the phone after clearing", age: 1)
@@ -590,6 +592,27 @@ final class CloudSyncCheck {
         try await expect(try await phoneClips() == left, "the phone has \(try await phoneClips()) after clearing")
         try await expect(Set(try await historyTexts()) == left, "the history is \(try await historyTexts()) after clearing")
         try await expectQuiet("after clearing")
+    }
+
+    /// Which clips a clearing deletes does not depend on clocks: one that the phone stamped a minute
+    /// ahead before the clearing goes too.
+    private func clearingWithAClockAhead() async throws {
+        let text = "stamped ahead before clearing"
+        let id = Self.id(text)
+        try await phone.edit(at: Date().addingTimeInterval(60)) {
+            try $0.write(
+                Clip(id: id, content: .init(kind: .text, type: "public.utf8-plain-text", text: text, device: "phone"), used: Date()),
+                copied: true)
+        }
+        try await settle()
+        await store.deleteItemById(id: try await row(id)?.id ?? 0, isUpkeep: true)
+        try await settle()
+        try await expect(try await phoneClip(id) != nil, "upkeep deleted a clip on the phone")
+
+        _ = store.clearHistoryAndReset()
+        try await settle()
+        try await expect(try await phone.document(DocumentKey(.clip, id))?.isAlive == false, "a clip stamped ahead is still on the phone after clearing")
+        try await expectQuiet("after clearing with a clock ahead")
     }
 
     private func protection() async throws {

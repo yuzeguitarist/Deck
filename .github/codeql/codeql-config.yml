@@ -1,4 +1,0 @@
-# The code of other projects in DeckSync/Sources/DeckPQ/upstream stays exactly as those projects have
-# it (MANIFEST and check in that folder), so what CodeQL would find there goes to them.
-paths-ignore:
-  - DeckSync/Sources/DeckPQ/upstream

@@ -127,10 +127,11 @@ extension DeckSQLManager {
     /// clears the history.
     static nonisolated func recordClearing(_ db: Connection) throws {
         let time = String(UInt64(Date().timeIntervalSince1970 * 1000))
+        // A `SyncClearing`: the time, and the place of the history in its replica.
         try db.run("""
-            INSERT INTO SyncOutbox(unique_id, op) SELECT ?, ?
+            INSERT INTO SyncOutbox(unique_id, op) SELECT ? || ' ' || sequence || ' ' || replica, ? FROM SyncControl
             WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'SyncOutbox_delete')
-                AND (SELECT applying FROM SyncControl) = 0
+                AND applying = 0
             """, time, SyncOperation.clear.rawValue)
     }
 

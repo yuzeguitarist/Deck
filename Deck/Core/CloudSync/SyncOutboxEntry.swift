@@ -13,9 +13,32 @@ nonisolated enum SyncOperation: String, Sendable {
     /// Became temporary or sensitive, or stopped being so.
     case share
     case delete
-    /// The person cleared the history. Recorded before the deletes of its rows, with the time in
-    /// milliseconds since 1970 in place of an id.
+    /// The person cleared the history. Recorded before the deletes of its rows, with a
+    /// `SyncClearing` in place of an id.
     case clear
+}
+
+/// Where the history stood when the person cleared it.
+nonisolated struct SyncClearing: Sendable, Equatable {
+    /// The replica that the history followed.
+    let replica: String
+    /// How far the history had followed it: every clip that changed in it up to here was known.
+    let sequence: Int
+    /// Milliseconds since 1970 on the clock of this Mac.
+    let milliseconds: UInt64
+
+    /// Reads "<milliseconds> <sequence> <replica>".
+    init?(_ text: String) {
+        let parts = text.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, let milliseconds = UInt64(parts[0]), let sequence = Int(parts[1]) else { return nil }
+        self.init(replica: String(parts[2]), sequence: sequence, milliseconds: milliseconds)
+    }
+
+    init(replica: String, sequence: Int, milliseconds: UInt64) {
+        self.replica = replica
+        self.sequence = sequence
+        self.milliseconds = milliseconds
+    }
 }
 
 nonisolated struct SyncOutboxRow: Sendable, Equatable {
@@ -29,9 +52,9 @@ nonisolated struct SyncOutboxEntry: Sendable, Equatable {
     let uniqueId: String
     private(set) var operations: Set<SyncOperation>
 
-    /// When the person last cleared the history among the rows, in milliseconds since 1970.
-    static func clearing(in rows: [SyncOutboxRow]) -> UInt64? {
-        rows.filter { $0.operation == .clear }.compactMap { UInt64($0.uniqueId) }.max()
+    /// The last time among the rows that the person cleared the history.
+    static func clearing(in rows: [SyncOutboxRow]) -> SyncClearing? {
+        rows.last { $0.operation == .clear }.flatMap { SyncClearing($0.uniqueId) }
     }
 
     /// What was done to a clip before it was deleted no longer matters.
