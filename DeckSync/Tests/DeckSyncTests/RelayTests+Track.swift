@@ -184,6 +184,28 @@ extension RelayTests {
         #expect(again.mayThinkNobodyLooks("mac"))
     }
 
+    /// Relay-bug-silent-launch: the app ends while somebody looks, and nothing said that nobody does. A
+    /// push launches it in the background, and the Macs that may answer hear it then.
+    @Test func aLaunchSaysThatNobodyLooksWhenTheAppEndedWhileSomebodyLooked() throws {
+        var track = RelayTrack()
+        let now = Date()
+        track.ask("a", to: "mac", in: nil, sent: now)
+        var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        let words = again.wake(from: "phone", now: now)
+        guard case .presence(let said) = words.first?.body else {
+            Issue.record("no presence")
+            return
+        }
+        #expect(words.map(\.to) == ["mac"] && said.state == .away && again.pending(now: now) == words)
+        #expect(again.wake(from: "phone", now: now).isEmpty)
+
+        // After the person left, nothing needs to be said.
+        _ = track.presence(.looking, from: "phone", now: now)
+        _ = track.presence(.away, from: "phone", now: now)
+        var later = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        #expect(later.wake(from: "phone", now: now).isEmpty)
+    }
+
     @Test func runsWithoutNewsAreForgottenAfterADay() throws {
         var track = RelayTrack()
         let now = Date()
@@ -263,7 +285,7 @@ private struct Walk {
         case 8, 9, 10: try hearAny()
         case 11, 12: try macReceivesAny()
         case 13, 14: macWorks()
-        case 15 where !looking && dice.chance(40): try restartPhone()
+        case 15 where dice.chance(looking ? 15 : 40): try restartPhone()
         case 16 where dice.chance(15): try restartMac()
         case 17: now += Double(dice.roll(400))
         default: break
@@ -463,12 +485,14 @@ private struct Walk {
         if hearing.isChanged { try save() }
     }
 
-    /// The system ends the app, in the background. It starts again from its file, and the requests on
-    /// their way are lost with its memory.
+    /// The system ends the app, also while somebody looks at it, and the requests on their way are lost
+    /// with its memory. A push launches it again in the background, from its file.
     private mutating func restartPhone() throws {
         track = try JSONDecoder().decode(RelayTrack.self, from: file)
         launches += 1
         outgoing = []
+        looking = false
+        try tell(track.wake(from: Self.phone, now: now))
         try postPending()
     }
 

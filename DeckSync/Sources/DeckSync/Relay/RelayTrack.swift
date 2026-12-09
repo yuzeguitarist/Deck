@@ -59,6 +59,8 @@ public struct RelayTrack: Codable, Equatable, Sendable {
     public private(set) var outbox: [RelayMessage] = []
     /// The number of the newest message about presence.
     private var said = 0
+    /// What the newest one said. A Mac that heard none believes that somebody looks.
+    private var says = RelayPresence.State.looking
     /// The Macs that may believe that nobody looks: they were told so, and no channel has taken a newer
     /// message that somebody looks.
     private var away: Set<String> = []
@@ -72,6 +74,7 @@ public struct RelayTrack: Codable, Equatable, Sendable {
         runs = try container.decode([String: Run].self, forKey: .runs)
         outbox = try container.decode([RelayMessage].self, forKey: .outbox)
         said = try container.decode(Int.self, forKey: .said)
+        says = try container.decodeIfPresent(RelayPresence.State.self, forKey: .says) ?? .looking
         away = try container.decode(Set<String>.self, forKey: .away)
         for (request, run) in runs where run.state == .sending { runs[request]?.state = .unsent }
     }
@@ -151,6 +154,7 @@ public struct RelayTrack: Codable, Equatable, Sendable {
     public mutating func presence(_ state: RelayPresence.State, from device: String, now: Date) -> [RelayMessage] {
         // The clock keeps the number growing if the file was lost.
         said = max(said + 1, Int(now.timeIntervalSince1970 * 1000))
+        says = state
         let presence = RelayPresence(state, number: said)
         var macs = Set(runs.values.filter { !$0.isSettled }.map(\.mac)).union(outbox.filter(\.isPresence).map(\.to))
         switch state {
@@ -161,6 +165,13 @@ public struct RelayTrack: Codable, Equatable, Sendable {
         let messages = macs.sorted().map { RelayMessage(from: device, to: $0, sent: now, body: .presence(presence)) }
         outbox += messages
         return messages
+    }
+
+    /// Wake in Spec/Relay.tla: call it after a launch, before `pending(now:)`. When the newest message
+    /// said that somebody looks, the app ended while somebody did, and the Macs hear now that nobody
+    /// does. A launch in front says that somebody looks right after.
+    public mutating func wake(from device: String, now: Date) -> [RelayMessage] {
+        says == .looking ? presence(.away, from: device, now: now) : []
     }
 
     /// Whether a Mac may believe that nobody looks: it was told so, and no channel has taken a newer
