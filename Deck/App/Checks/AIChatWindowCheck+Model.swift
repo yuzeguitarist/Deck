@@ -10,6 +10,9 @@ extension AIChatWindowCheck {
         enum Step {
             case text(String)
             case call(AIToolCall)
+            /// Runs a tool itself and waits for it, as an agent does through Deck's MCP server: in a task
+            /// of its own, which stopping the answer does not cancel.
+            case run(AIToolCall)
             /// Waits for some milliseconds.
             case pause(Int)
             /// Waits until the check lets it go on.
@@ -29,6 +32,8 @@ extension AIChatWindowCheck {
         var script: [Step] = []
         /// What it was sent last.
         private(set) var received: [AIMessage] = []
+        /// The tools it ran itself, as they answered.
+        private(set) var ran: [AIToolCall] = []
         private(set) var isHolding = false
         private var task: Task<Void, Never>?
 
@@ -52,6 +57,10 @@ extension AIChatWindowCheck {
                             continuation.yield(.textDelta(piece))
                         case .call(let call):
                             continuation.yield(.toolCall(call))
+                        case .run(let call):
+                            let execution = await Task { await AIToolService.shared.execute(call) }.value
+                            self.ran.append(execution.toolCall)
+                            continuation.yield(.toolCall(execution.toolCall))
                         case .pause(let time):
                             try? await Task.sleep(for: .milliseconds(time))
                         case .hold:

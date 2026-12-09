@@ -26,6 +26,7 @@ extension AIChatStage {
         try await managingHistory()
         try await switching()
         try await summarizing()
+        try await stopping()
         try await startingWithClip()
         try await longChat()
         try await narrow()
