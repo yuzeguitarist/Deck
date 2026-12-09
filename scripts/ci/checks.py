@@ -61,6 +61,15 @@ NEED_APP = {"storage-and-settings", "chat-window", "sync-with-app", "deckclip-wi
 # This compares two commits, so it only runs for a change.
 NEEDS_CHANGE = "dependency-review"
 
+# Checks with inputs of the app or the engine that "Check that the tests ran" in release.yml does not look for. For
+# every other one, the last commit up to the released one that ran it has to have passed it.
+RELEASE_EXEMPT = {
+    "choice-of-checks",  # It tests the choice of checks, not the app.
+    "dependency-review",  # It judges the dependencies that one change adds, not a commit.
+    "dependency-advisories",  # Its result changes with the advisories published each day, not with the commit.
+    "swift-fuzz",  # It tries random inputs, so one run can fail where the next passes.
+}
+
 # What decides how the checks run is an input of every check.
 MACHINERY = [".github/workflows/ci.yml", "scripts/ci/"]
 

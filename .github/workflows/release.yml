@@ -84,9 +84,9 @@ jobs:
         run: |
           # A commit skips the checks it has no effect on. The last commit that did not has to have passed.
           commits="$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=60" --jq '.[].sha')"
-          for name in "App build" "Storage, search and settings" "Chat window" "Sync with the app" \
-            "deckclip with the app" "Swift unit tests" "AI providers and agents" "Sync engine" "TLA+ models of sync" \
-            "Cryptography of other projects" "Rust tests" "Git hygiene"; do
+          for name in "Source layout" "Release notes and scripts" "App build" "Storage, search and settings" \
+            "Chat window" "Sync with the app" "deckclip with the app" "Swift unit tests" "AI providers and agents" \
+            "Sync engine" "TLA+ models of sync" "Cryptography of other projects" "Rust tests" "Git hygiene"; do
             result=""
             for commit in $commits; do
               result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" -f check_name="$name" \

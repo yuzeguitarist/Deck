@@ -104,11 +104,16 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(name == "Git hygiene" or f"\n    name: {name}\n" in WORKFLOW, name)
 
     def test_a_release_waits_for_every_check_of_the_app_and_the_engine(self):
+        """Each check with inputs of the app or the engine is either waited for or in RELEASE_EXEMPT."""
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         names = re.findall(r'"(.+?)"', re.search(r"for name in (.+?); do", release, re.S)[1])
-        for check in sorted(checks.NEED_APP | {"app", "unit-tests", "sync-engine", "sync-models", "sync-upstream"}):
-            name = re.match(r"    name: (.+)\n", JOBS[check])[1]
-            self.assertIn(name, names, f"release.yml does not wait for {check}")
+        sources = [path for path in FILES if any(checks.matches(pattern, path) for pattern in (*checks.APP, "DeckSync/"))]
+        concerned = set().union(*map(needed, sources))
+        waited = {check for check in concerned if re.match(r"    name: (.+)\n", JOBS[check])[1] in names}
+        self.assertLessEqual(checks.RELEASE_EXEMPT, concerned,
+                             "RELEASE_EXEMPT in scripts/ci/checks.py names a check without inputs of the app or the engine")
+        self.assertEqual(waited, concerned - checks.RELEASE_EXEMPT,
+                         "release.yml waits for each check of the app or the engine that is not in RELEASE_EXEMPT")
 
     def test_jobs_run_when_chosen(self):
         for check in checks.CHECKS:
