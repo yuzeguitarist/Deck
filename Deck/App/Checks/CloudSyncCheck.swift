@@ -617,6 +617,8 @@ final class CloudSyncCheck {
 
         let service = CloudSyncService.shared
         service.setNearbyOn(true)
+        // A code that is asked for while sync switches on comes once it is on.
+        service.showCode()
         await service.settle()
         guard let replica = service.debugReplica else { throw Failure(description: "the service has no replica") }
         try await expect(try await replica.documents(.clip).isEmpty, "the history was read before a device came near")
@@ -639,7 +641,6 @@ final class CloudSyncCheck {
             receive: { if case .relay(let message) = $0, case .desk = message.body { desks.withLock { $0 += 1 } } })
         try await phone.start()
 
-        service.showCode()
         try await eventually("the service shows a code") { service.pairingCode != nil }
         guard let code = service.pairingCode else { return }
         _ = try await phone.join(PairingCode(code.text))
@@ -698,6 +699,8 @@ final class CloudSyncCheck {
         try await expect(try await outbox().isEmpty, "something is recorded after switching off")
         try await expect(!FileManager.default.fileExists(atPath: file.path), "the sync file is left after switching off")
         try await expect(service.status == .off && service.devices.isEmpty, "the status is \(service.status)")
+        service.showCode()
+        try await eventually("a code that cannot be made is no longer shown") { !service.isShowingCode }
 
         // Clearing the history is something that a person does.
         database.startSyncRecording {}

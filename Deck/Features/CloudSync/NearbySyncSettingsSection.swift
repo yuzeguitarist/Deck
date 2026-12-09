@@ -6,7 +6,6 @@ import SwiftUI
 /// Sync without the internet, and the code for another device.
 struct NearbySyncSettingsSection: View {
     @State private var service = CloudSyncService.shared
-    @State private var isShowingCode = false
 
     var body: some View {
         SettingsSection(
@@ -24,19 +23,15 @@ struct NearbySyncSettingsSection: View {
                     subtitle: NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device"),
                     showDivider: false
                 ) {
-                    Button(NSLocalizedString("显示二维码", comment: "Nearby sync: button that shows the code")) { isShowingCode = true }
+                    Button(NSLocalizedString("显示二维码", comment: "Nearby sync: button that shows the code")) { service.showCode() }
                         .buttonStyle(SettingsButtonStyle())
                         .fixedSize()
-                        .popover(isPresented: $isShowingCode, arrowEdge: .top) { PairingCodeView(code: service.pairingCode) }
+                        // Closes when the other device has joined, or when no code can be made.
+                        .popover(isPresented: Binding { service.isShowingCode } set: { if !$0 { service.hideCode() } }, arrowEdge: .top) {
+                            PairingCodeView(code: service.pairingCode)
+                        }
                 }
             }
-        }
-        .onChange(of: isShowingCode) { _, isShowing in
-            if isShowing { service.showCode() } else { service.hideCode() }
-        }
-        .onChange(of: service.pairingCode) { old, new in
-            // The other device has joined.
-            if old != nil, new == nil { isShowingCode = false }
         }
         .onDisappear { service.hideCode() }
 

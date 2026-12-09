@@ -49,6 +49,8 @@ final class CloudSyncService {
     private(set) var changedDevices: Set<String> = []
     /// What another device scans to join, while it is shown.
     private(set) var pairingCode: PairingCode?
+    /// Whether a code is shown or on its way.
+    private(set) var isShowingCode = false
 
     private struct Connection {
         let file: ReplicaFile
@@ -403,10 +405,15 @@ final class CloudSyncService {
     }
 
     /// Shows a code for another device until it has joined or `hideCode` is called. A code counts for a few
-    /// minutes, and then there is a new one.
+    /// minutes, and then there is a new one. Without a link to nearby devices it ends at once.
     func showCode() {
-        guard offers == nil, let nearby = connection?.links.nearby else { return }
+        guard offers == nil else { return }
+        isShowingCode = true
         offers = Task {
+            // Sync may be switching on just now.
+            await settle()
+            guard !Task.isCancelled else { return }
+            guard let nearby = connection?.links.nearby else { return hideCode() }
             while !Task.isCancelled {
                 do {
                     let code = try await nearby.makeOffer()
@@ -417,7 +424,8 @@ final class CloudSyncService {
                     return
                 } catch {
                     await log.error("A code for another device could not be made: \(error)")
-                    return hideCode()
+                    if !Task.isCancelled { hideCode() }
+                    return
                 }
             }
         }
@@ -426,6 +434,7 @@ final class CloudSyncService {
     func hideCode() {
         offers?.cancel()
         offers = nil
+        isShowingCode = false
         guard pairingCode != nil else { return }
         pairingCode = nil
         if let nearby = connection?.links.nearby { Task { await nearby.cancelOffer() } }
