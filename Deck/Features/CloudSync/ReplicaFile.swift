@@ -30,8 +30,9 @@ nonisolated struct ReplicaFile: Sendable {
         return try Replica(path: path, device: device, protection: isProtected ? protection : nil, committed: committed)
     }
 
-    /// Whether the file can never be read again: its key is gone, it was sealed with another one, or it
-    /// is damaged. Other problems, such as a busy file, may go away: opening fails and is tried again later.
+    /// Whether the file can never be read again: the Keychain has no key for it, it was sealed with another
+    /// one, or it is damaged. Other problems, such as a busy file or a Keychain that cannot be read now, may go
+    /// away: opening fails and is tried again later.
     private static func isUnusable(_ error: any Error) -> Bool {
         if error is ShortLivedKey.Missing || error is CryptoKitError { return true }
         guard let error = error as? DatabaseError else { return false }
@@ -70,6 +71,7 @@ nonisolated struct ReplicaFile: Sendable {
 
 /// The key of the history, read from the Keychain again when it has not been used for a minute.
 private nonisolated final class ShortLivedKey: Sendable {
+    /// The Keychain has no key.
     struct Missing: Error {}
 
     private let cached = OSAllocatedUnfairLock<(key: SymmetricKey, until: ContinuousClock.Instant)?>(initialState: nil)
@@ -77,7 +79,7 @@ private nonisolated final class ShortLivedKey: Sendable {
     func current() throws -> SymmetricKey {
         let now = ContinuousClock.now
         return try cached.withLock { cached in
-            guard let key = cached.flatMap({ $0.until > now ? $0.key : nil }) ?? SecurityService.storedKey() else { throw Missing() }
+            guard let key = try cached.flatMap({ $0.until > now ? $0.key : nil }) ?? SecurityService.storedKey() else { throw Missing() }
             cached = (key, now + .seconds(60))
             return key
         }

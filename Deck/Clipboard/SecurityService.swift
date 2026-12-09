@@ -7,6 +7,11 @@ import CryptoKit
 final class SecurityService {
     static let shared = SecurityService()
 
+    /// The Keychain could not be read, for example while it is locked. That may go away.
+    nonisolated struct KeychainUnavailable: Error {
+        let status: OSStatus
+    }
+
     private nonisolated enum BackgroundCrypto {
         static let keychainService = "com.deck.encryption"
         static let keychainAccount = "master-key"
@@ -22,6 +27,15 @@ final class SecurityService {
                 return nil
             }
             return SymmetricKey(data: keyData)
+        }
+
+        /// Nil only when the Keychain has no key.
+        static func storedKey() throws -> SymmetricKey? {
+            switch loadKeyFromKeychain() {
+            case .success(let keyData): return SymmetricKey(data: keyData)
+            case .notFound: return nil
+            case .failure(let status): throw KeychainUnavailable(status: status)
+            }
         }
 
         private static func loadKeyFromKeychain() -> BackgroundKeychainLoadResult {
@@ -126,12 +140,13 @@ final class SecurityService {
     
     private init() {}
 
-    /// The key from the Keychain, off the main thread.
-    nonisolated static func storedKey() -> SymmetricKey? {
+    /// The key from the Keychain, off the main thread. Nil only when the Keychain has none; throws when it
+    /// cannot be read now.
+    nonisolated static func storedKey() throws -> SymmetricKey? {
         #if DEBUG
-        if MemOptIsolation.isActive { return IsolatedKeychain["history"].map { SymmetricKey(data: $0) } }
+        if MemOptIsolation.isActive { return try IsolatedKeychain.read("history").map { SymmetricKey(data: $0) } }
         #endif
-        return BackgroundCrypto.currentKey()
+        return try BackgroundCrypto.storedKey()
     }
 
     nonisolated static func backgroundDecryptSilently(_ encryptedData: Data) -> Data? {

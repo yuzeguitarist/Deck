@@ -616,6 +616,13 @@ final class CloudSyncCheck {
         try await expect(!isOpenedWhileBusy, "a busy file was opened")
         try await expect(try await open(isProtected: true) == sealed, "a busy file was made anew")
 
+        // Nor while the Keychain cannot be read.
+        IsolatedKeychain.setLocked(true)
+        let isOpenedWhileLocked = (try? file.open(device: 1, isProtected: false) { _ in }) != nil
+        IsolatedKeychain.setLocked(false)
+        try await expect(!isOpenedWhileLocked, "a file was opened while the Keychain was locked")
+        try await expect(try await open(isProtected: true) == sealed, "a file was made anew while the Keychain was locked")
+
         IsolatedKeychain["history"] = nil
         let anew = try await open(isProtected: false)
         try await expect(anew.0 != first.0 && anew.1 == 0, "a file without its key was not made anew")
