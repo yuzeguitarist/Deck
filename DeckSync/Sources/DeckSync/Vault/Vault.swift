@@ -316,7 +316,8 @@ actor Vault {
         try keys.unshare(key.id)
     }
 
-    /// Returns false when there is something that only a newer Deck can read. Then one has to do this.
+    /// Returns false when there is something that this device cannot read now. When only a newer Deck can
+    /// read it, one has to do this. A record that did not come is read again the next time.
     private func read(_ key: VaultKey) async throws -> Bool {
         while true {
             let token = try await replica.state(StateKey.read(key.id))

@@ -26,22 +26,10 @@ struct CloudVaultZones: VaultZones {
     let database: CKDatabase
 
     func documents(of key: VaultKey, since token: Data?) async throws -> VaultPage? {
-        let sealer = Sealer(key: key)
         let known = try token.flatMap { try NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
         do {
             let page = try await database.recordZoneChanges(inZoneWith: CloudZones(key.id).documents, since: known)
-            var documents: [(DocumentKey, Document)] = []
-            var unreadable = 0
-            for record in page.modificationResultsByID.values.compactMap({ try? $0.get().record }) where record.recordType == CloudLink.recordType {
-                guard let body = record["body"] as? Data else { continue }
-                do {
-                    documents.append(try SealedDocument.open(body, as: record.recordID.recordName, with: sealer))
-                } catch SealError.unknownVersion, SealError.unknownSuite, SealError.refusedSuite, WireError.unsupported {
-                    unreadable += 1
-                } catch is SealError, is WireError {
-                    // Damaged. No device can read it.
-                }
-            }
+            let (documents, unreadable) = try Self.contents(page.modificationResultsByID.mapValues { $0.map(\.record) }, with: Sealer(key: key))
             let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
             return VaultPage(documents: documents, unreadable: unreadable, token: archived, isLast: !page.moreComing)
         } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
@@ -49,6 +37,30 @@ struct CloudVaultZones: VaultZones {
         } catch let error as CKError where error.code == .changeTokenExpired && token != nil {
             return try await self.documents(of: key, since: nil)
         }
+    }
+
+    /// A record that did not come counts as unreadable, so that the zone is read again from the same place
+    /// before it is deleted.
+    static func contents(
+        _ results: [CKRecord.ID: Result<CKRecord, any Error>], with sealer: Sealer
+    ) throws -> (documents: [(DocumentKey, Document)], unreadable: Int) {
+        var documents: [(DocumentKey, Document)] = []
+        var unreadable = 0
+        for result in results.values {
+            guard let record = try? result.get() else {
+                unreadable += 1
+                continue
+            }
+            guard record.recordType == CloudLink.recordType, let body = record["body"] as? Data else { continue }
+            do {
+                documents.append(try SealedDocument.open(body, as: record.recordID.recordName, with: sealer))
+            } catch SealError.unknownVersion, SealError.unknownSuite, SealError.refusedSuite, WireError.unsupported {
+                unreadable += 1
+            } catch is SealError, is WireError {
+                // Damaged. No device can read it.
+            }
+        }
+        return (documents, unreadable)
     }
 
     func delete(_ key: VaultKey.ID) async throws {

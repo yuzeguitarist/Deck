@@ -170,7 +170,8 @@ protocol VaultZones: Sendable {
 
 struct VaultPage: Sendable {
     var documents: [(DocumentKey, Document)]
-    /// How many there are that only a newer Deck can read.
+    /// How many there are that this device cannot read now: those that only a newer Deck can read, and those
+    /// that did not come.
     var unreadable: Int
     /// Where the next page begins.
     var token: Data

@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CloudKit
 import Foundation
 import Testing
 
@@ -68,11 +69,22 @@ struct VaultTests {
 
         func putBlob(_ name: String, _ key: VaultKey.ID) { _ = lock.withLock { blobs[key, default: []].insert(name) } }
 
+        /// Records of old zones do not come, for example because the connection ends while they are read.
+        var losesRecords = false
+
+        /// Gives the records to what CloudVaultZones uses, as CloudKit does.
         func documents(of key: VaultKey, since token: Data?) async throws -> VaultPage? {
             guard let zone = zone(key.id) else { return nil }
             let last = token.flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0
-            let documents = try zone.changes(since: last).modified.map { try SealedDocument.open($0.1.body, as: $0.0, with: Sealer(key: key)) }
-            return VaultPage(documents: documents, token: Data(String(zone.lastTag).utf8), isLast: true)
+            let isLost = lock.withLock { losesRecords }
+            var results: [CKRecord.ID: Result<CKRecord, any Error>] = [:]
+            for (name, stored) in zone.changes(since: last).modified {
+                let record = CKRecord(recordType: CloudLink.recordType, recordID: CKRecord.ID(recordName: name, zoneID: CloudZones(key.id).documents))
+                record["body"] = stored.body
+                results[record.recordID] = isLost ? .failure(CKError(.networkFailure)) : .success(record)
+            }
+            let (documents, unreadable) = try CloudVaultZones.contents(results, with: Sealer(key: key))
+            return VaultPage(documents: documents, unreadable: unreadable, token: Data(String(zone.lastTag).utf8), isLast: true)
         }
 
         func delete(_ key: VaultKey.ID) async throws {
@@ -382,6 +394,47 @@ struct VaultTests {
         try await mac.send(world.now, limit: 100)
         _ = try await mac.vault.tidy(now: world.now)
         #expect(world.cloud.keysWithZones == [second.id])
+    }
+
+    /// A record of an old zone that did not come is read again, and the zone stays until it has come.
+    @Test func anOldZoneStaysWhileARecordDidNotCome() async throws {
+        let world = try World(devices: 2)
+        let (mac, phone) = (world.members[0], world.members[1])
+        try await world.settle()
+        let first = try #require(mac.key)
+        try await mac.vault.ask(for: .pairedOnly)
+        try await mac.check(world.now)
+        let second = try #require(mac.key)
+        // The phone has not looked yet, and saves a clip with the old key.
+        try await world.copy(phone, 1)
+        try await phone.send(world.now, limit: 10)
+
+        world.cloud.losesRecords = true
+        world.now += 2 * Vault.silence
+        try await mac.check(world.now)
+        _ = try await mac.vault.tidy(now: world.now)
+        #expect(world.cloud.counts?.old == [first.id] && world.cloud.keysWithZones == [first.id, second.id])
+
+        world.cloud.losesRecords = false
+        _ = try await mac.vault.tidy(now: world.now)
+        try await mac.send(world.now, limit: 100)
+        _ = try await mac.vault.tidy(now: world.now)
+        #expect(world.cloud.counts?.old == [] && world.cloud.keysWithZones == [second.id])
+        #expect(try await mac.replica.documents(.clip).map(\.0.id) == ["clip 1"])
+    }
+
+    @Test func aRecordThatDidNotComeIsCounted() throws {
+        let key = VaultKey()
+        let sealer = Sealer(key: key)
+        let document = DocumentKey(.clip, "a")
+        let zone = CloudZones(key.id).documents
+        let record = CKRecord(recordType: CloudLink.recordType, recordID: CKRecord.ID(recordName: sealer.name(of: document), zoneID: zone))
+        var content = Document()
+        content.set(Document.content, to: Data([1]), at: Stamp(time: 1, device: 1))
+        record["body"] = try SealedDocument.seal(document, content, as: record.recordID.recordName, with: sealer)
+        let lost = CKRecord.ID(recordName: "lost", zoneID: zone)
+        let read = try CloudVaultZones.contents([record.recordID: .success(record), lost: .failure(CKError(.networkFailure))], with: sealer)
+        #expect(read.documents.map(\.0) == [document] && read.unreadable == 1)
     }
 
     /// The old key is still enough for a device that was away to be recognized.
