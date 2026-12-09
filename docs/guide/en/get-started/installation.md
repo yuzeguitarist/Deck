@@ -13,7 +13,7 @@ description: Download Deck, move it to Applications and give it the permissions 
 Download Deck from [deckclip.app/download](https://deckclip.app/download), or install it with Homebrew:
 
 ```sh
-brew install --cask yuzeguitarist/deck/deckclip
+brew install --cask yuzeguitarist-deck
 ```
 
 If you downloaded the app, move **Deck** to the **Applications** folder, then open it.
@@ -83,4 +83,4 @@ Deck checks for updates automatically and notifies you when one is available. To
 2. Delete **Deck** from the **Applications** folder.
 3. Optional: delete `~/Library/Application Support/Deck` to remove your history.
 
-If you installed with Homebrew, run `brew uninstall --cask deckclip` instead of step 2.
+If you installed with Homebrew, run `brew uninstall --cask yuzeguitarist-deck` instead of step 2.

@@ -13,7 +13,7 @@ description: 下载 Deck，移到「应用程序」文件夹，并授予它所�
 从 [deckclip.app/download](https://deckclip.app/download) 下载 Deck，或用 Homebrew 安装：
 
 ```sh
-brew install --cask yuzeguitarist/deck/deckclip
+brew install --cask yuzeguitarist-deck
 ```
 
 如果你下载的是安装包，把 **Deck** 拖到「应用程序」文件夹，然后打开。Deck 已经过 Apple 签名和公证，可以正常打开。
@@ -83,4 +83,4 @@ Deck 会自动检查更新，有新版本时通知你。也可以手动检查：
 2. 把 **Deck** 从「应用程序」文件夹删除。
 3. 可选：删除 `~/Library/Application Support/Deck`，清除你的历史记录。
 
-如果你用 Homebrew 安装，把第 2 步换成运行 `brew uninstall --cask deckclip`。
+如果你用 Homebrew 安装，把第 2 步换成运行 `brew uninstall --cask yuzeguitarist-deck`。

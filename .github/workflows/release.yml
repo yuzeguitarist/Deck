@@ -243,5 +243,4 @@ jobs:
       tag: ${{ needs.check.outputs.tag }}
     secrets:
       UPDATE_PROXY_URL: ${{ secrets.UPDATE_PROXY_URL }}
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       WEBSITE_DEPLOY_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}

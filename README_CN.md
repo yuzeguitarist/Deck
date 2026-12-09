@@ -91,7 +91,7 @@
 ### Homebrew
 
 ```bash
-brew install --cask yuzeguitarist/deck/deckclip
+brew install --cask yuzeguitarist-deck
 ```
 
 ### 手动安装
