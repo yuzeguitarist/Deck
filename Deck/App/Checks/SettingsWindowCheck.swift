@@ -176,7 +176,19 @@ enum SettingsWindowCheck {
                 CloudSyncService.shared.show(.off, devices: [], isCloudOn: false, isNearbyOn: false, mode: nil)
                 navigation.open(.cloudSync)
             })
-        ]
+        ] + keyGuestPages(navigation, devices + [DeviceProfile(id: "4", name: "Mac mini", model: .mac, seen: now)])
+    }
+
+    /// The choice of who gets the new key: this Mac has met only the iPhone, and without nearby sync nobody.
+    private static func keyGuestPages(_ navigation: SettingsNavigationState, _ devices: [DeviceProfile]) -> [(String, () async throws -> Void)] {
+        [("cloudSync-key-guests", true), ("cloudSync-key-guests-no-nearby", false)].map { name, isNearbyOn in
+            (name, {
+                navigation.open(.general)
+                try await settle(milliseconds: 100)
+                CloudSyncService.shared.show(.upToDate(Date()), devices: devices, nearby: ["2": .network], isNearbyOn: isNearbyOn, keyGuests: ["2"])
+                navigation.open(.cloudSync)
+            })
+        }
     }
 
     /// The statistics without a history, with one, and while the history is protected.

@@ -465,6 +465,16 @@ final class CloudSyncService {
         await loadDevices()
     }
 
+    /// Those of the devices that get the new key of the mode `pairedOnly` without a code: the ones that this Mac
+    /// has met. None without nearby sync.
+    func keyGuests(among devices: Set<String>) async -> Set<String> {
+        await settle()
+        #if DEBUG
+        if let shownKeyGuests { return devices.intersection(shownKeyGuests) }
+        #endif
+        return await connection?.cloud?.keyGuests(among: devices) ?? []
+    }
+
     /// - Parameter devices: Those that get the new key of the mode `pairedOnly` without a code.
     func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
         guard let cloud = connection?.cloud, !isChangingMode else { return }
@@ -511,12 +521,16 @@ final class CloudSyncService {
     }
 
     #if DEBUG
+    /// Who `keyGuests` names while a state is shown. Set, the page opens with the choice of who gets the new key.
+    @ObservationIgnored private(set) var shownKeyGuests: Set<String>?
+
     /// Shows a state in the settings without being in it.
     func show(
         _ status: CloudStatus, devices: [DeviceProfile], nearby: [String: NearbyWay] = [:], isCloudOn: Bool = true, isNearbyOn: Bool = true,
-        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected
+        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected, keyGuests: Set<String>? = nil
     ) {
         (self.isCloudOn, self.isNearbyOn, self.mode, self.bluetooth) = (isCloudOn, isNearbyOn, mode, bluetooth)
+        shownKeyGuests = keyGuests
         nearbyDevices = nearby
         self.status = status
         self.devices = devices
