@@ -49,8 +49,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var refusals = Refusals()
     /// Whether originals wait because iCloud has no room.
     private var originalsHaveNoRoom = false
-    /// Bytes of originals that iCloud does not have yet.
-    private var blobBytes = 0
+    /// Bytes of originals that iCloud does not have yet: those that go now, and those that wait for another network.
+    private var blobBytes = (moving: 0, waiting: 0)
     /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
     private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
@@ -404,7 +404,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func countMoving() async {
-        blobBytes = (try? await replica.blobBytesLeft()) ?? blobBytes
+        blobBytes = await originals.bytesLeft()
         if movingCount != nil, let left = try? await replica.unsentNames(.later).count + replica.blobTasks().count { movingCount = left }
         showProgress()
     }
@@ -462,13 +462,22 @@ public actor CloudLink: CKSyncEngineDelegate {
     private func showProgress() {
         guard let engine else { return }
         let left = resealTask == nil ? engine.state.pendingRecordZoneChanges.count : 0
-        if refusals.hasNoRoom || originalsHaveNoRoom {
-            status = .problem(.storageFull)
-        } else if let movingCount, movingCount > 0 {
-            status = .resealing(movingCount)
-        } else {
-            status = left > 0 || blobBytes > 0 ? .sending(left, bytes: blobBytes) : .upToDate(Date())
-        }
+        status = Self.status(
+            documents: left, bytes: blobBytes, resealing: movingCount, documentsHaveNoRoom: refusals.hasNoRoom,
+            originalsHaveNoRoom: originalsHaveNoRoom)
+    }
+
+    /// What is left, in the terms of the settings. Originals that iCloud has no room for wait, and do not hold up the
+    /// documents: they get a problem of their own.
+    static func status(
+        documents: Int, bytes: (moving: Int, waiting: Int), resealing: Int?, documentsHaveNoRoom: Bool,
+        originalsHaveNoRoom: Bool, now: Date = Date()
+    ) -> CloudStatus {
+        if documentsHaveNoRoom { return .problem(.storageFull) }
+        if originalsHaveNoRoom { return .problem(.waitingForRoom) }
+        if let resealing, resealing > 0 { return .resealing(resealing) }
+        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else { return .upToDate(now) }
+        return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
 
     /// Reads what is new right now. An engine that was restored from a saved state asks the
@@ -490,7 +499,8 @@ public actor CloudLink: CKSyncEngineDelegate {
                 more = page.moreComing
             }
             if status == .problem(.offline) { retry() }
-            if status == .problem(.offline) || status == .starting { showProgress() }
+            // What is left is counted once at the start, also originals that wait and so send nothing that would count.
+            if status == .problem(.offline) || status == .starting { await countMoving() }
             if !isVerified { Task { await verify() } }
             checkBlobs()
             sendLate()
@@ -621,7 +631,8 @@ public actor CloudLink: CKSyncEngineDelegate {
             await countMoving()
         case .failed(let error, let hasNoRoom):
             originalsHaveNoRoom = hasNoRoom
-            fail(error)
+            // Only originals that large wait. `fail` would say that iCloud took nothing at all.
+            if (error as? CKError)?.code == .quotaExceeded { await countMoving() } else { fail(error) }
         case .wantsToMove:
             moveBlobs()
         }

@@ -7,8 +7,10 @@ public enum CloudStatus: Sendable, Equatable {
     case off
     case starting
     case upToDate(Date)
-    /// So many documents, and so many bytes of originals that iCloud does not have yet.
-    case sending(Int, bytes: Int = 0)
+    /// So many documents, and so many bytes of originals that iCloud does not have yet and that go now. The `waiting`
+    /// bytes are of large originals that wait for a network that does not save data: see
+    /// `CloudLink.setLargeDataAllowed(_:)`.
+    case sending(Int, bytes: Int = 0, waiting: Int = 0)
     /// The key of iCloud was replaced, and so many documents and originals are still to be sealed with the
     /// new one. Everything works meanwhile.
     case resealing(Int)
@@ -37,6 +39,8 @@ public enum CloudStatus: Sendable, Equatable {
         /// with a code, or when the person turns sync on again: see `CloudLink.start`.
         case claimChanged
         case storageFull
+        /// iCloud has no room for some originals. They wait, and documents and smaller originals go on.
+        case waitingForRoom
         case offline
         case unavailable
         /// Another Apple Account signed in. Sync waits until the person turns it on again.

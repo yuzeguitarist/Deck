@@ -201,7 +201,7 @@ struct VaultLinkTests {
         for status in [CloudStatus.off, .problem(.noAccount), .problem(.accountChanged), .problem(.dataDeleted)] { #expect(!status.allowsKey) }
         for status in [
             CloudStatus.starting, .upToDate(Date()), .sending(1), .resealing(1), .problem(.offline), .problem(.needsPairing), .problem(.waitingForKey),
-            .problem(.storageFull), .problem(.restricted), .problem(.unavailable),
+            .problem(.storageFull), .problem(.waitingForRoom), .problem(.restricted), .problem(.unavailable),
         ] { #expect(status.allowsKey) }
 
         // What CloudLink does then: the connection ends at once, and the other device is not found again.

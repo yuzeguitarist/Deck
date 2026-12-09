@@ -151,7 +151,7 @@ enum SettingsWindowCheck {
             DeviceProfile(id: "3", name: "iPad", model: .tablet, seen: now.addingTimeInterval(-40 * 86_400))
         ]
         let problems: [CloudStatus.Problem] = [
-            .noAccount, .restricted, .waitingForKey, .needsPairing, .claimChanged, .storageFull, .offline, .unavailable, .accountChanged, .dataDeleted
+            .noAccount, .restricted, .waitingForKey, .needsPairing, .claimChanged, .storageFull, .waitingForRoom, .offline, .unavailable, .accountChanged, .dataDeleted
         ]
         let states: [(String, CloudStatus, [DeviceProfile])] = [
             ("starting", .starting, []), ("sending", .sending(12), devices), ("resealing", .resealing(120), devices), ("up-to-date", .upToDate(now), devices)

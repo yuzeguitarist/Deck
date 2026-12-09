@@ -15,6 +15,7 @@ struct CloudOriginalsTests {
         func add(_ event: CloudOriginals.Event) { all.append(event) }
 
         var failures: Int { all.filter { if case .failed = $0 { true } else { false } }.count }
+        var steps: Int { all.filter { if case .progress = $0 { true } else { false } }.count }
         var wishes: Int { all.filter { if case .wantsToMove = $0 { true } else { false } }.count }
     }
 
@@ -257,15 +258,20 @@ struct CloudOriginalsTests {
         #expect(try await place.replica.blobTasks().count == 1)
     }
 
-    /// In Low Data Mode a large original waits and a small one goes. When it ends, the link is asked to send again.
+    /// In Low Data Mode a large original waits and a small one goes. Its bytes are counted as waiting, not as going.
+    /// When it ends, the link is asked to send again.
     @Test func largeOriginalsWaitWhileTheNetworkIsConstrained() async throws {
         let (large, small) = (Self.bytes(5000, seed: 5), Self.bytes(1000, seed: 6))
         let place = try await Place(holds: ["large": large, "small": small], largeData: 2000)
         try await place.copy("large", size: 5000, at: Date(timeIntervalSinceNow: -1))
         try await place.copy("small", size: 1000)
+        #expect(await place.originals.bytesLeft() == (moving: 6000, waiting: 0))
         await place.originals.setLargeDataAllowed(false)
+        #expect(await place.events.steps == 1)
+        #expect(await place.originals.bytesLeft() == (moving: 1000, waiting: 5000))
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().map(\.blob.id) == ["large"])
+        #expect(await place.originals.bytesLeft() == (moving: 0, waiting: 5000))
         #expect(await place.events.wishes == 0)
 
         await place.originals.setLargeDataAllowed(true)
@@ -273,5 +279,21 @@ struct CloudOriginalsTests {
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(try await place.download("large") == large)
+    }
+
+    /// What the settings say. Originals that wait for room do not hold up documents, and are not said to; those that
+    /// wait for another network are not said to be on their way.
+    @Test func theStatusSaysWhatWaits() {
+        let now = Date()
+        func status(documents: Int = 0, moving: Int = 0, waiting: Int = 0, documentsFull: Bool = false, originalsFull: Bool = false) -> CloudStatus {
+            CloudLink.status(
+                documents: documents, bytes: (moving, waiting), resealing: nil, documentsHaveNoRoom: documentsFull,
+                originalsHaveNoRoom: originalsFull, now: now)
+        }
+        #expect(status() == .upToDate(now))
+        #expect(status(waiting: 1_280_000_000) == .sending(0, bytes: 0, waiting: 1_280_000_000))
+        #expect(status(documents: 2, moving: 9000, waiting: 5000) == .sending(2, bytes: 9000, waiting: 5000))
+        #expect(status(moving: 9000, originalsFull: true) == .problem(.waitingForRoom))
+        #expect(status(documents: 3, documentsFull: true, originalsFull: true) == .problem(.storageFull))
     }
 }

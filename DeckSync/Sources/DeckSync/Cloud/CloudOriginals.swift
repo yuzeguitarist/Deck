@@ -127,11 +127,21 @@ actor CloudOriginals {
         while moving != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
-    /// Whether parts of originals over 100 MB may be sent.
+    /// Whether parts of originals over 100 MB may be sent. The link counts again what goes now.
     func setLargeDataAllowed(_ isAllowed: Bool) async {
         guard isAllowed != isLargeDataAllowed else { return }
         isLargeDataAllowed = isAllowed
-        if isAllowed { await report(.wantsToMove) }
+        await report(isAllowed ? .wantsToMove : .progress(hasNoRoom: refusals.hasNoRoom))
+    }
+
+    /// Bytes of originals that iCloud does not have yet: those that go now, and those that wait for another network.
+    func bytesLeft() async -> (moving: Int, waiting: Int) {
+        var bytes = (moving: 0, waiting: 0)
+        for task in (try? await replica.blobTasks()) ?? [] where task.action == .upload {
+            let left = task.size - task.size * task.done / max(task.parts, 1)
+            if !isLargeDataAllowed, task.size > largeData { bytes.waiting += left } else { bytes.moving += left }
+        }
+        return bytes
     }
 
     /// Does what is to do for large data, a few parts at a time and always for the newest copy first, so a new
