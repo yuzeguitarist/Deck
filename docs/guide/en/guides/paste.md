@@ -11,14 +11,34 @@ Pasting into other apps needs Accessibility permission. Without it, Deck copies 
 
 If double-clicking or **Return** only copies, check that **Double-Click to Paste** is on in **Settings › General**.
 
+## Paste several items
+
+Select several items (see [History and organization](history.md#select-several-items)) and press **Return**. Texts are pasted as one, each on its own line, and images and files as files. If you select both, Deck pastes the texts and the files one after the other, in the order you chose.
+
+To paste them one at a time instead, press **⌥Q** with the items selected. They go into the [queue](#queue-mode) in the same order.
+
+## Keep the panel open
+
+Press **⌥P** or click the pin at the top of the panel. The panel then stays open while you work in other apps, and every paste goes to the app you used last. This is useful for dragging several images into an app, one after the other.
+
+Press **Esc** to give the keyboard back to the other app, and the panel shortcut to come back. Press **⌘W** or **⌥P** to let the panel close again.
+
 ## Paste as plain text
 
 Press **⇧Return** to paste without formatting. You can also right-click a text item and choose **Paste as Plain Text**.
+
+For an image, **⇧Return** pastes the text recognized in it. You can also right-click the image and choose **Paste OCR Text**.
 
 Two options in **Settings › General**, under **Smart Features**, adjust text as you paste. Both are on by default:
 
 - **Remove Formatting When Pasting** removes formatting in apps such as Word and Excel. In rich-text editors, it keeps styles but removes background color.
 - **Remove Extra Line Breaks** removes hard line breaks from text copied out of PDFs and web pages.
+
+## Open an item in another app
+
+Press **⌘O** to open the selected item where your Mac opens it: a link in your browser, a file or image in its app, and a text in your text editor. To choose the app, right-click the item and choose **Open With**.
+
+Images you drag out of Deck arrive as files, so apps that only take files, such as video editors, accept them.
 
 ## Convert and paste
 
@@ -46,7 +66,7 @@ In **Settings › Shortcuts**, under **Queue Mode**, you can:
 - change **Paste in Order**, or clear it to turn it off
 - set **Number From** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
 
-If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⌘⇧V**.
+If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⇧⌘V**.
 
 ## Paste by typing
 
@@ -54,11 +74,11 @@ Some places block pasting, such as certain remote screens and login fields. Past
 
 1. Copy the text.
 2. Click in the place you want to type.
-3. Press **⌘⌥V**.
+3. Press **⌥⌘V**.
 
 Deck types the current clipboard text, not the item selected in the panel. It handles up to 5,000 characters, and line breaks are typed as **⇧Return**.
 
-To stop, press **Esc**, press **⌘⌥V** again, or click, scroll, or type anything. Typing also stops when the screen locks or the Mac sleeps.
+To stop, press **Esc**, press **⌥⌘V** again, or click, scroll, or type anything. Typing also stops when the screen locks or the Mac sleeps.
 
 It needs Accessibility permission. To change the shortcut or turn it off, open **Settings › Shortcuts** and find **Paste by Typing**.
 
@@ -83,7 +103,7 @@ A template library is a named collection of phrases and other items you reuse. C
 
 1. Open **Settings › Template Library** and click **New Library**.
 2. Name the library and pick a color.
-3. Add content with **Add Phrase**, or right-click an item in the panel and choose **Add to Template Library**.
+3. Add content with **Add Phrase**, or right-click an item in the panel and choose **Add to Template Library**. To change or move a phrase, click the **···** button next to it.
 4. Open **Settings › Cursor Assistant** and link a trigger word to the library.
 
 Type the trigger word in any app, press **⇧** three times, and choose from the library.
