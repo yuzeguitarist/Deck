@@ -37,6 +37,30 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
         case report(RelayReport)
         /// What the Mac offers. Sent to everyone when it changes.
         case desk(RelayDesk)
+        /// Whether somebody looks at the phone. Sent to each Mac that answers a request of the phone.
+        case presence(RelayPresence)
+    }
+}
+
+/// Whether somebody looks at the phone. While nobody does, a Mac sends what the person has to know
+/// and holds back the rest, so that the few times iCloud wakes the phone are not used up.
+public struct RelayPresence: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable { case looking, away }
+
+    public var state: State
+    /// Grows with every message of this kind from the phone, also across launches.
+    public var number: Int
+
+    public init(_ state: State, number: Int) {
+        self.state = state
+        self.number = number
+    }
+
+    /// Messages come in any order, so of two from one phone the one with the higher number counts.
+    /// Notice in Spec/Relay.tla.
+    public func isNewer(than other: RelayPresence?) -> Bool {
+        guard let other else { return true }
+        return number > other.number
     }
 }
 

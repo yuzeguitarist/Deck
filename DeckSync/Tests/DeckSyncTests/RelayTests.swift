@@ -5,8 +5,8 @@ import Testing
 
 @testable import DeckSync
 
-/// The properties of Spec/Relay.tla on the real ledger, with messages that come twice, late
-/// and in any order, and a Mac that crashes.
+/// The properties of Spec/Relay.tla on the real ledger and track, with messages that come twice, late
+/// and in any order, a Mac that crashes, and a phone whose app the system ends.
 struct RelayTests {
     @Test func requestsRunAtMostOnceAndAlwaysEnd() {
         for seed in 0..<3000 {

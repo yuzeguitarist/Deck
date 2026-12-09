@@ -27,8 +27,9 @@ final class RemoteAIService {
     struct Timing {
         var nearbyPause = Duration.milliseconds(150)
         var cloudPause = Duration.milliseconds(900)
-        /// How long a question to the person stays open. No answer means no.
-        var approval = Duration.seconds(5 * 60)
+        /// How long a question to the person stays open. No answer means no. It is as long as the phone
+        /// tries to send an answer: a notification can take minutes, and then the person unlocks and reads.
+        var approval = Duration.seconds(RelayLedger.patience)
         /// How long the person is expected to do something more.
         var attention = Duration.seconds(2 * 60)
         var deskDelay = Duration.seconds(2)
@@ -47,6 +48,9 @@ final class RemoteAIService {
     private var turns: [String: RemoteAITurn] = [:]
     private var desk: RemoteAIDesk?
     private var calming: Task<Void, Never>?
+    /// What each device said last about whether somebody looks at it. In memory only: after a launch
+    /// the messages of the last day come again.
+    private var presence: [String: RelayPresence] = [:]
 
     // MARK: - Switching
 
@@ -109,6 +113,8 @@ final class RemoteAIService {
     /// Takes a message from any channel. They can come twice, late and in any order.
     func receive(_ message: RelayMessage) {
         guard let connection, message.to == connection.device, filter.isNew(message) else { return }
+        // After a launch the messages of a whole day come again.
+        let isRecent = message.sent.timeIntervalSinceNow > -RelayLedger.patience
         switch message.body {
         case .ask(let question): take(question, from: message)
         case .open(let chat): Task { await show(chat, for: message) }
@@ -116,10 +122,12 @@ final class RemoteAIService {
             guard requests?.ledger.permits(permit) == true else { return }
             turns[permit.request]?.answer(permit.question, with: AIToolApproval(permit.answer))
         case .stop(let request): stop(request, from: message)
+        case .presence(let said):
+            notice(said, from: message.from)
+            return
         case .report, .desk: return
         }
-        // After a launch the messages of a whole day come again.
-        if message.sent.timeIntervalSinceNow > -RelayLedger.patience { attend() }
+        if isRecent { attend() }
     }
 
     private func take(_ question: RelayQuestion, from message: RelayMessage) {
@@ -149,6 +157,30 @@ final class RemoteAIService {
         } else {
             reply(RelayReport(request: request, state: state), to: message.from)
         }
+    }
+
+    // MARK: - Presence
+
+    /// Whether nobody looks at a device. Its answers then report only what the person has to know: a
+    /// question and the end. Each report through iCloud is a background push to the phone, and Apple
+    /// advises against more than two or three of those an hour.
+    func isAway(_ device: String) -> Bool {
+        presence[device]?.state == .away
+    }
+
+    /// Notice in Spec/Relay.tla: messages come in any order, so only a newer one counts. Nothing else
+    /// tells whether somebody looks, not even a question: it may have been sent before the newest of
+    /// these. The phone tells every Mac that it told that nobody looks when somebody does again.
+    private func notice(_ said: RelayPresence, from device: String) {
+        guard said.isNewer(than: presence[device]) else { return }
+        let wasAway = isAway(device)
+        presence[device] = said
+        if wasAway, said.state == .looking { reportAll(to: device) }
+    }
+
+    /// The answers for a device report what they held back.
+    private func reportAll(to device: String) {
+        for turn in turns.values where turn.device == device { turn.reportHeldBack() }
     }
 
     /// Looks for messages more often while a request runs, and a while longer.
