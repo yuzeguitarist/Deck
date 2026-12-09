@@ -24,6 +24,8 @@ final class RemoteAIDesk {
         self.change = change
         NotificationCenter.default.publisher(for: .aiConversationChanged).sink { _ in change.yield() }.store(in: &subscriptions)
         AIAccountStore.shared.objectWillChange.sink { change.yield() }.store(in: &subscriptions)
+        // The permission mode. A desk that did not change is not sent.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { _ in change.yield() }.store(in: &subscriptions)
         Timer.publish(every: Self.renewal, tolerance: Self.renewal / 10, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.sendAgain() } }.store(in: &subscriptions)
         let work = Task { [weak self] in
@@ -63,7 +65,19 @@ final class RemoteAIDesk {
             selected = models.first { $0.provider == provider.rawValue && $0.model == model }
                 ?? RelayModel(provider: provider.rawValue, model: model, name: model, providerName: provider.displayName)
         }
+        var efforts: [String: [String]] = [:]
+        for provider in store.providers.filter(store.isUsable) {
+            for model in store.models(for: provider) where !model.efforts.isEmpty {
+                efforts[RelayModel(provider: provider.rawValue, model: model.id, name: "", providerName: "").id] = model.efforts
+            }
+        }
+        let effort = store.selection.effort.isEmpty ? nil : store.selection.effort
         let chats = await AIService.shared.listConversations(query: "", cursor: nil, limit: mostChats).items
-        return RelayDesk(models: models, selected: selected, chats: chats.map { RelayDesk.Chat(id: $0.id.uuidString, title: $0.title, updated: $0.updatedAt) })
+        return RelayDesk(
+            models: models, selected: selected,
+            chats: chats.map { RelayDesk.Chat(id: $0.id.uuidString, title: $0.title, updated: $0.updatedAt) },
+            modes: AIPermissionMode.allCases.compactMap { RelayMode(rawValue: $0.rawValue) },
+            mode: RelayMode(rawValue: DeckUserDefaults.aiPermissionMode.rawValue), canChangeMode: true,
+            efforts: efforts, effort: effort)
     }
 }

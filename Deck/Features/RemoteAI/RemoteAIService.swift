@@ -125,9 +125,23 @@ final class RemoteAIService {
         case .presence(let said):
             notice(said, from: message.from)
             return
+        case .settings(let settings):
+            apply(settings)
+            return
         case .report, .desk: return
         }
         if isRecent { attend() }
+    }
+
+    /// Like a change in the Mac's own settings. Only paired devices can seal a message to this Mac.
+    private func apply(_ settings: RelaySettings) {
+        if let mode = settings.mode, let permissions = AIPermissionMode(rawValue: mode.rawValue) {
+            DeckUserDefaults.aiPermissionMode = permissions
+        }
+        guard let model = settings.model, let effort = settings.effort, let provider = AIProviderType(rawValue: model.provider) else { return }
+        let store = AIAccountStore.shared
+        guard let info = store.models(for: provider).first(where: { $0.id == model.model }), effort.isEmpty || info.efforts.contains(effort) else { return }
+        store.select(AIModelChoice(provider: provider, model: model.model, effort: effort))
     }
 
     private func take(_ question: RelayQuestion, from message: RelayMessage) {
