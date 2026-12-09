@@ -11,8 +11,8 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `deckclip/` | DeckClip, the command line tool (Rust) |
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
-| `verification/` | Lean proofs and fuzzing |
-| `scripts/` | Repository checks, maintenance scripts, [releasing](#releasing) and release binary protection |
+| `verification/` | Lean proofs, fuzzing and mutation tests |
+| `scripts/` | Repository checks, the choice of CI checks, maintenance scripts, [releasing](#releasing) and release binary protection |
 | `releases/` | Release notes, one folder per version |
 | `docs/`, `photos/` | User guide and README images |
 | `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
@@ -147,17 +147,25 @@ through the accessibility interface of its own process.
 
 ## Engineering checks
 
-GitHub Actions runs the headless Xcode build and tests, Rust CI, offline Worker
-contract tests, Lean proofs, bounded fuzzing and mutation testing on changes to
-`main` and pull requests. The dependency advisory scan also runs daily, and
-GitHub Dependency Review compares the dependency changes for each PR and push to
-`main`.
+`.github/workflows/ci.yml` runs the checks below on pull requests and on `main`.
+`scripts/ci/checks.py` lists the inputs of each check, and a change runs the checks whose
+inputs it touches. A job checks out the inputs of its check and nothing else, so a check
+that starts to read another file fails until that file is one of its inputs. A new file
+has to be an input of a check or listed in `UNUSED`.
+
+- The summary of a run names the file each check runs for.
+- **Actions › CI › Run workflow** runs every check, or one of them, on any branch. So does
+  `gh workflow run ci.yml --ref <branch> -f check=all`.
+- Every check runs once a day on `main`.
+- `All needed checks passed` fails unless every chosen check passed.
+
 First-time fork contributors may need a maintainer to approve the workflow.
 
 | Area | Check |
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
+| Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files and compares the jobs with the inputs. |
 | Source layout | `python3 scripts/check_layout.py` |
 | Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
@@ -173,8 +181,8 @@ Markdown fence parser, the Markdown stream of the chat and the binary float code
 AddressSanitizer. Pass a saved input after the output directory to replay it.
 
 From `deckclip/`, install cargo-fuzz 0.13.2 and Rust nightly-2026-06-17. Use the
-tracked corpus and a fixed seed to reproduce the PR exercise. The daily and
-manual robustness runs also explore with a longer time budget.
+tracked corpus and a fixed seed to reproduce the PR exercise. The nightly and
+manual runs also explore with a longer time budget.
 
 ```sh
 cargo +nightly-2026-06-17 fetch --locked --manifest-path fuzz/Cargo.toml
@@ -187,12 +195,10 @@ cursor and visual-cell mappings under AddressSanitizer. Keep a minimized,
 non-sensitive input in the tracked corpus when a fuzz failure is confirmed.
 
 With cargo-mutants 27.1.0, run the complete mutation campaign for that layout
-module. CI fails if a viable mutation survives or if the baseline test fails.
+module from the root of the repository. CI fails if a viable mutation survives or if the baseline test fails.
 
 ```sh
-cargo mutants --cargo-arg=--locked -p deckclip \
-  -f 'deckclip/src/commands/chat/input_layout.rs' \
-  -- --bin deckclip exhaustive_small_layouts_match_reference
+verification/mutants.sh /tmp/deck-mutants -j 4
 ```
 
 ## Releasing
