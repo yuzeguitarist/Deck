@@ -30,4 +30,10 @@ struct SyncOutboxEntryTests {
         #expect(fold([("a", .title), ("a", .delete), ("a", .copy)]) == ["a": [.copy]])
         #expect(fold([("a", .delete), ("a", .copy), ("a", .delete)]) == ["a": [.delete]])
     }
+
+    @Test("A clip whose row a clearing took is left to the clearing, unless it came back")
+    func cleared() {
+        #expect(fold([("a", .copy), ("a", .cleared), ("b", .share), ("b", .cleared), ("c", .delete)]) == ["c": [.delete]])
+        #expect(fold([("a", .cleared), ("a", .copy), ("b", .cleared), ("b", .copy), ("b", .delete)]) == ["a": [.copy], "b": [.delete]])
+    }
 }

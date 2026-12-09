@@ -43,6 +43,7 @@ final class CloudSyncCheck {
         try await check.goneRecords()
         try await check.clearing()
         try await check.clearingWithAClockAhead()
+        try await check.clearingWhileTheReplicaMovesOn()
         try await check.protection()
         try await check.nearby()
         guard check.problems.isEmpty else {
@@ -52,13 +53,13 @@ final class CloudSyncCheck {
         print("CLOUD_SYNC_CHECKS \(check.checks)")
     }
 
-    private let store = DeckDataStore.shared
-    private let database = DeckSQLManager.shared
+    let store = DeckDataStore.shared
+    let database = DeckSQLManager.shared
     private let cloud = StandInCloud()
-    private let phone: Replica
+    let phone: Replica
     private let file: ReplicaFile
     private let mac: Replica
-    private let history: HistoryLink
+    let history: HistoryLink
     private let now = Int64(Date().timeIntervalSince1970)
     private var checks = 0
     private var problems: [String] = []
@@ -561,60 +562,6 @@ final class CloudSyncCheck {
         try await expectQuiet("after gone records")
     }
 
-    /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
-    /// before, but not one that is copied afterwards, here or on the phone, also before this Mac
-    /// hears of it.
-    private func clearing() async throws {
-        // Whether the clip that the phone copies again outlives the deletes of the clearing depends on
-        // their stamps, so here the clocks have to agree.
-        try await waitForTimeOfDay()
-        let removed = try await save("removed by upkeep before clearing", age: 1)
-        try await save("copied again on the phone after clearing", age: 1)
-        try await settle()
-        await store.deleteItemById(id: try await row(removed)?.id ?? 0, isUpkeep: true)
-        try await settle()
-        try await expect(try await phoneClip(removed) != nil, "upkeep deleted a clip on the phone")
-
-        _ = store.clearHistoryAndReset()
-        try await save("copied after clearing", age: 0)
-        _ = try await phoneCopies("copied on the phone after clearing", age: 0)
-        // The clip of the phone reaches this Mac before the clearing is sent.
-        try await exchange()
-        // A few milliseconds later the phone copies an old clip again, and a few more later this Mac
-        // sends the clearing before it hears of that.
-        try await Task.sleep(for: .milliseconds(10))
-        try await phoneCopies("copied again on the phone after clearing", age: 0)
-        try await Task.sleep(for: .milliseconds(10))
-        await runHistory()
-        try await settle()
-        let left: Set = ["copied after clearing", "copied on the phone after clearing", "copied again on the phone after clearing"]
-        try await expect(try await phone.document(DocumentKey(.clip, removed))?.isAlive == false, "a clip that upkeep took is still on the phone after clearing")
-        try await expect(try await phoneClips() == left, "the phone has \(try await phoneClips()) after clearing")
-        try await expect(Set(try await historyTexts()) == left, "the history is \(try await historyTexts()) after clearing")
-        try await expectQuiet("after clearing")
-    }
-
-    /// Which clips a clearing deletes does not depend on clocks: one that the phone stamped a minute
-    /// ahead before the clearing goes too.
-    private func clearingWithAClockAhead() async throws {
-        let text = "stamped ahead before clearing"
-        let id = Self.id(text)
-        try await phone.edit(at: Date().addingTimeInterval(60)) {
-            try $0.write(
-                Clip(id: id, content: .init(kind: .text, type: "public.utf8-plain-text", text: text, device: "phone"), used: Date()),
-                copied: true)
-        }
-        try await settle()
-        await store.deleteItemById(id: try await row(id)?.id ?? 0, isUpkeep: true)
-        try await settle()
-        try await expect(try await phoneClip(id) != nil, "upkeep deleted a clip on the phone")
-
-        _ = store.clearHistoryAndReset()
-        try await settle()
-        try await expect(try await phone.document(DocumentKey(.clip, id))?.isAlive == false, "a clip stamped ahead is still on the phone after clearing")
-        try await expectQuiet("after clearing with a clock ahead")
-    }
-
     private func protection() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deck-sync-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -777,7 +724,7 @@ final class CloudSyncCheck {
         let count = try await historyRecords().filter { !HistoryRecord.staysHere(isTemporary: $0.isTemporary, tagId: $0.tagId) }.count
         _ = store.clearHistoryAndReset()
         let recorded = try await outbox().map(\.operation)
-        try await expect(recorded == [.clear] + Array(repeating: .delete, count: count), "clearing the history recorded \(recorded)")
+        try await expect(recorded == [.clear] + Array(repeating: .cleared, count: count), "clearing the history recorded \(recorded)")
         database.stopSyncRecording()
     }
 
@@ -823,11 +770,11 @@ final class CloudSyncCheck {
 
     // MARK: Both sides
 
-    private func exchange() async throws {
+    func exchange() async throws {
         for replica in [mac, phone, mac] { try await cloud.exchange(with: replica) }
     }
 
-    private func settle() async throws {
+    func settle() async throws {
         for _ in 0..<3 {
             await runHistory()
             try await exchange()
@@ -836,14 +783,14 @@ final class CloudSyncCheck {
         await runHistory()
     }
 
-    private func runHistory() async {
+    func runHistory() async {
         await history.run()
         while await history.isRunning { try? await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// Waits until the time of day is past the newest stamp in the documents of both devices, which the
     /// phone put ahead in `receiving`, so that what they do next is stamped with the time of day.
-    private func waitForTimeOfDay() async throws {
+    func waitForTimeOfDay() async throws {
         var newest = Stamp.zero
         for replica in [mac, phone] {
             for kind in DocumentKey.Kind.allCases {
@@ -855,7 +802,7 @@ final class CloudSyncCheck {
     }
 
     /// Nothing is left to do, and looking again does nothing.
-    private func expectQuiet(_ moment: String) async throws {
+    func expectQuiet(_ moment: String) async throws {
         try await settle()
         try await expect(try await outbox().isEmpty, "the outbox is not empty \(moment)")
         try await expect(try await database.syncWaiting().isEmpty, "\(try await database.syncWaiting().count) clips wait \(moment)")
@@ -873,7 +820,7 @@ final class CloudSyncCheck {
     }
 
     @discardableResult
-    private func phoneCopies(_ text: String, age: Int64 = 0, at time: Int64? = nil, title: String = "") async throws -> String {
+    func phoneCopies(_ text: String, age: Int64 = 0, at time: Int64? = nil, title: String = "") async throws -> String {
         let id = Self.id(text)
         let used = Date(timeIntervalSince1970: TimeInterval(time ?? now - age))
         try await phone.edit {
@@ -884,7 +831,7 @@ final class CloudSyncCheck {
         return id
     }
 
-    private func phoneClip(_ id: String) async throws -> Clip? {
+    func phoneClip(_ id: String) async throws -> Clip? {
         try await phone.document(DocumentKey(.clip, id)).flatMap { Clip(id: id, $0) }
     }
 
@@ -901,13 +848,13 @@ final class CloudSyncCheck {
         Set(try await phone.documents(.clip).compactMap { Clip(id: $0.0.id, $0.1) })
     }
 
-    private func phoneClips() async throws -> Set<String> {
+    func phoneClips() async throws -> Set<String> {
         Set(try await phoneState().map(\.content.text))
     }
 
     // MARK: History
 
-    private nonisolated static func id(_ text: String) -> String { Data(text.utf8).sha256Hex }
+    nonisolated static func id(_ text: String) -> String { Data(text.utf8).sha256Hex }
 
     private func clip(
         _ text: String, age: Int64, title: String? = nil, type: PasteboardType = .string, itemType: ClipItemType = .text, tagId: Int = -1,
@@ -920,7 +867,7 @@ final class CloudSyncCheck {
     }
 
     @discardableResult
-    private func save(
+    func save(
         _ text: String, age: Int64, title: String? = nil, type: PasteboardType = .string, itemType: ClipItemType = .text, tagId: Int = -1,
         isTemporary: Bool = false
     ) async throws -> String {
@@ -952,11 +899,11 @@ final class CloudSyncCheck {
         return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
     }
 
-    private func row(_ id: String) async throws -> HistoryRowState? { try await database.historyStates([id])[id] }
+    func row(_ id: String) async throws -> HistoryRowState? { try await database.historyStates([id])[id] }
 
     private func historyRecords() async throws -> [HistoryRecord] { try await database.historyRecords(before: nil, limit: 10_000).records }
 
-    private func historyTexts() async throws -> [String] { try await historyRecords().map(\.text) }
+    func historyTexts() async throws -> [String] { try await historyRecords().map(\.text) }
 
     /// Everything that a person could notice in the history.
     private func dump() async throws -> [HistoryRecord] { try await historyRecords() }
@@ -975,7 +922,7 @@ final class CloudSyncCheck {
 
     // MARK: Expectations
 
-    private func expect(
+    func expect(
         _ condition: @autoclosure @MainActor () async throws -> Bool, _ problem: @autoclosure @MainActor () async throws -> String,
         line: Int = #line
     ) async throws {

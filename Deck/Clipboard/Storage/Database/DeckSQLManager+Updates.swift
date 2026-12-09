@@ -63,8 +63,7 @@ extension DeckSQLManager {
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
             try db.transaction(.immediate) {
-                try Self.recordClearing(db)
-                try db.run(table.delete())
+                try Self.recordClearing(db) { try db.run(table.delete()) }
             }
             dbPathLock.withLock { storageGeneration &+= 1 }
             return directory

@@ -16,6 +16,9 @@ nonisolated enum SyncOperation: String, Sendable {
     /// The person cleared the history. Recorded before the deletes of its rows, with a
     /// `SyncClearing` in place of an id.
     case clear
+    /// The delete of a row that a clearing took. Only the clearing is sent; the row keeps what other
+    /// devices did to the clip waiting until then.
+    case cleared
 }
 
 /// Where the history stood when the person cleared it.
@@ -57,19 +60,23 @@ nonisolated struct SyncOutboxEntry: Sendable, Equatable {
         rows.last { $0.operation == .clear }.flatMap { SyncClearing($0.uniqueId) }
     }
 
-    /// What was done to a clip before it was deleted no longer matters.
+    /// What was done to a clip before it was deleted no longer matters. A clip whose row a clearing
+    /// took and that did not come back is left to the clearing.
     static func folding(_ rows: [SyncOutboxRow]) -> [SyncOutboxEntry] {
         var order: [String] = []
         var operations: [String: Set<SyncOperation>] = [:]
         for row in rows {
             if operations[row.uniqueId] == nil { order.append(row.uniqueId) }
-            if row.operation == .delete {
-                operations[row.uniqueId] = [.delete]
-            } else {
-                operations[row.uniqueId, default: []].remove(.delete)
+            switch row.operation {
+            case .delete, .cleared: operations[row.uniqueId] = [row.operation]
+            default:
+                operations[row.uniqueId, default: []].subtract([.delete, .cleared])
                 operations[row.uniqueId, default: []].insert(row.operation)
             }
         }
-        return order.map { SyncOutboxEntry(uniqueId: $0, operations: operations[$0] ?? []) }
+        return order.compactMap { id in
+            let operations = operations[id] ?? []
+            return operations == [.cleared] ? nil : SyncOutboxEntry(uniqueId: id, operations: operations)
+        }
     }
 }

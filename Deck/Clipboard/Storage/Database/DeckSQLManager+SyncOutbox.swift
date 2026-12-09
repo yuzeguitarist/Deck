@@ -122,10 +122,10 @@ extension DeckSQLManager {
         for trigger in Self.syncTriggers { try db.execute("DROP TRIGGER IF EXISTS \(trigger.name)") }
     }
 
-    /// Records when the person cleared the history, so that other devices also lose the clips that
-    /// this Mac no longer had. Only while the triggers record, and inside the transaction that
-    /// clears the history.
-    static nonisolated func recordClearing(_ db: Connection) throws {
+    /// Records when the person cleared the history with `clear`, so that other devices also lose the
+    /// clips that this Mac no longer had. Only while the triggers record, and inside an immediate
+    /// transaction: every row that the outbox gets after the clearing is then a delete of `clear`.
+    static nonisolated func recordClearing(_ db: Connection, around clear: () throws -> Void) throws {
         let time = String(UInt64(Date().timeIntervalSince1970 * 1000))
         // A `SyncClearing`: the time, and the place of the history in its replica.
         try db.run("""
@@ -133,6 +133,12 @@ extension DeckSQLManager {
             WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'SyncOutbox_delete')
                 AND applying = 0
             """, time, SyncOperation.clear.rawValue)
+        guard db.changes > 0 else { return try clear() }
+        let clearing = db.lastInsertRowid
+        try clear()
+        // The clearing stands for these deletes: one of them would also delete a clip that another
+        // device copied again after the clearing and that the replica has before the clearing is sent.
+        try db.run("UPDATE SyncOutbox SET op = ? WHERE seq > ?", SyncOperation.cleared.rawValue, clearing)
     }
 
     /// Upkeep of this Mac, and what came from other devices: nothing that they have to hear of.
