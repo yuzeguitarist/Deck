@@ -343,15 +343,21 @@ public actor NearbyLink: RelayChannel {
 
     /// The Macs to look for. On a Mac also the devices that it has met and that have not said yet what they are:
     /// two Macs that joined with a code have no profile of each other until they are connected. A device whose
-    /// profile was deleted, or is gone, said it once and is not looked for.
+    /// profile was deleted after the two last agreed on secrets, also one whose record is gone since, said it once and
+    /// is not looked for. One that joins again with a code after the delete has not said it yet.
     private func knownMacs() async throws -> Set<String> {
         let documents = try await replica.documents(.device)
         let profiles = documents.compactMap { DeviceProfile(id: $0.0.id, $0.1) }
         let macs = profiles.filter { $0.model == .mac && $0.id != device && $0.seen.timeIntervalSinceNow > -Self.memory }.map(\.id)
         guard model == .mac, let known else { return Set(macs) }
-        let described = Set(documents.map(\.0.id)).union(try await replica.goneIDs(.device))
+        let alive = Set(documents.filter(\.1.isAlive).map(\.0.id))
+        // In whole milliseconds, as in stamps: a delete in the millisecond of the agreement may have come after it.
+        let deleted = Dictionary(
+            (documents.filter { !$0.1.isAlive } + (try await replica.graves(.device))).map { ($0.0.id, Double($0.1.newest.milliseconds)) },
+            uniquingKeysWith: max)
         let met = known.entries.filter { id, entry in
-            !described.contains(id) && id != device && entry.agreed.timeIntervalSinceNow > -Self.memory
+            let isDescribed = alive.contains(id) || deleted[id].map { $0 >= (entry.agreed.timeIntervalSince1970 * 1000).rounded(.down) } == true
+            return !isDescribed && id != device && entry.agreed.timeIntervalSinceNow > -Self.memory
         }
         return Set(macs + met.keys)
     }

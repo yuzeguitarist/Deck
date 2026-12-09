@@ -23,6 +23,7 @@ final class Ether: @unchecked Sendable {
         fileprivate init(_ ether: Ether) { self.ether = ether }
 
         var isScanning: Bool { ether.lock.withLock { !scanned.isEmpty } }
+        var scannedIDs: [BluetoothIDs] { ether.lock.withLock { scanned } }
         var isAdvertising: BluetoothIDs? { ether.lock.withLock { advertised.first } }
         /// The name on its card.
         var cardName: String { ether.lock.withLock { name } }

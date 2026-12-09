@@ -151,6 +151,14 @@ public actor Replica {
         try database.query("SELECT id FROM sync_graves WHERE kind = ?", Int(kind.rawValue)) { $0.string(0) }
     }
 
+    /// Documents whose records no longer exist, as empty ones. The floor is the stamp of the delete, or of the
+    /// content before it when the delete was not heard.
+    func graves(_ kind: DocumentKey.Kind) throws -> [(DocumentKey, Document)] {
+        try database.query("SELECT id, time, device FROM sync_graves WHERE kind = ?", Int(kind.rawValue)) { row in
+            (DocumentKey(kind, row.string(0)), Document(floor: Self.stamp(row.int(1), row.int(2)), fields: []))
+        }
+    }
+
     private func kind(_ value: Int) throws -> DocumentKey.Kind {
         guard let kind = DocumentKey.Kind(rawValue: UInt8(clamping: value)) else { throw WireError.malformed }
         return kind

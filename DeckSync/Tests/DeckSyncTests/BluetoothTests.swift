@@ -179,16 +179,55 @@ struct BluetoothTests {
         try await Task.sleep(for: .milliseconds(500))
         #expect(macs[0].radio.scans == scans && !macs[0].radio.isScanning)
 
-        let (replica, sealer) = (macs[0].device.replica, Sealer(key: VaultKey()))
-        try await replica.adopt(sealer)
-        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
-        try await replica.gone([sealer.name(of: profile)])
-        #expect(try await replica.goneIDs(.device) == ["mac 2"])
+        try await bury(profile, in: macs[0].device.replica)
         scans = macs[0].radio.scans
         await macs[0].device.link.reconnect()
         try await Task.sleep(for: .milliseconds(500))
         #expect(macs[0].radio.scans == scans && !macs[0].radio.isScanning)
         await macs[0].device.link.stop()
+    }
+
+    /// A Mac whose profile was deleted joins again with a code. The other has only the deleted profile until the two
+    /// are connected, and looks for it all the same: the one that joins has the larger name and waits for the other
+    /// to open the channel. Also when the record of the delete is gone.
+    @Test(arguments: [false, true]) func aMacLooksForAMacThatJoinsAgainAfterItsProfileWasDeleted(isBuried: Bool) async throws {
+        let ether = Ether()
+        let macs = [try member("mac 1", 1, .mac, ether, nil), try member("mac 2", 2, .mac, ether, nil)]
+        try await introduce(macs)
+        for mac in macs { try await mac.device.link.start() }
+        #expect(try await macs[1].device.link.join(macs[0].device.link.makeOffer()) == "mac 1")
+        let profile = DocumentKey(.device, "mac 2")
+        try await macs[1].device.replica.edit { try $0.delete(profile) }
+        await macs[1].device.link.push()
+        #expect(try await eventually { try await macs[0].device.replica.document(profile)?.isAlive == false })
+        await macs[1].device.link.stop()
+        #expect(try await eventually { await macs[0].device.log.peers.isEmpty })
+        if isBuried { try await bury(profile, in: macs[0].device.replica) }
+
+        // The first forgets where it saw the other, so that only its search can find it. The other looks for the code
+        // before they are in reach.
+        ether.setApart(true)
+        let name = macs[0].radio.cardName
+        await macs[0].device.link.reconnect()
+        #expect(try await eventually { macs[0].radio.cardName != name })
+        try await start(macs[1], largerThan: macs[0])
+        let code = try await macs[0].device.link.makeOffer()
+        async let host = macs[1].device.link.join(code)
+        #expect(try await eventually { macs[1].radio.scannedIDs.contains(BluetoothIDs(key: code.secret, day: NearbyName.day(Date()))) })
+        ether.setApart(false)
+        #expect(try await host == "mac 1")
+        try await macs[0].device.copy(["a"])
+        #expect(try await eventually { try await macs[1].device.texts == ["a"] })
+        for mac in macs { await mac.device.link.stop() }
+    }
+
+    /// Takes the record of a deleted document away, as iCloud does after a while.
+    private func bury(_ key: DocumentKey, in replica: Replica) async throws {
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        try await replica.gone([sealer.name(of: key)])
+        #expect(try await replica.goneIDs(key.kind) == [key.id])
     }
 
     @Test func aMacLooksForOthersWithPausesAndOnlyIfThereAreSome() async throws {
