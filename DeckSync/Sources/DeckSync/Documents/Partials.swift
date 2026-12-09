@@ -22,6 +22,9 @@ struct Partials: Sendable {
 
     let folder: URL
 
+    /// How long a download that does not go on is kept.
+    static let lifetime: TimeInterval = 7 * 86400
+
     /// Where downloads go when the app does not choose.
     static let standard = FileManager.default.temporaryDirectory.appending(path: "DeckSync Partials", directoryHint: .isDirectory)
 
@@ -35,6 +38,38 @@ struct Partials: Sendable {
             try? FileManager.default.removeItem(at: folder.appending(path: name))
         }
         return folder.appending(path: copy + way.name)
+    }
+
+    /// A download is complete in `file`, which the caller moves away. What other ways brought of the same clip is
+    /// deleted.
+    func complete(_ file: URL, of blob: Replica.Blob) {
+        let clip = Self.name(of: blob.id) + "-"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name.hasPrefix(clip) && name != file.lastPathComponent {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    /// Deletes the files that nobody finishes: those of copies that are no longer those of their clips, of clips
+    /// that are gone, and of downloads that did not go on for `lifetime`. A file is found again by the id of its
+    /// clip, which is its name, as the ids of clips are hashes.
+    func sweep(_ replica: Replica, now: Date = Date()) async {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names {
+            let file = folder.appending(path: name)
+            let changed = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date ?? .distantPast
+            if now.timeIntervalSince(changed) < Self.lifetime, let copy = Self.copy(named: name), (try? await replica.blob(of: copy.id)) == copy {
+                continue
+            }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// The copy of the clip whose id is the start of the name: `<clip>-<time>-<device>-<way>`.
+    private static func copy(named name: String) -> Replica.Blob? {
+        let fields = name.split(separator: "-", maxSplits: 3, omittingEmptySubsequences: false)
+        guard fields.count == 4, let time = UInt64(fields[1]), let device = UInt64(fields[2]) else { return nil }
+        return Replica.Blob(id: String(fields[0]), stamp: Stamp(time: time, device: device))
     }
 
     /// The id itself when it is safe as a file name, as hashes are, and else a hash of it.

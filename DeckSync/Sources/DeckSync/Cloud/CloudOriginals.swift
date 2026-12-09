@@ -89,12 +89,16 @@ actor CloudOriginals {
         guard let blob = try await replica.blob(of: id), let layout = try await replica.layout(of: blob), layout.parts > 0,
             layout.size <= CloudBlobs.sizeLimit
         else { return nil }
+        await partials.sweep(replica)
         let file = try partials.file(for: blob, .cloud)
         let size = Double(layout.size)
         // The key may change while it waits.
         while let sealer = await currentSealer() {
             let blobs = blobs(sealer)
-            if try await blobs.download(blob, layout, into: file, progress: { progress(Double($0) / size) }) { return file }
+            if try await blobs.download(blob, layout, into: file, progress: { progress(Double($0) / size) }) {
+                partials.complete(file, of: blob)
+                return file
+            }
             // What counts is when the other device saved a part: the last one that the file has, or one after it. The
             // file itself changes whenever it is read.
             let length = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0

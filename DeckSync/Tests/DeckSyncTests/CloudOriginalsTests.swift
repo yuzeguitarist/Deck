@@ -171,6 +171,25 @@ struct CloudOriginalsTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: place.partials.folder.path).isEmpty)
     }
 
+    /// Downloads that nobody finishes are not kept: that of a clip that was deleted, that of another way when this
+    /// one finished, and one that did not go on for a week.
+    @Test func downloadsThatNobodyFinishesAreRemoved() async throws {
+        let data = Self.bytes(2600, seed: 9)
+        let place = try await Place()
+        for id in ["deleted", "old", "video"] { try await place.copy(id, size: 2600) }
+        let files = [
+            try place.partials.file(for: try await place.blob("deleted"), .cloud),
+            try place.partials.file(for: try await place.blob("old"), .cloud),
+            try place.partials.file(for: try await place.blob("video"), .near("phone")),
+        ]
+        for file in files { try Data(count: 1024).write(to: file) }
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -8 * 86400)], ofItemAtPath: files[1].path)
+        try await place.replica.edit { try $0.delete(DocumentKey(.clip, "deleted")) }
+        try await place.put(data, of: "video", parts: 0..<3)
+        #expect(try await place.download("video") == data)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.partials.folder.path) == [])
+    }
+
     /// The other device stopped sending long ago. The reader gives up at once, also though it has just written into
     /// its file the parts that were there.
     @Test func aReaderDoesNotWaitForADeviceThatStoppedSending() async throws {

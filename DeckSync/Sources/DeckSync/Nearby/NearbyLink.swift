@@ -768,9 +768,13 @@ public actor NearbyLink: RelayChannel {
         guard let blob = try await replica.blob(of: id), let size = try await replica.size(of: blob) else { return nil }
         let routes = others.compactMap { id, other in other.routes.max { $0.key < $1.key }.map { (id, $0.value) } }
             .sorted { $0.1.connection.way > $1.1.connection.way }
+        if !routes.isEmpty { await partials.sweep(replica) }
         for (other, route) in routes {
             let file = try partials.file(for: blob, .near(other))
-            if await route.exchange.ask(for: blob, size: size, into: file, progress: { progress(Double($0) / Double(size)) }) { return file }
+            if await route.exchange.ask(for: blob, size: size, into: file, progress: { progress(Double($0) / Double(size)) }) {
+                partials.complete(file, of: blob)
+                return file
+            }
             try Task.checkCancellation()
         }
         return nil
