@@ -73,12 +73,13 @@ struct KeyboardShortcut: Codable, Equatable, Hashable {
 }
 
 extension NSEvent.ModifierFlags {
+    /// In the order of the system's menus: ⌃⌥⇧⌘.
     var symbols: String {
         var s = ""
-        if contains(.command) { s += "⌘" }
-        if contains(.option) { s += "⌥" }
         if contains(.control) { s += "⌃" }
+        if contains(.option) { s += "⌥" }
         if contains(.shift) { s += "⇧" }
+        if contains(.command) { s += "⌘" }
         return s
     }
     

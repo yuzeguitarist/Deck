@@ -269,6 +269,63 @@ extension DeckSQLManager {
         }
     }
 
+    /// Gives a row another text. Its place, title, tag, source and everything else stay as they are in the
+    /// database. A row that already has the text takes over a tag and a title it lacks and stays in its place.
+    /// Returns the row with the text, or nil if there is none.
+    func replaceText(id: Int64, with edited: ClipboardItem) async -> Int64? {
+        let isSecurityMode = DeckUserDefaults.securityModeEnabled
+        guard !encryptionMigrationInProgress,
+              let data = encryptData(edited.data), let searchText = encryptString(edited.searchText) else { return nil }
+        var preview: Data?
+        if let plain = edited.previewData {
+            guard let encrypted = encryptData(plain) else { return nil }
+            preview = encrypted
+        }
+        let setters: [Setter] = [
+            Col.uniqueId <- edited.uniqueId,
+            Col.type <- edited.pasteboardType.rawValue,
+            Col.itemType <- edited.itemType.rawValue,
+            Col.data <- data,
+            Col.previewData <- preview,
+            Col.searchText <- searchText,
+            Col.length <- edited.contentLength,
+            Col.isEncrypted <- isSecurityMode,
+            Col.clipboardRepresentations <- nil
+        ]
+        let uniqueId = edited.uniqueId
+        let kept: Int64? = await withDBAsync { () throws -> Int64? in
+            guard let db = self.db, let table = self.table else { return nil }
+            let row = table.filter(Col.id == id)
+            let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
+            let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
+            var kept: Int64?
+            try db.transaction(.immediate) {
+                guard let old = try db.pluck(row.select(state)) else { return }
+                guard let existing = try db.pluck(twin.select(state)) else {
+                    if try db.run(row.update(setters)) > 0 { kept = id }
+                    return
+                }
+                let tag = try existing.get(Col.tagId)
+                _ = try db.run(twin.update(
+                    Col.ts <- max(try old.get(Col.ts), try existing.get(Col.ts)),
+                    Col.tagId <- (tag == -1 ? try old.get(Col.tagId) : tag),
+                    Col.customTitle <- (try existing.get(Col.customTitle) ?? old.get(Col.customTitle)),
+                    Col.isTemporary <- (try old.get(Col.isTemporary) && existing.get(Col.isTemporary))
+                ))
+                _ = try db.run(row.delete())
+                kept = try existing.get(Col.id)
+            }
+            return kept
+        } ?? nil
+
+        guard let kept else { return nil }
+        invalidateSearchCache(ids: [id, kept])
+        if kept == id {
+            scheduleSemanticEmbeddingUpdate(id: id, searchText: edited.searchText)
+        }
+        return kept
+    }
+
     func updateItemTag(id: Int64, tagId: Int) async {
         if let count: Int = await withDBAsync({
             guard let db = self.db, let table = self.table else { return 0 }

@@ -24,6 +24,8 @@ private nonisolated struct OCRPendingItem: Sendable {
 
     let identity: OCRItemIdentity
     let source: Source
+    /// Someone waits for this text, so Low Power Mode does not stop it.
+    var isAwaited = false
 }
 
 final class OCRService: @unchecked Sendable {
@@ -44,6 +46,7 @@ final class OCRService: @unchecked Sendable {
     private nonisolated let ocrQueue = DispatchQueue(label: "deck.ocr", qos: .utility)
 
     private nonisolated(unsafe) var processingItems = Set<OCRItemIdentity>()
+    private nonisolated(unsafe) var waiters: [OCRItemIdentity: [CheckedContinuation<Void, Never>]] = [:]
     private nonisolated let lock = NSLock()
 
     // Debounced OCR queue to avoid triggering heavy Vision work for bursts of image copies.
@@ -62,7 +65,9 @@ final class OCRService: @unchecked Sendable {
     private nonisolated func removeFromProcessing(_ identity: OCRItemIdentity) {
         lock.lock()
         processingItems.remove(identity)
+        let finished = waiters.removeValue(forKey: identity) ?? []
         lock.unlock()
+        finished.forEach { $0.resume() }
     }
 
     private nonisolated static func dispatchCompletion(_ completion: OCRCompletionBox, result: String?) {
@@ -142,12 +147,28 @@ final class OCRService: @unchecked Sendable {
 
     /// Runs OCR on a clipboard item and updates its searchText.
     func processImageItem(_ item: ClipboardItem) {
-        guard let itemId = item.id, itemId > 0, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        guard let pendingItem = makePendingItem(for: item) else { return }
+        Self.enqueuePendingItem(pendingItem, itemId: pendingItem.identity.id, on: self)
+    }
+
+    /// Runs OCR on a clipboard item right away and returns when its text is saved.
+    func recognizeNow(_ item: ClipboardItem, evenInLowPowerMode: Bool = false) async {
+        guard var made = makePendingItem(for: item, evenInLowPowerMode: evenInLowPowerMode) else { return }
+        made.isAwaited = evenInLowPowerMode
+        let pendingItem = made
+        await withCheckedContinuation { continuation in
+            lock.withLock { waiters[pendingItem.identity, default: []].append(continuation) }
+            ocrQueue.async { self.processImageItemImmediate(pendingItem) }
+        }
+    }
+
+    private func makePendingItem(for item: ClipboardItem, evenInLowPowerMode: Bool = false) -> OCRPendingItem? {
+        guard let itemId = item.id, itemId > 0, evenInLowPowerMode || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return nil }
         let isImage = switch item.itemType {
         case .image: true
         default: false
         }
-        guard isImage || item.isFileURLImage else { return }
+        guard isImage || item.isFileURLImage else { return nil }
         let manager = DeckSQLManager.shared
         let (storageGeneration, databasePath, databaseGeneration) = manager.dbPathLock.withLock {
             (manager.storageGeneration, manager.currentDBPath, manager.snapshotSearchGeneration)
@@ -158,7 +179,7 @@ final class OCRService: @unchecked Sendable {
         )
         let source: OCRPendingItem.Source
         if item.pasteboardType == .fileURL {
-            guard let paths = item.filePaths, !paths.isEmpty else { return }
+            guard let paths = item.filePaths, !paths.isEmpty else { return nil }
             source = .filePaths(paths)
         } else {
             let inline = item.data
@@ -166,15 +187,14 @@ final class OCRService: @unchecked Sendable {
                 let fallback = inline.count <= maxImageDataBytesForOCR ? inline : Data()
                 source = .blob(path: blobPath, databasePath: databasePath, fallback: fallback)
             } else {
-                guard inline.count <= maxImageDataBytesForOCR else { return }
+                guard inline.count <= maxImageDataBytesForOCR else { return nil }
                 source = item.hasFullData || item.blobPath != nil
                     ? .inline(inline)
                     : .storedInline(databasePath: databasePath, databaseGeneration: databaseGeneration,
                                     timestamp: item.timestamp, fallback: inline)
             }
         }
-        let pendingItem = OCRPendingItem(identity: identity, source: source)
-        Self.enqueuePendingItem(pendingItem, itemId: itemId, on: self)
+        return OCRPendingItem(identity: identity, source: source)
     }
 
     private nonisolated func scheduleDrain(after delay: TimeInterval) {
@@ -222,10 +242,11 @@ final class OCRService: @unchecked Sendable {
         let filePaths: [String]?
         if case .filePaths(let paths) = item.source { filePaths = paths } else { filePaths = nil }
         let handleResult: (String?) -> Void = { [weak self] recognizedText in
-            defer { self?.removeFromProcessing(identity) }
-            guard identity.isCurrent, let text = recognizedText, !text.isEmpty else { return }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
+            let trimmed = (recognizedText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard identity.isCurrent, !trimmed.isEmpty else {
+                self?.removeFromProcessing(identity)
+                return
+            }
 
             let maxLength = max(1, DeckUserDefaults.ocrMaxTextLength)
             let finalText = String(trimmed.prefix(maxLength))
@@ -233,6 +254,7 @@ final class OCRService: @unchecked Sendable {
             let searchText = fileText.isEmpty ? finalText : fileText + "\n" + finalText
             Task {
                 await DeckDataStore.shared.updateItemSearchText(matching: identity, searchText: searchText)
+                self?.removeFromProcessing(identity)
             }
         }
 
@@ -259,7 +281,7 @@ final class OCRService: @unchecked Sendable {
             if !path.hasSuffix(".enc") {
                 recognizeText(from: url, completion: handleResult)
             } else {
-                recognizeDeferredCapture(matching: identity, fallback: fallback, completion: handleResult) {
+                recognizeDeferredCapture(matching: identity, fallback: fallback, isAwaited: item.isAwaited, completion: handleResult) {
                     guard let key = await SecurityService.loadSearchKey(), identity.isCurrent,
                           let sealed = try? Data(contentsOf: url, options: [.mappedIfSafe]),
                           sealed.count <= self.maxImageDataBytesForOCR else { return nil }
@@ -269,7 +291,7 @@ final class OCRService: @unchecked Sendable {
         case .inline(let data):
             recognizeCapturedData(data, matching: identity, completion: handleResult)
         case .storedInline(let databasePath, let databaseGeneration, let timestamp, let fallback):
-            recognizeDeferredCapture(matching: identity, fallback: fallback, completion: handleResult) {
+            recognizeDeferredCapture(matching: identity, fallback: fallback, isAwaited: item.isAwaited, completion: handleResult) {
                 await DeckSQLManager.shared.fetchHistoryImageData(
                     for: itemId, uniqueId: identity.uniqueId, timestamp: timestamp,
                     path: databasePath, generation: databaseGeneration
@@ -294,7 +316,7 @@ final class OCRService: @unchecked Sendable {
     }
 
     private nonisolated func recognizeDeferredCapture(
-        matching identity: OCRItemIdentity, fallback: Data, completion: @escaping (String?) -> Void,
+        matching identity: OCRItemIdentity, fallback: Data, isAwaited: Bool, completion: @escaping (String?) -> Void,
         load: @escaping @Sendable () async -> Data?
     ) {
         let completion = OCRCompletionBox(completion)
@@ -304,7 +326,7 @@ final class OCRService: @unchecked Sendable {
             let data = identity.isCurrent ? await load() : nil
             self.ocrQueue.async {
                 self.isPreparingDeferredImage = false
-                if identity.isCurrent, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                if identity.isCurrent, isAwaited || !ProcessInfo.processInfo.isLowPowerModeEnabled {
                     self.recognizeCapturedData(data ?? fallback, matching: identity, completion: completion.completion)
                 } else {
                     self.removeFromProcessing(identity)

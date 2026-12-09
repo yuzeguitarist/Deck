@@ -62,9 +62,12 @@ extension ClipItemCardView {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
-                Text(item.timestamp.relativeDate())
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                // A panel that stays open shows how long ago, as time goes on.
+                TimelineView(.everyMinute) { _ in
+                    Text(item.timestamp.relativeDate())
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()

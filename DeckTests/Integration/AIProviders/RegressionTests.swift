@@ -231,6 +231,33 @@ struct AIProviderRegressionTests {
         try expect(repeated.last?["type"] as? String == "tool_use", "Followed by the call")
     }
 
+    /// A Claude answer asked for in one piece: the request does not ask for a stream, and the reply is
+    /// read as plain JSON, its text and its tool calls.
+    static func checkAnthropicWhole(session: URLSession) async throws {
+        AIKeychainService.shared.keys[.anthropic] = "fixture-anthropic"
+        var body: [String: Any] = [:]
+        FixtureURLProtocol.handler = { request in
+            body = try jsonBody(request)
+            return (200, "application/json", #"""
+                {"content":[{"type":"text","text":"Found it"},{"type":"tool_use","id":"one","name":"search_clipboard","input":{"query":"invoice"}}],"stop_reason":"tool_use"}
+                """#)
+        }
+        let tool = AIToolDefinition(name: "search_clipboard", description: "Search", parameters: [:])
+        var answer: AIMessage?
+        var calls: [AIToolCall] = []
+        for try await event in AnthropicProvider(session: session).sendMessage(messages: [.user(text: "Find it")], tools: [tool], stream: false) {
+            switch event {
+            case .toolCall(let call): calls.append(call)
+            case .done(let message): answer = message
+            default: break
+            }
+        }
+        try expect(body["stream"] as? Bool == false, "A request for one reply does not ask for a stream")
+        try expect((body["tools"] as? [[String: Any]])?.first?["name"] as? String == "search_clipboard", "The tools go with it")
+        try expect(answer?.content.text == "Found it", "The text of a plain JSON reply is read")
+        try expect(calls.map(\.tool) == ["search_clipboard"] && calls.first?.parameters["query"] == .string("invoice"), "So is its tool call")
+    }
+
     /// What a tool returned is written out without the weight of JSON, and the same way every time.
     static func checkResultText() throws {
         let found = AIJSONValue.object(["ok": .bool(true), "count": .number(2), "more": .bool(true), "items": .array([
@@ -534,6 +561,7 @@ struct AIProviderRegressionTests {
         let anthropicFrames = deltas.map { "event: content_block_delta\r\ndata: {\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"\($0)\"}}" }
         try await expectStreamFraming(AnthropicProvider(session: session), contentType: "text/event-stream", body: anthropicFrames.joined(separator: "\r\n\r\n"), deltas: deltas)
         try await checkAnthropicRounds(session: session)
+        try await checkAnthropicWhole(session: session)
         try await checkEarlyTools(session: session)
         try checkContextErrors()
         try checkResultText()

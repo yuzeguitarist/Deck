@@ -127,6 +127,9 @@ final class ClipboardMigration {
                 count = try await source.adapter.importItems(progress: report)
             }
             statuses[source.id] = .success(count: count)
+            if count > 0 {
+                OCRBacklog.shared.start()
+            }
         } catch {
             statuses[source.id] = .failed(message: Self.message(for: error, appName: source.displayName))
         }

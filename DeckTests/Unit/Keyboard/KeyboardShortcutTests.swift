@@ -39,6 +39,6 @@ struct KeyboardShortcutTests {
         for saved in [shortcut, .empty] {
             #expect(try JSONDecoder().decode(KeyboardShortcut.self, from: JSONEncoder().encode(saved)) == saved)
         }
-        #expect(shortcut.displayString == "⌘⇧B")
+        #expect(shortcut.displayString == "⇧⌘B")
     }
 }
