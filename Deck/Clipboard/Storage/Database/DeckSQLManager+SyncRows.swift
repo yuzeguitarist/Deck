@@ -161,7 +161,9 @@ extension DeckSQLManager {
 
     /// Writes changes of other devices and how far they go, in one transaction that is not recorded.
     /// A clip that the person changed at the same moment waits until other devices know of it.
-    func applySync(_ writes: [SyncWrite], place: SyncPlace) async throws -> SyncResult {
+    /// Writes nothing and throws when the history is no longer at `start`, for example because it has
+    /// moved to another folder since the changes were read.
+    func applySync(_ writes: [SyncWrite], from start: SyncPlace, to sequence: Int) async throws -> SyncResult {
         let items = writes.compactMap { write in if case .insert(let item) = write.action { item } else { nil } }
         let lease = items.contains { needsBlobLease(for: $0) } ? await BlobStorage.acquireStagingLease() : nil
         defer { withExtendedLifetime(lease) {} }
@@ -180,7 +182,7 @@ extension DeckSQLManager {
             prepared.append(PreparedSyncWrite(uniqueId: write.uniqueId, action: action ?? .nothing, waits: write.waits || action == nil))
         }
 
-        let result = try await writeSync(prepared, place: place, lease: lease)
+        let result = try await writeSync(prepared, from: start, to: sequence, lease: lease)
         invalidateSearchCache(ids: result.saved + result.deleted)
         for embedding in result.embeddings { scheduleSemanticEmbeddingUpdate(id: embedding.id, searchText: embedding.text) }
         if let directory = result.storageDirectory, !result.blobPaths.isEmpty {
@@ -211,12 +213,14 @@ extension DeckSQLManager {
     }
 
     private nonisolated func writeSync(
-        _ writes: [PreparedSyncWrite], place: SyncPlace, lease: BlobStorage.LifecycleLease?
+        _ writes: [PreparedSyncWrite], from start: SyncPlace, to sequence: Int, lease: BlobStorage.LifecycleLease?
     ) async throws -> SyncResult {
         try await syncWork { db in
             guard let table = self.table, Self.database(db, matches: lease) else { throw SyncError.databaseUnavailable }
             var result = SyncResult()
             try db.transaction(.immediate) {
+                guard let place = try db.prepare("SELECT replica, sequence FROM SyncControl").failableNext(),
+                      place[0] as? String == start.replica, place[1] as? Int64 == Int64(start.sequence) else { throw SyncError.databaseUnavailable }
                 try Self.keepingToThisMac(db) {
                     for write in writes {
                         let isDone = try self.write(write, table: table, db: db, result: &result) && !write.waits
@@ -224,7 +228,7 @@ extension DeckSQLManager {
                             isDone ? "DELETE FROM SyncWaiting WHERE unique_id = ?" : "INSERT OR IGNORE INTO SyncWaiting(unique_id) VALUES (?)",
                             write.uniqueId)
                     }
-                    try db.run("UPDATE SyncControl SET sequence = ? WHERE replica = ?", place.sequence, place.replica)
+                    try db.run("UPDATE SyncControl SET sequence = ?", sequence)
                 }
             }
             if !result.blobPaths.isEmpty { result.storageDirectory = Self.databaseStorageDirectory(db) }

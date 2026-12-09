@@ -461,8 +461,18 @@ final class CloudSyncCheck {
         try await exchange()
         await database.updateCustomTitle(id: rowID, customTitle: "Named here again")
         let place = try await database.syncPlace()
-        _ = try await database.applySync([.init(uniqueId: id, action: .update(SyncRowUpdate(title: "Named there")), waits: false)], place: place)
+        _ = try await database.applySync(
+            [.init(uniqueId: id, action: .update(SyncRowUpdate(title: "Named there")), waits: false)], from: place, to: place.sequence)
         try await expect(try await row(id)?.title == "Named here again", "a change from the phone overwrote a newer one")
+
+        // Changes that were read from another place are not written: the history has gone on, or it has moved.
+        let item = clip("read from another place", age: 1)
+        for start in [DeckSQLManager.SyncPlace(replica: place.replica, sequence: place.sequence - 1), DeckSQLManager.SyncPlace(replica: "another")] {
+            let isWritten = (try? await database.applySync([.init(uniqueId: item.uniqueId, action: .insert(item), waits: false)], from: start, to: 1)) != nil
+            try await expect(!isWritten, "changes from \(start) were written at \(place)")
+        }
+        try await expect(try await row(item.uniqueId) == nil, "a clip from another place is in the history")
+        try await expect(try await database.syncPlace() == place, "changes from another place moved the place to \(try await database.syncPlace())")
         try await settle()
         try await expect(try await phoneClip(id)?.title == "Named here again", "the newer name did not win")
 

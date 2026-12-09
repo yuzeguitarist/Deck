@@ -10,6 +10,8 @@ extension HistoryLink {
     /// Writes what is new in the replica into the history, and returns how far it got.
     func receiveChanges() async throws -> DeckSQLManager.SyncPlace {
         var place = try await store.syncPlace()
+        // The history may have moved to another folder since this link began.
+        guard place.replica == identity else { throw DeckSQLManager.SyncError.databaseUnavailable }
         let isFinal = waitsNoLonger
         waitsNoLonger = false
         // Clips whose data is still to come are not worth a look before it is here.
@@ -17,23 +19,24 @@ extension HistoryLink {
         for ids in waiting.chunked(into: Self.batch) {
             var documents: [(id: String, document: Document)] = []
             for id in ids { documents.append((id, try await replica.document(DocumentKey(.clip, id)) ?? Document())) }
-            try await apply(documents, place: place, withoutUnknownTags: isFinal)
+            try await apply(documents, from: place, to: place.sequence, withoutUnknownTags: isFinal)
         }
 
         while true {
             guard !isStopped else { throw CancellationError() }
             let changes = try await replica.changes(after: place.sequence, limit: Self.batch)
             guard let last = changes.last else { return place }
-            place.sequence = last.sequence
             if changes.contains(where: { $0.key.kind == .tag }) { try await reconcileTags() }
             if changes.contains(where: { $0.key.kind == .device }) { devicesChanged() }
-            try await apply(changes.filter { $0.key.kind == .clip }.map { ($0.key.id, $0.document) }, place: place)
+            try await apply(changes.filter { $0.key.kind == .clip }.map { ($0.key.id, $0.document) }, from: place, to: last.sequence)
+            place.sequence = last.sequence
         }
     }
 
     /// - Parameter withoutUnknownTags: Tags that are not here were deleted long ago.
     private func apply(
-        _ documents: [(id: String, document: Document)], place: DeckSQLManager.SyncPlace, withoutUnknownTags: Bool = false
+        _ documents: [(id: String, document: Document)], from place: DeckSQLManager.SyncPlace, to sequence: Int,
+        withoutUnknownTags: Bool = false
     ) async throws {
         let rows = try await store.historyStates(documents.map(\.id))
         let (identities, oldest) = await MainActor.run { (DeckUserDefaults.tagIdentities, Self.oldestKept()) }
@@ -70,7 +73,7 @@ extension HistoryLink {
                 add(update.isEmpty ? .nothing : .update(update), waits: isPlain && wantsBlob)
             }
         }
-        let result = try await store.applySync(writes, place: place)
+        let result = try await store.applySync(writes, from: place, to: sequence)
         await DeckDataStore.shared.showSynced(result)
         fetchBlobs()
     }
