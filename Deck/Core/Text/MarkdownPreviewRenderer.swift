@@ -645,15 +645,18 @@ enum MarkdownPreviewRenderer {
         return style
     }
 
+    /// Looking a system font up takes longer than rendering a short document, so each is looked up once.
+    nonisolated(unsafe) private static let headingFonts: [NSFont] = [
+        NSFont.systemFont(ofSize: 20, weight: .bold),
+        NSFont.systemFont(ofSize: 17, weight: .semibold),
+        NSFont.systemFont(ofSize: 15, weight: .semibold),
+        NSFont.systemFont(ofSize: 14, weight: .semibold),
+        NSFont.systemFont(ofSize: 13, weight: .semibold),
+        NSFont.systemFont(ofSize: 13, weight: .medium),
+    ]
+
     private nonisolated static func headingFont(level: Int) -> NSFont {
-        switch level {
-        case 1: return NSFont.systemFont(ofSize: 20, weight: .bold)
-        case 2: return NSFont.systemFont(ofSize: 17, weight: .semibold)
-        case 3: return NSFont.systemFont(ofSize: 15, weight: .semibold)
-        case 4: return NSFont.systemFont(ofSize: 14, weight: .semibold)
-        case 5: return NSFont.systemFont(ofSize: 13, weight: .semibold)
-        default: return NSFont.systemFont(ofSize: 13, weight: .medium)
-        }
+        (1...5).contains(level) ? headingFonts[level - 1] : headingFonts[5]
     }
 
     private nonisolated static func headingSpacing(level: Int) -> CGFloat {

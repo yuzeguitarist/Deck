@@ -35,6 +35,9 @@ actor AutoDeleteScheduler {
         self.deleteHandler = deleteHandler
     }
 
+    /// Deadlines live only in this process.
+    var hasPending: Bool { !entries.isEmpty }
+
     func schedule(itemId: Int64, minutes: Int) {
         let clampedMinutes = max(minutes, 1)
         let token = UUID()

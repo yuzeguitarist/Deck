@@ -9,6 +9,8 @@ extension DeckDataStore {
     /// - Returns: whether the migration succeeded. securityModeEnabled is updated only on success
     func resaveWithCurrentEncryption(encrypt: Bool) async -> Bool {
         let success = await sqlManager.migrateEncryption(encrypt: encrypt)
+        // A thumbnail written meanwhile from a blob under its old name would stay as it was.
+        defer { HistoryThumbnailStore.removeAll() }
 
         guard success else {
             await log.error("Encryption migration failed, flag and key will not be changed")
@@ -87,7 +89,9 @@ extension DeckDataStore {
 
     /// Adds an already-parsed item and applies rules (avoids parsing twice)
     func addParsedItemWithRules(_ item: ClipboardItem, shouldScheduleSemanticEmbedding: Bool = true) {
+        UnfinishedWork.begin()
         Task { [weak self] in
+            defer { UnfinishedWork.end() }
             await self?.processParsedItemWithRules(
                 item,
                 shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
@@ -168,7 +172,9 @@ extension DeckDataStore {
     ) {
         let storageGeneration = sqlManager.currentStorageGeneration
         let resetSerial = historyResetSerial
+        UnfinishedWork.begin()
         Task {
+            defer { UnfinishedWork.end() }
             let itemId = await sqlManager.insert(
                 item: item,
                 scheduleSemanticEmbedding: shouldScheduleSemanticEmbedding,

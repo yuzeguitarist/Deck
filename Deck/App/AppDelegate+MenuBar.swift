@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import SwiftUI
 
 extension AppDelegate {
     func buildPauseSubmenu() -> NSMenu {
@@ -78,7 +77,7 @@ extension AppDelegate {
     }
 
     private func updateMenuBarIcon(paused: Bool) {
-        statusBarIconState.isPaused = paused
+        statusBarIcon?.isPaused = paused
     }
 
     func setupMenuBar() {
@@ -98,18 +97,21 @@ extension AppDelegate {
 
         menuBarItem.isVisible = true
 
-        let hostingView = NSHostingView(rootView: StatusBarIconView(state: statusBarIconState))
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        let icon = StatusBarIcon(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+        icon.translatesAutoresizingMaskIntoConstraints = false
         if let button = menuBarItem.button {
             button.image = nil
-            button.addSubview(hostingView)
+            // The icon is drawn in layers, so VoiceOver reads the item by this name.
+            button.setAccessibilityLabel("Deck")
+            button.addSubview(icon)
             NSLayoutConstraint.activate([
-                hostingView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                hostingView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                hostingView.widthAnchor.constraint(equalToConstant: 22),
-                hostingView.heightAnchor.constraint(equalToConstant: 22),
+                icon.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                icon.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 22),
+                icon.heightAnchor.constraint(equalToConstant: 22),
             ])
         }
+        statusBarIcon = icon
         menuBarItem.button?.target = self
         menuBarItem.button?.action = #selector(statusBarClick)
         menuBarItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -121,6 +123,7 @@ extension AppDelegate {
         guard let menuBarItem else { return }
         NSStatusBar.system.removeStatusItem(menuBarItem)
         self.menuBarItem = nil
+        statusBarIcon = nil
     }
 
     func setMenuBarIconVisible(_ isVisible: Bool) {
@@ -204,6 +207,6 @@ extension AppDelegate {
 
     func triggerStatusBarPulse() {
         guard !ClipboardService.shared.isPaused else { return }
-        statusBarIconState.triggerCopyAnimation()
+        statusBarIcon?.bounce()
     }
 }

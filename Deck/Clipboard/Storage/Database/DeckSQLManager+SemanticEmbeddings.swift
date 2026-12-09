@@ -34,11 +34,10 @@ extension DeckSQLManager {
                 self.semanticEmbeddingBackfillInProgress = false
             }
 
-            if shouldContinue {
-                let retryOnlyDelay: UInt64 = 5_000_000_000
-                let normalDelay: UInt64 = 250_000_000
-                let delay = result.advanced == 0 && result.retryableFailures > 0 ? retryOnlyDelay : normalDelay
-                try? await Task.sleep(nanoseconds: delay)
+            // A round that stored nothing would only repeat itself: rows that cannot be read now wait for the
+            // next panel or search, which start the backfill again.
+            if shouldContinue, result.advanced > 0 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
                 self.scheduleSemanticEmbeddingBackfillIfNeeded()
             }
         }
@@ -88,8 +87,11 @@ extension DeckSQLManager {
         var advanced = 0
         var retryableFailures = 0
         var lastSeenID: Int64 = 0
+        /// Rows that cannot be read are passed over, so that they do not hold up the rows after them.
+        var scanned = 0
+        let maxScanned = 2_000
 
-        while processed < maxItems {
+        while processed < maxItems, scanned < maxScanned {
             guard !Task.isCancelled else { break }
 
             let startAfterID = lastSeenID
@@ -127,6 +129,7 @@ extension DeckSQLManager {
 
             guard !rows.isEmpty else { break }
             lastSeenID = rows.last?.id ?? lastSeenID
+            scanned += rows.count
 
             for row in rows {
                 guard !Task.isCancelled else { break }
@@ -136,28 +139,27 @@ extension DeckSQLManager {
                     rawText = text
                 case .retry:
                     retryableFailures += 1
-                    processed += 1
                     continue
                 }
 
                 let normalized = SemanticSearchService.normalizedSemanticText(rawText)
                 guard !normalized.isEmpty else {
-                    storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "empty")
+                    let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "empty")
                     processed += 1
-                    advanced += 1
+                    if stored { advanced += 1 }
                     continue
                 }
 
                 let textHash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
                 guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(row.id)-\(textHash)") else {
-                    storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "unavailable")
+                    let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "unavailable")
                     processed += 1
-                    advanced += 1
+                    if stored { advanced += 1 }
                     continue
                 }
-                storeSemanticEmbedding(id: row.id, textHash: textHash, vector: vector)
+                let stored = storeSemanticEmbedding(id: row.id, textHash: textHash, vector: vector)
                 processed += 1
-                advanced += 1
+                if stored { advanced += 1 }
                 if processed >= maxItems { break }
             }
 
@@ -340,17 +342,18 @@ extension DeckSQLManager {
         return succeeded
     }
 
+    @discardableResult
     nonisolated func storeSemanticEmbedding(
         id: Int64, textHash: String, vector: [Float], isCurrent: @Sendable () -> Bool = { true }
-    ) {
-        guard isCurrent() else { return }
+    ) -> Bool {
+        guard isCurrent() else { return false }
         let encoded = encodeEmbedding(vector)
         let storedData: Data
         if DeckUserDefaults.securityModeEnabled {
             guard let encrypted = SecurityService.backgroundEncryptSilently(encoded) else {
                 log.error("Security mode enabled but semantic embedding encryption failed; rejecting plaintext write")
                 notifyEncryptionFailureIfNeeded()
-                return
+                return false
             }
             storedData = encrypted
         } else {
@@ -369,31 +372,34 @@ extension DeckSQLManager {
         } ?? false
 
         if stored { updateVecIndex(id: id, vector: vector, isCurrent: isCurrent) }
+        return stored
     }
 
-    nonisolated func storeSemanticEmbeddingSkipMarker(id: Int64, normalizedText: String, reason: String) {
+    @discardableResult
+    nonisolated func storeSemanticEmbeddingSkipMarker(id: Int64, normalizedText: String, reason: String) -> Bool {
         let textHash = "skip:\(reason):\(SemanticSearchService.semanticTextHash(normalizedText: normalizedText))"
         let storedData: Data
         if DeckUserDefaults.securityModeEnabled {
             guard let encrypted = SecurityService.backgroundEncryptSilently(Data()) else {
                 log.error("Security mode enabled but semantic embedding skip marker encryption failed; rejecting plaintext write")
                 notifyEncryptionFailureIfNeeded()
-                return
+                return false
             }
             storedData = encrypted
         } else {
             storedData = Data()
         }
 
-        withDB {
-            guard let db = self.db else { return }
+        return withDB {
+            guard let db = self.db else { return false }
             let tab = Table("ClipboardHistory_embedding")
             let insert = tab.insert(or: .replace,
                                     EmbeddingCol.id <- id,
                                     EmbeddingCol.textHash <- textHash,
                                     EmbeddingCol.embedding <- storedData)
             try db.run(insert)
-        }
+            return true
+        } ?? false
     }
 
     nonisolated func resumeDeferredSemanticEmbeddings() {

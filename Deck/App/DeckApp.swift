@@ -1,12 +1,25 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-import SwiftUI
+import AppKit
 
 @main
-struct DeckApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    
-    var body: some Scene {
-        // Empty - all windows managed by AppDelegate
+enum DeckApp {
+    /// The application holds its delegate weakly.
+    private static let delegate = AppDelegate()
+
+    static func main() {
+        LaunchedExecutable.record()
+        // The same executable recognizes text for the app in a process of its own.
+        if CommandLine.arguments.dropFirst().first == OCRWorker.argument { OCRWorker.run() }
+        #if DEBUG
+        // The renewal check's slow successor does not finish launching before its predecessor gives up.
+        if ProcessInfo.processInfo.environment["DECK_MEMOPT_STALL_LAUNCH"] != nil,
+           CommandLine.arguments.contains(ProcessRenewal.previousProcessArgument) {
+            sleep(25)
+        }
+        #endif
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.run()
     }
 }

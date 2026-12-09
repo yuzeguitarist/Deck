@@ -46,6 +46,7 @@ final class IOSSyncService {
     private nonisolated let ioQueue = DispatchQueue(label: "deck.ios.sync.io", qos: .utility)
     private var listeners: [NWListener] = []
     private var activeConnections: [ObjectIdentifier: IOSSyncHTTPConnection] = [:]
+    var hasActiveConnections: Bool { !activeConnections.isEmpty }
     private let connectionsLock = NSLock()
 
     private(set) var isListening = false

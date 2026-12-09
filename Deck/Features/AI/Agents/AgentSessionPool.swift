@@ -65,6 +65,8 @@ actor AgentSessionPool {
 
     private var running: [UUID: Running] = [:]
     private var spare: Spare?
+    /// No agent process runs or waits for a turn.
+    var isIdle: Bool { running.isEmpty && spare == nil }
     private var ledgers: [UUID: AgentSessionLedger]?
     /// Sessions are handed out one at a time, so two quick turns of a chat never start two agents.
     private let handing = AgentTurnQueue()

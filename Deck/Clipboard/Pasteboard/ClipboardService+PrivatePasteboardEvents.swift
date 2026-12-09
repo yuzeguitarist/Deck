@@ -383,7 +383,7 @@ extension ClipboardService {
     }
 
     @MainActor
-    private func suspendPrivatePasteboardBridgeForSystemTransition(reason: String) {
+    func suspendPrivatePasteboardBridgeForSystemTransition(reason: String) {
         privatePasteboardRestartTask?.cancel()
         privatePasteboardRestartTask = nil
         privatePasteboardEventBridge?.stop()

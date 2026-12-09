@@ -47,7 +47,6 @@ jobs:
                ':(top,exclude).github/FUNDING.yml' \
                ':(top,exclude)llms.txt' \
                ':(top,exclude)llms-full.txt' \
-               ':(top,exclude)scripts/release-protection/README.md' \
                ':(top,exclude)verification/README.md'; then
             docs_only=true
           fi

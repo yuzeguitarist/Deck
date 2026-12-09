@@ -6,7 +6,7 @@
 #   scripts/release/package.sh                 every step
 #   scripts/release/package.sh build sign …    these steps, in this order
 #
-#   build      archives the universal Release app, adds deckclip and Orbit, and audits the result
+#   build      archives the universal Release app and adds deckclip and Orbit
 #   sign       signs the app
 #   image      puts the app into a signed disk image
 #   notarize   has Apple notarize the image, and staples the ticket to it
@@ -104,9 +104,6 @@ build() {
   codesign --verify --deep --strict --test-requirement "$DEVELOPER_ID" "$WORK/Orbit/Orbit.app"
   ditto -c -k --norsrc --noextattr --noqtn --keepParent "$WORK/Orbit/Orbit.app" "$APP/Contents/Resources/OrbitApp.zip"
   unmount_image "$WORK/Orbit"
-
-  echo "Auditing the app"
-  python3 -B scripts/release-protection/macho_swift_scrub.py "$APP" --audit-app >/dev/null
 }
 
 sign() {

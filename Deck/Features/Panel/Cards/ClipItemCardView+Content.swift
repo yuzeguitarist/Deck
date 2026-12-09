@@ -70,7 +70,11 @@ extension ClipItemCardView {
             if item.itemType == .image || item.isFileURLImage {
                 Const.contentShape
                     .fill(.clear)
-                    .background(CheckerboardBackground())
+                    .background(alignment: .topLeading) {
+                        CheckerboardBackground(
+                            size: CGSize(width: effectiveCardSize, height: effectiveCardSize - Const.cardHeaderSize)
+                        )
+                    }
                     .clipShape(Const.contentShape)
             } else {
                 Const.contentShape

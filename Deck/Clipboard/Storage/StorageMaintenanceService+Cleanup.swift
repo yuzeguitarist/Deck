@@ -132,6 +132,8 @@ extension StorageMaintenanceService {
                     warnings.append(String(format: NSLocalizedString("删除孤儿 blob 失败：%@", comment: "Failed to delete orphan blob"), name))
                 }
             }
+            // So do the thumbnails of blobs that are gone, however they went.
+            HistoryThumbnailStore.keep(blobNames: referencedNames) { BlobStorage.comparisonName($0, caseSensitive: caseSensitive) }
 
             return CleanupResult(removedCount: removedCount, removedBytes: removedBytes, warnings: warnings)
         }.value

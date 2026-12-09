@@ -173,6 +173,19 @@ extension HistoryListView {
                 proxy.scrollTo(id, anchor: anchor)
             }
         }
+        // The strip scrolls itself, with the same curve SwiftUI uses for the stack.
+        var scrollStrip: ((Bool) -> Void)?
+        if vm.layoutMode == .horizontal, let strip = interaction.historyStrip, Self.usesHistoryStrip,
+           let index = items.firstIndex(where: { $0.id == id }) {
+            let stripAnchor: HistoryStripView.Anchor = id == first ? .trailing : id == last ? .leading : .center
+            if let key = id.map(AnyHashable.init) {
+                // The card is found when the scroll runs, as the stack found it: the list may change before.
+                scrollStrip = { [weak strip] animated in strip?.scroll(toID: key, anchor: stripAnchor, animated: animated) }
+            } else {
+                let place = index + (shouldShowFeedbackSurveyCard ? 1 : 0)
+                scrollStrip = { [weak strip] animated in strip?.scroll(to: place, anchor: stripAnchor, animated: animated) }
+            }
+        }
 
         let publication = dataStore.searchPublicationSerial
         let shouldAnimate = !resettingSearch && !interaction.lastSelectionWasRepeating
@@ -187,7 +200,9 @@ extension HistoryListView {
                 try? await Task.sleep(nanoseconds: UInt64(scrollDelay * 1_000_000_000))
             }
             guard !Task.isCancelled, selectedId == id, dataStore.searchPublicationSerial == publication else { return }
-            if resettingSearch {
+            if let scrollStrip {
+                scrollStrip(shouldAnimate)
+            } else if resettingSearch {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction, performScroll)

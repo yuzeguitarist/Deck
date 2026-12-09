@@ -94,6 +94,7 @@ actor StorageMaintenanceService {
     var stagedSnapshotId: String?
     var expiryTask: Task<Void, Never>?
     private var isRunning = false
+    var isWorking: Bool { isRunning }
     var isSnapshotExpirySuspended = false
 
     private init() {

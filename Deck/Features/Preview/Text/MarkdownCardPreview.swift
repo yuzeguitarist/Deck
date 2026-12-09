@@ -15,6 +15,27 @@ struct MarkdownCardPreview: View {
     @State private var fallbackText: String = ""
     @State private var isLoading = false
 
+    /// Previews rendered lately, so a card that scrolls back into sight shows its preview at once.
+    private static let renderedCache: NSCache<NSString, RenderedPreview> = {
+        let cache = NSCache<NSString, RenderedPreview>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    private final class RenderedPreview {
+        let attributed: AttributedString?
+        let fallback: String
+
+        init(attributed: AttributedString?, fallback: String) {
+            self.attributed = attributed
+            self.fallback = fallback
+        }
+    }
+
+    static func clearRenderedCache() {
+        renderedCache.removeAllObjects()
+    }
+
     private var renderID: String {
         sourceText ?? item.firstMarkdownPath ?? item.uniqueId
     }
@@ -91,6 +112,23 @@ struct MarkdownCardPreview: View {
 
     private func loadPreview() async {
         let targetRenderID = renderID
+        // A file can change on disk, so only text given to the card is kept. Formulas are drawn in the
+        // colors of the appearance they were rendered in.
+        let cacheKey = sourceText.map { text -> NSString in
+            let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return "\(isDark ? 1 : 0):\(maxLength):\(text)" as NSString
+        }
+        if let cacheKey, let cached = Self.renderedCache.object(forKey: cacheKey) {
+            isLoading = false
+            renderedPreview = cached.attributed
+            renderedPreviewID = targetRenderID
+            if !cached.fallback.isEmpty {
+                fallbackText = cached.fallback
+            } else if fallbackText.isEmpty {
+                fallbackText = initialFallbackText
+            }
+            return
+        }
         isLoading = true
         if fallbackText.isEmpty {
             fallbackText = initialFallbackText
@@ -119,6 +157,9 @@ struct MarkdownCardPreview: View {
         guard !Task.isCancelled, targetRenderID == renderID else { return }
         isLoading = false
         guard let result else { return }
+        if let cacheKey {
+            Self.renderedCache.setObject(RenderedPreview(attributed: result.0, fallback: result.1), forKey: cacheKey)
+        }
         renderedPreview = result.0
         renderedPreviewID = targetRenderID
         if !result.1.isEmpty {

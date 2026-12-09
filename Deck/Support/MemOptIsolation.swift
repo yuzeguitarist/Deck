@@ -22,6 +22,9 @@ enum MemOptIsolation {
     /// Whether the isolated history is protected. Nobody can prove who they are then.
     nonisolated(unsafe) static var isProtected = false
 
+    /// A check's own window that holds the panel, so that the panel's keys work in it.
+    nonisolated(unsafe) static weak var panelWindow: AnyObject?
+
     nonisolated private static func loadActive() -> Active? {
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["DECK_MEMOPT_ACTIVE_FILE"], !path.isEmpty,

@@ -256,7 +256,7 @@ extension HistoryListView {
                 if vm.layoutMode == .vertical {
                     verticalScrollContent()
                 } else {
-                    horizontalScrollContent()
+                    horizontalHistory()
                 }
             }
             .onChange(of: selectionScrollUpdate, initial: true) { old, update in

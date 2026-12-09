@@ -312,6 +312,8 @@ extension DirectConnectService {
 
         let storagePath = DeckSQLManager.shared.getStorageDirectory()
 
+        // The item exists only in this process until it is saved.
+        UnfinishedWork.begin()
         Self.processCompletedStreamAsync(
             end: end,
             peer: peer,
@@ -331,7 +333,10 @@ extension DirectConnectService {
         service: DirectConnectService
     ) {
         DispatchQueue.global(qos: .userInitiated).async { [weak service] in
-            guard let service else { return }
+            guard let service else {
+                Task { @MainActor in UnfinishedWork.end() }
+                return
+            }
 
             let result = Self.processCompletedStream(state: state, storagePath: storagePath)
 
@@ -340,6 +345,7 @@ extension DirectConnectService {
 
             Task { @MainActor [weak service] in
                 service?.handleProcessedStreamResult(result, end: end, peer: peer, ipAddress: ipAddress)
+                UnfinishedWork.end()
             }
         }
     }

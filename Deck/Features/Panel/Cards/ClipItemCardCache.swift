@@ -38,13 +38,67 @@ enum ClipItemCardCache {
             !manager.encryptionMigrationInProgress && !DeckUserDefaults.securityModeEnabled
     }
 
-    static let thumbnailCache: NSCache<NSObject, CGImage> = {
-        let cache = NSCache<NSObject, CGImage>()
+    /// The pixels of a picture, without the picture. Core Animation keeps a copy of every picture it has
+    /// shown for as long as the picture lives, so a cache of pictures would hold each one twice; a picture
+    /// made from these pixels for a card lives only as long as the card.
+    final class Pixels {
+        private let provider: CGDataProvider
+        private let width: Int
+        private let height: Int
+        private let bitsPerComponent: Int
+        private let bitsPerPixel: Int
+        private let bytesPerRow: Int
+        private let space: CGColorSpace
+        private let bitmapInfo: CGBitmapInfo
+        private let shouldInterpolate: Bool
+        private let renderingIntent: CGColorRenderingIntent
+
+        init?(_ image: CGImage) {
+            guard let provider = image.dataProvider, let space = image.colorSpace, image.decode == nil else { return nil }
+            self.provider = provider
+            width = image.width
+            height = image.height
+            bitsPerComponent = image.bitsPerComponent
+            bitsPerPixel = image.bitsPerPixel
+            bytesPerRow = image.bytesPerRow
+            self.space = space
+            bitmapInfo = image.bitmapInfo
+            shouldInterpolate = image.shouldInterpolate
+            renderingIntent = image.renderingIntent
+        }
+
+        var cost: Int { bytesPerRow * height }
+
+        func makeImage() -> CGImage? {
+            CGImage(
+                width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel,
+                bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo, provider: provider, decode: nil,
+                shouldInterpolate: shouldInterpolate, intent: renderingIntent
+            )
+        }
+    }
+
+    private static let thumbnailCache: NSCache<NSObject, Pixels> = {
+        let cache = NSCache<NSObject, Pixels>()
         cache.countLimit = 128
         // Rough memory cap (bytes) for thumbnails to avoid unbounded growth.
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+
+    static func thumbnail(forKey key: NSObject) -> CGImage? {
+        thumbnailCache.object(forKey: key)?.makeImage()
+    }
+
+    /// Keeps the pixels of `image`; `extraCost` counts what the key holds besides.
+    static func setThumbnail(_ image: CGImage, forKey key: NSObject, extraCost: Int = 0) {
+        guard let pixels = Pixels(image) else { return }
+        thumbnailCache.setObject(pixels, forKey: key, cost: pixels.cost + extraCost)
+    }
+
+    static func removeAllThumbnails() {
+        thumbnailCache.removeAllObjects()
+    }
 
     static let imageFileSizeCache: NSCache<NSString, NSNumber> = {
         let cache = NSCache<NSString, NSNumber>()
@@ -55,6 +109,7 @@ enum ClipItemCardCache {
 
 extension ClipItemCardView {
     static func clearPanelVisualCaches() {
-        ClipItemCardCache.thumbnailCache.removeAllObjects()
+        ClipItemCardCache.removeAllThumbnails()
+        MarkdownCardPreview.clearRenderedCache()
     }
 }

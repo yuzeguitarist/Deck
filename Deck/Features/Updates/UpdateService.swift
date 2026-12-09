@@ -21,6 +21,7 @@ final class UpdateService {
     private(set) var isChecking: Bool = false
     private(set) var isInstalling: Bool = false
     private(set) var downloadProgress: Double? = nil
+    var isBusy: Bool { isChecking || isInstalling || downloadProgress != nil }
     private(set) var availableUpdate: UpdateInfo? = nil
     private(set) var statusText: String? = nil
     private(set) var lastError: String? = nil

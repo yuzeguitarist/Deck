@@ -77,6 +77,8 @@ extension MultipeerService: MCSessionDelegate {
 
             let snapshot = self.makeIncomingSecuritySnapshot(for: peerID)
 
+            // What arrived lives only in this process until it is saved.
+            UnfinishedWork.begin()
             Self.decodeIncomingPayloadAsync(data: data, snapshot: snapshot, peerID: peerID, service: self)
         }
     }
@@ -92,6 +94,7 @@ extension MultipeerService: MCSessionDelegate {
             let decoded = Self.decodeIncomingPayload(data: data, snapshot: snapshot)
             Task { @MainActor [weak service, peerBox] in
                 service?.deliverDecodedIncoming(decoded, from: peerBox.value)
+                UnfinishedWork.end()
             }
         }
     }

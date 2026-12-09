@@ -6,6 +6,8 @@ import AppKit
 /// conversation; what is said in it goes on while it is hidden.
 final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     static let shared = AIChatWindowController()
+    /// The window once it was made; asking does not make it.
+    private(set) static weak var existing: AIChatWindowController?
 
     let model: AIChatModel
     let panel: AIChatPanel
@@ -41,6 +43,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         content = AIChatPanelView(model: model)
         surface = AIChatSurfaceView(content: content)
         super.init(window: self.panel)
+        Self.existing = self
         self.panel.contentView = surface
         self.panel.delegate = self
         content.edges.onPull = { [weak self] in self?.pull(at: $0, by: $1) }
@@ -69,6 +72,11 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     }
 
     // MARK: - Showing and hiding
+
+    /// Whether the chat is on screen, writes, holds a draft, or may still be called back as it is.
+    var isInUse: Bool {
+        isShown || model.hasText || model.thread.isAnswering || Date().timeIntervalSince(hiddenAt) < Self.chatLifetime
+    }
 
     func toggle() {
         // On screen but behind something, or without the keyboard, it is called, not sent away.

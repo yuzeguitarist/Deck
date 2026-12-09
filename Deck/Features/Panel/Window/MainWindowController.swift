@@ -5,7 +5,12 @@ import AppKit
 @Observable
 final class MainWindowController: NSWindowController, @unchecked Sendable {
     static let shared = MainWindowController()
-    
+
+    #if DEBUG
+    /// For checks: the panel stays behind the desktop picture and leaves the keyboard and the pointer alone.
+    @ObservationIgnored static var isStaged = false
+    #endif
+
     private var windowHeight: CGFloat { DeckViewModel.shared.horizontalPanelHeight }
     private let panelScreenEdgeGutter: CGFloat = Const.verticalWindowInset
     private(set) var preApp: NSRunningApplication?
@@ -97,6 +102,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
     private func resolvedWindowLevel() -> NSWindow.Level {
+        #if DEBUG
+        if Self.isStaged { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
+        #endif
         guard DeckUserDefaults.keepPanelAboveOtherApps else { return .normal }
         return isClipItemDragLevelRelaxed ? .statusBar : .screenSaver
     }
@@ -188,6 +196,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
     private func activeScreen() -> NSScreen? {
+        #if DEBUG
+        if Self.isStaged { return NSScreen.screens.max { $0.maximumFramesPerSecond < $1.maximumFramesPerSecond } }
+        #endif
         let mouseLocation = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
             return screen
@@ -264,6 +275,12 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     private func updateCollectionBehavior() {
         guard let win = window else { return }
+        #if DEBUG
+        if Self.isStaged {
+            win.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            return
+        }
+        #endif
         // Keep desktop and full-screen paths consistent to reduce compositor work.
         win.collectionBehavior = [.fullScreenAuxiliary, .stationary, .moveToActiveSpace]
     }
@@ -686,7 +703,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // Activate + key before animating, to avoid the "panel shows but doesn't have focus yet" stall.
         ignoreResignUntil = ProcessInfo.processInfo.systemUptime + resignIgnoreIntervalAfterPresent
         activateApp()
-        win.makeKeyAndOrderFront(nil)
+        makeKeyAndOrderFront(win)
 
         // Keep this for fullscreen/Space edge cases.
         win.orderFrontRegardless()
@@ -709,7 +726,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                     self.activateApp()
                 }
                 if !win.isKeyWindow {
-                    win.makeKeyAndOrderFront(nil)
+                    self.makeKeyAndOrderFront(win)
                 }
 
                 if self.vm.focusArea != .search {
@@ -730,7 +747,17 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
+    private func makeKeyAndOrderFront(_ win: NSWindow) {
+        #if DEBUG
+        if Self.isStaged { return }
+        #endif
+        win.makeKeyAndOrderFront(nil)
+    }
+
     private func activateApp() {
+        #if DEBUG
+        if Self.isStaged { return }
+        #endif
         if #available(macOS 14.0, *) {
             _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
         } else {
@@ -750,6 +777,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     private func startDismissMonitoring() {
         guard globalMouseMonitor == nil else { return }
+        #if DEBUG
+        if Self.isStaged { return }
+        #endif
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             // Use global mouse location to avoid mixed window/screen coordinates on multi-display setups.

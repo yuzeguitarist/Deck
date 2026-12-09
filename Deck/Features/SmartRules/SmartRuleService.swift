@@ -35,6 +35,10 @@ final class SmartRuleService {
     
     private(set) var rules: [SmartRule] = []
     private let autoDeleteScheduler = AutoDeleteScheduler()
+
+    func hasPendingAutoDeletes() async -> Bool {
+        await autoDeleteScheduler.hasPending
+    }
     @ObservationIgnored private let evaluationCacheLock = NSLock()
     @ObservationIgnored private var enabledRuleEvaluationCache: [CompiledSmartRule] = []
     @ObservationIgnored private var enabledRulesContainIgnoreAction = false
@@ -270,14 +274,18 @@ final class SmartRuleService {
             case .addTag(let tagName):
                 if let tag = ensureTagExists(name: tagName),
                    let itemId = item.id {
+                    UnfinishedWork.begin()
                     Task {
+                        defer { UnfinishedWork.end() }
                         await DeckDataStore.shared.updateItemTagById(id: itemId, tagId: tag.id)
                     }
                 }
                 
             case .markSensitive:
                 if let itemId = item.id {
+                    UnfinishedWork.begin()
                     Task {
+                        defer { UnfinishedWork.end() }
                         await DeckDataStore.shared.updateItemTagById(id: itemId, tagId: 999)
                     }
                 }
@@ -317,7 +325,9 @@ final class SmartRuleService {
                     timestamp: item.timestamp
                 )
 
+                UnfinishedWork.begin()
                 Task { @MainActor in
+                    defer { UnfinishedWork.end() }
                     let result = await AIService.shared.runSmartRuleAutomation(
                         prompt: normalizedPrompt,
                         source: sourceSnapshot
@@ -378,7 +388,11 @@ final class SmartRuleService {
     private func scheduleAutoDeletion(itemId: Int64, minutes: Int) {
         guard itemId > 0 else { return }
         let clampedMinutes = max(minutes, 1)
-        Task { await autoDeleteScheduler.schedule(itemId: itemId, minutes: clampedMinutes) }
+        UnfinishedWork.begin()
+        Task {
+            defer { UnfinishedWork.end() }
+            await autoDeleteScheduler.schedule(itemId: itemId, minutes: clampedMinutes)
+        }
         log.debug("Scheduled auto-deletion for item \(itemId) in \(clampedMinutes) minutes")
     }
 

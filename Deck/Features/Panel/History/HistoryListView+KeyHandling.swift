@@ -42,7 +42,13 @@ extension HistoryListView {
     }
     
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
-        guard event.window === MainWindowController.shared.window else {
+        #if DEBUG
+        let isPanelWindow = (event.window != nil && event.window === MemOptIsolation.panelWindow)
+            || event.window === MainWindowController.shared.window
+        #else
+        let isPanelWindow = event.window === MainWindowController.shared.window
+        #endif
+        guard isPanelWindow else {
             return event
         }
 

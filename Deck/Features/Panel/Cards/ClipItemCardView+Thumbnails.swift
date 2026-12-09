@@ -160,7 +160,7 @@ extension ClipItemCardView {
         guard !hasImageThumbnail(fitting: pixelBounds) else { return }
 
         let cacheKey = "img:\(item.uniqueId):\(Int(pixelBounds.width))x\(Int(pixelBounds.height))" as NSString
-        if let cached = ClipItemCardCache.thumbnailCache.object(forKey: cacheKey) {
+        if let cached = ClipItemCardCache.thumbnail(forKey: cacheKey) {
             imageThumbnail = (pixelBounds, cached)
             imageDimensionText = Self.formatPixelSize(item.cachedHistoryImageDimensions)
             return
@@ -186,11 +186,7 @@ extension ClipItemCardView {
            max(current.width, current.height) > max(image.width, image.height) { return }
 
         if thumbnail.satisfiesRequest {
-            ClipItemCardCache.thumbnailCache.setObject(
-                image,
-                forKey: cacheKey,
-                cost: image.bytesPerRow * image.height
-            )
+            ClipItemCardCache.setThumbnail(image, forKey: cacheKey)
         }
         imageThumbnail = (thumbnail.satisfiesRequest ? pixelBounds : nil, image)
         if let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions {
@@ -206,7 +202,7 @@ extension ClipItemCardView {
         guard !didAttemptBase64Decode else { return }
 
         let cacheKey = ("b64:" + item.uniqueId) as NSString
-        if let cached = ClipItemCardCache.thumbnailCache.object(forKey: cacheKey) {
+        if let cached = ClipItemCardCache.thumbnail(forKey: cacheKey) {
             base64Thumbnail = cached
             return
         }
@@ -264,11 +260,7 @@ extension ClipItemCardView {
         isBase64ThumbnailLoading = false
 
         if let cgImage {
-            ClipItemCardCache.thumbnailCache.setObject(
-                cgImage,
-                forKey: cacheKey,
-                cost: cgImage.bytesPerRow * cgImage.height
-            )
+            ClipItemCardCache.setThumbnail(cgImage, forKey: cacheKey)
         }
         base64Thumbnail = cgImage
     }
