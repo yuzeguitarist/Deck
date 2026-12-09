@@ -112,6 +112,19 @@ struct BluetoothTests {
         }
     }
 
+    /// Two new Macs that joined with a code know nothing of each other yet but that they met, and find each
+    /// other all the same.
+    @Test func twoMacsThatJoinedWithACodeFindEachOther() async throws {
+        let ether = Ether()
+        let macs = [try member("mac 1", 1, .mac, ether, nil), try member("mac 2", 2, .mac, ether, nil)]
+        try await introduce(macs)
+        for mac in macs { try await mac.device.link.start() }
+        #expect(try await macs[1].device.link.join(macs[0].device.link.makeOffer()) == "mac 1")
+        try await macs[0].device.copy(["a"])
+        #expect(try await eventually { try await macs[1].device.texts == ["a"] })
+        for mac in macs { await mac.device.link.stop() }
+    }
+
     @Test func aMacLooksForOthersWithPausesAndOnlyIfThereAreSome() async throws {
         let (ether, key) = (Ether(), VaultKey())
         let mac = try member("mac", 1, .mac, ether, key)

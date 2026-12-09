@@ -341,9 +341,17 @@ public actor NearbyLink: RelayChannel {
         if !ways.contains(.bluetooth) { finders[.bluetooth] = nil }
     }
 
+    /// The Macs to look for. On a Mac also the devices that it has met and that have not said yet what they are:
+    /// two Macs that joined with a code have no profile of each other until they are connected.
     private func knownMacs() async throws -> Set<String> {
-        Set(try await replica.documents(.device).compactMap { DeviceProfile(id: $0.0.id, $0.1) }
-            .filter { $0.model == .mac && $0.id != device && $0.seen.timeIntervalSinceNow > -Self.memory }.map(\.id))
+        let profiles = try await replica.documents(.device).compactMap { DeviceProfile(id: $0.0.id, $0.1) }
+        let macs = profiles.filter { $0.model == .mac && $0.id != device && $0.seen.timeIntervalSinceNow > -Self.memory }.map(\.id)
+        guard model == .mac, let known else { return Set(macs) }
+        let described = Set(profiles.map(\.id))
+        let met = known.entries.filter { id, entry in
+            !described.contains(id) && id != device && entry.agreed.timeIntervalSinceNow > -Self.memory
+        }
+        return Set(macs + met.keys)
     }
 
     func report(_ state: BluetoothState) async { await receive(.bluetooth(state)) }
