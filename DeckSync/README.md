@@ -146,10 +146,11 @@ Every key has zones of its own. There are two ways for a device to get the key:
 | `automatic` | In iCloud Keychain, which is end-to-end encrypted |
 | `pairedOnly` | On each device alone. It goes to another one only over a direct connection, and only if that device was known before or has joined with a code. |
 
-A change to `pairedOnly` makes a new key. The person chooses the devices that get it without a code.
-Only they do, from this device or from another one that has it: the list goes along with the key and
-names each device by the fingerprint of its keys. A device that somebody added with the old key is not
-on the list, whether the person sees it or not.
+A change to `pairedOnly` makes a new key. The person chooses the devices that get it without a code,
+among those that this device has met: `CloudLink.keyGuests` names them. Only they do, from this device
+or from another one that has it: the list goes along with the key and names each device by the
+fingerprint of its keys. A device that somebody added with the old key is not on the list, whether the
+person sees it or not.
 
 The record `claim` changes only if nobody else has changed it. Then everything is sealed with the new
 key. The old zones are read once more and deleted when all of it is saved and an hour has passed, in which

@@ -106,6 +106,21 @@ struct VaultLinkTests {
         for device in [mac, other, tablet] { await device.link.stop() }
     }
 
+    /// Only a device that this one has met gets the new key without a code. CloudLink.keyGuests says so before
+    /// the person changes the mode.
+    @Test func aDeviceThatWasNeverMetIsNoGuest() async throws {
+        let room = Room()
+        let (mac, phone) = (try Device("mac", 1, in: room, ways: [.network]), try Device("phone", 2, in: room, model: .phone, ways: [.network]))
+        let (onMac, onPhone) = (Taken(), Taken())
+        await mac.link.setVault(vault(old, onMac))
+        await phone.link.setVault(vault(old, onPhone))
+        #expect(await phone.link.guests(among: ["mac", "tablet"]).devices.isEmpty)
+        try await meet(mac, phone)
+        #expect(await Set(phone.link.guests(among: ["mac", "tablet"]).devices.keys) == ["mac"])
+        await mac.link.stop()
+        await phone.link.stop()
+    }
+
     /// The two are connected because they were paired. That is no reason to give the key of iCloud away.
     @Test func aPairedDeviceThatWasNotChosenStaysWithoutTheKey() async throws {
         let (room, paired) = (Room(), VaultKey())

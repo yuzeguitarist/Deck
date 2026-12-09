@@ -358,8 +358,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     ///
     /// - Parameter devices: Those that get the new key without a code, from this device or from another one
     ///   that has it. This device has to know them already, and recognizes them by their keys and not by
-    ///   their ids. Everybody else has to join with a code, also who has the old key and is not among the
-    ///   devices that the person sees. For `automatic` it does not count.
+    ///   their ids: `keyGuests` says which they are. Everybody else has to join with a code, also who has the
+    ///   old key and is not among the devices that the person sees. For `automatic` it does not count.
     public func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
         guard new != mode else { return }
         try await vault.ask(for: new, guests: await near?.guests(among: devices) ?? VaultGuests())
@@ -370,6 +370,13 @@ public actor CloudLink: CKSyncEngineDelegate {
             await link.close(.starting)
             do { try await link.settle(standing) } catch { link.fail(error) }
         }
+    }
+
+    /// Those of the devices that would get the new key of `pairedOnly` without a code: the ones that the link for
+    /// nearby devices knows. Without that link, none of them.
+    public func keyGuests(among devices: Set<String>) async -> Set<String> {
+        guard let near else { return [] }
+        return Set(await near.guests(among: devices).devices.keys)
     }
 
     /// The mode that the person has chosen and that does not count yet.
