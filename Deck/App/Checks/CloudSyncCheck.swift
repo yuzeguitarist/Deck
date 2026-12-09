@@ -655,6 +655,16 @@ final class CloudSyncCheck {
         try await expect(try await other.document(DocumentKey(.clip, secret)) == nil, "a removed device still gets clips")
         await phone.stop()
 
+        // Switched off and on again before switching off is done, it goes on recording.
+        service.setNearbyOn(false)
+        service.setNearbyOn(true)
+        await service.settle()
+        try await expect(try await triggers() > 0, "switching off and on at once stopped recording")
+        let again = try await save("after switching off and on", age: 0)
+        try await eventually("a new clip leaves after switching off and on") {
+            try await service.debugReplica?.document(DocumentKey(.clip, again))?.isAlive == true
+        }
+
         service.setNearbyOn(false)
         await service.settle()
         try await expect(try await triggers() == 0, "triggers are left after switching off")

@@ -142,6 +142,8 @@ final class CloudSyncService {
             await service.leave()
             let file = service.connection?.file ?? service.file
             await service.close()
+            // Switched on again meanwhile: recording has begun anew, and the file is opened again.
+            guard !service.isOn else { return }
             DeckSQLManager.shared.stopSyncRecording()
             file.remove()
             service.status = .off
