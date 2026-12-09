@@ -4,6 +4,7 @@ import CryptoKit
 import DeckSync
 import Foundation
 import os
+import SQLite3
 
 /// The file that the replica is in, beside the history.
 nonisolated struct ReplicaFile: Sendable {
@@ -20,13 +21,22 @@ nonisolated struct ReplicaFile: Sendable {
         if FileManager.default.fileExists(atPath: path) {
             do {
                 try Replica.convert(path, isProtected: isProtected, with: protection)
-            } catch {
+            } catch let error where Self.isUnusable(error) {
                 // Without its key the file is worth nothing. iCloud and the history have everything.
                 log.error("The sync file is made anew: \(error)")
                 remove()
             }
         }
         return try Replica(path: path, device: device, protection: isProtected ? protection : nil, committed: committed)
+    }
+
+    /// Whether the file can never be read again: its key is gone, it was sealed with another one, or it
+    /// is damaged. Other problems, such as a busy file, may go away: opening fails and is tried again later.
+    private static func isUnusable(_ error: any Error) -> Bool {
+        if error is ShortLivedKey.Missing || error is CryptoKitError { return true }
+        guard let error = error as? DatabaseError else { return false }
+        let primary = error.code & 0xFF
+        return primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB
     }
 
     func remove() {

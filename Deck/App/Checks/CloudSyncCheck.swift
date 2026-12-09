@@ -586,9 +586,25 @@ final class CloudSyncCheck {
         try await expect(try await ReplicaFile.identity(of: copy) == first.0, "a moved file counts as another one")
         try await expect(try await copy.documents(.clip).count == keys.count, "a moved file has lost something")
 
+        // A file that cannot be converted for a while stays as it is.
+        var isOpenedWhileBusy = false
+        do {
+            let writer = try Database(path: file.path)
+            try writer.execute("BEGIN IMMEDIATE")
+            isOpenedWhileBusy = (try? file.open(device: 1, isProtected: false) { _ in }) != nil
+            try writer.execute("ROLLBACK")
+        }
+        try await expect(!isOpenedWhileBusy, "a busy file was opened")
+        try await expect(try await open(isProtected: true) == sealed, "a busy file was made anew")
+
         IsolatedKeychain["history"] = nil
         let anew = try await open(isProtected: false)
         try await expect(anew.0 != first.0 && anew.1 == 0, "a file without its key was not made anew")
+        // A damaged file is made anew.
+        file.remove()
+        try Data("not a database".utf8).write(to: URL(fileURLWithPath: file.path))
+        let damaged = try await open(isProtected: false)
+        try await expect(damaged.0 != anew.0 && damaged.1 == 0, "a damaged file was not made anew")
     }
 
     /// The service without iCloud, and a phone that joins it with a code over a network in memory.
