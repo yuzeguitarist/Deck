@@ -50,6 +50,7 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode || 'none' }}
+          config-file: ./.github/codeql/codeql-config.yml
       - name: Build the app
         if: matrix.language == 'swift'
         env:
