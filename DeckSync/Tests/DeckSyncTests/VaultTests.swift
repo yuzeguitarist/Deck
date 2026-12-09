@@ -87,12 +87,22 @@ struct VaultTests {
             return VaultPage(documents: documents, unreadable: unreadable, token: Data(String(zone.lastTag).utf8), isLast: true)
         }
 
+        /// How many of the next deletes leave the zone of blobs, as when iCloud is busy with it.
+        var failingDeletes = 0
+
+        /// Answers for every zone of the key, as CloudKit does.
         func delete(_ key: VaultKey.ID) async throws {
             try await beforeDelete()
-            lock.withLock {
-                zones[key] = nil
-                blobs[key] = nil
+            let ids = CloudZones(key)
+            let results = lock.withLock {
+                let isBusy = failingDeletes > 0
+                failingDeletes = max(0, failingDeletes - 1)
+                func gone(_ wasThere: Bool) -> Result<Void, any Error> { wasThere ? .success(()) : .failure(CKError(.zoneNotFound)) }
+                var results = [ids.documents: gone(zones.removeValue(forKey: key) != nil), ids.relay: gone(false)]
+                results[ids.blobs] = isBusy ? .failure(CKError(.zoneBusy)) : gone(blobs.removeValue(forKey: key) != nil)
+                return results
             }
+            try CloudVaultZones.checkDeleted(ids.all, results)
         }
     }
 
@@ -435,6 +445,36 @@ struct VaultTests {
         let lost = CKRecord.ID(recordName: "lost", zoneID: zone)
         let read = try CloudVaultZones.contents([record.recordID: .success(record), lost: .failure(CKError(.networkFailure))], with: sealer)
         #expect(read.documents.map(\.0) == [document] && read.unreadable == 1)
+    }
+
+    /// Deleting the zones of an old key failed for one of them. The key stays in the claim until all are gone.
+    @Test func anOldKeyStaysUntilAllItsZonesAreGone() async throws {
+        let world = try World(devices: 1)
+        let mac = world.members[0]
+        try await world.copy(mac, 1)
+        try await world.settle()
+        let first = try #require(mac.key)
+        #expect(world.cloud.blobs[first.id] == ["clip 1"])
+        try await mac.vault.ask(for: .pairedOnly)
+        try await mac.check(world.now)
+        let second = try #require(mac.key)
+
+        world.cloud.failingDeletes = 1
+        world.now += 2 * Vault.silence
+        try await mac.check(world.now)
+        try await mac.send(world.now, limit: 100)
+        _ = try? await mac.vault.tidy(now: world.now)
+        #expect(world.cloud.counts?.old == [first.id] && world.cloud.blobs[first.id] == ["clip 1"])
+
+        _ = try await mac.vault.tidy(now: world.now)
+        #expect(world.cloud.counts?.old == [] && world.cloud.keysWithZones == [second.id] && world.cloud.blobs[first.id] == nil)
+    }
+
+    @Test func zonesThatWereNeverMadeAreGoneToo() throws {
+        let zones = CloudZones(VaultKey().id)
+        try CloudVaultZones.checkDeleted([zones.documents, zones.blobs], [zones.documents: .success(()), zones.blobs: .failure(CKError(.zoneNotFound))])
+        #expect(throws: CKError.self) { try CloudVaultZones.checkDeleted([zones.documents], [zones.documents: .failure(CKError(.zoneBusy))]) }
+        #expect(throws: CKError.self) { try CloudVaultZones.checkDeleted([zones.documents], [:]) }
     }
 
     /// The old key is still enough for a device that was away to be recognized.

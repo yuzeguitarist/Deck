@@ -64,6 +64,20 @@ struct CloudVaultZones: VaultZones {
     }
 
     func delete(_ key: VaultKey.ID) async throws {
-        _ = try await database.modifyRecordZones(saving: [], deleting: CloudZones(key).all)
+        let zones = CloudZones(key).all
+        let (_, results) = try await database.modifyRecordZones(saving: [], deleting: zones)
+        try Self.checkDeleted(zones, results)
+    }
+
+    /// Throws unless every zone is gone. Then the key stays in the claim, and the next tidy deletes them again.
+    static func checkDeleted(_ zones: [CKRecordZone.ID], _ results: [CKRecordZone.ID: Result<Void, any Error>]) throws {
+        for zone in zones {
+            guard let result = results[zone] else { throw CKError(.internalError) }
+            do {
+                try result.get()
+            } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
+                // A key may never have had blobs or messages.
+            }
+        }
     }
 }
