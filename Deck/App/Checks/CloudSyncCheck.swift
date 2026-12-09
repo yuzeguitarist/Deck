@@ -38,6 +38,7 @@ final class CloudSyncCheck {
         try await check.receiving()
         try await check.tags()
         try await check.dataOfClips()
+        try await check.files()
         try await check.bothAtOnce()
         try await check.replays()
         try await check.goneRecords()
@@ -57,12 +58,12 @@ final class CloudSyncCheck {
 
     let store = DeckDataStore.shared
     let database = DeckSQLManager.shared
-    private let cloud = StandInCloud()
+    let cloud = StandInCloud()
     let phone: Replica
     private let file: ReplicaFile
     private let mac: Replica
     let history: HistoryLink
-    private let now = Int64(Date().timeIntervalSince1970)
+    let now = Int64(Date().timeIntervalSince1970)
     private var checks = 0
     private var problems: [String] = []
 
@@ -394,9 +395,9 @@ final class CloudSyncCheck {
         let longClip = try await phoneClip(longID)
         try await expect(longClip?.content.text == ClipText(long).inline, "a long text is not cut")
         try await expect(longClip?.content.length == (long as NSString).length, "the length of a long text is wrong")
-        try await expect(try await source.blob(for: longID) == Data(long.utf8), "the data of a long text is wrong")
+        try await expect(try Self.bytes(await source.blob(for: longID)) == Data(long.utf8), "the data of a long text is wrong")
         try await expect(longClip?.content.blob?.size == long.utf8.count, "the size of a long text is wrong")
-        let richBlob = try await source.blob(for: rich.uniqueId)
+        let richBlob = try Self.bytes(await source.blob(for: rich.uniqueId))
         try await expect(richBlob.flatMap(ClipPayload.init) == ClipPayload(data: rtf, archive: archive), "the data of a formatted text is wrong")
         try await expect(try await phoneClip(rich.uniqueId)?.content.blob?.size == richBlob?.count, "the size of a formatted text is wrong")
         for (id, name) in [(imageID, nil), (fileID, "A picture.png")] {
@@ -404,7 +405,7 @@ final class CloudSyncCheck {
             try await expect(clip?.kind == .image && clip?.type == "public.png" && clip?.width == 900 && clip?.height == 900, "a picture is \(String(describing: clip))")
             try await expect(clip?.thumbnail.map { $0.count <= 32 * 1024 && NSImage(data: $0) != nil } == true, "the small picture is wrong")
             try await expect(clip?.blob?.name == name && clip?.blob?.size == image.count, "the data of a picture is described wrongly")
-            try await expect(try await source.blob(for: id) == image, "the data of a picture is wrong")
+            try await expect(try Self.bytes(await source.blob(for: id)) == image, "the data of a picture is wrong")
         }
         try await expect(try await phoneClip(severalID) == nil, "several files left the Mac")
 
@@ -533,7 +534,7 @@ final class CloudSyncCheck {
 
         // The history is lost and begins again with nothing.
         let shared = Set(try await mac.documents(.clip).filter(\.1.isAlive).map(\.0.id))
-        for id in shared { if let blob = try await HistoryBlobSource(store: database).blob(for: id) { await cloud.put(blob, for: id) } }
+        for id in shared { if let blob = try Self.bytes(await HistoryBlobSource(store: database).blob(for: id)) { await cloud.put(blob, for: id) } }
         try await database.syncWork { db in
             try db.transaction { try DeckSQLManager.keepingToThisMac(db) { _ = try db.run("DELETE FROM ClipboardHistory") } }
             try db.run("UPDATE SyncControl SET sequence = 0")
@@ -672,7 +673,7 @@ final class CloudSyncCheck {
         let desks = OSAllocatedUnfairLock(initialState: 0)
         let phone = NearbyLink(
             replica: other, device: "phone", model: .phone, network: DeviceLinks.debugNetwork, secrets: PhoneSecrets(),
-            original: { $0 == pictureID ? picture.blob : nil },
+            original: { $0 == pictureID ? .data(picture.blob) : Self.phoneOriginal($0) },
             receive: { if case .relay(let message) = $0, case .desk = message.body { desks.withLock { $0 += 1 } } })
         try await phone.start()
 
@@ -703,6 +704,7 @@ final class CloudSyncCheck {
         print("CLOUD_SYNC_COST a new clip from a phone nearby: \(start.duration(to: .now).formatted(.units(allowed: [.milliseconds])))")
         let large = try await save(picture: Self.png(side: 310), age: 1)
         try await eventually("the phone gets a picture") { try await phone.blob(large) != nil }
+        try await nearbyFiles(phone, other)
 
         // The AI needs no iCloud either.
         RemoteAIService.shared.isOn = true
@@ -905,7 +907,7 @@ final class CloudSyncCheck {
     }
 
     /// Noise, which does not compress well.
-    private static func png(side: Int) -> Data {
+    static func png(side: Int) -> Data {
         var bytes = [UInt8](repeating: 255, count: side * side * 4)
         var value = UInt32(side)
         for index in bytes.indices where index % 4 != 3 {
@@ -950,7 +952,7 @@ final class CloudSyncCheck {
         if try await !condition() { problems.append("line \(line): \(try await problem())") }
     }
 
-    private func eventually(_ what: String, seconds: Double = 5, line: Int = #line, _ condition: @MainActor () async throws -> Bool) async throws {
+    func eventually(_ what: String, seconds: Double = 5, line: Int = #line, _ condition: @MainActor () async throws -> Bool) async throws {
         checks += 1
         let end = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < end {

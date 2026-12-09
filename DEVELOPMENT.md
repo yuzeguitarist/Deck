@@ -109,11 +109,17 @@ memory, `MemoryNetwork` of `DeckSync`, and use neither the network nor Bluetooth
 | `SyncOutbox`, `SyncControl`, `SyncWaiting` | Tables of the history database. Triggers record every change in the outbox while sync is on. |
 | `HistoryLink` | Keeps the history and the replica the same, in both directions |
 | `Sync.sqlite` | The replica, beside the history. Encrypted with the key of the history in security mode. |
+| `Received/` | Files of clips from other devices, beside the history in `Received/<clip>/<name>`, and pictures over 256 MB. The history keeps such a clip as the path of its file. The folder goes with its clip and moves with the storage folder. Plain files, also in security mode. |
+| `Partials` | Downloads of originals in the caches of the app, until the history takes them |
 | `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
 | `DeviceSecrets` | The number, the identity and the keys of this Mac, in the login keychain under a name that belongs to the machine |
 
 Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
 as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.
+
+Files of up to 2 GB that another device copied come to this Mac as files and paste as files, and so do
+pictures over 256 MB. They leave it again for a third device. Files copied in Finder stay on this Mac,
+apart from pictures, which other devices get as pictures.
 
 ## Test
 

@@ -271,6 +271,14 @@ struct NearbyLinkTests {
         return Data((0..<count).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
     }
 
+    /// What the link brings, read from its file, which the app would move away.
+    private func download(_ id: String, to device: Device) async throws -> Data? {
+        guard let file = try await device.link.blob(id) else { return nil }
+        #expect(file.path.hasPrefix(device.partials.path))
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try Data(contentsOf: file)
+    }
+
     @Test func originalsComeFromWhoHasThem() async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, paired: key)
@@ -281,13 +289,13 @@ struct NearbyLinkTests {
         try await start(mac, other, phone)
         #expect(try await eventually { try await (phone.everything.count, other.everything.count) == (1, 1) })
         #expect(try await eventually { await phone.log.peers == ["mac": .network, "other": .network] })
-        #expect(try await phone.link.blob("picture") == data)
-        #expect(try await phone.link.blob("unknown") == nil)
+        #expect(try await download("picture", to: phone) == data)
+        #expect(try await download("unknown", to: phone) == nil)
 
         // The data does not fit what the clip says.
         try await picture(noise(1000), on: mac, id: "wrong", size: 999)
         #expect(try await eventually { try await phone.everything.count == 2 })
-        #expect(try await phone.link.blob("wrong") == nil)
+        #expect(try await download("wrong", to: phone) == nil)
         await stop(mac, other, phone)
     }
 
@@ -300,9 +308,9 @@ struct NearbyLinkTests {
         try await picture(noise(limit + 1), on: mac, id: "too large")
         try await start(mac, phone)
         #expect(try await eventually { try await phone.everything.count == 2 })
-        #expect(try await phone.link.blob("fits")?.count == limit)
+        #expect(try await download("fits", to: phone)?.count == limit)
         let before = await room.written(.bluetooth)
-        #expect(try await phone.link.blob("too large") == nil)
+        #expect(try await download("too large", to: phone) == nil)
         #expect(await room.written(.bluetooth) == before)
         await stop(mac, phone)
     }

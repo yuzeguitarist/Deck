@@ -53,10 +53,11 @@ public struct Sealer: Sendable {
         return name(of: message)
     }
 
-    /// The name of the record with the large data of one copy of a clip.
-    func name(of blob: Replica.Blob) -> String {
+    /// The name of the record with part `part` of the large data of one copy of a clip.
+    func name(of blob: Replica.Blob, part: Int) -> String {
         var message = Data([0])
         for number in [blob.stamp.time, blob.stamp.device] { withUnsafeBytes(of: number.bigEndian) { message.append(contentsOf: $0) } }
+        withUnsafeBytes(of: UInt32(truncatingIfNeeded: part).bigEndian) { message.append(contentsOf: $0) }
         message.append(Data(blob.id.utf8))
         return name(of: message)
     }
@@ -66,15 +67,22 @@ public struct Sealer: Sendable {
     }
 
     /// Seals `plain` so that it opens only under `name`.
-    public func seal(_ plain: Data, as name: String, for purpose: Purpose = .records) throws -> Data {
+    ///
+    /// - Parameter compressing: Off for parts of an original: their content is mostly compressed already, and
+    ///   compressing takes three times their size in memory.
+    public func seal(_ plain: Data, as name: String, for purpose: Purpose = .records, compressing: Bool = true) throws -> Data {
         guard let suite = profile[suite] else { throw SealError.malformed }
         var header = Data([Self.version])
         header.append(suite.id.rawValue)
         header.append(keyID)
         let nonce = try Data.random(suite.cipher.nonceLength)
         let sealed = try suite.cipher.seal(
-            Padding.pack(plain), recordKey(purpose, suite, name), nonce: nonce, authenticating: header + Data(name.utf8))
-        return header + nonce + sealed
+            Padding.pack(plain, compressing: compressing), recordKey(purpose, suite, name), nonce: nonce, authenticating: header + Data(name.utf8))
+        var result = Data(capacity: header.count + nonce.count + sealed.count)
+        result.append(header)
+        result.append(nonce)
+        result.append(sealed)
+        return result
     }
 
     public func open(_ sealed: Data, as name: String, for purpose: Purpose = .records) throws(SealError) -> Data {

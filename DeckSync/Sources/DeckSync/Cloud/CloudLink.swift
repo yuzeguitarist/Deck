@@ -30,7 +30,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     private let container: CKContainer
     private let keys: VaultKeyring
     private let vault: Vault
-    private let original: @Sendable (String) async throws -> Data?
+    private let original: @Sendable (String) async throws -> Original?
+    private let partials: Partials
     private let report: @Sendable (CloudStatus) -> Void
     private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "sync")
 
@@ -46,12 +47,13 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var transition: Task<Void, Never>?
     private var flights: [String: Replica.Outgoing] = [:]
     private var refusals = Refusals()
-    private var blobRefusals = Refusals()
-    private var wantsBlobs = false
-    private var isVerifying = false
-    private var isCheckingBlobs = false
+    /// Whether originals wait because iCloud has no room.
+    private var originalsHaveNoRoom = false
+    /// Bytes of originals that iCloud does not have yet: those that go now, and those that wait for another network.
+    private var blobBytes = (moving: 0, waiting: 0)
+    /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
+    private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
-    private var blobTask: Task<Void, Never>?
     private var lateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
@@ -77,12 +79,13 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var told: (status: CloudStatus, key: VaultKey.ID?) = (.off, nil)
 
     /// - Parameters:
-    ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not on this
-    ///     device. It is asked again later when it throws.
+    ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not on this device.
+    ///     It is asked again later when it throws. A file is read a part at a time.
+    ///   - partials: The folder in which downloads grow: see `blob(_:progress:)`. Nil for one in the temporary folder.
     ///   - report: Hears when the status changes, and when `sealer` does.
     public init(
-        replica: Replica, container: CKContainer, keys: VaultKeyring, original: @escaping @Sendable (String) async throws -> Data? = { _ in nil },
-        report: @escaping @Sendable (CloudStatus) -> Void = { _ in }
+        replica: Replica, container: CKContainer, keys: VaultKeyring, original: @escaping @Sendable (String) async throws -> Original? = { _ in nil },
+        partials: URL? = nil, report: @escaping @Sendable (CloudStatus) -> Void = { _ in }
     ) {
         self.replica = replica
         self.container = container
@@ -90,10 +93,18 @@ public actor CloudLink: CKSyncEngineDelegate {
         let database = container.privateCloudDatabase
         vault = Vault(keys: keys, claim: CloudKeyClaim(database: database), zones: CloudVaultZones(database: database), replica: replica)
         self.original = original
+        self.partials = Partials(folder: partials ?? Partials.standard)
         self.report = report
     }
 
     private var database: CKDatabase { container.privateCloudDatabase }
+
+    private lazy var originals = CloudOriginals(
+        replica: replica, original: original, partials: partials,
+        stores: { [database] in CloudBlobStore(database: database, zoneID: CloudZones($0).blobs) },
+        sealer: { [weak self] in await self?.trust.sealer }, verified: { [weak self] in await self?.verified() ?? false },
+        oldKeys: { [vault] in try await vault.oldKeys() },
+        report: { [weak self] in await self?.take($0) })
 
     // MARK: Starting and stopping
 
@@ -203,11 +214,26 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     /// Whether the account and the key are still those that this device knows. Asked after the
-    /// start, because the answer needs a connection.
+    /// start, because the answer needs a connection. It returns when the look that is under way has ended.
     private func verify() async {
-        guard engine != nil, !isVerified, !isVerifying else { return }
-        isVerifying = true
-        defer { isVerifying = false }
+        guard engine != nil, !isVerified else { return }
+        if verifying == nil {
+            verifying = Task {
+                await look()
+                verifying = nil
+            }
+        }
+        await verifying?.value
+    }
+
+    /// Whether sending may go on: the account and the key were looked at a short while ago. When that is long ago, as
+    /// in a task of the system hours later, it looks now and waits for the answer.
+    private func verified() async -> Bool {
+        await verify()
+        return isVerified
+    }
+
+    private func look() async {
         let look = trust.look()
         do {
             let user = try await container.userRecordID().recordName
@@ -259,14 +285,15 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func close(_ next: CloudStatus = .off) async {
-        for task in [pushTask, blobTask, lateTask, retryTask, networkTask, tidyTask, resealTask] { task?.cancel() }
-        (pushTask, blobTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil, nil)
+        for task in [pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask] { task?.cancel() }
+        (pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil)
+        await originals.stop()
         let old = engine
         engine = nil
         trust.doubt()
         (movingCount, needsZone) = (nil, false)
         flights = [:]
-        (refusals, blobRefusals) = (Refusals(), Refusals())
+        (refusals, originalsHaveNoRoom) = (Refusals(), false)
         status = next
         await old?.cancelOperations()
     }
@@ -412,8 +439,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func countMoving() async {
-        guard movingCount != nil, let left = try? await replica.unsentNames(.later).count + replica.blobTasks().count else { return }
-        movingCount = left
+        blobBytes = await originals.bytesLeft()
+        if movingCount != nil, let left = try? await replica.unsentNames(.later).count + replica.blobTasks().count { movingCount = left }
         showProgress()
     }
 
@@ -460,20 +487,32 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Tries again what iCloud refused. Call it when the person comes back: they may have made room.
     public func retry() {
-        (refusals, blobRefusals) = (Refusals(), Refusals())
-        push(after: .zero)
+        (refusals, originalsHaveNoRoom) = (Refusals(), false)
+        Task {
+            await originals.retry()
+            push(after: .zero)
+        }
     }
 
     private func showProgress() {
         guard let engine else { return }
-        let left = engine.state.pendingRecordZoneChanges.count
-        if refusals.hasNoRoom {
-            status = .problem(.storageFull)
-        } else if let movingCount, movingCount > 0 {
-            status = .resealing(movingCount)
-        } else {
-            status = left > 0 && resealTask == nil ? .sending(left) : .upToDate(Date())
-        }
+        let left = resealTask == nil ? engine.state.pendingRecordZoneChanges.count : 0
+        status = Self.status(
+            documents: left, bytes: blobBytes, resealing: movingCount, documentsHaveNoRoom: refusals.hasNoRoom,
+            originalsHaveNoRoom: originalsHaveNoRoom)
+    }
+
+    /// What is left, in the terms of the settings. Originals that iCloud has no room for wait, and do not hold up the
+    /// documents: they get a problem of their own.
+    static func status(
+        documents: Int, bytes: (moving: Int, waiting: Int), resealing: Int?, documentsHaveNoRoom: Bool,
+        originalsHaveNoRoom: Bool, now: Date = Date()
+    ) -> CloudStatus {
+        if documentsHaveNoRoom { return .problem(.storageFull) }
+        if originalsHaveNoRoom { return .problem(.waitingForRoom) }
+        if let resealing, resealing > 0 { return .resealing(resealing) }
+        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else { return .upToDate(now) }
+        return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
 
     /// Reads what is new right now. An engine that was restored from a saved state asks the
@@ -495,7 +534,8 @@ public actor CloudLink: CKSyncEngineDelegate {
                 more = page.moreComing
             }
             if status == .problem(.offline) { retry() }
-            if status == .problem(.offline) || status == .starting { showProgress() }
+            // What is left is counted once at the start, also originals that wait and so send nothing that would count.
+            if status == .problem(.offline) || status == .starting { await countMoving() }
             if !isVerified { Task { await verify() } }
             checkBlobs()
             sendLate()
@@ -545,7 +585,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     private func waitForRefused() {
         retryTask?.cancel()
         retryTask = nil
-        guard engine != nil, let next = [refusals.next(), blobRefusals.next()].compactMap({ $0 }).min() else { return }
+        guard engine != nil, let next = refusals.next() else { return }
         retryTask = Task {
             try? await Task.sleep(until: next, tolerance: .seconds(1))
             if !Task.isCancelled { push() }
@@ -586,98 +626,50 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     // MARK: Blobs
 
-    private var blobs: CloudBlobs? { trust.sealer.map { CloudBlobs(database: database, sealer: $0) } }
-
-    /// The whole data of a clip from another device, or nil while that device is still sending it.
-    public func blob(_ id: String) async throws -> Data? {
-        guard let blobs, let blob = try await replica.blob(of: id) else { return nil }
-        return try await blobs.download(blob)
+    /// The whole data of a clip from another device, in a file of the folder `partials`, or nil while that device is
+    /// still sending it. The caller moves the file away. A download that was cut goes on from the parts that the file
+    /// has. While the other device has saved a part in the last ten minutes, it waits for the next one.
+    ///
+    /// - Parameter progress: How much of it is here, from 0 to 1.
+    public func blob(_ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL? {
+        try await originals.blob(id, progress: progress)
     }
 
-    /// Does what is to do for large data, one after another. What fails is tried again later and
-    /// does not hold up the rest.
+    /// Sends and deletes parts of originals until nothing is left that may move now, for a background task of the
+    /// system. It looks at the account and the key first when the last look is old. It returns early when its task is
+    /// cancelled, and the work goes on as long as the app runs.
+    public func moveOriginals() async {
+        guard trust.sealer != nil else { return }
+        await originals.moveAll()
+    }
+
+    /// Whether parts of originals over 100 MB may be sent. Not in Low Data Mode, so they wait for another network.
+    public func setLargeDataAllowed(_ isAllowed: Bool) async {
+        await originals.setLargeDataAllowed(isAllowed)
+    }
+
     private func moveBlobs() {
-        wantsBlobs = true
-        guard blobTask == nil, isVerified, let blobs else { return }
-        blobTask = Task {
-            while wantsBlobs {
-                wantsBlobs = false
-                while let task = await nextBlobTask() {
-                    do {
-                        try await move(task, blobs)
-                        guard !Task.isCancelled else { return }
-                        blobRefusals.accept(task.blob.id)
-                        await countMoving()
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        fail(error)
-                        if (error as? CKError)?.code == .quotaExceeded { refusals.refuseAll(forRoom: true) }
-                        if Self.holdsForAll(error) { blobRefusals.refuseAll() } else { blobRefusals.refuse(task.blob.id) }
-                    }
-                }
-                guard !Task.isCancelled else { return }
-            }
-            blobTask = nil
-            waitForRefused()
-        }
+        guard trust.sealer != nil else { return }
+        Task { await originals.move() }
     }
 
-    private func nextBlobTask() async -> Replica.BlobTask? {
-        guard !Task.isCancelled, !blobRefusals.holdsAll() else { return nil }
-        let tasks = try? await replica.blobTasks(limit: blobRefusals.count + 1)
-        return tasks?.first { !blobRefusals.holdsBack($0.blob.id) }
-    }
-
-    /// A replica that was made anew knows the clips of this device from iCloud and not which of their
-    /// originals had not been sent.
     private func checkBlobs() {
-        guard let blobs, !isCheckingBlobs else { return }
-        isCheckingBlobs = true
-        Task {
-            defer { isCheckingBlobs = false }
-            do {
-                guard try await replica.state(StateKey.checkedBlobs) == nil else { return }
-                let missing = try await blobs.missing(replica.blobs())
-                guard engine != nil else { return }
-                try await replica.sendAgain(missing)
-                try await replica.setState(StateKey.checkedBlobs, Data([1]))
-                if !missing.isEmpty { moveBlobs() }
-            } catch {
-                fail(error)
-            }
-        }
+        guard trust.sealer != nil else { return }
+        Task { await originals.check() }
     }
 
-    private func move(_ task: Replica.BlobTask, _ blobs: CloudBlobs) async throws {
-        switch task.action {
-        case .upload:
-            if let data = try await original(task.blob.id) {
-                try await blobs.upload(data, as: task.blob)
-            } else if let data = try await olderData(task.blob, blobs) {
-                try await blobs.upload(data, as: task.blob)
-            }
-        case .delete: try await blobs.delete(task.blob)
-        }
-        try await replica.finish(task)
-    }
-
-    /// The data of a clip that this device does not have itself, when iCloud has it only under an older key
-    /// or suite.
-    private func olderData(_ blob: Replica.Blob, _ blobs: CloudBlobs) async throws -> Data? {
-        guard try await !blobs.missing([blob]).isEmpty else { return nil }
-        if let data = try await blobs.download(blob) { return data }
-        for key in try await vault.oldKeys() {
-            if let data = try await CloudBlobs(database: database, sealer: Sealer(key: key)).download(blob) { return data }
-        }
-        return nil
-    }
-
-    /// Whether the next request would fail in the same way.
-    private static func holdsForAll(_ error: any Error) -> Bool {
-        switch (error as? CKError)?.code {
-        case .networkUnavailable, .networkFailure, .notAuthenticated, .quotaExceeded, .requestRateLimited, .serviceUnavailable,
-            .zoneBusy, .accountTemporarilyUnavailable: true
-        default: false
+    private func take(_ event: CloudOriginals.Event) async {
+        guard engine != nil else { return }
+        switch event {
+        case .progress(let hasNoRoom):
+            originalsHaveNoRoom = hasNoRoom
+            await countMoving()
+        case .failed(let error, let hasNoRoom):
+            originalsHaveNoRoom = hasNoRoom
+            // Only originals that large wait. `fail` would say that iCloud took nothing at all.
+            if (error as? CKError)?.code == .quotaExceeded { await countMoving() } else { fail(error) }
+        case .wantsToMove:
+            moveBlobs()
         }
     }
 

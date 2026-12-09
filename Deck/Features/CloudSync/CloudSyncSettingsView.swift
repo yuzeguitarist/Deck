@@ -238,7 +238,8 @@ extension CloudStatus {
         case .problem(.waitingForKey): NSLocalizedString("正在等待加密密钥", comment: "iCloud sync status: waiting for the key")
         case .problem(.needsPairing): NSLocalizedString("需要配对", comment: "iCloud sync status: the key comes only from another device")
         case .problem(.claimChanged): NSLocalizedString("iCloud 中的密钥已被替换", comment: "iCloud sync status: somebody replaced the key")
-        case .problem(.storageFull): NSLocalizedString("iCloud 储存空间已满", comment: "iCloud sync status: storage full")
+        case .problem(.storageFull), .problem(.waitingForRoom):
+            NSLocalizedString("iCloud 储存空间已满", comment: "iCloud sync status: storage full")
         case .problem(.offline): NSLocalizedString("未连接到互联网", comment: "iCloud sync status: offline")
         case .problem(.unavailable): NSLocalizedString("iCloud 暂时不可用", comment: "iCloud sync status: unavailable")
         case .problem(.accountChanged): NSLocalizedString("Apple 账户已更改", comment: "iCloud sync status: another account")
@@ -258,7 +259,8 @@ extension CloudStatus.Problem {
             NSLocalizedString("你选择了仅通过配对共享加密密钥。让此 Mac 靠近拥有密钥的设备，或在该设备上显示配对码，然后在此 Mac 上打开其链接。", comment: "iCloud sync advice: the key comes only from another device")
         case .claimChanged:
             NSLocalizedString("iCloud 中的加密密钥被替换，而此 Mac 无法确认是由你的设备进行的。Deck 已停止上传，此 Mac 上的历史未受影响。请检查登录你的 Apple 账户的设备，然后关闭 iCloud 同步并重新打开。", comment: "iCloud sync advice: somebody replaced the key")
-        case .storageFull: NSLocalizedString("新记录仅保存在此 Mac 上。在系统设置中管理 iCloud 储存空间。", comment: "iCloud sync advice: storage full")
+        case .storageFull, .waitingForRoom:
+            NSLocalizedString("新记录仅保存在此 Mac 上。在系统设置中管理 iCloud 储存空间。", comment: "iCloud sync advice: storage full")
         case .offline: NSLocalizedString("连接到互联网后，同步会自动继续。", comment: "iCloud sync advice: offline")
         case .unavailable: NSLocalizedString("同步会自动重试。", comment: "iCloud sync advice: unavailable")
         case .accountChanged:
@@ -270,7 +272,7 @@ extension CloudStatus.Problem {
 
     fileprivate var isSolvedInSystemSettings: Bool {
         switch self {
-        case .noAccount, .waitingForKey, .storageFull: true
+        case .noAccount, .waitingForKey, .storageFull, .waitingForRoom: true
         case .needsPairing, .claimChanged, .restricted, .offline, .unavailable, .accountChanged, .dataDeleted: false
         }
     }

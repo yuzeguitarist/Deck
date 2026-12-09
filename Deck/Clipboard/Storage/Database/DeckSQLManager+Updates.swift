@@ -32,6 +32,7 @@ extension DeckSQLManager {
         var count = 0
         var blobPaths: [String] = []
         var storageDirectory: URL?
+        var files: [String] = []
 
         // Keep the selected paths and the deletion on the same writer transaction.
         try db.transaction(.immediate) {
@@ -39,10 +40,12 @@ extension DeckSQLManager {
             if !blobPaths.isEmpty {
                 storageDirectory = databaseStorageDirectory(db)
             }
+            files = try fileClipIDs(query, using: db)
             count = isUpkeep
                 ? try keepingToThisMac(db) { try db.run(query.delete()) }
                 : try db.run(query.delete())
         }
+        removeReceivedFiles(of: files, using: db)
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
     }
 
@@ -62,9 +65,12 @@ extension DeckSQLManager {
         let storageDirectory = withDB { () throws -> URL? in
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
+            var files: [String] = []
             try db.transaction(.immediate) {
+                files = try Self.fileClipIDs(table, using: db)
                 try Self.recordClearing(db) { try db.run(table.delete()) }
             }
+            Self.removeReceivedFiles(of: files, using: db)
             dbPathLock.withLock { storageGeneration &+= 1 }
             return directory
         } ?? nil
@@ -304,8 +310,12 @@ extension DeckSQLManager {
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
             let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
             var kept: Int64?
+            var file: String?
+            defer { if let file { Self.removeReceivedFiles(of: [file], using: db) } }
             try db.transaction(.immediate) {
-                guard let old = try db.pluck(row.select(state)) else { return }
+                guard let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
+                // A file clip that the edit turns into another clip leaves its folder among the received files.
+                if try old.get(Col.type) == PasteboardType.fileURL.rawValue, try old.get(Col.uniqueId) != uniqueId { file = try old.get(Col.uniqueId) }
                 guard let existing = try db.pluck(twin.select(state)) else {
                     if try db.run(row.update(setters)) > 0 { kept = id }
                     return

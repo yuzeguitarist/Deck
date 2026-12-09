@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import DeckSync
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -13,9 +14,13 @@ nonisolated struct ClipThumbnail: Sendable {
     let width: Int
     let height: Int
 
-    init?(of image: Data) {
-        guard let source = CGImageSourceCreateWithData(image as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    init?(of image: Original) {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        let source = switch image {
+        case .data(let data): CGImageSourceCreateWithData(data as CFData, options)
+        case .file(let url): CGImageSourceCreateWithURL(url as CFURL, options)
+        }
+        guard let source, let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
               let data = Self.thumbnail(of: source) else { return nil }
         self.data = data

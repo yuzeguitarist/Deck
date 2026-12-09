@@ -1,0 +1,45 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Testing
+
+@Suite("Which clips get their data from other devices now")
+struct BlobFetchesTests {
+    private let now = ContinuousClock.now
+
+    @Test("A clip whose parts are still on their way holds up none of the others")
+    func aWaitingOneHoldsUpNothing() {
+        var fetches = BlobFetches()
+        let waiting = ["video", "picture", "text"]
+        // The video was asked for first and waits for its parts.
+        #expect(fetches.begin(among: ["video"], at: now) == ["video"])
+        let others = fetches.begin(among: waiting, at: now)
+        #expect(Set(others) == ["picture", "text"])
+        for id in others { fetches.end(id, isHere: true, at: now) }
+        #expect(fetches.begin(among: ["video", "file"], at: now) == ["file"])
+        #expect(fetches.running == ["video", "file"])
+    }
+
+    @Test("A few at a time, each once")
+    func aFewAtATime() {
+        var fetches = BlobFetches(width: 2)
+        #expect(fetches.begin(among: ["a", "b", "c"], at: now).count == 2)
+        #expect(fetches.begin(among: ["a", "b", "c"], at: now).isEmpty)
+        fetches.end("a", isHere: true, at: now)
+        #expect(fetches.begin(among: ["b", "c"], at: now) == ["c"])
+    }
+
+    @Test("Data that did not come is asked for again later, and later each time")
+    func whatDidNotComeWaits() {
+        var fetches = BlobFetches()
+        _ = fetches.begin(among: ["a"], at: now)
+        fetches.end("a", isHere: false, at: now)
+        #expect(fetches.begin(among: ["a"], at: now).isEmpty)
+        #expect(fetches.nextTry(among: ["a"]) == now + .seconds(2))
+        #expect(fetches.begin(among: ["a"], at: now + .seconds(2)) == ["a"])
+        fetches.end("a", isHere: false, at: now)
+        #expect(fetches.nextTry(among: ["a"]) == now + .seconds(4))
+        // A clip that waits no more is forgotten.
+        #expect(fetches.nextTry(among: []) == nil)
+        #expect(fetches.begin(among: ["a"], at: now) == ["a"])
+    }
+}

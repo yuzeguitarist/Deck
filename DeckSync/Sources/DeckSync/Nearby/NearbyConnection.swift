@@ -136,7 +136,7 @@ actor NearbyConnection {
     /// - Parameter slot: See `Outbox.append`.
     func post(_ message: NearbyMessage, slot: String? = nil) throws {
         guard session != nil, !isClosed, outbox.size < Self.queueLimit else { throw ChannelError.closed }
-        let packed = Padding.pack(try message.encoded())
+        let packed = Padding.pack(try message.encoded(), compressing: message.isCompressible)
         guard packed.count <= Self.messageLimit else { throw SealError.malformed }
         outbox.append(packed, source == nil ? .short : .lane(for: packed.count), slot: slot)
         wake()
@@ -208,7 +208,7 @@ actor NearbyConnection {
             if let content = outbox.next() { return content }
             isWanted = false
             if let source, let (message, lane) = await source() {
-                let packed = (try? message.encoded()).map(Padding.pack)
+                let packed = (try? message.encoded()).map { Padding.pack($0, compressing: message.isCompressible) }
                 if let packed, packed.count <= Self.messageLimit { outbox.append(packed, lane) }
                 continue
             }

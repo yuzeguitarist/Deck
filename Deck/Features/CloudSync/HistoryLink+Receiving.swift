@@ -46,10 +46,11 @@ extension HistoryLink {
             let clip = Clip(id: id, document)
             let tag = try await tag(of: document, identities, orNone: withoutUnknownTags)
             let step = SyncStep(for: RemoteClip(id, document, clip, tag: tag), row: rows[id], oldest: oldest)
-            let payload = arrivedBlobs.removeValue(forKey: id)
-            if payload != nil { awaitedBlobs.remove(id) }
+            let arrival = arrivedBlobs.removeValue(forKey: id)
+            if arrival != nil { awaitedBlobs.remove(id) }
+            let payload = arrival?.payload
             // The history shows a text at once, and gets its other representations later.
-            let wantsBlob = payload == nil && remoteBlobs != nil && clip?.content.blob != nil && rows[id]?.hasArchive != true
+            let wantsBlob = arrival == nil && remoteBlobs != nil && clip?.canTakeBlob == true && rows[id]?.hasArchive != true
             func add(_ action: DeckSQLManager.SyncWrite.Action, waits: Bool) {
                 writes.append(DeckSQLManager.SyncWrite(uniqueId: id, action: action, waits: waits))
                 if waits, wantsBlob { awaitedBlobs.insert(id) } else { awaitedBlobs.remove(id) }
@@ -61,10 +62,10 @@ extension HistoryLink {
             case .delete: add(.delete, waits: false)
             case .giveBack: add(.giveBack, waits: false)
             case .insert:
-                if let item = await clip?.item(payload: payload, tagId: tag.local) {
+                if let item = await clip?.item(payload: payload, file: arrival?.file, tagId: tag.local) {
                     add(.insert(item), waits: wantsBlob)
                 } else {
-                    add(.nothing, waits: payload == nil && clip?.needsBlob == true)
+                    add(.nothing, waits: arrival == nil && clip?.needsBlob == true)
                 }
             case .nothing, .update:
                 var update = if case .update(let update) = step { update } else { SyncRowUpdate() }
@@ -96,39 +97,57 @@ extension HistoryLink {
 
     // MARK: Data of clips
 
-    /// Fetches one after another beside the other steps, so that a large picture holds up nothing.
+    /// Fetches a few at a time beside the other steps, so that a large picture holds up nothing, and one whose parts
+    /// are still on their way holds up none of the others.
     private func fetchBlobs() {
-        guard blobTask == nil, let remoteBlobs, nextBlob != nil else { return }
-        blobTask = Task(priority: .utility) {
-            while !Task.isCancelled, let id = nextBlob {
-                if let payload = (try? await remoteBlobs.blob(for: id)).flatMap(ClipPayload.init), await deliver(payload, for: id) {
-                    missingBlobs[id] = nil
-                } else {
-                    let attempts = (missingBlobs[id]?.attempts ?? 0) + 1
-                    missingBlobs[id] = (attempts, .now + .seconds(min(1 << min(attempts, 12), 3600)))
-                }
+        guard remoteBlobs != nil, !isStopped else { return }
+        for id in fetches.begin(among: awaitedBlobs) {
+            blobTasks[id] = Task(priority: .utility) {
+                var isHere = false
+                if let arrival = try? await fetch(id) { isHere = await deliver(arrival, for: id) }
+                blobTasks[id] = nil
+                fetches.end(id, isHere: isHere)
+                guard !Task.isCancelled else { return }
+                fetchBlobs()
+                retryBlobs()
             }
-            blobTask = nil
-            retryBlobs()
+        }
+    }
+
+    /// The data of a clip, in a file among the received files when the history keeps the clip as one. Nil while no
+    /// device gives it, and while the disk of the history has less room than the data and 1 GB.
+    private func fetch(_ id: String) async throws -> Arrival? {
+        guard let remoteBlobs, let clip = try await replica.document(DocumentKey(.clip, id)).flatMap({ Clip(id: id, $0) }),
+              let blob = clip.content.blob, clip.canTakeBlob else { return nil }
+        let storage = store.getStorageDirectory()
+        let received = ReceivedFiles(storage: storage)
+        let name = ReceivedFiles.fileName(blob.name ?? (clip.content.kind == .file ? clip.content.text : nil), clipID: id, type: clip.content.type)
+        if clip.isKeptAsFile, let file = received.file(of: id, named: name, size: blob.size) { return .file(file) }
+        let free = try? URL(fileURLWithPath: storage).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        if let free = free?.volumeAvailableCapacityForImportantUsage, free < Int64(blob.size) + 1_000_000_000 { return nil }
+        switch try await remoteBlobs.blob(for: id) {
+        case nil: return nil
+        case .data(let data) where clip.isKeptAsFile: return .file(try received.place(data, for: id, named: name))
+        case .file(let download) where clip.isKeptAsFile: return .file(try received.place(download, for: id, named: name))
+        case .data(let data): return ClipPayload(blob: data).map(Arrival.payload)
+        case .file(let download):
+            defer { try? FileManager.default.removeItem(at: download) }
+            guard try Original.file(download).size() <= Clip.largestHeldBlob else { return nil }
+            return ClipPayload(blob: try Data(contentsOf: download)).map(Arrival.payload)
         }
     }
 
     /// Gives the data to the next step. Returns false when none has taken it after a while.
-    private func deliver(_ payload: ClipPayload, for id: String) async -> Bool {
-        arrivedBlobs[id] = payload
+    private func deliver(_ arrival: Arrival, for id: String) async -> Bool {
+        arrivedBlobs[id] = arrival
         Task(priority: .utility) { await run() }
         for _ in 0..<1000 where arrivedBlobs[id] != nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
         return arrivedBlobs.removeValue(forKey: id) == nil
     }
 
-    private var nextBlob: String? {
-        awaitedBlobs.first { missingBlobs[$0].map { $0.next <= .now } ?? true }
-    }
-
     private func retryBlobs() {
-        missingBlobs = missingBlobs.filter { awaitedBlobs.contains($0.key) }
         blobRetry?.cancel()
-        guard let next = missingBlobs.values.map(\.next).min() else { return }
+        guard let next = fetches.nextTry(among: awaitedBlobs) else { return }
         blobRetry = Task(priority: .utility) {
             try? await Task.sleep(until: next)
             if !Task.isCancelled { fetchBlobs() }
@@ -144,6 +163,12 @@ extension HistoryLink {
 
 extension ClipPayload {
     fileprivate nonisolated var usableArchive: Data? { archive.flatMap { ClipboardRepresentations.decode($0) == nil ? nil : $0 } }
+}
+
+extension HistoryLink.Arrival {
+    fileprivate nonisolated var payload: ClipPayload? { if case .payload(let payload) = self { payload } else { nil } }
+
+    fileprivate nonisolated var file: URL? { if case .file(let file) = self { file } else { nil } }
 }
 
 extension RemoteClip.Tag {

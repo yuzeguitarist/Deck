@@ -99,7 +99,7 @@ final class Device: Sendable {
         private(set) var joined: [String] = []
         private(set) var bluetooth: [BluetoothState] = []
         private(set) var changed: [String] = []
-        private var originals: [String: Data] = [:]
+        private var originals: [String: Original] = [:]
 
         func take(_ event: NearbyLink.Event) {
             switch event {
@@ -111,8 +111,9 @@ final class Device: Sendable {
             }
         }
 
-        func put(_ data: Data, for id: String) { originals[id] = data }
-        func original(_ id: String) -> Data? { originals[id] }
+        func put(_ data: Data, for id: String) { originals[id] = .data(data) }
+        func put(_ original: Original, for id: String) { originals[id] = original }
+        func original(_ id: String) -> Original? { originals[id] }
     }
 
     let name: String
@@ -121,6 +122,8 @@ final class Device: Sendable {
     let log: Log
     let secrets: SecretBox
     let model: DeviceProfile.Model
+    /// Where its downloads grow.
+    let partials: URL
 
     init(
         _ name: String, _ number: UInt64, model: DeviceProfile.Model = .mac, ways: Set<NearbyWay> = [.network, .bluetooth], paired: VaultKey? = nil,
@@ -128,6 +131,8 @@ final class Device: Sendable {
     ) throws {
         let log = Log()
         let replica = try Replica(path: ":memory:", device: number)
+        let partials = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)", directoryHint: .isDirectory)
+        self.partials = partials
         self.name = name
         self.model = model
         self.replica = replica
@@ -135,7 +140,8 @@ final class Device: Sendable {
         if let paired { secrets.all["paired-key"] = paired.bytes }
         self.secrets = secrets
         link = NearbyLink(
-            replica: replica, device: name, model: model, ways: ways, secrets: secrets, original: { await log.original($0) }, profile: profile,
+            replica: replica, device: name, model: model, ways: ways, secrets: secrets, original: { await log.original($0) }, partials: partials,
+            profile: profile,
             makeFinder: { makeFinder(name, $0, $1) }, receive: { await log.take($0) })
     }
 

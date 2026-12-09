@@ -134,7 +134,7 @@ struct HandshakeTests {
         #expect(call.count < 200)
         #expect(throws: HandshakeError.rejected) { try Handshake.Host(call, keys: [VaultKey(), VaultKey()], profile: profile) }
         #expect(throws: HandshakeError.rejected) { try Handshake.Host(call, keys: [], profile: profile) }
-        for start in [Data([2, 0, 10]), Data([3, 4, 1]), Data([3, 255, 255]), Data([3])] {
+        for start in [Data([2, 0, 10]), Data([Handshake.version, 4, 1]), Data([Handshake.version, 255, 255]), Data([Handshake.version])] {
             #expect(throws: HandshakeError.malformed) { try Handshake.length(start) }
         }
         for length in 0..<call.count { #expect(throws: (any Error).self) { try Handshake.Host(call.prefix(length), keys: [VaultKey()], profile: profile) } }
@@ -192,12 +192,12 @@ struct HandshakeTests {
         // A host that has the key and could do better, and chose the weaker one all the same.
         let call = try Handshake.Caller(key: key, profile: both)
         var body = Data([2, 0xFF, 0x02, 0xFF, 0x01, 0xFF, 0x01]) + Data(count: 32) + [0]
-        body = Data([3, 0, UInt8(body.count + 48)]) + body
+        body = Data([Handshake.version, 0, UInt8(body.count + 48)]) + body
         let code = KeyDerivation384.code(for: call.call + body, with: key.derive("answer", with: .quick))
         #expect(throws: HandshakeError.rejected) { try call.take(body + code) }
         // The same from a host that honestly can do no better is right.
         var honest = Data([1, 0xFF, 0x01, 0xFF, 0x01]) + Data(count: 32) + [0]
-        honest = Data([3, 0, UInt8(honest.count + 48)]) + honest
+        honest = Data([Handshake.version, 0, UInt8(honest.count + 48)]) + honest
         guard case .agree = try call.take(honest + KeyDerivation384.code(for: call.call + honest, with: key.derive("answer", with: .quick))) else {
             Issue.record("an honest answer was not taken")
             return

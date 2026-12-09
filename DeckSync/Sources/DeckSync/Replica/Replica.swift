@@ -95,6 +95,8 @@ public actor Replica {
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS sync_blobs(
                     id TEXT NOT NULL, time INTEGER NOT NULL, device INTEGER NOT NULL, action INTEGER NOT NULL,
+                    parts INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+                    round INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(id, time, device)
                 ) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS sync_blobs_time ON sync_blobs(time);
@@ -107,6 +109,11 @@ public actor Replica {
                 CREATE TABLE IF NOT EXISTS sync_state(key TEXT PRIMARY KEY, value BLOB) WITHOUT ROWID;
                 INSERT OR IGNORE INTO sync_state(key, value) VALUES('sequence', 0);
                 """)
+            // Files of development builds were made before these columns.
+            let columns = Set(try database.query("PRAGMA table_info(sync_blobs)") { $0.string(1) })
+            for column in ["parts", "done", "size", "round"] where !columns.contains(column) {
+                try database.execute("ALTER TABLE sync_blobs ADD COLUMN \(column) INTEGER NOT NULL DEFAULT 0")
+            }
         }
     }
 
@@ -196,8 +203,8 @@ public actor Replica {
                 try write(key, edit.after, unsent: .now, copied: copied)
                 let (old, new) = (edit.before.flatMap { Blob(of: key, $0) }, Blob(of: key, edit.after))
                 if old != new {
-                    if let old { try queue(old, .delete) }
-                    if let new { try queue(new, .upload) }
+                    if let old, let before = edit.before { try queue(old, .delete, Self.layout(key, before)) }
+                    if let new { try queue(new, .upload, Self.layout(key, edit.after)) }
                 }
                 changes.append(Change(key: key, before: edit.before, after: edit.after, origin: .person))
             }
@@ -417,6 +424,7 @@ public actor Replica {
     /// back with that.
     private func bury(_ key: DocumentKey, floor: Stamp) throws {
         try database.run("DELETE FROM sync_documents WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
+        if key.kind == .clip { try database.run("UPDATE sync_blobs SET action = 2, round = round + 1 WHERE id = ? AND action = ?", key.id, Self.sent) }
         let (time, device) = Self.columns(of: floor)
         try database.run(
             "INSERT OR REPLACE INTO sync_graves(kind, id, time, device, sequence) VALUES(?, ?, ?, ?, ?)",
@@ -468,7 +476,24 @@ public actor Replica {
 
         public let blob: Blob
         public let action: Action
+        /// How many parts the data has in iCloud.
+        public let parts: Int
+        /// How many parts of an upload iCloud has, counted from the first.
+        public let done: Int
+        /// Bytes of the data.
+        public let size: Int
+        /// Grows when the upload begins anew, so that a part that was on its way before is not counted.
+        let round: Int
+
+        init(blob: Blob, action: Action, parts: Int = 1, done: Int = 0, size: Int = 0, round: Int = 0) {
+            (self.blob, self.action, self.parts, self.done, self.size, self.round) = (blob, action, parts, done, size, round)
+        }
     }
+
+    /// A row of `sync_blobs` that is no task: all parts of a copy that belongs to the clip were sent, or there was
+    /// nothing to send. The device keeps it until the copy loses, and then deletes the parts. So data that this
+    /// device sent again to an empty cloud does not stay behind when the clip changes.
+    private static let sent = 3
 
     /// The data that belongs to the clip now.
     public func blob(of id: String) throws -> Blob? {
@@ -478,50 +503,116 @@ public actor Replica {
 
     /// How large the data is, or nil when it does not belong to the clip any more.
     func size(of blob: Blob) throws -> Int? {
+        try layout(of: blob)?.size
+    }
+
+    /// Size and parts of the data, or nil when it does not belong to the clip any more.
+    func layout(of blob: Blob) throws -> Clip.Blob? {
         let key = DocumentKey(.clip, blob.id)
         guard let document = try document(key), Blob(of: key, document) == blob else { return nil }
-        return Clip(id: blob.id, document)?.content.blob?.size
+        return Self.layout(key, document)
+    }
+
+    private static func layout(_ key: DocumentKey, _ document: Document) -> Clip.Blob? {
+        Clip(id: key.id, document)?.content.blob
     }
 
     /// What is still to do for large data, the newest first.
     public func blobTasks(limit: Int = .max) throws -> [BlobTask] {
-        try database.query("SELECT id, time, device, action FROM sync_blobs ORDER BY time DESC LIMIT ?", limit) { row in
-            BlobTask(blob: Blob(id: row.string(0), stamp: Self.stamp(row.int(1), row.int(2))), action: BlobTask.Action(rawValue: row.int(3)) ?? .upload)
+        try database.query(
+            "SELECT id, time, device, action, parts, done, size, round FROM sync_blobs WHERE action IN (1, 2) ORDER BY time DESC LIMIT ?", limit
+        ) { row in
+            BlobTask(
+                blob: Blob(id: row.string(0), stamp: Self.stamp(row.int(1), row.int(2))), action: BlobTask.Action(rawValue: row.int(3)) ?? .upload,
+                parts: row.int(4), done: row.int(5), size: row.int(6), round: row.int(7))
         }
+    }
+
+    /// Bytes of originals that iCloud does not have yet, as far as this device has to send them.
+    public func blobBytesLeft() throws -> Int {
+        try database.first("SELECT TOTAL(size - size * done / MAX(parts, 1)) FROM sync_blobs WHERE action = 1") { Int($0.double(0)) } ?? 0
+    }
+
+    /// Whether `blobTasks` holds every original that iCloud lacks and that this device has to send: no document waits to
+    /// be sent, and the originals were looked for in iCloud since the key or its suite changed. Until then a copy that
+    /// came from another device may be the only one.
+    public func knowsUnsentBlobs() throws -> Bool {
+        try unsentNames(.later, limit: 1).isEmpty && state("cloud.checked-blobs") != nil
+    }
+
+    /// iCloud has the parts of an upload up to `count`. Counts only when the task is still the same and nothing
+    /// else was counted meanwhile.
+    ///
+    /// - Returns: The task as it is now, or nil when the answer does not count.
+    func saved(_ task: BlobTask, through count: Int) throws -> BlobTask? {
+        let (time, device) = Self.columns(of: task.blob.stamp)
+        let changed = try database.run(
+            "UPDATE sync_blobs SET done = ? WHERE id = ? AND time = ? AND device = ? AND action = 1 AND done = ? AND round = ?",
+            count, task.blob.id, time, device, task.done, task.round)
+        guard changed > 0 else { return nil }
+        return BlobTask(blob: task.blob, action: task.action, parts: task.parts, done: count, size: task.size, round: task.round)
     }
 
     /// The clip may have changed while its data was under way. Then the data goes again.
     public func finish(_ task: BlobTask) throws {
         try database.transaction {
             let (time, device) = Self.columns(of: task.blob.stamp)
-            try database.run(
-                "DELETE FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ?", task.blob.id, time, device, task.action.rawValue)
-            if task.action == .upload, try blob(of: task.blob.id) != task.blob { try queue(task.blob, .delete) }
+            let row = "id = ? AND time = ? AND device = ?"
+            switch task.action {
+            case .delete:
+                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 2", task.blob.id, time, device)
+            case .upload:
+                if try blob(of: task.blob.id) == task.blob {
+                    try database.run("UPDATE sync_blobs SET action = ? WHERE \(row) AND action = 1 AND round = ?", Self.sent, task.blob.id, time, device, task.round)
+                } else {
+                    try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 1", task.blob.id, time, device)
+                    try queue(task.blob, .delete, parts: task.parts, size: task.size)
+                }
+            }
         }
     }
 
-    private func queue(_ blob: Blob, _ action: BlobTask.Action) throws {
+    private func queue(_ blob: Blob, _ action: BlobTask.Action, _ layout: Clip.Blob?) throws {
+        try queue(blob, action, parts: layout?.parts ?? 0, size: layout?.size ?? 0)
+    }
+
+    /// Begins a task anew. One that was on its way under the same name does not count any more.
+    private func queue(_ blob: Blob, _ action: BlobTask.Action, parts: Int, size: Int, done: Int = 0) throws {
         let (time, device) = Self.columns(of: blob.stamp)
         try database.run(
-            "INSERT OR REPLACE INTO sync_blobs(id, time, device, action) VALUES(?, ?, ?, ?)", blob.id, time, device, action.rawValue)
+            """
+            INSERT INTO sync_blobs(id, time, device, action, parts, done, size) VALUES(?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id, time, device) DO UPDATE SET
+                action = excluded.action, parts = excluded.parts, done = excluded.done, size = excluded.size, round = round + 1
+            """, blob.id, time, device, action.rawValue, parts, done, size)
     }
 
     private static func columns(of stamp: Stamp) -> (Int, Int) { (Int(stamp.time), Int(Int64(bitPattern: stamp.device))) }
 
     private static func stamp(_ time: Int, _ device: Int) -> Stamp { Stamp(time: UInt64(time), device: UInt64(bitPattern: Int64(device))) }
 
-    /// Clears away the data of a version that lost: the device that made it does that, and
-    /// the one whose version takes the place of another on the server.
+    /// Clears away the data of a version that lost: the device that made it does that, the one that sent it,
+    /// and the one whose version takes the place of another on the server.
     private func clearBlob(_ key: DocumentKey, of old: Document?, replacedIn merged: Document, always: Bool = false) throws {
         guard key.kind == .clip, let stamp = old?.field(Document.content)?.stamp, stamp != merged.field(Document.content)?.stamp,
-            always || stamp.device == device, let old, let blob = Blob(of: key, old)
+            let old, let blob = Blob(of: key, old)
         else { return }
-        try queue(blob, .delete)
+        guard try always || stamp.device == device || hasSent(blob) else { return }
+        try queue(blob, .delete, Self.layout(key, old))
+    }
+
+    private func hasSent(_ blob: Blob) throws -> Bool {
+        let (time, device) = Self.columns(of: blob.stamp)
+        return try database.first(
+            "SELECT 1 FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ?", blob.id, time, device, Self.sent) { _ in true } ?? false
     }
 
     /// All large data that belongs to a clip now.
-    func blobs() throws -> [Blob] {
-        try documents(.clip).compactMap { Blob(of: $0.0, $0.1) }
+    func blobs() throws -> [(blob: Blob, layout: Clip.Blob)] {
+        try documents(.clip).compactMap { key, document in
+            guard let blob = Blob(of: key, document), let layout = Self.layout(key, document) else { return nil }
+            return (blob, layout)
+        }
     }
 
     /// Whether a clip with large data came from a device that has not sent it to the cloud so far.
@@ -532,17 +623,37 @@ public actor Replica {
         }
     }
 
-    /// Sends data that the cloud turned out not to have, if this device has it.
-    func sendAgain(_ missing: [Blob]) throws {
+    /// Sends data that the cloud turned out not to have, from the first part that it lacks, if this device has it.
+    /// An upload that is under way goes on from where it is, or from there when that is earlier.
+    func sendAgain(_ missing: [(blob: Blob, from: Int)]) throws {
         try database.transaction {
-            for blob in missing where try self.blob(of: blob.id) == blob { try queue(blob, .upload) }
+            for (blob, from) in missing {
+                guard let layout = try layout(of: blob) else { continue }
+                let (time, device) = Self.columns(of: blob.stamp)
+                let done = try database.first(
+                    "SELECT done FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = 1", blob.id, time, device) { $0.int(0) }
+                if let done {
+                    guard done > from else { continue }
+                    try database.run(
+                        "UPDATE sync_blobs SET done = ? WHERE id = ? AND time = ? AND device = ? AND action = 1", from, blob.id, time, device)
+                } else {
+                    try queue(blob, .upload, parts: layout.parts, size: layout.size, done: from)
+                }
+            }
         }
     }
 
-    /// The cloud has no data any more. Devices that have the original of a clip send it again.
+    /// The cloud has no data any more. Devices that have the original of a clip send it again, from the first
+    /// part. The parts of every other copy that this device had to do with are deleted: one of them may still be
+    /// on its way, and may arrive in the empty cloud.
     private func queueAllBlobs() throws {
-        try database.run("DELETE FROM sync_blobs")
-        for blob in try blobs() { try queue(blob, .upload) }
+        let current = try blobs()
+        let wanted = Set(current.map(\.blob))
+        let rows = try database.query("SELECT id, time, device, parts, size FROM sync_blobs") {
+            (blob: Blob(id: $0.string(0), stamp: Self.stamp($0.int(1), $0.int(2))), parts: $0.int(3), size: $0.int(4))
+        }
+        for row in rows where !wanted.contains(row.blob) { try queue(row.blob, .delete, parts: row.parts, size: row.size) }
+        for (blob, layout) in current { try queue(blob, .upload, layout) }
     }
 
     // MARK: Keys

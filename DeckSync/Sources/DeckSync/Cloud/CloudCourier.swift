@@ -1,7 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 public import CloudKit
-public import Foundation
+import Foundation
 
 /// Sends what is unsent once and at once, for an extension that lives for a few seconds.
 ///
@@ -11,9 +11,9 @@ public struct CloudCourier: Sendable {
     private let replica: Replica
     private let database: CKDatabase
     private let keys: VaultKeyring
-    private let original: @Sendable (String) async -> Data?
+    private let original: @Sendable (String) async -> Original?
 
-    public init(replica: Replica, database: CKDatabase, keys: VaultKeyring, original: @escaping @Sendable (String) async -> Data?) {
+    public init(replica: Replica, database: CKDatabase, keys: VaultKeyring, original: @escaping @Sendable (String) async -> Original?) {
         self.replica = replica
         self.database = database
         self.keys = keys
@@ -22,7 +22,12 @@ public struct CloudCourier: Sendable {
 
     /// An extension has little memory, and sealing takes three times the size. The app sends what is
     /// larger.
-    private static let sizeLimit = 8 * 1024 * 1024
+    static let sizeLimit = 8 * 1024 * 1024
+
+    /// An original of one part that fits into the memory of an extension.
+    static func takes(_ task: Replica.BlobTask) -> Bool {
+        task.action == .upload && task.parts == 1 && task.done == 0 && task.size <= sizeLimit
+    }
 
     /// Does nothing when the app has not agreed on a key with the other devices yet, or when sync
     /// waits for the person to turn it on again.
@@ -53,10 +58,12 @@ public struct CloudCourier: Sendable {
         }
 
         let blobs = CloudBlobs(database: database, sealer: sealer)
-        for task in try await replica.blobTasks(limit: limit) where task.action == .upload {
-            guard let data = await original(task.blob.id), data.count <= Self.sizeLimit else { continue }
-            try await blobs.upload(data, as: task.blob)
-            try await replica.finish(task)
+        for task in try await replica.blobTasks(limit: limit) where Self.takes(task) {
+            // The size comes from the file system first. Nothing larger is read.
+            guard let original = await original(task.blob.id), (try? original.size()) == task.size else { continue }
+            let data = try OriginalReader(original).read(0..<task.size)
+            try await blobs.upload(data, part: 0, of: task.blob, parts: 1)
+            if let counted = try await replica.saved(task, through: 1) { try await replica.finish(counted) }
         }
     }
 }

@@ -198,7 +198,7 @@ final class CloudSyncService {
                 ? CloudLink(
                     replica: replica, container: CKContainer(identifier: Self.container),
                     keys: VaultKeyring(shared: KeychainKeyStore(group: nil), own: DeviceSecrets.store),
-                    original: { try await HistoryBlobSource(store: .shared).blob(for: $0) },
+                    original: { try await HistoryBlobSource(store: .shared).blob(for: $0) }, partials: RemoteBlobSource.partials,
                     report: { status in Task { @MainActor in CloudSyncService.shared.report(status) } })
                 : nil
             let history = HistoryLink(

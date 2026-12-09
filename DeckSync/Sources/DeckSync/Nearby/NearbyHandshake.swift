@@ -20,7 +20,7 @@ enum HandshakeError: Error, Equatable {
 /// both prove with codes that they have the shared secret. A host that recognizes a tag goes on with
 /// that secret. Otherwise the two run all key agreements of the suite. No algorithm is named here.
 enum NearbyHandshake {
-    static let version: UInt8 = 3
+    static let version: UInt8 = 4
     static let tagLength = 16
     private static let randomLength = 32
     private static let mostTags = 32
