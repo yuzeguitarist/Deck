@@ -4,8 +4,10 @@ name: CodeQL
 
 on:
   pull_request:
+    paths-ignore: ['docs/**', 'photos/**', 'press/**', 'releases/**', '**/*.md']
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'photos/**', 'press/**', 'releases/**', '**/*.md']
   merge_group:
   schedule:
     - cron: '17 5 * * 1'
@@ -19,14 +21,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
-    uses: ./.github/workflows/ci-changes.yml
-
   analyze:
     name: Analyze ${{ matrix.language }}
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: ${{ matrix.language == 'swift' && 60 || 20 }}
     permissions:
@@ -53,11 +49,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode || 'none' }}
-      - name: Install the Metal toolchain
-        if: matrix.language == 'swift'
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-        run: xcodebuild -downloadComponent MetalToolchain
       - name: Build the app
         if: matrix.language == 'swift'
         env:
@@ -68,7 +59,8 @@ jobs:
             -destination 'generic/platform=macOS' ARCHS=arm64 \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
-            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO \
+            EXCLUDED_SOURCE_FILE_NAMES='*.metal'
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
