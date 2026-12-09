@@ -183,6 +183,116 @@ struct PairingTests {
         func close() { pipe.close() }
     }
 
+    /// The person gives up at every possible point while the devices join. Then the phone stores no key and says
+    /// no thanks, so that neither device counts the other as joined.
+    @Test func aJoinThatWasGivenUpLeavesNothing() async throws {
+        for writes in 1... {
+            let scanned = Scanned()
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            let gate = Gate(b, after: writes)
+            async let call = phone.link.serve(a, as: .caller(code.secret))
+            async let answer = mac.link.serve(gate, as: nil)
+            #expect(try await eventually { if gate.isHolding { true } else { await mac.log.joined == ["phone"] } })
+            join.cancel()
+            let isJoined = (try? await join.value) != nil
+            gate.open()
+            _ = await (call, answer)
+            #expect(isJoined == !gate.wasHolding, "held after \(writes) writes")
+            if !isJoined {
+                #expect(phone.secrets.pairedKey == nil, "held after \(writes) writes")
+                #expect(await !mac.link.isPaired(with: "phone"), "held after \(writes) writes")
+                #expect(await mac.log.joined.isEmpty, "held after \(writes) writes")
+            }
+            await mac.link.stop()
+            await phone.link.stop()
+            if !gate.wasHolding { break }
+        }
+    }
+
+    /// The person gives up and scans another code while the Mac still answers to the first one. What the Mac says
+    /// about the first code is not taken for an answer to the second.
+    @Test func aJoinThatWasGivenUpLeavesTheNextOneAlone() async throws {
+        for writes in 1... {
+            let scanned = Scanned()
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let first = try await mac.link.makeOffer()
+            let join = Task { try await phone.link.join(first, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            let gate = Gate(a, after: writes)
+            async let call = phone.link.serve(gate, as: .caller(first.secret))
+            async let answer = mac.link.serve(b, as: nil)
+            #expect(try await eventually { if gate.isHolding { true } else { await mac.log.joined == ["phone"] } })
+            join.cancel()
+            let second = try await mac.link.makeOffer()
+            let next = Task { try await phone.link.join(second, within: .milliseconds(300)) }
+            try await Task.sleep(for: .milliseconds(5))
+            gate.open()
+            _ = await (call, answer)
+            await #expect(throws: PairingError.notFound, "held after \(writes) writes") { try await next.value }
+            _ = try? await join.value
+            await mac.link.stop()
+            await phone.link.stop()
+            if !gate.wasHolding { break }
+        }
+    }
+
+    /// Lets so many writes through and holds the next ones until it is opened.
+    private final class Gate: ByteChannel, @unchecked Sendable {
+        let way = NearbyWay.network
+        private let pipe: Pipe
+        private let lock = NSLock()
+        private var left: Int
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private var hasHeld = false
+
+        init(_ pipe: Pipe, after writes: Int) { (self.pipe, left) = (pipe, writes) }
+
+        var isHolding: Bool { lock.withLock { !waiting.isEmpty } }
+        var wasHolding: Bool { lock.withLock { hasHeld } }
+
+        func open() {
+            let waiting = lock.withLock {
+                isOpen = true
+                defer { self.waiting = [] }
+                return self.waiting
+            }
+            for one in waiting { one.resume() }
+        }
+
+        func read(_ count: Int) async throws -> Data { try await pipe.read(count) }
+
+        func write(_ data: Data) async throws {
+            await withCheckedContinuation { continuation in
+                let isHeld = lock.withLock {
+                    left -= 1
+                    guard left < 0, !isOpen else { return false }
+                    hasHeld = true
+                    waiting.append(continuation)
+                    return true
+                }
+                if !isHeld { continuation.resume() }
+            }
+            try await pipe.write(data)
+        }
+
+        func close() {
+            pipe.close()
+            open()
+        }
+    }
+
     /// Somebody has photographed the code and answers the phone before the Mac does. The phone says
     /// nothing to them, not even its number, and gets the key of the Mac or none.
     @Test func whoOnlySawTheCodeIsNotTakenForTheHost() async throws {

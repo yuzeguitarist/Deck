@@ -874,6 +874,9 @@ public actor NearbyLink: RelayChannel {
 
     /// Joins the devices of the one that shows the code. The link has to be running.
     ///
+    /// Cancelled, it stores nothing and the other device counts nobody as joined, unless the key is here already.
+    /// Then it returns as usual.
+    ///
     /// - Returns: The id of that device.
     public func join(_ code: PairingCode, within time: Duration = .seconds(60)) async throws -> String {
         fail(CancellationError())
@@ -905,36 +908,45 @@ public actor NearbyLink: RelayChannel {
         failed?.continuation.resume(throwing: error)
     }
 
+    /// Whether the person still waits for this join. They may have given up or scanned another code, and another
+    /// connection may have finished it.
+    private func isWanted(_ joining: Joining) -> Bool { self.joining?.guest == joining.guest }
+
     /// This device has connected to the one that shows the code, or to somebody who knows it too.
+    ///
+    /// A join that is not wanted any more stores nothing and says nothing more. The host then meets nobody, as when
+    /// the connection ends.
     private func visit(_ connection: NearbyConnection, _ opened: NearbyHandshake.Opened) async throws -> String? {
         let deadline = close(connection, after: Self.joiningPatience)
         defer { deadline.cancel() }
         guard let joining else { throw ChannelError.closed }
         let host = try await introduce(connection, opened, isCaller: true, purpose: .guest(joining.code))
+        // The host keeps the code for the first number that it hears.
+        guard isWanted(joining) else { throw ChannelError.closed }
         try await connection.post(.join(guest: joining.guest))
         switch try await connection.next() {
         case .key(let key, let generation):
+            guard isWanted(joining) else { throw ChannelError.closed }
+            // Another connection to the same host may be on its way, and is told that the code was used.
+            self.joining = nil
             let secret = ChainSecret(root: opened.root, transcript: opened.session.transcript, suite: opened.suite, generation: generation)
             do {
                 try secrets.write(SecretName.pairedKey, key.bytes)
                 try known?.meet(host.device, host.identity, secret, key: key.id, at: Date())
             } catch {
-                fail(error)
+                joining.continuation.resume(throwing: error)
                 throw error
             }
             let old = pairedKey
             pairedKey = key
             if let old { await closeRoutes(with: old.id) }
-            // Another connection to the same host may be on its way, and is told that the code was used.
-            let isFirst = self.joining?.code == joining.code
-            if isFirst { self.joining = nil }
             self.host = (host.device, .now + Self.hostTime)
             try? await connection.post(.thanks)
             _ = try? await connection.next()
-            if isFirst { joining.continuation.resume(returning: host.device) }
+            joining.continuation.resume(returning: host.device)
             return host.device
         case .refusal:
-            fail(PairingError.used)
+            if isWanted(joining) { fail(PairingError.used) }
             throw ChannelError.closed
         default: throw ChannelError.closed
         }
