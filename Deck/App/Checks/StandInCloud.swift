@@ -61,6 +61,8 @@ actor StandInCloud: ClipBlobSource {
 
     func put(_ blob: Data, for clipID: String) { blobs[clipID] = blob }
 
+    func drop(_ clipID: String) { blobs[clipID] = nil }
+
     /// Like a download from iCloud, a file that the caller moves away.
     func blob(for clipID: String) async throws -> Original? {
         blobRequests += 1
