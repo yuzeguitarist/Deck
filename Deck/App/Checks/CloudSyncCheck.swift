@@ -561,11 +561,13 @@ final class CloudSyncCheck {
     }
 
     /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
-    /// before, but not one that is copied afterwards, here or on the phone.
+    /// before, but not one that is copied afterwards, here or on the phone, also before this Mac
+    /// hears of it.
     private func clearing() async throws {
         // Clearing compares its time of day with when clips were last changed, so the clocks have to agree.
         try await waitForTimeOfDay()
         let removed = try await save("removed by upkeep before clearing", age: 1)
+        try await save("copied again on the phone after clearing", age: 1)
         try await settle()
         await store.deleteItemById(id: try await row(removed)?.id ?? 0, isUpkeep: true)
         try await settle()
@@ -576,8 +578,14 @@ final class CloudSyncCheck {
         _ = try await phoneCopies("copied on the phone after clearing", age: 0)
         // The clip of the phone reaches this Mac before the clearing is sent.
         try await exchange()
+        // A few milliseconds later the phone copies an old clip again, and a few more later this Mac
+        // sends the clearing before it hears of that.
+        try await Task.sleep(for: .milliseconds(10))
+        try await phoneCopies("copied again on the phone after clearing", age: 0)
+        try await Task.sleep(for: .milliseconds(10))
+        await runHistory()
         try await settle()
-        let left: Set = ["copied after clearing", "copied on the phone after clearing"]
+        let left: Set = ["copied after clearing", "copied on the phone after clearing", "copied again on the phone after clearing"]
         try await expect(try await phone.document(DocumentKey(.clip, removed))?.isAlive == false, "a clip that upkeep took is still on the phone after clearing")
         try await expect(try await phoneClips() == left, "the phone has \(try await phoneClips()) after clearing")
         try await expect(Set(try await historyTexts()) == left, "the history is \(try await historyTexts()) after clearing")
