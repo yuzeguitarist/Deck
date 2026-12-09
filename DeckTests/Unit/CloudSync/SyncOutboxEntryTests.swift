@@ -14,6 +14,14 @@ struct SyncOutboxEntryTests {
         #expect(SyncOutboxEntry.folding(rows).map(\.uniqueId) == ["c", "a", "b"])
     }
 
+    @Test("The history was cleared at the last clearing among the rows")
+    func clearing() {
+        let rows = [("a", SyncOperation.copy), ("1000", .clear), ("a", .delete), ("2000", .clear), ("b", .copy)]
+            .enumerated().map { SyncOutboxRow(sequence: Int64($0.offset), uniqueId: $0.element.0, operation: $0.element.1) }
+        #expect(SyncOutboxEntry.clearing(in: rows) == 2000)
+        #expect(SyncOutboxEntry.clearing(in: rows.filter { $0.operation != .clear }) == nil)
+    }
+
     @Test("A delete ends what came before, and a copy ends a delete")
     func deletes() {
         #expect(fold([("a", .copy), ("a", .title), ("a", .delete)]) == ["a": [.delete]])

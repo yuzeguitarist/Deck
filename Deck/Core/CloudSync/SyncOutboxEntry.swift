@@ -13,7 +13,8 @@ nonisolated enum SyncOperation: String, Sendable {
     /// Became temporary or sensitive, or stopped being so.
     case share
     case delete
-    /// The person cleared the history. Recorded with an empty id, before the deletes of its rows.
+    /// The person cleared the history. Recorded before the deletes of its rows, with the time in
+    /// milliseconds since 1970 in place of an id.
     case clear
 }
 
@@ -27,6 +28,11 @@ nonisolated struct SyncOutboxRow: Sendable, Equatable {
 nonisolated struct SyncOutboxEntry: Sendable, Equatable {
     let uniqueId: String
     private(set) var operations: Set<SyncOperation>
+
+    /// When the person last cleared the history among the rows, in milliseconds since 1970.
+    static func clearing(in rows: [SyncOutboxRow]) -> UInt64? {
+        rows.filter { $0.operation == .clear }.compactMap { UInt64($0.uniqueId) }.max()
+    }
 
     /// What was done to a clip before it was deleted no longer matters.
     static func folding(_ rows: [SyncOutboxRow]) -> [SyncOutboxEntry] {

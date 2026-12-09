@@ -547,7 +547,7 @@ final class CloudSyncCheck {
     }
 
     /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
-    /// before, but not one that is copied afterwards.
+    /// before, but not one that is copied afterwards, here or on the phone.
     private func clearing() async throws {
         let removed = try await save("removed by upkeep before clearing", age: 1)
         try await settle()
@@ -557,10 +557,12 @@ final class CloudSyncCheck {
 
         _ = store.clearHistoryAndReset()
         try await save("copied after clearing", age: 0)
+        _ = try await phoneCopies("copied on the phone after clearing", age: 0)
         try await settle()
+        let left: Set = ["copied after clearing", "copied on the phone after clearing"]
         try await expect(try await phone.document(DocumentKey(.clip, removed))?.isAlive == false, "a clip that upkeep took is still on the phone after clearing")
-        try await expect(try await phoneClips() == ["copied after clearing"], "the phone has \(try await phoneClips()) after clearing")
-        try await expect(try await historyTexts() == ["copied after clearing"], "the history is \(try await historyTexts()) after clearing")
+        try await expect(try await phoneClips() == left, "the phone has \(try await phoneClips()) after clearing")
+        try await expect(Set(try await historyTexts()) == left, "the history is \(try await historyTexts()) after clearing")
         try await expectQuiet("after clearing")
     }
 
