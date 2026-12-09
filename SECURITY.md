@@ -49,6 +49,13 @@ GitHub, email [security@deckclip.app](mailto:security@deckclip.app).
 - Denial-of-service attacks
 - Vulnerabilities in third-party dependencies (please report to the dependency maintainer)
 
+## Files from other devices
+
+Security mode encrypts the history database and the files in its `Blobs` folder. Files that come
+from other devices are kept as they came, as files copied in Finder are: those of sync in the
+`Received` folder of the storage folder, and those of LAN sharing in its `LANReceived` folder.
+FileVault protects them on disk.
+
 ## Security Best Practices for Users
 
 1. Download Deck only from official sources (GitHub Releases or our official website).
@@ -104,6 +111,10 @@ GitHub, email [security@deckclip.app](mailto:security@deckclip.app).
 - 物理攻击
 - 拒绝服务（DoS）攻击
 - 第三方依赖项的漏洞（请直接联系对应维护者）
+
+### 来自其他设备的文件
+
+安全模式会加密历史数据库及其 `Blobs` 文件夹中的文件。来自其他设备的文件按原样保存，与在访达中拷贝的文件一样：同步收到的文件在存储文件夹的 `Received` 文件夹中，局域网共享收到的文件在其 `LANReceived` 文件夹中。它们在磁盘上由文件保险箱（FileVault）保护。
 
 ### 用户安全最佳实践
 
