@@ -159,8 +159,8 @@ extension AppDelegate: NSApplicationDelegate {
         CLIBridgeService.shared.stop()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         DeckClipSocketService.shared.stop()
+        RemoteAIService.shared.quit()
         AgentProcess.stopAll()
-        IOSSyncService.shared.stop()
         if let pauseStateObserver {
             NotificationCenter.default.removeObserver(pauseStateObserver)
         }
@@ -178,6 +178,10 @@ extension AppDelegate: NSApplicationDelegate {
         }
     }
 
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        CloudSyncService.shared.remoteNotification()
+    }
+
     private func initializeApp() {
         logInputMonitoringStartupState()
 
@@ -190,6 +194,7 @@ extension AppDelegate: NSApplicationDelegate {
 
         DeckSQLManager.shared.configureSensitiveCacheObservation()
         DeckDataStore.shared.setup()
+        CloudSyncService.shared.start()
 
         OrbitCLIBridgeService.shared.startMonitoringOrbit()
 
@@ -199,7 +204,7 @@ extension AppDelegate: NSApplicationDelegate {
         }
         DeckCLIInstaller.installIfNeeded()
 
-        IOSSyncService.shared.applyUserDefaultsState()
+        removeRetiredSyncData()
 
         setupMultipeerCallbacks()
         setupDirectConnectCallbacks()
@@ -266,6 +271,24 @@ extension AppDelegate: NSApplicationDelegate {
                 self?.handleOrbitBridgeNotification(action: action, uniqueIds: uniqueIds)
             }
         }
+    }
+
+    /// Deck 1.4.7 and earlier kept these for sync with iPhone and iCloud.
+    private func removeRetiredSyncData() {
+        let defaults = UserDefaults.standard
+        let keys = [
+            "iosSyncEnabled", "iosSyncPortHints", "iosSyncLastSuccessfulPort", "iosSyncLastSyncAt", "iosSyncOnboardingCompleted",
+            "iCloudSyncEnabled", "iCloudEncryptionEnabled", "iCloudLastSyncDate",
+            "cloudSyncServerChangeToken", "cloudSyncDeviceId", "cloudSyncInFlightUniqueIds"
+        ].filter { defaults.object(forKey: $0) != nil }
+        guard !keys.isEmpty else { return }
+
+        keys.forEach(defaults.removeObject)
+        SecItemDelete([
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: "com.deck.ios-sync.pairing",
+            kSecAttrAccount: "active"
+        ] as CFDictionary)
     }
 
     private func logInputMonitoringStartupState() {

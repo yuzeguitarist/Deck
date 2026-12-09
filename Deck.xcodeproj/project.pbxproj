@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		C4C978642EDE8E970020D773 /* SQLite in Frameworks */ = {isa = PBXBuildFile; productRef = C4C978632EDE8E970020D773 /* SQLite */; };
+		D3C0A1B20000000000000020 /* DeckSync in Frameworks */ = {isa = PBXBuildFile; productRef = D3C0A1B20000000000000022 /* DeckSync */; };
 		C4E0378C2F17B05700E26187 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4E0378B2F17B05700E26187 /* Security.framework */; };
 /* End PBXBuildFile section */
 
@@ -43,6 +44,7 @@
 		D3C0A1B20000000000000010 /* Deck.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Deck.xcconfig; sourceTree = "<group>"; };
 		D3C0A1B20000000000000011 /* DeckTests-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "DeckTests-Bridging-Header.h"; sourceTree = "<group>"; };
 		D3C0A1B20000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		D3C0A1B20000000000000014 /* Deck-iCloud.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Deck-iCloud.entitlements"; sourceTree = "<group>"; };
 		D3C0A1B20000000000000013 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -89,6 +91,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C4C978642EDE8E970020D773 /* SQLite in Frameworks */,
+				D3C0A1B20000000000000020 /* DeckSync in Frameworks */,
 				C4E0378C2F17B05700E26187 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -144,6 +147,7 @@
 			isa = PBXGroup;
 			children = (
 				C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */,
+				D3C0A1B20000000000000014 /* Deck-iCloud.entitlements */,
 				D3C0A1B20000000000000010 /* Deck.xcconfig */,
 				D3C0A1B20000000000000011 /* DeckTests-Bridging-Header.h */,
 				D3C0A1B20000000000000012 /* Info.plist */,
@@ -175,6 +179,7 @@
 			name = Deck;
 			packageProductDependencies = (
 				C4C978632EDE8E970020D773 /* SQLite */,
+				D3C0A1B20000000000000022 /* DeckSync */,
 			);
 			productName = Deck;
 			productReference = C4F3C9422EDD839E0085AD91 /* Deck.app */;
@@ -262,6 +267,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				C4C978622EDE8E970020D773 /* XCRemoteSwiftPackageReference "SQLite" */,
+				D3C0A1B20000000000000021 /* XCLocalSwiftPackageReference "DeckSync" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C4F3C9432EDD839E0085AD91 /* Products */;
@@ -736,6 +742,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		D3C0A1B20000000000000021 /* XCLocalSwiftPackageReference "DeckSync" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = DeckSync;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		C4C978622EDE8E970020D773 /* XCRemoteSwiftPackageReference "SQLite" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -752,6 +765,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C4C978622EDE8E970020D773 /* XCRemoteSwiftPackageReference "SQLite" */;
 			productName = SQLite;
+		};
+		D3C0A1B20000000000000022 /* DeckSync */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DeckSync;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

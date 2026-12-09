@@ -23,6 +23,8 @@ nonisolated struct AIToolExecutionContext: Sendable {
     let conversationID: UUID?
     let memoryTurnID: UUID?
     let approvalHandler: AIToolApprovalHandler?
+    /// Whether an approval for the chat does not count for what cannot be taken back.
+    var asksEveryTime = false
     /// Folders attached to the chat.
     var folders: [URL] = []
     /// The tools that may be used, also in scripts; nil for all.

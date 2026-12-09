@@ -73,10 +73,14 @@ enum MemOptBenchmark {
             await measureFilterSwitch(manager: manager)
         case "ai-chat":
             try await AIChatWindowCheck.run(output: active.output)
+        case "remote-ai":
+            try await RemoteAICheck.run()
         case "settings":
             try await SettingsWindowCheck.run(output: active.output)
         case "panel":
             try await PanelCheck.run(manager: manager, output: active.output)
+        case "cloud-sync":
+            try await CloudSyncCheck.run()
         case "paste-queue":
             try await PasteQueueCheck.run(output: active.output)
         case "cursor-assistant":

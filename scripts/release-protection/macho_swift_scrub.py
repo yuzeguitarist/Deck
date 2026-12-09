@@ -27,7 +27,7 @@ KEEP_FIELDS = set("value values index count data name body size text title date 
                   "item items view width height color font image label icon error result state "
                   "start first last next left right offset frame bounds origin center content context".split())
 KEEP_TYPES = {"CodingKeys", "DefaultStringInterpolation"}
-FILE_ID = re.compile(rb"(?:Deck|SQLite)/[A-Za-z0-9_+./-]+\.swift")
+FILE_ID = re.compile(rb"(?:Deck(?:Sync)?|SQLite)/[A-Za-z0-9_+./-]+\.swift")
 BUILD_SUFFIXES = {".swiftmodule", ".swiftinterface", ".swiftdoc", ".swiftsourceinfo",
                   ".o", ".a", ".bc", ".ll", ".profraw", ".profdata", ".bcsymbolmap"}
 

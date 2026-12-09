@@ -19,8 +19,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case cliBridge
     case orbit
     // Connections
+    case cloudSync
     case lanSharing
-    case iosSync
 
     var id: String { rawValue }
 
@@ -36,7 +36,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return .basics
         case .aiAssistant, .smartRules, .templateLibrary, .cursorAssistant, .contextAware, .scriptPlugins, .cliBridge, .orbit:
             return .features
-        case .lanSharing, .iosSync:
+        case .cloudSync, .lanSharing:
             return .connections
         }
     }
@@ -60,8 +60,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return NSLocalizedString("脚本插件", comment: "Settings tab: Script Plugins")
         case .cliBridge: return NSLocalizedString("Deck CLI", comment: "Settings tab: Deck CLI")
         case .orbit: return NSLocalizedString("Orbit", comment: "Settings tab: Orbit")
+        case .cloudSync: return NSLocalizedString("同步", comment: "Settings tab: Sync")
         case .lanSharing: return NSLocalizedString("局域网", comment: "Settings tab: LAN Sharing")
-        case .iosSync: return NSLocalizedString("iOS 同步", comment: "Settings tab: iOS Sync")
         }
     }
 
@@ -80,8 +80,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return "curlybraces"
         case .cliBridge: return "terminal.fill"
         case .orbit: return "circle.dashed"
+        case .cloudSync: return "arrow.triangle.2.circlepath"
         case .lanSharing: return "wifi"
-        case .iosSync: return "iphone"
         }
     }
 
@@ -100,8 +100,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return .gradient(top: "FFD45C", bottom: "F2A900")
         case .cliBridge: return .gradient(top: "62626A", bottom: "2E2E33")
         case .orbit: return .orbitIcon
+        case .cloudSync: return .gradient(top: "5EDB7E", bottom: "26B04A")
         case .lanSharing: return .gradient(top: "56B8FF", bottom: "0A7AF0")
-        case .iosSync: return .gradient(top: "5EDB7E", bottom: "26B04A")
         }
     }
 }

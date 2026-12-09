@@ -39,13 +39,7 @@ acknowledges 11 and schedules another check when recording is active. The proof
 assumes a successful enqueue. The earlier stale-snapshot and skip branches have
 their own transitions, and SQLite persistence occurs later.
 
-### Cloud synchronization and streamed import
-
-[CloudKit pull](../Deck/Features/CloudSync/CloudSyncService.swift) persists the
-checkpoint after each successfully fetched cloud page and applies changes after
-the loop. A successful first page followed by a failed second page can leave the
-checkpoint advanced past an unapplied page. This is a source-level trace for a
-feature disabled by the production build flag.
+### Streamed import
 
 [Streamed import](../Deck/Clipboard/Storage/DataExportService.swift) commits
 batches of 200 for large files. A truncated file can fail after earlier batches
@@ -58,7 +52,7 @@ have committed. Whole-file atomicity would require a different import contract.
 | Text transformations and previews | Swift tests check byte-exact round trips through supported codecs, persisted transform identifiers, fenced Markdown syntax, and grapheme-aware Markdown and LaTeX preview caps. |
 | Terminal composer | Exhaustive small-input comparisons exercise row coverage, width constraints, soft and hard boundary ownership, click-to-cursor mapping and vertical movement. The fuzz target uses the same production module. The model uses Unicode scalars and the width values supplied by the library. Real terminal rendering can differ. |
 | SQLite and blob storage | The `paging` and `deferred-text` integration scenarios exercise ordered rows, stale page rejection, vacuum integrity, byte fidelity and failed deferred reads. [Blob storage](../Deck/Clipboard/Storage/BlobStorage.swift) requires staged writes to exclude cleanup and cleanup to retain referenced files. Filesystem failures and crash recovery still require fault-injection coverage beyond the SQLite integrity unit tests. |
-| Clipboard and sync | [Paste queue](../Deck/Features/PasteQueue/PasteQueueService.swift) must keep its cursor within the queue and preserve the next item when deleting before the cursor. [LAN transfer](../Deck/Features/IOSSync/IOSSyncService.swift) must accept completion only after a full local write with the declared byte count. Real pasteboard delivery, accessibility, Universal Clipboard and iPhone integration require separate environment checks. |
+| Clipboard | [Paste queue](../Deck/Features/PasteQueue/PasteQueueService.swift) must keep its cursor within the queue and preserve the next item when deleting before the cursor. Real pasteboard delivery, accessibility and Universal Clipboard require separate environment checks. |
 | Workers | Tests exercise release asset selection, conditional ETag responses, diagnostics bytes and metadata, and bounded paginated listing through the production handlers. Cloudflare cache, Durable Object and R2 behavior need tests on a Workers runtime. |
 
 ## Verification boundaries

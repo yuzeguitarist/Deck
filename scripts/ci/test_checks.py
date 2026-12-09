@@ -103,6 +103,22 @@ class WorkflowTests(unittest.TestCase):
         for name in names:
             self.assertTrue(name == "Git hygiene" or f"\n    name: {name}\n" in WORKFLOW, name)
 
+    def test_a_release_waits_for_every_check_of_the_app_and_the_engine(self):
+        """Each check with inputs of the app, the deckclip in it or the engine is either waited for or in RELEASE_EXEMPT."""
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        names = re.findall(r'"(.+?)"', re.search(r"for name in (.+?); do", release, re.S)[1])
+        # What scripts/release/package.sh builds into the app, and the engine.
+        shipped = (*checks.APP, *checks.DECKCLIP, "DeckSync/")
+        sources = [path for path in FILES if any(checks.matches(pattern, path) for pattern in shipped)]
+        concerned = set().union(*map(needed, sources))
+        waited = {check for check in concerned if re.match(r"    name: (.+)\n", JOBS[check])[1] in names}
+        self.assertLessEqual(checks.RELEASE_EXEMPT, concerned,
+                             "RELEASE_EXEMPT in scripts/ci/checks.py names a check without inputs of the app, deckclip "
+                             "or the engine")
+        self.assertEqual(waited, concerned - checks.RELEASE_EXEMPT,
+                         "release.yml waits for each check of the app, deckclip or the engine that is not in "
+                         "RELEASE_EXEMPT")
+
     def test_jobs_run_when_chosen(self):
         for check in checks.CHECKS:
             needs = "[changes, app]" if check in checks.NEED_APP else "changes"

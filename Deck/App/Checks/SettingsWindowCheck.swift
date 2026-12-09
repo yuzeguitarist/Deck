@@ -11,6 +11,7 @@
 // DECK_MEMOPT_RUN=try opens it in front with a sample history, to be used by hand.
 
 import AppKit
+import DeckSync
 
 @MainActor
 enum SettingsWindowCheck {
@@ -66,7 +67,7 @@ enum SettingsWindowCheck {
             navigation.open(.templateLibrary)
             navigation.push(.templateLibrary(library.id))
         }))
-        pages += migrationPages(navigation) + statisticsPages(navigation)
+        pages += migrationPages(navigation) + statisticsPages(navigation) + cloudSyncPages(navigation)
 
         let picked = Set((MemOptIsolation.active?.run ?? "").split(separator: ",").map(String.init)).intersection(pages.map(\.0))
         var visited = 0
@@ -139,6 +140,63 @@ enum SettingsWindowCheck {
                 "cliperx": .ready(count: 312)
             ]) { $1 })
         ]
+    }
+
+    /// Sync in every state.
+    private static func cloudSyncPages(_ navigation: SettingsNavigationState) -> [(String, () async throws -> Void)] {
+        let now = Date()
+        let devices = [
+            DeviceProfile(id: "1", name: "MacBook Pro", model: .mac, seen: now),
+            DeviceProfile(id: "2", name: "iPhone", model: .phone, seen: now.addingTimeInterval(-3_600)),
+            DeviceProfile(id: "3", name: "iPad", model: .tablet, seen: now.addingTimeInterval(-40 * 86_400))
+        ]
+        let problems: [CloudStatus.Problem] = [
+            .noAccount, .restricted, .waitingForKey, .needsPairing, .claimChanged, .storageFull, .waitingForRoom, .offline, .unavailable, .accountChanged, .dataDeleted
+        ]
+        let states: [(String, CloudStatus, [DeviceProfile])] = [
+            ("starting", .starting, []), ("sending", .sending(12), devices), ("resealing", .resealing(120), devices), ("up-to-date", .upToDate(now), devices)
+        ] + problems.map { ($0.rawValue, .problem($0), devices) }
+        return states.map { name, status, devices in
+            ("cloudSync-\(name)", {
+                navigation.open(.general)
+                try await settle(milliseconds: 100)
+                CloudSyncService.shared.show(status, devices: devices, nearby: ["2": .network])
+                navigation.open(.cloudSync)
+            })
+        } + [
+            ("cloudSync-nearby", {
+                CloudSyncService.shared.show(.off, devices: devices, nearby: ["2": .bluetooth], isCloudOn: false, mode: nil)
+                navigation.open(.cloudSync)
+            }),
+            ("cloudSync-no-bluetooth", {
+                CloudSyncService.shared.show(.off, devices: devices, isCloudOn: false, mode: nil, bluetooth: .notAllowed)
+                navigation.open(.cloudSync)
+            }),
+            ("cloudSync-off", {
+                CloudSyncService.shared.show(.off, devices: [], isCloudOn: false, isNearbyOn: false, mode: nil)
+                navigation.open(.cloudSync)
+            })
+        ] + keyGuestPages(navigation, devices + [DeviceProfile(id: "4", name: "Mac mini", model: .mac, seen: now)])
+    }
+
+    /// The choice of who gets the new key: this Mac has met only the iPhone, it has met nobody, nearby sync is off,
+    /// and the Mac has not answered yet.
+    private static func keyGuestPages(_ navigation: SettingsNavigationState, _ devices: [DeviceProfile]) -> [(String, () async throws -> Void)] {
+        let states: [(String, isNearbyOn: Bool, nearby: [String: NearbyWay], guests: Set<String>, isAsking: Bool)] = [
+            ("cloudSync-key-guests", true, ["2": .network], ["2"], false),
+            ("cloudSync-key-guests-none-met", true, [:], [], false),
+            ("cloudSync-key-guests-no-nearby", false, [:], [], false),
+            ("cloudSync-key-guests-asking", true, ["2": .network], ["2"], true)
+        ]
+        return states.map { name, isNearbyOn, nearby, guests, isAsking in
+            (name, {
+                navigation.open(.general)
+                try await settle(milliseconds: 100)
+                CloudSyncService.shared.show(
+                    .upToDate(Date()), devices: devices, nearby: nearby, isNearbyOn: isNearbyOn, keyGuests: guests, isAskingForKeyGuests: isAsking)
+                navigation.open(.cloudSync)
+            })
+        }
     }
 
     /// The statistics without a history, with one, and while the history is protected.

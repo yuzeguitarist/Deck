@@ -23,9 +23,8 @@ KNOWN_REFERENCES = {
     "Clipboard/Pasteboard/ClipboardService+SensitiveContent.swift": {"MainWindowController"},
     "Clipboard/Storage/DataStore/DeckDataStore+AppIntents.swift": {"SmartRuleService"},
     "Clipboard/Storage/DataStore/DeckDataStore+GroupSharing.swift": {"DeckViewModel"},
-    "Clipboard/Storage/DataStore/DeckDataStore+Loading.swift": {"CloudSyncService", "DeckViewModel", "IOSSyncService"},
     "Clipboard/Storage/DataStore/DeckDataStore+Mutation.swift": {
-        "CloudSyncService", "DeckViewModel", "OCRService", "RuleAction", "ScriptPluginService", "SmartRuleService",
+        "DeckViewModel", "OCRService", "RuleAction", "ScriptPluginService", "SmartRuleService",
     },
     "Features/Settings/Pages/GeneralSettingsView.swift": {"AppDelegate"},
 }

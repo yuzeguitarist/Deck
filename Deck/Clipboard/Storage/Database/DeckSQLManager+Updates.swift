@@ -6,18 +6,19 @@ import Foundation
 import SQLite3
 
 extension DeckSQLManager {
-    func delete(filter: SQLite.Expression<Bool>) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil)
+    /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
+    func delete(filter: SQLite.Expression<Bool>, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep)
         if let result {
             await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    func delete(filter: SQLite.Expression<Bool>, id: Int64?) async -> DeletionResult? {
+    func delete(filter: SQLite.Expression<Bool>, id: Int64?, isUpkeep: Bool = false) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
             guard let db = self.db, let table = self.table else { return nil }
-            return try Self.deleteRows(table.filter(filter), using: db)
+            return try Self.deleteRows(table.filter(filter), using: db, isUpkeep: isUpkeep)
         } ?? nil
         if let result, result.count > 0 {
             invalidateSearchCache(ids: id.map { [$0] })
@@ -25,12 +26,13 @@ extension DeckSQLManager {
         return result
     }
 
-    static nonisolated func deleteRows(_ query: Table, using db: Connection) throws -> DeletionResult {
+    static nonisolated func deleteRows(_ query: Table, using db: Connection, isUpkeep: Bool) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
         var count = 0
         var blobPaths: [String] = []
         var storageDirectory: URL?
+        var files: [String] = []
 
         // Keep the selected paths and the deletion on the same writer transaction.
         try db.transaction(.immediate) {
@@ -38,8 +40,12 @@ extension DeckSQLManager {
             if !blobPaths.isEmpty {
                 storageDirectory = databaseStorageDirectory(db)
             }
-            count = try db.run(query.delete())
+            files = try fileClipIDs(query, using: db)
+            count = isUpkeep
+                ? try keepingToThisMac(db) { try db.run(query.delete()) }
+                : try db.run(query.delete())
         }
+        removeReceivedFiles(of: files, using: db)
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
     }
 
@@ -59,7 +65,12 @@ extension DeckSQLManager {
         let storageDirectory = withDB { () throws -> URL? in
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
-            try db.run(table.delete())
+            var files: [String] = []
+            try db.transaction(.immediate) {
+                files = try Self.fileClipIDs(table, using: db)
+                try Self.recordClearing(db) { try db.run(table.delete()) }
+            }
+            Self.removeReceivedFiles(of: files, using: db)
             dbPathLock.withLock { storageGeneration &+= 1 }
             return directory
         } ?? nil
@@ -82,8 +93,8 @@ extension DeckSQLManager {
         return storageDirectory
     }
 
-    func delete(id: Int64) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id)
+    func delete(id: Int64, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep)
         if let result, result.count > 0 {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }
@@ -299,8 +310,12 @@ extension DeckSQLManager {
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
             let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
             var kept: Int64?
+            var file: String?
+            defer { if let file { Self.removeReceivedFiles(of: [file], using: db) } }
             try db.transaction(.immediate) {
-                guard let old = try db.pluck(row.select(state)) else { return }
+                guard let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
+                // A file clip that the edit turns into another clip leaves its folder among the received files.
+                if try old.get(Col.type) == PasteboardType.fileURL.rawValue, try old.get(Col.uniqueId) != uniqueId { file = try old.get(Col.uniqueId) }
                 guard let existing = try db.pluck(twin.select(state)) else {
                     if try db.run(row.update(setters)) > 0 { kept = id }
                     return

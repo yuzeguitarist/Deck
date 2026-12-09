@@ -13,7 +13,8 @@ import re
 import subprocess
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh"]
+SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
+APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -38,9 +39,13 @@ CHECKS = {
     "app": APP,
     "storage-and-settings": APP,
     "chat-window": APP,
+    "sync-with-app": APP,
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
-    "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/"],
+    "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/", *SYNC_ENGINE],
     "ai-providers": ["Deck/Core/AI/", "Deck/Features/AI/", "DeckTests/Integration/AIProviders/", "DeckTests/Integration/Agents/"],
+    "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
+    "sync-models": ["DeckSync/Spec/"],
+    "sync-upstream": ["DeckSync/Sources/DeckPQ/upstream/"],
     "swift-fuzz": ["Deck/Core/Support/", "Deck/Core/Text/", "verification/fuzz-finding.sh", "verification/swift-fuzz/"],
     "rust-formatting": DECKCLIP,
     "rust-clippy": DECKCLIP,
@@ -51,19 +56,31 @@ CHECKS = {
 }
 
 # These run the app that the check "app" builds.
-NEED_APP = {"storage-and-settings", "chat-window", "deckclip-with-app"}
+NEED_APP = {"storage-and-settings", "chat-window", "sync-with-app", "deckclip-with-app"}
 
 # This compares two commits, so it only runs for a change.
 NEEDS_CHANGE = "dependency-review"
+
+# Checks with inputs of the app, the deckclip in it or the engine that "Check that the tests ran" in release.yml does
+# not look for. For every other one, the last commit up to the released one that ran it has to have passed it.
+RELEASE_EXEMPT = {
+    "choice-of-checks",  # It tests the choice of checks, not the app.
+    "dependency-review",  # It judges the dependencies that one change adds, not a commit.
+    "dependency-advisories",  # Its result changes with the advisories published each day, not with the commit.
+    # On main it also runs each night for hours with random inputs, under the same name as its runs with a fixed seed,
+    # so the result that a release reads by that name changes with the run it finds, not with the commit.
+    "swift-fuzz",
+    "deckclip-fuzz",  # As swift-fuzz, and its runs started by hand use random inputs too.
+}
 
 # What decides how the checks run is an input of every check.
 MACHINERY = [".github/workflows/ci.yml", "scripts/ci/"]
 
 # The other files. docs.yml checks docs/, git-hygiene.yml every file.
 UNUSED = [
-    "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml", "benchmarks/",
-    "deckclip/scripts/", "docs/", "llms*.txt", "photos/", "press/", "scripts/*", "scripts/press-kit/",
-    "scripts/release-protection/", "verification/README.md",
+    "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
+    "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "llms*.txt", "photos/", "press/", "scripts/*",
+    "scripts/press-kit/", "scripts/release-protection/", "verification/README.md",
 ]
 
 # The schedule in ci.yml that fuzzes for hours. The other one runs every check.

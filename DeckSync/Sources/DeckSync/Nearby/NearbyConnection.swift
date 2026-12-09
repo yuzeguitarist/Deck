@@ -1,0 +1,231 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+
+/// One connection: begins with the handshake, then sends and receives sealed frames until it ends.
+actor NearbyConnection {
+    enum Role: Sendable {
+        case caller(VaultKey)
+        /// Who calls has to know one of these.
+        case host([VaultKey])
+    }
+
+    /// Anybody around can connect. Until the first frame opens they get little time and little memory.
+    private static let patience = Duration.seconds(5)
+    private static let firstFrameLimit = 1024
+    /// The longest message. Documents and reports are far shorter.
+    static let messageLimit = 8 * 1024 * 1024
+    /// What may wait to be sent, beside the message that `source` gave last.
+    private static let queueLimit = 4 * 1024 * 1024
+
+    nonisolated let way: NearbyWay
+    /// Whether this side has begun the connection.
+    nonisolated let isCaller: Bool
+    private let channel: any ByteChannel
+    private let profile: CryptoProfile
+    /// Whether the other side has shown that it has the key.
+    private var isTrusted = false
+    private var session: NearbySession?
+    private var outbox: Outbox
+    private var inbox = Outbox.Inbox()
+    private var isSending = false
+    private var isWanted = false
+    private var isClosed = false
+    /// Gives the next long message when there is nothing else to send. So there is never more than one
+    /// of them in memory, however slow the connection is.
+    private var source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?
+    private(set) var lastActivity = ContinuousClock.now
+
+    init(_ channel: any ByteChannel, profile: CryptoProfile, isCaller: Bool = false) {
+        self.channel = channel
+        self.isCaller = isCaller
+        self.profile = profile
+        way = channel.way
+        outbox = Outbox(frameSize: channel.way == .network ? 64 * 1024 : 4 * 1024)
+    }
+
+    // MARK: Beginning
+
+    /// Agrees on keys with the other side.
+    ///
+    /// - Parameter known: The secrets that this device keeps for others, at the moment when they are needed.
+    func open(as role: Role, knowing known: @Sendable () async -> [NearbyHandshake.Known] = { [] }) async throws -> NearbyHandshake.Opened {
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.patience)
+            await self?.giveUpOnStranger()
+        }
+        do {
+            let opened = switch role {
+            case .caller(let key): try await call(key, known)
+            case .host(let keys): try await answer(keys, known)
+            }
+            session = opened.session
+            return opened
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    private func call(_ key: VaultKey, _ known: @Sendable () async -> [NearbyHandshake.Known]) async throws -> NearbyHandshake.Opened {
+        let secrets = await known()
+        let caller = try NearbyHandshake.Caller(key: key, profile: profile, known: secrets)
+        try await channel.write(caller.call)
+        let step = try caller.take(try await readStart())
+        isTrusted = true
+        switch step {
+        case .opened(let opened): return opened
+        case .agree(let agreeing):
+            guard await known() == secrets else { throw HandshakeError.overtaken }
+            try await channel.write(agreeing.offer)
+            return try agreeing.finish(try await channel.read(agreeing.suite.acceptedLength))
+        }
+    }
+
+    private func answer(_ keys: [VaultKey], _ known: @Sendable () async -> [NearbyHandshake.Known]) async throws -> NearbyHandshake.Opened {
+        let host = try NearbyHandshake.Host(try await readStart(), keys: keys, profile: profile, known: await known())
+        try await channel.write(host.answer)
+        // Whoever recorded a call can say it again. Only the next message shows that the caller is there.
+        if let opened = host.opened { return opened }
+        let (accepted, opened) = try host.accept(try await channel.read(host.suite.offerLength))
+        isTrusted = true
+        try await channel.write(accepted)
+        return opened
+    }
+
+    private func readStart() async throws -> Data {
+        let start = try await channel.read(NearbyHandshake.startLength)
+        return start + (try await channel.read(NearbyHandshake.length(start)))
+    }
+
+    private func giveUpOnStranger() {
+        if !isTrusted { close() }
+    }
+
+    /// Stands for this connection and no other one.
+    var transcript: Data? { session?.transcript }
+
+    // MARK: Receiving
+
+    /// The next message. While it is not asked for, the other side has to wait.
+    func next() async throws -> NearbyMessage {
+        do {
+            while true {
+                let length = try await channel.read(4).reduce(0) { $0 << 8 | Int($1) }
+                let limit = isTrusted ? outbox.frameSize + 1 + (session?.overhead ?? 0) : Self.firstFrameLimit
+                guard length <= limit else { throw SealError.malformed }
+                let frame = try await channel.read(length)
+                guard let plain = try session?.open(frame) else { throw ChannelError.closed }
+                isTrusted = true
+                lastActivity = .now
+                guard let packed = try inbox.take(plain, limit: Self.messageLimit) else { continue }
+                guard let message = Padding.unpack(packed) else { throw WireError.malformed }
+                if let message = try NearbyMessage(decoding: message) { return message }
+            }
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    // MARK: Sending
+
+    /// Until the exchange begins, the other side waits for one message after the other. So until then every
+    /// message goes in the first lane: in the order in which it was posted, and before anything that comes later.
+    ///
+    /// - Parameter slot: See `Outbox.append`.
+    func post(_ message: NearbyMessage, slot: String? = nil) throws {
+        guard session != nil, !isClosed, outbox.size < Self.queueLimit else { throw ChannelError.closed }
+        let packed = Padding.pack(try message.encoded(), compressing: message.isCompressible)
+        guard packed.count <= Self.messageLimit else { throw SealError.malformed }
+        outbox.append(packed, source == nil ? .short : .lane(for: packed.count), slot: slot)
+        wake()
+    }
+
+    private struct Letter {
+        let slot: String?
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+    private var letters: [UInt64: Letter] = [:]
+    private var letterCount: UInt64 = 0
+
+    /// Sends a message and waits until the other side has it. A newer report about the same thing takes
+    /// its place, which counts as well.
+    func deliver(_ message: RelayMessage) async throws {
+        let slot: String? = switch message.body {
+        case .report(let report): "report " + report.request
+        case .desk: "desk"
+        default: nil
+        }
+        letterCount += 1
+        let number = letterCount
+        if let slot {
+            for (number, letter) in letters where letter.slot == slot { take(number)?.resume() }
+        }
+        try await withCheckedThrowingContinuation { continuation in
+            letters[number] = Letter(slot: slot, continuation: continuation)
+            do { try post(.relay(number: number, message), slot: slot) } catch { take(number)?.resume(throwing: error) }
+            Task {
+                try? await Task.sleep(for: way == .network ? .seconds(4) : .seconds(15))
+                take(number)?.resume(throwing: ChannelError.stuck)
+            }
+        }
+    }
+
+    func wasReceived(_ number: UInt64) { take(number)?.resume() }
+
+    private func take(_ number: UInt64) -> CheckedContinuation<Void, any Error>? { letters.removeValue(forKey: number)?.continuation }
+
+    /// Begins the exchange. From now on a short message goes before long ones that wait.
+    func setSource(_ source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?) {
+        self.source = source
+        wake()
+    }
+
+    /// Looks for something to send.
+    func wake() {
+        isWanted = true
+        guard !isSending, session != nil, !isClosed else { return }
+        isSending = true
+        Task { await drain() }
+    }
+
+    private func drain() async {
+        while !isClosed, let content = await nextContent() {
+            do {
+                guard let frame = try session?.seal(content) else { break }
+                try await channel.write(withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) } + frame)
+                lastActivity = .now
+            } catch {
+                close()
+            }
+        }
+        isSending = false
+    }
+
+    private func nextContent() async -> Data? {
+        while true {
+            if let content = outbox.next() { return content }
+            isWanted = false
+            if let source, let (message, lane) = await source() {
+                let packed = (try? message.encoded()).map { Padding.pack($0, compressing: message.isCompressible) }
+                if let packed, packed.count <= Self.messageLimit { outbox.append(packed, lane) }
+                continue
+            }
+            if outbox.size == 0, !isWanted { return nil }
+        }
+    }
+
+    /// Whether nothing has been sent or received for a while, and nothing waits.
+    var isQuiet: Bool { !isSending && outbox.size == 0 && lastActivity + .seconds(5) < .now }
+
+    // MARK: Ending
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        source = nil
+        channel.close()
+        for number in Array(letters.keys) { take(number)?.resume(throwing: ChannelError.closed) }
+    }
+}

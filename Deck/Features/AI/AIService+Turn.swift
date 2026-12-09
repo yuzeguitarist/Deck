@@ -80,6 +80,7 @@ extension AIService {
             memoryTurnID: turnID,
             approvalHandler: approvalHandler
         )
+        toolContext.asksEveryTime = options.asksEveryTime
         toolContext.tools = options.tools
         toolContext.folders = conversation.folders
         toolContext.history = conversation.messages

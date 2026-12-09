@@ -56,7 +56,7 @@ struct DeckClipChatTurn {
         }
         let inBackground = request.flag("background")
         let request = request
-        let askAtTerminal: AIToolApprovalHandler = { call in await Self.ask(call, request) }
+        let askAtTerminal: AIToolApprovalHandler = { call, _ in await Self.ask(call, request) }
         let (conversation, answer) = try await AIService.shared.sendUserMessage(
             text: text, attachments: attachments, in: chat, options: options, approvalHandler: inBackground ? nil : askAtTerminal)
         var about: [String: Any] = ["id": conversation.id.uuidString, "title": conversation.title, "model": DeckClipCommands.describe(choice)]

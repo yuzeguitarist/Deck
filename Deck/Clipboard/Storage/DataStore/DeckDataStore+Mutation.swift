@@ -18,6 +18,7 @@ extension DeckDataStore {
         // Important: update the security-mode flag only when the migration succeeded
         // Update the flag first, then reload data; otherwise loadInitialData would try to decrypt/encrypt using the old securityModeEnabled value
         DeckUserDefaults.securityModeEnabled = encrypt
+        await encryptionChanged?()
 
         await loadInitialData()
         return true
@@ -27,7 +28,7 @@ extension DeckDataStore {
         return DeckUserDefaults.securityModeEnabled
     }
 
-    func deleteItemByUniqueId(_ uniqueId: String, shouldSyncToCloud: Bool = true) async -> Bool {
+    func deleteItemByUniqueId(_ uniqueId: String, isUpkeep: Bool = false) async -> Bool {
         let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
@@ -37,24 +38,16 @@ extension DeckDataStore {
                 return false
             }
 
-            guard let deleted = await sqlManager.delete(id: id) else { return false }
+            guard let deleted = await sqlManager.delete(id: id, isUpkeep: isUpkeep) else { return false }
 
             applyHistoryCount(await readHistoryCount())
             removeFromLoadedItems(id: id)
-
-            if DeckBuildFlags.isCloudSyncCompiledIn,
-               DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud {
-                let uniqueId = item.uniqueId
-                Task.detached(priority: .utility) {
-                    await CloudSyncService.shared.deleteItem(uniqueId: uniqueId)
-                }
-            }
 
             await removeDeletedAttachments(deleted, lanItem: item)
             return true
         }
 
-        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed) else { return false }
+        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed, isUpkeep: isUpkeep) else { return false }
         applyHistoryCount(await readHistoryCount())
         items.removeAll { $0.uniqueId == trimmed }
         await removeDeletedAttachments(deleted)
@@ -163,7 +156,6 @@ extension DeckDataStore {
     func insertItem(
         _ item: ClipboardItem,
         completion: ((ClipboardItem) -> Void)? = nil,
-        shouldSyncToCloud: Bool = true,
         shouldScheduleSemanticEmbedding: Bool = true
     ) {
         let storageGeneration = sqlManager.currentStorageGeneration
@@ -215,19 +207,12 @@ extension DeckDataStore {
                 OCRService.shared.processImageItem(savedItem)
             }
 
-            if isPanelVisibleOrPresenting, !DeckViewModel.shared.isSearching, DeckBuildFlags.isCloudSyncCompiledIn,
-               DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud {
-                Task.detached(priority: .utility) {
-                    await CloudSyncService.shared.syncItem(id: itemId)
-                }
-            }
-
             NotificationCenter.default.post(name: .clipboardItemSaved, object: savedItem)
             completion?(savedItem)
         }
     }
 
-    private var isBrowsingFilteredHistory: Bool {
+    var isBrowsingFilteredHistory: Bool {
         let viewModel = DeckViewModel.shared
         return isFiltered || isSearchCacheActive || viewModel.isSearching || viewModel.selectedTagId != 1 ||
             (viewModel.hasPendingSearch && !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -285,13 +270,12 @@ extension DeckDataStore {
         searchTextOverrides[id] = nil
     }
 
-    func deleteItem(_ item: ClipboardItem, shouldSyncToCloud: Bool = true) {
+    func deleteItem(_ item: ClipboardItem) {
         guard let id = item.id else {
             log.warn("deleteItem: item.id is nil, cannot delete")
             return
         }
 
-        let uniqueId = item.uniqueId
         let lanItem = item.pasteboardType == .fileURL ? item : nil
         log.info("deleteItem: deleting item with id=\(id)")
         Task {
@@ -301,12 +285,6 @@ extension DeckDataStore {
             removeFromLoadedItems(id: id)
             await log.info("deleteItem: item removed from memory, remaining count=\(items.count)")
 
-            if DeckBuildFlags.isCloudSyncCompiledIn,
-               DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud {
-                Task.detached(priority: .utility) {
-                    await CloudSyncService.shared.deleteItem(uniqueId: uniqueId)
-                }
-            }
             await removeDeletedAttachments(deleted, lanItem: lanItem)
         }
     }
@@ -320,10 +298,6 @@ extension DeckDataStore {
                 guard let id = item.id, let result = await sqlManager.delete(id: id) else { continue }
                 ids.append(id)
                 attachments.append((result, item.pasteboardType == .fileURL ? item : nil))
-                if DeckBuildFlags.isCloudSyncCompiledIn, DeckUserDefaults.iCloudSyncEnabled {
-                    let uniqueId = item.uniqueId
-                    Task.detached(priority: .utility) { await CloudSyncService.shared.deleteItem(uniqueId: uniqueId) }
-                }
             }
             applyHistoryCount(await readHistoryCount())
             lastChangeType = .update
@@ -351,7 +325,7 @@ extension DeckDataStore {
                     await log.debug("purgeMissingFileItems: skip tagged missing-file item uniqueId=\(uniqueId)")
                     continue
                 }
-                _ = await DeckDataStore.shared.deleteItemByUniqueId(uniqueId)
+                _ = await DeckDataStore.shared.deleteItemByUniqueId(uniqueId, isUpkeep: true)
             }
         }
     }

@@ -143,7 +143,7 @@ extension DeckDataStore {
         .init(storageGeneration: sqlManager.currentStorageGeneration, encryptedScope: sqlManager.encryptedSearchScope)
     }
 
-    private func retryPreparedPresentation() {
+    func retryPreparedPresentation() {
         let commitWhenReady = preparedCommitWhenReady || preparedCommitArmed
         presentationLiveInserts.removeAll(keepingCapacity: true)
         prepareInitialData(commitWhenReady: commitWhenReady)

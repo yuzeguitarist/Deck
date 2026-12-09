@@ -723,6 +723,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         vm.suppressSearchFocus(for: 0.15)
         vm.notePanelWillPresent()
         dataStore.notePanelWillPresent()
+        CloudSyncService.shared.refresh()
         discardMarkedTextIfNeeded(in: win)
         win.makeFirstResponder(nil)
 

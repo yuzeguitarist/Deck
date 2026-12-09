@@ -146,7 +146,7 @@ extension DeckSQLManager {
                             }
                             blobIndex += 1
                         }
-                        total += try db.run(query.delete())
+                        total += try Self.keepingToThisMac(db) { try db.run(query.delete()) }
                     }
                     guard total == ids.count, blobIndex == snapshotBlobs.count else {
                         throw MaintenanceDeletionError.planChanged
@@ -420,7 +420,7 @@ extension DeckSQLManager {
             guard try db.scalar(expired.select(Col.id).exists) else {
                 return DeletionResult(count: 0, blobPaths: [], storageDirectory: nil)
             }
-            let deletion = try Self.deleteRows(expired, using: db)
+            let deletion = try Self.deleteRows(expired, using: db, isUpkeep: true)
             if deletion.count > 0 {
                 self.invalidateSearchCache()
             }

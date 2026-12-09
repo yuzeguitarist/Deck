@@ -30,7 +30,8 @@ with the macOS system Python 3, the Apple command line tools and this source tre
   structure and non-empty names.
 - App Intents type and field names, so `Metadata.appintents` resolves them.
 - Objective-C class names, selectors, shared ivar strings, CodingKeys, business
-  data and third-party runtime type names.
+  data, and runtime type names of third parties and of the `DeckSync` package. The
+  source file names of the package are rewritten.
 - The embedded `OrbitApp.zip` is left untouched.
 
 Swift metadata sections still exist; this does not remove all Swift information or

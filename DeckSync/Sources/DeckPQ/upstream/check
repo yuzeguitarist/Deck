@@ -1,0 +1,28 @@
+#!/bin/bash
+# Compares the files of other projects in this folder with MANIFEST. With --fetch it also compares them
+# with the official repositories.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+grep -E '^[0-9a-f]{64}  ' MANIFEST | shasum -a 256 -c --quiet
+extra="$(comm -13 <(grep -E '^[0-9a-f]{64}  ' MANIFEST | cut -c67- | sort) <(find . -type f ! -name MANIFEST ! -name check ! -name .DS_Store | cut -c3- | sort))"
+if [ -n "$extra" ]; then
+    echo "Not in MANIFEST:"
+    echo "$extra"
+    exit 1
+fi
+
+if [ "${1:-}" = --fetch ]; then
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    while read -r first second rest; do
+        if [ "$first" = project ]; then
+            project="$second"
+            base="https://raw.githubusercontent.com/$(cut -d' ' -f1 <<< "$rest" | cut -d/ -f4-)/$(cut -d' ' -f2 <<< "$rest")"
+        elif [[ "$first" =~ ^[0-9a-f]{64}$ ]]; then
+            curl -fsSL --retry 3 -o "$work/file" "$base/${second#"$project"/}"
+            echo "$first  $work/file" | shasum -a 256 -c --quiet || { echo "$second is not what the project has"; exit 1; }
+        fi
+    done < MANIFEST
+fi
+echo "$(grep -cE '^[0-9a-f]{64}  ' MANIFEST) files of $(grep -c '^project ' MANIFEST) projects are unchanged."

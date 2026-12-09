@@ -219,21 +219,21 @@ enum SettingsSearchIndex {
             .init(.cliBridge, NSLocalizedString("启用 Deck CLI", comment: "Enable Deck CLI")),
             .init(.cliBridge, NSLocalizedString("常用命令", comment: "Deck CLI quick start title")),
 
+            // cloudSync
+            .init(.cloudSync, NSLocalizedString("与附近的设备同步", comment: "Nearby sync: switch"),
+                  NSLocalizedString("使用局域网和蓝牙，无需互联网", comment: "Nearby sync: how it works")),
+            .init(.cloudSync, NSLocalizedString("添加设备", comment: "Nearby sync: add a device"),
+                  NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device")),
+            .init(.cloudSync, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
+            .init(.cloudSync, NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch")),
+
             // lanSharing
             .init(.lanSharing, NSLocalizedString("共享设置", comment: "Sharing settings")),
             .init(.lanSharing, NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing")),
             .init(.lanSharing, NSLocalizedString("设备名称", comment: "Device name")),
             .init(.lanSharing, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
             .init(.lanSharing, NSLocalizedString("手动添加设备", comment: "Manual add device")),
-            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network")),
-
-            // iosSync
-            .init(.iosSync, NSLocalizedString("服务状态", comment: "")),
-            .init(.iosSync, NSLocalizedString("启用 iOS 同步", comment: ""),
-                  NSLocalizedString("允许 iPhone 上的快捷指令连接此 Mac", comment: "")),
-            .init(.iosSync, NSLocalizedString("配对码", comment: "")),
-            .init(.iosSync, NSLocalizedString("快捷指令", comment: "")),
-            .init(.iosSync, NSLocalizedString("故障排查", comment: ""))
+            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network"))
         ]
     }()
 
@@ -243,7 +243,14 @@ enum SettingsSearchIndex {
         let subtitle: SearchText?
     }
 
-    private static let prepared: [Prepared] = entries.map {
+    /// The row for iCloud is only in builds that may use it.
+    private static let iCloud = SettingsSearchEntry(
+        .cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
+        NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does"))
+
+    private static let shown = entries + (CloudSyncService.usesICloud ? [iCloud] : [])
+
+    private static let prepared: [Prepared] = shown.map {
         Prepared(entry: $0, title: SearchText($0.title), subtitle: $0.subtitle.map(SearchText.init))
     }
 

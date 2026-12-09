@@ -140,6 +140,8 @@ extension DeckSQLManager {
                 try db.run(tab.createIndex(Col.tagId, ifNotExists: true))
                 try db.run(tab.createIndex(Col.itemType, ifNotExists: true))
 
+                try createSyncTables(in: db)
+
                 table = tab
 
                 createFTS5Table()

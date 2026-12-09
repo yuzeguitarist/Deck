@@ -34,11 +34,11 @@ extension DeckSQLManager {
         )
     }
 
-    struct RowCursor: Sendable, Equatable {
+    nonisolated struct RowCursor: Sendable, Equatable {
         let timestamp: Int64
         let id: Int64
 
-        nonisolated var olderRows: SQLite.Expression<Bool> {
+        var olderRows: SQLite.Expression<Bool> {
             SQLite.Expression<Bool>("(timestamp, id) < (?, ?)", [timestamp, id])
         }
     }

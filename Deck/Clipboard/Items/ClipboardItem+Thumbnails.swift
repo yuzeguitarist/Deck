@@ -309,23 +309,6 @@ extension ClipboardItem {
         }
     }
 
-    /// Generates a PNG list thumbnail from a disk image (including HEIC/RAW); avoids relying only on `CGImageSource` + URL, which fails for some formats.
-    static func generatePreviewThumbnailDataFromImageFile(at url: URL, maxSize: CGFloat = 200) -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        guard let cg = cgImageThumbnailFromFileURL(url, maxPixelSize: Int(maxSize)) else { return nil }
-        let bitmapRep = NSBitmapImageRep(cgImage: cg)
-        return bitmapRep.representation(using: .png, properties: [:])
-    }
-
-    /// iOS sync etc.: whether a file on disk is worth pre-generating `preview_data` for (reduces list queries' dependence on path decoding).
-    static func shouldPregenerateListPreviewForFilesystemImage(at url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        guard !ext.isEmpty else { return false }
-        if Self.imageExtensions.contains(ext) { return true }
-        if let t = UTType(filenameExtension: ext), t.conforms(to: .image) { return true }
-        return false
-    }
-
     /// Pre-generates thumbnail data for large images (stored as previewData in the database).
     /// Called at write time so reads do not have to decode large images.
     nonisolated static func generatePreviewThumbnailData(from imageData: Data, maxSize: CGFloat = 200) -> Data? {

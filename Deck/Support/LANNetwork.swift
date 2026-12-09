@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
-import Network
 
 nonisolated enum LANNetwork {
     struct IPv4Candidate: Hashable, Sendable {
@@ -31,70 +30,6 @@ nonisolated enum LANNetwork {
     private static let vpnOrProxyInterfacePrefixes = [
         "utun", "tun", "tap", "ppp", "ipsec", "gif", "stf", "vmnet", "vnic"
     ]
-
-    /// Picks the primary physical interface, similar to DirectConnect (Wi-Fi / wired first).
-    ///
-    /// The returned interface is a *preferred* physical interface only. Callers should not blindly
-    /// bind every listener/connection to it; in VPN / Surge enhanced mode / multi-LAN setups the
-    /// right behavior is often to listen on all LAN interfaces and only constrain outbound sockets
-    /// when the destination is known to be reachable through this interface's subnet.
-    static func findPrimaryInterfaceAsync() async -> NWInterface? {
-        await withCheckedContinuation { continuation in
-            let monitor = NWPathMonitor()
-            let queue = DispatchQueue(label: "deck.ios.sync.path")
-            final class Guard: @unchecked Sendable {
-                private var done = false
-                private let lock = NSLock()
-                func tryResume(_ body: () -> Void) {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    guard !done else { return }
-                    done = true
-                    body()
-                }
-            }
-            let g = Guard()
-            monitor.pathUpdateHandler = { path in
-                g.tryResume {
-                    monitor.cancel()
-                    for iface in path.availableInterfaces where isUsableInterfaceName(iface.name) {
-                        switch iface.type {
-                        case .wifi, .wiredEthernet:
-                            continuation.resume(returning: iface)
-                            return
-                        default:
-                            break
-                        }
-                    }
-                    if let any = path.availableInterfaces.first(where: { $0.type != .other && isUsableInterfaceName($0.name) }) {
-                        continuation.resume(returning: any)
-                    } else {
-                        continuation.resume(returning: nil)
-                    }
-                }
-            }
-            monitor.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + 1.0) {
-                g.tryResume {
-                    monitor.cancel()
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
-    }
-
-    static func ipv4Address(for interfaceName: String?) -> String? {
-        guard let name = interfaceName, !name.isEmpty else { return nil }
-        return privateIPv4Candidates().first { $0.interfaceName == name }?.address
-    }
-
-    /// Returns the first usable RFC1918 IPv4 when no specific interface name could be resolved.
-    ///
-    /// Do not fall back to an arbitrary non-loopback address: VPN/proxy stacks often expose
-    /// 198.18.0.0/15 or other virtual ranges that look usable but cannot accept LAN peers.
-    static func anyPrivateIPv4Address() -> String? {
-        privateIPv4Candidates().first?.address
-    }
 
     static func displayablePrivateIPv4Addresses() -> [String] {
         privateIPv4Candidates().map { "\($0.interfaceName): \($0.address)" }
@@ -189,25 +124,6 @@ nonisolated enum LANNetwork {
             if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
             if lhs.interfaceName != rhs.interfaceName { return lhs.interfaceName < rhs.interfaceName }
             return lhs.address < rhs.address
-        }
-    }
-
-    static func isPrivateRFC1918(host: NWEndpoint.Host) -> Bool {
-        switch host {
-        case .ipv4(let addr):
-            let bytes = addr.rawValue
-            let b0 = bytes[0]
-            let b1 = bytes[1]
-            if b0 == 10 { return true }
-            if b0 == 172, (16...31).contains(b1) { return true }
-            if b0 == 192, b1 == 168 { return true }
-            return false
-        case .ipv6:
-            return false
-        case .name(let name, _):
-            return name.lowercased() == "localhost"
-        @unknown default:
-            return false
         }
     }
 
