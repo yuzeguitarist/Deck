@@ -27,8 +27,9 @@ final class RemoteAIService {
     struct Timing {
         var nearbyPause = Duration.milliseconds(150)
         var cloudPause = Duration.milliseconds(900)
-        /// How long a question to the person stays open. No answer means no.
-        var approval = Duration.seconds(5 * 60)
+        /// How long a question to the person stays open. No answer means no. It is as long as the phone
+        /// tries to send an answer: a notification can take minutes, and then the person unlocks and reads.
+        var approval = Duration.seconds(RelayLedger.patience)
         /// How long the person is expected to do something more.
         var attention = Duration.seconds(2 * 60)
         var deskDelay = Duration.seconds(2)
