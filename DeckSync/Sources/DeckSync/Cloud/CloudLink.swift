@@ -566,7 +566,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// The whole data of a clip from another device, in a file of the folder `partials`, or nil while that device is
     /// still sending it. The caller moves the file away. A download that was cut goes on from the parts that the file
-    /// has. While parts keep coming, it waits for the next one.
+    /// has. While the other device has saved a part in the last ten minutes, it waits for the next one.
     ///
     /// - Parameter progress: How much of it is here, from 0 to 1.
     public func blob(_ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL? {

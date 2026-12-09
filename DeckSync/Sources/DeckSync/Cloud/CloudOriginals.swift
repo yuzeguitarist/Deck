@@ -18,8 +18,8 @@ actor CloudOriginals {
 
     /// Originals larger than this wait while the network is constrained.
     static let largeData = 100_000_000
-    /// How long a reader waits for the next part of a device that is still sending, and for how long since a part
-    /// came last.
+    /// How long a reader waits for the next part of a device that is still sending, and for how long since that device
+    /// saved a part last.
     static let partPatience = Duration.seconds(30)
     static let partsArriveWithin: TimeInterval = 600
     /// Parts of the data that go in one step.
@@ -93,10 +93,15 @@ actor CloudOriginals {
         let size = Double(layout.size)
         // The key may change while it waits.
         while let sealer = await currentSealer() {
-            if try await blobs(sealer).download(blob, layout, into: file, progress: { progress(Double($0) / size) }) { return file }
-            let attributes = try? FileManager.default.attributesOfItem(atPath: file.path)
-            let length = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-            guard length > 0, let changed = attributes?[.modificationDate] as? Date, changed.timeIntervalSinceNow > -Self.partsArriveWithin else {
+            let blobs = blobs(sealer)
+            if try await blobs.download(blob, layout, into: file, progress: { progress(Double($0) / size) }) { return file }
+            // What counts is when the other device saved a part: the last one that the file has, or one after it. The
+            // file itself changes whenever it is read.
+            let length = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+            let have = min(length / layout.part, layout.parts)
+            guard let last = try await blobs.lastSaved(blob, parts: max(have - 1, 0)..<layout.parts),
+                last.timeIntervalSinceNow > -Self.partsArriveWithin
+            else {
                 if length == 0 { try? FileManager.default.removeItem(at: file) }
                 return nil
             }

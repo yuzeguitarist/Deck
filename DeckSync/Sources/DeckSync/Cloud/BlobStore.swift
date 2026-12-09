@@ -16,6 +16,8 @@ protocol BlobStore: Sendable {
     func delete(_ names: [String]) async throws
     /// The suite of every part, or nil for one that is not there. Throws when one could not be looked up.
     func suites(of names: [String]) async throws -> [String: SuiteID?]
+    /// When iCloud got each part that is there.
+    func dates(of names: [String]) async throws -> [String: Date]
 }
 
 struct CloudBlobStore: BlobStore {
@@ -105,6 +107,22 @@ struct CloudBlobStore: BlobStore {
             }
         }
         return suites
+    }
+
+    func dates(of names: [String]) async throws -> [String: Date] {
+        var dates: [String: Date] = [:]
+        for start in stride(from: 0, to: names.count, by: 200) {
+            let part = names[start..<min(start + 200, names.count)]
+            do {
+                // Without fields: only what iCloud keeps about a record.
+                for (id, result) in try await database.records(for: part.map(recordID), desiredKeys: []) {
+                    if let date = try? result.get().modificationDate { dates[id.recordName] = date }
+                }
+            } catch let error as CKError where error.code == .zoneNotFound {
+                return dates
+            }
+        }
+        return dates
     }
 
     /// Throws when a record could not be looked up, since it may be missing as well. Then the search is not

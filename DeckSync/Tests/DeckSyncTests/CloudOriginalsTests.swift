@@ -150,6 +150,23 @@ struct CloudOriginalsTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: place.partials.folder.path).isEmpty)
     }
 
+    /// The other device stopped sending long ago. The reader gives up at once, also though it has just written into
+    /// its file the parts that were there.
+    @Test func aReaderDoesNotWaitForADeviceThatStoppedSending() async throws {
+        let data = Self.bytes(2600, seed: 7)
+        let place = try await Place()
+        try await place.copy("video", size: 2600)
+        try await place.put(data, of: "video", parts: [0])
+        await place.store.age(by: CloudOriginals.partsArriveWithin + 60)
+        let reader = Task { try await place.download("video") }
+        let limit = Task {
+            try await Task.sleep(for: .seconds(5))
+            reader.cancel()
+        }
+        defer { limit.cancel() }
+        #expect(try await reader.value == nil)
+    }
+
     /// In Low Data Mode a large original waits and a small one goes. When it ends, the link is asked to send again.
     @Test func largeOriginalsWaitWhileTheNetworkIsConstrained() async throws {
         let (large, small) = (Self.bytes(5000, seed: 5), Self.bytes(1000, seed: 6))

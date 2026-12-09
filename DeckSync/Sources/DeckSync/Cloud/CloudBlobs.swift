@@ -72,6 +72,11 @@ public struct CloudBlobs: Sendable {
         return true
     }
 
+    /// When iCloud got the newest of these parts of a copy, or nil when it has none of them.
+    func lastSaved(_ blob: Replica.Blob, parts: Range<Int>) async throws -> Date? {
+        try await store.dates(of: parts.map { sealer.name(of: blob, part: $0) }).values.max()
+    }
+
     /// Deletes every part, also those that were saved and never counted.
     func delete(_ blob: Replica.Blob, parts: Int) async throws {
         try await store.delete((0..<parts).map { sealer.name(of: blob, part: $0) })

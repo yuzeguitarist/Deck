@@ -143,7 +143,7 @@ An original of up to 2 GB is a row of parts of 16 MiB, each sealed on its own un
 cannot be moved to another place, copy or clip. A device saves the parts in order, two at a time, and
 counts in the replica how many iCloud has. An upload that was cut goes on from there, and a download goes on
 from the parts that its file has. A reader takes the parts of another device while that one still sends
-them. When iCloud has no room for an original, only originals of that size or larger wait, for an hour or
+them, and waits for the next one as long as iCloud got one of them in the last ten minutes. When iCloud has no room for an original, only originals of that size or larger wait, for an hour or
 until iCloud takes another one. Originals over 100 MB wait while the app says that the network is
 constrained, as in Low Data Mode.
 

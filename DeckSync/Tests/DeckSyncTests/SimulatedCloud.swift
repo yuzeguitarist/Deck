@@ -39,7 +39,7 @@ final class SimulatedCloud {
 
 /// A stand-in for the zone of originals in iCloud: sealed parts by name.
 actor MemoryBlobStore: BlobStore {
-    private var parts: [String: (body: Data, suite: SuiteID)] = [:]
+    private var parts: [String: (body: Data, suite: SuiteID, saved: Date)] = [:]
     /// Names whose lookup fails.
     var failing: Set<String> = []
     /// Names whose save fails.
@@ -52,11 +52,20 @@ actor MemoryBlobStore: BlobStore {
 
     func save(_ name: String, file: URL, suite: SuiteID) throws {
         guard !failingSaves.contains(name) else { throw CKError(.serverRejectedRequest) }
-        parts[name] = (try Data(contentsOf: file), suite)
+        parts[name] = (try Data(contentsOf: file), suite, Date())
         saves += 1
     }
 
     func failSaves(_ names: Set<String>) { failingSaves = names }
+
+    func dates(of names: [String]) -> [String: Date] {
+        names.reduce(into: [:]) { dates, name in dates[name] = parts[name]?.saved }
+    }
+
+    /// The parts that are there were saved so much earlier.
+    func age(by interval: TimeInterval) {
+        for name in parts.keys { parts[name]?.saved.addTimeInterval(-interval) }
+    }
 
     func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) -> Data? {
         fetches += 1
