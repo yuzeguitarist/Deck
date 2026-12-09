@@ -79,8 +79,8 @@ MACHINERY = [".github/workflows/ci.yml", "scripts/ci/"]
 # The other files. docs.yml checks docs/, git-hygiene.yml every file.
 UNUSED = [
     "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
-    "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "llms*.txt", "photos/", "press/", "scripts/*",
-    "scripts/press-kit/", "scripts/release-protection/", "verification/README.md",
+    "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "legal/", "llms*.txt", "photos/", "press/",
+    "scripts/*", "scripts/press-kit/", "scripts/release-protection/", "verification/README.md",
 ]
 
 # The schedule in ci.yml that fuzzes for hours. The other one runs every check.

@@ -49,32 +49,35 @@ jobs:
               comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
             );
             if (stale) await github.rest.issues.deleteComment({ ...repo, comment_id: stale.id });
-            const signed = comments.find(comment =>
-              comment.user?.id === pr.user.id &&
-              comment.created_at === comment.updated_at && comment.body === signature
+            // The author agrees to the text that the instructions link to: the agreement as it is at one
+            // commit. Only a comment posted after those instructions, and never edited, signs it.
+            const pinned = comment => /\/blob\/[0-9a-f]{40}\/legal\/CLA\.md/.test(comment.body ?? '');
+            let reminder = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
             );
-
-            let target = signed?.html_url ?? pr.html_url;
-            if (!signed && !exempt) {
-              let reminder = comments.find(comment =>
-                comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
-              );
-              if (!reminder) {
-                const agreement = `${pr.base.repo.html_url}/blob/${pr.base.ref}/CLA.md`;
-                ({ data: reminder } = await github.rest.issues.createComment({
-                  ...repo,
-                  issue_number: number,
-                  body: [
-                    marker,
-                    `Please read the [Deck Contributor License Agreement](${agreement}).`,
-                    'The pull request author can sign by posting the following text as a new comment:',
-                    '',
-                    `> ${signature}`,
-                  ].join('\n'),
-                }));
-              }
-              target = reminder.html_url;
+            if (stale) reminder = undefined;
+            // Instructions from before the link named a commit are replaced, so that a signature follows
+            // the new ones.
+            if (reminder && !pinned(reminder)) {
+              await github.rest.issues.deleteComment({ ...repo, comment_id: reminder.id });
+              reminder = undefined;
             }
+            if (!exempt && !reminder) {
+              const agreement = `${pr.base.repo.html_url}/blob/${pr.base.sha}/legal/CLA.md`;
+              const body = [
+                marker,
+                `Please read the [Deck Contributor License Agreement](${agreement}).`,
+                'The pull request author can sign by posting the following text as a new comment:',
+                '',
+                `> ${signature}`,
+              ].join('\n');
+              ({ data: reminder } = await github.rest.issues.createComment({ ...repo, issue_number: number, body }));
+            }
+            const signed = reminder && comments.find(comment =>
+              comment.user?.id === pr.user.id && comment.body === signature &&
+              comment.created_at === comment.updated_at && comment.created_at > reminder.created_at
+            );
+            const target = signed?.html_url ?? (exempt ? pr.html_url : reminder?.html_url ?? pr.html_url);
 
             await github.rest.repos.createCommitStatus({
               ...repo,
