@@ -8,7 +8,7 @@ import Testing
 /// The phone of Spec/Relay.tla: several requests at once, an app that the system ends at any time, and
 /// a person who comes and goes.
 extension RelayTests {
-    @Test func everyRequestThatLeftEndsOnThePhone() throws {
+    @Test func everyRequestWrittenDownEndsOnThePhone() throws {
         for seed in 0..<2000 {
             var walk = try Walk(seed)
             for _ in 0..<100 { try walk.step() }
@@ -51,17 +51,40 @@ extension RelayTests {
         #expect(track.runs["r"]?.state == .ended(.stopped) && track.outbox.isEmpty)
     }
 
-    @Test func aRequestThatNeverLeftHasNoEndToWaitFor() {
+    @Test func aRequestIsWaitedForOnlyOnceAChannelTookIt() throws {
         var track = RelayTrack()
         let now = Date()
         track.ask("r", to: "mac", in: nil, sent: now)
+        #expect(track.runs["r"]?.state == .sending)
         track.couldNotSend("r")
         #expect(track.runs["r"]?.state == .unsent)
         track.ask("r", to: "mac", in: nil, sent: now)
-        #expect(track.runs["r"]?.state == .waiting)
+        track.sent("r")
         track.couldNotSend("r")
-        _ = track.stop("r", from: "phone", now: now)
-        #expect(track.runs["r"]?.isSettled == true)
+        #expect(track.runs["r"]?.state == .waiting)
+
+        // The app ended while a request was on its way. It may have left or not.
+        track.ask("s", to: "mac", in: nil, sent: now)
+        var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        #expect(again.runs["s"]?.state == .unsent && again.runs["r"]?.state == .waiting)
+        _ = try hear(RelayReport(request: "s", revision: 1), in: &again)
+        #expect(again.runs["s"]?.state == .running)
+    }
+
+    @Test func aStopOfARequestThatWasNotSentWaitsForTheEndOfTheMac() throws {
+        var track = RelayTrack()
+        let now = Date()
+        track.ask("r", to: "mac", in: "c", sent: now)
+        track.couldNotSend("r")
+        // iCloud may have saved it all the same, so the Mac may answer it.
+        let message = track.stop("r", from: "phone", now: now)
+        let stop = try #require(message)
+        #expect(track.runs["r"]?.state == .ended(.stopped) && track.runs["r"]?.isSettled == false)
+        // The Mac also ends a request that it never got, however late the stop.
+        #expect(track.pending(now: now + RelayLedger.patience + 1) == [stop])
+        #expect(track.sweep(now: now + RelayLedger.patience + 1).isEmpty && track.outbox == [stop])
+        let end = try hear(RelayReport(request: "r", revision: 1, state: .stopped), in: &track)
+        #expect(end.isSettled && end.end == nil && track.runs["r"]?.isSettled == true && track.outbox.isEmpty)
     }
 
     @Test func anAnswerCountsOnceAndOnlyWhileItsQuestionIsOpen() throws {
@@ -99,9 +122,13 @@ extension RelayTests {
         let away = track.presence(.away, from: "phone", now: now)
         #expect(away.map(\.to) == ["mac2"] && away.allSatisfy { $0.from == "phone" })
 
-        // The clock went back, and the app was launched again.
+        // The clock went back, and the app was launched again. A Mac that was told that nobody looks
+        // hears that somebody does, also when it answers nothing any more.
         var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        _ = try hear(RelayReport(request: "b", revision: 1, state: .done), in: &again, from: "mac2")
+        _ = try hear(RelayReport(request: "c", revision: 1, state: .failed), in: &again, from: "mac2")
         let looking = again.presence(.looking, from: "phone", now: now - 3600)
+        #expect(looking.map(\.to) == ["mac2"])
         guard case .presence(let first) = away.first?.body, case .presence(let second) = looking.first?.body else {
             Issue.record("no presence")
             return
@@ -110,6 +137,13 @@ extension RelayTests {
         #expect(second.isNewer(than: first) && !first.isNewer(than: second) && first.isNewer(than: nil))
         let message = try #require(looking.first)
         #expect(try JSONDecoder().decode(RelayMessage.self, from: JSONEncoder().encode(message)) == message)
+        #expect(again.presence(.looking, from: "phone", now: now).isEmpty)
+
+        // A Mac that may still answer a stopped request hears it too.
+        again.ask("d", to: "mac1", in: nil, sent: now)
+        again.sent("d")
+        _ = again.stop("d", from: "phone", now: now)
+        #expect(again.presence(.away, from: "phone", now: now).map(\.to) == ["mac1"])
     }
 
     @Test func runsWithoutNewsAreForgottenAfterADay() throws {
@@ -122,9 +156,10 @@ extension RelayTests {
         _ = track.stop("late", from: "phone", now: now)
         _ = track.hear(RelayReport(request: "late", revision: 1), from: "mac", now: now + 3600)
         #expect(track.sweep(now: now + RelayTrack.memory + 1) == ["open"])
-        #expect(Set(track.runs.keys) == ["late"] && track.outbox.isEmpty)
+        // The stop is sent until a channel takes it.
+        #expect(Set(track.runs.keys) == ["late"] && track.outbox.map(\.body) == [.stop(request: "late")])
         track.forget("late")
-        #expect(track.runs.isEmpty && !track.hasOpenRuns)
+        #expect(track.runs.isEmpty && !track.hasOpenRuns && track.outbox.isEmpty)
     }
 
     private func hear(_ report: RelayReport, in track: inout RelayTrack, from mac: String = "mac") throws -> RelayTrack.Hearing {
@@ -152,14 +187,9 @@ private struct Walk {
     private var track = RelayTrack()
     /// What is in the file of the app.
     private var file: Data
-    /// Requests written down that no channel has taken yet. In memory only.
+    /// Requests on their way: written down, and no channel said yet whether it took them. In memory only.
     private var outgoing: [RelayMessage] = []
     private var asked = 0
-    /// Requests that a channel took.
-    private var left: Set<String> = []
-    private var forgotten: Set<String> = []
-    /// Stopped before any channel took them. Nothing waits for their end.
-    private var stoppedUnsent: Set<String> = []
     /// How often the person was told of each question.
     private var told: [String: Int] = [:]
     private var looking = true
@@ -181,19 +211,20 @@ private struct Walk {
 
     mutating func step() throws {
         let (before, launchesBefore) = (track.runs, launches)
-        switch dice.roll(17) {
-        case 0 where asked < 3: try ask()
+        switch dice.roll(18) {
+        case 0 where asked < 3 && looking: try ask()
         case 1, 2: try send()
-        case 3 where dice.chance(40): try stop()
-        case 4: try answer()
-        case 5: try postPending()
-        case 6: try comeAndGo()
-        case 7, 8, 9: try hearAny()
-        case 10, 11: try macReceivesAny()
-        case 12, 13: macWorks()
-        case 14 where dice.chance(40): try restartPhone()
-        case 15 where dice.chance(15): try restartMac()
-        case 16: now += Double(dice.roll(400))
+        case 3 where looking: try tryAgain()
+        case 4 where dice.chance(40): try stop()
+        case 5: try answer()
+        case 6: try postPending()
+        case 7: try comeAndGo()
+        case 8, 9, 10: try hearAny()
+        case 11, 12: try macReceivesAny()
+        case 13, 14: macWorks()
+        case 15 where !looking && dice.chance(40): try restartPhone()
+        case 16 where dice.chance(15): try restartMac()
+        case 17: now += Double(dice.roll(400))
         default: break
         }
         for (request, run) in before {
@@ -203,17 +234,38 @@ private struct Walk {
                 #expect(now.revision ?? 0 >= run.revision ?? 0, "an older report counted")
             }
         }
-        for (request, run) in track.runs where run.isSettled && turns[request] != nil {
-            #expect(stoppedUnsent.contains(request), "\(request) counts as over while the Mac answers it")
+        // What waits behind a run in its chat goes when it is settled.
+        for (request, run) in track.runs where run.isSettled {
+            #expect(turns[request] == nil, "\(request) counts as over while the Mac answers it")
         }
     }
 
-    /// Everything arrives, and the Mac finishes what runs.
+    /// Everything arrives, sometimes late, and the Mac finishes what runs.
     mutating func settle() throws {
+        if dice.chance(50) { now += RelayLedger.patience }
+        for message in outgoing { try take(message) }
+        outgoing = []
         try postPending()
-        for message in box.shuffled(using: &dice) + box.shuffled(using: &dice) where message.to == Self.mac {
-            try macReceives(message)
+        try macReceivesAll()
+
+        if let said = newestSaid[Self.mac] { #expect(presence == said, "the Mac does not know the newest") }
+        if looking {
+            #expect(presence?.state != .away, "the Mac holds back what a person who looks waits for")
+        } else if turns.keys.contains(where: { track.runs[$0] != nil }) {
+            #expect(presence?.state == .away, "the Mac sends everything to a phone that nobody looks at")
         }
+
+        // The person comes back, and tries again or stops what was not sent.
+        if !looking { try comeAndGo() }
+        for (request, run) in track.runs.sorted(by: { $0.key < $1.key }) where run.state == .unsent {
+            if now.timeIntervalSince(run.sent) <= RelayLedger.patience, dice.chance(50) {
+                track.ask(request, to: Self.mac, in: nil, sent: run.sent)
+                try take(self.request(request, sent: run.sent))
+            } else if let message = track.stop(request, from: Self.phone, now: now) {
+                try post(message)
+            }
+        }
+        try macReceivesAll()
         for request in turns.keys.sorted() {
             if let question = turns[request]?.question {
                 _ = ledger.permits(RelayPermit(request: request, question: question, answer: .deny))
@@ -222,53 +274,68 @@ private struct Walk {
         }
         for message in box.shuffled(using: &dice) where message.to == Self.phone { try hear(message) }
 
-        for request in left.subtracting(forgotten) {
-            let run = track.runs[request]
-            #expect(run?.isOpen == false && run?.isSettled == true, "\(request) has no end on the phone: \(String(describing: run))")
+        // Every request that the phone wrote down ends, and the Mac's end is heard.
+        for (request, run) in track.runs {
+            #expect(!run.isOpen && run.isSettled, "\(request) has no end on the phone: \(run)")
         }
         #expect(starts.values.allSatisfy { $0 <= 1 }, "a request ran twice")
-        if let said = newestSaid[Self.mac] { #expect(presence == said, "the Mac does not know the newest") }
-        let swept = track.sweep(now: now + RelayTrack.memory + RelayLedger.patience + 1)
-        #expect(Set(swept).isDisjoint(with: left.subtracting(forgotten)) && !track.hasOpenRuns)
+        #expect(track.sweep(now: now + RelayTrack.memory + 1).isEmpty && track.runs.isEmpty && track.outbox.isEmpty)
     }
 
     // MARK: - The phone
 
     private mutating func save() throws { file = try JSONEncoder().encode(track) }
 
+    private func request(_ id: String, sent: Date) -> RelayMessage {
+        RelayMessage(id: id, from: Self.phone, to: Self.mac, sent: sent, body: .ask(RelayQuestion(text: "?")))
+    }
+
+    /// The person asks.
     private mutating func ask() throws {
         asked += 1
-        let message = RelayMessage(id: "r\(asked)", from: Self.phone, to: Self.mac, sent: now, body: .ask(RelayQuestion(text: "?")))
+        let message = request("r\(asked)", sent: now)
         track.ask(message.id, to: Self.mac, in: nil, sent: now)
         try save()
         outgoing.append(message)
     }
 
-    /// Both channels fail now and then, and iCloud may have saved the message all the same.
+    /// A channel takes a request on its way, or neither does and iCloud may have saved it all the same.
     private mutating func send() throws {
         guard !outgoing.isEmpty else { return }
-        let index = dice.roll(outgoing.count)
-        let message = outgoing[index]
-        if track.runs[message.id]?.state == .unsent {
-            guard now.timeIntervalSince(message.sent) <= RelayLedger.patience else {
-                // Try Again makes a new request.
-                track.forget(message.id)
-                forgotten.insert(message.id)
-                outgoing.remove(at: index)
-                return try save()
-            }
-            track.ask(message.id, to: Self.mac, in: nil, sent: message.sent)
-            try save()
-        }
-        if dice.chance(75) {
-            outgoing.remove(at: index)
-        } else {
+        let message = outgoing.remove(at: dice.roll(outgoing.count))
+        guard dice.chance(75) else {
             track.couldNotSend(message.id)
             try save()
-            guard dice.chance(20) else { return }
+            if dice.chance(20) { box.append(message) }
+            return
         }
         box.append(message)
-        left.insert(message.id)
+        track.sent(message.id)
+        // The app may end before its file says that the request left.
+        if !looking, dice.chance(15) { return try restartPhone() }
+        try save()
+    }
+
+    private mutating func take(_ message: RelayMessage) throws {
+        box.append(message)
+        track.sent(message.id)
+        try save()
+    }
+
+    /// The person tries again a request that was not sent: with the same id while it may still run, and
+    /// after that as a new request.
+    private mutating func tryAgain() throws {
+        let unsent = track.runs.filter { $0.value.state == .unsent }.keys.sorted()
+        guard !unsent.isEmpty else { return }
+        let request = unsent[dice.roll(unsent.count)]
+        guard let sent = track.runs[request]?.sent else { return }
+        if now.timeIntervalSince(sent) <= RelayLedger.patience {
+            track.ask(request, to: Self.mac, in: nil, sent: sent)
+            outgoing.append(self.request(request, sent: sent))
+        } else {
+            track.forget(request)
+        }
+        try save()
     }
 
     private mutating func someRequest() -> String? {
@@ -277,9 +344,7 @@ private struct Walk {
     }
 
     private mutating func stop() throws {
-        guard let request = someRequest() else { return }
-        if track.runs[request]?.state == .unsent { stoppedUnsent.insert(request) }
-        guard let message = track.stop(request, from: Self.phone, now: now) else { return }
+        guard let request = someRequest(), let message = track.stop(request, from: Self.phone, now: now) else { return }
         try save()
         if dice.chance(60) { try post(message) }
     }
@@ -313,7 +378,7 @@ private struct Walk {
     }
 
     private mutating func comeAndGo() throws {
-        guard looking ? leaves < 2 : true else { return }
+        guard looking ? leaves < 4 : true else { return }
         if looking { leaves += 1 }
         looking.toggle()
         let messages = track.presence(looking ? .looking : .away, from: Self.phone, now: now)
@@ -330,7 +395,7 @@ private struct Walk {
         guard !reports.isEmpty else { return }
         try hear(reports[dice.roll(reports.count)])
         // Right after a report is the worst time for the app to end.
-        if dice.chance(10) { try restartPhone() }
+        if !looking, dice.chance(10) { try restartPhone() }
     }
 
     private mutating func hear(_ message: RelayMessage) throws {
@@ -345,12 +410,12 @@ private struct Walk {
         if hearing.isChanged { try save() }
     }
 
-    /// The system ends the app. It starts again from its file, in the background.
+    /// The system ends the app, in the background. It starts again from its file, and the requests on
+    /// their way are lost with its memory.
     private mutating func restartPhone() throws {
         track = try JSONDecoder().decode(RelayTrack.self, from: file)
         launches += 1
         outgoing = []
-        looking = false
         try postPending()
     }
 
@@ -360,6 +425,13 @@ private struct Walk {
         let messages = box.filter { $0.to == Self.mac }
         guard !messages.isEmpty else { return }
         try macReceives(messages[dice.roll(messages.count)])
+    }
+
+    /// Every message comes, in any order, and again.
+    private mutating func macReceivesAll() throws {
+        for message in box.shuffled(using: &dice) + box.shuffled(using: &dice) where message.to == Self.mac {
+            try macReceives(message)
+        }
     }
 
     private mutating func macReceives(_ message: RelayMessage) throws {
