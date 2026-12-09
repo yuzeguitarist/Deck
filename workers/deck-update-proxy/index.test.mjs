@@ -26,6 +26,15 @@ function request(path, headers = {}) {
   return worker.fetch(new Request(origin + path, { headers }), env, {});
 }
 
+test("only reading requests are answered", async (t) => {
+  const fetch = installBindings(t, async () => assert.fail("asked GitHub"));
+  for (const [method, status] of [["GET", 200], ["HEAD", 200], ["POST", 405], ["DELETE", 405]]) {
+    const response = await worker.fetch(new Request(origin + "/healthz", { method }), env, {});
+    assert.equal(response.status, status, method);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("release hash selects the configured asset and preserves its release identity", async (t) => {
   const sha = "0123456789abcdef".repeat(4);
   const fetch = installBindings(t, async (url) => {
