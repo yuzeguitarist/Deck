@@ -91,8 +91,13 @@ Tick ==
 ------------------------------------------------------------------------------
 (* The phone *)
 
-(* A request that is sent again has the same id and the same time. *)
-Request(r) == [kind |-> "ask", r |-> r, at |-> asked[r]]
+(* Whoever receives a copy dates it by the older of the time sealed in it, *)
+(* when the person asked, and the time that its channel gives: iCloud the  *)
+(* first save of the record, which Try Again does not save again, and the  *)
+(* nearby link the arrival. So a copy that Try Again sends has the same id *)
+(* and the same time. Only in the mistake does a copy have the time when it *)
+(* left, as when Try Again saved the record again.                         *)
+Request(r) == [kind |-> "ask", r |-> r, at |-> IF Bug = "channel-dates" THEN now ELSE asked[r]]
 
 (* The person asks. The request is written down before it leaves. *)
 Ask(r) ==

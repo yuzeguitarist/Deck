@@ -538,7 +538,7 @@ public actor NearbyLink: RelayChannel {
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
             if try await exchange.receive(documents, place: place) { await push() }
         case .relay(let number, let message):
-            await receive(.relay(message.sent(at: Date())))
+            await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
         case .received(let number): await connection.wasReceived(number)
         case .askForBlob(let number, let blob, let offset): await exchange.give(blob, number: number, from: offset)

@@ -180,7 +180,8 @@ private struct Walk {
 
     private var dice: Dice
     private var now = Date(timeIntervalSince1970: 1_000_000)
-    /// Every message that a channel took. Any of them can come again, at any time.
+    /// Every message that a channel took. Any of them can come again, at any time. A copy of a request
+    /// has the date that the Mac gives it.
     private var box: [RelayMessage] = []
 
     // The phone
@@ -190,6 +191,8 @@ private struct Walk {
     /// Requests on their way: written down, and no channel said yet whether it took them. In memory only.
     private var outgoing: [RelayMessage] = []
     private var asked = 0
+    /// When the person asked each request.
+    private var askedAt: [String: Date] = [:]
     /// How often the person was told of each question.
     private var told: [String: Int] = [:]
     private var looking = true
@@ -294,6 +297,7 @@ private struct Walk {
     private mutating func ask() throws {
         asked += 1
         let message = request("r\(asked)", sent: now)
+        askedAt[message.id] = now
         track.ask(message.id, to: Self.mac, in: nil, sent: now)
         try save()
         outgoing.append(message)
@@ -306,10 +310,10 @@ private struct Walk {
         guard dice.chance(75) else {
             track.couldNotSend(message.id)
             try save()
-            if dice.chance(20) { box.append(message) }
+            if dice.chance(20) { carry(message) }
             return
         }
-        box.append(message)
+        carry(message)
         track.sent(message.id)
         // The app may end before its file says that the request left.
         if !looking, dice.chance(15) { return try restartPhone() }
@@ -317,9 +321,15 @@ private struct Walk {
     }
 
     private mutating func take(_ message: RelayMessage) throws {
-        box.append(message)
+        carry(message)
         track.sent(message.id)
         try save()
+    }
+
+    /// A channel takes a copy now, and the Mac dates it as a channel does: also a copy that Try Again
+    /// sent, long after the person asked.
+    private mutating func carry(_ message: RelayMessage) {
+        box.append(message.received(at: now))
     }
 
     /// The person tries again a request that was not sent: with the same id while it may still run, and
@@ -439,6 +449,8 @@ private struct Walk {
         case .ask:
             switch ledger.accept(message.id, sent: message.sent, now: now) {
             case .start:
+                let asked = askedAt[message.id] ?? .distantPast
+                #expect(now.timeIntervalSince(asked) <= RelayLedger.patience, "\(message.id) started late")
                 turns[message.id] = Turn()
                 starts[message.id, default: 0] += 1
                 report(message.id, .running)

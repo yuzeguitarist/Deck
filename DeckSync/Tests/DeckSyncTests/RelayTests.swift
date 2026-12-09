@@ -98,15 +98,36 @@ struct RelayTests {
         #expect(CloudRelay.dateTolerance + RelayLedger.patience < RelayLedger.memory)
     }
 
-    /// Whoever receives a message says when it was sent. The clock of the phone does not count.
+    /// Whoever receives a message says when it was sent. A clock of the phone that is ahead does not
+    /// count, and one that is behind makes a request older, never younger.
     @Test(arguments: [-3600.0, -660, 660, 3600])
-    func aWrongClockOnThePhoneDecidesNothing(error: TimeInterval) {
+    func aWrongClockOnThePhoneNeverMakesARequestYounger(error: TimeInterval) {
         let now = Date()
         var ledger = RelayLedger()
-        let fresh = RelayMessage(id: "fresh", from: "phone", to: "mac", sent: now + error, body: .stop(request: "")).sent(at: now)
-        let late = RelayMessage(id: "late", from: "phone", to: "mac", sent: now + error, body: .stop(request: "")).sent(at: now - 900)
+        let fresh = RelayMessage(id: "fresh", from: "phone", to: "mac", sent: now + error, body: .stop(request: "")).received(at: now)
+        let late = RelayMessage(id: "late", from: "phone", to: "mac", sent: now + error, body: .stop(request: "")).received(at: now - 900)
         let (first, second) = (ledger.accept(fresh.id, sent: fresh.sent, now: now), ledger.accept(late.id, sent: late.sent, now: now))
-        #expect(first == .start)
+        #expect(first == (error > 0 ? .start : .end(.expired)))
         #expect(second == .end(.expired))
+    }
+
+    /// Relay-bug-channel-dates: Try Again sends the request again nine minutes after the person asked,
+    /// and the channel dates that copy by when it left. It is as old as the request all the same, so a
+    /// Mac that wakes up two minutes later does not start it.
+    @Test func aRequestThatIsTriedAgainIsAsOldAsWhenThePersonAsked() {
+        let asked = Date()
+        var (track, ledger) = (RelayTrack(), RelayLedger())
+        let request = RelayMessage(id: "r", from: "phone", to: "mac", sent: asked, body: .ask(RelayQuestion(text: "?")))
+        track.ask(request.id, to: "mac", in: nil, sent: request.sent)
+        track.couldNotSend(request.id)
+        track.ask(request.id, to: "mac", in: nil, sent: request.sent)
+        track.sent(request.id)
+        let copy = request.received(at: asked + 540)
+        #expect(copy.sent == asked && track.runs["r"]?.sent == asked)
+        #expect(ledger.accept(copy.id, sent: copy.sent, now: asked + 660) == .end(.expired))
+        // In iCloud the copy that Try Again sends finds the first one, and does not save it again.
+        #expect(CloudRelay.savePolicy(of: request) == .ifServerRecordUnchanged)
+        let report = RelayMessage(from: "mac", to: "phone", body: .report(RelayReport(request: "r")))
+        #expect(CloudRelay.savePolicy(of: report) == .allKeys)
     }
 }

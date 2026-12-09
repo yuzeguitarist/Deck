@@ -46,24 +46,36 @@ public actor CloudRelay: RelayChannel {
         return sealer.name(of: DocumentKey(.device, slot))
     }
 
+    /// A report or a desk takes the place of the one before. Any other message is saved once: the other
+    /// device dates it by its first save, and a copy that is sent again, as by Try Again, finds it there.
+    static func savePolicy(of message: RelayMessage) -> CKModifyRecordsOperation.RecordSavePolicy {
+        switch message.body {
+        case .report, .desk: .allKeys
+        default: .ifServerRecordUnchanged
+        }
+    }
+
     public func send(_ message: RelayMessage) async throws {
         let name = name(of: message)
         let record = CKRecord(recordType: Self.recordType, recordID: CKRecord.ID(recordName: name, zoneID: zoneID))
         record["body"] = try sealer.seal(JSONEncoder().encode(message), as: name, for: .relay)
+        let policy = Self.savePolicy(of: message)
         do {
-            try await save(record)
+            try await save(record, policy)
         } catch let error as CKError where error.code == .zoneNotFound {
             _ = try await database.save(CKRecordZone(zoneID: zoneID))
-            try await save(record)
+            try await save(record, policy)
+        } catch let error as CKError where error.code == .serverRecordChanged {
+            // iCloud has the message already: an earlier copy was saved, also when that call failed.
         }
     }
 
-    private func save(_ record: CKRecord) async throws {
+    private func save(_ record: CKRecord, _ policy: CKModifyRecordsOperation.RecordSavePolicy) async throws {
         let configuration = CKOperation.Configuration()
         configuration.qualityOfService = .userInitiated
         configuration.timeoutIntervalForRequest = 15
         try await database.configuredWith(configuration: configuration) { database in
-            let (results, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+            let (results, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: policy)
             _ = try results[record.recordID]?.get()
         }
     }
@@ -115,7 +127,7 @@ public actor CloudRelay: RelayChannel {
         // The date of iCloud is not sealed. One that is far from the sealed date is not believed: the
         // ledger may have forgotten the request by then.
         guard abs(date.timeIntervalSince(message.sent)) < Self.dateTolerance else { return nil }
-        return message.sent(at: date)
+        return message.received(at: date)
     }
 
     /// Removes messages of the past days. The Mac does this now and then.
