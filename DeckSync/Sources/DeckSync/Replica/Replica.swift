@@ -525,6 +525,13 @@ public actor Replica {
         try database.first("SELECT TOTAL(size - size * done / MAX(parts, 1)) FROM sync_blobs WHERE action = 1") { Int($0.double(0)) } ?? 0
     }
 
+    /// Whether `blobTasks` holds every original that iCloud lacks and that this device has to send: no document waits to
+    /// be sent, and the originals were looked for in iCloud since the key or its suite changed. Until then a copy that
+    /// came from another device may be the only one.
+    public func knowsUnsentBlobs() throws -> Bool {
+        try unsentNames(.later, limit: 1).isEmpty && state("cloud.checked-blobs") != nil
+    }
+
     /// iCloud has the parts of an upload up to `count`. Counts only when the task is still the same and nothing
     /// else was counted meanwhile.
     ///

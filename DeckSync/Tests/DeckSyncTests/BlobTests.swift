@@ -338,6 +338,24 @@ struct BlobTests {
         #expect(try await replica.blobBytesLeft() == 0)
     }
 
+    /// Upload tasks name all originals that iCloud lacks only once the documents are sent and the originals were looked
+    /// for. A new key makes both untrue again.
+    @Test func unsentOriginalsAreKnownAfterTheDocumentsAndTheCheck() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(sealer)
+        try await replica.edit { try $0.write(Self.picture(at: 1), copied: true) }
+        try await replica.setState("cloud.checked-blobs", Data([1]))
+        #expect(try await !replica.knowsUnsentBlobs())
+        let sent = try #require(try await replica.outgoing(sealer.name(of: Self.key)))
+        try await replica.confirm(sent, base: Data([1]))
+        // The upload still waits, and it is among the tasks.
+        #expect(try await replica.knowsUnsentBlobs())
+        #expect(try await replica.blobTasks().map(\.blob.id) == [Self.id])
+        try await replica.adopt(Sealer(key: VaultKey()))
+        #expect(try await !replica.knowsUnsentBlobs())
+    }
+
     /// A record that could not be looked up is not taken to be in iCloud. The search ends without an answer,
     /// so it is not marked as done and starts again later.
     @Test func aLookupThatFailedIsNoAnswer() throws {
