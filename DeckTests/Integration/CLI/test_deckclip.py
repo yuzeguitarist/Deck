@@ -661,6 +661,15 @@ class Terminal:
                 raise AssertionError(f"no {text!r} in:\n{self.text[-3000:]}")
         self.output = b""
 
+    def wait_until(self, is_done, seconds=20):
+        """Reads what deckclip draws until `is_done()`. While what it drew is not read, deckclip stops and
+        sends nothing to Deck."""
+        until = time.monotonic() + seconds
+        while not is_done():
+            if time.monotonic() > until:
+                raise AssertionError("it did not happen, deckclip shows:\n" + self.text[-3000:])
+            self.read(0.1)
+
     def read(self, seconds):
         if select.select([self.terminal], [], [], seconds)[0]:
             try:
@@ -721,10 +730,7 @@ class Chatting(unittest.TestCase):
         # Before there is an answer the message comes back to be changed.
         chat.type("think 5\r")
         # Once it is saved: Deck may still be starting the answer.
-        for _ in range(30):
-            if deckclip("chats", "show", "--json")["messages"][-1]["text"] == "think 5":
-                break
-            time.sleep(0.1)
+        chat.wait_until(lambda: deckclip("chats", "show", "--json")["messages"][-1]["text"] == "think 5")
         chat.type("\x1b")
         chat.wait_for("Edit message")
         chat.type("\x1b")
