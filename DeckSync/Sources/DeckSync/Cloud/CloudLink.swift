@@ -362,7 +362,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     ///   old key and is not among the devices that the person sees. For `automatic` it does not count.
     public func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
         guard new != mode else { return }
-        try await vault.ask(for: new, guests: await near?.guests(among: devices) ?? VaultGuests())
+        try await vault.ask(for: new, guests: await Self.guests(of: near, among: devices))
         // The key may be a new one now.
         trust.doubt()
         guard let standing = try? await vault.check() else { return }
@@ -374,9 +374,16 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Those of the devices that would get the new key of `pairedOnly` without a code: the ones that the link for
     /// nearby devices knows. Without that link, none of them.
-    public func keyGuests(among devices: Set<String>) async -> Set<String> {
-        guard let near else { return [] }
-        return Set(await near.guests(among: devices).devices.keys)
+    public func keyGuests(among devices: Set<String>) async -> Set<String> { await Self.keyGuests(of: near, among: devices) }
+
+    /// The rule of `keyGuests`, apart from iCloud.
+    static func keyGuests(of near: NearbyLink?, among devices: Set<String>) async -> Set<String> {
+        Set(await guests(of: near, among: devices).devices.keys)
+    }
+
+    /// Who gets the new key in `setMode`.
+    private static func guests(of near: NearbyLink?, among devices: Set<String>) async -> VaultGuests {
+        await near?.guests(among: devices) ?? VaultGuests()
     }
 
     /// The mode that the person has chosen and that does not count yet.

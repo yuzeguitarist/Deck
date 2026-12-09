@@ -106,17 +106,19 @@ struct VaultLinkTests {
         for device in [mac, other, tablet] { await device.link.stop() }
     }
 
-    /// Only a device that this one has met gets the new key without a code. CloudLink.keyGuests says so before
-    /// the person changes the mode.
+    /// Only a device that this one has met gets the new key without a code, and none without the link for nearby
+    /// devices. CloudLink.keyGuests says so before the person changes the mode.
     @Test func aDeviceThatWasNeverMetIsNoGuest() async throws {
         let room = Room()
         let (mac, phone) = (try Device("mac", 1, in: room, ways: [.network]), try Device("phone", 2, in: room, model: .phone, ways: [.network]))
         let (onMac, onPhone) = (Taken(), Taken())
         await mac.link.setVault(vault(old, onMac))
         await phone.link.setVault(vault(old, onPhone))
-        #expect(await phone.link.guests(among: ["mac", "tablet"]).devices.isEmpty)
+        #expect(await CloudLink.keyGuests(of: phone.link, among: ["mac", "tablet"]).isEmpty)
         try await meet(mac, phone)
-        #expect(await Set(phone.link.guests(among: ["mac", "tablet"]).devices.keys) == ["mac"])
+        #expect(await CloudLink.keyGuests(of: phone.link, among: ["mac", "tablet"]) == ["mac"])
+        #expect(await CloudLink.keyGuests(of: phone.link, among: ["tablet"]).isEmpty)
+        #expect(await CloudLink.keyGuests(of: nil, among: ["mac", "tablet"]).isEmpty)
         await mac.link.stop()
         await phone.link.stop()
     }
