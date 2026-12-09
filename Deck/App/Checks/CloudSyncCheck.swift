@@ -302,8 +302,8 @@ final class CloudSyncCheck {
         try await expect(try await outbox().isEmpty, "a clip from the phone came back as an echo")
 
         let shown = store.items.first { $0.uniqueId == id }
-        // The clock of the phone is a minute ahead.
-        let later = Date().addingTimeInterval(60)
+        // The clock of the phone is a few seconds ahead.
+        let later = Date().addingTimeInterval(5)
         try await phone.edit(at: later) {
             try $0.rename(DocumentKey(.clip, id), to: "Renamed")
             try $0.move(DocumentKey(.clip, id), to: "work")
@@ -563,6 +563,8 @@ final class CloudSyncCheck {
     /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
     /// before, but not one that is copied afterwards, here or on the phone.
     private func clearing() async throws {
+        // Clearing compares its time of day with when clips were last changed, so the clocks have to agree.
+        try await waitForTimeOfDay()
         let removed = try await save("removed by upkeep before clearing", age: 1)
         try await settle()
         await store.deleteItemById(id: try await row(removed)?.id ?? 0, isUpkeep: true)
@@ -572,6 +574,8 @@ final class CloudSyncCheck {
         _ = store.clearHistoryAndReset()
         try await save("copied after clearing", age: 0)
         _ = try await phoneCopies("copied on the phone after clearing", age: 0)
+        // The clip of the phone reaches this Mac before the clearing is sent.
+        try await exchange()
         try await settle()
         let left: Set = ["copied after clearing", "copied on the phone after clearing"]
         try await expect(try await phone.document(DocumentKey(.clip, removed))?.isAlive == false, "a clip that upkeep took is still on the phone after clearing")
@@ -804,6 +808,19 @@ final class CloudSyncCheck {
     private func runHistory() async {
         await history.run()
         while await history.isRunning { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// Waits until the time of day is past the newest stamp in the documents of both devices, which the
+    /// phone put ahead in `receiving`, so that what they do next is stamped with the time of day.
+    private func waitForTimeOfDay() async throws {
+        var newest = Stamp.zero
+        for replica in [mac, phone] {
+            for kind in DocumentKey.Kind.allCases {
+                for (_, document) in try await replica.documents(kind) { newest = max(newest, document.newest) }
+            }
+        }
+        let ahead = Int64(newest.milliseconds) - Int64(Date().timeIntervalSince1970 * 1000)
+        if ahead >= 0 { try await Task.sleep(for: .milliseconds(ahead + 1)) }
     }
 
     /// Nothing is left to do, and looking again does nothing.
