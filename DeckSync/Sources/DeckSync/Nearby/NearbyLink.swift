@@ -342,12 +342,14 @@ public actor NearbyLink: RelayChannel {
     }
 
     /// The Macs to look for. On a Mac also the devices that it has met and that have not said yet what they are:
-    /// two Macs that joined with a code have no profile of each other until they are connected.
+    /// two Macs that joined with a code have no profile of each other until they are connected. A device whose
+    /// profile was deleted, or is gone, said it once and is not looked for.
     private func knownMacs() async throws -> Set<String> {
-        let profiles = try await replica.documents(.device).compactMap { DeviceProfile(id: $0.0.id, $0.1) }
+        let documents = try await replica.documents(.device)
+        let profiles = documents.compactMap { DeviceProfile(id: $0.0.id, $0.1) }
         let macs = profiles.filter { $0.model == .mac && $0.id != device && $0.seen.timeIntervalSinceNow > -Self.memory }.map(\.id)
         guard model == .mac, let known else { return Set(macs) }
-        let described = Set(profiles.map(\.id))
+        let described = Set(documents.map(\.0.id)).union(try await replica.goneIDs(.device))
         let met = known.entries.filter { id, entry in
             !described.contains(id) && id != device && entry.agreed.timeIntervalSinceNow > -Self.memory
         }

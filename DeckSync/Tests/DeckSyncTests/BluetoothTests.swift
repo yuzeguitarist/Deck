@@ -125,6 +125,36 @@ struct BluetoothTests {
         for mac in macs { await mac.device.link.stop() }
     }
 
+    /// A Mac that met another stops looking for it once its profile is deleted, as when it leaves, and also once
+    /// the record of the delete is gone.
+    @Test func aMacDoesNotLookForAMacWhoseProfileWasDeleted() async throws {
+        let ether = Ether()
+        let macs = [try member("mac 1", 1, .mac, ether, nil), try member("mac 2", 2, .mac, ether, nil)]
+        try await introduce(macs)
+        for mac in macs { try await mac.device.link.start() }
+        #expect(try await macs[1].device.link.join(macs[0].device.link.makeOffer()) == "mac 1")
+        let profile = DocumentKey(.device, "mac 2")
+        try await macs[1].device.replica.edit { try $0.delete(profile) }
+        await macs[1].device.link.push()
+        #expect(try await eventually { try await macs[0].device.replica.document(profile)?.isAlive == false })
+        await macs[1].device.link.stop()
+        #expect(try await eventually { await macs[0].device.log.peers.isEmpty })
+        var scans = macs[0].radio.scans
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(macs[0].radio.scans == scans && !macs[0].radio.isScanning)
+
+        let (replica, sealer) = (macs[0].device.replica, Sealer(key: VaultKey()))
+        try await replica.adopt(sealer)
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        try await replica.gone([sealer.name(of: profile)])
+        #expect(try await replica.goneIDs(.device) == ["mac 2"])
+        scans = macs[0].radio.scans
+        await macs[0].device.link.reconnect()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(macs[0].radio.scans == scans && !macs[0].radio.isScanning)
+        await macs[0].device.link.stop()
+    }
+
     @Test func aMacLooksForOthersWithPausesAndOnlyIfThereAreSome() async throws {
         let (ether, key) = (Ether(), VaultKey())
         let mac = try member("mac", 1, .mac, ether, key)
