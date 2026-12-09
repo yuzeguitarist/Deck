@@ -116,12 +116,8 @@ final class RemoteAIService {
         // After a launch the messages of a whole day come again.
         let isRecent = message.sent.timeIntervalSinceNow > -RelayLedger.patience
         switch message.body {
-        case .ask(let question):
-            if isRecent { looks(at: message.from) }
-            take(question, from: message)
-        case .open(let chat):
-            if isRecent { looks(at: message.from) }
-            Task { await show(chat, for: message) }
+        case .ask(let question): take(question, from: message)
+        case .open(let chat): Task { await show(chat, for: message) }
         case .permit(let permit):
             guard requests?.ledger.permits(permit) == true else { return }
             turns[permit.request]?.answer(permit.question, with: AIToolApproval(permit.answer))
@@ -172,23 +168,14 @@ final class RemoteAIService {
         presence[device]?.state == .away
     }
 
-    /// Notice in Spec/Relay.tla: messages come in any order, so only a newer one counts.
+    /// Notice in Spec/Relay.tla: messages come in any order, so only a newer one counts. Nothing else
+    /// tells whether somebody looks, not even a question: it may have been sent before the newest of
+    /// these. The phone tells every Mac that it told that nobody looks when somebody does again.
     private func notice(_ said: RelayPresence, from device: String) {
         guard said.isNewer(than: presence[device]) else { return }
         let wasAway = isAway(device)
         presence[device] = said
         if wasAway, said.state == .looking { reportAll(to: device) }
-    }
-
-    /// A question or a chat is asked for by somebody who looks. A device says nothing about presence to
-    /// a Mac that answers none of its requests, so a new one may come after it said that nobody looks.
-    /// The number stays, so that older messages about presence still do not count. Stops and answers
-    /// do not count: they are about a request that runs, and the phone can send them again from a wake
-    /// in the background.
-    private func looks(at device: String) {
-        guard isAway(device) else { return }
-        presence[device]?.state = .looking
-        reportAll(to: device)
     }
 
     /// The answers for a device report what they held back.

@@ -14,7 +14,7 @@ extension RemoteAICheck {
         let request = phone.ask(
             "Delete it", .text("I look for it. "), .hold, .text("Here it is."), .hold, .call(deletion(of: clip)), .hold, .text("Deleted."), .hold,
             .text(" Done"), .hold, .text("."))
-        // Somebody who asks looks.
+        // Until the phone says otherwise, somebody looks.
         try await wait("the words") { phone.texts(request) == ["I look for it."] }
         phone.post(.presence(RelayPresence(.away, number: 2)))
         var count = phone.reports[request]?.count ?? 0
@@ -47,19 +47,33 @@ extension RemoteAICheck {
         expect(phone.reports[request]?.count == count, "words went to a phone that nobody looks at after an answer")
         expect(await !hasClip(clip), "an allowed deletion did not happen")
 
-        // Somebody who opens a chat looks. Older messages about presence still do not count.
+        // A chat that the phone opens is no sign that somebody looks either: the message may be older than
+        // the one that said that nobody does. Only the phone's word counts.
         _ = try await phone.end(of: phone.post(.open(chat: phone.report(request)?.chat ?? "")))
+        try await pause(150)
+        expect(phone.reports[request]?.count == count, "words went to a phone that nobody looks at after it opened a chat")
+        phone.post(.presence(RelayPresence(.looking, number: 5)))
         try await wait("what was held back") { phone.texts(request).last == "Deleted." }
         phone.post(.presence(RelayPresence(.away, number: 4)))
         model.goOn()
         try await wait("the words after an older message about presence") { phone.texts(request).last == "Deleted. Done" }
 
         // The end goes out while nobody looks.
-        phone.post(.presence(RelayPresence(.away, number: 5)))
+        phone.post(.presence(RelayPresence(.away, number: 6)))
         count = phone.reports[request]?.count ?? 0
         model.goOn()
         let end = try await phone.end(of: request)
         expect(end.state == .done && phone.texts(request).last == "Deleted. Done." && phone.reports[request]?.count == count + 1, "the end is \(end)")
+
+        // A question that the phone asks is no sign that somebody looks either.
+        let next = phone.ask("Anything else?", .text("Nothing"), .hold, .text(" else."))
+        try await wait("the model") { model.isHolding }
+        try await pause(150)
+        expect(phone.reports[next] == nil, "words went to a phone that nobody looks at after it asked")
+        phone.post(.presence(RelayPresence(.looking, number: 7)))
+        try await wait("what was held back") { phone.texts(next) == ["Nothing"] }
+        model.goOn()
+        expect(try await phone.end(of: next).state == .done, "the second question did not end")
 
         // Nobody answers: the question goes after its time, and the phone is told so.
         let quick = Phone(approval: .milliseconds(300))
