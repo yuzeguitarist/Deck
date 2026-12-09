@@ -85,4 +85,14 @@ struct ReceivedFilesTests {
         #expect(FileManager.default.fileExists(atPath: received.folder(of: "new").path))
         #expect(!FileManager.default.fileExists(atPath: received.folder(of: "old").path))
     }
+
+    @Test("A file from another device moves with the storage folder, and nothing else does")
+    func moves() {
+        let (old, new) = ("/Library/Application Support/Deck", "/Volumes/Disk/Deck")
+        #expect(ReceivedFiles.moved(old + "/Received/abc/Trip.mov", from: old, to: new) == new + "/Received/abc/Trip.mov")
+        #expect(ReceivedFiles.moved(old + "/LANReceived/t1/Notes.pdf", from: old + "/", to: new) == new + "/LANReceived/t1/Notes.pdf")
+        #expect(ReceivedFiles.moved(old + "/Blobs/abc", from: old, to: new) == nil)
+        #expect(ReceivedFiles.moved("/Volumes/Disk/Received/abc/x", from: old, to: new) == nil)
+        #expect(ReceivedFiles.moved(old + "/Received", from: old, to: new) == nil)
+    }
 }

@@ -24,6 +24,30 @@ extension DeckSQLManager {
         ReceivedFiles(storage: storage.path).remove(gone)
     }
 
+    /// Points file clips at the copies of their files from other devices, after the storage folder was copied from
+    /// `oldStorage` to `newStorage`. It works on the copied database file before the history opens it.
+    static func moveReceivedPaths(inDatabaseAt path: String, from oldStorage: String, to newStorage: String) {
+        do {
+            let db = try Connection(path)
+            let table = Table("ClipboardHistory")
+            try db.transaction {
+                let rows = Array(try db.prepare(table.select(Col.id, Col.data, Col.isEncrypted).filter(Col.type == PasteboardType.fileURL.rawValue)))
+                for row in rows {
+                    let (id, isEncrypted, stored) = (try row.get(Col.id), try row.get(Col.isEncrypted), try row.get(Col.data))
+                    guard let data = isEncrypted ? SecurityService.shared.decryptSilently(stored) : stored else { continue }
+                    let paths = ClipboardItem.parseClipboardFilePaths(String(decoding: data, as: UTF8.self)).map(ClipboardItem.normalizeFilePath)
+                    let moved = paths.map { ReceivedFiles.moved($0, from: oldStorage, to: newStorage) }
+                    guard moved.contains(where: { $0 != nil }) else { continue }
+                    let text = Data(zip(paths, moved).map { $1 ?? $0 }.joined(separator: "\n").utf8)
+                    guard let new = isEncrypted ? SecurityService.shared.encrypt(text) : text else { continue }
+                    try db.run(table.filter(Col.id == id).update(Col.data <- new))
+                }
+            }
+        } catch {
+            log.error("Failed to move the paths of received files: \(error)")
+        }
+    }
+
     /// Removes received files that no clip has had for a while: what was left when the app ended at a bad moment,
     /// or when a clip went in a way that leaves its file.
     nonisolated func sweepReceivedFiles() async {

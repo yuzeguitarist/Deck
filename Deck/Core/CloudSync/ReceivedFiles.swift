@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// as the path of its file, and the folder goes when the clip goes.
 nonisolated struct ReceivedFiles: Sendable {
     static let folderName = "Received"
+    /// The folders of files from other devices in the storage folder: those of sync, and those of LAN sharing.
+    static let folderNames = [folderName, "LANReceived"]
     /// A folder that no clip has is left this long, because its file may be on its way into the history.
     static let unclaimedAge: TimeInterval = 3600
 
@@ -80,6 +82,17 @@ nonisolated struct ReceivedFiles: Sendable {
     func isFile(_ path: String, of clipID: String) -> Bool {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         return !url.lastPathComponent.isEmpty && url.deletingLastPathComponent().path == folder(of: clipID).standardizedFileURL.path
+    }
+
+    /// Where a file among the files from other devices in `oldStorage` is after the storage folder was copied to
+    /// `newStorage`, or nil for any other file.
+    static func moved(_ path: String, from oldStorage: String, to newStorage: String) -> String? {
+        let (old, new) = (URL(fileURLWithPath: oldStorage).standardizedFileURL.path, URL(fileURLWithPath: newStorage).standardizedFileURL.path)
+        for folder in folderNames {
+            let prefix = old + "/" + folder + "/"
+            if path.hasPrefix(prefix) { return new + "/" + folder + "/" + path.dropFirst(prefix.count) }
+        }
+        return nil
     }
 
     /// Removes the folders of these clips.
