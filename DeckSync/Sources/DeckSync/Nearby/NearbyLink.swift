@@ -111,6 +111,8 @@ public actor NearbyLink: RelayChannel {
     private var offer: PairingOffer?
     private var offerEnd: Task<Void, Never>?
     private var joining: Joining?
+    /// The number of the guest whose join stored its key last.
+    private var joined: Data?
 
     /// - Parameters:
     ///   - device: The id of this device among the documents.
@@ -915,21 +917,30 @@ public actor NearbyLink: RelayChannel {
     /// This device has connected to the one that shows the code, or to somebody who knows it too.
     ///
     /// A join that is not wanted any more stores nothing and says nothing more. The host then meets nobody, as when
-    /// the connection ends.
+    /// the connection ends. Another connection of a join that stored its key gets the same key and only thanks.
     private func visit(_ connection: NearbyConnection, _ opened: NearbyHandshake.Opened) async throws -> String? {
         let deadline = close(connection, after: Self.joiningPatience)
         defer { deadline.cancel() }
         guard let joining else { throw ChannelError.closed }
         let host = try await introduce(connection, opened, isCaller: true, purpose: .guest(joining.code))
         // The host keeps the code for the first number that it hears.
-        guard isWanted(joining) else { throw ChannelError.closed }
+        guard isWanted(joining) || joined == joining.guest else { throw ChannelError.closed }
         try await connection.post(.join(guest: joining.guest))
         switch try await connection.next() {
         case .key(let key, let generation):
-            guard isWanted(joining) else { throw ChannelError.closed }
-            // Another connection to the same host may be on its way, and is told that the code was used.
-            self.joining = nil
             let secret = ChainSecret(root: opened.root, transcript: opened.session.transcript, suite: opened.suite, generation: generation)
+            // Another connection of this join stored the key. The host may not have heard its thanks, and remembers
+            // this connection when it hears them here.
+            if joined == joining.guest, key == pairedKey {
+                try known?.meet(host.device, host.identity, secret, key: key.id, at: Date())
+                try? await connection.post(.thanks)
+                _ = try? await connection.next()
+                return host.device
+            }
+            guard isWanted(joining) else { throw ChannelError.closed }
+            // The join is done. Another connection of it that is on its way only thanks, or the host refuses it once
+            // it has heard the thanks.
+            self.joining = nil
             do {
                 try secrets.write(SecretName.pairedKey, key.bytes)
                 try known?.meet(host.device, host.identity, secret, key: key.id, at: Date())
@@ -937,6 +948,7 @@ public actor NearbyLink: RelayChannel {
                 joining.continuation.resume(throwing: error)
                 throw error
             }
+            joined = joining.guest
             let old = pairedKey
             pairedKey = key
             if let old { await closeRoutes(with: old.id) }
@@ -981,18 +993,4 @@ extension BluetoothFinder.Memory {
         load = { (try? await replica.state(Self.key)).flatMap { $0 }.map { String(decoding: $0, as: UTF8.self).split(separator: " ").compactMap { UUID(uuidString: String($0)) } } ?? [] }
         save = { try? await replica.setState(Self.key, Data($0.map(\.uuidString).joined(separator: " ").utf8)) }
     }
-}
-
-/// The keys of the person's iCloud for nearby devices.
-struct NearbyVault: Sendable {
-    /// The one that counts, or that counted when this device last had one.
-    var current: VaultKey?
-    /// Those before it. Only devices that were known under them can still connect.
-    var former: [VaultKey] = []
-    /// Whether other devices get the current one from this device.
-    var isHandedOn = false
-    /// Who may have it.
-    var grant: Vault.Grant?
-    /// Another device has handed over a key. Returns whether it is the one that counts.
-    var take: @Sendable (VaultOffer) async -> Bool = { _ in false }
 }

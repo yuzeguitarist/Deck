@@ -40,11 +40,12 @@ Init ==
     /\ done = {}
 
 (* The host proves first that it is the one that showed the code: it signs *)
-(* the beginning of this connection. A guest says its number only then.    *)
+(* the beginning of this connection. A guest says its number only then. A  *)
+(* guest that has the key may still ask over another connection that was  *)
+(* on its way, so that the host hears its thanks.                          *)
 Ask(d) ==
     /\ asks[d] = Nobody
     /\ answer[d] = "none"
-    /\ d \notin done
     /\ \E n \in knows[d] : asks' = [asks EXCEPT ![d] = n]
     /\ UNCHANGED <<offer, knows, answer, has, done>>
 
@@ -67,7 +68,8 @@ Answer(d) ==
     /\ asks' = [asks EXCEPT ![d] = Nobody]
     /\ UNCHANGED <<knows, has, done>>
 
-(* The guest stores the key and says so. The host closes the offer. *)
+(* The guest stores the key, or has it already, and says so. The host     *)
+(* closes the offer.                                                       *)
 Get(d) ==
     /\ answer[d] = "key"
     /\ has' = has \cup {d}

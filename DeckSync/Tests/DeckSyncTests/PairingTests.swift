@@ -247,6 +247,105 @@ struct PairingTests {
         }
     }
 
+    /// The phone calls over the network and over Bluetooth at once, and the Mac answers both. The first connection
+    /// ends after the phone stored the key and before the Mac heard its thanks. The second one gets the key as well
+    /// and still thanks the Mac, which then counts the phone as joined. The phone keeps the key that it stored.
+    @Test func theSecondConnectionOfAJoinThanksTheHost() async throws {
+        let scanned = Scanned()
+        // The key is the last that the Mac writes in a join.
+        let writes = try await {
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            let counted = Counted(b)
+            async let call = phone.link.serve(a, as: .caller(code.secret))
+            async let answer = mac.link.serve(counted, as: nil)
+            _ = await (call, answer)
+            _ = try await join.value
+            await mac.link.stop()
+            await phone.link.stop()
+            return counted.writes
+        }()
+
+        let mac = try Device("mac", 1) { _, _, _ in scanned }
+        let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+        try await mac.link.start()
+        try await phone.link.start()
+        let code = try await mac.link.makeOffer()
+        let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+        try await Task.sleep(for: .milliseconds(5))
+        let (a, b) = Pipe.pair()
+        let late = Gate(b, after: writes - 1)
+        async let secondCall = phone.link.serve(a, as: .caller(code.secret))
+        async let secondAnswer = mac.link.serve(late, as: nil)
+        #expect(try await eventually { late.isHolding })
+
+        let (c, d) = Pipe.pair()
+        async let firstCall = phone.link.serve(c, as: .caller(code.secret))
+        async let firstAnswer = mac.link.serve(Lost(d) { phone.secrets.pairedKey != nil }, as: nil)
+        _ = await (firstCall, firstAnswer)
+        #expect(try await join.value == "mac")
+        let key = try #require(phone.secrets.pairedKey)
+        #expect(await mac.log.joined.isEmpty)
+
+        late.open()
+        _ = await (secondCall, secondAnswer)
+        #expect(try await eventually { await mac.log.joined == ["phone"] })
+        #expect(await mac.link.isPaired(with: "phone"))
+        #expect(await phone.link.isPaired(with: "mac"))
+        #expect(phone.secrets.pairedKey == key && mac.secrets.pairedKey == key)
+        await mac.link.stop()
+        await phone.link.stop()
+    }
+
+    /// Counts the writes.
+    private final class Counted: ByteChannel, @unchecked Sendable {
+        let way = NearbyWay.network
+        private let pipe: Pipe
+        private let lock = NSLock()
+        private var count = 0
+
+        init(_ pipe: Pipe) { self.pipe = pipe }
+
+        var writes: Int { lock.withLock { count } }
+
+        func read(_ count: Int) async throws -> Data { try await pipe.read(count) }
+
+        func write(_ data: Data) async throws {
+            lock.withLock { count += 1 }
+            try await pipe.write(data)
+        }
+
+        func close() { pipe.close() }
+    }
+
+    /// Ends with the first read that returns after `isOver` became true.
+    private final class Lost: ByteChannel, @unchecked Sendable {
+        let way = NearbyWay.network
+        private let pipe: Pipe
+        private let isOver: @Sendable () -> Bool
+
+        init(_ pipe: Pipe, isOver: @escaping @Sendable () -> Bool) { (self.pipe, self.isOver) = (pipe, isOver) }
+
+        func read(_ count: Int) async throws -> Data {
+            let data = try await pipe.read(count)
+            guard !isOver() else {
+                pipe.close()
+                throw ChannelError.closed
+            }
+            return data
+        }
+
+        func write(_ data: Data) async throws { try await pipe.write(data) }
+
+        func close() { pipe.close() }
+    }
+
     /// Lets so many writes through and holds the next ones until it is opened.
     private final class Gate: ByteChannel, @unchecked Sendable {
         let way = NearbyWay.network
