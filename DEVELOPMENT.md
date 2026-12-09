@@ -224,6 +224,8 @@ With **Publish** switched off, the workflow only makes the image and keeps it wi
 ## Tools
 
 - `scripts/check_layout.py`: checks the source layout rules above.
+- `scripts/build_wiki.py`: writes the English user guide as wiki pages. `docs.yml` runs it on every
+  change to the guide on `main`.
 - `scripts/check_move_only.py`: proves a file split only moved code.
 - `scripts/check_comment_only_changes.py`: proves an edit touched comments only
   (code tokens and string literals unchanged); `--han` lists non-English comments.

@@ -2,7 +2,7 @@
 
 | Folder | Contents | Published at |
 |---|---|---|
-| [`guide/`](guide/) | User guide, in English and Simplified Chinese | [deckclip.app/docs](https://deckclip.app/docs) |
+| [`guide/`](guide/) | User guide, in English and Simplified Chinese | [deckclip.app/docs](https://deckclip.app/docs), and the English pages in the [wiki](https://github.com/yuzeguitarist/Deck/wiki) |
 
 ## User guide
 
