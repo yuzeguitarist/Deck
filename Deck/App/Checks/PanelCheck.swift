@@ -29,6 +29,13 @@ enum PanelCheck {
         guard environment["DECK_MEMOPT_PASTEBOARD"] != nil, environment["CFFIXED_USER_HOME"] != nil else {
             throw Failure(description: "set DECK_MEMOPT_PASTEBOARD to a name and CFFIXED_USER_HOME to an empty folder; the panel writes to the clipboard")
         }
+        // CFFIXED_USER_HOME does not move preferences: they are the Mac's own Deck preferences, so they go back as they were.
+        let domain = Bundle.main.bundleIdentifier ?? ""
+        let savedPreferences = UserDefaults.standard.persistentDomain(forName: domain)
+        defer {
+            UserDefaults.standard.setPersistentDomain(savedPreferences ?? [:], forName: domain)
+            CFPreferencesAppSynchronize(domain as CFString)
+        }
         NSApp.setActivationPolicy(.accessory)
         // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
         DeckUserDefaults.pasteDirectly = false
