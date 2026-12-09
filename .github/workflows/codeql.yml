@@ -39,7 +39,8 @@ jobs:
           - language: rust
           - language: swift
             build-mode: manual
-            # CodeQL can't analyze Swift 6.4 or trace a build with Xcode 27.
+            # CodeQL can't analyze Swift 6.4 or trace a build with Xcode 27. The Swift 6.2 of Xcode 26
+            # reports races that 6.4 does not, so the analysis builds in the Swift 5 language mode.
             runner: macos-26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -60,7 +61,7 @@ jobs:
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
             CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO \
-            EXCLUDED_SOURCE_FILE_NAMES='*.metal'
+            EXCLUDED_SOURCE_FILE_NAMES='*.metal' SWIFT_VERSION=5 SWIFT_STRICT_CONCURRENCY=minimal
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
