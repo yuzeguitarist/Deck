@@ -7,6 +7,7 @@ import AppKit
 extension AIChatStage {
     func stopping() async throws {
         try await stoppingAtOnce()
+        try await stoppingWhileStarting()
         try await stoppingQuestion()
     }
 
@@ -25,6 +26,23 @@ extension AIChatStage {
             try expect(model.thread.lastAnswer == nil, "an answer stopped before it began goes on in \(chat): \(model.thread.lastAnswer?.text ?? "")")
             try expect(model.thread.failure == nil, "stopping in \(chat) is shown as an error: \(model.thread.failure?.text ?? "")")
         }
+        startOver()
+    }
+
+    /// Stopping while the service starts the answer, which it counts as answering, ends it before it begins.
+    private func stoppingWhileStarting() async throws {
+        startOver()
+        try await ask("先说一句", .text("好的。"))
+        guard let chat = model.thread.conversation?.id else { throw AIChatWindowCheck.Failure(description: "the chat was not saved") }
+        standIn.script = [.text("停下后不该写出的回答")]
+        write("开始时停下")
+        model.submit()
+        for _ in 0..<1_000 where !AIService.shared.isAnswering(chat) { await Task.yield() }
+        try expect(AIService.shared.isAnswering(chat), "the answer does not start")
+        model.thread.stop()
+        try await answered()
+        try expect(model.thread.lastAnswer == nil, "an answer stopped while it started goes on: \(model.thread.lastAnswer?.text ?? "")")
+        try expect(model.thread.failure == nil, "stopping while the answer starts is shown as an error: \(model.thread.failure?.text ?? "")")
         startOver()
     }
 
