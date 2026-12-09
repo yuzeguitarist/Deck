@@ -801,7 +801,8 @@ public actor NearbyLink: RelayChannel {
 
     // MARK: Pairing
 
-    /// Whether this device shares a key with one that it was paired with.
+    /// Whether this device has the key that paired devices share. Showing a code alone does not make it so. The first
+    /// guest that takes the code does, also when the key does not arrive there: see `makeOffer`.
     public var isPaired: Bool {
         get throws {
             try load()
@@ -813,13 +814,12 @@ public actor NearbyLink: RelayChannel {
     /// counts. The link has to be running, and an app on an iPhone or iPad in front. The other device can
     /// join over the network and over Bluetooth. Later an iPhone and an iPad find each other only over the
     /// network, or hear from each other through a Mac.
+    ///
+    /// A device that is not paired yet makes the key when the first guest takes the code, and stores it before it is
+    /// sent. It cannot tell whether the key arrived, so it is paired from then on, also when the connection ends
+    /// before and the guest gives up. The steps are those of Spec/Pairing.tla.
     public func makeOffer(lasting time: Duration = .seconds(300)) async throws -> PairingCode {
         try load()
-        if pairedKey == nil {
-            let key = VaultKey()
-            try secrets.write(SecretName.pairedKey, key.bytes)
-            pairedKey = key
-        }
         withdrawOffer()
         let new = PairingOffer(host: try ownIdentity().card, lasting: time)
         offer = new
@@ -858,11 +858,12 @@ public actor NearbyLink: RelayChannel {
         guard case .join(let number) = try await connection.next() else { throw ChannelError.closed }
         trust()
         // Between this check and the mark nobody else has a turn.
-        guard let key = pairedKey, offer?.code == shown.code, offer?.take(number, device: guest.device) == true else {
+        guard offer?.code == shown.code, offer?.take(number, device: guest.device) == true else {
             try await connection.post(.refusal)
             _ = try? await connection.next()
             throw ChannelError.closed
         }
+        let key = try pairedKey ?? makePairedKey()
         try await connection.post(.key(key, generation: guest.generation))
         guard case .thanks = try await connection.next() else { throw ChannelError.closed }
         // The next connection goes on from this one.
@@ -872,6 +873,15 @@ public actor NearbyLink: RelayChannel {
         await connection.close()
         if offer?.code == shown.code { await finishOffer(guest.device) }
         return guest.device
+    }
+
+    /// Stored before it leaves this device, so that a guest never keeps a key that the host has lost.
+    private func makePairedKey() throws -> VaultKey {
+        let key = VaultKey()
+        try secrets.write(SecretName.pairedKey, key.bytes)
+        pairedKey = key
+        Task { await replan() }
+        return key
     }
 
     /// Joins the devices of the one that shows the code. The link has to be running.

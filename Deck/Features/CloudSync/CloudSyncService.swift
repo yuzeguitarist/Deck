@@ -52,6 +52,9 @@ final class CloudSyncService {
     /// Whether a code is shown or on its way.
     private(set) var isShowingCode = false
 
+    /// iCloud sync is off, or could not start.
+    struct NoConnection: Error {}
+
     private struct Connection {
         let file: ReplicaFile
         let replica: Replica
@@ -465,9 +468,23 @@ final class CloudSyncService {
         await loadDevices()
     }
 
+    /// Those of the devices that get the new key of the mode `pairedOnly` without a code: the ones that this Mac
+    /// has met. None without nearby sync.
+    func keyGuests(among devices: Set<String>) async -> Set<String> {
+        await settle()
+        #if DEBUG
+        if isAskingForKeyGuests { try? await Task.sleep(for: .seconds(60)) }
+        if let shownKeyGuests { return devices.intersection(shownKeyGuests) }
+        #endif
+        return await connection?.cloud?.keyGuests(among: devices) ?? []
+    }
+
     /// - Parameter devices: Those that get the new key of the mode `pairedOnly` without a code.
+    /// - Throws: Without a connection to iCloud, once switching is done. Then nothing has changed.
     func setMode(_ new: VaultMode, for devices: Set<String> = []) async throws {
-        guard let cloud = connection?.cloud, !isChangingMode else { return }
+        await settle()
+        guard !isChangingMode else { return }
+        guard let cloud = connection?.cloud else { throw NoConnection() }
         isChangingMode = true
         defer { isChangingMode = false }
         try await cloud.setMode(new, for: devices)
@@ -511,12 +528,18 @@ final class CloudSyncService {
     }
 
     #if DEBUG
+    /// Who `keyGuests` names while a state is shown. Set, the page opens with the choice of who gets the new key.
+    @ObservationIgnored private(set) var shownKeyGuests: Set<String>?
+    /// Whether `keyGuests` takes a minute to answer while a state is shown.
+    @ObservationIgnored private var isAskingForKeyGuests = false
+
     /// Shows a state in the settings without being in it.
     func show(
         _ status: CloudStatus, devices: [DeviceProfile], nearby: [String: NearbyWay] = [:], isCloudOn: Bool = true, isNearbyOn: Bool = true,
-        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected
+        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected, keyGuests: Set<String>? = nil, isAskingForKeyGuests: Bool = false
     ) {
         (self.isCloudOn, self.isNearbyOn, self.mode, self.bluetooth) = (isCloudOn, isNearbyOn, mode, bluetooth)
+        (shownKeyGuests, self.isAskingForKeyGuests) = (keyGuests, isAskingForKeyGuests)
         nearbyDevices = nearby
         self.status = status
         self.devices = devices
@@ -524,6 +547,7 @@ final class CloudSyncService {
     }
 
     var debugReplica: Replica? { connection?.replica }
+    var debugNearby: NearbyLink? { connection?.links.nearby }
     #endif
 }
 

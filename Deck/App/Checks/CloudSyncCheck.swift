@@ -648,6 +648,15 @@ final class CloudSyncCheck {
         await service.settle()
         guard let replica = service.debugReplica else { throw Failure(description: "the service has no replica") }
         try await expect(try await replica.documents(.clip).isEmpty, "the history was read before a device came near")
+        // Without iCloud the key cannot change, and the settings say so.
+        let isRefused: Bool
+        do {
+            try await service.setMode(.pairedOnly)
+            isRefused = false
+        } catch {
+            isRefused = true
+        }
+        try await expect(isRefused, "changing the key without iCloud did nothing and said nothing")
 
         let other = try Replica(path: ":memory:", device: 3)
         let picture = ClipPayload(data: Self.png(side: 300))
@@ -669,8 +678,10 @@ final class CloudSyncCheck {
 
         try await eventually("the service shows a code") { service.pairingCode != nil }
         guard let code = service.pairingCode else { return }
+        try await expect(try await service.debugNearby?.isPaired == false, "a code that nobody scanned made the Mac paired")
         _ = try await phone.join(PairingCode(code.text))
         try await eventually("the code is gone after it was used") { service.pairingCode == nil }
+        try await expect(try await service.debugNearby?.isPaired == true, "the Mac is not paired after the phone joined")
         try await eventually("the phone is nearby") { service.nearbyDevices == ["phone": .network] }
         try await eventually("the service reads the history", seconds: 20) { try await self.database.syncPlace().isComplete }
         try await eventually("the picture of the phone arrives") { try await self.database.historyPayload(pictureID)?.data == picture.data }

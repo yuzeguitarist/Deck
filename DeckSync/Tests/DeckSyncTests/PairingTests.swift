@@ -88,9 +88,14 @@ struct PairingTests {
         try await phone.link.start()
         #expect(try await mac.link.isPaired == false)
         let code = try await mac.link.makeOffer()
+        // Showing a code pairs nothing.
+        #expect(try await mac.link.isPaired == false)
+        #expect(mac.secrets.pairedKey == nil)
         #expect(try await phone.link.join(PairingCode(code.text)) == "mac")
         #expect(try await eventually { try await (mac.texts, phone.texts) == (["a", "b", "c"], ["a", "b", "c"]) })
         #expect(try await eventually { await mac.log.joined == ["phone"] })
+        #expect(try await mac.link.isPaired)
+        #expect(try await phone.link.isPaired)
         let key = try #require(mac.secrets.pairedKey)
         #expect(phone.secrets.pairedKey == key)
         #expect(key != code.secret)
@@ -152,6 +157,130 @@ struct PairingTests {
             await mac.link.stop()
             await phone.link.stop()
         }
+    }
+
+    /// Takes the steps of Spec/Pairing.tla with the key of the host. The connection ends at every possible point, and
+    /// the guest gives up then. Once the host is paired it stays so, also when the key did not arrive, and it keeps
+    /// every key that a guest stored. `theHostIsPairedFromTheNumberOn` checks where being paired begins.
+    @Test func theHostIsPairedOnlyByAGuest() async throws {
+        var wasPaired = false
+        var wasPairedAlone = false
+        for cut in stride(from: 1, to: 24, by: 1) {
+            let scanned = Scanned()
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            #expect(try await !mac.link.isPaired, "cut after \(cut) steps")
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            async let call = phone.link.serve(Cut(a, after: cut), as: .caller(code.secret))
+            async let answer = mac.link.serve(b, as: nil)
+            _ = await (call, answer)
+            join.cancel()
+            _ = try? await join.value
+            let isPaired = try await mac.link.isPaired
+            if let key = phone.secrets.pairedKey { #expect(mac.secrets.pairedKey == key, "cut after \(cut) steps") }
+            #expect(isPaired == (mac.secrets.pairedKey != nil), "cut after \(cut) steps")
+            #expect(isPaired || !wasPaired, "cut after \(cut) steps: paired before, but not now")
+            #expect(!isPaired || cut > 1, "cut after \(cut) steps")
+            wasPaired = wasPaired || isPaired
+            wasPairedAlone = wasPairedAlone || isPaired && phone.secrets.pairedKey == nil
+            await mac.link.stop()
+            await phone.link.stop()
+        }
+        #expect(wasPaired)
+        // The connection ended while the phone read the key.
+        #expect(wasPairedAlone, "a host whose key did not arrive is paired all the same")
+    }
+
+    /// The phone has shown who it is and holds back its number. Until the Mac has the number, the Mac is not paired,
+    /// and a code that is taken back meanwhile leaves it so: the Mac refuses the phone. Spec/Pairing.tla:
+    /// NoPairingByShowing.
+    @Test(arguments: [false, true]) func theHostIsPairedFromTheNumberOn(isTakenBack: Bool) async throws {
+        let scanned = Scanned()
+        // The number is the last but one that the phone writes in a join, before its thanks.
+        let writes = try await {
+            let mac = try Device("mac", 1) { _, _, _ in scanned }
+            let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+            try await mac.link.start()
+            try await phone.link.start()
+            let code = try await mac.link.makeOffer()
+            let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+            try await Task.sleep(for: .milliseconds(5))
+            let (a, b) = Pipe.pair()
+            let counted = Counted(a)
+            async let call = phone.link.serve(counted, as: .caller(code.secret))
+            async let answer = mac.link.serve(b, as: nil)
+            _ = await (call, answer)
+            _ = try await join.value
+            await mac.link.stop()
+            await phone.link.stop()
+            return counted.writes
+        }()
+
+        let mac = try Device("mac", 1) { _, _, _ in scanned }
+        let phone = try Device("phone", 2, model: .phone) { _, _, _ in scanned }
+        try await mac.link.start()
+        try await phone.link.start()
+        let code = try await mac.link.makeOffer()
+        let join = Task { try await phone.link.join(code, within: .seconds(5)) }
+        try await Task.sleep(for: .milliseconds(5))
+        let (a, b) = Pipe.pair()
+        let number = Gate(a, after: writes - 2)
+        let host = Waiting(b)
+        async let call = phone.link.serve(number, as: .caller(code.secret))
+        async let answer = mac.link.serve(host, as: nil)
+        // The Mac has read everything that the phone wrote, and waits for more.
+        #expect(try await eventually { number.isHolding && host.waits(after: a.written) })
+        #expect(try await !mac.link.isPaired)
+        #expect(mac.secrets.pairedKey == nil)
+        if isTakenBack { await mac.link.cancelOffer() }
+        number.open()
+        _ = await (call, answer)
+        if isTakenBack {
+            await #expect(throws: PairingError.used) { try await join.value }
+            #expect(try await !mac.link.isPaired)
+            #expect(phone.secrets.pairedKey == nil)
+        } else {
+            #expect(try await join.value == "mac")
+            #expect(try await mac.link.isPaired)
+            #expect(phone.secrets.pairedKey == mac.secrets.pairedKey)
+        }
+        await mac.link.stop()
+        await phone.link.stop()
+    }
+
+    /// Says when a read waits for bytes that the other end has not written yet.
+    private final class Waiting: ByteChannel, @unchecked Sendable {
+        let way = NearbyWay.network
+        private let pipe: Pipe
+        private let lock = NSLock()
+        private var count = 0
+        private var isReading = false
+
+        init(_ pipe: Pipe) { self.pipe = pipe }
+
+        /// Whether all of the bytes that the other end has written were read, and another read waits.
+        func waits(after written: Int) -> Bool { lock.withLock { isReading && count == written } }
+
+        func read(_ count: Int) async throws -> Data {
+            lock.withLock { isReading = true }
+            do {
+                let data = try await pipe.read(count)
+                lock.withLock { (self.count, isReading) = (self.count + data.count, false) }
+                return data
+            } catch {
+                lock.withLock { isReading = false }
+                throw error
+            }
+        }
+
+        func write(_ data: Data) async throws { try await pipe.write(data) }
+
+        func close() { pipe.close() }
     }
 
     private struct Scanned: NearbyFinder { func follow(_ plan: FinderPlan) async {} }

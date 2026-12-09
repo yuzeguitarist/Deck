@@ -6,7 +6,7 @@ import SwiftUI
 struct CloudSyncSettingsView: View {
     @State private var service = CloudSyncService.shared
     /// Set while the person chooses who gets the new key.
-    @State private var isChoosingDevices = false
+    @State private var isChoosingDevices = Self.isShowingKeyGuests
     @State private var isAskingForAutomatic = false
     @State private var modeFailure: String?
 
@@ -108,40 +108,97 @@ struct CloudSyncSettingsView: View {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings") else { return }
         NSWorkspace.shared.open(url)
     }
+
+    #if DEBUG
+    private static var isShowingKeyGuests: Bool { CloudSyncService.shared.shownKeyGuests != nil }
+    #else
+    private static let isShowingKeyGuests = false
+    #endif
 }
 
-/// Who gets the new key of iCloud without scanning a code.
+/// Who gets the new key of iCloud without scanning a code. Only devices that this Mac has met can get it from
+/// this Mac, and none without nearby sync. What the section shows is asked once, and again when nearby sync is
+/// switched. Until the answer is there, the key cannot be made.
 private struct KeyGuestsSection: View {
     let cancel: () -> Void
     let change: (Set<String>) -> Void
     @State private var service = CloudSyncService.shared
     @State private var left: Set<String> = []
+    /// Nil until this Mac has said who can get the key.
+    @State private var choice: Choice?
 
-    private var others: [DeviceProfile] { service.devices.filter { $0.id != service.thisDevice } }
+    private struct Choice {
+        let others: [DeviceProfile]
+        let guests: Set<String>
+        let isNearbyOn: Bool
+
+        var listed: [DeviceProfile] { others.filter { guests.contains($0.id) } }
+
+        /// The devices that will need a code, when those in `left` are switched off.
+        func needingCode(_ left: Set<String>) -> [DeviceProfile] { others.filter { !guests.contains($0.id) || left.contains($0.id) } }
+    }
 
     var body: some View {
+        // Until this Mac has said who can get the key, the section is as when somebody can.
+        let isChoosing = choice.map { $0.isNearbyOn && !$0.listed.isEmpty } ?? true
         SettingsSection(
-            NSLocalizedString("选择获得新密钥的设备", comment: "iCloud sync: who gets the new key"),
-            footer: NSLocalizedString(
-                "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
-                comment: "iCloud sync: what a new key means")
+            isChoosing ? NSLocalizedString("选择获得新密钥的设备", comment: "iCloud sync: who gets the new key") : nil,
+            footer: isChoosing
+                ? NSLocalizedString(
+                    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
+                    comment: "iCloud sync: what a new key means")
+                : NSLocalizedString(
+                    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
+                    comment: "iCloud sync: what a new key means when no device gets it without a code")
         ) {
-            ForEach(others) { device in
-                SettingsToggleRow(
-                    title: device.name,
-                    isOn: Binding { !left.contains(device.id) } set: { if $0 { left.remove(device.id) } else { left.insert(device.id) } }
-                )
+            if let choice {
+                if choice.isNearbyOn {
+                    ForEach(choice.listed) { device in
+                        SettingsToggleRow(
+                            title: device.name,
+                            isOn: Binding { !left.contains(device.id) } set: { if $0 { left.remove(device.id) } else { left.insert(device.id) } }
+                        )
+                    }
+                    let needingCode = choice.needingCode(left)
+                    if !needingCode.isEmpty {
+                        SettingsRow(title: String(
+                            format: NSLocalizedString("%@需要扫描二维码。", comment: "iCloud sync: devices that will need a code; names of devices"),
+                            needingCode.map { String(format: NSLocalizedString("“%@”", comment: "The name of a device in a sentence"), $0.name) }
+                                .formatted(.list(type: .and))))
+                    }
+                } else if !choice.others.isEmpty {
+                    SettingsRow(
+                        title: NSLocalizedString("与附近的设备同步已关闭", comment: "iCloud sync: nearby sync is off while the person chooses who gets the new key"),
+                        subtitle: NSLocalizedString("其他设备都需要扫描二维码。", comment: "iCloud sync: without nearby sync no device gets the new key")
+                    ) {
+                        Button(NSLocalizedString("启用", comment: "Button that turns a feature on")) { service.setNearbyOn(true) }
+                            .buttonStyle(SettingsButtonStyle())
+                    }
+                }
             }
             SettingsRow(title: NSLocalizedString("仅通过配对", comment: "iCloud sync: devices get the key only by pairing"), showDivider: false) {
                 HStack(spacing: 8) {
                     Button(NSLocalizedString("取消", comment: "Cancel"), action: cancel)
                         .buttonStyle(SettingsButtonStyle())
-                    Button(NSLocalizedString("创建新密钥", comment: "iCloud sync: button that makes a new key")) {
-                        change(Set(others.map(\.id)).subtracting(left))
+                    // Only once it is known who gets the key, and sync has opened again after nearby sync was switched.
+                    if let choice, service.status != .starting {
+                        Button(NSLocalizedString("创建新密钥", comment: "iCloud sync: button that makes a new key")) {
+                            change(choice.guests.subtracting(left))
+                        }
+                        .buttonStyle(SettingsButtonStyle(role: .primary))
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
                     }
-                    .buttonStyle(SettingsButtonStyle(role: .primary))
                 }
             }
+        }
+        .task(id: service.isNearbyOn) {
+            choice = nil
+            let others = service.devices.filter { $0.id != service.thisDevice }
+            let isNearbyOn = service.isNearbyOn
+            let guests = isNearbyOn ? await service.keyGuests(among: Set(others.map(\.id))) : []
+            choice = Choice(others: others, guests: guests, isNearbyOn: isNearbyOn)
         }
     }
 }

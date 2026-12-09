@@ -93,8 +93,10 @@ says to be it with other keys is refused, unless the old keys have signed the ne
 Another device scans it, finds it by names that come from the secret, and connects with it as the
 shared secret, without tags, so that the two run the whole agreement. It goes on only if the host
 has signed this connection with the keys of the fingerprint. The first guest takes the offer and gets
-the key that the paired devices share. The offer ends then, after five minutes, or when the code is
-closed.
+the key that the paired devices share. A host that has none makes it then and stores it before it is
+sent, so a code that nobody took pairs nothing. The host cannot tell whether the key arrived, so it is
+paired from then on, also when the connection ends before and the guest gives up. The offer ends when
+the guest thanks, after five minutes, or when the code is closed.
 
 ## Suites
 
@@ -145,10 +147,11 @@ Every key has zones of its own. There are two ways for a device to get the key:
 | `automatic` | In iCloud Keychain, which is end-to-end encrypted |
 | `pairedOnly` | On each device alone. It goes to another one only over a direct connection, and only if that device was known before or has joined with a code. |
 
-A change to `pairedOnly` makes a new key. The person chooses the devices that get it without a code.
-Only they do, from this device or from another one that has it: the list goes along with the key and
-names each device by the fingerprint of its keys. A device that somebody added with the old key is not
-on the list, whether the person sees it or not.
+A change to `pairedOnly` makes a new key. The person chooses the devices that get it without a code,
+among those that this device has met: `CloudLink.keyGuests` names them. Only they do, from this device
+or from another one that has it: the list goes along with the key and names each device by the
+fingerprint of its keys. A device that somebody added with the old key is not on the list, whether the
+person sees it or not.
 
 The record `claim` changes only if nobody else has changed it. Then everything is sealed with the new
 key. The old zones are read once more and deleted when all of it is saved and an hour has passed, in which
@@ -228,5 +231,5 @@ tests take the steps of the models in random order on the real code.
 | `Vault` | Devices that start at the same time use one key. The key that counts is stored before it counts. |
 | `Switch` | When the key is replaced, all devices end with one key, and what a device has saved stays where others find it. The key of the paired mode was never in iCloud Keychain, and only chosen devices get it without a code. Somebody who writes any claim and any key into iCloud, and knows every key that was ever in its keychain, does not bring a device that has followed the paired mode to seal with a key that they have. |
 | `Resume` | Two devices that have met always have a secret in common. One that belongs to a connection that is over does not come back. |
-| `Pairing` | At most one guest gets the key, and a guest that lost the answer can ask again. |
+| `Pairing` | At most one guest gets the key, and a guest that lost the answer can ask again. The host is paired only once a guest took the code, also if the key did not arrive, and keeps every key that it gave. |
 | `Relay` | A request runs at most once and not after ten minutes. An answer counts only for the question it was given to. Every request has an end that the person sees. |

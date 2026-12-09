@@ -95,6 +95,53 @@
         }
       }
     },
+    "%@需要扫描二维码。" : {
+      "comment" : "iCloud sync: devices that will need a code; names of devices",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für %@ wird ein QR-Code benötigt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ will need to scan a QR code."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un code QR sera nécessaire pour %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ では QR コードのスキャンが必要になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에서 QR 코드를 스캔해야 합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@需要扫描二维码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@需要掃描 QR 碼。"
+          }
+        }
+      }
+    },
     "%d 条记录" : {
       "comment" : "Import from other apps: number of items",
       "localizations" : {
@@ -221,6 +268,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 只會讀取其他 App 的資料，不會更改。匯入的記錄會依原本的時間排列。"
+          }
+        }
+      }
+    },
+    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。" : {
+      "comment" : "iCloud sync: what a new key means when no device gets it without a code",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck erstellt einen neuen Schlüssel und verschlüsselt alle Inhalte in iCloud neu. Wenn Sie alle Geräte mit dem Schlüssel verlieren, kann niemand mehr die Inhalte in iCloud lesen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck creates a new key and encrypts everything in iCloud again. If you lose all devices that have the key, what’s in iCloud can’t be read anymore."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck crée une nouvelle clé et chiffre à nouveau tout ce qui se trouve dans iCloud. Si vous perdez tous les appareils qui possèdent la clé, le contenu dans iCloud ne pourra plus être lu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck は新しいキーを作成し、iCloud 内のすべての内容を暗号化し直します。キーを持つデバイスをすべて失うと、iCloud 内の内容は読み取れなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 새로운 키를 생성하고 iCloud에 있는 모든 내용을 다시 암호화합니다. 키가 있는 기기를 모두 분실하면 iCloud에 있는 내용을 더 이상 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 會製作新密鑰，並重新加密 iCloud 中的所有內容。如果你遺失了所有擁有密鑰的裝置，iCloud 中的內容將無法讀取。"
           }
         }
       }
@@ -786,6 +880,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "— 以下為 Deck 自動附加的診斷資訊 —"
+          }
+        }
+      }
+    },
+    "“%@”" : {
+      "comment" : "The name of a device in a sentence",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ »"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」"
           }
         }
       }
@@ -1638,6 +1779,53 @@
         }
       }
     },
+    "与附近的设备同步已关闭" : {
+      "comment" : "iCloud sync: nearby sync is off while the person chooses who gets the new key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synchronisierung mit Geräten in der Nähe ist deaktiviert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync with Nearby Devices is off"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La synchronisation avec les appareils à proximité est désactivée"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近くのデバイスとの同期はオフです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "근처 기기와 동기화가 꺼져 있습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与附近的设备同步已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與附近的裝置同步已關閉"
+          }
+        }
+      }
+    },
     "仅通过配对" : {
       "comment" : "iCloud sync: devices get the key only by pairing",
       "localizations" : {
@@ -2155,6 +2343,53 @@
         }
       }
     },
+    "其他设备都需要扫描二维码。" : {
+      "comment" : "iCloud sync: without nearby sync no device gets the new key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle anderen Geräte müssen einen QR-Code scannen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every other device will need to scan a QR code."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tous les autres appareils devront scanner un code QR."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのすべてのデバイスで QR コードのスキャンが必要になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 모든 기기에서 QR 코드를 스캔해야 합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他设备都需要扫描二维码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他裝置都需要掃描 QR 碼。"
+          }
+        }
+      }
+    },
     "创建新密钥" : {
       "comment" : "iCloud sync: button that makes a new key",
       "localizations" : {
@@ -2433,6 +2668,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "歷史圖片"
+          }
+        }
+      }
+    },
+    "启用" : {
+      "comment" : "Button that turns a feature on",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einschalten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "启用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟用"
           }
         }
       }
