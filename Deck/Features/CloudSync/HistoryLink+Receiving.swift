@@ -97,20 +97,20 @@ extension HistoryLink {
 
     // MARK: Data of clips
 
-    /// Fetches one after another beside the other steps, so that a large picture holds up nothing.
+    /// Fetches a few at a time beside the other steps, so that a large picture holds up nothing, and one whose parts
+    /// are still on their way holds up none of the others.
     private func fetchBlobs() {
-        guard blobTask == nil, remoteBlobs != nil, nextBlob != nil else { return }
-        blobTask = Task(priority: .utility) {
-            while !Task.isCancelled, let id = nextBlob {
-                if let arrival = try? await fetch(id), await deliver(arrival, for: id) {
-                    missingBlobs[id] = nil
-                } else {
-                    let attempts = (missingBlobs[id]?.attempts ?? 0) + 1
-                    missingBlobs[id] = (attempts, .now + .seconds(min(1 << min(attempts, 12), 3600)))
-                }
+        guard remoteBlobs != nil, !isStopped else { return }
+        for id in fetches.begin(among: awaitedBlobs) {
+            blobTasks[id] = Task(priority: .utility) {
+                var isHere = false
+                if let arrival = try? await fetch(id) { isHere = await deliver(arrival, for: id) }
+                blobTasks[id] = nil
+                fetches.end(id, isHere: isHere)
+                guard !Task.isCancelled else { return }
+                fetchBlobs()
+                retryBlobs()
             }
-            blobTask = nil
-            retryBlobs()
         }
     }
 
@@ -145,14 +145,9 @@ extension HistoryLink {
         return arrivedBlobs.removeValue(forKey: id) == nil
     }
 
-    private var nextBlob: String? {
-        awaitedBlobs.first { missingBlobs[$0].map { $0.next <= .now } ?? true }
-    }
-
     private func retryBlobs() {
-        missingBlobs = missingBlobs.filter { awaitedBlobs.contains($0.key) }
         blobRetry?.cancel()
-        guard let next = missingBlobs.values.map(\.next).min() else { return }
+        guard let next = fetches.nextTry(among: awaitedBlobs) else { return }
         blobRetry = Task(priority: .utility) {
             try? await Task.sleep(until: next)
             if !Task.isCancelled { fetchBlobs() }

@@ -30,11 +30,11 @@ actor HistoryLink {
     var awaitedBlobs: Set<String> = []
     /// Data that has arrived for them.
     var arrivedBlobs: [String: Arrival] = [:]
-    /// Data that was not there when it was asked for: another device is still sending it.
-    var missingBlobs: [String: (attempts: Int, next: ContinuousClock.Instant)] = [:]
+    /// Which clips get their data now, and when those whose data was not there are asked for again.
+    var fetches = BlobFetches()
     /// Set when the replica has all that is in iCloud: a tag that is missing then no longer exists.
     var waitsNoLonger = false
-    var blobTask: Task<Void, Never>?
+    var blobTasks: [String: Task<Void, Never>] = [:]
     var blobRetry: Task<Void, Never>?
 
     /// The data of a clip that waited for it.
@@ -76,7 +76,7 @@ actor HistoryLink {
 
     func stop() {
         isStopped = true
-        blobTask?.cancel()
+        for task in blobTasks.values { task.cancel() }
         blobRetry?.cancel()
     }
 
