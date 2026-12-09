@@ -103,6 +103,13 @@ class WorkflowTests(unittest.TestCase):
         for name in names:
             self.assertTrue(name == "Git hygiene" or f"\n    name: {name}\n" in WORKFLOW, name)
 
+    def test_a_release_waits_for_every_check_of_the_app_and_the_engine(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        names = re.findall(r'"(.+?)"', re.search(r"for name in (.+?); do", release, re.S)[1])
+        for check in sorted(checks.NEED_APP | {"app", "unit-tests", "sync-engine", "sync-models", "sync-upstream"}):
+            name = re.match(r"    name: (.+)\n", JOBS[check])[1]
+            self.assertIn(name, names, f"release.yml does not wait for {check}")
+
     def test_jobs_run_when_chosen(self):
         for check in checks.CHECKS:
             needs = "[changes, app]" if check in checks.NEED_APP else "changes"
