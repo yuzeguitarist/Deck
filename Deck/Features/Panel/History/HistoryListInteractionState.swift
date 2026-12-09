@@ -11,6 +11,12 @@ final class HistoryListInteractionState {
     var lastPreviewCommitTime: TimeInterval = 0
     var lastSelectionWasRepeating: Bool = false
     var lastTapId: ClipboardItem.ID?
+    /// The panel selects the first item by itself. A ⌘-click then starts a selection instead of adding to it.
+    var isSelectionAutomatic = true
+    /// Where a range with ⇧ starts, and the items that were selected before that.
+    var markAnchor: Int64?
+    var marksBeforeAnchor: [Int64] = []
+    var marksBeforeTap: [Int64] = []
     var lastTapTime: TimeInterval = 0
     var scrollMonitor: Any?
     var routedScrollRemainder: CGFloat = 0

@@ -266,7 +266,7 @@ extension DeckDataStore {
         if let index = items.firstIndex(where: { $0.uniqueId == item.uniqueId }) {
             let existing = items[index]
             cacheTarget = existing
-            if index != 0 {
+            if index != 0, !keepsListPosition {
                 items.remove(at: index)
                 items.insert(existing, at: 0)
                 hasNewerDataBeforeCurrentWindow = false
@@ -308,6 +308,29 @@ extension DeckDataStore {
                 }
             }
             await removeDeletedAttachments(deleted, lanItem: lanItem)
+        }
+    }
+
+    /// Deletes several items and takes them out of the list in one step.
+    func deleteItems(_ deleted: [ClipboardItem]) {
+        Task {
+            var attachments: [(DeckSQLManager.DeletionResult, ClipboardItem?)] = []
+            var ids: [Int64] = []
+            for item in deleted {
+                guard let id = item.id, let result = await sqlManager.delete(id: id) else { continue }
+                ids.append(id)
+                attachments.append((result, item.pasteboardType == .fileURL ? item : nil))
+                if DeckBuildFlags.isCloudSyncCompiledIn, DeckUserDefaults.iCloudSyncEnabled {
+                    let uniqueId = item.uniqueId
+                    Task.detached(priority: .utility) { await CloudSyncService.shared.deleteItem(uniqueId: uniqueId) }
+                }
+            }
+            applyHistoryCount(await readHistoryCount())
+            lastChangeType = .update
+            let removed = Set(ids)
+            items.removeAll { $0.id.map(removed.contains) ?? false }
+            ids.forEach(removeFromLoadedItems)
+            for (result, lanItem) in attachments { await removeDeletedAttachments(result, lanItem: lanItem) }
         }
     }
 
@@ -426,6 +449,33 @@ extension DeckDataStore {
         Task {
             await sqlManager.updateCustomTitle(id: itemId, customTitle: normalized)
         }
+    }
+
+    /// Gives an item another text, in the place where it is. False if the item is gone or could not be saved.
+    func replaceText(of item: ClipboardItem, with text: String) async -> Bool {
+        guard let id = item.id else { return false }
+        let attributed = NSAttributedString(string: text)
+        let preview = attributed.length > 250 ? attributed.attributedSubstring(from: NSRange(location: 0, length: 250)) : attributed
+        let edited = ClipboardItem(
+            pasteboardType: .string, data: Data(text.utf8), previewData: preview.toData(with: .string),
+            timestamp: item.timestamp, appPath: item.appPath, appName: item.appName, searchText: text, contentLength: attributed.length
+        )
+        guard let kept = await sqlManager.replaceText(id: id, with: edited),
+              let row = await sqlManager.fetch(id: kept), let saved = sqlManager.rowToClipboardItem(row) else { return false }
+
+        func replace(in list: inout [ClipboardItem]) {
+            if kept != id { list.removeAll { $0.id == id } }
+            guard let index = list.firstIndex(where: { $0.id == kept }) else { return }
+            list[index] = saved
+        }
+        lastChangeType = .update
+        replace(in: &items)
+        replace(in: &recentItemsCache)
+        replace(in: &searchResultsCache)
+        if isSearchCacheActive { searchTextOverrides[kept] = text }
+        SearchService.shared.invalidatePreparedTextCache(for: item.uniqueId)
+        await SmartContentCache.shared.invalidate(id: item.uniqueId)
+        return true
     }
 
     /// Updates an item's searchText (used for OCR results)

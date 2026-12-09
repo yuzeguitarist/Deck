@@ -16,6 +16,7 @@ struct ClipItemRowView: View {
     @Binding var showPreview: Bool
     /// Vertical-mode subtitle: same `• #n` layout as queue mode (see `rowSubtitle`); horizontal mode still uses the card badge.
     let quickPasteNumber: Int?
+    var selectionNumber: Int?
     var onDelete: (() -> Void)?
 
     @State private var vm = DeckViewModel.shared
@@ -32,19 +33,25 @@ struct ClipItemRowView: View {
     @State private var completedThumbnailRequest: (id: AssetTaskID, dimensionsNotBefore: ContinuousClock.Instant)?
     @State private var imageDimensions: (item: ObjectIdentifier, text: String)?
     @State private var faviconImage: NSImage?
-    private let rowCornerRadius: CGFloat = 16
+
+    private var isCompact: Bool { vm.usesCompactRows }
+    private var iconSize: CGFloat { isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize }
+    private var iconCornerRadius: CGFloat { isCompact ? 4 : 6 }
+    private var rowCornerRadius: CGFloat { isCompact ? 9 : 16 }
 
     init(
         item: ClipboardItem,
         isSelected: Bool,
         showPreview: Binding<Bool>,
         quickPasteNumber: Int? = nil,
+        selectionNumber: Int? = nil,
         onDelete: (() -> Void)? = nil
     ) {
         self.item = item
         self.isSelected = isSelected
         self._showPreview = showPreview
         self.quickPasteNumber = quickPasteNumber
+        self.selectionNumber = selectionNumber
         self.onDelete = onDelete
     }
 
@@ -62,30 +69,43 @@ struct ClipItemRowView: View {
 
     var body: some View {
         let imageMaxPixelSize: Int? = item.itemType == .image
-            ? Int((Const.verticalRowIconSize * displayScale * 2).rounded(.up))
+            ? Int((iconSize * displayScale * 2).rounded(.up))
             : nil
         let assetTaskID = AssetTaskID(item: ObjectIdentifier(item), imageMaxPixelSize: imageMaxPixelSize)
 
         return HStack(spacing: Const.space8) {
             leadingIcon
-                .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
+                .frame(width: iconSize, height: iconSize)
 
             VStack(alignment: .leading, spacing: 2) {
                 if isEditingTitle {
                     titleEditor
                 } else {
                     rowTitle(assetTaskID: assetTaskID)
-                    rowSubtitle
+                    if !isCompact {
+                        rowSubtitle
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            trailingInfo
-                .frame(width: Const.verticalRowTrailingWidth)
+            if isCompact {
+                // The marks take the place of the date, so the title keeps its width.
+                if let selectionNumber {
+                    SelectionBadgeView(number: selectionNumber, ring: .clear)
+                } else if hasMarks {
+                    HStack(spacing: 4) { rowMarks }
+                } else {
+                    rowDate
+                }
+            } else {
+                trailingInfo
+                    .frame(width: Const.verticalRowTrailingWidth)
+            }
         }
-        .padding(.horizontal, Const.space12)
-        .padding(.vertical, Const.space8)
-        .frame(maxWidth: .infinity, minHeight: Const.verticalRowHeight)
+        .padding(.horizontal, isCompact ? Const.space8 : Const.space12)
+        .padding(.vertical, isCompact ? 0 : Const.space8)
+        .frame(maxWidth: .infinity, minHeight: isCompact ? Const.verticalCompactRowHeight : Const.verticalRowHeight)
         .background {
             RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
                 .fill(rowBackground)
@@ -99,7 +119,14 @@ struct ClipItemRowView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous))
         .onHover { isHovered = $0 }
-        .contextMenu { contextMenuContent(hasOCRText: item.hasOCRTextForImage) }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu {
+            if selectionNumber != nil {
+                ClipItemSelectionMenu(item: item, onDelete: onDelete)
+            } else {
+                contextMenuContent(hasOCRText: item.hasOCRTextForImage)
+            }
+        }
         .id(contextMenuID)
         .onDrag { createDragItemProvider() }
         .onChange(of: item.searchTextVersion) { _, _ in
@@ -154,11 +181,11 @@ struct ClipItemRowView: View {
             case .image:
                 if let thumbnail = imageThumbnail, thumbnail.item == ObjectIdentifier(item) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous)
                             .fill(Const.elementBackground)
                         imageThumbnailView(thumbnail.image)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous))
                 } else {
                     iconView("photo")
                 }
@@ -170,7 +197,7 @@ struct ClipItemRowView: View {
                 }
             case .color:
                 if let color = item.colorValue {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous)
                         .fill(Color(nsColor: color))
                 } else {
                     iconView("paintpalette")
@@ -180,8 +207,8 @@ struct ClipItemRowView: View {
                     Image(nsImage: favicon)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: Const.verticalRowIconSize, height: Const.verticalRowIconSize)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(width: iconSize, height: iconSize)
+                        .clipShape(RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous))
                 } else if let sourceIconPath = item.sourceIconFilePath {
                     HistoryFileIcon(path: sourceIconPath) { iconView("link") }
                 } else {
@@ -201,17 +228,16 @@ struct ClipItemRowView: View {
 
     private func iconView(_ systemName: String) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous)
                 .fill(Const.elementBackground)
             Image(systemName: systemName)
-                .font(.system(size: 16))
+                .font(.system(size: isCompact ? 11 : 16))
                 .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
     private func imageThumbnailView(_ thumb: CGImage) -> some View {
-        let iconSize = Const.verticalRowIconSize
         let aspectRatio = CGFloat(thumb.width) / CGFloat(max(1, thumb.height))
         let squareTolerance: CGFloat = 0.18
 
@@ -276,34 +302,60 @@ struct ClipItemRowView: View {
                     .lineLimit(1)
             }
 
-            if let queuePos = pasteQueue.queuePosition(of: item) {
-                Text("•")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 9))
-                Text("#\(queuePos + 1)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.orange)
-            }
+            rowMarks
+        }
+    }
 
-            if let quickPasteNumber {
-                Text("•")
-                    .foregroundStyle(.secondary)
-                    .font(.system(size: 9))
-                Text("#\(quickPasteNumber)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Const.verticalQuickPasteSubtitleIndexColor)
-            }
+    @ViewBuilder
+    private var rowMarks: some View {
+        if let queuePos = pasteQueue.queuePosition(of: item) {
+            rowMarkSeparator
+            Text("#\(queuePos + 1)")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.orange)
+        }
 
-            if item.isTemporary {
-                Image(systemName: "timer")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
-            }
+        if let quickPasteNumber {
+            rowMarkSeparator
+            Text("#\(quickPasteNumber)")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Const.verticalQuickPasteSubtitleIndexColor)
+        }
+
+        if item.isTemporary {
+            Image(systemName: "timer")
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
+        }
+    }
+
+    private var hasMarks: Bool {
+        pasteQueue.queuePosition(of: item) != nil || quickPasteNumber != nil || item.isTemporary
+    }
+
+    @ViewBuilder
+    private var rowMarkSeparator: some View {
+        if !isCompact {
+            Text("•")
+                .foregroundStyle(.secondary)
+                .font(.system(size: 9))
+        }
+    }
+
+    private var rowDate: some View {
+        // A panel that stays open shows how long ago, as time goes on.
+        TimelineView(.everyMinute) { _ in
+            Text(item.timestamp.relativeDate())
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
     private var rowPrimaryText: String {
         switch item.itemType {
+        case .image where isCompact && hasMultipleImages:
+            return verticalMultiImageCountText
         case .image:
             if let dimensions = imageDimensions, dimensions.item == ObjectIdentifier(item) {
                 return dimensions.text
@@ -345,10 +397,7 @@ struct ClipItemRowView: View {
 
     private var trailingInfo: some View {
         VStack(alignment: .trailing, spacing: 2) {
-            Text(item.timestamp.relativeDate())
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            rowDate
 
             if hasMultipleImages {
                 Text(verticalMultiImageCountText)
@@ -358,10 +407,15 @@ struct ClipItemRowView: View {
                     .minimumScaleFactor(0.75)
             }
 
-            Image(systemName: item.itemType.icon)
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+            if let selectionNumber {
+                SelectionBadgeView(number: selectionNumber, ring: .clear)
+            } else {
+                Image(systemName: item.itemType.icon)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
         }
+        .animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0), value: selectionNumber)
     }
 
     private var titleEditor: some View {
@@ -501,6 +555,8 @@ struct ClipItemRowView: View {
 
     private func createDragItemProvider() -> NSItemProvider {
         MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+        // One item is dragged, so the selection becomes that item.
+        if !vm.markedItemIDs.isEmpty { vm.markedItemIDs = [] }
         return item.dragItemProvider()
     }
 
@@ -509,21 +565,21 @@ struct ClipItemRowView: View {
     @ViewBuilder
     private func contextMenuContent(hasOCRText: Bool) -> some View {
         Button {
-            vm.pasteItem(item)
+            vm.pasteSelection(around: item)
         } label: {
-            Label("粘贴", systemImage: "doc.on.clipboard")
+            Label(vm.pasteTitle, systemImage: "doc.on.clipboard")
         }
 
         if item.pasteboardType.isText() {
             Button {
-                vm.pasteItem(item, asPlainText: true)
+                vm.pasteSelection(around: item, asPlainText: true)
             } label: {
                 Label("以纯文本粘贴", systemImage: "text.alignleft")
             }
         }
 
         Button {
-            vm.copyItem(item)
+            vm.copySelection(around: item)
         } label: {
             Label("复制", systemImage: "doc.on.doc")
         }
@@ -535,6 +591,12 @@ struct ClipItemRowView: View {
         }
 
         if hasOCRText {
+            Button {
+                vm.pasteItem(item, asPlainText: true)
+            } label: {
+                Label(ClipItemContextMenuText.pasteOCRText, systemImage: "text.insert")
+            }
+
             Button {
                 guard let ocrText = item.ocrTextForImage else { return }
                 copyOCRTextToClipboard(ocrText)
@@ -558,6 +620,8 @@ struct ClipItemRowView: View {
                 }
             }
         }
+
+        ClipItemEditActions(item: item)
 
         let isImportant = item.tagId == DeckTag.importantTagId
         Button {
@@ -785,10 +849,11 @@ struct ClipItemRowView: View {
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(transformed, forType: .string)
-        MainWindowController.shared.toggleWindow()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            ClipboardService.shared.simulatePaste()
-            vm.consumeTemporaryItemIfNeeded(item)
+        MainWindowController.shared.returnToPreviousApp {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                ClipboardService.shared.simulatePaste()
+                vm.consumeTemporaryItemIfNeeded(item)
+            }
         }
     }
 
@@ -809,16 +874,17 @@ struct ClipItemRowView: View {
 
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(output, forType: .string)
-            MainWindowController.shared.toggleWindow()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                ClipboardService.shared.simulatePaste()
-                vm.consumeTemporaryItemIfNeeded(item)
+            MainWindowController.shared.returnToPreviousApp {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    ClipboardService.shared.simulatePaste()
+                    vm.consumeTemporaryItemIfNeeded(item)
+                }
             }
         }
     }
 
     private func openURLFromPanel(_ url: URL) {
-        MainWindowController.shared.setPresented(false, animated: true) {
+        MainWindowController.shared.closeUnlessPinned {
             NSWorkspace.shared.open(url)
         }
     }

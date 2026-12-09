@@ -112,8 +112,14 @@ struct HistoryListView: View {
         return dataStore.items
     }
 
+    /// The order in which an item of several selected ones is pasted.
+    func selectionNumber(of item: ClipboardItem) -> Int? {
+        item.id.flatMap(vm.markedItemIDs.firstIndex).map { $0 + 1 }
+    }
+
     func quickPasteOverlayMap(for items: [ClipboardItem]) -> [ClipboardItem.ID: Int] {
-        guard isQuickPasteModifierHeld else { return [:] }
+        // With several items selected, the numbers are those of the selection.
+        guard isQuickPasteModifierHeld, vm.markedItemIDs.isEmpty else { return [:] }
         return DeckQuickPasteResolver.quickPasteNumbers(in: items, selectedItemId: selectedId)
     }
 
@@ -148,10 +154,15 @@ struct HistoryListView: View {
 
                     if pasteQueue.isQueueMode {
                         queueStatusBar
+                    } else if !vm.markedItemIDs.isEmpty {
+                        selectionStatusBar
+                            .transition(.opacity)
                     } else if !dataStore.items.isEmpty && DeckUserDefaults.showAmbientBar {
                         ASCIIArtBarView()
+                            .transition(.opacity)
                     }
                 }
+                .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
             }
         }
         .onAppear {
@@ -177,6 +188,7 @@ struct HistoryListView: View {
             } else {
                 orderedItems = []
                 contextSnapshot = nil
+                clearMarks()
                 clearQuickPasteModifierState()
                 resetPreviewState()
             }
@@ -191,6 +203,10 @@ struct HistoryListView: View {
             } else {
                 PreviewWindowController.shared.hide()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            // A pinned panel stays open and does not hear when the key is released.
+            clearQuickPasteModifierState()
         }
         .onDisappear {
             cleanupKeyboardHandlers()

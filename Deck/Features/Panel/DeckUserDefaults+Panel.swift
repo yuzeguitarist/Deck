@@ -13,6 +13,9 @@ extension DeckUserDefaults {
     @UserDefault(key: PrefKey.verticalPanelSide.rawValue, defaultValue: VerticalPanelSide.right.rawValue)
     static var verticalPanelSide: Int
 
+    @UserDefault(key: PrefKey.usesCompactRows.rawValue, defaultValue: false)
+    static var usesCompactRows: Bool
+
     // MARK: - Vim Navigation
     
     @UserDefault(key: PrefKey.vimNavigationEnabled.rawValue, defaultValue: false)

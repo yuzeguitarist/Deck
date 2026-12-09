@@ -14,6 +14,7 @@ struct ClipItemCardView: View {
     let cardSize: CGFloat
     let isHorizontalLayout: Bool
     let quickPasteNumber: Int?
+    let selectionNumber: Int?
     var onDelete: (() -> Void)?
     @AppStorage(PrefKey.instantCalculation.rawValue) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
@@ -164,6 +165,7 @@ struct ClipItemCardView: View {
         cardSize: CGFloat = Const.cardSize,
         isHorizontalLayout: Bool = false,
         quickPasteNumber: Int? = nil,
+        selectionNumber: Int? = nil,
         onDelete: (() -> Void)? = nil
     ) {
         self.item = item
@@ -172,12 +174,19 @@ struct ClipItemCardView: View {
         self.cardSize = cardSize
         self.isHorizontalLayout = isHorizontalLayout
         self.quickPasteNumber = quickPasteNumber
+        self.selectionNumber = selectionNumber
         self.onDelete = onDelete
     }
 
     var body: some View {
         cardBody
-            .contextMenu { contextMenuContent(hasOCRText: item.hasOCRTextForImage) }
+            .contextMenu {
+                if selectionNumber != nil {
+                    ClipItemSelectionMenu(item: item, onDelete: onDelete)
+                } else {
+                    contextMenuContent(hasOCRText: item.hasOCRTextForImage)
+                }
+            }
             .id(contextMenuID)
             .onDrag {
                 createDragItemProvider()
@@ -230,14 +239,17 @@ struct ClipItemCardView: View {
                     )
             }
         }
+        .selectionBadge(selectionNumber, alignment: .bottomTrailing, padding: EdgeInsets(top: 0, leading: 0, bottom: 8, trailing: 10))
         .overlay(alignment: .bottomTrailing) {
-            if let quickPasteNumber {
+            if selectionNumber == nil, let quickPasteNumber {
                 QuickPasteBadgeView(number: quickPasteNumber)
                     .padding(.trailing, 4)
                     .padding(.bottom, 7)
             }
         }
-        .zIndex(quickPasteNumber == nil ? 0 : 1)
+        .zIndex(quickPasteNumber == nil && selectionNumber == nil ? 0 : 1)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(selectionNumber.map { String(format: NSLocalizedString("已选第 %lld 项", comment: "VoiceOver: the place of an item among the selected ones"), Int64($0)) } ?? "")
     }
 
 }

@@ -18,6 +18,8 @@ final class DeckViewModel {
 
     var layoutMode: LayoutMode = LayoutMode(rawValue: DeckUserDefaults.layoutMode) ?? .horizontal
     var verticalPanelSide: VerticalPanelSide = VerticalPanelSide(rawValue: DeckUserDefaults.verticalPanelSide) ?? .right
+    /// One line per item in the vertical panel.
+    var usesCompactRows: Bool = DeckUserDefaults.usesCompactRows
     var horizontalPanelHeight: CGFloat = CGFloat(DeckUserDefaults.horizontalPanelHeight)
     
     var query: String = ""
@@ -27,6 +29,14 @@ final class DeckViewModel {
     
     var focusArea: FocusArea = .history
     var isShowingDeleteConfirm: Bool = false
+    /// The items of a selection of two or more, in the order they were selected.
+    var markedItemIDs: [Int64] = [] {
+        didSet { updateListPosition() }
+    }
+    /// The panel stays open while other apps are used. Set by `MainWindowController.setPinned`.
+    var isPanelPinned: Bool = false {
+        didSet { updateListPosition() }
+    }
     var focusRefreshToken: Int = 0
     var searchSelectAllToken: Int = 0
     var panelPresentationToken: Int = 0
@@ -228,6 +238,15 @@ final class DeckViewModel {
             guard !Task.isCancelled else { return }
             self?.performPendingSearch()
         }
+    }
+
+    /// Searches for the items of an app. The keyboard goes to the search field, where Esc ends the search.
+    func showItems(fromApp name: String) {
+        dismissRulePicker()
+        query = "\(SearchRuleToken.marker)app:" + (name.contains(" ") ? "\"\(name)\" " : "\(name) ")
+        onSearchChanged(debounceInput: false)
+        focusArea = .search
+        refreshSearchFocus()
     }
 
     func clearQuery() {
@@ -586,14 +605,74 @@ final class DeckViewModel {
         ClipboardService.shared.paste(item, asPlainText: asPlainText)
 
         guard DeckUserDefaults.pasteDirectly else {
-            MainWindowController.shared.dismissPanelAndRestoreFocus()
+            MainWindowController.shared.returnToPreviousApp()
             consumeTemporaryItemIfNeeded(item)
             return
         }
         
-        MainWindowController.shared.dismissPanelAndRestoreFocus {
+        MainWindowController.shared.returnToPreviousApp {
             self.simulatePaste(for: item)
             self.consumeTemporaryItemIfNeeded(item)
+        }
+    }
+
+    /// "Paste", or where the paste goes while the panel stays open over other apps.
+    var pasteTitle: String {
+        guard isPanelPinned, let app = MainWindowController.shared.preApp?.localizedName else {
+            return String(localized: "粘贴")
+        }
+        return String(format: NSLocalizedString("粘贴到“%@”", comment: "Context menu: paste into the app that is in front, while the panel stays open"), app)
+    }
+
+    private func updateListPosition() {
+        dataStore.keepsListPosition = isPanelPinned || !markedItemIDs.isEmpty
+    }
+
+    /// The selected items if `item` is one of them, otherwise only `item`.
+    func selection(around item: ClipboardItem) -> [ClipboardItem] {
+        guard let id = item.id, markedItemIDs.contains(id) else { return [item] }
+        return markedItems
+    }
+
+    var markedItems: [ClipboardItem] {
+        guard !markedItemIDs.isEmpty else { return [] }
+        let loaded = Dictionary(dataStore.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return markedItemIDs.compactMap { loaded[$0] }
+    }
+
+    func pasteSelection(around item: ClipboardItem, asPlainText: Bool = false) {
+        let items = selection(around: item)
+        guard items.count > 1 else { return pasteItem(item, asPlainText: asPlainText) }
+
+        let service = ClipboardService.shared
+        let groups = service.groupsForPaste(items, asPlainText: asPlainText)
+        guard DeckUserDefaults.pasteDirectly, AXIsProcessTrusted(), groups.count > 1 else {
+            guard service.write(items, asPlainText: asPlainText) else { return }
+            markedItemIDs = []
+            MainWindowController.shared.returnToPreviousApp {
+                if DeckUserDefaults.pasteDirectly { self.simulatePaste(for: nil) }
+            }
+            return
+        }
+
+        // An app takes either the text or the files of one paste, so each kind is pasted by itself, in order.
+        markedItemIDs = []
+        MainWindowController.shared.returnToPreviousApp {
+            let app = MainWindowController.shared.preApp
+            Task { @MainActor in
+                for group in groups where service.write(group, asPlainText: asPlainText) {
+                    await self.deliverPaste(for: group.count == 1 ? group[0] : nil, to: app)
+                    try? await Task.sleep(for: .milliseconds(350))
+                }
+            }
+        }
+    }
+
+    func copySelection(around item: ClipboardItem) {
+        let items = selection(around: item)
+        guard items.count > 1 else { return copyItem(item) }
+        if ClipboardService.shared.write(items) {
+            ClipboardService.shared.playLocalCopyFeedback()
         }
     }
 
@@ -656,7 +735,7 @@ final class DeckViewModel {
     }
     
     private func simulatePaste(
-        for item: ClipboardItem,
+        for item: ClipboardItem?,
         targetApplication: NSRunningApplication? = nil,
         fallbackToPreviousApplication: Bool = true
     ) {
@@ -669,14 +748,8 @@ final class DeckViewModel {
         // Activate the explicit target app (CLI/deep link) or the previous app, then send Cmd+V.
         let previousApp = fallbackToPreviousApplication ? MainWindowController.shared.preApp : nil
         if let destinationApp = targetApplication ?? previousApp {
-            let activated = destinationApp.activate(options: [.activateAllWindows])
-
-            // Wait for app activation before sending keystroke
-            let delay = activated ? 0.05 : 0.1
-            let delayNs = UInt64(delay * 1_000_000_000)
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: delayNs)
-                self?.postPasteShortcut(for: item, targetApplication: destinationApp)
+                await self?.deliverPaste(for: item, to: destinationApp)
             }
         } else {
             // No previous app, just send keystroke
@@ -684,7 +757,24 @@ final class DeckViewModel {
         }
     }
     
-    private func postPasteShortcut(for item: ClipboardItem, targetApplication: NSRunningApplication?) {
+    private func deliverPaste(for item: ClipboardItem?, to app: NSRunningApplication?) async {
+        if let app {
+            let activated = app.activate(options: [.activateAllWindows])
+            // Wait for app activation before sending keystroke
+            try? await Task.sleep(for: .milliseconds(activated ? 50 : 100))
+            if isPanelPinned {
+                // The panel keeps the keyboard until the other app is in front, and would get the paste itself.
+                for _ in 0..<40 where !app.isActive { try? await Task.sleep(for: .milliseconds(20)) }
+                guard app.isActive else {
+                    NSSound.beep()
+                    return
+                }
+            }
+        }
+        postPasteShortcut(for: item, targetApplication: app)
+    }
+
+    private func postPasteShortcut(for item: ClipboardItem?, targetApplication: NSRunningApplication?) {
         ClipboardService.shared.simulatePaste(item: item, targetApplication: targetApplication)
     }
 }

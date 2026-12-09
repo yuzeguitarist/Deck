@@ -11,8 +11,10 @@ extension Int64 {
     }
     
     func relativeDate() -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(self))
-        return DeckFormatters.relativeDate().localizedString(for: date, relativeTo: Date())
+        // An item from this second is never "in 0 seconds".
+        let now = Date()
+        let date = Swift.min(Date(timeIntervalSince1970: TimeInterval(self)), now.addingTimeInterval(-1))
+        return DeckFormatters.relativeDate().localizedString(for: date, relativeTo: now)
     }
 }
 

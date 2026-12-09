@@ -302,6 +302,52 @@ struct SettingsKeysRow: View {
     }
 }
 
+/// What keys do, one keycap for each key or chord.
+struct SettingsKeyReference: Identifiable {
+    let title: String
+    let keys: [String]
+
+    var id: String { title }
+}
+
+/// Keys that are only explained, not set, in two columns side by side, so a long list stays short.
+struct SettingsKeysGrid: View {
+    let columns: [[SettingsKeyReference]]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SettingsMetrics.rowHorizontalPadding * 2) {
+            ForEach(Array(columns.enumerated()), id: \.offset) { _, column in
+                VStack(spacing: 0) {
+                    ForEach(Array(column.enumerated()), id: \.element.id) { index, reference in
+                        HStack(spacing: SettingsMetrics.rowSpacing) {
+                            Text(reference.title)
+                                .font(.system(size: SettingsMetrics.titleFontSize))
+                                .foregroundStyle(SettingsColors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            HStack(spacing: 4) {
+                                ForEach(Array(reference.keys.enumerated()), id: \.offset) { _, key in
+                                    SettingsKeycap(symbol: key, size: 11.5)
+                                }
+                            }
+                            .fixedSize()
+                        }
+                        .frame(minHeight: SettingsMetrics.rowMinHeight - 4)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(reference.title + " " + reference.keys.joined(separator: " "))
+                        if index < column.count - 1 {
+                            SettingsDivider()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+        .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+        .padding(.vertical, 2)
+    }
+}
+
 /// A short grey note inside a card.
 struct SettingsHintRow: View {
     let text: String
