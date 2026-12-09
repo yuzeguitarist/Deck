@@ -359,6 +359,82 @@ struct BluetoothTests {
         for member in [mac, phone] { await member.device.link.stop() }
     }
 
+    /// A Mac is connecting to another one that it knows under a shared key when the person scans the code of that
+    /// one, and when the join is over it connects for the shared key again. What the radio says about the connection
+    /// for one key is not taken for the one that this Mac is making now for the other key.
+    @Test func connectionsForTwoKeysAreNotMixedUp() async throws {
+        let (shared, code, other) = (VaultKey(), VaultKey(), UUID())
+        let radio = Script()
+        let served = Served()
+        var timing = Self.timing
+        timing.retry = .seconds(60)
+        let finder = BluetoothFinder(radio, isHost: true, timing: timing) { _, role, _ in
+            if case .caller(let key) = role { await served.add(key) }
+            return nil
+        } report: { _ in }
+        func service(_ key: VaultKey) -> UUID { BluetoothIDs(key: key, day: NearbyName.day(Date())).service }
+        func connects(for key: VaultKey) -> Bool {
+            if case .connect(other, let services) = radio.calls.last { services.contains(service(key)) } else { false }
+        }
+
+        await finder.follow(FinderPlan(keys: [shared]))
+        radio.send(.power(.on))
+        radio.send(.found(other))
+        #expect(try await eventually { connects(for: shared) })
+        await finder.follow(FinderPlan(keys: [shared], scanned: code))
+        #expect(connects(for: code) && !connects(for: shared))
+        var start = radio.calls.count
+        radio.send(.connected(other, service: service(shared), name: ""))
+        radio.send(.connected(other, service: service(code), name: ""))
+        #expect(try await eventually { radio.calls.contains(.open(other)) })
+        #expect(Array(radio.calls[start...]) == [.open(other)])
+        radio.send(.opened(other, Pipe.pair().0))
+        #expect(try await eventually { await served.keys == [code] })
+
+        await finder.follow(FinderPlan(keys: [shared]))
+        radio.send(.found(other))
+        #expect(try await eventually { connects(for: shared) })
+        start = radio.calls.count
+        radio.send(.connected(other, service: service(code), name: ""))
+        radio.send(.connected(other, service: service(shared), name: "~"))
+        #expect(try await eventually { radio.calls.count > start })
+        #expect(Array(radio.calls[start...]) == [.open(other)])
+        radio.send(.opened(other, Pipe.pair().0))
+        #expect(try await eventually { await served.keys == [code, shared] })
+        await finder.follow(FinderPlan())
+    }
+
+    /// A radio that answers only what the test sends, and remembers what it was asked.
+    private final class Script: BluetoothRadio, @unchecked Sendable {
+        enum Call: Equatable {
+            case connect(UUID, Set<UUID>)
+            case disconnect(UUID)
+            case open(UUID)
+        }
+
+        private let lock = NSLock()
+        private var handle: (@Sendable (RadioEvent) -> Void)?
+        private var made: [Call] = []
+
+        var calls: [Call] { lock.withLock { made } }
+
+        func send(_ event: RadioEvent) { lock.withLock { handle }?(event) }
+
+        func start(_ handle: @escaping @Sendable (RadioEvent) -> Void) { lock.withLock { self.handle = handle } }
+        func stop() { lock.withLock { handle = nil } }
+        func advertise(_ ids: [BluetoothIDs], name: String) {}
+        func ring(_ central: UUID) {}
+        func scan(for ids: [BluetoothIDs]) {}
+        func connect(_ peripheral: UUID, for ids: [BluetoothIDs]) { lock.withLock { made.append(.connect(peripheral, Set(ids.map(\.service)))) } }
+        func disconnect(_ peripheral: UUID) { lock.withLock { made.append(.disconnect(peripheral)) } }
+        func open(_ peripheral: UUID) { lock.withLock { made.append(.open(peripheral)) } }
+    }
+
+    private actor Served {
+        private(set) var keys: [VaultKey] = []
+        func add(_ key: VaultKey) { keys.append(key) }
+    }
+
     @Test func theIDsTellOnlyTheOwner() {
         let key = VaultKey()
         let ids = BluetoothIDs(key: key, day: 1)

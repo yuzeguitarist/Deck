@@ -38,6 +38,9 @@ actor BluetoothFinder: NearbyFinder {
         enum State { case connecting, connected, ignored }
 
         var state = State.connecting
+        /// The services that the radio was asked to connect for. It may still tell of a connection that it was asked
+        /// for before, for other keys.
+        var services: Set<UUID> = []
         /// The name of the other device today, once it is connected.
         var name: String?
         var key: VaultKey?
@@ -257,9 +260,10 @@ actor BluetoothFinder: NearbyFinder {
         await tell()
     }
 
-    private func connect(_ id: UUID) {
-        contacts[id] = Contact()
-        radio.connect(id, for: wantedIDs)
+    private func connect(_ id: UUID, device: String? = nil) {
+        let ids = wantedIDs
+        contacts[id] = Contact(services: Set(ids.map(\.service)), device: device)
+        radio.connect(id, for: ids)
     }
 
     private func forget(_ id: UUID) {
@@ -268,6 +272,8 @@ actor BluetoothFinder: NearbyFinder {
     }
 
     private func meet(_ id: UUID, _ service: UUID, _ name: String) {
+        // An answer to an earlier request, for other keys.
+        if let contact = contacts[id], !contact.services.contains(service) { return }
         guard contacts[id] != nil, let key = plan.wanted.first(where: { ids(of: $0).contains { $0.service == service } }) else { return forget(id) }
         // The other Mac opens the channel, or this device is connected to it already.
         let isCalled = isHost && plan.scanned != key && names.device >= name
@@ -288,8 +294,7 @@ actor BluetoothFinder: NearbyFinder {
     private func lose(_ id: UUID) {
         guard let contact = contacts[id], contact.state != .ignored else { return }
         contacts = contacts.filter { $0.value.state != .ignored || $0.value.name != contact.name }
-        contacts[id] = Contact(device: contact.device)
-        radio.connect(id, for: wantedIDs)
+        connect(id, device: contact.device)
         look(isNew: true)
     }
 
