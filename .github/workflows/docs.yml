@@ -1,15 +1,15 @@
 # The user guide in docs/guide: checked on every pull request that touches it, and after a change
 # reaches main the website (yuzeguitarist/DeckWebsite) is asked to redeploy, since it reads the
-# guide from this repository at build time.
+# guide from this repository at build time, and the wiki is written again from the English pages.
 
 name: Docs
 
 on:
   pull_request:
-    paths: ['docs/**', 'scripts/check_docs.py', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'scripts/check_docs.py', 'scripts/build_wiki.py', '.github/workflows/docs.yml']
   push:
     branches: [main]
-    paths: ['docs/**', 'scripts/check_docs.py', '.github/workflows/docs.yml']
+    paths: ['docs/**', 'scripts/check_docs.py', 'scripts/build_wiki.py', '.github/workflows/docs.yml']
   workflow_dispatch:
 
 permissions:
@@ -44,3 +44,31 @@ jobs:
         run: |
           gh api repos/yuzeguitarist/DeckWebsite/dispatches \
             -f event_type=deck-docs-updated
+
+  wiki:
+    name: Update the wiki
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Write the pages
+        run: python3 scripts/build_wiki.py wiki
+      - name: Push what changed
+        working-directory: wiki
+        run: |
+          git add --all
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "Update from docs/guide at ${GITHUB_SHA::7}"
+          git push
