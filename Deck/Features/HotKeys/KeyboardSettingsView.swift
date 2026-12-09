@@ -44,6 +44,30 @@ struct KeyboardSettingsView: View {
         }
     }
 
+    /// Moving and the panel on the left, what is done with items on the right.
+    private var panelKeys: [[SettingsKeyReference]] {
+        [
+            [
+                .init(title: NSLocalizedString("移动所选项", comment: "Navigate"), keys: ["↑↓←→"]),
+                .init(title: NSLocalizedString("下一项/上一项", comment: "Emacs next previous"), keys: ["⌃N", "⌃P"]),
+                .init(title: NSLocalizedString("横版模式右移/左移", comment: "Emacs forward backward for horizontal layout"), keys: ["⌃F", "⌃B"]),
+                .init(title: NSLocalizedString("扩大选择", comment: "Shortcuts: extend the selection to more items"), keys: ["⇧", "↑↓←→"]),
+                .init(title: NSLocalizedString("全选", comment: "Shortcuts: select all items"), keys: ["⌘A"]),
+                .init(title: NSLocalizedString("保持面板打开", comment: "Keep the panel open while other apps are used"), keys: ["⌥P"]),
+                .init(title: NSLocalizedString("关闭", comment: "Close"), keys: ["Esc"]),
+            ],
+            [
+                .init(title: NSLocalizedString("粘贴", comment: "Paste"), keys: ["↩"]),
+                .init(title: NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"), keys: ["⇧↩"]),
+                .init(title: NSLocalizedString("粘贴第 1 至 9 项", comment: "Shortcuts: paste one of the first nine items"), keys: [quickPasteNumberModifier.symbol + "1–9"]),
+                .init(title: NSLocalizedString("复制", comment: "Copy"), keys: ["⌘C"]),
+                .init(title: NSLocalizedString("编辑文本", comment: "Shortcuts: edit the text of an item"), keys: ["⌘E"]),
+                .init(title: NSLocalizedString("在默认 App 中打开", comment: "Shortcuts: open an item in the default app"), keys: ["⌘O"]),
+                .init(title: NSLocalizedString("删除", comment: "Delete"), keys: ["⌫"]),
+            ],
+        ]
+    }
+
     var body: some View {
         SettingsPage {
             SettingsSection(NSLocalizedString("全局快捷键", comment: "Settings section: Global Shortcuts")) {
@@ -73,10 +97,9 @@ struct KeyboardSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("标准快捷键", comment: "Settings section: Standard Shortcuts")) {
+            SettingsSection(NSLocalizedString("在面板中", comment: "Settings section: keys that work in the panel")) {
                 SettingsPickerRow(
                     title: NSLocalizedString("快速粘贴修饰键", comment: "Main panel quick paste modifier title"),
-                    subtitle: NSLocalizedString("按住此键并按 1 至 9 以粘贴对应的记录", comment: "Main panel quick paste modifier subtitle"),
                     selection: $quickPasteNumberModifier,
                     options: QuickPasteNumberModifier.allCases.map { ($0, $0.displayName) }
                 )
@@ -84,12 +107,7 @@ struct KeyboardSettingsView: View {
                     DeckUserDefaults.quickPasteNumberModifier = newValue
                 }
 
-                SettingsKeysRow(title: NSLocalizedString("移动所选项", comment: "Navigate"), keys: ["↑", "↓", "←", "→"])
-                SettingsKeysRow(title: NSLocalizedString("下一项 / 上一项", comment: "Emacs next previous"), keys: ["⌃N", "⌃P"])
-                SettingsKeysRow(title: NSLocalizedString("横版模式右移 / 左移", comment: "Emacs forward backward for horizontal layout"), keys: ["⌃F", "⌃B"])
-                SettingsKeysRow(title: NSLocalizedString("粘贴", comment: "Paste"), keys: ["↩"])
-                SettingsKeysRow(title: NSLocalizedString("删除", comment: "Delete"), keys: ["⌫"])
-                SettingsKeysRow(title: NSLocalizedString("关闭", comment: "Close"), keys: ["Esc"], showDivider: false)
+                SettingsKeysGrid(columns: panelKeys)
             }
 
             SettingsSection(
@@ -122,10 +140,10 @@ struct KeyboardSettingsView: View {
                 NSLocalizedString("队列模式", comment: "Settings section: Queue Mode"),
                 footer: NSLocalizedString("在队列模式中，你可以选择多条记录并按顺序粘贴。", comment: "Queue mode hint")
             ) {
-                SettingsKeysRow(title: NSLocalizedString("打开或关闭", comment: "Queue mode: toggle"), keys: ["⌥", "Q"])
+                SettingsKeysRow(title: NSLocalizedString("打开或关闭", comment: "Queue mode: toggle"), keys: ["⌥Q"])
                 SettingsKeysRow(
                     title: NSLocalizedString("选择/取消", comment: "Queue mode: select"),
-                    keys: [quickPasteNumberModifier.symbol, "1–9"]
+                    keys: [quickPasteNumberModifier.symbol + "1–9"]
                 )
 
                 SettingsPickerRow(
@@ -150,7 +168,7 @@ struct KeyboardSettingsView: View {
                 }
             }
 
-            SettingsSection(NSLocalizedString("VIM 模式", comment: "Settings section: VIM Mode")) {
+            SettingsSection(NSLocalizedString("Vim 模式", comment: "Settings section: Vim Mode")) {
                 SettingsToggleRow(
                     title: NSLocalizedString("启用 Vim 风格导航", comment: "Enable Vim navigation"),
                     subtitle: NSLocalizedString("使用 H、J、K 和 L 键浏览面板", comment: "Vim navigation subtitle"),
@@ -184,11 +202,11 @@ struct KeyboardSettingsView: View {
                         DeckUserDefaults.vimVerticalDirection = newValue
                     }
 
-                    SettingsKeysRow(title: NSLocalizedString("横版模式向左 / 向右", comment: "Vim: hl directions"), keys: ["h", "l"])
+                    SettingsKeysRow(title: NSLocalizedString("横版模式向左/向右", comment: "Vim: hl directions"), keys: ["h", "l"])
                     SettingsKeysRow(
                         title: vimVerticalDirection == .jUpKDown
-                            ? NSLocalizedString("j 向上 / k 向下", comment: "Vim: vertical jk reversed directions")
-                            : NSLocalizedString("j 向下 / k 向上", comment: "Vim: vertical jk directions"),
+                            ? NSLocalizedString("j 向上/k 向下", comment: "Vim: vertical jk reversed directions")
+                            : NSLocalizedString("j 向下/k 向上", comment: "Vim: vertical jk directions"),
                         keys: ["j", "k"]
                     )
                     SettingsKeysRow(title: NSLocalizedString("搜索", comment: "Vim: search"), keys: ["/"])

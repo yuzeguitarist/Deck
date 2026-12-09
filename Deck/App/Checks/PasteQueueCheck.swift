@@ -70,18 +70,18 @@ enum PasteQueueCheck {
 
     // MARK: - Shortcut
 
-    private static let keys: [(name: String, code: Int)] = [("⌘⇧V", kVK_ANSI_V), ("⌘⇧B", kVK_ANSI_B), ("⌘⇧K", kVK_ANSI_K)]
+    private static let keys: [(name: String, code: Int)] = [("⇧⌘V", kVK_ANSI_V), ("⇧⌘B", kVK_ANSI_B), ("⇧⌘K", kVK_ANSI_K)]
 
     private static func shortcut(_ capsule: NSWindow, folder: URL?) async throws {
         DeckUserDefaults.queuePasteShortcut = .defaultQueuePaste
         start(9)
-        try await answers("at first", taking: "⌘⇧V")
+        try await answers("at first", taking: "⇧⌘V")
         try await picture(capsule, "first", folder)
 
         DeckUserDefaults.queuePasteShortcut = KeyboardShortcut(
             modifiersRawValue: NSEvent.ModifierFlags([.command, .shift]).rawValue, keyCode: UInt16(kVK_ANSI_B), displayKey: "B"
         )
-        try await answers("after a change", taking: "⌘⇧B")
+        try await answers("after a change", taking: "⇧⌘B")
         try await picture(capsule, "changed", folder)
 
         try await clearInSettings()
@@ -91,7 +91,7 @@ enum PasteQueueCheck {
         DeckUserDefaults.queuePasteShortcut = KeyboardShortcut(
             modifiersRawValue: NSEvent.ModifierFlags([.command, .option, .control, .shift]).rawValue, keyCode: UInt16(kVK_Space), displayKey: "Space"
         )
-        try await answers("after a new one", taking: nil, showing: "⌘⌥⌃⇧Space")
+        try await answers("after a new one", taking: nil, showing: "⌃⌥⇧⌘Space")
         try await picture(capsule, "long", folder)
     }
 

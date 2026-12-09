@@ -265,7 +265,10 @@ extension ClipboardService {
         }
 
         var didWrite = false
-        if item.isUnsupported, let data = loadResolvedData(),
+        let recognizedText = asPlainText ? item.ocrTextForImage : nil
+        if let recognizedText {
+            didWrite = writeText(recognizedText)
+        } else if item.isUnsupported, let data = loadResolvedData(),
            restoreUnsupportedPasteboard(from: data, beforeWrite: beginWrite) {
             didWrite = true
         } else {
@@ -363,6 +366,7 @@ extension ClipboardService {
         if didWrite {
             _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
             lastPastedItem = item
+            lastPastedAsText = recognizedText != nil
             lastPastedChangeCount = pasteboard.changeCount
             if item.isTemporary && item.tagId != DeckTag.importantTagId {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -378,6 +382,87 @@ extension ClipboardService {
         }
 
         return didWrite
+    }
+
+    /// Splits items where an app has to take them separately: texts, files with images, and content that only its own
+    /// app can read. Neighbors of one kind stay together.
+    func groupsForPaste(_ items: [ClipboardItem], asPlainText: Bool) -> [[ClipboardItem]] {
+        func holdsFiles(_ item: ClipboardItem) -> Bool {
+            guard item.itemType == .image || item.itemType == .file else { return false }
+            return !asPlainText || item.ocrTextForImage == nil
+        }
+        return items.reduce(into: []) { groups, item in
+            if let last = groups.last?.last, !last.isUnsupported, !item.isUnsupported, holdsFiles(last) == holdsFiles(item) {
+                groups[groups.count - 1].append(item)
+            } else {
+                groups.append([item])
+            }
+        }
+    }
+
+    /// Writes several items at once: their texts as one, a line break between them, and their files and images
+    /// as files. As plain text, an image is its recognized text.
+    func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
+        if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
+        guard items.allSatisfy(\.isSearchTextComplete) else {
+            log.error("Paste cancelled: the full text of an item could not be loaded")
+            NSSound.beep()
+            return false
+        }
+
+        let text = NSMutableAttributedString()
+        var files: [URL] = []
+        var isRich = false
+        for item in items where !item.isUnsupported {
+            let part: NSAttributedString
+            if asPlainText, let recognized = item.ocrTextForImage {
+                part = NSAttributedString(string: recognized)
+            } else if item.itemType == .image || item.itemType == .file {
+                files += item.filesForPaste()
+                continue
+            } else if item.itemType == .richText,
+                      !resolveSmartPurePaste(for: item, resolvedData: nil, forcePlainText: asPlainText).forcePlainText,
+                      let data = item.resolvedData(), let rich = NSAttributedString(with: data, type: item.pasteboardType) {
+                part = rich
+                isRich = true
+            } else {
+                part = NSAttributedString(string: item.searchText)
+            }
+            if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
+            text.append(part)
+        }
+
+        var objects: [NSPasteboardWriting] = files.map { $0 as NSURL }
+        if text.length > 0 {
+            let entry = NSPasteboardItem()
+            entry.setString(text.string, forType: .string)
+            if isRich, let rtf = text.rtf(from: NSRange(location: 0, length: text.length)) {
+                entry.setData(rtf, forType: .rtf)
+            }
+            objects.insert(entry, at: 0)
+        }
+        guard !objects.isEmpty else {
+            NSSound.beep()
+            return false
+        }
+
+        let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects(objects) else {
+            restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard)
+            return false
+        }
+        _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        lastPastedItem = nil
+        lastPastedChangeCount = pasteboard.changeCount
+        items.forEach(DeckDataStore.shared.recordPaste)
+        let temporary = items.filter { $0.isTemporary && $0.tagId != DeckTag.importantTagId }
+        if !temporary.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                temporary.forEach { DeckDataStore.shared.deleteItem($0) }
+            }
+        }
+        return true
     }
 
     private func normalizeFilePath(_ raw: String) -> String {
@@ -470,7 +555,7 @@ extension ClipboardService {
         for item: ClipboardItem?,
         targetApplication: NSRunningApplication?
     ) -> SimulatedPasteShortcut {
-        guard let item,
+        guard let item, !lastPastedAsText,
               item.itemType == .image || item.isFileURLImage,
               let targetApplication,
               shouldUseControlVForClaudeImagePaste(targetApplication: targetApplication) else {

@@ -75,6 +75,8 @@ enum MemOptBenchmark {
             try await AIChatWindowCheck.run(output: active.output)
         case "settings":
             try await SettingsWindowCheck.run(output: active.output)
+        case "panel":
+            try await PanelCheck.run(manager: manager, output: active.output)
         case "paste-queue":
             try await PasteQueueCheck.run(output: active.output)
         case "cursor-assistant":

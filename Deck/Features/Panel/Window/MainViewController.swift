@@ -15,8 +15,13 @@ final class MainViewController: NSViewController {
     
     private var hostingView: NSHostingView<DeckContentView>?
 
+    /// A pinned panel stays open behind the keyboard, and its cards can be dragged without a click first.
+    private final class PanelHostingView: NSHostingView<DeckContentView> {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
     private static func makeHostingView() -> NSHostingView<DeckContentView> {
-        let v = NSHostingView(rootView: DeckContentView())
+        let v = PanelHostingView(rootView: DeckContentView())
         v.translatesAutoresizingMaskIntoConstraints = false
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor

@@ -78,8 +78,25 @@ extension ClipboardItem {
         }
     }
 
+    /// The item's files that exist, or a temporary file with its image.
+    func filesForPaste() -> [URL] {
+        if pasteboardType == .fileURL {
+            return (filePaths ?? []).map { URL(fileURLWithPath: Self.normalizeFilePath($0)) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+        }
+        return makeImageFile().map { [$0] } ?? []
+    }
+
     private func makeImageDragItemProvider() -> NSItemProvider {
-        let provider = NSItemProvider()
+        guard let file = makeImageFile() else { return NSItemProvider() }
+        // Offers the file's URL as well as the image. Video editors only take files.
+        let provider = NSItemProvider(contentsOf: file) ?? NSItemProvider()
+        provider.suggestedName = file.lastPathComponent
+        return provider
+    }
+
+    /// A temporary copy of the image for other apps.
+    private func makeImageFile() -> URL? {
         let sourceFileURL = existingImageFileURLForDrag()
         let imageData = sourceFileURL == nil ? (resolvedData() ?? (data.isEmpty ? nil : data)) : nil
         let imageType = Self.dragImageType(
@@ -87,42 +104,22 @@ extension ClipboardItem {
             fileURL: sourceFileURL,
             fallbackPasteboardType: imagePasteboardType
         )
-        let ext = imageType.preferredFilenameExtension ?? "png"
-        let filename = "image_\(timestamp).\(ext)"
-
-        if let imageData {
-            provider.registerDataRepresentation(
-                forTypeIdentifier: imageType.identifier,
-                visibility: .all,
-                loadHandler: Self.makeDataRepresentationHandler(data: imageData)
-            )
-        }
+        // Images that are pasted together were used in the same second.
+        let filename = "image_\(timestamp)-\(id ?? 0).\(imageType.preferredFilenameExtension ?? "png")"
 
         do {
-            let dragFileURL: URL
             if let sourceFileURL {
-                dragFileURL = try TemporaryFileManager.shared.copyFile(
+                return try TemporaryFileManager.shared.copyFile(
                     at: sourceFileURL,
                     filename: sourceFileURL.lastPathComponent.isEmpty ? filename : sourceFileURL.lastPathComponent
                 )
             } else if let imageData {
-                dragFileURL = try TemporaryFileManager.shared.writeData(imageData, filename: filename)
-            } else {
-                return provider
+                return try TemporaryFileManager.shared.writeData(imageData, filename: filename)
             }
-
-            provider.registerFileRepresentation(
-                forTypeIdentifier: imageType.identifier,
-                fileOptions: [],
-                visibility: .all,
-                loadHandler: Self.makeDragFileRepresentationHandler(fileURL: dragFileURL)
-            )
-            provider.suggestedName = dragFileURL.lastPathComponent
         } catch {
-            log.error("Failed to prepare image drag file: \(error)")
+            log.error("Failed to prepare an image file: \(error)")
         }
-
-        return provider
+        return nil
     }
 
     private func existingImageFileURLForDrag() -> URL? {
@@ -152,25 +149,34 @@ extension ClipboardItem {
         return provider
     }
 
+    /// A temporary file with the item's text for other apps.
+    func makeTextFile() -> URL? {
+        let (baseName, ext) = SmartTextService.shared.generateSmartFilename(for: searchText)
+        return Self.makeTextFile(content: searchText, suggestedName: baseName, extension: ext)
+    }
+
     private static func makeTextDragItemProvider(
         content: String,
         suggestedName: String,
         extension ext: String
     ) -> NSItemProvider {
+        guard let file = makeTextFile(content: content, suggestedName: suggestedName, extension: ext) else { return NSItemProvider() }
+        let provider = NSItemProvider(contentsOf: file) ?? NSItemProvider()
+        provider.suggestedName = file.lastPathComponent
+        return provider
+    }
+
+    private static func makeTextFile(content: String, suggestedName: String, extension ext: String) -> URL? {
         let cleanName = suggestedName
             .components(separatedBy: CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t"))
             .joined(separator: "_")
             .trimmingCharacters(in: .whitespaces)
         let safeName = cleanName.isEmpty ? "text" : String(cleanName.prefix(50))
-        let filename = "\(safeName).\(ext)"
         do {
-            let tempURL = try TemporaryFileManager.shared.writeText(content, filename: filename)
-            let provider = NSItemProvider(contentsOf: tempURL) ?? NSItemProvider()
-            provider.suggestedName = filename
-            return provider
+            return try TemporaryFileManager.shared.writeText(content, filename: "\(safeName).\(ext)")
         } catch {
-            log.error("Failed to prepare text drag file: \(error)")
-            return NSItemProvider()
+            log.error("Failed to prepare a text file: \(error)")
+            return nil
         }
     }
 
@@ -243,31 +249,6 @@ extension ClipboardItem {
                 }
 
                 completionBox.value(data, nil)
-                progressBox.value.completedUnitCount = 1
-            }
-            return progress
-        }
-    }
-
-    private nonisolated static func makeDragFileRepresentationHandler(
-        fileURL: URL
-    ) -> @Sendable (@escaping @Sendable (URL?, Bool, Error?) -> Void) -> Progress? {
-        { completion in
-            let progress = Progress(totalUnitCount: 1)
-            let progressBox = UncheckedSendable(progress)
-            let completionBox = UncheckedSendable(completion)
-            DispatchQueue.global(qos: .userInitiated).async {
-                guard !progressBox.value.isCancelled else {
-                    completionBox.value(nil, false, nil)
-                    return
-                }
-
-                if FileManager.default.fileExists(atPath: fileURL.path) {
-                    completionBox.value(fileURL, false, nil)
-                } else {
-                    let error = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError)
-                    completionBox.value(nil, false, error)
-                }
                 progressBox.value.completedUnitCount = 1
             }
             return progress
