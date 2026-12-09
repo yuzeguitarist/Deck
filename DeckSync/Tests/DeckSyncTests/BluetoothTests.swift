@@ -42,6 +42,17 @@ struct BluetoothTests {
 
     private func areSame(_ a: Member, _ b: Member) async throws -> Bool { try await a.device.everything == b.device.everything }
 
+    /// Starts the link of a Mac, again until the name on its card is larger than that of the other.
+    private func start(_ mac: Member, largerThan other: Member) async throws {
+        while true {
+            let old = mac.radio.cardName
+            try await mac.device.link.start()
+            try #require(try await eventually { mac.radio.cardName != old })
+            if mac.radio.cardName > other.radio.cardName { return }
+            await mac.device.link.stop()
+        }
+    }
+
     @Test func aPhoneFindsAMacAndComesBackAfterItWasAway() async throws {
         let (ether, key) = (Ether(), VaultKey())
         let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
@@ -110,6 +121,31 @@ struct BluetoothTests {
             #expect(try await eventually { !macs[0].radio.isScanning && !macs[1].radio.isScanning })
             for mac in macs { await mac.device.link.stop() }
         }
+    }
+
+    /// The Mac with the larger name waits for the other to open the channel. The other starts again under a name
+    /// that is larger still and waits too, until the first reads its card again.
+    @Test func aMacThatStartsAgainUnderALargerNameIsCalled() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let macs = [try member("mac 1", 1, .mac, ether, key), try member("mac 2", 2, .mac, ether, key)]
+        try await introduce(macs)
+        // Only the first knows the other, so only it looks.
+        try await macs[0].device.replica.receive(macs[1].device.replica.documents(.device))
+        ether.setApart(true)
+        try await macs[1].device.link.start()
+        #expect(try await eventually { macs[1].radio.isAdvertising != nil })
+        try await start(macs[0], largerThan: macs[1])
+        ether.setApart(false)
+        #expect(try await eventually { macs[0].radio.cards > 0 && macs[0].radio.links == 0 })
+
+        ether.setApart(true)
+        await macs[1].device.link.stop()
+        try await macs[1].device.replica.receive(macs[0].device.replica.documents(.device))
+        try await start(macs[1], largerThan: macs[0])
+        ether.setApart(false)
+        try await macs[0].device.copy(["a"])
+        #expect(try await eventually { try await macs[1].device.texts == ["a"] })
+        for mac in macs { await mac.device.link.stop() }
     }
 
     /// Two new Macs that joined with a code know nothing of each other yet but that they met, and find each

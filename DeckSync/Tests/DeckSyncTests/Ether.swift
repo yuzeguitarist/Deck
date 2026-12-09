@@ -17,13 +17,15 @@ final class Ether: @unchecked Sendable {
         fileprivate var found: Set<UUID> = []
         fileprivate var wanted: [UUID: [BluetoothIDs]] = [:]
         fileprivate var connected: [UUID: Pipe?] = [:]
-        /// How often each of these happened.
-        fileprivate(set) var starts = 0, scans = 0, rings = 0, opened = 0
+        /// How often each of these happened. `cards` counts the cards of others that it read.
+        fileprivate(set) var starts = 0, scans = 0, rings = 0, opened = 0, cards = 0
 
         fileprivate init(_ ether: Ether) { self.ether = ether }
 
         var isScanning: Bool { ether.lock.withLock { !scanned.isEmpty } }
         var isAdvertising: BluetoothIDs? { ether.lock.withLock { advertised.first } }
+        /// The name on its card.
+        var cardName: String { ether.lock.withLock { name } }
         var links: Int { ether.lock.withLock { connected.count } }
 
         func start(_ handle: @escaping @Sendable (RadioEvent) -> Void) {
@@ -135,6 +137,7 @@ final class Ether: @unchecked Sendable {
                 guard let ids = radio.wanted[other.id], radio.connected[other.id] == nil, !other.advertised.isEmpty else { continue }
                 if let common = other.advertised.first(where: ids.contains) {
                     radio.connected[other.id] = .some(nil)
+                    radio.cards += 1
                     other.handle?(.listening(radio.id, true))
                     radio.handle?(.connected(other.id, service: common.service, name: other.name))
                 } else {

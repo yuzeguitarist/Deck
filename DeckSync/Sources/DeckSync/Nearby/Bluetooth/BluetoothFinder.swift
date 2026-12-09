@@ -234,7 +234,9 @@ actor BluetoothFinder: NearbyFinder {
                 (contacts, listeners, isScanning) = ([:], [], false)
             }
         case .restored(let ids): for id in ids where contacts[id] == nil { connect(id) }
-        case .found(let id): if contacts[id] == nil { connect(id) }
+        // A Mac that this one waits for may have started again under a larger name and wait for this one in turn.
+        // Its card is read again.
+        case .found(let id): if contacts[id].map({ $0.state == .ignored }) ?? true { connect(id) }
         case .connected(let id, let service, let name): meet(id, service, name)
         case .disconnected(let id): lose(id)
         case .hasNothing(let id):
