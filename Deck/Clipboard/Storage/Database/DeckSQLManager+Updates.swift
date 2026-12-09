@@ -32,6 +32,7 @@ extension DeckSQLManager {
         var count = 0
         var blobPaths: [String] = []
         var storageDirectory: URL?
+        var files: [String] = []
 
         // Keep the selected paths and the deletion on the same writer transaction.
         try db.transaction(.immediate) {
@@ -39,10 +40,12 @@ extension DeckSQLManager {
             if !blobPaths.isEmpty {
                 storageDirectory = databaseStorageDirectory(db)
             }
+            files = try fileClipIDs(query, using: db)
             count = isUpkeep
                 ? try keepingToThisMac(db) { try db.run(query.delete()) }
                 : try db.run(query.delete())
         }
+        removeReceivedFiles(of: files, using: db)
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
     }
 
@@ -62,10 +65,13 @@ extension DeckSQLManager {
         let storageDirectory = withDB { () throws -> URL? in
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
+            var files: [String] = []
             try db.transaction(.immediate) {
                 try Self.recordClearing(db)
+                files = try Self.fileClipIDs(table, using: db)
                 try db.run(table.delete())
             }
+            Self.removeReceivedFiles(of: files, using: db)
             dbPathLock.withLock { storageGeneration &+= 1 }
             return directory
         } ?? nil

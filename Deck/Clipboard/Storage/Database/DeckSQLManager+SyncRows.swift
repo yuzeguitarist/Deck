@@ -172,6 +172,8 @@ extension DeckSQLManager {
         fileprivate(set) var embeddings: [(id: Int64, text: String)] = []
         fileprivate(set) var blobPaths: [String] = []
         fileprivate(set) var storageDirectory: URL?
+        /// Deleted file clips, whose received files go.
+        fileprivate(set) var files: [String] = []
     }
 
     /// Writes changes of other devices and how far they go, in one transaction that is not recorded.
@@ -247,6 +249,7 @@ extension DeckSQLManager {
                 }
             }
             if !result.blobPaths.isEmpty { result.storageDirectory = Self.databaseStorageDirectory(db) }
+            Self.removeReceivedFiles(of: result.files, using: db)
             return result
         }
     }
@@ -257,7 +260,7 @@ extension DeckSQLManager {
         let isChanged = try db.scalar("SELECT EXISTS (SELECT 1 FROM SyncOutbox WHERE unique_id = ?)", write.uniqueId) as? Int64 != 0
         guard !isChanged else { return false }
         let row = table.filter(Col.uniqueId != "" && Col.uniqueId == write.uniqueId)
-        let found = try db.pluck(row.select(Col.id, Col.blobPath, Col.isTemporary, Col.tagId))
+        let found = try db.pluck(row.select(Col.id, Col.blobPath, Col.isTemporary, Col.tagId, Col.type))
         if let found, HistoryRecord.staysHere(isTemporary: try found.get(Col.isTemporary), tagId: try found.get(Col.tagId)) { return true }
         switch write.action {
         case .nothing: return true
@@ -281,6 +284,7 @@ extension DeckSQLManager {
             _ = try db.run(row.delete())
             result.deleted.append(try found.get(Col.id))
             if let path = try found.get(Col.blobPath) { result.blobPaths.append(path) }
+            if try found.get(Col.type) == PasteboardType.fileURL.rawValue { result.files.append(write.uniqueId) }
         }
         return true
     }
