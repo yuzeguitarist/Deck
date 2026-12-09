@@ -23,9 +23,11 @@ nonisolated enum SyncOperation: String, Sendable {
 
 /// Where the history stood when the person cleared it.
 nonisolated struct SyncClearing: Sendable, Equatable {
-    /// The replica that the history followed.
+    /// The replica that the history followed, or none before it met one.
     let replica: String
-    /// How far the history had followed it: every clip that changed in it up to here was known.
+    /// How far the history had followed it: every clip that changed in it up to here was known. A
+    /// clearing that is still waiting when the history meets another replica takes that one, and
+    /// the place where it ended then.
     let sequence: Int
     /// Milliseconds since 1970 on the clock of this Mac.
     let milliseconds: UInt64
@@ -42,6 +44,9 @@ nonisolated struct SyncClearing: Sendable, Equatable {
         self.sequence = sequence
         self.milliseconds = milliseconds
     }
+
+    /// As `init?(_:)` reads it.
+    var text: String { "\(milliseconds) \(sequence) \(replica)" }
 }
 
 nonisolated struct SyncOutboxRow: Sendable, Equatable {

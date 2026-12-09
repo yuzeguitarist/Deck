@@ -44,6 +44,7 @@ final class CloudSyncCheck {
         try await check.clearing()
         try await check.clearingWithAClockAhead()
         try await check.clearingWhileTheReplicaMovesOn()
+        try await check.clearingBeforeJoining()
         try await check.protection()
         try await check.nearby()
         guard check.problems.isEmpty else {

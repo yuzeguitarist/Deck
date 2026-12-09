@@ -657,7 +657,8 @@ public actor Replica {
         }
     }
 
-    func lastSequence() throws -> Int {
+    /// The number of the last change, as `changes(after:limit:)` counts them.
+    public func lastSequence() throws -> Int {
         try database.first("SELECT value FROM sync_state WHERE key = 'sequence'") { $0.int(0) } ?? 0
     }
 

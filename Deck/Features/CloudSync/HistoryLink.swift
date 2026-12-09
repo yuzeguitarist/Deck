@@ -54,11 +54,12 @@ actor HistoryLink {
     }
 
     /// Brings the history and the replica together for the first time. The replica should have what
-    /// is in iCloud by then: a tag that exists on both sides becomes one, and a clip that was
-    /// deleted elsewhere does not come back.
+    /// is in iCloud by then: a tag that exists on both sides becomes one, a clip that was deleted
+    /// elsewhere does not come back, and a clearing of the history before now deletes what the
+    /// replica has now.
     func join() async throws {
         guard try await !hasJoined() else { return }
-        try await store.beginSync(with: identity)
+        try await store.beginSync(with: identity, upTo: try await replica.lastSequence())
         await MainActor.run {
             var identities = DeckUserDefaults.tagIdentities
             identities.forgetAgreements()

@@ -88,5 +88,26 @@ extension CloudSyncCheck {
         try await expect(try await phone.document(DocumentKey(.clip, deleted))?.isAlive == false, "a delete after clearing did not reach the phone")
         try await expectQuiet("after clearing while the replica moves on")
     }
+
+    /// A history that is cleared after sync was switched on and before it met the replica clears the
+    /// phone too, of everything that the replica has when the history meets it. What is copied after
+    /// the clearing stays.
+    func clearingBeforeJoining() async throws {
+        database.stopSyncRecording()
+        database.startSyncRecording {}
+        try await phoneCopies("on the phone before clearing", age: 1)
+        try await exchange()
+        try await save("on this Mac before clearing", age: 1)
+        _ = store.clearHistoryAndReset()
+        try await save("copied after clearing before joining", age: 0)
+        try await history.join()
+        try await settle()
+        try await phoneCopies("copied on the phone after joining", age: 0)
+        try await settle()
+        let left: Set = ["copied after clearing before joining", "copied on the phone after joining"]
+        try await expect(try await phoneClips() == left, "the phone has \(try await phoneClips()) after clearing before joining")
+        try await expect(Set(try await historyTexts()) == left, "the history is \(try await historyTexts()) after clearing before joining")
+        try await expectQuiet("after clearing before joining")
+    }
 }
 #endif

@@ -177,12 +177,22 @@ extension DeckSQLManager {
         }
     }
 
-    /// Begins to follow a replica from its start.
-    nonisolated func beginSync(with replica: String) async throws {
+    /// Begins to follow a replica from its start, which ends at `end` now. A clearing that waits to
+    /// be sent and names no replica or another one deletes what this one has up to there: with sync
+    /// on, the person cleared the history of the other devices too, and this is what this Mac knows
+    /// of theirs.
+    nonisolated func beginSync(with replica: String, upTo end: Int) async throws {
         try await syncWork { db in
             try db.transaction(.immediate) {
                 try db.run("UPDATE SyncControl SET replica = ?, sequence = 0, complete = 0", replica)
                 try db.run("DELETE FROM SyncWaiting")
+                let clearings = try db.prepareRowIterator("SELECT seq, unique_id FROM SyncOutbox WHERE op = ?", bindings: SyncOperation.clear.rawValue)
+                    .map { (try $0.get(Expression<Int64>("seq")), try $0.get(Col.uniqueId)) }
+                for (row, text) in clearings {
+                    guard let clearing = SyncClearing(text), clearing.replica != replica else { continue }
+                    let joined = SyncClearing(replica: replica, sequence: end, milliseconds: clearing.milliseconds)
+                    try db.run("UPDATE SyncOutbox SET unique_id = ? WHERE seq = ?", joined.text, row)
+                }
             }
         }
     }

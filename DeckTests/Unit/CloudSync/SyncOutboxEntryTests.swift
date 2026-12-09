@@ -22,6 +22,9 @@ struct SyncOutboxEntryTests {
         #expect(SyncOutboxEntry.clearing(in: rows.filter { $0.operation != .clear }) == nil)
         #expect(SyncClearing("1000 0 ") == SyncClearing(replica: "", sequence: 0, milliseconds: 1000))
         #expect(SyncClearing("1000") == nil)
+        for clearing in [SyncClearing(replica: "", sequence: 0, milliseconds: 1000), SyncClearing(replica: "a replica", sequence: 9, milliseconds: 2000)] {
+            #expect(SyncClearing(clearing.text) == clearing)
+        }
     }
 
     @Test("A delete ends what came before, and a copy ends a delete")
