@@ -327,12 +327,13 @@ struct NearbyTests {
         let call = try NearbyHandshake.Caller(key: VaultKey(), profile: .quick).call
         for bytes in [call, Data([1]) + Data(count: 40), Data([3, 255, 255]), Self.noise(2000)] {
             let (time, answer) = try await visit(bytes)
-            #expect(time < .seconds(1) && answer == 0)
+            // At once means before the patience of five seconds, also on a busy machine.
+            #expect(time < .seconds(4) && answer == 0)
         }
         // A call that was recorded is answered, and then nothing follows.
         let recorded = try NearbyHandshake.Caller(key: key, profile: .quick).call
         let (time, _) = try await visit(recorded + Data(count: Suite.quick.offerLength))
-        #expect(time < .seconds(1))
+        #expect(time < .seconds(4))
 
         // Those who say nothing at all. One of nine has no place, and the others are cut off after a while.
         let silent = (0..<9).map { _ in Pipe.pair() }

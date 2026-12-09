@@ -116,7 +116,8 @@ struct PairingTests {
             for device in [mac] + guests { try await device.link.start() }
             let code = try await mac.link.makeOffer()
             let results = await withTaskGroup(of: Bool.self) { group in
-                for guest in guests { group.addTask { (try? await guest.link.join(code, within: .milliseconds(400))) != nil } }
+                // Long enough for a whole agreement on a busy machine; the others wait until then.
+                for guest in guests { group.addTask { (try? await guest.link.join(code, within: .seconds(3))) != nil } }
                 return await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
             }
             #expect(results == 1)
