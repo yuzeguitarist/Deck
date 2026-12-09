@@ -375,9 +375,12 @@ public actor NearbyLink: RelayChannel {
         }
         defer { trust() }
         if isResting { closeWhenQuiet(connection) }
+        // Under a code the two run the whole agreement. A host that resumes takes 1 KB in the first frame, and
+        // the guest says who it is in more.
+        let isForCode = if case .caller(let key) = role { key == joining?.code.secret } else { false }
         do {
             let opened = try await connection.open(as: role ?? .host(keys + (offer.map { [$0.code.secret] } ?? []))) { [weak self] in
-                await self?.known?.secrets ?? []
+                isForCode ? [] : await self?.known?.secrets ?? []
             }
             if let offer, opened.key == offer.code.secret { return try await host(connection, opened, trust: trust) }
             if let joining, opened.key == joining.code.secret { return try await visit(connection, opened) }

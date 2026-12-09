@@ -286,6 +286,21 @@ struct PairingTests {
         #expect(try (mac.secrets.pairedKey != old) == isMac)
         for device in [mac, phone] { await device.link.stop() }
     }
+
+    /// Two devices that know each other join again with a code. With the keys of the apps the guest says who it
+    /// is in more than a host takes from somebody who has not shown the secret yet.
+    @Test func devicesThatHaveMetJoinAgain() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.network], profile: .real)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.network], profile: .real)
+        try await mac.link.start()
+        try await phone.link.start()
+        #expect(try await phone.link.join(mac.link.makeOffer()) == "mac")
+        #expect(try await eventually(.seconds(30)) { await phone.log.peers["mac"] != nil })
+        #expect(try await phone.link.join(mac.link.makeOffer(), within: .seconds(30)) == "mac")
+        #expect(try await eventually { await mac.log.joined == ["phone", "phone"] })
+        for device in [mac, phone] { await device.link.stop() }
+    }
 }
 
 extension DeviceIdentity {

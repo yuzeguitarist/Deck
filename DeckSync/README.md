@@ -91,9 +91,10 @@ says to be it with other keys is refused, unless the old keys have signed the ne
 
 **Pairing.** A device shows a code with a random secret of 256 bits and the fingerprint of its keys.
 Another device scans it, finds it by names that come from the secret, and connects with it as the
-shared secret. It goes on only if the host has signed this connection with the keys of the
-fingerprint. The first guest takes the offer and gets the key that the paired devices share. The offer
-ends then, after five minutes, or when the code is closed.
+shared secret, without tags, so that the two run the whole agreement. It goes on only if the host
+has signed this connection with the keys of the fingerprint. The first guest takes the offer and gets
+the key that the paired devices share. The offer ends then, after five minutes, or when the code is
+closed.
 
 ## Suites
 
