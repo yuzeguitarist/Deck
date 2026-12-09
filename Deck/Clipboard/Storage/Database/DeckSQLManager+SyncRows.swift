@@ -140,7 +140,8 @@ extension DeckSQLManager {
     private nonisolated struct PreparedSyncWrite: Sendable {
         enum Action: Sendable {
             case insert(InsertPayload)
-            case update([Setter], isEncrypted: Bool)
+            /// The text is the new search text, when there is one.
+            case update([Setter], isEncrypted: Bool, text: String?)
             case delete
             case giveBack
             case nothing
@@ -173,7 +174,7 @@ extension DeckSQLManager {
         for write in writes {
             let action: PreparedSyncWrite.Action? = switch write.action {
             case .insert(let item): await prepareInsertPayload(for: item, lease: lease).map { .insert($0) }
-            case .update(let update): setters(for: update).map { .update($0, isEncrypted: DeckUserDefaults.securityModeEnabled) }
+            case .update(let update): setters(for: update).map { .update($0, isEncrypted: DeckUserDefaults.securityModeEnabled, text: update.text) }
             case .delete: .delete
             case .giveBack: .giveBack
             case .nothing: .nothing
@@ -251,10 +252,13 @@ extension DeckSQLManager {
             let id = try insertPreparedPayload(payload, using: db, table: table).rowId
             result.saved.append(id)
             result.embeddings.append((id, payload.searchTextPlain))
-        case .update(let setters, let isEncrypted):
+        case .update(let setters, let isEncrypted, let text):
             guard let found else { return false }
             guard try db.run(row.filter(Col.isEncrypted == isEncrypted).update(setters)) > 0 else { return false }
-            result.saved.append(try found.get(Col.id))
+            let id = try found.get(Col.id)
+            result.saved.append(id)
+            // Semantic search reads the text again, as after text recognition on this Mac.
+            if let text { result.embeddings.append((id, text)) }
         case .giveBack:
             guard found != nil else { return true }
             try db.run("INSERT INTO SyncOutbox(unique_id, op) VALUES (?, ?)", write.uniqueId, SyncOperation.use.rawValue)

@@ -162,6 +162,20 @@ final class CloudSyncCheck {
         try await expect(found, "text of a picture was not stored")
         try await settle()
         try await expect(try await phoneClip(image)?.recognized == "text in a picture", "text of a picture did not reach the phone")
+
+        // Text that the phone found in a picture is searched by its meaning too.
+        let sign = try await save(picture: Self.png(side: 65), age: 12)
+        try await settle()
+        guard let signRow = try await row(sign)?.id else { throw Failure(description: "a picture is missing") }
+        // What semantic search keeps of a picture without text.
+        database.storeSemanticEmbeddingSkipMarker(id: signRow, normalizedText: "", reason: "empty")
+        try await phone.edit { try $0.set(DocumentKey(.clip, sign), Clip.Field.recognized, to: Data("a sign by the road".utf8)) }
+        try await settle()
+        try await expect(try await row(sign)?.recognized == "a sign by the road", "text that the phone found in a picture did not arrive")
+        let hash = SemanticSearchService.semanticTextHash("a sign by the road")
+        try await eventually("semantic search reads the text that the phone found in a picture") {
+            try await self.database.syncWork { try $0.scalar("SELECT text_hash FROM ClipboardHistory_embedding WHERE id = ?", signRow) as? String } == hash
+        }
         try await expectQuiet("after editing")
     }
 
