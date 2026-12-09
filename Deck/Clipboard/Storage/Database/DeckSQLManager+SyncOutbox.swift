@@ -5,7 +5,8 @@ import Foundation
 
 // What iCloud sync keeps in the history database.
 //
-// - `SyncOutbox`: what happened to rows, written by triggers, so that no writer can be forgotten.
+// - `SyncOutbox`: what happened to rows, written by triggers, so that no writer can be forgotten,
+//   and when the person cleared the history.
 // - `SyncControl`, one row: whether the running transaction keeps to this Mac (`applying`), and how
 //   far the history has followed the replica. The place is stored with the rows, so a history that
 //   is lost or restored from a backup goes on from where it was.
@@ -119,6 +120,17 @@ extension DeckSQLManager {
 
     private nonisolated func dropSyncTriggers(in db: Connection) throws {
         for trigger in Self.syncTriggers { try db.execute("DROP TRIGGER IF EXISTS \(trigger.name)") }
+    }
+
+    /// Records that the person cleared the history, so that other devices also lose the clips that
+    /// this Mac no longer had. Only while the triggers record, and inside the transaction that
+    /// clears the history.
+    static nonisolated func recordClearing(_ db: Connection) throws {
+        try db.run("""
+            INSERT INTO SyncOutbox(unique_id, op) SELECT '', ?
+            WHERE EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'SyncOutbox_delete')
+                AND (SELECT applying FROM SyncControl) = 0
+            """, SyncOperation.clear.rawValue)
     }
 
     /// Upkeep of this Mac, and what came from other devices: nothing that they have to hear of.

@@ -13,6 +13,8 @@ nonisolated enum SyncOperation: String, Sendable {
     /// Became temporary or sensitive, or stopped being so.
     case share
     case delete
+    /// The person cleared the history. Recorded with an empty id, before the deletes of its rows.
+    case clear
 }
 
 nonisolated struct SyncOutboxRow: Sendable, Equatable {

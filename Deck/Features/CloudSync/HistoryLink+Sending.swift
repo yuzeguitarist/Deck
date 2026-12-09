@@ -13,7 +13,8 @@ extension HistoryLink {
             guard !isStopped else { throw CancellationError() }
             let rows = try await store.syncOutbox(limit: Self.outboxBatch)
             guard let last = rows.last else { return }
-            let entries = SyncOutboxEntry.folding(rows)
+            if rows.contains(where: { $0.operation == .clear }) { try await deleteClipsMissingFromHistory() }
+            let entries = SyncOutboxEntry.folding(rows.filter { $0.operation != .clear })
             let records = Dictionary(try await store.historyRecords(entries.map(\.uniqueId)).map { ($0.uniqueId, $0) }) { first, _ in first }
 
             var edits: [ClipEdit] = []

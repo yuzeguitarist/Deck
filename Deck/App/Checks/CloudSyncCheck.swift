@@ -41,6 +41,7 @@ final class CloudSyncCheck {
         try await check.bothAtOnce()
         try await check.replays()
         try await check.goneRecords()
+        try await check.clearing()
         try await check.protection()
         try await check.nearby()
         guard check.problems.isEmpty else {
@@ -545,6 +546,24 @@ final class CloudSyncCheck {
         try await expectQuiet("after gone records")
     }
 
+    /// Clearing the history deletes every clip on the phone, also one that upkeep took from this Mac
+    /// before, but not one that is copied afterwards.
+    private func clearing() async throws {
+        let removed = try await save("removed by upkeep before clearing", age: 1)
+        try await settle()
+        await store.deleteItemById(id: try await row(removed)?.id ?? 0, isUpkeep: true)
+        try await settle()
+        try await expect(try await phoneClip(removed) != nil, "upkeep deleted a clip on the phone")
+
+        _ = store.clearHistoryAndReset()
+        try await save("copied after clearing", age: 0)
+        try await settle()
+        try await expect(try await phone.document(DocumentKey(.clip, removed))?.isAlive == false, "a clip that upkeep took is still on the phone after clearing")
+        try await expect(try await phoneClips() == ["copied after clearing"], "the phone has \(try await phoneClips()) after clearing")
+        try await expect(try await historyTexts() == ["copied after clearing"], "the history is \(try await historyTexts()) after clearing")
+        try await expectQuiet("after clearing")
+    }
+
     private func protection() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deck-sync-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -647,10 +666,10 @@ final class CloudSyncCheck {
         try await eventually("the code is gone after it was used") { service.pairingCode == nil }
         try await eventually("the phone is nearby") { service.nearbyDevices == ["phone": .network] }
         try await eventually("the service reads the history", seconds: 20) { try await self.database.syncPlace().isComplete }
+        try await eventually("the picture of the phone arrives") { try await self.database.historyPayload(pictureID)?.data == picture.data }
         let expected = try await historyRecords().filter { $0.canLeave && !($0.isFile && $0.text.contains("/private/tmp")) }.count
         try await eventually("the phone has everything") { try await other.documents(.clip).filter(\.1.isAlive).count == expected }
         try await expect(try await historyTexts().contains("only on the phone"), "a clip of the phone did not arrive")
-        try await eventually("the picture of the phone arrives") { try await self.database.historyPayload(pictureID)?.data == picture.data }
         try await eventually("both are in the list of devices") { service.devices.map(\.id) == [service.thisDevice, "phone"] }
 
         var start = ContinuousClock.now
@@ -706,7 +725,8 @@ final class CloudSyncCheck {
         database.startSyncRecording {}
         let count = try await historyRecords().filter { !HistoryRecord.staysHere(isTemporary: $0.isTemporary, tagId: $0.tagId) }.count
         _ = store.clearHistoryAndReset()
-        try await expect(try await outbox().count == count, "clearing the history recorded \(try await outbox().count) of \(count) deletes")
+        let recorded = try await outbox().map(\.operation)
+        try await expect(recorded == [.clear] + Array(repeating: .delete, count: count), "clearing the history recorded \(recorded)")
         database.stopSyncRecording()
     }
 
