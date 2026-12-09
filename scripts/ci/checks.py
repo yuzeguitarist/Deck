@@ -134,9 +134,10 @@ def choose(event, base, request):
 
 
 def app_key():
-    """Stands for the content of everything the app is built from."""
+    """Stands for the content of everything the app is built from and for how ci.yml builds it."""
+    patterns = [*CHECKS["app"], ".github/workflows/ci.yml"]
     entries = git("ls-tree", "-r", "-z", "HEAD").split("\0")[:-1]
-    inputs = [entry for entry in entries if is_input("app", entry.split("\t", 1)[1])]
+    inputs = [entry for entry in entries if any(matches(pattern, entry.split("\t", 1)[1]) for pattern in patterns)]
     return hashlib.sha256("\0".join(inputs).encode()).hexdigest()
 
 
