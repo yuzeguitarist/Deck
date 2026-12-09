@@ -43,7 +43,7 @@ enum RemoteAICheck {
         let steps: [(String, () async throws -> Void)] = [
             ("switched off", switchedOff), ("answer", answer), ("pace", pace), ("once", once), ("late", late), ("stop", stop),
             ("failure", failure), ("approval", approval), ("strict approval", strictApproval), ("questions at once", questionsAtOnce),
-            ("crash", crash), ("disk", disk), ("busy chat", busyChat), ("history", history), ("long chats", longChats), ("protected history", protectedHistory),
+            ("away", away), ("crash", crash), ("disk", disk), ("busy chat", busyChat), ("history", history), ("long chats", longChats), ("protected history", protectedHistory),
             ("clips", clips), ("models", models), ("desk", desk), ("switching off", switchingOff), ("looking for messages", attention), ("post", post)
         ]
         for (name, step) in steps {
