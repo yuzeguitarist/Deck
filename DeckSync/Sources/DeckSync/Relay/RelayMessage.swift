@@ -39,6 +39,9 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
         case desk(RelayDesk)
         /// Whether somebody looks at the phone. Sent to each Mac that answers a request of the phone.
         case presence(RelayPresence)
+        /// Changes how the AI may act on the Mac, or the effort of a model. The Mac applies it like its
+        /// own settings and answers with a desk.
+        case settings(RelaySettings)
     }
 }
 
@@ -212,10 +215,54 @@ public struct RelayDesk: Codable, Hashable, Sendable {
     public var models: [RelayModel]
     public var selected: RelayModel?
     public var chats: [Chat]
+    /// How the AI may act on the Mac, in the order of the Mac's settings. Nil from a Mac that does not
+    /// say it.
+    public var modes: [RelayMode]?
+    public var mode: RelayMode?
+    /// Whether the Mac takes a change of the mode from this phone.
+    public var canChangeMode: Bool?
+    /// The efforts each model takes, least first, by the id of the model. Models that take none are
+    /// missing.
+    public var efforts: [String: [String]]?
+    /// The effort of the selected model.
+    public var effort: String?
 
-    public init(models: [RelayModel], selected: RelayModel?, chats: [Chat]) {
+    public init(
+        models: [RelayModel], selected: RelayModel?, chats: [Chat], modes: [RelayMode]? = nil,
+        mode: RelayMode? = nil, canChangeMode: Bool? = nil, efforts: [String: [String]]? = nil,
+        effort: String? = nil
+    ) {
         self.models = models
         self.selected = selected
         self.chats = chats
+        self.modes = modes
+        self.mode = mode
+        self.canChangeMode = canChangeMode
+        self.efforts = efforts
+        self.effort = effort
+    }
+}
+
+/// How the AI may act on the Mac. The same words as the Mac's setting.
+public enum RelayMode: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Asks before every change.
+    case ask
+    /// Makes changes that can be taken back; asks before the others.
+    case auto
+    /// Never asks.
+    case full
+}
+
+/// What the phone asks the Mac to change. Fields that are nil stay as they are.
+public struct RelaySettings: Codable, Hashable, Sendable {
+    public var mode: RelayMode?
+    /// The model whose effort changes, and the effort.
+    public var model: RelayModel?
+    public var effort: String?
+
+    public init(mode: RelayMode? = nil, model: RelayModel? = nil, effort: String? = nil) {
+        self.mode = mode
+        self.model = model
+        self.effort = effort
     }
 }

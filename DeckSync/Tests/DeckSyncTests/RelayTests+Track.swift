@@ -455,7 +455,7 @@ private struct Walk {
             report(permit.request, .running)
         case .presence(let said):
             if said.isNewer(than: presence) { presence = said }
-        case .open, .report, .desk:
+        case .open, .report, .desk, .settings:
             break
         }
     }
