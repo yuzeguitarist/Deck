@@ -801,7 +801,8 @@ public actor NearbyLink: RelayChannel {
 
     // MARK: Pairing
 
-    /// Whether this device shares a key with one that it was paired with. Showing a code alone does not make it so.
+    /// Whether this device has the key that paired devices share. Showing a code alone does not make it so. The first
+    /// guest that takes the code does, also when the key does not arrive there: see `makeOffer`.
     public var isPaired: Bool {
         get throws {
             try load()
@@ -814,8 +815,9 @@ public actor NearbyLink: RelayChannel {
     /// join over the network and over Bluetooth. Later an iPhone and an iPad find each other only over the
     /// network, or hear from each other through a Mac.
     ///
-    /// A device that is not paired yet makes the key when the first guest takes the code. The steps are those of
-    /// Spec/Pairing.tla.
+    /// A device that is not paired yet makes the key when the first guest takes the code, and stores it before it is
+    /// sent. It cannot tell whether the key arrived, so it is paired from then on, also when the connection ends
+    /// before and the guest gives up. The steps are those of Spec/Pairing.tla.
     public func makeOffer(lasting time: Duration = .seconds(300)) async throws -> PairingCode {
         try load()
         withdrawOffer()

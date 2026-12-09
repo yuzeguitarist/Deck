@@ -164,6 +164,7 @@ struct PairingTests {
     /// every key that a guest stored. `theHostIsPairedFromTheNumberOn` checks where being paired begins.
     @Test func theHostIsPairedOnlyByAGuest() async throws {
         var wasPaired = false
+        var wasPairedAlone = false
         for cut in stride(from: 1, to: 24, by: 1) {
             let scanned = Scanned()
             let mac = try Device("mac", 1) { _, _, _ in scanned }
@@ -186,10 +187,13 @@ struct PairingTests {
             #expect(isPaired || !wasPaired, "cut after \(cut) steps: paired before, but not now")
             #expect(!isPaired || cut > 1, "cut after \(cut) steps")
             wasPaired = wasPaired || isPaired
+            wasPairedAlone = wasPairedAlone || isPaired && phone.secrets.pairedKey == nil
             await mac.link.stop()
             await phone.link.stop()
         }
         #expect(wasPaired)
+        // The connection ended while the phone read the key.
+        #expect(wasPairedAlone, "a host whose key did not arrive is paired all the same")
     }
 
     /// The phone has shown who it is and holds back its number. Until the Mac has the number, the Mac is not paired,
