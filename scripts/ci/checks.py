@@ -46,7 +46,7 @@ CHECKS = {
     "rust-clippy": DECKCLIP,
     "rust-build": DECKCLIP,
     "rust-tests": DECKCLIP,
-    "deckclip-fuzz": INPUT_LAYOUT + ["deckclip/fuzz/", "verification/fuzz-finding.sh"],
+    "deckclip-fuzz": INPUT_LAYOUT + ["deckclip/Cargo.toml", "deckclip/fuzz/", "verification/fuzz-finding.sh"],
     "deckclip-mutants": INPUT_LAYOUT + ["deckclip/Cargo.lock", "deckclip/deckclip/Cargo.toml", "verification/mutants.sh"],
 }
 
