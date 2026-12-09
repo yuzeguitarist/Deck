@@ -42,6 +42,8 @@ actor MemoryBlobStore: BlobStore {
     private var parts: [String: (body: Data, suite: SuiteID)] = [:]
     /// Names whose lookup fails.
     var failing: Set<String> = []
+    /// Names whose save fails.
+    private var failingSaves: Set<String> = []
     /// How many parts were saved, and how many fetched.
     private(set) var saves = 0
     private(set) var fetches = 0
@@ -49,9 +51,12 @@ actor MemoryBlobStore: BlobStore {
     var names: Set<String> { Set(parts.keys) }
 
     func save(_ name: String, file: URL, suite: SuiteID) throws {
+        guard !failingSaves.contains(name) else { throw CKError(.serverRejectedRequest) }
         parts[name] = (try Data(contentsOf: file), suite)
         saves += 1
     }
+
+    func failSaves(_ names: Set<String>) { failingSaves = names }
 
     func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) -> Data? {
         fetches += 1

@@ -413,18 +413,18 @@ struct BlobTests {
             Replica.BlobTask(blob: .init(id: id, stamp: Stamp(time: 1, device: 1)), action: .upload, parts: size / Clip.Blob.partSize + 1, size: size)
         }
         var originals = Refusals()
-        CloudLink.refuse(CKError(.quotaExceeded), of: task("video", gigabyte), in: &originals, at: now)
+        CloudOriginals.refuse(CKError(.quotaExceeded), of: task("video", gigabyte), in: &originals, at: now)
         #expect(!originals.holdsAll(at: now) && !originals.holdsBack("picture", at: now))
         #expect(!originals.holdsBack(size: 1_000_000, at: now) && originals.holdsBack(size: gigabyte, at: now) && originals.holdsBack(size: 2 * gigabyte, at: now))
         #expect(originals.hasNoRoom)
         #expect(originals.next(after: now) == now + .seconds(3600) && !originals.holdsBack(size: gigabyte, at: now + .seconds(3600)))
         // A smaller one that did not fit either lowers the bar.
-        CloudLink.refuse(CKError(.quotaExceeded), of: task("film", 300_000_000), in: &originals, at: now)
+        CloudOriginals.refuse(CKError(.quotaExceeded), of: task("film", 300_000_000), in: &originals, at: now)
         #expect(originals.holdsBack(size: 300_000_000, at: now) && !originals.holdsBack(size: 1_000_000, at: now))
         originals.accept("picture")
         #expect(!originals.hasNoRoom && !originals.holdsBack(size: gigabyte, at: now))
         // Without a network everything waits, and the next answer is the same for all.
-        CloudLink.refuse(CKError(.networkUnavailable), of: task("picture", 1_000_000), in: &originals, at: now)
+        CloudOriginals.refuse(CKError(.networkUnavailable), of: task("picture", 1_000_000), in: &originals, at: now)
         #expect(originals.holdsAll(at: now))
     }
 

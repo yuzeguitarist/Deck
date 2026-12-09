@@ -1,0 +1,170 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import CloudKit
+import Foundation
+import Testing
+
+@testable import DeckSync
+
+/// What `CloudLink` does with originals, on the real replica, with the zones of parts in memory.
+@Suite(.timeLimit(.minutes(1)))
+struct CloudOriginalsTests {
+    /// What the link was told.
+    private actor Events {
+        private(set) var all: [CloudOriginals.Event] = []
+        func add(_ event: CloudOriginals.Event) { all.append(event) }
+
+        var failures: Int { all.filter { if case .failed = $0 { true } else { false } }.count }
+        var wishes: Int { all.filter { if case .wantsToMove = $0 { true } else { false } }.count }
+    }
+
+    /// One device, and the parts in iCloud under the key that counts and under one that counted before.
+    private final class Place: Sendable {
+        let replica: Replica
+        let sealer = Sealer(key: VaultKey())
+        let old = Sealer(key: VaultKey())
+        let store = MemoryBlobStore()
+        let oldStore = MemoryBlobStore()
+        let partials: Partials
+        let events = Events()
+        let originals: CloudOriginals
+
+        /// - Parameter holds: The originals that this device has.
+        init(holds: [String: Data] = [:], largeData: Int = CloudOriginals.largeData, patience: Duration = .milliseconds(10)) async throws {
+            replica = try Replica(path: ":memory:", device: 1)
+            try await replica.adopt(sealer)
+            partials = Partials(folder: FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)"))
+            let (sealer, old, store, oldStore, events) = (sealer, old, store, oldStore, events)
+            originals = CloudOriginals(
+                replica: replica, original: { holds[$0].map(Original.data) }, partials: partials,
+                stores: { $0 == old.key.id ? oldStore : store }, sealer: { sealer }, oldKeys: { [old.key] },
+                report: { await events.add($0) }, largeData: largeData, patience: patience)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: partials.folder) }
+
+        /// A copy of a clip on this device, in parts of 1 KB.
+        func copy(_ id: String, size: Int, at date: Date = Date()) async throws {
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", length: size, blob: .init(size: size, part: 1024))
+            try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
+        }
+
+        func blob(_ id: String) async throws -> Replica.Blob { try #require(try await replica.blob(of: id)) }
+
+        /// Saves parts of a copy as another device does, under the key that counts or under the old one.
+        func put(_ data: Data, of id: String, parts: some Sequence<Int>, isOld: Bool = false) async throws {
+            let blob = try await blob(id)
+            let layout = try #require(try await replica.layout(of: blob))
+            let place = CloudBlobs(store: isOld ? oldStore : store, sealer: isOld ? old : sealer)
+            for index in parts { try await place.upload(data.subdata(in: layout.range(of: index)), part: index, of: blob, parts: layout.parts) }
+        }
+
+        func names(of id: String, parts: Int) async throws -> [String] {
+            let blob = try await blob(id)
+            return (0..<parts).map { sealer.name(of: blob, part: $0) }
+        }
+
+        /// What a reader gets from iCloud.
+        func download(_ id: String) async throws -> Data? {
+            guard let file = try await originals.blob(id, progress: { _ in }) else { return nil }
+            defer { try? FileManager.default.removeItem(at: file) }
+            return try Data(contentsOf: file)
+        }
+    }
+
+    private static func bytes(_ count: Int, seed: Int) -> Data {
+        var dice = Dice(seed)
+        return Data((0..<count).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
+    }
+
+    /// Two parts go at once. Only those that iCloud took without a gap from the first one count, and the next step
+    /// goes on after them.
+    @Test func twoPartsGoAtOnceAndOnlyAnUnbrokenRowCounts() async throws {
+        let data = Self.bytes(5000, seed: 1)
+        let place = try await Place(holds: ["video": data])
+        try await place.copy("video", size: 5000)
+        let names = try await place.names(of: "video", parts: 5)
+
+        await place.store.failSaves([names[0]])
+        await place.originals.moveAll()
+        #expect(await place.store.names == [names[1]])
+        #expect(try await place.replica.blobTasks().map(\.done) == [0])
+
+        await place.store.failSaves([names[1]])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().map(\.done) == [1])
+        #expect(await place.events.failures == 2)
+
+        await place.store.failSaves([])
+        await place.originals.retry()
+        let before = await place.store.saves
+        await place.originals.moveAll()
+        #expect(await place.store.saves - before == 4)
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(await place.store.names == Set(names))
+        #expect(try await place.download("video") == data)
+    }
+
+    /// A device that does not have the original takes its parts from the zone of an older key, one at a time, and
+    /// seals them with the key that counts.
+    @Test func partsOfAnOlderKeyAreSealedAgain() async throws {
+        let data = Self.bytes(2600, seed: 2)
+        let place = try await Place()
+        try await place.copy("picture", size: 2600)
+        try await place.put(data, of: "picture", parts: 0..<3, isOld: true)
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(await place.store.names == Set(try await place.names(of: "picture", parts: 3)))
+        #expect(try await place.download("picture") == data)
+    }
+
+    /// An upload ends without sending anything when neither this device nor iCloud has the data, and when iCloud has
+    /// all of it already.
+    @Test func anUploadWithNothingToSendEndsAtOnce() async throws {
+        let data = Self.bytes(2600, seed: 3)
+        let place = try await Place()
+        try await place.copy("gone", size: 2600, at: Date(timeIntervalSinceNow: -2))
+        try await place.copy("there", size: 2600, at: Date(timeIntervalSinceNow: -1))
+        try await place.put(data, of: "there", parts: 0..<3)
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(await place.store.saves == 3)
+        #expect(await place.oldStore.saves == 0)
+        #expect(await place.events.failures == 0)
+    }
+
+    /// The other device is still sending: the reader takes each part when it is there, and returns with the whole.
+    @Test func aReaderTakesThePartsWhileTheyCome() async throws {
+        let data = Self.bytes(2600, seed: 4)
+        let place = try await Place()
+        try await place.copy("video", size: 2600)
+        try await place.put(data, of: "video", parts: [0])
+        async let whole = place.download("video")
+        try await Task.sleep(for: .milliseconds(100))
+        try await place.put(data, of: "video", parts: [1, 2])
+        #expect(try await whole == data)
+        // Nothing of it in iCloud: nothing to wait for, and no file is left.
+        try await place.copy("other", size: 2600)
+        #expect(try await place.download("other") == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: place.partials.folder.path).isEmpty)
+    }
+
+    /// In Low Data Mode a large original waits and a small one goes. When it ends, the link is asked to send again.
+    @Test func largeOriginalsWaitWhileTheNetworkIsConstrained() async throws {
+        let (large, small) = (Self.bytes(5000, seed: 5), Self.bytes(1000, seed: 6))
+        let place = try await Place(holds: ["large": large, "small": small], largeData: 2000)
+        try await place.copy("large", size: 5000, at: Date(timeIntervalSinceNow: -1))
+        try await place.copy("small", size: 1000)
+        await place.originals.setLargeDataAllowed(false)
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().map(\.blob.id) == ["large"])
+        #expect(await place.events.wishes == 0)
+
+        await place.originals.setLargeDataAllowed(true)
+        #expect(await place.events.wishes == 1)
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(try await place.download("large") == large)
+    }
+}
