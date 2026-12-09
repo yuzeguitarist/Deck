@@ -119,6 +119,27 @@ struct CloudOriginalsTests {
         #expect(try await place.download("picture") == data)
     }
 
+    /// Of the parts that come from an older key, those that iCloud has already under the key that counts, sealed with
+    /// the suite of this device, are not sent again.
+    @Test func partsThatAreThereAlreadyAreNotSealedAgain() async throws {
+        let data = Self.bytes(4000, seed: 8)
+        let place = try await Place()
+        try await place.copy("picture", size: 4000)
+        try await place.put(data, of: "picture", parts: 0..<4, isOld: true)
+        try await place.put(data, of: "picture", parts: [1, 3])
+        // Sealed with another suite: it goes again.
+        var profile = CryptoProfile.make(usesEnclave: false)
+        profile.storage = SuitePolicy(offered: [.storageChaCha], accepted: [.storageAES])
+        let blob = try await place.blob("picture")
+        try await CloudBlobs(store: place.store, sealer: Sealer(key: place.sealer.key, profile: profile))
+            .upload(data.subdata(in: 2048..<3072), part: 2, of: blob, parts: 4)
+        let before = await place.store.saves
+        await place.originals.moveAll()
+        #expect(await place.store.saves - before == 2)
+        #expect(try await place.replica.blobTasks().isEmpty)
+        #expect(try await place.download("picture") == data)
+    }
+
     /// An upload ends without sending anything when neither this device nor iCloud has the data, and when iCloud has
     /// all of it already.
     @Test func anUploadWithNothingToSendEndsAtOnce() async throws {

@@ -235,12 +235,19 @@ actor CloudOriginals {
             // There is nothing to send from here: the clip has changed, or the data is not on this device.
             return try await replica.finish(task)
         }
-        let indices = Array(task.done..<min(task.done + Self.partsInFlight, task.parts))
+        // The parts of this step: those to send, and before and between them those that iCloud has already.
+        let present = if case .older(_, let present) = source { present } else { Set<Int>() }
+        var indices = task.done..<task.done
+        var sending: [Int] = []
+        while indices.upperBound < task.parts, sending.count < Self.partsInFlight {
+            if !present.contains(indices.upperBound) { sending.append(indices.upperBound) }
+            indices = indices.lowerBound..<indices.upperBound + 1
+        }
         var parts: [Int: Data] = [:]
-        for index in indices {
+        for index in sending {
             let part: Data? = switch source {
             case .original(let reader): try reader.read(layout.range(of: index))
-            case .older(let places): try await Self.part(index, of: task.blob, from: places)
+            case .older(let places, _): try await Self.part(index, of: task.blob, from: places)
             }
             // Not even iCloud has it.
             guard let part else { return try await replica.finish(task) }
@@ -258,18 +265,19 @@ actor CloudOriginals {
             for await (index, result) in group { results[index] = result }
             return results
         }
-        let saved = indices.prefix { (try? results[$0]?.get()) != nil }.count
+        let saved = indices.prefix { present.contains($0) || (try? results[$0]?.get()) != nil }.count
         if saved > 0, let counted = try await replica.saved(task, through: task.done + saved), counted.done == counted.parts {
             try await replica.finish(counted)
         }
-        if saved < indices.count, case .failure(let error) = results[indices[saved]] { throw error }
+        if saved < indices.count, case .failure(let error) = results[task.done + saved] { throw error }
     }
 
     /// Where the parts of an upload come from.
     private enum Source {
         case original(OriginalReader)
-        /// iCloud has the parts under another suite or key, and this device does not have the original.
-        case older([CloudBlobs])
+        /// iCloud has the parts under another suite or key, and this device does not have the original. The parts in
+        /// `present` are there as they should be.
+        case older([CloudBlobs], present: Set<Int>)
     }
 
     /// One part at a time, so that no whole original is in memory.
@@ -285,7 +293,8 @@ actor CloudOriginals {
             return .original(try OriginalReader(original))
         }
         // When iCloud has every part as it should be, there is nothing to do.
-        guard try await !blobs.missing([(task.blob, task.parts)]).isEmpty else { return nil }
-        return .older([blobs] + (try await oldKeys()).map { self.blobs(Sealer(key: $0)) })
+        let present = try await blobs.present(task.blob, parts: task.parts)
+        guard present.count < task.parts else { return nil }
+        return .older([blobs] + (try await oldKeys()).map { self.blobs(Sealer(key: $0)) }, present: present)
     }
 }
