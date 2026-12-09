@@ -67,28 +67,34 @@ final class AIMemoryKeychainService {
     private let keychainService = "com.deck.ai-memory"
     private let keychainAccount = "memory-master-key-v1"
 
+    private lazy var keySource = AIMemoryKeySource(
+        read: { [unowned self] in self.readKeyData() },
+        save: { [unowned self] in self.saveKeyData($0) },
+        makeKey: { Self.makeKeyData() }
+    )
+
     private init() {}
 
+    /// Nil when there is no key for this run: memories are then neither read nor written.
     func getOrCreateKeyData() -> Data? {
-        if let existing = readKeyData() {
-            return existing
-        }
+        keySource.key()
+    }
 
+    private static func makeKeyData() -> Data? {
         var randomBytes = [UInt8](repeating: 0, count: 32)
         let randomStatus = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
         guard randomStatus == errSecSuccess else {
             log.error("AIMemory: key generation failed with status=\(randomStatus)")
             return nil
         }
-
-        let keyData = Data(randomBytes)
-        guard saveKeyData(keyData) else { return nil }
-        return keyData
+        return Data(randomBytes)
     }
 
-    private func readKeyData() -> Data? {
+    private func readKeyData() -> AIMemoryKeyRead {
         #if DEBUG
-        if MemOptIsolation.isActive { return IsolatedKeychain[keychainAccount] }
+        if MemOptIsolation.isActive {
+            return IsolatedKeychain[keychainAccount].map { .found($0) } ?? .notFound
+        }
         #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -100,13 +106,15 @@ final class AIMemoryKeychainService {
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else {
-            if status != errSecItemNotFound {
-                log.error("AIMemory: keychain read failed status=\(status)")
-            }
-            return nil
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data else { return .failed(errSecInternalError) }
+            return .found(data)
+        case errSecItemNotFound:
+            return .notFound
+        default:
+            return .failed(status)
         }
-        return result as? Data
     }
 
     private func saveKeyData(_ keyData: Data) -> Bool {
@@ -116,30 +124,14 @@ final class AIMemoryKeychainService {
             return true
         }
         #endif
-        let baseQuery: [String: Any] = [
+        // Only adds: a stored key is never replaced, or what it sealed could not be opened again.
+        let saveQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount
-        ]
-        let updateAttributes: [String: Any] = [
+            kSecAttrAccount as String: keychainAccount,
             kSecValueData as String: keyData,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return true
-        }
-        if updateStatus != errSecItemNotFound {
-            log.error("AIMemory: keychain update failed status=\(updateStatus)")
-            return false
-        }
-
-        var saveQuery = baseQuery
-        saveQuery.merge([
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]) { _, new in new }
-
         let status = SecItemAdd(saveQuery as CFDictionary, nil)
         guard status == errSecSuccess else {
             log.error("AIMemory: keychain write failed status=\(status)")
