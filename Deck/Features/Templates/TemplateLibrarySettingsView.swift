@@ -173,9 +173,7 @@ struct TemplateLibraryDetailPage: View {
                             icon: SettingsItemIcon(source: .symbol(item.itemType.icon), size: 18),
                             title: preview(of: item)
                         ) {
-                            SettingsIconButton(systemName: "minus.circle", help: NSLocalizedString("删除", comment: "Delete")) {
-                                templateService.removeItem(item)
-                            }
+                            SettingsMoreButton { phraseMenu(for: item, isFirst: item == items.first, isLast: item == items.last) }
                         }
                     }
                     HStack(spacing: 8) {
@@ -208,6 +206,39 @@ struct TemplateLibraryDetailPage: View {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != library.name else { return }
         templateService.updateLibrary(library, name: trimmed)
+    }
+
+    private func phraseMenu(for item: TemplateItem, isFirst: Bool, isLast: Bool) -> [SettingsMenuEntry] {
+        var entries: [SettingsMenuEntry] = []
+        if item.pasteboardType == .string {
+            entries.append(.item(NSLocalizedString("编辑", comment: "Edit"), icon: .symbol("pencil")) {
+                TextEditorWindow.shared.show(
+                    name: library?.name ?? "",
+                    icon: nil,
+                    text: item.searchText
+                ) { text in
+                    templateService.updateTextItem(item, text: text)
+                    return true
+                }
+            })
+        }
+        if !isFirst {
+            entries.append(.item(NSLocalizedString("上移", comment: "Move up"), icon: .symbol("arrow.up")) {
+                templateService.moveItem(item, by: -1)
+            })
+        }
+        if !isLast {
+            entries.append(.item(NSLocalizedString("下移", comment: "Move down"), icon: .symbol("arrow.down")) {
+                templateService.moveItem(item, by: 1)
+            })
+        }
+        if !entries.isEmpty {
+            entries.append(.separator)
+        }
+        entries.append(.destructive(NSLocalizedString("删除", comment: "Delete"), icon: .symbol("trash")) {
+            templateService.removeItem(item)
+        })
+        return entries
     }
 
     private func addPhrase(to library: TemplateLibrary) {

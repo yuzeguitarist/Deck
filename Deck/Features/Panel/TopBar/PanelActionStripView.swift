@@ -9,6 +9,7 @@ struct PanelActionStripView: View {
     @State var isPaused = ClipboardService.shared.isPaused
     @State var remainingTime: String = ""
     @State var isSettingsButtonHovering: Bool = false
+    @State var isPinButtonHovering: Bool = false
     @State var isPauseButtonHovering: Bool = false
     @State var isQuitButtonHovering: Bool = false
     @State var isSupportButtonHovering: Bool = false
@@ -20,8 +21,15 @@ struct PanelActionStripView: View {
     }
 
     var shouldCompactFeedbackButton: Bool {
-        vm.layoutMode == .vertical && updateService.availableUpdate != nil
+        vm.layoutMode == .vertical && (updateService.availableUpdate != nil || !Self.feedbackLabelFits)
     }
+
+    /// The vertical panel has room for the label in some languages only.
+    private static let feedbackLabelFits: Bool = {
+        let label = String(localized: "告诉我们您的想法") as NSString
+        let width = label.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width
+        return width <= 140
+    }()
 
     var tooltipPlacement: DeckPanelTooltipPlacement {
         .top
@@ -47,6 +55,30 @@ struct PanelActionStripView: View {
                 isSettingsButtonHovering = hovering
             }
             .deckPanelTooltip(String(localized: "设置"), placement: tooltipPlacement)
+
+            Button {
+                MainWindowController.shared.setPinned(!vm.isPanelPinned)
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(isPinButtonHovering ? controlButtonHoverFill : Color.clear)
+                    Image(systemName: vm.isPanelPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(vm.isPanelPinned ? .orange : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(.easeOut(duration: 0.2), value: vm.isPanelPinned)
+                }
+                .frame(width: controlHeight, height: controlHeight)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Circle())
+            .onHover { hovering in
+                isPinButtonHovering = hovering
+            }
+            .accessibilityLabel(String(localized: "保持面板打开"))
+            .accessibilityValue(vm.isPanelPinned ? String(localized: "已开启") : String(localized: "已关闭"))
+            .accessibilityAddTraits(.isToggle)
+            .deckPanelTooltip(String(localized: "保持面板打开") + "  ⌥P", placement: tooltipPlacement)
 
             Button {
                 togglePause()

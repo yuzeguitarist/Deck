@@ -117,7 +117,9 @@ database into `$STORE/Deck/` first).
 `settings` and `ai-chat` open the settings window and the chat window and fail when a
 page, a menu or a state of the chat is wrong. They save files under the home folder, so
 they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they
-also write pictures. `ai-chat` answers from a script instead of a model, keeps its window
+also write pictures. `CFFIXED_USER_HOME` does not move preferences: a Debug build with the app's bundle
+identifier reads and writes the Mac's own Deck preferences, so a scenario that changes them puts them back
+when it ends. `ai-chat` answers from a script instead of a model, keeps its window
 behind the desktop and never takes the keyboard. `DECK_MEMOPT_PASTEBOARD=<name>` gives a Debug
 build a clipboard of its own instead of the Mac's. `DECK_MEMOPT_RUN` picks a part of `ai-chat`:
 
@@ -135,6 +137,11 @@ animations. It needs `CFFIXED_USER_HOME`.
 
 `cursor-assistant` finds the insertion point of text fields behind the desktop, on every display, and
 fails when it is not where AppKit draws it or when the list is not beside it.
+
+`panel` selects, pastes, edits and deletes items, recognizes the text of an image and pins the panel, behind
+the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+`DECK_MEMOPT_RUN=dark` does it in the dark appearance. `DECK_MEMOPT_RUN=soak` uses the panel for
+a few minutes instead and fails when it keeps the processor busy or its memory grows.
 
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows

@@ -46,12 +46,16 @@ final class DeckDataStore {
         case loadPrevious
         case search
         case reset
+        /// Items were added or changed while the list stays where it is.
+        case update
         /// Fetches the last page from the database in one query and replaces the list (no intermediate pages).
         case listTail
         /// Fetches the newest page from the database in one query and replaces the list (mirrors listTail; used by Ctrl+A to truly return to the newest).
         case listHead
     }
     var lastChangeType: ChangeType = .reset
+    /// Set while the list must not move under the pointer, as when the panel is kept open or several items are selected.
+    @ObservationIgnored var keepsListPosition = false
     var isFiltered: Bool = false
     
     var currentFilter: Expression<Bool>?

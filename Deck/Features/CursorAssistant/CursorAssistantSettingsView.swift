@@ -73,7 +73,7 @@ struct CursorAssistantSettingsView: View {
                     )
                 }
                 SettingsKeysRow(title: NSLocalizedString("选择", comment: "Shortcut: Select"), keys: ["↑", "↓"])
-                SettingsKeysRow(title: NSLocalizedString("下一项 / 上一项", comment: "Shortcut: Cursor assistant Emacs select"), keys: ["⌃N", "⌃P"])
+                SettingsKeysRow(title: NSLocalizedString("下一项/上一项", comment: "Emacs next previous"), keys: ["⌃N", "⌃P"])
                 SettingsKeysRow(title: NSLocalizedString("选择（启用 Vim 模式后）", comment: "Shortcut: Cursor assistant Vim select"), keys: ["j", "k"])
                 SettingsKeysRow(title: NSLocalizedString("快选", comment: "Shortcut: Quick select"), keys: ["1–9"])
                 SettingsKeysRow(title: NSLocalizedString("粘贴", comment: "Shortcut: Paste"), keys: ["↩"])

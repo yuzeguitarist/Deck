@@ -25,6 +25,7 @@ struct GeneralSettingsView: View {
     @State private var appearance = DeckUserDefaults.appearance
     @State private var layoutMode = DeckUserDefaults.layoutMode
     @State private var verticalPanelSide = DeckUserDefaults.verticalPanelSide
+    @State private var usesCompactRows = DeckUserDefaults.usesCompactRows
     @State private var cleanTrackingParams = DeckUserDefaults.cleanTrackingParams
     @State private var instantCalculation = DeckUserDefaults.instantCalculation
     @State private var searchMode = DeckUserDefaults.searchMode
@@ -145,8 +146,7 @@ struct GeneralSettingsView: View {
                     SettingsPickerRow(
                         title: NSLocalizedString("竖版停靠", comment: "Vertical panel side"),
                         selection: $verticalPanelSide,
-                        options: VerticalPanelSide.allCases.map { ($0.rawValue, $0.displayName) },
-                        showDivider: false
+                        options: VerticalPanelSide.allCases.map { ($0.rawValue, $0.displayName) }
                     )
                     .onChange(of: verticalPanelSide) { _, newValue in
                         DeckUserDefaults.verticalPanelSide = newValue
@@ -154,6 +154,17 @@ struct GeneralSettingsView: View {
                         if MainWindowController.shared.window?.isVisible == true {
                             MainWindowController.shared.setPresented(false, animated: true)
                         }
+                    }
+
+                    SettingsToggleRow(
+                        title: NSLocalizedString("紧凑列表", comment: "Vertical panel: one line per item"),
+                        subtitle: NSLocalizedString("每条记录只显示一行", comment: "Vertical panel: one line per item, subtitle"),
+                        isOn: $usesCompactRows,
+                        showDivider: false
+                    )
+                    .onChange(of: usesCompactRows) { _, newValue in
+                        DeckUserDefaults.usesCompactRows = newValue
+                        DeckViewModel.shared.usesCompactRows = newValue
                     }
                 }
             }
@@ -327,8 +338,7 @@ struct GeneralSettingsView: View {
 
                 SettingsRow(
                     title: NSLocalizedString("最大文本长度", comment: "OCR max text length"),
-                    subtitle: NSLocalizedString("每张图片最多保存的字符数", comment: "OCR max text length subtitle"),
-                    showDivider: false
+                    subtitle: NSLocalizedString("每张图片最多保存的字符数", comment: "OCR max text length subtitle")
                 ) {
                     SettingsNumberField(value: $ocrMaxTextLength)
                         .frame(width: 72)
@@ -339,6 +349,14 @@ struct GeneralSettingsView: View {
                         ocrMaxTextLength = clamped
                     }
                     DeckUserDefaults.ocrMaxTextLength = clamped
+                }
+
+                SettingsRow(
+                    title: NSLocalizedString("历史图片", comment: "OCR of images that are already in the history"),
+                    subtitle: NSLocalizedString("识别导入的图片和此前未识别的图片中的文字", comment: "OCR of images that are already in the history, subtitle"),
+                    showDivider: false
+                ) {
+                    OCRBacklogControl()
                 }
             }
         }
@@ -462,5 +480,33 @@ struct GeneralSettingsView: View {
     private func stopPermissionTimer() {
         permissionTimer?.invalidate()
         permissionTimer = nil
+    }
+}
+
+/// Starts and stops the recognition of older images, and counts them. Its width does not change while it counts.
+private struct OCRBacklogControl: View {
+    @State private var backlog = OCRBacklog.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let progress = backlog.progress {
+                ZStack(alignment: .trailing) {
+                    Text(verbatim: "\(progress.total) / \(progress.total)").hidden()
+                    Text(verbatim: "\(progress.done) / \(progress.total)")
+                }
+                .monospacedDigit()
+                .font(.system(size: SettingsMetrics.titleFontSize))
+                .foregroundStyle(SettingsColors.textSecondary)
+                .fixedSize()
+            }
+            if backlog.isRunning {
+                Button(NSLocalizedString("停止", comment: "Stop recognizing text in images")) { backlog.stop() }
+                    .buttonStyle(SettingsButtonStyle())
+            } else {
+                Button(NSLocalizedString("识别", comment: "Recognize text in images")) { backlog.start() }
+                    .buttonStyle(SettingsButtonStyle())
+            }
+        }
+        .fixedSize()
     }
 }

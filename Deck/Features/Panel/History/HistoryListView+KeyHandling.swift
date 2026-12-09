@@ -65,14 +65,16 @@ extension HistoryListView {
             return nil
         }
 
-        if event.modifierFlags.contains(.command), event.keyCode == KeyCode.v {
+        let commandKey = relevantModifiers(for: event) == .command ? event.shortcutLetter : nil
+
+        if commandKey == "v" {
             if vm.focusArea == .search || vm.isEditingTag {
                 vm.pasteIntoPanelEditor(event.window?.firstResponder as? NSTextView, from: nil)
                 return nil
             }
         }
 
-        if event.modifierFlags.contains(.command), event.keyCode == KeyCode.a, vm.isEditingTag {
+        if commandKey == "a", vm.isEditingTag {
             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
             return nil
         }
@@ -107,6 +109,15 @@ extension HistoryListView {
                 vm.focusArea = .history
                 return nil
             }
+            if !vm.markedItemIDs.isEmpty {
+                clearMarks()
+                return nil
+            }
+            // A panel that stays open gives the keyboard back to the app that was in front.
+            if vm.isPanelPinned {
+                MainWindowController.shared.returnToPreviousApp()
+                return nil
+            }
             // Third ESC: close window
             MainWindowController.shared.dismissPanelAndRestoreFocus()
             return nil
@@ -117,18 +128,12 @@ extension HistoryListView {
             return event
         }
 
-        if event.modifierFlags.contains(.command), event.keyCode == KeyCode.a {
-            let trimmedQuery = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedQuery.isEmpty else { return event }
-            if vm.isSearchFocusSuppressed { return event }
-            vm.focusArea = .search
-            vm.refreshSearchFocus()
-            vm.requestSearchSelectAll()
+        if commandKey == "a", vm.focusArea == .history {
+            selectAllItems()
             return nil
         }
 
-        if event.modifierFlags.intersection([.command, .control, .option]) == .command,
-           event.keyCode == KeyCode.f {
+        if commandKey == "f" {
             vm.suppressSearchFocusUntil = nil
             if vm.isRulePickerPresented, vm.rulePickerMode == .list {
                 vm.dismissRulePicker()
@@ -138,6 +143,29 @@ extension HistoryListView {
             }
             vm.focusArea = .search
             vm.refreshSearchFocus()
+            if !vm.query.isEmpty {
+                vm.requestSearchSelectAll()
+            }
+            return nil
+        }
+
+        if commandKey == "w" {
+            MainWindowController.shared.dismissPanelAndRestoreFocus()
+            return nil
+        }
+
+        if relevantModifiers(for: event) == .option, event.shortcutLetter == "p", vm.focusArea == .history {
+            MainWindowController.shared.setPinned(!vm.isPanelPinned)
+            return nil
+        }
+
+        if commandKey == "e" || commandKey == "o", let id = selectedId, let item = dataStore.items.first(where: { $0.id == id }) {
+            clearMarks()
+            if commandKey == "e" {
+                ClipItemEditing.edit(item)
+            } else {
+                ClipItemOpening.open(item)
+            }
             return nil
         }
 
@@ -176,29 +204,42 @@ extension HistoryListView {
             return cycleTags(forward: forward)
         }
         
-        if event.modifierFlags.contains(.command), event.keyCode == KeyCode.c {
+        if commandKey == "c" {
+            if let text = ImageTextSelection.selectedText {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                ClipboardService.shared.playLocalCopyFeedback()
+                return nil
+            }
             if let id = selectedId, let item = dataStore.items.first(where: { $0.id == id }) {
-                vm.copyItem(item)
-                MainWindowController.shared.dismissPanelAndRestoreFocus()
+                vm.copySelection(around: item)
+                if !vm.isPanelPinned {
+                    MainWindowController.shared.dismissPanelAndRestoreFocus()
+                }
                 return nil
             }
         }
         
         let keyModifiers = event.modifierFlags.intersection([.command, .control, .option])
 
-        if keyModifiers == .option, event.keyCode == KeyCode.q {
-            PasteQueueService.shared.toggleQueueMode()
+        if keyModifiers == .option, event.shortcutLetter == "q" {
+            // The selected items go into the queue in the order they were chosen.
+            let marked = vm.markedItems
+            clearMarks()
+            let queue = PasteQueueService.shared
+            queue.toggleQueueMode()
+            if queue.isQueueMode { marked.forEach(queue.addToQueue) }
             return nil
         }
 
         // Cmd+Q shows quit confirmation while the panel is open
-        if keyModifiers == .command, event.keyCode == KeyCode.q {
+        if commandKey == "q" {
             showQuitConfirmAlert()
             return nil
         }
         
         // Configurable modifier + 1-9 quick paste (uses context-aware order)
-        if keyModifiers == quickPasteModifierFlags() {
+        if keyModifiers == quickPasteModifierFlags(), vm.markedItemIDs.isEmpty {
             let items = displayItems
             if let item = quickPasteItem(for: event.keyCode, in: items) {
                 if PasteQueueService.shared.isQueueMode {
@@ -239,8 +280,9 @@ extension HistoryListView {
             }
         }
         
-        // Vim navigation mode (only when enabled in settings)
-        if DeckUserDefaults.vimNavigationEnabled {
+        // Vim navigation mode (only when enabled in settings); ⌘X and the like are not Vim keys.
+        if DeckUserDefaults.vimNavigationEnabled, keyModifiers.isEmpty {
+            let extending = relevantModifiers(for: event) == .shift
             let isVertical = vm.layoutMode == .vertical
             let isReversedVerticalDirection = DeckUserDefaults.vimVerticalDirection == .jUpKDown
             switch event.keyCode {
@@ -249,13 +291,13 @@ extension HistoryListView {
                 if vm.focusArea != .history {
                     vm.focusArea = .history
                 }
-                return moveSelection(offset: -1, isRepeating: event.isARepeat)
+                return moveSelection(offset: -1, isRepeating: event.isARepeat, extending: extending)
             case KeyCode.l:
                 guard !isVertical else { break }
                 if vm.focusArea != .history {
                     vm.focusArea = .history
                 }
-                return moveSelection(offset: 1, isRepeating: event.isARepeat)
+                return moveSelection(offset: 1, isRepeating: event.isARepeat, extending: extending)
             case KeyCode.j:
                 if vm.focusArea != .history {
                     vm.focusArea = .history
@@ -267,7 +309,7 @@ extension HistoryListView {
                 } else {
                     offset = 1
                 }
-                return moveSelection(offset: offset, isRepeating: event.isARepeat)
+                return moveSelection(offset: offset, isRepeating: event.isARepeat, extending: extending)
             case KeyCode.k:
                 if vm.focusArea != .history {
                     vm.focusArea = .history
@@ -279,7 +321,7 @@ extension HistoryListView {
                 } else {
                     offset = -1
                 }
-                return moveSelection(offset: offset, isRepeating: event.isARepeat)
+                return moveSelection(offset: offset, isRepeating: event.isARepeat, extending: extending)
             case KeyCode.slash:  // Focus search field
                 if !vm.isSearchFocusSuppressed {
                     vm.focusArea = .search
@@ -355,30 +397,31 @@ extension HistoryListView {
             }
         }
 
+        let extending = relevantModifiers(for: event) == .shift
         switch event.keyCode {
         case KeyCode.leftArrow:
             if vm.layoutMode == .horizontal {
-                return moveSelection(offset: -1, isRepeating: event.isARepeat)
+                return moveSelection(offset: -1, isRepeating: event.isARepeat, extending: extending)
             }
             return event  // Vertical mode ignores left/right arrows
         case KeyCode.rightArrow:
             if vm.layoutMode == .horizontal {
-                return moveSelection(offset: 1, isRepeating: event.isARepeat)
+                return moveSelection(offset: 1, isRepeating: event.isARepeat, extending: extending)
             }
             return event  // Vertical mode ignores left/right arrows
         case KeyCode.upArrow:
             if vm.layoutMode == .vertical {
-                return moveSelection(offset: -1, isRepeating: event.isARepeat)
+                return moveSelection(offset: -1, isRepeating: event.isARepeat, extending: extending)
             }
             return event  // Up arrow in horizontal mode is handled above
         case KeyCode.downArrow:
             if vm.layoutMode == .vertical {
-                return moveSelection(offset: 1, isRepeating: event.isARepeat)
+                return moveSelection(offset: 1, isRepeating: event.isARepeat, extending: extending)
             }
             return event  // Down arrow in horizontal mode is handled above
         case KeyCode.space:
             return togglePreview()
-        case KeyCode.return:
+        case KeyCode.return, KeyCode.keypadEnter:
             guard !vm.hasPendingSearch,
                   interaction.appliedSearchPublication == dataStore.searchPublicationSerial else { return nil }
             return pasteSelectedItem(asPlainText: event.modifierFlags.contains(.shift))
@@ -440,7 +483,7 @@ extension HistoryListView {
         }
     }
     
-    func moveSelection(offset: Int, isRepeating: Bool = false) -> NSEvent? {
+    func moveSelection(offset: Int, isRepeating: Bool = false, extending: Bool = false) -> NSEvent? {
         let items = displayItems
         let count = items.count
         guard count > 0 else {
@@ -464,7 +507,13 @@ extension HistoryListView {
         
         let newId = items[newIndex].id
         interaction.lastSelectionWasRepeating = isRepeating
-        selectedId = newId
+        if extending {
+            extendSelection(to: items[newIndex], asRange: true)
+            interaction.suppressNextSelectionScroll = false
+        } else {
+            clearMarks()
+            selectedId = newId
+        }
 
         // Update preview to follow selection ONLY if preview was manually opened
         if isPreviewOpen {
@@ -517,7 +566,19 @@ extension HistoryListView {
               let item = dataStore.items.first(where: { $0.id == id }) else {
             return nil
         }
-        vm.pasteItem(item, asPlainText: asPlainText)
+        if asPlainText, vm.markedItemIDs.isEmpty, item.itemType == .image || item.isFileURLImage, item.ocrTextForImage == nil {
+            // The text of a new image may not be recognized yet.
+            Task {
+                await OCRService.shared.recognizeNow(item, evenInLowPowerMode: true)
+                guard selectedId == item.id, dataStore.isPanelActive, item.ocrTextForImage != nil else {
+                    NSSound.beep()
+                    return
+                }
+                vm.pasteItem(item, asPlainText: true)
+            }
+            return nil
+        }
+        vm.pasteSelection(around: item, asPlainText: asPlainText)
         return nil
     }
     

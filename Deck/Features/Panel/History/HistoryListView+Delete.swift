@@ -7,11 +7,50 @@ import AppKit
 extension HistoryListView {
     func deleteItem(_ item: ClipboardItem) {
         log.info("deleteItem called: id=\(String(describing: item.id)), focusArea=\(vm.focusArea)")
-        if DeckUserDefaults.deleteConfirmation {
-            showSystemDeleteConfirmation(for: item)
+        let items = vm.selection(around: item)
+        // Several items are more than a slip of the finger may cost.
+        if DeckUserDefaults.deleteConfirmation || items.count > 1 {
+            showSystemDeleteConfirmation(for: items)
         } else {
             requestDelete(item)
         }
+    }
+
+    /// Removes several items at once and goes on with the one after them, or before them at the end of the list.
+    func requestDelete(_ items: [ClipboardItem]) {
+        guard items.count > 1 else { return items.forEach { requestDelete($0) } }
+        let ids = Set(items.compactMap(\.id))
+        let isDeleted = { (item: ClipboardItem) in item.id.map(ids.contains) ?? false }
+        let list = displayItems
+        let last = list.lastIndex(where: isDeleted) ?? 0
+        let next = list[last...].first { !isDeleted($0) } ?? list[..<last].last { !isDeleted($0) }
+
+        clearMarks()
+        if selectedId != next?.id {
+            interaction.suppressNextSelectionScroll = true
+            selectedId = next?.id
+        }
+        let finish = {
+            dataStore.deleteItems(items)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                refreshDisplayItems(allowSelectionRepair: false)
+                requestScrollToSelection()
+                if isPreviewOpen { updatePreviewNow(for: selectedId) }
+            }
+        }
+        guard vm.layoutMode == .horizontal else { return finish() }
+        runHorizontalSlotRemovalAnimation(
+            setBlurred: { if $0 { horizontallyBlurringItemIDs.formUnion(ids) } else { horizontallyBlurringItemIDs.subtract(ids) } },
+            setFading: { if $0 { horizontallyFadingItemIDs.formUnion(ids) } else { horizontallyFadingItemIDs.subtract(ids) } },
+            setCollapsing: { if $0 { horizontallyCollapsingItemIDs.formUnion(ids) } else { horizontallyCollapsingItemIDs.subtract(ids) } },
+            shouldContinue: { !horizontallyBlurringItemIDs.isDisjoint(with: ids) },
+            commit: finish,
+            rollback: {
+                horizontallyBlurringItemIDs.subtract(ids)
+                horizontallyFadingItemIDs.subtract(ids)
+                horizontallyCollapsingItemIDs.subtract(ids)
+            }
+        )
     }
 
     func requestDelete(_ item: ClipboardItem) {
@@ -22,15 +61,20 @@ extension HistoryListView {
         }
     }
 
-    func showSystemDeleteConfirmation(for item: ClipboardItem) {
-        itemToDelete = item
+    func showSystemDeleteConfirmation(for items: [ClipboardItem]) {
+        itemToDelete = items.first
         vm.isShowingDeleteConfirm = true
         log.info("Showing delete confirmation")
 
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = NSLocalizedString("确认删除", comment: "Delete confirmation title")
-        alert.informativeText = NSLocalizedString("确定要删除这条记录吗？", comment: "Delete confirmation message")
+        alert.informativeText = items.count == 1
+            ? NSLocalizedString("确定要删除这条记录吗？", comment: "Delete confirmation message")
+            : String.localizedStringWithFormat(
+                NSLocalizedString("确定要删除这 %lld 条记录吗？", comment: "Delete confirmation message for several items"),
+                Int64(items.count)
+            )
 
         let deleteButton = alert.addButton(withTitle: NSLocalizedString("删除", comment: "Delete"))
         if #available(macOS 11.0, *) {
@@ -47,7 +91,7 @@ extension HistoryListView {
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
-            requestDelete(item)
+            requestDelete(items)
         }
 
         itemToDelete = nil

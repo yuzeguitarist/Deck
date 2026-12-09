@@ -157,7 +157,8 @@ extension HistoryListView {
                 return
             }
             MainActor.assumeIsolated {
-                guard dataStore.isPanelVisibleOrPresenting, DeckUserDefaults.contextAwareEnabled else { return }
+                // The items of a pinned panel stay where they are while other apps come to the front.
+                guard dataStore.isPanelVisibleOrPresenting, DeckUserDefaults.contextAwareEnabled, !vm.isPanelPinned else { return }
                 let snapshot = ContextAwareService.shared.makeRankingSnapshot(for: app)
                 refreshDisplayItems(snapshotOverride: snapshot)
                 resetInitialSelection(force: true)
