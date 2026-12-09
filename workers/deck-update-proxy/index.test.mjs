@@ -90,3 +90,51 @@ test("conditional latest release refresh retains the ETag and sends no body", as
   assert.deepEqual(internalHeaders, []);
   assert.equal(fetch.mock.callCount(), 2);
 });
+
+function limiterStorage(initial = {}) {
+  const entries = new Map(Object.entries(initial));
+  let alarm = null;
+  const storage = {
+    async get(key) { return entries.get(key); },
+    async put(key, value, options) {
+      assert.equal(options, undefined);
+      entries.set(key, value);
+    },
+    async transaction(run) { return run(storage); },
+    async list({ prefix }) { return new Map([...entries].filter(([key]) => key.startsWith(prefix))); },
+    async delete(keys) {
+      assert.ok(keys.length <= 128);
+      for (const key of keys) entries.delete(key);
+    },
+    async getAlarm() { return alarm; },
+    async setAlarm(time) { alarm = time; },
+  };
+  return { storage, entries, alarm: () => alarm };
+}
+
+test("the counts of past days are deleted when a day ends", async () => {
+  const { RateLimiter } = await import("./index.js");
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const stale = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`d:2020-01-01:dmg:198.51.100.${i}`, 1]));
+  const { storage, entries, alarm } = limiterStorage(stale);
+  const limiter = new RateLimiter({ storage }, {});
+  const expiresAt = Math.floor(Date.now() / 1000) + 600;
+
+  const response = await limiter.fetch(new Request("https://rate-limiter/check", {
+    method: "POST",
+    body: JSON.stringify({ ip: "203.0.113.7", bucket: "dmg", max: 5, day, expiresAt }),
+  }));
+  assert.deepEqual(await response.json(), { allowed: true, remaining: 4, limit: 5, reset: expiresAt });
+  assert.equal(alarm(), expiresAt * 1000);
+
+  await limiter.alarm();
+  assert.deepEqual([...entries.keys()], [`d:${day}:dmg:203.0.113.7`]);
+  assert.ok(alarm() > Date.now());
+
+  entries.clear();
+  entries.set("d:2020-01-02:dmg:203.0.113.7", 2);
+  await storage.setAlarm(null);
+  await limiter.alarm();
+  assert.equal(entries.size, 0);
+  assert.equal(alarm(), null);
+});

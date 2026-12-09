@@ -1347,7 +1347,7 @@ export default {
           };
         }
         const next = current + 1;
-        await txn.put(key, next, { expiration: expiresAt });
+        await txn.put(key, next);
         return {
           allowed: true,
           remaining: Math.max(limit - next, 0),
@@ -1356,10 +1356,30 @@ export default {
         };
       });
 
+      // The counts hold IP addresses: an alarm at the day's end deletes them.
+      if ((await this.state.storage.getAlarm()) === null) {
+        await this.state.storage.setAlarm(expiresAt * 1000);
+      }
+
       return new Response(JSON.stringify(result), {
         status: 200,
         headers: { "content-type": "application/json; charset=utf-8" },
       });
+    }
+
+    // Deletes the counts of every day but the current one, and comes back when that day ends
+    // if it has counts of its own.
+    async alarm() {
+      const { dayKey, expiresAt } = getBeijingDayKeyAndExpiry();
+      const current = `d:${dayKey}:`;
+      const keys = [...(await this.state.storage.list({ prefix: "d:" })).keys()];
+      const stale = keys.filter((key) => !key.startsWith(current));
+      for (let i = 0; i < stale.length; i += 128) {
+        await this.state.storage.delete(stale.slice(i, i + 128));
+      }
+      if (stale.length < keys.length) {
+        await this.state.storage.setAlarm(expiresAt * 1000);
+      }
     }
   }
   
