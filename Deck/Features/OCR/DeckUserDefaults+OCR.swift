@@ -24,4 +24,7 @@ extension DeckUserDefaults {
     @UserDefault(key: PrefKey.ocrMaxTextLength.rawValue, defaultValue: 10000)
     nonisolated(unsafe)
     static var ocrMaxTextLength: Int
+
+    @UserDefault(key: PrefKey.ocrBacklogNextID.rawValue, defaultValue: 0)
+    static var ocrBacklogNextID: Int64
 }

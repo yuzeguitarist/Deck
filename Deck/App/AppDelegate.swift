@@ -228,6 +228,7 @@ extension AppDelegate: NSApplicationDelegate {
         DiagnosticsUploadService.shared.start()
 
         scheduleDeferredPerformanceWarmups()
+        OCRBacklog.shared.resume()
 
         pauseStateObserver = NotificationCenter.default.addObserver(
             forName: .clipboardPauseStateChanged,

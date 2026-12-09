@@ -8,21 +8,21 @@ extension ClipItemCardView {
     @ViewBuilder
     func contextMenuContent(hasOCRText: Bool) -> some View {
         Button {
-            vm.pasteItem(item)
+            vm.pasteSelection(around: item)
         } label: {
-            Label("粘贴", systemImage: "doc.on.clipboard")
+            Label(vm.pasteTitle, systemImage: "doc.on.clipboard")
         }
         
         if item.pasteboardType.isText() {
             Button {
-                vm.pasteItem(item, asPlainText: true)
+                vm.pasteSelection(around: item, asPlainText: true)
             } label: {
                 Label("以纯文本粘贴", systemImage: "text.alignleft")
             }
         }
         
         Button {
-            vm.copyItem(item)
+            vm.copySelection(around: item)
         } label: {
             Label("复制", systemImage: "doc.on.doc")
         }
@@ -34,6 +34,12 @@ extension ClipItemCardView {
         }
 
         if hasOCRText {
+            Button {
+                vm.pasteItem(item, asPlainText: true)
+            } label: {
+                Label(ClipItemContextMenuText.pasteOCRText, systemImage: "text.insert")
+            }
+
             Button {
                 guard let ocrText = item.ocrTextForImage else { return }
                 copyOCRTextToClipboard(ocrText)
@@ -57,6 +63,8 @@ extension ClipItemCardView {
                 }
             }
         }
+
+        ClipItemEditActions(item: item)
 
         let isImportant = item.tagId == DeckTag.importantTagId
         Button {
@@ -300,16 +308,16 @@ extension ClipItemCardView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(transformed, forType: .string)
 
-        MainWindowController.shared.toggleWindow()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            ClipboardService.shared.simulatePaste()
-            vm.consumeTemporaryItemIfNeeded(item)
+        MainWindowController.shared.returnToPreviousApp {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                ClipboardService.shared.simulatePaste()
+                vm.consumeTemporaryItemIfNeeded(item)
+            }
         }
     }
 
     func openURLFromPanel(_ url: URL) {
-        MainWindowController.shared.setPresented(false, animated: true) {
+        MainWindowController.shared.closeUnlessPinned {
             NSWorkspace.shared.open(url)
         }
     }
@@ -343,11 +351,11 @@ extension ClipItemCardView {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(output, forType: .string)
 
-            MainWindowController.shared.toggleWindow()
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                ClipboardService.shared.simulatePaste()
-                vm.consumeTemporaryItemIfNeeded(item)
+            MainWindowController.shared.returnToPreviousApp {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    ClipboardService.shared.simulatePaste()
+                    vm.consumeTemporaryItemIfNeeded(item)
+                }
             }
         }
     }

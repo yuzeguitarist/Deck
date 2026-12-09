@@ -4,6 +4,7 @@ import AppKit
 
 enum ClipItemContextMenuText {
     static let rename = String(localized: "重命名")
+    static let pasteOCRText = String(localized: "粘贴 OCR 文本")
     static let copyOCRText = String(localized: "复制图片OCR文本")
     static let openInDefaultBrowser = String(localized: "在默认浏览器中打开")
     static let showQRCode = String(localized: "显示二维码")

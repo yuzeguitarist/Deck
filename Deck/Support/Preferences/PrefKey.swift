@@ -26,6 +26,7 @@ enum PrefKey: String {
     case showDuringScreenShare
     case hideDockWhenPanelActive
     case keepPanelAboveOtherApps
+    case usesCompactRows
     case deleteConfirmation
     // Smart URL Cleaner
     case cleanTrackingParams
@@ -56,6 +57,7 @@ enum PrefKey: String {
     case ocrUsesLanguageCorrection
     case ocrRecognitionLanguages
     case ocrMaxTextLength
+    case ocrBacklogNextID  // Where the recognition of older images goes on, 0 when it is done
     // LAN Sharing
     case lanSharingEnabled
     case lanSharingDeviceName
