@@ -137,7 +137,7 @@ final class AIChatThread {
                 text: message.message.content.text,
                 attachments: message.message.content.attachments,
                 in: base,
-                approvalHandler: { [weak self] call in await self?.ask(about: call) ?? .deny }
+                approvalHandler: { [weak self] call, _ in await self?.ask(about: call) ?? .deny }
             )
             conversation = saved
             if let sent = saved.messages.last, let index = items.firstIndex(where: { $0.id == message.id }) {

@@ -13,8 +13,8 @@ import re
 import subprocess
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh"]
 SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
+APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -39,8 +39,9 @@ CHECKS = {
     "app": APP,
     "storage-and-settings": APP,
     "chat-window": APP,
+    "sync-with-app": APP,
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
-    "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/"],
+    "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/", *SYNC_ENGINE],
     "ai-providers": ["Deck/Core/AI/", "Deck/Features/AI/", "DeckTests/Integration/AIProviders/", "DeckTests/Integration/Agents/"],
     "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
     "sync-models": ["DeckSync/Spec/"],
@@ -54,7 +55,7 @@ CHECKS = {
 }
 
 # These run the app that the check "app" builds.
-NEED_APP = {"storage-and-settings", "chat-window", "deckclip-with-app"}
+NEED_APP = {"storage-and-settings", "chat-window", "sync-with-app", "deckclip-with-app"}
 
 # This compares two commits, so it only runs for a change.
 NEEDS_CHANGE = "dependency-review"

@@ -13,6 +13,8 @@ extension AIChatWindowCheck {
             /// Runs a tool itself and waits for it, as an agent does through Deck's MCP server: in a task
             /// of its own, which stopping the answer does not cancel.
             case run(AIToolCall)
+            /// Runs several tools at once, as an agent can.
+            case together([AIToolCall])
             /// Waits for some milliseconds.
             case pause(Int)
             /// Waits until the check lets it go on.
@@ -34,6 +36,9 @@ extension AIChatWindowCheck {
         private(set) var received: [AIMessage] = []
         /// The tools it ran itself, as they answered.
         private(set) var ran: [AIToolCall] = []
+        private(set) var tools: [String] = []
+        /// How often it was asked.
+        private(set) var requests = 0
         private(set) var isHolding = false
         private var task: Task<Void, Never>?
 
@@ -46,6 +51,8 @@ extension AIChatWindowCheck {
         ) -> AsyncThrowingStream<AIStreamEvent, Error> {
             let script = script
             received = messages
+            self.tools = tools.map(\.name)
+            requests += 1
             return AsyncThrowingStream { continuation in
                 let task = Task {
                     var text = ""
@@ -61,6 +68,11 @@ extension AIChatWindowCheck {
                             let execution = await Task { await AIToolService.shared.execute(call) }.value
                             self.ran.append(execution.toolCall)
                             continuation.yield(.toolCall(execution.toolCall))
+                        case .together(let calls):
+                            await withTaskGroup(of: AIToolCall.self) { group in
+                                for call in calls { group.addTask { await AIToolService.shared.execute(call).toolCall } }
+                                for await call in group { continuation.yield(.toolCall(call)) }
+                            }
                         case .pause(let time):
                             try? await Task.sleep(for: .milliseconds(time))
                         case .hold:

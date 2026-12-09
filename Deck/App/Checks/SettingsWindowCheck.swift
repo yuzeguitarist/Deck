@@ -11,6 +11,7 @@
 // DECK_MEMOPT_RUN=try opens it in front with a sample history, to be used by hand.
 
 import AppKit
+import DeckSync
 
 @MainActor
 enum SettingsWindowCheck {
@@ -45,7 +46,7 @@ enum SettingsWindowCheck {
 
         try await settle(milliseconds: 1200)
         let navigation = SettingsNavigationState.shared
-        var pages: [(String, () async throws -> Void)] = SettingsTab.allCases.map { tab in
+        var pages: [(String, () async throws -> Void)] = SettingsTab.available.map { tab in
             (tab.rawValue, { navigation.open(tab) })
         }
         pages.append(("smart-rule-editor", {
@@ -66,7 +67,7 @@ enum SettingsWindowCheck {
             navigation.open(.templateLibrary)
             navigation.push(.templateLibrary(library.id))
         }))
-        pages += migrationPages(navigation) + statisticsPages(navigation)
+        pages += migrationPages(navigation) + statisticsPages(navigation) + cloudSyncPages(navigation)
 
         let picked = Set((MemOptIsolation.active?.run ?? "").split(separator: ",").map(String.init)).intersection(pages.map(\.0))
         var visited = 0
@@ -139,6 +140,34 @@ enum SettingsWindowCheck {
                 "cliperx": .ready(count: 312)
             ]) { $1 })
         ]
+    }
+
+    /// iCloud sync in every state, in builds that have it and with DECK_CLOUD_SYNC=replica.
+    private static func cloudSyncPages(_ navigation: SettingsNavigationState) -> [(String, () async throws -> Void)] {
+        guard CloudSyncService.isAvailable else { return [] }
+        let now = Date()
+        let devices = [
+            DeviceProfile(id: "1", name: "MacBook Pro", model: .mac, seen: now),
+            DeviceProfile(id: "2", name: "iPhone", model: .phone, seen: now.addingTimeInterval(-3_600)),
+            DeviceProfile(id: "3", name: "iPad", model: .tablet, seen: now.addingTimeInterval(-40 * 86_400))
+        ]
+        let problems: [CloudStatus.Problem] = [
+            .noAccount, .restricted, .waitingForKey, .storageFull, .offline, .unavailable, .accountChanged, .dataDeleted
+        ]
+        let states: [(String, CloudStatus, [DeviceProfile])] = [
+            ("starting", .starting, []), ("sending", .sending(12), devices), ("up-to-date", .upToDate(now), devices)
+        ] + problems.map { ($0.rawValue, .problem($0), devices) }
+        return states.map { name, status, devices in
+            ("cloudSync-\(name)", {
+                navigation.open(.general)
+                try await settle(milliseconds: 100)
+                CloudSyncService.shared.show(status, devices: devices, nearby: ["2"])
+                navigation.open(.cloudSync)
+            })
+        } + [("cloudSync-off", {
+            CloudSyncService.shared.show(.off, devices: [], isOn: false)
+            navigation.open(.cloudSync)
+        })]
     }
 
     /// The statistics without a history, with one, and while the history is protected.

@@ -52,6 +52,8 @@ final class DeckDataStore {
         case listTail
         /// Fetches the newest page from the database in one query and replaces the list (mirrors listTail; used by Ctrl+A to truly return to the newest).
         case listHead
+        /// Another device changed clips in the list. Nothing else about the list changes.
+        case synced
     }
     var lastChangeType: ChangeType = .reset
     /// Set while the list must not move under the pointer, as when the panel is kept open or several items are selected.
@@ -122,6 +124,9 @@ final class DeckDataStore {
     @ObservationIgnored
     var searchWriterMapNeedsTrim = false
     let sqlManager = DeckSQLManager.shared
+    /// Follows the history to its new protection, while the old key still exists.
+    @ObservationIgnored
+    var encryptionChanged: (() async -> Void)?
     @ObservationIgnored
     var preparedSnapshot: PreparedSnapshot?
     @ObservationIgnored

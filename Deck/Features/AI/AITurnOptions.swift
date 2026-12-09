@@ -6,6 +6,8 @@ struct AITurnOptions: Sendable {
     var choice: AIModelChoice?
     /// nil uses the setting.
     var permissions: AIPermissionMode?
+    /// Asks before everything that cannot be taken back, also when the person allowed it for the chat.
+    var asksEveryTime = false
     /// Names of the tools the model gets; nil gives it all of them.
     var tools: Set<String>?
     /// Added to Deck's instructions.

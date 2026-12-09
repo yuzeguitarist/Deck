@@ -1,0 +1,54 @@
+{
+  "sourceLanguage" : "zh-Hans",
+  "strings" : {
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "Why Deck uses the local network",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck teilt und synchronisiert Zwischenablageinhalte mit Ihren anderen Geräten im lokalen Netzwerk."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck shares and syncs clipboard content with your other devices on the local network."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck partage et synchronise le contenu du presse-papiers avec vos autres appareils sur le réseau local."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck はローカルネットワーク上のほかのデバイスとクリップボードの内容を共有および同期します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 로컬 네트워크에 있는 다른 기기와 클립보드 내용을 공유하고 동기화합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 通过局域网与你的其他设备共享和同步剪贴板内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 透過區域網路與你的其他裝置共享和同步剪貼板內容。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -8,4 +8,4 @@ nonisolated enum AIToolApproval: String, Sendable {
     case deny
 }
 
-typealias AIToolApprovalHandler = @Sendable (AIToolCall) async -> AIToolApproval
+typealias AIToolApprovalHandler = @Sendable (AIToolCall, AIToolRisk) async -> AIToolApproval

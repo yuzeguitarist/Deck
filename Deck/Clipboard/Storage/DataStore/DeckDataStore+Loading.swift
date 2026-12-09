@@ -21,6 +21,7 @@ extension DeckDataStore {
     func reinitializeStorage() {
         cancelInFlightTasksForReset()
         sqlManager.reinitialize()
+        NotificationCenter.default.post(name: .historyStorageChanged, object: nil)
         Task {
             await loadInitialData()
         }

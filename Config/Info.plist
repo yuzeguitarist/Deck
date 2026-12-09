@@ -54,10 +54,17 @@
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_deck-share._tcp</string>
+		<string>_deck-sync._tcp</string>
+	</array>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2024-2026 Yuze Pan. All rights reserved.</string>
 	<key>NSIsTouchNative</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Deck shares and syncs clipboard content with your other devices on the local network.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

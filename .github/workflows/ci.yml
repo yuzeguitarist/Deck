@@ -29,6 +29,7 @@ on:
           - app
           - storage-and-settings
           - chat-window
+          - sync-with-app
           - deckclip-with-app
           - unit-tests
           - ai-providers
@@ -320,6 +321,27 @@ jobs:
           env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=ai-chat \
             Deck.app/Contents/MacOS/Deck | tee ai-chat.log
           grep -qx MEMOPT_OK ai-chat.log
+
+  sync-with-app:
+    name: Sync with the app
+    needs: [changes, app]
+    if: contains(fromJSON(needs.changes.outputs.checks), 'sync-with-app')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Deck.app.tar.zst
+      - run: tar -xf Deck.app.tar.zst
+      - name: Sync two stores through a stand-in iCloud and answer questions from iPhone
+        run: |
+          for scenario in cloud-sync remote-ai; do
+            store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+            mkdir "$store/home"
+            env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
+              DECK_MEMOPT_PASTEBOARD=deck-ci DECK_CLOUD_SYNC=replica Deck.app/Contents/MacOS/Deck | tee "$scenario.log"
+            grep -qx MEMOPT_OK "$scenario.log"
+          done
 
   deckclip-with-app:
     name: deckclip with the app
@@ -732,6 +754,7 @@ jobs:
       - app
       - storage-and-settings
       - chat-window
+      - sync-with-app
       - deckclip-with-app
       - unit-tests
       - ai-providers

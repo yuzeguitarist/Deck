@@ -1,0 +1,161 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import DeckSync
+import Foundation
+
+// From the replica to the history.
+extension HistoryLink {
+    private static let batch = 100
+
+    /// Writes what is new in the replica into the history, and returns how far it got.
+    func receiveChanges() async throws -> DeckSQLManager.SyncPlace {
+        var place = try await store.syncPlace()
+        let isFinal = waitsNoLonger
+        waitsNoLonger = false
+        // Clips whose data is still to come are not worth a look before it is here.
+        let waiting = try await store.syncWaiting().filter { !awaitedBlobs.contains($0) || arrivedBlobs[$0] != nil }
+        for ids in waiting.chunked(into: Self.batch) {
+            var documents: [(id: String, document: Document)] = []
+            for id in ids { documents.append((id, try await replica.document(DocumentKey(.clip, id)) ?? Document())) }
+            try await apply(documents, place: place, withoutUnknownTags: isFinal)
+        }
+
+        while true {
+            guard !isStopped else { throw CancellationError() }
+            let changes = try await replica.changes(after: place.sequence, limit: Self.batch)
+            guard let last = changes.last else { return place }
+            place.sequence = last.sequence
+            if changes.contains(where: { $0.key.kind == .tag }) { try await reconcileTags() }
+            if changes.contains(where: { $0.key.kind == .device }) { devicesChanged() }
+            try await apply(changes.filter { $0.key.kind == .clip }.map { ($0.key.id, $0.document) }, place: place)
+        }
+    }
+
+    /// - Parameter withoutUnknownTags: Tags that are not here were deleted long ago.
+    private func apply(
+        _ documents: [(id: String, document: Document)], place: DeckSQLManager.SyncPlace, withoutUnknownTags: Bool = false
+    ) async throws {
+        let rows = try await store.historyStates(documents.map(\.id))
+        let (identities, oldest) = await MainActor.run { (DeckUserDefaults.tagIdentities, Self.oldestKept()) }
+
+        var writes: [DeckSQLManager.SyncWrite] = []
+        for (id, document) in documents {
+            let clip = Clip(id: id, document)
+            let tag = try await tag(of: document, identities, orNone: withoutUnknownTags)
+            let step = SyncStep(for: RemoteClip(id, document, clip, tag: tag), row: rows[id], oldest: oldest)
+            let payload = arrivedBlobs.removeValue(forKey: id)
+            if payload != nil { awaitedBlobs.remove(id) }
+            // The history shows a text at once, and gets its other representations later.
+            let wantsBlob = payload == nil && remoteBlobs != nil && clip?.content.blob != nil && rows[id]?.hasArchive != true
+            func add(_ action: DeckSQLManager.SyncWrite.Action, waits: Bool) {
+                writes.append(DeckSQLManager.SyncWrite(uniqueId: id, action: action, waits: waits))
+                if waits, wantsBlob { awaitedBlobs.insert(id) } else { awaitedBlobs.remove(id) }
+            }
+            switch step {
+            case .wait:
+                awaitedBlobs.remove(id)
+                writes.append(.init(uniqueId: id, action: .nothing, waits: true))
+            case .delete: add(.delete, waits: false)
+            case .giveBack: add(.giveBack, waits: false)
+            case .insert:
+                if let item = await clip?.item(payload: payload, tagId: tag.local) {
+                    add(.insert(item), waits: wantsBlob)
+                } else {
+                    add(.nothing, waits: payload == nil && clip?.needsBlob == true)
+                }
+            case .nothing, .update:
+                var update = if case .update(let update) = step { update } else { SyncRowUpdate() }
+                let isPlain = rows[id] != nil && clip?.content.kind != .image && clip?.needsBlob == false
+                if isPlain, rows[id]?.hasArchive == false { update.archive = payload?.usableArchive }
+                add(update.isEmpty ? .nothing : .update(update), waits: isPlain && wantsBlob)
+            }
+        }
+        let result = try await store.applySync(writes, place: place)
+        await DeckDataStore.shared.showSynced(result)
+        fetchBlobs()
+    }
+
+    private func tag(of document: Document, _ identities: TagIdentities, orNone: Bool) async throws -> RemoteClip.Tag {
+        guard let value = document[Clip.Field.tag] else { return .never }
+        let id = String(decoding: value, as: UTF8.self)
+        if id.isEmpty { return .none }
+        if let local = identities.local(for: id) { return .local(local) }
+        guard let tag = try await replica.document(DocumentKey(.tag, id)) else { return orNone ? .none : .unknown }
+        return tag.isAlive ? .unknown : .none
+    }
+
+    /// History that is older than this is not kept on this Mac.
+    @MainActor private static func oldestKept() -> Int64? {
+        let days = DeckUserDefaults.historyRetentionDays
+        guard days > 0, let date = Calendar.current.date(byAdding: .day, value: -days, to: Date()) else { return nil }
+        return Int64(date.timeIntervalSince1970)
+    }
+
+    // MARK: Data of clips
+
+    /// Fetches one after another beside the other steps, so that a large picture holds up nothing.
+    private func fetchBlobs() {
+        guard blobTask == nil, let remoteBlobs, nextBlob != nil else { return }
+        blobTask = Task(priority: .utility) {
+            while !Task.isCancelled, let id = nextBlob {
+                if let payload = (try? await remoteBlobs.blob(for: id)).flatMap(ClipPayload.init), await deliver(payload, for: id) {
+                    missingBlobs[id] = nil
+                } else {
+                    let attempts = (missingBlobs[id]?.attempts ?? 0) + 1
+                    missingBlobs[id] = (attempts, .now + .seconds(min(1 << min(attempts, 12), 3600)))
+                }
+            }
+            blobTask = nil
+            retryBlobs()
+        }
+    }
+
+    /// Gives the data to the next step. Returns false when none has taken it after a while.
+    private func deliver(_ payload: ClipPayload, for id: String) async -> Bool {
+        arrivedBlobs[id] = payload
+        Task(priority: .utility) { await run() }
+        for _ in 0..<1000 where arrivedBlobs[id] != nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        return arrivedBlobs.removeValue(forKey: id) == nil
+    }
+
+    private var nextBlob: String? {
+        awaitedBlobs.first { missingBlobs[$0].map { $0.next <= .now } ?? true }
+    }
+
+    private func retryBlobs() {
+        missingBlobs = missingBlobs.filter { awaitedBlobs.contains($0.key) }
+        blobRetry?.cancel()
+        guard let next = missingBlobs.values.map(\.next).min() else { return }
+        blobRetry = Task(priority: .utility) {
+            try? await Task.sleep(until: next)
+            if !Task.isCancelled { fetchBlobs() }
+        }
+    }
+
+    /// Everything that is in iCloud is here now. Looks again at clips that wait for a tag or data.
+    func caughtUp() async {
+        waitsNoLonger = true
+        await run()
+    }
+}
+
+extension ClipPayload {
+    fileprivate nonisolated var usableArchive: Data? { archive.flatMap { ClipboardRepresentations.decode($0) == nil ? nil : $0 } }
+}
+
+extension RemoteClip.Tag {
+    fileprivate nonisolated var local: Int { if case .local(let id) = self { id } else { -1 } }
+}
+
+extension RemoteClip {
+    fileprivate nonisolated init(_ id: String, _ document: Document, _ clip: Clip?, tag: Tag) {
+        guard document.isAlive else {
+            self.init(uniqueId: id, life: .deleted(document.isEmpty ? nil : Int64(document.floor.milliseconds / 1000)))
+            return
+        }
+        self.init(
+            uniqueId: id, life: .alive, used: clip.map { Int64($0.used.timeIntervalSince1970) } ?? 0,
+            title: document[Clip.Field.title].map { String(decoding: $0, as: UTF8.self) }, tag: tag, recognized: clip?.recognized ?? "",
+            isKnownKind: clip?.isKnownKind ?? false)
+    }
+}

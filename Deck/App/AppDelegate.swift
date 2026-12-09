@@ -159,6 +159,7 @@ extension AppDelegate: NSApplicationDelegate {
         CLIBridgeService.shared.stop()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         DeckClipSocketService.shared.stop()
+        RemoteAIService.shared.quit()
         AgentProcess.stopAll()
         if let pauseStateObserver {
             NotificationCenter.default.removeObserver(pauseStateObserver)
@@ -177,6 +178,10 @@ extension AppDelegate: NSApplicationDelegate {
         }
     }
 
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        CloudSyncService.shared.remoteNotification()
+    }
+
     private func initializeApp() {
         logInputMonitoringStartupState()
 
@@ -189,6 +194,7 @@ extension AppDelegate: NSApplicationDelegate {
 
         DeckSQLManager.shared.configureSensitiveCacheObservation()
         DeckDataStore.shared.setup()
+        CloudSyncService.shared.start()
 
         OrbitCLIBridgeService.shared.startMonitoringOrbit()
 

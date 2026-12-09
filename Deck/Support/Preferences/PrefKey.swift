@@ -13,6 +13,7 @@ enum PrefKey: String {
     case databaseAutoBackupEnabled
     case userTags
     case tagDisplayOrder
+    case tagIdentities
     case appColorCache
     case globalHotKeys
     case appearance
@@ -64,6 +65,10 @@ enum PrefKey: String {
     case lanSharingDeviceIdentifier
     case lanSharingRememberedPeers
     case directConnectPortHints
+    // iCloud sync
+    case cloudSyncEnabled
+    case remoteAIEnabled
+    case remoteAIWhenLocked
     // Cursor Assistant
     case cursorAssistantEnabled
     case cursorAssistantTriggers

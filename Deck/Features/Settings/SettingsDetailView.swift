@@ -66,6 +66,8 @@ private struct SettingsPageRouter: View {
             CLIBridgeSettingsView()
         case .orbit:
             OrbitSettingsView()
+        case .cloudSync:
+            CloudSyncSettingsView()
         case .lanSharing:
             LANSharingSettingsView()
         }

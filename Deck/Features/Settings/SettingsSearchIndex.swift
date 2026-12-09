@@ -219,6 +219,12 @@ enum SettingsSearchIndex {
             .init(.cliBridge, NSLocalizedString("启用 Deck CLI", comment: "Enable Deck CLI")),
             .init(.cliBridge, NSLocalizedString("常用命令", comment: "Deck CLI quick start title")),
 
+            // cloudSync
+            .init(.cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
+                  NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does")),
+            .init(.cloudSync, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
+            .init(.cloudSync, NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch")),
+
             // lanSharing
             .init(.lanSharing, NSLocalizedString("共享设置", comment: "Sharing settings")),
             .init(.lanSharing, NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing")),
@@ -251,7 +257,7 @@ enum SettingsSearchIndex {
         guard !query.isEmpty else { return [] }
 
         var groups: [SettingsSearchGroup] = []
-        for tab in SettingsTab.allCases {
+        for tab in SettingsTab.available {
             let pageScore = preparedTabNames[tab].map { $0.score(for: query, base: 110) } ?? 0
             let matches: [(SettingsSearchEntry, Int, Int)] = prepared.enumerated().compactMap { index, item in
                 guard item.entry.tab == tab else { return nil }

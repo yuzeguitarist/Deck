@@ -104,6 +104,17 @@ extension HistoryListView {
                     schedulePreviewUpdate(for: id, isRepeating: false)
                 }
             }
+        } else if dataStore.lastChangeType == .synced {
+            repairSelectionAfterSync()
+        }
+    }
+
+    /// Selects the first clip when the selected one was deleted on another device. Deleting here
+    /// chooses the next clip itself, a little later.
+    private func repairSelectionAfterSync() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard let selected = selectedId, !displayItems.contains(where: { $0.id == selected }) else { return }
+            selectedId = displayItems.first?.id
         }
     }
 

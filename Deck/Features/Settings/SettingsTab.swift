@@ -19,6 +19,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case cliBridge
     case orbit
     // Connections
+    case cloudSync
     case lanSharing
 
     var id: String { rawValue }
@@ -35,13 +36,16 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return .basics
         case .aiAssistant, .smartRules, .templateLibrary, .cursorAssistant, .contextAware, .scriptPlugins, .cliBridge, .orbit:
             return .features
-        case .lanSharing:
+        case .cloudSync, .lanSharing:
             return .connections
         }
     }
 
+    /// The pages of this build.
+    static let available = allCases.filter { $0 != .cloudSync || CloudSyncService.isAvailable }
+
     static func tabs(in group: Group) -> [SettingsTab] {
-        allCases.filter { $0.group == group }
+        available.filter { $0.group == group }
     }
 
     var displayName: String {
@@ -59,6 +63,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return NSLocalizedString("脚本插件", comment: "Settings tab: Script Plugins")
         case .cliBridge: return NSLocalizedString("Deck CLI", comment: "Settings tab: Deck CLI")
         case .orbit: return NSLocalizedString("Orbit", comment: "Settings tab: Orbit")
+        case .cloudSync: return NSLocalizedString("iCloud 同步", comment: "iCloud sync")
         case .lanSharing: return NSLocalizedString("局域网", comment: "Settings tab: LAN Sharing")
         }
     }
@@ -78,6 +83,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return "curlybraces"
         case .cliBridge: return "terminal.fill"
         case .orbit: return "circle.dashed"
+        case .cloudSync: return "icloud.fill"
         case .lanSharing: return "wifi"
         }
     }
@@ -97,6 +103,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scriptPlugins: return .gradient(top: "FFD45C", bottom: "F2A900")
         case .cliBridge: return .gradient(top: "62626A", bottom: "2E2E33")
         case .orbit: return .orbitIcon
+        case .cloudSync: return .gradient(top: "5EDB7E", bottom: "26B04A")
         case .lanSharing: return .gradient(top: "56B8FF", bottom: "0A7AF0")
         }
     }

@@ -389,7 +389,9 @@ extension StorageSettingsView {
     func performClearAllData() {
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("清除所有数据？", comment: "Clear data confirmation title")
-        alert.informativeText = NSLocalizedString("所有剪贴板历史都将删除。此操作无法撤销。", comment: "Clear data confirmation message")
+        alert.informativeText = CloudSyncService.shared.isOn
+            ? NSLocalizedString("所有剪贴板历史都将从此 Mac 和通过 iCloud 同步的设备中删除。此操作无法撤销。", comment: "Clear data confirmation message with iCloud sync")
+            : NSLocalizedString("所有剪贴板历史都将删除。此操作无法撤销。", comment: "Clear data confirmation message")
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("清除", comment: "Clear"))
         alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))

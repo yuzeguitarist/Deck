@@ -18,6 +18,7 @@ extension DeckDataStore {
         // Important: update the security-mode flag only when the migration succeeded
         // Update the flag first, then reload data; otherwise loadInitialData would try to decrypt/encrypt using the old securityModeEnabled value
         DeckUserDefaults.securityModeEnabled = encrypt
+        await encryptionChanged?()
 
         await loadInitialData()
         return true
@@ -27,7 +28,7 @@ extension DeckDataStore {
         return DeckUserDefaults.securityModeEnabled
     }
 
-    func deleteItemByUniqueId(_ uniqueId: String) async -> Bool {
+    func deleteItemByUniqueId(_ uniqueId: String, isUpkeep: Bool = false) async -> Bool {
         let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
@@ -37,7 +38,7 @@ extension DeckDataStore {
                 return false
             }
 
-            guard let deleted = await sqlManager.delete(id: id) else { return false }
+            guard let deleted = await sqlManager.delete(id: id, isUpkeep: isUpkeep) else { return false }
 
             applyHistoryCount(await readHistoryCount())
             removeFromLoadedItems(id: id)
@@ -46,7 +47,7 @@ extension DeckDataStore {
             return true
         }
 
-        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed) else { return false }
+        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed, isUpkeep: isUpkeep) else { return false }
         applyHistoryCount(await readHistoryCount())
         items.removeAll { $0.uniqueId == trimmed }
         await removeDeletedAttachments(deleted)
@@ -211,7 +212,7 @@ extension DeckDataStore {
         }
     }
 
-    private var isBrowsingFilteredHistory: Bool {
+    var isBrowsingFilteredHistory: Bool {
         let viewModel = DeckViewModel.shared
         return isFiltered || isSearchCacheActive || viewModel.isSearching || viewModel.selectedTagId != 1 ||
             (viewModel.hasPendingSearch && !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -324,7 +325,7 @@ extension DeckDataStore {
                     await log.debug("purgeMissingFileItems: skip tagged missing-file item uniqueId=\(uniqueId)")
                     continue
                 }
-                _ = await DeckDataStore.shared.deleteItemByUniqueId(uniqueId)
+                _ = await DeckDataStore.shared.deleteItemByUniqueId(uniqueId, isUpkeep: true)
             }
         }
     }

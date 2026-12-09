@@ -8,6 +8,7 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `Deck/` | The app. Everything in it ships in `Deck.app`. |
 | `DeckTests/` | App tests. `Unit/` is the `DeckTests` target. `Integration/` runs app sources against stand-in providers and agents, and `deckclip` against the app. |
 | `Config/` | Info.plist, build settings and bridging headers |
+| `DeckSync/` | Swift package with the [sync engine](#icloud-sync) that all Decks share: documents, replica, encryption, iCloud and the local network |
 | `deckclip/` | DeckClip, the command line tool (Rust) |
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
@@ -38,6 +39,7 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `AI/` | AI assistant: accounts, providers, agent sessions, conversations, chat window, tools and memory |
 | `AppIntents/` | Actions for the Shortcuts app |
 | `CLI/` | Local server for the `deckclip` command line tool |
+| `CloudSync/` | Sync of the history and the tags through iCloud and the local network |
 | `ContextAware/` | History order by the app in front |
 | `CursorAssistant/` | Suggestions at the text cursor |
 | `Diagnostics/` | Optional diagnostics upload |
@@ -54,6 +56,7 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `Plugins/` | JavaScript plugins: loading, running, checking and publishing |
 | `Preview/` | Item previews: window, text, files, images and Figma |
 | `QRCode/` | QR code of an item |
+| `RemoteAI/` | Questions to the AI of this Mac from the person's other devices |
 | `Settings/` | Settings window and the pages that belong to no feature |
 | `SmartRules/` | Rules that act on new items |
 | `SourceAnchors/` | The file and line an item was copied from |
@@ -88,6 +91,29 @@ enable diagnostics uploads. Without it the app builds and runs with uploads off.
 xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug build
 ```
 
+### iCloud sync
+
+`DECK_ICLOUD=YES` signs the app with `Config/Deck-iCloud.entitlements`: the CloudKit container
+`iCloud.app.deckclip.Deck`, which Deck for iPhone uses as well, notifications and a Keychain group. It
+needs a provisioning profile of the team for these, which Xcode makes with `-allowProvisioningUpdates`:
+
+```sh
+xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug DECK_ICLOUD=YES -allowProvisioningUpdates build
+```
+
+A build without the entitlements has no iCloud sync and no settings page for it. With
+`DECK_CLOUD_SYNC=replica` a Debug build has both and keeps everything on this Mac.
+
+| Part | Role |
+|---|---|
+| `SyncOutbox`, `SyncControl`, `SyncWaiting` | Tables of the history database. Triggers record every change in the outbox while sync is on. |
+| `HistoryLink` | Keeps the history and the replica the same, in both directions |
+| `Sync.sqlite` | The replica, beside the history. Encrypted with the key of the history in security mode. |
+| `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
+
+Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
+as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.
+
 ## Test
 
 The `DeckTests` target compiles only `Deck/Core/` and `DeckTests/Unit/`; it never launches
@@ -95,6 +121,14 @@ the app or touches user data.
 
 ```sh
 xcodebuild test -project Deck.xcodeproj -scheme Deck -destination 'platform=macOS'
+```
+
+`DeckSync` has tests of its own, and `DeckSync/Spec/` has its protocols in TLA+. `check` runs the
+model checker on them and needs Java.
+
+```sh
+swift test --package-path DeckSync
+DeckSync/Spec/check
 ```
 
 Database and search behaviour is exercised headlessly by the Debug build's
@@ -141,6 +175,16 @@ the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
 `DECK_MEMOPT_RUN=dark` does it in the dark appearance. `DECK_MEMOPT_RUN=soak` uses the panel for
 a few minutes instead and fails when it keeps the processor busy or its memory grows.
 
+`cloud-sync` connects the isolated history with a phone and an iCloud in memory, does what people do
+on both sides, and fails when one side does not get it, when upkeep of the Mac reaches
+the phone, or when doing a step twice makes a difference. It needs `DECK_CLOUD_SYNC=replica` and, on a
+Mac that has Deck, a build with a `PRODUCT_BUNDLE_IDENTIFIER` of its own. `DECK_MEMOPT_RUN=measure`
+prints what a large history costs. With `DECK_CLOUD_SYNC=replica`, `settings` also shows the page of
+iCloud sync in every state.
+
+`remote-ai` asks the AI as an iPhone does, and fails when a request runs twice, late or without its
+approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
 through the accessibility interface of its own process.
@@ -167,6 +211,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 | Sync engine | `swift test --package-path DeckSync` |
 | Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, on every model. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
+| Sync with the app | The Debug app syncs two stores through a stand-in iCloud (`cloud-sync`) and answers questions from a stand-in iPhone (`remote-ai`). |
 | Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files and compares the jobs with the inputs. |
 | Source layout | `python3 scripts/check_layout.py` |
 | Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |

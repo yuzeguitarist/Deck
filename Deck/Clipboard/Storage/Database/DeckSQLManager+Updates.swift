@@ -6,18 +6,19 @@ import Foundation
 import SQLite3
 
 extension DeckSQLManager {
-    func delete(filter: SQLite.Expression<Bool>) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil)
+    /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
+    func delete(filter: SQLite.Expression<Bool>, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep)
         if let result {
             await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    func delete(filter: SQLite.Expression<Bool>, id: Int64?) async -> DeletionResult? {
+    func delete(filter: SQLite.Expression<Bool>, id: Int64?, isUpkeep: Bool = false) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
             guard let db = self.db, let table = self.table else { return nil }
-            return try Self.deleteRows(table.filter(filter), using: db)
+            return try Self.deleteRows(table.filter(filter), using: db, isUpkeep: isUpkeep)
         } ?? nil
         if let result, result.count > 0 {
             invalidateSearchCache(ids: id.map { [$0] })
@@ -25,7 +26,7 @@ extension DeckSQLManager {
         return result
     }
 
-    static nonisolated func deleteRows(_ query: Table, using db: Connection) throws -> DeletionResult {
+    static nonisolated func deleteRows(_ query: Table, using db: Connection, isUpkeep: Bool) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
         var count = 0
@@ -38,7 +39,9 @@ extension DeckSQLManager {
             if !blobPaths.isEmpty {
                 storageDirectory = databaseStorageDirectory(db)
             }
-            count = try db.run(query.delete())
+            count = isUpkeep
+                ? try keepingToThisMac(db) { try db.run(query.delete()) }
+                : try db.run(query.delete())
         }
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
     }
@@ -82,8 +85,8 @@ extension DeckSQLManager {
         return storageDirectory
     }
 
-    func delete(id: Int64) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id)
+    func delete(id: Int64, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep)
         if let result, result.count > 0 {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }

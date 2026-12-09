@@ -126,6 +126,14 @@ final class SecurityService {
     
     private init() {}
 
+    /// The key from the Keychain, off the main thread.
+    nonisolated static func storedKey() -> SymmetricKey? {
+        #if DEBUG
+        if MemOptIsolation.isActive { return IsolatedKeychain["history"].map { SymmetricKey(data: $0) } }
+        #endif
+        return BackgroundCrypto.currentKey()
+    }
+
     nonisolated static func backgroundDecryptSilently(_ encryptedData: Data) -> Data? {
         BackgroundCrypto.decryptSilently(encryptedData)
     }
@@ -188,18 +196,18 @@ final class SecurityService {
         }
     }
     
+    /// Whether the person proved who they are within the timeout. Never when they want to do it every time.
+    var isRecentlyAuthenticated: Bool {
+        guard !DeckUserDefaults.authEveryTime, isAuthenticated, let lastAuthTime else { return false }
+        return Date().timeIntervalSince(lastAuthTime) < authTimeout
+    }
+
     func authenticate(reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history")) async -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive { return false }
         #endif
-        // Check if still authenticated within timeout (unless authEveryTime is enabled)
-        if !DeckUserDefaults.authEveryTime {
-            if isAuthenticated, let lastAuth = lastAuthTime,
-               Date().timeIntervalSince(lastAuth) < authTimeout {
-                return true
-            }
-        }
-        
+        if isRecentlyAuthenticated { return true }
+
         let context = LAContext()
         context.localizedCancelTitle = NSLocalizedString("取消", comment: "Cancel")
         
