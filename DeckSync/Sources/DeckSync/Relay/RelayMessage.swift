@@ -41,7 +41,9 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
         case report(RelayReport)
         /// What the Mac offers. Sent to everyone when it changes.
         case desk(RelayDesk)
-        /// Whether somebody looks at the phone. Sent to each Mac that answers a request of the phone.
+        /// Whether somebody looks at the phone. Sent to each Mac that may still answer a request of the
+        /// phone or that the message before has not reached, and, when somebody looks again, to each
+        /// Mac that was told that nobody does.
         case presence(RelayPresence)
         /// Changes how the AI may act on the Mac, or the effort of a model. The Mac applies it like its
         /// own settings and answers with a desk.
