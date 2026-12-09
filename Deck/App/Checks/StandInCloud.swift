@@ -61,9 +61,15 @@ actor StandInCloud: ClipBlobSource {
 
     func put(_ blob: Data, for clipID: String) { blobs[clipID] = blob }
 
-    func blob(for clipID: String) async throws -> Data? {
+    /// Like a download from iCloud, a file that the caller moves away.
+    func blob(for clipID: String) async throws -> Original? {
         blobRequests += 1
-        return blobs[clipID]
+        guard let blob = blobs[clipID] else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deck-stand-in-cloud", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(UUID().uuidString)
+        try blob.write(to: file)
+        return .file(file)
     }
 
     struct Failure: Error, CustomStringConvertible { let description: String }

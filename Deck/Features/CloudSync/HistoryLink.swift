@@ -29,13 +29,20 @@ actor HistoryLink {
     /// Clips that wait for nothing but their data.
     var awaitedBlobs: Set<String> = []
     /// Data that has arrived for them.
-    var arrivedBlobs: [String: ClipPayload] = [:]
+    var arrivedBlobs: [String: Arrival] = [:]
     /// Data that was not there when it was asked for: another device is still sending it.
     var missingBlobs: [String: (attempts: Int, next: ContinuousClock.Instant)] = [:]
     /// Set when the replica has all that is in iCloud: a tag that is missing then no longer exists.
     var waitsNoLonger = false
     var blobTask: Task<Void, Never>?
     var blobRetry: Task<Void, Never>?
+
+    /// The data of a clip that waited for it.
+    enum Arrival: Sendable {
+        case payload(ClipPayload)
+        /// A file among the received files, for a clip that the history keeps as one.
+        case file(URL)
+    }
 
     init(
         replica: Replica, identity: String, device: String, remoteBlobs: (any ClipBlobSource)? = nil,

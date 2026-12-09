@@ -391,9 +391,9 @@ final class CloudSyncCheck {
         let longClip = try await phoneClip(longID)
         try await expect(longClip?.content.text == ClipText(long).inline, "a long text is not cut")
         try await expect(longClip?.content.length == (long as NSString).length, "the length of a long text is wrong")
-        try await expect(try await source.blob(for: longID) == Data(long.utf8), "the data of a long text is wrong")
+        try await expect(try Self.bytes(await source.blob(for: longID)) == Data(long.utf8), "the data of a long text is wrong")
         try await expect(longClip?.content.blob?.size == long.utf8.count, "the size of a long text is wrong")
-        let richBlob = try await source.blob(for: rich.uniqueId)
+        let richBlob = try Self.bytes(await source.blob(for: rich.uniqueId))
         try await expect(richBlob.flatMap(ClipPayload.init) == ClipPayload(data: rtf, archive: archive), "the data of a formatted text is wrong")
         try await expect(try await phoneClip(rich.uniqueId)?.content.blob?.size == richBlob?.count, "the size of a formatted text is wrong")
         for (id, name) in [(imageID, nil), (fileID, "A picture.png")] {
@@ -401,7 +401,7 @@ final class CloudSyncCheck {
             try await expect(clip?.kind == .image && clip?.type == "public.png" && clip?.width == 900 && clip?.height == 900, "a picture is \(String(describing: clip))")
             try await expect(clip?.thumbnail.map { $0.count <= 32 * 1024 && NSImage(data: $0) != nil } == true, "the small picture is wrong")
             try await expect(clip?.blob?.name == name && clip?.blob?.size == image.count, "the data of a picture is described wrongly")
-            try await expect(try await source.blob(for: id) == image, "the data of a picture is wrong")
+            try await expect(try Self.bytes(await source.blob(for: id)) == image, "the data of a picture is wrong")
         }
         try await expect(try await phoneClip(severalID) == nil, "several files left the Mac")
 
@@ -530,7 +530,7 @@ final class CloudSyncCheck {
 
         // The history is lost and begins again with nothing.
         let shared = Set(try await mac.documents(.clip).filter(\.1.isAlive).map(\.0.id))
-        for id in shared { if let blob = try await HistoryBlobSource(store: database).blob(for: id) { await cloud.put(blob, for: id) } }
+        for id in shared { if let blob = try Self.bytes(await HistoryBlobSource(store: database).blob(for: id)) { await cloud.put(blob, for: id) } }
         try await database.syncWork { db in
             try db.transaction { try DeckSQLManager.keepingToThisMac(db) { _ = try db.run("DELETE FROM ClipboardHistory") } }
             try db.run("UPDATE SyncControl SET sequence = 0")

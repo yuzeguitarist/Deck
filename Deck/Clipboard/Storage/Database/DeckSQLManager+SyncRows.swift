@@ -9,9 +9,12 @@ import Foundation
 extension DeckSQLManager {
     // MARK: Reading
 
+    /// The paths of a file clip.
+    private nonisolated static let filePaths = Expression<Data?>(literal: "CASE WHEN type = 'public.file-url' THEN data END")
+
     private nonisolated static let recordColumns: [any Expressible] = [
         Col.id, Col.uniqueId, Col.type, Col.itemType, Col.ts, Col.appPath, Col.appName, Col.customTitle, Col.searchText, Col.length,
-        Col.tagId, Col.isTemporary, Col.isEncrypted, Col.hasClipboardRepresentations
+        Col.tagId, Col.isTemporary, Col.isEncrypted, Col.hasClipboardRepresentations, filePaths
     ]
 
     @concurrent nonisolated func historyRecords(_ uniqueIds: [String]) async throws -> [HistoryRecord] {
@@ -106,15 +109,26 @@ extension DeckSQLManager {
 
     private nonisolated func decodeRecords(_ rows: [Row]) async throws -> [HistoryRecord] {
         let key = try await syncKey(for: rows)
+        let received = ReceivedFiles(storage: getStorageDirectory())
         return try rows.map { row in
             let isEncrypted = try row.get(Col.isEncrypted)
             func open(_ text: String) throws -> String { try openForSync(text, isEncrypted: isEncrypted, key: key) }
+            let uniqueId = try row.get(Col.uniqueId)
+            var paths: [String] = []
+            if var data = try row.get(Self.filePaths) {
+                if isEncrypted, !data.isEmpty {
+                    guard let key else { throw SyncError.locked }
+                    data = SecurityService.decryptWithKeySilently(data, using: key) ?? data
+                }
+                paths = ClipboardItem.parseClipboardFilePaths(String(decoding: data, as: UTF8.self))
+            }
             return HistoryRecord(
-                id: try row.get(Col.id), uniqueId: try row.get(Col.uniqueId), type: try row.get(Col.type), itemType: try row.get(Col.itemType),
+                id: try row.get(Col.id), uniqueId: uniqueId, type: try row.get(Col.type), itemType: try row.get(Col.itemType),
                 timestamp: try row.get(Col.ts), appPath: try row.get(Col.appPath), appName: try open(try row.get(Col.appName)),
                 title: try open(try row.get(Col.customTitle) ?? ""), text: try open(try row.get(Col.searchText)),
                 length: try row.get(Col.length), tagId: try row.get(Col.tagId), isTemporary: try row.get(Col.isTemporary),
-                hasArchive: try row.get(Col.hasClipboardRepresentations))
+                hasArchive: try row.get(Col.hasClipboardRepresentations),
+                isReceived: paths.count == 1 && received.isFile(ClipboardItem.normalizeFilePath(paths[0]), of: uniqueId))
         }
     }
 

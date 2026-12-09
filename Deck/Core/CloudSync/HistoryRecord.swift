@@ -18,6 +18,8 @@ nonisolated struct HistoryRecord: Sendable, Equatable {
     let tagId: Int
     let isTemporary: Bool
     let hasArchive: Bool
+    /// A file that came from another device and has its own folder among the received files.
+    var isReceived = false
 
     var isFile: Bool { type == "public.file-url" }
     var isImage: Bool { itemType == "image" }
@@ -26,9 +28,10 @@ nonisolated struct HistoryRecord: Sendable, Equatable {
         isTemporary || tagId == sensitiveTagId
     }
 
-    /// Files stay on this Mac as well, except a picture, which other devices get as a picture.
+    /// Files stay on this Mac as well, except a picture, which other devices get as a picture, and a file that came
+    /// from another device.
     var canLeave: Bool {
         !Self.staysHere(isTemporary: isTemporary, tagId: tagId)
-            && type != "com.deck.unsupported" && itemType != "file" && (!isFile || isImage)
+            && type != "com.deck.unsupported" && (isReceived || itemType != "file" && (!isFile || isImage))
     }
 }
