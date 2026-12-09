@@ -634,7 +634,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     /// What a failure of large data holds back. When iCloud has no room for an original, only originals at least as
-    /// large wait: documents and smaller originals may still fit (B-0011).
+    /// large wait: documents and smaller originals may still fit.
     static func refuse(_ error: any Error, of task: Replica.BlobTask, in refusals: inout Refusals, at now: Refusals.Instant = .now) {
         if (error as? CKError)?.code == .quotaExceeded {
             refusals.refuseRoom(for: task.size, at: now)

@@ -404,8 +404,8 @@ struct BlobTests {
         #expect(!refusals.hasNoRoom && !refusals.holdsAll(at: now))
     }
 
-    /// B-0011: one original that did not fit into iCloud stopped all sync. Now it holds back only originals that
-    /// are at least as large, for an hour or until iCloud takes another one. Documents have refusals of their own.
+    /// One original that did not fit into iCloud used to stop all sync. Now it holds back only originals that are at
+    /// least as large, for an hour or until iCloud takes another one. Documents have refusals of their own.
     @Test func anOriginalWithoutRoomHoldsBackNeitherDocumentsNorSmallerOnes() {
         let now = ContinuousClock.now
         let gigabyte = 1_000_000_000
