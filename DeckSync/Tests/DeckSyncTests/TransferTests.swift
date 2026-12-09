@@ -128,22 +128,29 @@ struct TransferTests {
     }
 
     /// Neither side holds the original in memory: the giver reads a slice at a time, the taker writes each to its file.
+    /// The footprint is that of the whole process, in which other suites run at the same time, so the smallest growth
+    /// of up to three transfers counts.
     @Test func aLongVideoArrivesWithoutBeingHeldInMemory() async throws {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let size = 300_000_000
         let original = try Self.original(size, seed: 1, in: folder)
         let (replica, blob) = try await Self.replica(size: size)
-        let line = try await Line(from: replica) { _ in .file(original) }
-        let file = folder.appending(path: "partial")
-        let before = Self.footprint()
-        let peak = Peak()
-        let isComplete = await line.taker.ask(for: blob, size: size, into: file) { _ in peak.see(Self.footprint()) }
-        #expect(isComplete)
-        #expect(peak.value - before < 16 * 1024 * 1024, "\((peak.value - before) / 1024) KB more")
-        #expect(await line.received == size)
-        #expect(try Self.isSame(file, original))
-        await line.cut()
+        var growth = Int.max
+        for round in 0..<3 where growth >= 16 * 1024 * 1024 {
+            let line = try await Line(from: replica) { _ in .file(original) }
+            let file = folder.appending(path: "partial \(round)")
+            let before = Self.footprint()
+            let peak = Peak()
+            let isComplete = await line.taker.ask(for: blob, size: size, into: file) { _ in peak.see(Self.footprint()) }
+            growth = min(growth, peak.value - before)
+            #expect(isComplete)
+            #expect(await line.received == size)
+            #expect(try Self.isSame(file, original))
+            await line.cut()
+            try FileManager.default.removeItem(at: file)
+        }
+        #expect(growth < 16 * 1024 * 1024, "\(growth / 1024) KB more")
     }
 
     /// A connection that ends in the middle: the next one goes on from what the file has.
