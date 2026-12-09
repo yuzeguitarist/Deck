@@ -7,7 +7,8 @@ public enum CloudStatus: Sendable, Equatable {
     case off
     case starting
     case upToDate(Date)
-    case sending(Int)
+    /// So many documents, and so many bytes of originals that iCloud does not have yet.
+    case sending(Int, bytes: Int = 0)
     /// The key of iCloud was replaced, and so many documents and originals are still to be sealed with the
     /// new one. Everything works meanwhile.
     case resealing(Int)

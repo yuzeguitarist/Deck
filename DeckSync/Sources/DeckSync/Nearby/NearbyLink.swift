@@ -80,7 +80,8 @@ public actor NearbyLink: RelayChannel {
     private let device: String
     private let model: DeviceProfile.Model
     private let secrets: any SecretStore
-    private let original: @Sendable (String) async throws -> Data?
+    private let original: @Sendable (String) async throws -> Original?
+    private let partials: Partials
     private let receive: @Sendable (Event) async -> Void
     private let profile: CryptoProfile
     private let makeFinder: @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder
@@ -117,13 +118,16 @@ public actor NearbyLink: RelayChannel {
     ///   - ways: What to use. Both show a question of the system when they are used for the first time,
     ///     and neither is used before `start` and before there is a key.
     ///   - secrets: For this link alone, and always the same one.
-    ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not here.
+    ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not here. A file is
+    ///     read a slice at a time.
+    ///   - partials: The folder in which downloads grow: see `blob(_:progress:)`. Nil for one in the temporary folder.
     public init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
-        original: @escaping @Sendable (String) async throws -> Data? = { _ in nil }, receive: @escaping @Sendable (Event) async -> Void
+        original: @escaping @Sendable (String) async throws -> Original? = { _ in nil }, partials: URL? = nil,
+        receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.init(
-            replica: replica, device: device, model: model, ways: ways, secrets: secrets, original: original, profile: .standard,
+            replica: replica, device: device, model: model, ways: ways, secrets: secrets, original: original, partials: partials, profile: .standard,
             makeFinder: { way, link in
                 switch way {
                 case .network: NetworkFinder { [weak link] in await link?.serve($0, as: $1, met: $2) }
@@ -137,7 +141,7 @@ public actor NearbyLink: RelayChannel {
 
     init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
-        original: @escaping @Sendable (String) async throws -> Data?, profile: CryptoProfile,
+        original: @escaping @Sendable (String) async throws -> Original?, partials: URL? = nil, profile: CryptoProfile,
         makeFinder: @escaping @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.replica = replica
@@ -146,6 +150,7 @@ public actor NearbyLink: RelayChannel {
         self.ways = ways
         self.secrets = secrets
         self.original = original
+        self.partials = Partials(folder: partials ?? Partials.standard)
         self.profile = profile
         self.makeFinder = makeFinder
         self.receive = receive
@@ -528,7 +533,7 @@ public actor NearbyLink: RelayChannel {
             await receive(.relay(message.sent(at: Date())))
             try await connection.post(.received(number: number))
         case .received(let number): await connection.wasReceived(number)
-        case .askForBlob(let number, let blob): await exchange.give(blob, number: number)
+        case .askForBlob(let number, let blob, let offset): await exchange.give(blob, number: number, from: offset)
         case .blob(let number, let part): await exchange.receive(part, of: number)
         case .dropBlob(let number): await exchange.drop(number)
         case .holds(let mark): try known?.confirm(id, mark)
@@ -752,13 +757,20 @@ public actor NearbyLink: RelayChannel {
         await finders[.bluetooth]?.ring(except: Set(awake.keys))
     }
 
-    /// The whole data of a clip from a device that is connected, or nil when none of them has it. Ask it
-    /// before iCloud.
-    public func blob(_ id: String) async throws -> Data? {
+    /// The whole data of a clip from a device that is connected, in a file of the folder `partials`, or nil when none
+    /// of them has it. The caller moves the file away. Ask it before iCloud.
+    ///
+    /// A download that was cut goes on from where it was the next time that the same device gives it: another
+    /// device may give other bytes for the same copy of a clip.
+    ///
+    /// - Parameter progress: How much of it is here, from 0 to 1.
+    public func blob(_ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL? {
         guard let blob = try await replica.blob(of: id), let size = try await replica.size(of: blob) else { return nil }
-        let routes = others.values.compactMap { $0.routes.max { $0.key < $1.key }?.value }.sorted { $0.connection.way > $1.connection.way }
-        for route in routes {
-            if let data = await route.exchange.ask(for: blob, size: size) { return data }
+        let routes = others.compactMap { id, other in other.routes.max { $0.key < $1.key }.map { (id, $0.value) } }
+            .sorted { $0.1.connection.way > $1.1.connection.way }
+        for (other, route) in routes {
+            let file = try partials.file(for: blob, .near(other))
+            if await route.exchange.ask(for: blob, size: size, into: file, progress: { progress(Double($0) / Double(size)) }) { return file }
             try Task.checkCancellation()
         }
         return nil

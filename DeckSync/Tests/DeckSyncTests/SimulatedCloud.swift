@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CloudKit
 import Foundation
 
 @testable import DeckSync
@@ -34,4 +35,42 @@ final class SimulatedCloud {
         let names = Set(log.filter { $0.tag > token }.map(\.name)).sorted()
         return (names.compactMap { name in records[name].map { (name, $0) } }, names.filter { records[$0] == nil })
     }
+}
+
+/// A stand-in for the zone of originals in iCloud: sealed parts by name.
+actor MemoryBlobStore: BlobStore {
+    private var parts: [String: (body: Data, suite: SuiteID)] = [:]
+    /// Names whose lookup fails.
+    var failing: Set<String> = []
+    /// How many parts were saved, and how many fetched.
+    private(set) var saves = 0
+    private(set) var fetches = 0
+
+    var names: Set<String> { Set(parts.keys) }
+
+    func save(_ name: String, file: URL, suite: SuiteID) throws {
+        parts[name] = (try Data(contentsOf: file), suite)
+        saves += 1
+    }
+
+    func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) -> Data? {
+        fetches += 1
+        guard let part = parts[name] else { return nil }
+        progress(1)
+        return part.body
+    }
+
+    func delete(_ names: [String]) {
+        for name in names { parts[name] = nil }
+    }
+
+    func suites(of names: [String]) throws -> [String: SuiteID?] {
+        guard failing.isDisjoint(with: names) else { throw CKError(.serviceUnavailable) }
+        return Dictionary(uniqueKeysWithValues: names.map { ($0, parts[$0]?.suite) })
+    }
+
+    /// iCloud lost everything.
+    func lose() { parts = [:] }
+
+    func fail(_ names: Set<String>) { failing = names }
 }

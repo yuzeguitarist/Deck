@@ -20,7 +20,8 @@ enum NearbyMessage: Sendable {
     case documents([(DocumentKey, Document)], place: Replica.Place?)
     case relay(number: UInt64, RelayMessage)
     case received(number: UInt64)
-    case askForBlob(number: UInt64, Replica.Blob)
+    /// The large data of a clip, from the byte `from` on: the asking device has the bytes before.
+    case askForBlob(number: UInt64, Replica.Blob, from: Int)
     /// The next part of it. An empty one says that it does not come.
     case blob(number: UInt64, Data)
     case dropBlob(number: UInt64)
@@ -51,6 +52,11 @@ enum NearbyMessage: Sendable {
     case key(VaultKey, generation: Int)
     case refusal
     case thanks
+
+    /// Parts of originals are mostly compressed already, and compressing them would cost time on both sides.
+    var isCompressible: Bool {
+        if case .blob = self { false } else { true }
+    }
 
     func encoded() throws -> Data {
         var writer = ByteWriter()
@@ -89,11 +95,12 @@ enum NearbyMessage: Sendable {
         case .received(let number):
             writer.byte(7)
             writer.varint(number)
-        case .askForBlob(let number, let blob):
+        case .askForBlob(let number, let blob, let offset):
             writer.byte(8)
             writer.varint(number)
             writer.string(blob.id)
             writer.stamp(blob.stamp)
+            writer.varint(UInt64(max(0, offset)))
         case .blob(let number, let part):
             writer.byte(9)
             writer.varint(number)
@@ -180,7 +187,10 @@ enum NearbyMessage: Sendable {
             self = .documents(documents, place: place)
         case 6: self = .relay(number: try reader.varint(), try JSONDecoder().decode(RelayMessage.self, from: try reader.bytes()))
         case 7: self = .received(number: try reader.varint())
-        case 8: self = .askForBlob(number: try reader.varint(), Replica.Blob(id: try reader.string(), stamp: try reader.stamp()))
+        case 8:
+            let number = try reader.varint()
+            let blob = Replica.Blob(id: try reader.string(), stamp: try reader.stamp())
+            self = .askForBlob(number: number, blob, from: Int(clamping: try reader.varint()))
         case 9: self = .blob(number: try reader.varint(), try reader.bytes())
         case 10:
             let device = try reader.string()

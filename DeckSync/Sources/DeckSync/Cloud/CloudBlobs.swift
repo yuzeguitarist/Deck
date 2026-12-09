@@ -1,99 +1,89 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 public import CloudKit
-public import Foundation
+import Foundation
 
-/// Pictures and files.
+/// Pictures and files. In iCloud the data of one copy of a clip is a row of parts, each a record of its own and
+/// sealed on its own, so that an upload or a download that was cut goes on from the part where it was.
 public struct CloudBlobs: Sendable {
-    /// The largest original that is synced.
-    public static let sizeLimit = 45 * 1024 * 1024
+    /// The largest original that is synced, in bytes. Decimal, as iOS shows sizes: this is "2 GB" in Files.
+    public static let sizeLimit = 2_000_000_000
 
-    private let database: CKDatabase
-    private let sealer: Sealer
+    private let store: any BlobStore
+    let sealer: Sealer
 
     public init(database: CKDatabase, sealer: Sealer) {
-        self.database = database
+        self.init(store: CloudBlobStore(database: database, zoneID: CloudZones(sealer.key.id).blobs), sealer: sealer)
+    }
+
+    init(store: any BlobStore, sealer: Sealer) {
+        self.store = store
         self.sealer = sealer
     }
 
-    private var zoneID: CKRecordZone.ID { CloudZones(sealer.key.id).blobs }
-
-    private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: zoneID) }
-
-    /// Data over the limit stays on this device.
-    public func upload(_ data: Data, as blob: Replica.Blob) async throws {
-        guard data.count <= Self.sizeLimit else { return }
-        let name = sealer.name(of: blob)
+    /// Seals part `index` of the data of a copy and saves it. Only data of one part is compressed: larger data is
+    /// mostly video, and compressing takes three times the size in memory.
+    func upload(_ plain: Data, part index: Int, of blob: Replica.Blob, parts: Int) async throws {
+        let name = sealer.name(of: blob, part: index)
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try sealer.seal(data, as: name, for: .blobs).write(to: file, options: .atomic)
+        try sealer.seal(plain, as: name, for: .blobs, compressing: parts == 1).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        let record = CKRecord(recordType: "Blob", recordID: recordID(name))
-        record["body"] = CKAsset(fileURL: file)
-        // Says without a download whether it has to be sealed again.
-        record["suite"] = Int(sealer.suite.rawValue)
-        do {
-            try await save(record)
-        } catch let error as CKError where error.code == .zoneNotFound {
-            _ = try await database.save(CKRecordZone(zoneID: zoneID))
-            try await save(record)
+        try await store.save(name, file: file, suite: sealer.suite)
+    }
+
+    /// Part `index` of the data of a copy, or nil when iCloud does not have it.
+    func part(_ index: Int, of blob: Replica.Blob, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Data? {
+        let name = sealer.name(of: blob, part: index)
+        guard let sealed = try await store.fetch(name, progress: progress) else { return nil }
+        return try sealer.open(sealed, as: name, for: .blobs)
+    }
+
+    /// Brings the data of a copy into `file` part by part, and goes on from the parts that the file has.
+    ///
+    /// - Parameter progress: Bytes that are in the file.
+    /// - Returns: Whether the file is complete. A part that iCloud does not have yet ends the download, and the
+    ///   file keeps the parts before it.
+    func download(
+        _ blob: Replica.Blob, _ layout: Clip.Blob, into file: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
+    ) async throws -> Bool {
+        guard layout.parts > 0 else { return false }
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: file.path, contents: nil)
         }
-    }
-
-    /// What one name stands for never changes, so a second upload of it may overwrite the first.
-    private func save(_ record: CKRecord) async throws {
-        let (results, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
-        _ = try results[record.recordID]?.get()
-    }
-
-    public func download(_ blob: Replica.Blob) async throws -> Data? {
-        let name = sealer.name(of: blob)
-        do {
-            let record = try await database.record(for: recordID(name))
-            guard let url = (record["body"] as? CKAsset)?.fileURL else { return nil }
-            return try sealer.open(Data(contentsOf: url, options: .mappedIfSafe), as: name, for: .blobs)
-        } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
-            return nil
+        let handle = try FileHandle(forUpdating: file)
+        defer { try? handle.close() }
+        let length = Int(try handle.seekToEnd())
+        guard length != layout.size else { return true }
+        // A part that was cut off while it was written is fetched again.
+        let first = length > layout.size ? 0 : length / layout.part
+        try handle.truncate(atOffset: UInt64(first * layout.part))
+        progress(first * layout.part)
+        for index in first..<layout.parts {
+            let range = layout.range(of: index)
+            let before = range.lowerBound
+            guard let plain = try await part(index, of: blob, progress: { progress(before + Int($0 * Double(range.count))) }) else { return false }
+            // A part of another length would make a file that is not the original.
+            guard plain.count == range.count else { throw SealError.rejected }
+            try handle.write(contentsOf: plain)
+            try handle.synchronize()
+            progress(range.upperBound)
         }
+        return true
     }
 
-    /// Those of `blobs` that are not in iCloud, or sealed with a suite that this device would not use any
-    /// more.
-    func missing(_ blobs: [Replica.Blob]) async throws -> [Replica.Blob] {
-        var missing: [Replica.Blob] = []
-        for start in stride(from: 0, to: blobs.count, by: 200) {
-            let part = Dictionary(blobs[start..<min(start + 200, blobs.count)].map { (recordID(sealer.name(of: $0)), $0) }) { first, _ in first }
-            do {
-                let results = try await database.records(for: Array(part.keys), desiredKeys: ["suite"])
-                missing += try Self.missing(part, by: results, suite: sealer.suite)
-            } catch let error as CKError where error.code == .zoneNotFound {
-                return blobs
-            }
-        }
-        return missing
+    /// Deletes every part, also those that were saved and never counted.
+    func delete(_ blob: Replica.Blob, parts: Int) async throws {
+        try await store.delete((0..<parts).map { sealer.name(of: blob, part: $0) })
     }
 
-    /// Throws when a record could not be looked up, since it may be missing as well. Then the search is not
-    /// over and starts again later.
-    static func missing(
-        _ part: [CKRecord.ID: Replica.Blob], by results: [CKRecord.ID: Result<CKRecord, any Error>], suite: SuiteID
-    ) throws -> [Replica.Blob] {
-        var missing: [Replica.Blob] = []
-        for (id, blob) in part {
-            guard let result = results[id] else { throw CKError(.internalError) }
-            do {
-                if try result.get()["suite"] as? Int != Int(suite.rawValue) { missing.append(blob) }
-            } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
-                missing.append(blob)
-            }
-        }
-        return missing
-    }
-
-    public func delete(_ blob: Replica.Blob) async throws {
-        do {
-            _ = try await database.deleteRecord(withID: recordID(sealer.name(of: blob)))
-        } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
-            return
+    /// Of every copy, the first part that iCloud does not have, or has sealed with a suite that this device would not
+    /// use any more. Copies that iCloud has completely are left out.
+    func missing(_ blobs: [(blob: Replica.Blob, parts: Int)]) async throws -> [(blob: Replica.Blob, from: Int)] {
+        let names = blobs.map { blob, parts in (0..<parts).map { sealer.name(of: blob, part: $0) } }
+        let suites = try await store.suites(of: names.flatMap { $0 })
+        return zip(blobs, names).compactMap { item, names in
+            names.firstIndex { (suites[$0] ?? nil) != sealer.suite }.map { (item.blob, $0) }
         }
     }
 }

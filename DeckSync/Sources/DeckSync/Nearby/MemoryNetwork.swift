@@ -53,10 +53,11 @@ public actor MemoryNetwork {
 extension NearbyLink {
     public init(
         replica: Replica, device: String, model: DeviceProfile.Model, network: MemoryNetwork, secrets: any SecretStore,
-        original: @escaping @Sendable (String) async throws -> Data? = { _ in nil }, receive: @escaping @Sendable (Event) async -> Void
+        original: @escaping @Sendable (String) async throws -> Original? = { _ in nil }, partials: URL? = nil,
+        receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.init(
-            replica: replica, device: device, model: model, ways: [.network], secrets: secrets, original: original, profile: .standard,
+            replica: replica, device: device, model: model, ways: [.network], secrets: secrets, original: original, partials: partials, profile: .standard,
             makeFinder: { _, link in network.finder(link) }, receive: receive)
     }
 }

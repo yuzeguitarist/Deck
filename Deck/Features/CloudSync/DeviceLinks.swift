@@ -35,7 +35,7 @@ final class DeviceLinks {
     }
 
     private static func makeNearby(_ replica: Replica, _ device: String, receive: @escaping @Sendable (NearbyLink.Event) async -> Void) -> NearbyLink {
-        let original: @Sendable (String) async throws -> Data? = { try await HistoryBlobSource(store: .shared).blob(for: $0) }
+        let original: @Sendable (String) async throws -> Original? = { try await HistoryBlobSource(store: .shared).blob(for: $0).map(Original.data) }
         #if DEBUG
         // Isolated runs neither show up on the network nor ask for Bluetooth.
         if MemOptIsolation.isActive {

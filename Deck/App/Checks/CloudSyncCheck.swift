@@ -707,7 +707,7 @@ final class CloudSyncCheck {
         let desks = OSAllocatedUnfairLock(initialState: 0)
         let phone = NearbyLink(
             replica: other, device: "phone", model: .phone, network: DeviceLinks.debugNetwork, secrets: PhoneSecrets(),
-            original: { $0 == pictureID ? picture.blob : nil },
+            original: { $0 == pictureID ? .data(picture.blob) : nil },
             receive: { if case .relay(let message) = $0, case .desk = message.body { desks.withLock { $0 += 1 } } })
         try await phone.start()
 

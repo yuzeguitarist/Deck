@@ -3,7 +3,7 @@
 import Foundation
 
 /// Brings two replicas together over one connection, and the large data of clips to whoever asks for
-/// it. The steps for documents are those of Spec/Direct.tla.
+/// it, from a file and into a file a slice at a time. The steps for documents are those of Spec/Direct.tla.
 ///
 /// The other device says how far it has read the changes of this one and gets what came after that:
 /// the newest first, then the rest in order, so that it can go on from there the next time. When there
@@ -41,14 +41,14 @@ actor Exchange {
     private let device: String
     private let connection: NearbyConnection
     private let limits: Limits
-    private let original: @Sendable (String) async throws -> Data?
+    private let original: @Sendable (String) async throws -> Original?
     /// Whether iCloud would bring a large document as well.
     private var hasOtherWay = false
 
     /// - Parameter device: The other one.
     init(
         _ replica: Replica, with device: String, over connection: NearbyConnection, limits: Limits? = nil,
-        original: @escaping @Sendable (String) async throws -> Data?
+        original: @escaping @Sendable (String) async throws -> Original?
     ) {
         self.replica = replica
         self.device = device
@@ -219,43 +219,56 @@ actor Exchange {
 
     private struct Delivery {
         let number: UInt64
-        var rest: Data
+        let reader: OriginalReader
+        var offset: Int
     }
 
     private struct Download {
-        var data = Data()
+        let handle: FileHandle
+        let file: URL
+        var length: Int
         let size: Int
-        let continuation: CheckedContinuation<Data?, Never>
-        var progress = ContinuousClock.now
+        let continuation: CheckedContinuation<Bool, Never>
+        let progress: @Sendable (Int) -> Void
+        var lastPart = ContinuousClock.now
     }
 
     private static let mostRequests = 32
     /// How long the other device may send nothing of what it was asked for.
     private static let downloadPatience = Duration.seconds(20)
 
-    private var requests: [(number: UInt64, blob: Replica.Blob)] = []
+    private var requests: [(number: UInt64, blob: Replica.Blob, offset: Int)] = []
     private var delivery: Delivery?
     private var wasPart = false
     private var downloads: [UInt64: Download] = [:]
     private var downloadCount: UInt64 = 0
     private var isOver = false
 
-    /// Asks the other device for the large data of a clip. Nil when it does not have it, when that is too
-    /// much for this way, or when the connection ends.
+    /// Asks the other device for the large data of a clip and appends it to `file`, from what the file has. The file
+    /// keeps what came when the connection ends, and the next request goes on from there.
     ///
-    /// - Parameter size: What the clip says about it. Anything else is not taken.
-    func ask(for blob: Replica.Blob, size: Int) async -> Data? {
-        guard !isOver, size > 0, size <= limits.blob else { return nil }
+    /// - Parameters:
+    ///   - size: What the clip says about it. Anything else is not taken.
+    ///   - progress: Bytes that are in the file.
+    /// - Returns: Whether the file is complete. Not when the other device does not have the data, when that is too
+    ///   much for this way, or when the connection ends.
+    func ask(for blob: Replica.Blob, size: Int, into file: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }) async -> Bool {
+        guard !isOver, size > 0, size <= limits.blob, let (handle, length) = try? Self.open(file, size: size) else { return false }
+        guard length < size else {
+            try? handle.close()
+            return true
+        }
+        progress(length)
         downloadCount += 1
         let number = downloadCount
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                downloads[number] = Download(size: size, continuation: continuation)
+                downloads[number] = Download(handle: handle, file: file, length: length, size: size, continuation: continuation, progress: progress)
                 Task {
-                    do { try await connection.post(.askForBlob(number: number, blob)) } catch { finish(number, nil) }
-                    while let progress = downloads[number]?.progress {
-                        if progress + Self.downloadPatience < .now { return await giveUp(number) }
-                        try? await Task.sleep(until: progress + Self.downloadPatience + .milliseconds(10))
+                    do { try await connection.post(.askForBlob(number: number, blob, from: length)) } catch { finish(number, false) }
+                    while let last = downloads[number]?.lastPart {
+                        if last + Self.downloadPatience < .now { return await giveUp(number) }
+                        try? await Task.sleep(until: last + Self.downloadPatience + .milliseconds(10))
                     }
                 }
             }
@@ -264,30 +277,57 @@ actor Exchange {
         }
     }
 
-    private func giveUp(_ number: UInt64) async {
+    /// The file to append to, and how much it has. One that is longer than the data begins anew.
+    private static func open(_ file: URL, size: Int) throws -> (FileHandle, Int) {
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: file.path, contents: nil)
+        }
+        let handle = try FileHandle(forUpdating: file)
+        var length = Int(try handle.seekToEnd())
+        if length > size {
+            try handle.truncate(atOffset: 0)
+            length = 0
+        }
+        return (handle, length)
+    }
+
+    private func giveUp(_ number: UInt64, discarding: Bool = false) async {
         guard downloads[number] != nil else { return }
-        finish(number, nil)
+        finish(number, false, discarding: discarding)
         try? await connection.post(.dropBlob(number: number))
     }
 
-    private func finish(_ number: UInt64, _ data: Data?) {
-        downloads.removeValue(forKey: number)?.continuation.resume(returning: data)
+    /// - Parameter discarding: What came is not part of the data.
+    private func finish(_ number: UInt64, _ isComplete: Bool, discarding: Bool = false) {
+        guard let download = downloads.removeValue(forKey: number) else { return }
+        try? download.handle.synchronize()
+        try? download.handle.close()
+        if discarding { try? FileManager.default.removeItem(at: download.file) }
+        download.continuation.resume(returning: isComplete)
     }
 
     /// A part has come.
     func receive(_ part: Data, of number: UInt64) async {
         guard var download = downloads[number] else { return }
-        if part.isEmpty { return finish(number, nil) }
-        guard download.data.count + part.count <= download.size else { return await giveUp(number) }
-        download.data.append(part)
-        download.progress = .now
+        // It does not come, and what is in the file may not belong to what the other device has now.
+        if part.isEmpty { return finish(number, false, discarding: true) }
+        guard download.length + part.count <= download.size else { return await giveUp(number, discarding: true) }
+        do {
+            try download.handle.write(contentsOf: part)
+        } catch {
+            return await giveUp(number)
+        }
+        download.length += part.count
+        download.lastPart = .now
         downloads[number] = download
-        if download.data.count == download.size { finish(number, download.data) }
+        download.progress(download.length)
+        if download.length == download.size { finish(number, true) }
     }
 
-    /// The other device asks.
-    func give(_ blob: Replica.Blob, number: UInt64) async {
-        if requests.count < Self.mostRequests { requests.append((number, blob)) }
+    /// The other device asks, from `offset` on.
+    func give(_ blob: Replica.Blob, number: UInt64, from offset: Int) async {
+        if requests.count < Self.mostRequests { requests.append((number, blob, offset)) }
         await connection.wake()
     }
 
@@ -296,21 +336,28 @@ actor Exchange {
         if delivery?.number == number { delivery = nil }
     }
 
-    /// Only one original is in memory at a time.
+    /// One slice at a time is in memory.
     private func nextPart() async -> NearbyMessage? {
         if delivery == nil, !requests.isEmpty {
             let request = requests.removeFirst()
-            var data: Data?
-            if let size = try? await replica.size(of: request.blob), size <= limits.blob {
-                data = (try? await original(request.blob.id)).flatMap { $0?.count == size ? $0 : nil }
+            var reader: OriginalReader?
+            if let size = try? await replica.size(of: request.blob), size <= limits.blob, let original = try? await original(request.blob.id),
+                let opened = try? OriginalReader(original), opened.size == size
+            {
+                reader = opened
             }
-            guard let data else { return .blob(number: request.number, Data()) }
-            delivery = Delivery(number: request.number, rest: data)
+            guard let reader, (0..<reader.size).contains(request.offset) else { return .blob(number: request.number, Data()) }
+            delivery = Delivery(number: request.number, reader: reader, offset: request.offset)
         }
         guard var current = delivery else { return nil }
-        let part = Data(current.rest.prefix(limits.part))
-        current.rest = current.rest.dropFirst(part.count)
-        delivery = current.rest.isEmpty ? nil : current
+        let end = min(current.offset + limits.part, current.reader.size)
+        guard let part = try? current.reader.read(current.offset..<end) else {
+            // The file has changed since.
+            delivery = nil
+            return .blob(number: current.number, Data())
+        }
+        current.offset = end
+        delivery = end == current.reader.size ? nil : current
         return .blob(number: current.number, part)
     }
 
@@ -331,7 +378,8 @@ actor Exchange {
     func end() {
         isOver = true
         halt()
-        for number in Array(downloads.keys) { finish(number, nil) }
+        for number in Array(downloads.keys) { finish(number, false) }
+        delivery = nil
     }
 }
 

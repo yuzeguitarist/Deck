@@ -53,7 +53,7 @@ extension Clip {
         let app = record.appName.isEmpty ? nil : App(name: record.appName, bundleID: Bundle(path: record.appPath)?.bundleIdentifier ?? "")
         let content: Content
         if kind == .image {
-            guard let image = try await source.content(of: record), image.payload.data.count <= CloudBlobs.sizeLimit,
+            guard let image = try await source.content(of: record), image.payload.data.count <= HistoryBlobSource.sizeLimit,
                   let thumbnail = ClipThumbnail(of: image.payload.data) else { return nil }
             content = Content(
                 kind: kind, type: image.type, text: "", thumbnail: thumbnail.data, width: thumbnail.width, height: thumbnail.height,
@@ -64,7 +64,7 @@ extension Clip {
             var blob: Blob?
             if record.hasArchive || !isPlain || !text.isWhole {
                 guard let size = try await source.content(of: record)?.payload.blob.count else { return nil }
-                if size <= CloudBlobs.sizeLimit { blob = Blob(size: size) }
+                if size <= HistoryBlobSource.sizeLimit { blob = Blob(size: size) }
             }
             guard blob != nil || (isPlain && text.isWhole && !record.text.isEmpty) else { return nil }
             content = Content(

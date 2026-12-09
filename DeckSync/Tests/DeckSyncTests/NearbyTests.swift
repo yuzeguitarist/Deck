@@ -10,14 +10,14 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 struct NearbyTests {
     /// Only this Mac can reach it, so the firewall does not ask.
-    private static func listener() throws -> NWListener {
+    static func listener() throws -> NWListener {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         return try NWListener(using: parameters)
     }
 
     /// Two ends of a TCP connection: the real sockets.
-    private static func sockets() async throws -> (SocketChannel, SocketChannel) {
+    static func sockets() async throws -> (SocketChannel, SocketChannel) {
         let listener = try listener()
         let (connections, incoming) = AsyncStream.makeStream(of: NWConnection.self)
         listener.newConnectionHandler = { incoming.yield($0) }
@@ -175,7 +175,8 @@ struct NearbyTests {
             .hello(device: "mac", run: 7, isResting: true), .seen(number: 3, place: place), .seen(number: 4, place: nil), .offer(number: 1, [1, .max]),
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
             .received(number: 9),
-            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2))), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
+            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 0),
+            .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 1_999_999_999), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
             .identity(device: "mac", card, signatures: [Data([1]), Data([2, 3])], generation: 4), .askForSuccession(.init(derivation: 1, hash: Data([5]))),
             .succession([.init(old: card, new: card, signatures: [Data([6])])]), .succession([]), .met(generation: 7), .holds(Data([8])), .refresh(Data([9])),
             .refreshed(Data([10])), .join(guest: Data([1])), .key(VaultKey(), generation: 3), .refusal, .thanks,
@@ -191,6 +192,11 @@ struct NearbyTests {
             return
         }
         #expect(try NearbyMessage(decoding: Data([200, 1, 2])) == nil)
+        let ask = NearbyMessage.askForBlob(number: 5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789)
+        guard case .askForBlob(5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789) = try NearbyMessage(decoding: ask.encoded()) else {
+            Issue.record("the place of a download changed")
+            return
+        }
     }
 
     // MARK: Names
@@ -342,7 +348,7 @@ struct NearbyTests {
             return (.now - start, b.written)
         }
         let call = try NearbyHandshake.Caller(key: VaultKey(), profile: .quick).call
-        for bytes in [call, Data([1]) + Data(count: 40), Data([3, 255, 255]), Self.noise(2000)] {
+        for bytes in [call, Data([1]) + Data(count: 40), Data([NearbyHandshake.version, 255, 255]), Self.noise(2000)] {
             let (time, answer) = try await visit(bytes)
             // At once means before the patience of five seconds, also on a busy machine.
             #expect(time < .seconds(4) && answer == 0)

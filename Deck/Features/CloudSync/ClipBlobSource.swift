@@ -15,7 +15,14 @@ nonisolated struct RemoteBlobSource: ClipBlobSource {
     let cloud: CloudLink?
 
     func blob(for clipID: String) async throws -> Data? {
-        if let data = try? await nearby?.blob(clipID) { return data }
-        return try await cloud?.blob(clipID)
+        if let file = try? await nearby?.blob(clipID) { return try Self.take(file) }
+        return try await cloud?.blob(clipID).flatMap(Self.take)
+    }
+
+    /// Reads a download and removes its file. One that is too large to hold is dropped.
+    private static func take(_ file: URL) throws -> Data? {
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= HistoryBlobSource.sizeLimit else { return nil }
+        return try Data(contentsOf: file)
     }
 }

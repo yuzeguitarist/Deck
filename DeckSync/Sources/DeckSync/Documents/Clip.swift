@@ -50,10 +50,32 @@ public struct Clip: Hashable, Sendable, Identifiable {
     public struct Blob: Hashable, Sendable {
         public var size: Int
         public var name: String?
+        /// Bytes in each part of it in iCloud, chosen by the device that copied it. Every other device takes
+        /// this value, so a later Deck may choose another one.
+        public var part: Int
 
-        public init(size: Int, name: String? = nil) {
+        /// With the flag and the length of `Padding`, a full part packs to 16,777,157 bytes, which Padmé
+        /// rounds to 16 MiB.
+        public static let partSize = 16 * 1024 * 1024 - 64
+        /// The parts that this Deck can read. Smaller ones would make too many records, larger ones too much
+        /// memory.
+        static let partSizes = 1024...(64 * 1024 * 1024)
+
+        public init(size: Int, name: String? = nil, part: Int = Blob.partSize) {
             self.size = size
             self.name = name
+            self.part = part
+        }
+
+        /// How many parts it has in iCloud: at least one. Zero when this Deck cannot read them.
+        public var parts: Int {
+            guard size > 0, Self.partSizes.contains(part) else { return 0 }
+            return size / part + (size % part == 0 ? 0 : 1)
+        }
+
+        /// The bytes of part `index`.
+        func range(of index: Int) -> Range<Int> {
+            index * part..<min((index + 1) * part, size)
         }
     }
 

@@ -8,17 +8,18 @@ enum Padding {
     private static let compressionThreshold = 256
     private static let smallest = 128
 
-    static func pack(_ plain: Data) -> Data {
+    /// - Parameter compressing: Off for data that is compressed already, or too large to be held three times.
+    static func pack(_ plain: Data, compressing: Bool = true) -> Data {
         var flag: UInt8 = 0
         var body = plain
-        if plain.count >= compressionThreshold,
+        if compressing, plain.count >= compressionThreshold,
             let smaller = try? (plain as NSData).compressed(using: .lzfse) as Data,
             smaller.count < plain.count - plain.count / 16
         {
             flag = 1
             body = smaller
         }
-        var writer = ByteWriter(capacity: body.count + 16)
+        var writer = ByteWriter(capacity: padme(body.count + 11))
         writer.byte(flag)
         writer.bytes(body)
         var packed = writer.data
