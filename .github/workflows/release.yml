@@ -82,9 +82,10 @@ jobs:
       - name: Check that the tests ran
         if: inputs.publish
         run: |
-          # A commit that only changes texts skips them. The last commit that did not has to have passed.
+          # A commit skips the checks it has no effect on. The last commit that did not has to have passed.
           commits="$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=60" --jq '.[].sha')"
-          for name in "macOS build and headless tests" "Rust tests" "Git hygiene"; do
+          for name in "App build" "Storage, search and settings" "Chat window" "deckclip with the app" \
+            "Swift unit tests" "AI providers and agents" "Rust tests" "Git hygiene"; do
             result=""
             for commit in $commits; do
               result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" -f check_name="$name" \
