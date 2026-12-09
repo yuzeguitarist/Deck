@@ -22,7 +22,8 @@ struct TransferTests {
             func add(_ count: Int) { bytes += count }
         }
 
-        init(from replica: Replica, original: @escaping @Sendable (String) async throws -> Original?) async throws {
+        /// - Parameter limits: Those of both sides.
+        init(from replica: Replica, limits: Exchange.Limits? = nil, original: @escaping @Sendable (String) async throws -> Original?) async throws {
             let (left, right) = try await NearbyTests.sockets()
             let key = VaultKey()
             let (caller, host) = (NearbyConnection(left, profile: .quick, isCaller: true), NearbyConnection(right, profile: .quick))
@@ -30,8 +31,8 @@ struct TransferTests {
             _ = try await host.open(as: .host([key]))
             _ = try await opened
             connections = (caller, host)
-            giver = Exchange(replica, with: "phone", over: caller, original: original)
-            taker = Exchange(try Replica(path: ":memory:", device: 2), with: "mac", over: host, original: { _ in nil })
+            giver = Exchange(replica, with: "phone", over: caller, limits: limits, original: original)
+            taker = Exchange(try Replica(path: ":memory:", device: 2), with: "mac", over: host, limits: limits, original: { _ in nil })
             let (giver, taker, counter) = (giver, taker, counter)
             await caller.setSource { await giver.next() }
             await host.setSource { await taker.next() }
@@ -99,7 +100,7 @@ struct TransferTests {
         return (replica, try #require(try await replica.blob(of: id)))
     }
 
-    private static func copy(size: Int, on replica: Replica, at date: Date) async throws {
+    private static func copy(size: Int, on replica: Replica, at date: Date, id: String = id) async throws {
         let content = Clip.Content(kind: .file, type: "public.mpeg-4", text: "", length: size, blob: .init(size: size, name: "Video.mp4"))
         try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
     }
@@ -201,6 +202,33 @@ struct TransferTests {
         #expect(await second.received == size)
         #expect(try Self.isSame(newFile, new))
         await second.cut()
+    }
+
+    /// The giver sends one original after another. What was asked for behind a long one is not given up while the
+    /// parts of that one come.
+    @Test func aRequestBehindALongOneWaitsForItsTurn() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (long, short) = (200_000_000, 100_000)
+        let (video, picture) = (try Self.original(long, seed: 6, in: folder), try Self.original(short, seed: 7, in: folder))
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await Self.copy(size: long, on: replica, at: Date(), id: "video")
+        try await Self.copy(size: short, on: replica, at: Date(), id: "picture")
+        let (first, second) = (try #require(try await replica.blob(of: "video")), try #require(try await replica.blob(of: "picture")))
+        // Small parts, so that the long one takes a while.
+        var limits = Exchange.Limits.of(.network)
+        (limits.part, limits.patience) = (8 * 1024, .milliseconds(300))
+        let line = try await Line(from: replica, limits: limits) { $0 == "video" ? .file(video) : .file(picture) }
+        let start = ContinuousClock.now
+        async let isLong = line.taker.ask(for: first, size: long, into: folder.appending(path: "first"))
+        try await Task.sleep(for: .milliseconds(50))
+        let isShort = await line.taker.ask(for: second, size: short, into: folder.appending(path: "second"))
+        #expect(await isLong)
+        // Otherwise the test shows nothing.
+        #expect(ContinuousClock.now - start > limits.patience * 2)
+        #expect(isShort)
+        #expect(try Self.isSame(folder.appending(path: "second"), picture))
+        await line.cut()
     }
 
     /// The giver no longer has what was asked for, or another file: the taker drops what it has of it.

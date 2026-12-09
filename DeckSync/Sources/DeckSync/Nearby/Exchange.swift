@@ -27,6 +27,9 @@ actor Exchange {
         /// With more changes than that the last ones go first.
         var longBacklog = 200
         var newestCount = 50
+        /// How long the other device may send nothing of what it was asked for. It gives one original after another,
+        /// so a request waits as long as parts of an earlier one come.
+        var patience = Duration.seconds(20)
 
         static func of(_ way: NearbyWay) -> Limits {
             switch way {
@@ -230,18 +233,19 @@ actor Exchange {
         let size: Int
         let continuation: CheckedContinuation<Bool, Never>
         let progress: @Sendable (Int) -> Void
+        /// When it was asked for, or when a part of it came last.
         var lastPart = ContinuousClock.now
     }
 
     private static let mostRequests = 32
-    /// How long the other device may send nothing of what it was asked for.
-    private static let downloadPatience = Duration.seconds(20)
 
     private var requests: [(number: UInt64, blob: Replica.Blob, offset: Int)] = []
     private var delivery: Delivery?
     private var wasPart = false
     private var downloads: [UInt64: Download] = [:]
     private var downloadCount: UInt64 = 0
+    /// When a part of any download came last.
+    private var lastPart = ContinuousClock.now
     private var isOver = false
 
     /// Asks the other device for the large data of a clip and appends it to `file`, from what the file has. The file
@@ -266,9 +270,10 @@ actor Exchange {
                 downloads[number] = Download(handle: handle, file: file, length: length, size: size, continuation: continuation, progress: progress)
                 Task {
                     do { try await connection.post(.askForBlob(number: number, blob, from: length)) } catch { finish(number, false) }
-                    while let last = downloads[number]?.lastPart {
-                        if last + Self.downloadPatience < .now { return await giveUp(number) }
-                        try? await Task.sleep(until: last + Self.downloadPatience + .milliseconds(10))
+                    while let mine = downloads[number]?.lastPart {
+                        let last = max(mine, lastPart)
+                        if last + limits.patience < .now { return await giveUp(number) }
+                        try? await Task.sleep(until: last + limits.patience + .milliseconds(10))
                     }
                 }
             }
@@ -310,6 +315,7 @@ actor Exchange {
     /// A part has come.
     func receive(_ part: Data, of number: UInt64) async {
         guard var download = downloads[number] else { return }
+        lastPart = .now
         // It does not come, and what is in the file may not belong to what the other device has now.
         if part.isEmpty { return finish(number, false, discarding: true) }
         guard download.length + part.count <= download.size else { return await giveUp(number, discarding: true) }
