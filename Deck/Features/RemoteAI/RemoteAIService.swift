@@ -116,7 +116,7 @@ final class RemoteAIService {
             guard requests?.ledger.permits(permit) == true else { return }
             turns[permit.request]?.answer(permit.question, with: AIToolApproval(permit.answer))
         case .stop(let request): stop(request, from: message)
-        case .report, .desk: return
+        case .report, .desk, .presence: return
         }
         // After a launch the messages of a whole day come again.
         if message.sent.timeIntervalSinceNow > -RelayLedger.patience { attend() }
