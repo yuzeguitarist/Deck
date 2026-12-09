@@ -95,7 +95,7 @@
         }
       }
     },
-    "%@需要重新扫描二维码。" : {
+    "%@需要扫描二维码。" : {
       "comment" : "iCloud sync: devices that will need a code; names of devices",
       "localizations" : {
         "de" : {
@@ -131,7 +131,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@需要重新扫描二维码。"
+            "value" : "%@需要扫描二维码。"
           }
         },
         "zh-Hant" : {
@@ -268,6 +268,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 只會讀取其他 App 的資料，不會更改。匯入的記錄會依原本的時間排列。"
+          }
+        }
+      }
+    },
+    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。" : {
+      "comment" : "iCloud sync: what a new key means when no device gets it without a code",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck erstellt einen neuen Schlüssel und verschlüsselt alle Inhalte in iCloud neu. Wenn Sie alle Geräte mit dem Schlüssel verlieren, kann niemand mehr die Inhalte in iCloud lesen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck creates a new key and encrypts everything in iCloud again. If you lose all devices that have the key, what’s in iCloud can’t be read anymore."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck crée une nouvelle clé et chiffre à nouveau tout ce qui se trouve dans iCloud. Si vous perdez tous les appareils qui possèdent la clé, le contenu dans iCloud ne pourra plus être lu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck は新しいキーを作成し、iCloud 内のすべての内容を暗号化し直します。キーを持つデバイスをすべて失うと、iCloud 内の内容は読み取れなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 새로운 키를 생성하고 iCloud에 있는 모든 내용을 다시 암호화합니다. 키가 있는 기기를 모두 분실하면 iCloud에 있는 내용을 더 이상 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck 會製作新密鑰，並重新加密 iCloud 中的所有內容。如果你遺失了所有擁有密鑰的裝置，iCloud 中的內容將無法讀取。"
           }
         }
       }
@@ -2296,7 +2343,7 @@
         }
       }
     },
-    "其他设备都需要重新扫描二维码。" : {
+    "其他设备都需要扫描二维码。" : {
       "comment" : "iCloud sync: without nearby sync no device gets the new key",
       "localizations" : {
         "de" : {
@@ -2332,7 +2379,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其他设备都需要重新扫描二维码。"
+            "value" : "其他设备都需要扫描二维码。"
           }
         },
         "zh-Hant" : {

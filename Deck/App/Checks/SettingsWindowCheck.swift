@@ -179,12 +179,13 @@ enum SettingsWindowCheck {
         ] + keyGuestPages(navigation, devices + [DeviceProfile(id: "4", name: "Mac mini", model: .mac, seen: now)])
     }
 
-    /// The choice of who gets the new key: this Mac has met only the iPhone, nearby sync is off, and the Mac has not
-    /// answered yet.
+    /// The choice of who gets the new key: this Mac has met only the iPhone, it has met nobody, nearby sync is off,
+    /// and the Mac has not answered yet.
     private static func keyGuestPages(_ navigation: SettingsNavigationState, _ devices: [DeviceProfile]) -> [(String, () async throws -> Void)] {
         let states: [(String, isNearbyOn: Bool, nearby: [String: NearbyWay], guests: Set<String>, isAsking: Bool)] = [
             ("cloudSync-key-guests", true, ["2": .network], ["2"], false),
-            ("cloudSync-key-guests-no-nearby", false, ["2": .network], ["2"], false),
+            ("cloudSync-key-guests-none-met", true, [:], [], false),
+            ("cloudSync-key-guests-no-nearby", false, [:], [], false),
             ("cloudSync-key-guests-asking", true, ["2": .network], ["2"], true)
         ]
         return states.map { name, isNearbyOn, nearby, guests, isAsking in

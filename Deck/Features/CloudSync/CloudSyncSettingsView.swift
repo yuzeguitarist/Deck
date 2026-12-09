@@ -139,11 +139,17 @@ private struct KeyGuestsSection: View {
     }
 
     var body: some View {
+        // Until this Mac has said who can get the key, the section is as when somebody can.
+        let isChoosing = choice.map { $0.isNearbyOn && !$0.listed.isEmpty } ?? true
         SettingsSection(
-            NSLocalizedString("选择获得新密钥的设备", comment: "iCloud sync: who gets the new key"),
-            footer: NSLocalizedString(
-                "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
-                comment: "iCloud sync: what a new key means")
+            isChoosing ? NSLocalizedString("选择获得新密钥的设备", comment: "iCloud sync: who gets the new key") : nil,
+            footer: isChoosing
+                ? NSLocalizedString(
+                    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。所选设备需在 90 天内靠近此 Mac 一次。其他设备需要重新扫描二维码。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
+                    comment: "iCloud sync: what a new key means")
+                : NSLocalizedString(
+                    "Deck 会创建新密钥，并重新加密 iCloud 中的所有内容。如果你丢失了所有拥有密钥的设备，iCloud 中的内容将无法读取。",
+                    comment: "iCloud sync: what a new key means when no device gets it without a code")
         ) {
             if let choice {
                 if choice.isNearbyOn {
@@ -156,14 +162,14 @@ private struct KeyGuestsSection: View {
                     let needingCode = choice.needingCode(left)
                     if !needingCode.isEmpty {
                         SettingsRow(title: String(
-                            format: NSLocalizedString("%@需要重新扫描二维码。", comment: "iCloud sync: devices that will need a code; names of devices"),
+                            format: NSLocalizedString("%@需要扫描二维码。", comment: "iCloud sync: devices that will need a code; names of devices"),
                             needingCode.map { String(format: NSLocalizedString("“%@”", comment: "The name of a device in a sentence"), $0.name) }
                                 .formatted(.list(type: .and))))
                     }
                 } else if !choice.others.isEmpty {
                     SettingsRow(
                         title: NSLocalizedString("与附近的设备同步已关闭", comment: "iCloud sync: nearby sync is off while the person chooses who gets the new key"),
-                        subtitle: NSLocalizedString("其他设备都需要重新扫描二维码。", comment: "iCloud sync: without nearby sync no device gets the new key")
+                        subtitle: NSLocalizedString("其他设备都需要扫描二维码。", comment: "iCloud sync: without nearby sync no device gets the new key")
                     ) {
                         Button(NSLocalizedString("启用", comment: "Button that turns a feature on")) { service.setNearbyOn(true) }
                             .buttonStyle(SettingsButtonStyle())
