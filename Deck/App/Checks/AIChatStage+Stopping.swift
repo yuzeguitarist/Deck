@@ -7,6 +7,8 @@ import AppKit
 extension AIChatStage {
     func stopping() async throws {
         try await stoppingAtOnce()
+        try await stoppingWhileStarting()
+        try await stoppingOnceSaved()
         try await stoppingQuestion()
     }
 
@@ -25,6 +27,51 @@ extension AIChatStage {
             try expect(model.thread.lastAnswer == nil, "an answer stopped before it began goes on in \(chat): \(model.thread.lastAnswer?.text ?? "")")
             try expect(model.thread.failure == nil, "stopping in \(chat) is shown as an error: \(model.thread.failure?.text ?? "")")
         }
+        startOver()
+    }
+
+    /// Stopping while the service starts the answer, which it counts as answering, ends it before it begins.
+    private func stoppingWhileStarting() async throws {
+        startOver()
+        try await ask("先说一句", .text("好的。"))
+        guard let chat = model.thread.conversation?.id else { throw AIChatWindowCheck.Failure(description: "the chat was not saved") }
+        standIn.script = [.text("停下后不该写出的回答")]
+        write("开始时停下")
+        model.submit()
+        for _ in 0..<1_000 where !AIService.shared.isAnswering(chat) { await Task.yield() }
+        try expect(AIService.shared.isAnswering(chat), "the answer does not start")
+        model.thread.stop()
+        try await answered()
+        try expect(model.thread.lastAnswer == nil, "an answer stopped while it started goes on: \(model.thread.lastAnswer?.text ?? "")")
+        try expect(model.thread.failure == nil, "stopping while the answer starts is shown as an error: \(model.thread.failure?.text ?? "")")
+        startOver()
+    }
+
+    /// Stopping once the message is saved, while the service still starts the answer, keeps the message in
+    /// the chat, once, and ends the answer before it begins. Whoever sent it is told it was sent.
+    private func stoppingOnceSaved() async throws {
+        startOver()
+        try await ask("先说一句", .text("好的。"))
+        guard let chat = model.thread.conversation?.id else { throw AIChatWindowCheck.Failure(description: "the chat was not saved") }
+        standIn.script = [.text("停下后不该写出的回答")]
+        do {
+            let thread = model.thread
+            let stopsOnSaving = NotificationCenter.default.addObserver(forName: .aiConversationChanged, object: nil, queue: nil) { note in
+                guard note.object as? UUID == chat else { return }
+                MainActor.assumeIsolated { if AIService.shared.isAnswering(chat) { thread.stop() } }
+            }
+            defer { NotificationCenter.default.removeObserver(stopsOnSaving) }
+            write("保存后停下")
+            model.submit()
+            try await answered()
+        }
+        try expect(model.thread.lastAnswer == nil, "an answer stopped once its message was saved goes on: \(model.thread.lastAnswer?.text ?? "")")
+        try expect(model.thread.failure == nil, "stopping once the message is saved is shown as an error: \(model.thread.failure?.text ?? "")")
+        let sent = model.thread.conversation?.messages.last
+        try expect(sent?.role == .user && sent?.content.text == "保存后停下", "a message stopped once it was saved is not known as sent: \(sent?.content.text ?? "")")
+        try await ask("再说一句", .text("好的。"))
+        let asked = try await AIService.shared.loadConversation(id: chat).messages.filter { $0.role == .user }.map(\.content.text)
+        try expect(asked == ["先说一句", "保存后停下", "再说一句"], "the chat does not keep a message stopped once it was saved, once: \(asked)")
         startOver()
     }
 
