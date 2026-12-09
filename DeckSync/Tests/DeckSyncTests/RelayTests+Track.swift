@@ -137,6 +137,7 @@ extension RelayTests {
         #expect(second.isNewer(than: first) && !first.isNewer(than: second) && first.isNewer(than: nil))
         let message = try #require(looking.first)
         #expect(try JSONDecoder().decode(RelayMessage.self, from: JSONEncoder().encode(message)) == message)
+        again.posted(message.id)
         #expect(again.presence(.looking, from: "phone", now: now).isEmpty)
 
         // A Mac that may still answer a stopped request hears it too.
@@ -144,6 +145,43 @@ extension RelayTests {
         again.sent("d")
         _ = again.stop("d", from: "phone", now: now)
         #expect(again.presence(.away, from: "phone", now: now).map(\.to) == ["mac1"])
+    }
+
+    /// Relay-bug-looking-unheard: the person comes back after the Mac heard that nobody looks, and no
+    /// channel takes the message that somebody does. The Mac may believe that nobody looks until a
+    /// channel took it, so it waits in the outbox, also across a launch and after a day.
+    @Test func aMacMayThinkThatNobodyLooksUntilAChannelTookTheMessage() throws {
+        var track = RelayTrack()
+        let now = Date()
+        #expect(!track.mayThinkNobodyLooks("mac"))
+        track.ask("a", to: "mac", in: nil, sent: now)
+        let away = try #require(track.presence(.away, from: "phone", now: now).first)
+        #expect(track.pending(now: now) == [away] && track.mayThinkNobodyLooks("mac"))
+        track.posted(away.id)
+        _ = try hear(RelayReport(request: "a", revision: 1, state: .done), in: &track)
+        let looking = track.presence(.looking, from: "phone", now: now)
+        #expect(looking.map(\.to) == ["mac"] && track.mayThinkNobodyLooks("mac"))
+
+        // No channel took it, and the app ended.
+        var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        let later = now + RelayTrack.memory + 1
+        #expect(again.sweep(now: later).isEmpty && again.pending(now: later) == looking)
+        let next = again.presence(.looking, from: "phone", now: now)
+        #expect(next.map(\.to) == ["mac"] && again.outbox == next)
+        // A message that a newer one replaced says nothing.
+        again.posted(looking[0].id)
+        #expect(again.mayThinkNobodyLooks("mac"))
+        again.posted(next[0].id)
+        #expect(!again.mayThinkNobodyLooks("mac") && again.outbox.isEmpty)
+        #expect(again.presence(.looking, from: "phone", now: now).isEmpty)
+
+        // That nobody looks takes the place of a message that somebody does, which waits.
+        again.ask("b", to: "mac", in: nil, sent: now)
+        let waiting = again.presence(.looking, from: "phone", now: now)
+        _ = try hear(RelayReport(request: "b", revision: 1, state: .done), in: &again)
+        let left = again.presence(.away, from: "phone", now: now)
+        #expect(waiting.map(\.to) == ["mac"] && left.map(\.to) == ["mac"] && again.outbox == left)
+        #expect(again.mayThinkNobodyLooks("mac"))
     }
 
     @Test func runsWithoutNewsAreForgottenAfterADay() throws {
@@ -268,6 +306,7 @@ private struct Walk {
                 try post(message)
             }
         }
+        try postPending()
         try macReceivesAll()
         for request in turns.keys.sorted() {
             if let question = turns[request]?.question {
@@ -391,12 +430,16 @@ private struct Walk {
         guard looking ? leaves < 4 : true else { return }
         if looking { leaves += 1 }
         looking.toggle()
-        let messages = track.presence(looking ? .looking : .away, from: Self.phone, now: now)
+        try tell(track.presence(looking ? .looking : .away, from: Self.phone, now: now))
+    }
+
+    /// Messages about presence go at once, or wait in the outbox when no channel takes them.
+    private mutating func tell(_ messages: [RelayMessage]) throws {
         try save()
         for message in messages {
             guard case .presence(let said) = message.body else { continue }
             newestSaid[message.to] = said
-            box.append(message)
+            if dice.chance(60) { try post(message) }
         }
     }
 

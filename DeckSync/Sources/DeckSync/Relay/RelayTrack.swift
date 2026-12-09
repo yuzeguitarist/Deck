@@ -55,11 +55,12 @@ public struct RelayTrack: Codable, Equatable, Sendable {
     }
 
     public private(set) var runs: [String: Run] = [:]
-    /// Stops and answers that no channel has taken yet.
+    /// Stops, answers and the newest messages about presence that no channel has taken yet.
     public private(set) var outbox: [RelayMessage] = []
     /// The number of the newest message about presence.
     private var said = 0
-    /// The Macs that were told last that nobody looks.
+    /// The Macs that may believe that nobody looks: they were told so, and no channel has taken a newer
+    /// message that somebody looks.
     private var away: Set<String> = []
 
     public init() {}
@@ -126,32 +127,46 @@ public struct RelayTrack: Codable, Equatable, Sendable {
         return message
     }
 
-    /// A channel took the message.
+    /// A channel took the message. Post in Spec/Relay.tla: only now is a Mac sure to hear that somebody
+    /// looks. A message about presence that a newer one replaced changes nothing.
     public mutating func posted(_ message: RelayMessage.ID) {
-        outbox.removeAll { $0.id == message }
+        guard let index = outbox.firstIndex(where: { $0.id == message }) else { return }
+        let taken = outbox.remove(at: index)
+        if case .presence(let said) = taken.body, said.state == .looking { away.remove(taken.to) }
     }
 
     /// The messages of the outbox that are still sent, for example again after a launch: an answer while
-    /// the Mac waits for one, `RelayLedger.patience`, and a stop until a channel takes it. Only the end
-    /// that the Mac reports settles a run, also one that was not sent, and it may need the stop.
+    /// the Mac waits for one, `RelayLedger.patience`, and a stop and the newest message about presence
+    /// until a channel takes them. Only the end that the Mac reports settles a run, also one that was not
+    /// sent, and it may need the stop.
     public func pending(now: Date) -> [RelayMessage] {
         outbox.filter { !$0.isTooLate(now: now) }
     }
 
     /// Leave and Return in Spec/Relay.tla: tells whether somebody looks to each Mac that may still answer
-    /// a request, and when somebody looks again also to each Mac that was told that nobody does. A Mac
-    /// believes only these messages. Write the track before they leave, because the number has to grow
-    /// also across launches.
+    /// a request and to each one that the message before has not reached yet, and that somebody looks
+    /// also to each Mac that may believe that nobody does. A Mac believes only these messages. They wait
+    /// in the outbox until a channel takes them, see `posted(_:)`, and each takes the place of the one
+    /// before. Write the track before they leave, because the number has to grow also across launches.
     public mutating func presence(_ state: RelayPresence.State, from device: String, now: Date) -> [RelayMessage] {
         // The clock keeps the number growing if the file was lost.
         said = max(said + 1, Int(now.timeIntervalSince1970 * 1000))
         let presence = RelayPresence(state, number: said)
-        var macs = Set(runs.values.filter { !$0.isSettled }.map(\.mac))
+        var macs = Set(runs.values.filter { !$0.isSettled }.map(\.mac)).union(outbox.filter(\.isPresence).map(\.to))
         switch state {
         case .away: away.formUnion(macs)
-        case .looking: (macs, away) = (macs.union(away), [])
+        case .looking: macs.formUnion(away)
         }
-        return macs.sorted().map { RelayMessage(from: device, to: $0, sent: now, body: .presence(presence)) }
+        outbox.removeAll(where: \.isPresence)
+        let messages = macs.sorted().map { RelayMessage(from: device, to: $0, sent: now, body: .presence(presence)) }
+        outbox += messages
+        return messages
+    }
+
+    /// Whether a Mac may believe that nobody looks: it was told so, and no channel has taken a newer
+    /// message that somebody looks. Before a request goes to it while somebody looks, say that again.
+    public func mayThinkNobodyLooks(_ mac: String) -> Bool {
+        away.contains(mac)
     }
 
     /// The person saw how the run ended.
@@ -171,6 +186,7 @@ public struct RelayTrack: Codable, Equatable, Sendable {
         let old = runs.filter { now.timeIntervalSince($0.value.heard) > Self.memory }
         for request in old.keys { runs[request] = nil }
         outbox.removeAll { message in
+            guard !message.isPresence else { return false }
             guard let request = message.request, runs[request] != nil else { return true }
             return message.isTooLate(now: now)
         }
@@ -252,6 +268,10 @@ private extension RelayMessage {
         case .permit(let permit): permit.request
         default: nil
         }
+    }
+
+    var isPresence: Bool {
+        if case .presence = body { true } else { false }
     }
 
     /// An answer that the Mac would not take any more. A stop counts at any time.
