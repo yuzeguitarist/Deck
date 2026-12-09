@@ -37,6 +37,7 @@ extension HistoryLink {
                 edits.append(try await edit(record, tag: identities.global(for: record.tagId), withContent: needsContent, .operations(entry.operations)))
             }
             try await write(edits, deleted: deleted)
+            try checkWritten()
             try await store.removeSyncOutbox(through: last.sequence)
         }
     }
@@ -53,6 +54,7 @@ extension HistoryLink {
         try await write(edits, deleted: [])
         readUntil = next
         if next != nil { return true }
+        try checkWritten()
         try await store.completeSync(with: identity)
         return false
     }

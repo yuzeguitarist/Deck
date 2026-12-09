@@ -74,6 +74,13 @@ actor HistoryLink {
         blobRetry?.cancel()
     }
 
+    /// Throws when the link has been stopped. The history may have moved to another folder, and what this link
+    /// has just written into the replica may be missing from the copy that a new link follows there. Nothing
+    /// then records it as done, and the new link writes it again.
+    func checkWritten() throws {
+        guard !isStopped else { throw CancellationError() }
+    }
+
     /// Brings both sides up to date. Returns at once when that is happening already, which then
     /// looks again at its end.
     func run() async {

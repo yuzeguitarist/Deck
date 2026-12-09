@@ -45,6 +45,7 @@ final class CloudSyncCheck {
         try await check.clearingWithAClockAhead()
         try await check.clearingWhileTheReplicaMovesOn()
         try await check.clearingBeforeJoining()
+        try await check.stoppingWhileWriting()
         try await check.protection()
         try await check.nearby()
         guard check.problems.isEmpty else {
@@ -909,7 +910,7 @@ final class CloudSyncCheck {
     /// Everything that a person could notice in the history.
     private func dump() async throws -> [HistoryRecord] { try await historyRecords() }
 
-    private func outbox() async throws -> [SyncOutboxRow] { try await database.syncOutbox(limit: 100_000) }
+    func outbox() async throws -> [SyncOutboxRow] { try await database.syncOutbox(limit: 100_000) }
 
     private func triggers() async throws -> Int64 {
         try await database.syncWork { try $0.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'SyncOutbox%'") as? Int64 ?? -1 }

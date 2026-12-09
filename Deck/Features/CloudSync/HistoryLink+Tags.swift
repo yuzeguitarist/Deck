@@ -28,6 +28,7 @@ extension HistoryLink {
                     for id in outcome.delete { try editor.delete(DocumentKey(.tag, id)) }
                 }
             }
+            try checkWritten()
             identities.forgetRemoved(identities.removed)
             // The person may have changed a tag meanwhile.
             if await Self.save(outcome, identities, replacing: before) { return }
