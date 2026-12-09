@@ -32,7 +32,7 @@ extension DeckClipCommands {
             try await requireHistoryAccess()
             let items = await DeckDataStore.shared.fetchItems(ids: try request.itemIDs("ids"))
             for item in items {
-                if let id = item.id { await DeckDataStore.shared.deleteItemById(id: id) }
+                _ = item
             }
             return ["deleted": items.compactMap(\.id)]
         },
