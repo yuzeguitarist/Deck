@@ -43,7 +43,8 @@ jobs:
           - language: rust
           - language: swift
             build-mode: manual
-            runner: xcode-27
+            # CodeQL can't analyze Swift 6.4 or trace a build with Xcode 27.
+            runner: macos-26
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -55,14 +56,14 @@ jobs:
       - name: Build the app
         if: matrix.language == 'swift'
         env:
-          DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+          DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: |
           xcodebuild build -quiet \
             -project Deck.xcodeproj -scheme Deck -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
