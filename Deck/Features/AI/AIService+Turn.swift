@@ -15,7 +15,7 @@ extension AIService {
         options: AITurnOptions = AITurnOptions(),
         approvalHandler: AIToolApprovalHandler? = nil
     ) async throws -> (conversation: AIConversation, stream: AsyncThrowingStream<AIStreamEvent, Error>) {
-        try await whileStarting(conversation?.id) {
+        try await whileStarting(conversation?.id) { [self] in
             try await start(text: text, attachments: attachments, in: conversation, options: options, approvalHandler: approvalHandler)
         }
     }
