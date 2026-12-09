@@ -54,7 +54,7 @@ Deleting the file in a later commit leaves the old value in Git history.
 
 For macOS app changes, follow the source layout, build and headless test
 instructions in [DEVELOPMENT.md](DEVELOPMENT.md). For DeckClip changes, run the
-Rust CI checks locally from the `deckclip/` directory:
+Rust checks of CI locally from the `deckclip/` directory:
 
 ```bash
 cargo fmt --all -- --check
