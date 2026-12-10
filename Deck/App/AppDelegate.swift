@@ -217,6 +217,9 @@ extension AppDelegate: NSApplicationDelegate {
         DeckDataStore.shared.migrateTemplatesEncryption = { encrypt, key in
             TemplateLibraryService.shared.migrateEncryption(encrypt: encrypt, using: key)
         }
+        DeckDataStore.shared.finalizeTemplatesMigration = {
+            TemplatePayloadStore.shared.clearPendingMigrationMarker()
+        }
         DeckDataStore.shared.prefetchLinkMetadata = { url, includeImage in
             LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
         }

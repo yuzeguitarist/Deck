@@ -42,6 +42,7 @@ extension DeckDataStore {
             // Publish the new security-mode flag BEFORE releasing encryptionMigrationInProgress and
             // the exclusive lifecycle lease so no concurrent write can land in the old mode.
             DeckUserDefaults.securityModeEnabled = encrypt
+            await self.finalizeTemplatesMigration?()
             return true
         }
 

@@ -43,6 +43,44 @@ final class TemplatePayloadStore {
         rootDirectory.appendingPathComponent("\(id.uuidString).meta", isDirectory: false)
     }
 
+    private var pendingMigrationURL: URL {
+        rootDirectory.appendingPathComponent("migration.pending", isDirectory: false)
+    }
+
+    func hasPendingMigration() -> Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        return fileManager.fileExists(atPath: pendingMigrationURL.path)
+    }
+
+    func clearPendingMigrationMarker() {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        _ = removeFileVerified(pendingMigrationURL)
+    }
+
+    /// Returns true if every existing template file on disk for `indices` is provably a plaintext bundle.
+    func allExistingFilesArePlaintext(for indices: [TemplateItemIndex]) -> Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+
+        for idx in indices {
+            let bURL = bundleURL(for: idx.id)
+            if fileManager.fileExists(atPath: bURL.path) {
+                guard let raw = try? Data(contentsOf: bURL), raw.starts(with: Self.plainBundleMagic) else {
+                    return false
+                }
+                continue
+            }
+            // Legacy 1.4.7 split files lack a plaintext magic header, so without a key we cannot prove they are plaintext.
+            for legacyURL in [dataURL(for: idx.id), previewURL(for: idx.id), metaURL(for: idx.id)]
+                where fileManager.fileExists(atPath: legacyURL.path) {
+                return false
+            }
+        }
+        return true
+    }
+
     private func ensureDirectory() throws {
         try fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDirectory.path)
@@ -508,18 +546,37 @@ final class TemplatePayloadStore {
             return nil
         }
 
-        func rollbackSwapped(_ swappedEntries: [StagedMigration]) {
+        func rollbackSwapped(_ swappedEntries: [StagedMigration], skipBundleDeletionFor: Set<UUID> = []) -> Bool {
+            var allRestored = true
             for entry in swappedEntries.reversed() {
                 if let existingRaw = entry.existingRaw {
                     do {
                         try atomicWrite(existingRaw, to: entry.target)
                     } catch {
+                        allRestored = false
                         log.error("TemplatePayloadStore: rollback restore failed for \(entry.id): \(error.localizedDescription)")
                     }
-                } else {
-                    _ = removeFileVerified(entry.target)
+                } else if skipBundleDeletionFor.contains(entry.id) {
+                    // Keep the newly committed bundle intact rather than leaving zero live copies
+                    // when restoring its removed legacy split files failed.
+                    allRestored = false
+                } else if !removeFileVerified(entry.target) {
+                    allRestored = false
                 }
             }
+            return allRestored
+        }
+
+        // Persist a recovery marker BEFORE mutating any live file so a crash before Security Mode
+        // publishes its new flag can be reconciled back to the authoritative mode on next launch.
+        do {
+            try atomicWrite(Data((encrypt ? "encrypt" : "decrypt").utf8), to: pendingMigrationURL)
+        } catch {
+            log.error("TemplatePayloadStore: failed to write pending migration marker: \(error.localizedDescription)")
+            for item in staged {
+                _ = removeFileVerified(item.temp)
+            }
+            return nil
         }
 
         // Phase 2: atomically swap each staged bundle into place without writing on-disk backup files.
@@ -535,21 +592,24 @@ final class TemplatePayloadStore {
             }
         } catch {
             log.error("TemplatePayloadStore: failed swapping migrated templates: \(error.localizedDescription); rolling back")
-            rollbackSwapped(swapped)
+            let rollbackOK = rollbackSwapped(swapped)
             for entry in staged {
                 _ = removeFileVerified(entry.temp)
+            }
+            if rollbackOK {
+                _ = removeFileVerified(pendingMigrationURL)
             }
             return nil
         }
 
         // Phase 3: verified cleanup of superseded legacy 1.4.7 split files.
         // When enabling Security Mode, fail closed and roll back if any plaintext legacy file cannot be removed.
-        var removedLegacy: [(url: URL, raw: Data)] = []
+        var removedLegacy: [(id: UUID, url: URL, raw: Data)] = []
         var legacyCleanupFailed = false
         for entry in swapped {
             for legacy in entry.legacyOriginals {
                 if removeFileVerified(legacy.url) {
-                    removedLegacy.append(legacy)
+                    removedLegacy.append((entry.id, legacy.url, legacy.raw))
                 } else {
                     legacyCleanupFailed = true
                 }
@@ -557,14 +617,19 @@ final class TemplatePayloadStore {
         }
         if encrypt && legacyCleanupFailed {
             log.error("TemplatePayloadStore: failed to remove legacy plaintext template files; rolling back encryption migration")
+            var failedLegacyRestoreIDs = Set<UUID>()
             for legacy in removedLegacy {
                 do {
                     try atomicWrite(legacy.raw, to: legacy.url)
                 } catch {
+                    failedLegacyRestoreIDs.insert(legacy.id)
                     log.error("TemplatePayloadStore: failed to restore legacy file \(legacy.url.lastPathComponent): \(error.localizedDescription)")
                 }
             }
-            rollbackSwapped(swapped)
+            let rollbackOK = rollbackSwapped(swapped, skipBundleDeletionFor: failedLegacyRestoreIDs)
+            if rollbackOK && failedLegacyRestoreIDs.isEmpty {
+                _ = removeFileVerified(pendingMigrationURL)
+            }
             return nil
         }
         return resolvedSearchTexts
@@ -575,9 +640,41 @@ final class TemplatePayloadStore {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        let removedBundle = removeFileVerified(bundleURL(for: id))
-        let removedLegacy = removeLegacyFiles(for: id)
-        return removedBundle && removedLegacy
+        let bURL = bundleURL(for: id)
+        if fileManager.fileExists(atPath: bURL.path) {
+            // Remove obsolete legacy split files BEFORE unlinking the authoritative bundle so a
+            // partial deletion failure can never revive outdated legacy content on reload.
+            guard removeLegacyFiles(for: id) else { return false }
+            return removeFileVerified(bURL)
+        }
+
+        // Split-file-only legacy 1.4.7 item: snapshot bytes first so partial deletion rolls back cleanly
+        // and a retained index never points to an incomplete payload.
+        let legacyURLs = [dataURL(for: id), previewURL(for: id), metaURL(for: id)]
+        var snapshots: [(url: URL, raw: Data)] = []
+        for url in legacyURLs where fileManager.fileExists(atPath: url.path) {
+            guard let raw = try? Data(contentsOf: url) else {
+                log.error("TemplatePayloadStore: cannot snapshot \(url.lastPathComponent) before deletion")
+                return false
+            }
+            snapshots.append((url, raw))
+        }
+        var removed: [(url: URL, raw: Data)] = []
+        for entry in snapshots {
+            if removeFileVerified(entry.url) {
+                removed.append(entry)
+            } else {
+                for restored in removed {
+                    do {
+                        try atomicWrite(restored.raw, to: restored.url)
+                    } catch {
+                        log.error("TemplatePayloadStore: failed restoring \(restored.url.lastPathComponent) after partial delete: \(error.localizedDescription)")
+                    }
+                }
+                return false
+            }
+        }
+        return true
     }
 }
 

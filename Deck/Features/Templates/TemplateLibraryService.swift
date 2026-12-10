@@ -9,6 +9,9 @@ final class TemplateLibraryService {
 
     private(set) var libraries: [TemplateLibrary] = []
     private(set) var items: [TemplateItem] = []
+    /// Persisted indices whose payloads could not be hydrated (e.g. locked Keychain or interrupted migration),
+    /// preserved across unrelated template edits so they are never orphaned.
+    private var unhydratedIndices: [TemplateItemIndex] = []
 
     private init() {
         loadAll()
@@ -27,14 +30,43 @@ final class TemplateLibraryService {
         libraries = DeckUserDefaults.templateLibraries
         migrateLegacyTemplateItemsIfNeeded()
         repairTemplateItemsFromOrphanLegacyBlobIfNeeded()
+        reconcilePendingMigrationIfNeeded()
         backfillUpgradedTemplateMetadataIfNeeded()
-        items = Self.hydrateItems(from: DeckUserDefaults.templateItemIndices)
-        log.debug("TemplateLibrary: Loaded \(self.libraries.count) libraries, \(self.items.count) items")
+        let hydrated = Self.hydrateItems(from: DeckUserDefaults.templateItemIndices)
+        items = hydrated.items
+        unhydratedIndices = hydrated.unhydrated
+        log.debug("TemplateLibrary: Loaded \(self.libraries.count) libraries, \(self.items.count) items (\(self.unhydratedIndices.count) unhydrated)")
+    }
+
+    /// Reconciles an interrupted Security Mode template migration back to the authoritative
+    /// `DeckUserDefaults.securityModeEnabled` state before hydrating templates.
+    private func reconcilePendingMigrationIfNeeded() {
+        guard TemplatePayloadStore.shared.hasPendingMigration() else { return }
+        let targetEncrypt = DeckUserDefaults.securityModeEnabled
+        let indices = DeckUserDefaults.templateItemIndices
+        let key = targetEncrypt
+            ? SecurityService.shared.getOrCreateEncryptionKey()
+            : SecurityService.shared.existingEncryptionKey()
+
+        if let key {
+            if migrateEncryption(encrypt: targetEncrypt, using: key) {
+                TemplatePayloadStore.shared.clearPendingMigrationMarker()
+                log.info("TemplateLibrary: Reconciled interrupted template migration to encrypt=\(targetEncrypt)")
+            } else {
+                log.error("TemplateLibrary: Failed reconciling interrupted template migration; keeping pending marker")
+            }
+        } else if !targetEncrypt && TemplatePayloadStore.shared.allExistingFilesArePlaintext(for: indices) {
+            TemplatePayloadStore.shared.clearPendingMigrationMarker()
+            log.info("TemplateLibrary: Cleared pending template migration marker (all templates already plaintext)")
+        } else {
+            log.warn("TemplateLibrary: Encryption key unavailable to reconcile interrupted template migration")
+        }
     }
 
     /// Seamless 1.4.7 -> 1.4.8 upgrade: ensures every existing template has its `.meta` file on disk
     /// (encrypted when Security Mode is enabled) BEFORE any future mutation redacts `UserDefaults.templateItemIndices` (D09).
     private func backfillUpgradedTemplateMetadataIfNeeded() {
+        guard !TemplatePayloadStore.shared.hasPendingMigration() else { return }
         let indices = DeckUserDefaults.templateItemIndices
         guard !indices.isEmpty else { return }
 
@@ -77,19 +109,23 @@ final class TemplateLibraryService {
         from indices: [TemplateItemIndex],
         decryptionKey: SymmetricKey? = nil,
         useSecurityModeDefault: Bool = true
-    ) -> [TemplateItem] {
-        indices.compactMap { idx -> TemplateItem? in
+    ) -> (items: [TemplateItem], unhydrated: [TemplateItemIndex]) {
+        var hydrated: [TemplateItem] = []
+        var unhydrated: [TemplateItemIndex] = []
+        for idx in indices {
             guard let loaded = TemplatePayloadStore.shared.loadPayload(
                 for: idx.id,
                 fallbackSearchText: idx.searchText,
                 decryptionKey: decryptionKey,
                 useSecurityModeDefault: useSecurityModeDefault
             ) else {
-                log.warn("TemplateLibrary: Missing payload on disk for item \(idx.id)")
-                return nil
+                log.warn("TemplateLibrary: Missing or unreadable payload on disk for item \(idx.id)")
+                unhydrated.append(idx)
+                continue
             }
-            return TemplateItem(index: idx, data: loaded.data, previewData: loaded.previewData, searchText: loaded.searchText)
+            hydrated.append(TemplateItem(index: idx, data: loaded.data, previewData: loaded.previewData, searchText: loaded.searchText))
         }
+        return (hydrated, unhydrated)
     }
 
     /// Migrates all template files and UserDefaults searchText indices when Security Mode toggles (D09).
@@ -116,11 +152,13 @@ final class TemplateLibraryService {
             )
         }
         DeckUserDefaults.templateItemIndices = updatedIndices
-        items = Self.hydrateItems(
+        let hydrated = Self.hydrateItems(
             from: updatedIndices,
             decryptionKey: encrypt ? key : nil,
             useSecurityModeDefault: false
         )
+        items = hydrated.items
+        unhydratedIndices = hydrated.unhydrated
         return true
     }
 
@@ -235,15 +273,20 @@ final class TemplateLibraryService {
         }
         var deletedItemIDs = Set<UUID>()
         var failedCount = 0
-        for item in items where item.libraryId == library.id {
-            if TemplatePayloadStore.shared.deletePayload(for: item.id) {
-                deletedItemIDs.insert(item.id)
+        let targetItemIDs = Set(
+            items.filter { $0.libraryId == library.id }.map(\.id)
+                + unhydratedIndices.filter { $0.libraryId == library.id }.map(\.id)
+        )
+        for id in targetItemIDs {
+            if TemplatePayloadStore.shared.deletePayload(for: id) {
+                deletedItemIDs.insert(id)
             } else {
                 failedCount += 1
             }
         }
-        if !deletedItemIDs.isEmpty {
-            items.removeAll { deletedItemIDs.contains($0.id) }
+        if !deletedItemIDs.isEmpty || failedCount == 0 {
+            items.removeAll { deletedItemIDs.contains($0.id) || (failedCount == 0 && $0.libraryId == library.id) }
+            unhydratedIndices.removeAll { deletedItemIDs.contains($0.id) || (failedCount == 0 && $0.libraryId == library.id) }
             persistItemIndicesOnly()
         }
         guard failedCount == 0 else {
@@ -270,12 +313,14 @@ final class TemplateLibraryService {
             log.warn("TemplateLibrary: refused addItem while encryption migration is in progress")
             return false
         }
-        if items.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId }) {
+        if items.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId })
+            || unhydratedIndices.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId }) {
             log.info("TemplateLibrary: Item already exists in library '\(library.name)'")
             return true
         }
 
         let sortOrder = items.filter { $0.libraryId == library.id }.count
+            + unhydratedIndices.filter { $0.libraryId == library.id }.count
 
         let fullData = clipboardItem.resolvedData() ?? clipboardItem.data
 
@@ -455,13 +500,14 @@ final class TemplateLibraryService {
         DeckUserDefaults.templateLibraries = libraries
     }
 
-    /// Syncs only the `UserDefaults` index; payload files on disk are unchanged (for metadata changes such as delete/move/reorder)
+    /// Syncs only the `UserDefaults` index; payload files on disk are unchanged (for metadata changes such as delete/move/reorder).
+    /// Retains any unhydrated indices so temporarily unreadable payloads are never orphaned by unrelated edits.
     private func persistItemIndicesOnly() {
         guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
             log.warn("TemplateLibrary: skipped index write while encryption migration is in progress")
             return
         }
-        DeckUserDefaults.templateItemIndices = items.map { $0.toIndex() }
+        DeckUserDefaults.templateItemIndices = items.map { $0.toIndex() } + unhydratedIndices
         DeckUserDefaults.templateItemsStorageVersion = 1
     }
 
