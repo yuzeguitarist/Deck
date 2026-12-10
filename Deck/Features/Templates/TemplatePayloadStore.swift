@@ -43,8 +43,8 @@ final class TemplatePayloadStore {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDirectory.path)
     }
 
-    private func atomicWrite(_ bytes: Data, to targetURL: URL) throws {
-        let tmp = targetURL.appendingPathExtension("tmp.\(UUID().uuidString)")
+    private func writeStagedTemp(_ bytes: Data, for targetURL: URL, tag: String) throws -> URL {
+        let tmp = targetURL.appendingPathExtension("tmp.\(tag)")
         let fd = open(tmp.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else {
             throw TemplatePayloadStoreError.ioFailed
@@ -66,15 +66,26 @@ final class TemplatePayloadStore {
                     written += n
                 }
             }
-            close(fd)
-            closed = true
-            guard Darwin.rename(tmp.path, targetURL.path) == 0 else {
+            guard Darwin.fchmod(fd, 0o600) == 0 else {
                 throw TemplatePayloadStoreError.ioFailed
             }
-            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+            guard Darwin.close(fd) == 0 else {
+                closed = true
+                throw TemplatePayloadStoreError.ioFailed
+            }
+            closed = true
+            return tmp
         } catch {
             try? fileManager.removeItem(at: tmp)
             throw error
+        }
+    }
+
+    private func atomicWrite(_ bytes: Data, to targetURL: URL) throws {
+        let tmp = try writeStagedTemp(bytes, for: targetURL, tag: UUID().uuidString)
+        guard Darwin.rename(tmp.path, targetURL.path) == 0 else {
+            try? fileManager.removeItem(at: tmp)
+            throw TemplatePayloadStoreError.ioFailed
         }
     }
 
@@ -173,14 +184,74 @@ final class TemplatePayloadStore {
             nil
         }
 
-        try atomicWrite(preparedData, to: dataURL(for: id))
-        try atomicWrite(preparedMeta, to: metaURL(for: id))
+        let runTag = UUID().uuidString
+        let dURL = dataURL(for: id)
+        let mURL = metaURL(for: id)
+        let pURL = previewURL(for: id)
 
-        let previewFile = previewURL(for: id)
-        if let preparedPreview {
-            try atomicWrite(preparedPreview, to: previewFile)
-        } else if fileManager.fileExists(atPath: previewFile.path) {
-            try fileManager.removeItem(at: previewFile)
+        // Phase 1: write all staged temp siblings before modifying any live file.
+        var stagedFiles: [(target: URL, temp: URL?)] = []
+        do {
+            let tmpData = try writeStagedTemp(preparedData, for: dURL, tag: runTag)
+            stagedFiles.append((dURL, tmpData))
+            let tmpMeta = try writeStagedTemp(preparedMeta, for: mURL, tag: runTag)
+            stagedFiles.append((mURL, tmpMeta))
+            if let preparedPreview {
+                let tmpPreview = try writeStagedTemp(preparedPreview, for: pURL, tag: runTag)
+                stagedFiles.append((pURL, tmpPreview))
+            } else if fileManager.fileExists(atPath: pURL.path) {
+                stagedFiles.append((pURL, nil))
+            }
+        } catch {
+            for entry in stagedFiles {
+                if let temp = entry.temp {
+                    try? fileManager.removeItem(at: temp)
+                }
+            }
+            throw error
+        }
+
+        // Phase 2: move existing live files aside via same-directory rename, then promote all
+        // staged files; roll back every file on any error so data/meta/preview stay consistent.
+        var backups: [(target: URL, backup: URL, existed: Bool)] = []
+        var promotedTargets: [URL] = []
+        do {
+            for entry in stagedFiles {
+                let backup = entry.target.appendingPathExtension("bak.\(runTag)")
+                let existed = fileManager.fileExists(atPath: entry.target.path)
+                if existed {
+                    guard Darwin.rename(entry.target.path, backup.path) == 0 else {
+                        throw TemplatePayloadStoreError.ioFailed
+                    }
+                }
+                backups.append((entry.target, backup, existed))
+            }
+            for entry in stagedFiles {
+                if let temp = entry.temp {
+                    guard Darwin.rename(temp.path, entry.target.path) == 0 else {
+                        throw TemplatePayloadStoreError.ioFailed
+                    }
+                    promotedTargets.append(entry.target)
+                }
+            }
+        } catch {
+            for target in promotedTargets {
+                try? fileManager.removeItem(at: target)
+            }
+            for entry in backups.reversed() where entry.existed {
+                _ = Darwin.rename(entry.backup.path, entry.target.path)
+            }
+            for entry in stagedFiles {
+                if let temp = entry.temp {
+                    try? fileManager.removeItem(at: temp)
+                }
+            }
+            throw error
+        }
+
+        // Phase 3: remove backups once the full payload set is committed.
+        for entry in backups where entry.existed {
+            try? fileManager.removeItem(at: entry.backup)
         }
     }
 

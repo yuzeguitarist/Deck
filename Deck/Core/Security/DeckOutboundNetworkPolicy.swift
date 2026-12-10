@@ -221,25 +221,27 @@ nonisolated enum DeckOutboundNetworkPolicy {
         return in_addr(s_addr: value.bigEndian)
     }
 
-    /// Extracts an RFC 7050 NAT64 prefix from a single `ipv4only.arpa` AAAA record across all RFC 6052 lengths.
-    /// Rejects ambiguous records where a well-known IPv4 marker (`192.0.0.170` / `192.0.0.171`) appears
-    /// at more than one valid RFC 6052 prefix position (RFC 7050 Section 3.1.2).
-    static func discoverNAT64Prefix(fromIPv6Bytes bytes: [UInt8]) -> NAT64Prefix? {
-        guard bytes.count == 16 else { return nil }
+    /// Extracts all candidate RFC 7050 NAT64 prefixes from a single `ipv4only.arpa` AAAA record across all RFC 6052 lengths.
+    /// For SSRF defense (RFC 7050 Section 3), collects every matching candidate position fail-closed rather than
+    /// stopping at the first match or discarding ambiguous multi-marker answers.
+    static func discoverNAT64Prefixes(fromIPv6Bytes bytes: [UInt8]) -> [NAT64Prefix] {
+        guard bytes.count == 16 else { return [] }
         var matched: [NAT64Prefix] = []
         for length in rfc6052PrefixLengths {
             guard let octets = rfc6052IPv4Octets(in: bytes, prefixLength: length) else { continue }
             let isRFC7050Marker = (octets.0 == 192 && octets.1 == 0 && octets.2 == 0 && (octets.3 == 170 || octets.3 == 171))
             if isRFC7050Marker {
-                matched.append(NAT64Prefix(prefixLength: length, bytes: Array(bytes.prefix(length / 8))))
+                let prefix = NAT64Prefix(prefixLength: length, bytes: Array(bytes.prefix(length / 8)))
+                if !matched.contains(prefix) {
+                    matched.append(prefix)
+                }
             }
         }
-        guard matched.count == 1 else { return nil }
-        return matched[0]
+        return matched
     }
 
     /// Discovers any active network-specific NAT64 prefix via RFC 7050 (`ipv4only.arpa`) across all RFC 6052 lengths.
-    /// Does not cache transient DNS lookup failures as an empty prefix set.
+    /// Does not cache transient DNS lookup failures or unparseable AAAA responses as an empty prefix set.
     private static func activeNAT64Prefixes() -> [NAT64Prefix] {
         let now = ProcessInfo.processInfo.systemUptime
         if let cached = nat64Cache.withLock({ state -> [NAT64Prefix]? in
@@ -256,25 +258,27 @@ nonisolated enum DeckOutboundNetworkPolicy {
         var results: UnsafeMutablePointer<addrinfo>?
         let status = getaddrinfo("ipv4only.arpa", nil, &hints, &results)
         var discovered: [NAT64Prefix] = []
+        var sawAnyAAAA = false
         if status == 0, let first = results {
             defer { freeaddrinfo(first) }
             var pointer: UnsafeMutablePointer<addrinfo>? = first
             while let current = pointer {
                 defer { pointer = current.pointee.ai_next }
                 guard let addr = current.pointee.ai_addr, Int32(addr.pointee.sa_family) == AF_INET6 else { continue }
+                sawAnyAAAA = true
                 let bytes = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { ptr in
                     withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
                 }
-                if let prefix = discoverNAT64Prefix(fromIPv6Bytes: bytes), !discovered.contains(prefix) {
+                for prefix in discoverNAT64Prefixes(fromIPv6Bytes: bytes) where !discovered.contains(prefix) {
                     discovered.append(prefix)
                 }
             }
         }
 
         let snapshot = discovered
-        // Only cache negative results when DNS explicitly reports no AAAA record (`EAI_NONAME`/`EAI_NODATA`)
-        // or when lookup succeeded; never cache transient resolver failures (`EAI_AGAIN`/`EAI_FAIL`) as empty.
-        let shouldCache = status == 0 || status == EAI_NONAME || status == EAI_NODATA
+        // Cache authoritative negative results (`EAI_NONAME`/`EAI_NODATA` or no AAAA records) and valid discoveries;
+        // never cache transient resolver failures (`EAI_AGAIN`/`EAI_FAIL`) or unparseable AAAA answers as empty.
+        let shouldCache = status == EAI_NONAME || status == EAI_NODATA || (status == 0 && (!sawAnyAAAA || !snapshot.isEmpty))
         if shouldCache {
             nat64Cache.withLock { state in
                 state.prefixes = snapshot

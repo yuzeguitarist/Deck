@@ -494,17 +494,20 @@ struct LANSecurityTests {
         let nat64Private32 = customPrefix32.bytes + [169, 254, 169, 254, 0, 0, 0, 0, 0, 0, 0, 0]
         #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private32, nat64Prefixes: [customPrefix32]))
 
-        // RFC 7050 discovery extracts unique markers across prefix lengths and rejects ambiguous multi-marker records.
+        // RFC 7050 discovery extracts candidate prefixes across all RFC 6052 lengths and retains all candidates on ambiguity (fail-closed).
         let validWKA96: [UInt8] = customPrefix96.bytes + [192, 0, 0, 170]
-        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefix(fromIPv6Bytes: validWKA96) == customPrefix96)
+        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefixes(fromIPv6Bytes: validWKA96) == [customPrefix96])
 
         let validWKA64: [UInt8] = customPrefix64.bytes + [0, 192, 0, 0, 171, 0, 0, 0]
-        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefix(fromIPv6Bytes: validWKA64) == customPrefix64)
+        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefixes(fromIPv6Bytes: validWKA64) == [customPrefix64])
 
         let validWKA32: [UInt8] = customPrefix32.bytes + [192, 0, 0, 170, 0, 0, 0, 0, 0, 0, 0, 0]
-        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefix(fromIPv6Bytes: validWKA32) == customPrefix32)
+        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefixes(fromIPv6Bytes: validWKA32) == [customPrefix32])
 
         let ambiguousWKA: [UInt8] = customPrefix32.bytes + [192, 0, 0, 170, 0, 0, 0, 0, 192, 0, 0, 171]
-        #expect(DeckOutboundNetworkPolicy.discoverNAT64Prefix(fromIPv6Bytes: ambiguousWKA) == nil)
+        let ambiguousCandidates = DeckOutboundNetworkPolicy.discoverNAT64Prefixes(fromIPv6Bytes: ambiguousWKA)
+        #expect(ambiguousCandidates.contains(customPrefix32))
+        #expect(ambiguousCandidates.count == 2)
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private32, nat64Prefixes: ambiguousCandidates))
     }
 }
