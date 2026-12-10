@@ -50,12 +50,16 @@ VARIABLES
     stopAsked,      \* the person pressed Stop
     looking,        \* somebody looks at the phone
     said,           \* how often the phone said whether somebody looks. In the book
+    says,           \* what the newest word said. Before the first one the Mac believes that somebody looks
+    waiting,        \* the newest word about it, while no channel has taken it. In the book
+    unsure,         \* the Mac may believe that nobody looks: no channel took a newer word. In the book
     leaves,
     failures,
     phoneCrashes
 
 mac == <<ledger, runs, running, question, acted, asks, crashes, away, latest>>
-phone == <<asked, shown, book, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+presence == <<said, says, waiting, unsure>>
+phone == <<asked, shown, book, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 vars == <<now, box, mac, phone>>
 
 Init ==
@@ -79,6 +83,9 @@ Init ==
     /\ stopAsked = {}
     /\ looking = TRUE
     /\ said = 0
+    /\ says = TRUE
+    /\ waiting = {}
+    /\ unsure = FALSE
     /\ leaves = 0
     /\ failures = 0
     /\ phoneCrashes = 0
@@ -91,8 +98,13 @@ Tick ==
 ------------------------------------------------------------------------------
 (* The phone *)
 
-(* A request that is sent again has the same id and the same time. *)
-Request(r) == [kind |-> "ask", r |-> r, at |-> asked[r]]
+(* Whoever receives a copy dates it by the older of the time sealed in it, *)
+(* when the person asked, and the time that its channel gives: iCloud the  *)
+(* first save of the record, which Try Again does not save again, and the  *)
+(* nearby link the arrival. So a copy that Try Again sends has the same id *)
+(* and the same time. Only in the mistake does a copy have the time when it *)
+(* left, as when Try Again saved the record again.                         *)
+Request(r) == [kind |-> "ask", r |-> r, at |-> IF Bug = "channel-dates" THEN now ELSE asked[r]]
 
 (* The person asks. The request is written down before it leaves. *)
 Ask(r) ==
@@ -101,7 +113,7 @@ Ask(r) ==
     /\ asked' = [asked EXCEPT ![r] = now]
     /\ shown' = [shown EXCEPT ![r] = "noted"]
     /\ book' = IF Bug = "phone-forgets" THEN book ELSE [book EXCEPT ![r] = "noted"]
-    /\ UNCHANGED <<now, box, mac, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, box, mac, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 (* A channel takes the request. When the app ends before the book says so, *)
 (* the request comes back as not sent, as after Fail with the copy in iCloud. *)
@@ -110,7 +122,7 @@ Send(r) ==
     /\ box' = box \cup {Request(r)}
     /\ shown' = [shown EXCEPT ![r] = "sent"]
     /\ book' = IF Bug = "phone-forgets" THEN book ELSE [book EXCEPT ![r] = "sent"]
-    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 (* Only in the mistake: the book is written after the request left. *)
 Note(r) ==
@@ -118,7 +130,7 @@ Note(r) ==
     /\ shown[r] = "sent"
     /\ book[r] = "nothing"
     /\ book' = [book EXCEPT ![r] = "sent"]
-    /\ UNCHANGED <<now, box, mac, asked, shown, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, box, mac, asked, shown, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 (* Neither channel took the request. iCloud may have saved it all the same. *)
 Fail(r) ==
@@ -128,7 +140,7 @@ Fail(r) ==
     /\ box' \in {box, box \cup {Request(r)}}
     /\ shown' = [shown EXCEPT ![r] = "unsent"]
     /\ book' = [book EXCEPT ![r] = "unsent"]
-    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, stopAsked, looking, said, leaves, phoneCrashes>>
+    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, stopAsked, looking, presence, leaves, phoneCrashes>>
 
 (* Try Again sends the same request while it may still run. *)
 Retry(r) ==
@@ -138,7 +150,7 @@ Retry(r) ==
     /\ now - asked[r] <= Patience
     /\ shown' = [shown EXCEPT ![r] = "noted"]
     /\ book' = [book EXCEPT ![r] = "noted"]
-    /\ UNCHANGED <<now, box, mac, asked, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, box, mac, asked, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 Answer(r) ==
     \E m \in box :
@@ -147,7 +159,7 @@ Answer(r) ==
         /\ m.n \notin allowed[r]
         /\ allowed' = [allowed EXCEPT ![r] = @ \cup {m.n}]
         /\ box' = box \cup {[kind |-> "allow", r |-> r, n |-> m.n]}
-        /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+        /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 (* The request is over only when the Mac says so, also one that no channel *)
 (* took: iCloud may have saved it all the same.                           *)
@@ -160,7 +172,7 @@ Stop(r) ==
        THEN /\ shown' = [shown EXCEPT ![r] = "stopped"]
             /\ book' = [book EXCEPT ![r] = "stopped"]
        ELSE UNCHANGED <<shown, book>>
-    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, looking, said, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, mac, asked, heard, told, allowed, looking, presence, leaves, failures, phoneCrashes>>
 
 (* The phone follows only the requests that it knows. *)
 See(r) ==
@@ -170,7 +182,7 @@ See(r) ==
         /\ shown[r] \in Open
         /\ shown' = [shown EXCEPT ![r] = m.state]
         /\ book' = [book EXCEPT ![r] = m.state]
-        /\ UNCHANGED <<now, box, mac, asked, heard, told, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+        /\ UNCHANGED <<now, box, mac, asked, heard, told, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
 (* A question reaches the phone, which tells the person: with the card on *)
 (* the screen, or with a notification. A copy or an older one tells nothing. *)
@@ -183,27 +195,59 @@ Hear(r) ==
         /\ m.n > heard[r]
         /\ heard' = [heard EXCEPT ![r] = m.n]
         /\ told' = [told EXCEPT ![r][m.n] = @ + 1]
-        /\ UNCHANGED <<now, box, mac, asked, shown, book, allowed, stopAsked, looking, said, leaves, failures, phoneCrashes>>
+        /\ UNCHANGED <<now, box, mac, asked, shown, book, allowed, stopAsked, looking, presence, leaves, failures, phoneCrashes>>
 
-(* The system ends the app in the background, after the person left it. It *)
-(* starts again from the book. A request that was written down may have left *)
-(* or not, so it comes back as not sent: Try Again sends the same request.  *)
+(* The system ends the app, also while somebody looks at it: a crash, the  *)
+(* watchdog, or a kill for memory. It starts again from the book. A request *)
+(* that was written down may have left or not, so it comes back as not      *)
+(* sent: Try Again sends the same request. Only in the mistake is a word    *)
+(* that no channel took lost with the app.                                  *)
 PhoneCrash ==
-    /\ ~looking
     /\ phoneCrashes < PhoneCrashes
     /\ phoneCrashes' = phoneCrashes + 1
+    /\ looking' = FALSE
     /\ shown' = [r \in Requests |->
                     IF book[r] # "noted" THEN book[r]
                     ELSE IF Bug = "written-is-sent" THEN "sent" ELSE "unsent"]
     /\ heard' = IF Bug = "tell-again" THEN [r \in Requests |-> 0] ELSE heard
-    /\ UNCHANGED <<now, box, mac, asked, book, told, allowed, stopAsked, looking, said, leaves, failures>>
+    /\ waiting' = IF Bug = "looking-unheard" THEN {} ELSE waiting
+    /\ UNCHANGED <<now, box, mac, asked, book, told, allowed, stopAsked, said, says, unsure, leaves, failures>>
 
-(* Each message says whether somebody looks, with a number that only grows. *)
-(* The phone tells each Mac that may answer one of its requests, and each   *)
-(* Mac that it told that nobody looks. Here there is one Mac, which hears it. *)
+(* The Mac may still answer a request: it has not reported the end. *)
+MayAnswer == \E r \in Requests : asked[r] # 0 /\ shown[r] \notin Final
+
+(* Each word says whether somebody looks, with a number that only grows. It *)
+(* goes to each Mac that may still answer a request of the phone, and to one *)
+(* that the word before has not reached yet. That somebody looks goes also  *)
+(* to each Mac that may believe that nobody does. Here there is one Mac. The *)
+(* newest word waits in the book until a channel takes it. Only in the      *)
+(* mistake does the phone take a word that somebody looks for one that the  *)
+(* Mac heard before a channel took it.                                      *)
 Say(seeing) ==
     /\ said' = said + 1
-    /\ box' = box \cup {[kind |-> "presence", n |-> said + 1, looking |-> seeing]}
+    /\ says' = seeing
+    /\ IF MayAnswer \/ waiting # {} \/ (seeing /\ unsure)
+       THEN /\ waiting' = {[kind |-> "presence", n |-> said + 1, looking |-> seeing]}
+            /\ unsure' = (~seeing \/ (unsure /\ Bug # "looking-unheard"))
+       ELSE UNCHANGED <<waiting, unsure>>
+
+(* A channel takes the word. Then the Mac is sure to hear that somebody looks. *)
+Post ==
+    \E m \in waiting :
+        /\ box' = box \cup {m}
+        /\ waiting' = {}
+        /\ unsure' = (unsure /\ ~m.looking)
+        /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, allowed, stopAsked, looking, said, says, leaves, failures, phoneCrashes>>
+
+(* Neither channel took the word, which waits for the next try. iCloud may  *)
+(* have saved it all the same. Only in the mistake is the word gone.        *)
+Unheard ==
+    \E m \in waiting :
+        /\ failures < Failures
+        /\ failures' = failures + 1
+        /\ box' \in {box, box \cup {m}}
+        /\ waiting' = IF Bug = "looking-unheard" THEN {} ELSE waiting
+        /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, allowed, stopAsked, looking, said, says, unsure, leaves, phoneCrashes>>
 
 Leave ==
     /\ looking
@@ -211,13 +255,23 @@ Leave ==
     /\ leaves' = leaves + 1
     /\ looking' = FALSE
     /\ Say(FALSE)
-    /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, allowed, stopAsked, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, box, mac, asked, shown, book, heard, told, allowed, stopAsked, failures, phoneCrashes>>
 
 Return ==
     /\ ~looking
     /\ looking' = TRUE
     /\ Say(TRUE)
-    /\ UNCHANGED <<now, mac, asked, shown, book, heard, told, allowed, stopAsked, leaves, failures, phoneCrashes>>
+    /\ UNCHANGED <<now, box, mac, asked, shown, book, heard, told, allowed, stopAsked, leaves, failures, phoneCrashes>>
+
+(* The newest word says that somebody looks, but nobody does: the app ended *)
+(* while somebody looked. A push or the doorbell launches it in the         *)
+(* background, and it says that nobody looks. Not in the mistake.           *)
+Wake ==
+    /\ ~looking
+    /\ says
+    /\ Bug # "silent-launch"
+    /\ Say(FALSE)
+    /\ UNCHANGED <<now, box, mac, asked, shown, book, heard, told, allowed, stopAsked, looking, leaves, failures, phoneCrashes>>
 
 ------------------------------------------------------------------------------
 (* The Mac *)
@@ -333,16 +387,20 @@ Next ==
     \/ PhoneCrash
     \/ Leave
     \/ Return
+    \/ Wake
+    \/ Post
+    \/ Unheard
     \/ Notice
     \/ \E r \in Requests : Phone(r) \/ Mac(r)
 
 (* The Mac goes on, a channel takes a request or fails, and the phone hears *)
-(* what arrives.                                                           *)
+(* what arrives. A channel takes the word about presence in the end, and   *)
+(* an app that ended is launched again.                                     *)
 Spec ==
     /\ Init
     /\ [][Next]_vars
     /\ \A r \in Requests : WF_vars(Mac(r)) /\ WF_vars(Send(r) \/ Fail(r)) /\ WF_vars(See(r))
-    /\ WF_vars(Notice)
+    /\ WF_vars(Notice) /\ WF_vars(Post) /\ WF_vars(Wake)
 
 ------------------------------------------------------------------------------
 AtMostOnce == \A r \in Requests : runs[r] <= 1
@@ -373,8 +431,14 @@ QuestionIsOut ==
 (* The person is told of each question once, also after the app ended. *)
 ToldOnce == \A r \in Requests, n \in Questions : told[r][n] <= 1
 
-(* When the person stops coming and going, the Mac knows whether they look. *)
-PresenceSettles == <>[](away = ~looking)
+(* When the person stops coming and going, the Mac knows that somebody looks *)
+(* when they do, and that nobody does while it may answer a request. Also   *)
+(* when the app ended while somebody looked.                                *)
+PresenceSettles == <>[]((looking => ~away) /\ (~looking /\ MayAnswer => away))
+
+(* The Mac believes the newest word that it took and nothing else, not even *)
+(* a request: it may have been sent before the phone said that nobody looks. *)
+OnlyTheWord == away = \E m \in box : m.kind = "presence" /\ m.n = latest /\ ~m.looking
 
 Symmetry == Permutations(Requests)
 ==============================================================================

@@ -7,8 +7,8 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let from: String
     public let to: String
-    /// When it was sent, by the clock of the device or channel that can be trusted most: the sender
-    /// writes its own time, and who receives it corrects that.
+    /// When it was sent: the time that the sender sealed, or the time that a channel gave it when that
+    /// is older. See `received(at:)`.
     public private(set) var sent: Date
     public let body: Body
 
@@ -20,10 +20,14 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
         self.body = body
     }
 
-    /// The clock of the sender may be wrong. What is too old to run is decided by this time.
-    func sent(at date: Date) -> RelayMessage {
+    /// Who receives a message dates it by the older of the time sealed in it and the time that its
+    /// channel gives: iCloud the first save of its record, the nearby link the arrival. So a copy that
+    /// Try Again sends is as old as the request, and a clock of the sender that is ahead decides
+    /// nothing. One that is behind makes a request older. What is too old to run is decided by this
+    /// time. Request in Spec/Relay.tla.
+    func received(at date: Date) -> RelayMessage {
         var message = self
-        message.sent = date
+        message.sent = min(sent, date)
         return message
     }
 
@@ -37,7 +41,9 @@ public struct RelayMessage: Codable, Hashable, Sendable, Identifiable {
         case report(RelayReport)
         /// What the Mac offers. Sent to everyone when it changes.
         case desk(RelayDesk)
-        /// Whether somebody looks at the phone. Sent to each Mac that answers a request of the phone.
+        /// Whether somebody looks at the phone. Sent to each Mac that may still answer a request of the
+        /// phone or that the message before has not reached, and, when somebody looks again, to each
+        /// Mac that was told that nobody does.
         case presence(RelayPresence)
         /// Changes how the AI may act on the Mac, or the effort of a model. The Mac applies it like its
         /// own settings and answers with a desk.

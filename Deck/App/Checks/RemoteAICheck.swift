@@ -55,6 +55,9 @@ enum RemoteAICheck {
             }
             for problem in problems[known...] { print("REMOTE_AI_PROBLEM \(name): \(problem)") }
             print("REMOTE_AI \(name): \(problems.count == known ? "passed" : "FAILED")")
+            // A step that failed can leave an answer running with the model held, and the steps share the model.
+            // The next one that holds it could wait for its own answer forever.
+            guard problems.count == known else { break }
         }
         AIService.shared.resetProvidersForTesting()
         guard problems.isEmpty else { throw Failure(description: "\(problems.count) problems") }

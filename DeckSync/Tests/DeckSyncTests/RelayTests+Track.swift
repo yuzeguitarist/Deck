@@ -137,6 +137,7 @@ extension RelayTests {
         #expect(second.isNewer(than: first) && !first.isNewer(than: second) && first.isNewer(than: nil))
         let message = try #require(looking.first)
         #expect(try JSONDecoder().decode(RelayMessage.self, from: JSONEncoder().encode(message)) == message)
+        again.posted(message.id)
         #expect(again.presence(.looking, from: "phone", now: now).isEmpty)
 
         // A Mac that may still answer a stopped request hears it too.
@@ -144,6 +145,65 @@ extension RelayTests {
         again.sent("d")
         _ = again.stop("d", from: "phone", now: now)
         #expect(again.presence(.away, from: "phone", now: now).map(\.to) == ["mac1"])
+    }
+
+    /// Relay-bug-looking-unheard: the person comes back after the Mac heard that nobody looks, and no
+    /// channel takes the message that somebody does. The Mac may believe that nobody looks until a
+    /// channel took it, so it waits in the outbox, also across a launch and after a day.
+    @Test func aMacMayThinkThatNobodyLooksUntilAChannelTookTheMessage() throws {
+        var track = RelayTrack()
+        let now = Date()
+        #expect(!track.mayThinkNobodyLooks("mac"))
+        track.ask("a", to: "mac", in: nil, sent: now)
+        let away = try #require(track.presence(.away, from: "phone", now: now).first)
+        #expect(track.pending(now: now) == [away] && track.mayThinkNobodyLooks("mac"))
+        track.posted(away.id)
+        _ = try hear(RelayReport(request: "a", revision: 1, state: .done), in: &track)
+        let looking = track.presence(.looking, from: "phone", now: now)
+        #expect(looking.map(\.to) == ["mac"] && track.mayThinkNobodyLooks("mac"))
+
+        // No channel took it, and the app ended.
+        var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        let later = now + RelayTrack.memory + 1
+        #expect(again.sweep(now: later).isEmpty && again.pending(now: later) == looking)
+        let next = again.presence(.looking, from: "phone", now: now)
+        #expect(next.map(\.to) == ["mac"] && again.outbox == next)
+        // A message that a newer one replaced says nothing.
+        again.posted(looking[0].id)
+        #expect(again.mayThinkNobodyLooks("mac"))
+        again.posted(next[0].id)
+        #expect(!again.mayThinkNobodyLooks("mac") && again.outbox.isEmpty)
+        #expect(again.presence(.looking, from: "phone", now: now).isEmpty)
+
+        // That nobody looks takes the place of a message that somebody does, which waits.
+        again.ask("b", to: "mac", in: nil, sent: now)
+        let waiting = again.presence(.looking, from: "phone", now: now)
+        _ = try hear(RelayReport(request: "b", revision: 1, state: .done), in: &again)
+        let left = again.presence(.away, from: "phone", now: now)
+        #expect(waiting.map(\.to) == ["mac"] && left.map(\.to) == ["mac"] && again.outbox == left)
+        #expect(again.mayThinkNobodyLooks("mac"))
+    }
+
+    /// Relay-bug-silent-launch: the app ends while somebody looks, and nothing said that nobody does. A
+    /// push launches it in the background, and the Macs that may answer hear it then.
+    @Test func aLaunchSaysThatNobodyLooksWhenTheAppEndedWhileSomebodyLooked() throws {
+        var track = RelayTrack()
+        let now = Date()
+        track.ask("a", to: "mac", in: nil, sent: now)
+        var again = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        let words = again.wake(from: "phone", now: now)
+        guard case .presence(let said) = words.first?.body else {
+            Issue.record("no presence")
+            return
+        }
+        #expect(words.map(\.to) == ["mac"] && said.state == .away && again.pending(now: now) == words)
+        #expect(again.wake(from: "phone", now: now).isEmpty)
+
+        // After the person left, nothing needs to be said.
+        _ = track.presence(.looking, from: "phone", now: now)
+        _ = track.presence(.away, from: "phone", now: now)
+        var later = try JSONDecoder().decode(RelayTrack.self, from: JSONEncoder().encode(track))
+        #expect(later.wake(from: "phone", now: now).isEmpty)
     }
 
     @Test func runsWithoutNewsAreForgottenAfterADay() throws {
@@ -180,7 +240,8 @@ private struct Walk {
 
     private var dice: Dice
     private var now = Date(timeIntervalSince1970: 1_000_000)
-    /// Every message that a channel took. Any of them can come again, at any time.
+    /// Every message that a channel took. Any of them can come again, at any time. A copy of a request
+    /// has the date that the Mac gives it.
     private var box: [RelayMessage] = []
 
     // The phone
@@ -190,6 +251,8 @@ private struct Walk {
     /// Requests on their way: written down, and no channel said yet whether it took them. In memory only.
     private var outgoing: [RelayMessage] = []
     private var asked = 0
+    /// When the person asked each request.
+    private var askedAt: [String: Date] = [:]
     /// How often the person was told of each question.
     private var told: [String: Int] = [:]
     private var looking = true
@@ -222,7 +285,7 @@ private struct Walk {
         case 8, 9, 10: try hearAny()
         case 11, 12: try macReceivesAny()
         case 13, 14: macWorks()
-        case 15 where !looking && dice.chance(40): try restartPhone()
+        case 15 where dice.chance(looking ? 15 : 40): try restartPhone()
         case 16 where dice.chance(15): try restartMac()
         case 17: now += Double(dice.roll(400))
         default: break
@@ -265,6 +328,7 @@ private struct Walk {
                 try post(message)
             }
         }
+        try postPending()
         try macReceivesAll()
         for request in turns.keys.sorted() {
             if let question = turns[request]?.question {
@@ -294,6 +358,7 @@ private struct Walk {
     private mutating func ask() throws {
         asked += 1
         let message = request("r\(asked)", sent: now)
+        askedAt[message.id] = now
         track.ask(message.id, to: Self.mac, in: nil, sent: now)
         try save()
         outgoing.append(message)
@@ -306,10 +371,10 @@ private struct Walk {
         guard dice.chance(75) else {
             track.couldNotSend(message.id)
             try save()
-            if dice.chance(20) { box.append(message) }
+            if dice.chance(20) { carry(message) }
             return
         }
-        box.append(message)
+        carry(message)
         track.sent(message.id)
         // The app may end before its file says that the request left.
         if !looking, dice.chance(15) { return try restartPhone() }
@@ -317,9 +382,15 @@ private struct Walk {
     }
 
     private mutating func take(_ message: RelayMessage) throws {
-        box.append(message)
+        carry(message)
         track.sent(message.id)
         try save()
+    }
+
+    /// A channel takes a copy now, and the Mac dates it as a channel does: also a copy that Try Again
+    /// sent, long after the person asked.
+    private mutating func carry(_ message: RelayMessage) {
+        box.append(message.received(at: now))
     }
 
     /// The person tries again a request that was not sent: with the same id while it may still run, and
@@ -381,12 +452,16 @@ private struct Walk {
         guard looking ? leaves < 4 : true else { return }
         if looking { leaves += 1 }
         looking.toggle()
-        let messages = track.presence(looking ? .looking : .away, from: Self.phone, now: now)
+        try tell(track.presence(looking ? .looking : .away, from: Self.phone, now: now))
+    }
+
+    /// Messages about presence go at once, or wait in the outbox when no channel takes them.
+    private mutating func tell(_ messages: [RelayMessage]) throws {
         try save()
         for message in messages {
             guard case .presence(let said) = message.body else { continue }
             newestSaid[message.to] = said
-            box.append(message)
+            if dice.chance(60) { try post(message) }
         }
     }
 
@@ -410,12 +485,14 @@ private struct Walk {
         if hearing.isChanged { try save() }
     }
 
-    /// The system ends the app, in the background. It starts again from its file, and the requests on
-    /// their way are lost with its memory.
+    /// The system ends the app, also while somebody looks at it, and the requests on their way are lost
+    /// with its memory. A push launches it again in the background, from its file.
     private mutating func restartPhone() throws {
         track = try JSONDecoder().decode(RelayTrack.self, from: file)
         launches += 1
         outgoing = []
+        looking = false
+        try tell(track.wake(from: Self.phone, now: now))
         try postPending()
     }
 
@@ -439,6 +516,8 @@ private struct Walk {
         case .ask:
             switch ledger.accept(message.id, sent: message.sent, now: now) {
             case .start:
+                let asked = askedAt[message.id] ?? .distantPast
+                #expect(now.timeIntervalSince(asked) <= RelayLedger.patience, "\(message.id) started late")
                 turns[message.id] = Turn()
                 starts[message.id, default: 0] += 1
                 report(message.id, .running)
