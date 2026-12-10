@@ -194,7 +194,7 @@ final class AIAccountStore: ObservableObject {
     func saveKey(_ key: String, baseURL: String?, for provider: AIProviderType) -> Bool {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if provider == .ollama && trimmed.isEmpty {
-            AIKeychainService.shared.deleteAPIKey(for: .ollama)
+            guard AIKeychainService.shared.deleteAPIKey(for: .ollama) else { return false }
         } else if !AIKeychainService.shared.setAPIKey(trimmed, for: provider) {
             return false
         }

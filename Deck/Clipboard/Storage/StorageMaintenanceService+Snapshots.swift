@@ -2,6 +2,7 @@
 
 import Compression
 import Foundation
+@preconcurrency import SQLite
 
 extension StorageMaintenanceService {
     // MARK: - Snapshot Management
@@ -103,11 +104,41 @@ extension StorageMaintenanceService {
         removeReceivedFiles(of: snapshot)
     }
 
-    /// Immediately removes any active or leftover maintenance rollback snapshots (S04/S09).
+    /// Immediately removes any active or leftover maintenance rollback snapshots (S04/S09),
+    /// coordinating safely with any in-flight maintenance or rollback so active files are never yanked mid-restore.
     func invalidateActiveSnapshot() async {
+        snapshotInvalidationGeneration &+= 1
         expiryTask?.cancel()
         expiryTask = nil
 
+        if isRunning {
+            pendingSnapshotInvalidation = true
+            let activeIds = Set([stagedSnapshotId, activeRollbackSnapshotId].compactMap { $0 })
+            if let snapshot = cachedSnapshot, !activeIds.contains(snapshot.id) {
+                clearSnapshotAndDeleteFiles(snapshot)
+            } else {
+                UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+            }
+            let storagePath = await MainActor.run { DeckSQLManager.shared.getStorageDirectory() }
+            let root = URL(fileURLWithPath: storagePath, isDirectory: true)
+                .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
+            let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for entry in contents where !activeIds.contains(entry.lastPathComponent) {
+                try? FileManager.default.removeItem(at: entry)
+            }
+            return
+        }
+
+        await removeAllMaintenanceSnapshots()
+    }
+
+    func flushPendingSnapshotInvalidation() async {
+        guard pendingSnapshotInvalidation, !isRunning else { return }
+        pendingSnapshotInvalidation = false
+        await removeAllMaintenanceSnapshots()
+    }
+
+    private func removeAllMaintenanceSnapshots() async {
         if let snapshot = cachedSnapshot {
             clearSnapshotAndDeleteFiles(snapshot)
         } else {
@@ -119,6 +150,22 @@ extension StorageMaintenanceService {
             .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
         if FileManager.default.fileExists(atPath: root.path) {
             try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    /// Inspects a legacy pre-1.4.8 snapshot SQLite file (where `isEncrypted` metadata was absent)
+    /// and returns `true` only when every row's `is_encrypted` flag matches `expectedEncrypted`.
+    static func snapshotDatabaseMatchesSecurityMode(atPath path: String, expectedEncrypted: Bool) -> Bool {
+        guard let db = try? Connection(path, readonly: true) else { return false }
+        let expected = expectedEncrypted ? 1 : 0
+        do {
+            let mismatch = try db.scalar(
+                "SELECT EXISTS(SELECT 1 FROM ClipboardHistory WHERE COALESCE(is_encrypted, 0) != ? LIMIT 1)",
+                expected
+            ) as? Int64
+            return mismatch == 0
+        } catch {
+            return false
         }
     }
 

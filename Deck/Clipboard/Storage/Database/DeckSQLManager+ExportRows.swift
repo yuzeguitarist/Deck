@@ -98,7 +98,15 @@ extension DeckSQLManager {
 
     private func strictDecryptData(_ data: Data, isEncrypted: Bool, rowId: Int64) throws -> Data {
         guard isEncrypted, !data.isEmpty else { return data }
-        guard let decrypted = SecurityService.backgroundDecryptSilently(data) else {
+        guard let key = (try? SecurityService.storedKey()) ?? nil else {
+            throw ExportReadError.decryptionFailed(rowId)
+        }
+        // AES-GCM combined ciphertext is always >= 28 bytes (12-byte nonce + 16-byte tag);
+        // shorter values in legacy pre-1.4.8 rows marked encrypted are unencrypted plaintext.
+        if data.count < 28 {
+            return data
+        }
+        guard let decrypted = SecurityService.decryptWithKeySilently(data, using: key) else {
             throw ExportReadError.decryptionFailed(rowId)
         }
         return decrypted
@@ -106,8 +114,16 @@ extension DeckSQLManager {
 
     private func strictDecryptString(_ value: String, isEncrypted: Bool, rowId: Int64) throws -> String {
         guard isEncrypted, !value.isEmpty else { return value }
-        guard let cipher = Data(base64Encoded: value),
-              let plain = SecurityService.backgroundDecryptSilently(cipher),
+        guard let key = (try? SecurityService.storedKey()) ?? nil else {
+            throw ExportReadError.decryptionFailed(rowId)
+        }
+        // Legacy pre-1.4.8 rows may store plaintext under `is_encrypted = 1` (e.g. non-base64 app names);
+        // once Keychain access is verified, allow values that cannot be AES-GCM ciphertext while failing
+        // closed on undecryptable ciphertext payloads (S03).
+        guard let cipher = Data(base64Encoded: value), cipher.count >= 28 else {
+            return value
+        }
+        guard let plain = SecurityService.decryptWithKeySilently(cipher, using: key),
               let text = String(data: plain, encoding: .utf8) else {
             throw ExportReadError.decryptionFailed(rowId)
         }

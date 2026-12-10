@@ -53,7 +53,7 @@ enum OrbitBridgeAuth {
             let url = tokenFileURL
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             // Tighten permissions on pre-1.4.8 token files created with default umask (CLI-01).
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             let data = try Data(contentsOf: url)
             return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
@@ -95,7 +95,7 @@ enum OrbitBridgeAuth {
                 try? FileManager.default.removeItem(at: tmp)
                 return
             }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             // If we cannot persist, keep the in-memory token for this run.
         }

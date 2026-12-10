@@ -218,6 +218,20 @@ extension DirectConnectService {
                         totalBytes = Int64(resolvedData.count)
                     }
 
+                    func cleanupAndFinish(_ success: Bool) {
+                        try? archiveFileHandle?.close()
+                        if let archiveURL {
+                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
+                        }
+                        finishOnce(success, didFinish: &didFinish)
+                    }
+
+                    guard totalBytes >= 0, totalBytes <= StreamStore.maxStreamBytes else {
+                        log.warn("DirectConnect v3: Rejected oversized transfer (\(totalBytes) bytes > limit \(StreamStore.maxStreamBytes))")
+                        cleanupAndFinish(false)
+                        return
+                    }
+
                     let startPayload = DirectStreamStartPayload(
                         kind: "stream_start",
                         transferId: transferId,
@@ -239,14 +253,6 @@ extension DirectConnectService {
                     let startData = try JSONEncoder().encode(startPayload)
                     let startMessage = try wrapControlOrInline(startData, kind: .streamStart, transferId: transferId)
                     let startMessageData = try JSONEncoder().encode(startMessage)
-
-                    func cleanupAndFinish(_ success: Bool) {
-                        try? archiveFileHandle?.close()
-                        if let archiveURL {
-                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
-                        }
-                        finishOnce(success, didFinish: &didFinish)
-                    }
 
                     sendFramed(startMessageData) { error in
                         if let error {

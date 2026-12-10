@@ -24,9 +24,9 @@ nonisolated enum CursorWorkspace {
         let configuration = folder.appendingPathComponent(".cursor-user", isDirectory: true)
         try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: configuration, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: settings.path)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: configuration.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: settings.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: configuration.path)
 
         var servers: [String: Any] = [:]
         if let server = launch.tools?.server {
@@ -74,7 +74,7 @@ nonisolated enum CursorWorkspace {
             guard Darwin.rename(tmp.path, file.path) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         } catch {
             try? FileManager.default.removeItem(at: tmp)
             throw error

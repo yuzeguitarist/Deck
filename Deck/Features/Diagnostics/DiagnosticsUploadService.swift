@@ -48,6 +48,27 @@ final class DiagnosticsUploadService {
     private var hasStarted = false
     private var isUploading = false
 
+    private nonisolated final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Never redirect diagnostics report bodies to another origin.
+            completionHandler(nil)
+        }
+    }
+
+    private let uploadSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
+    }()
+
     private init() {}
 
     func start() {
@@ -172,7 +193,7 @@ final class DiagnosticsUploadService {
         request.setValue("0", forHTTPHeaderField: "X-Encrypted")
 
         do {
-            let (_, response) = try await AIHTTPRedirectDelegate.sharedSession.data(for: request)
+            let (_, response) = try await uploadSession.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
                 await log.warn("Diagnostics upload failed: invalid response")
                 return

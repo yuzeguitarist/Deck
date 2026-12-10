@@ -20,6 +20,7 @@ nonisolated struct AIToolExecutionContext: Sendable {
     let mode: Mode
     let permissions: AIPermissionMode
     let scopedSource: AIToolScopedSource?
+    let smartRulePrompt: String?
     let conversationID: UUID?
     let memoryTurnID: UUID?
     let approvalHandler: AIToolApprovalHandler?
@@ -59,17 +60,19 @@ nonisolated struct AIToolExecutionContext: Sendable {
             mode: .chat,
             permissions: permissions,
             scopedSource: nil,
+            smartRulePrompt: nil,
             conversationID: conversationID,
             memoryTurnID: memoryTurnID,
             approvalHandler: approvalHandler
         )
     }
 
-    static func smartRule(source: AIToolScopedSource) -> AIToolExecutionContext {
+    static func smartRule(source: AIToolScopedSource, prompt: String? = nil) -> AIToolExecutionContext {
         var context = AIToolExecutionContext(
             mode: .smartRule,
             permissions: .full,
             scopedSource: source,
+            smartRulePrompt: prompt,
             conversationID: nil,
             memoryTurnID: nil,
             approvalHandler: nil

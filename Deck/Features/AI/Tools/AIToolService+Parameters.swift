@@ -50,8 +50,11 @@ extension AIToolService {
     }
 
     static func normalizeKeys(_ object: [String: AIJSONValue]) -> [String: AIJSONValue] {
-        // Avoid Dictionary(uniqueKeysWithValues:) trap on case-colliding JSON keys (AI-09).
-        Dictionary(object.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { _, latest in latest })
+        // Sort deterministically before folding case-colliding keys to avoid dictionary-order nondeterminism (AI-09).
+        Dictionary(
+            object.sorted { $0.key < $1.key }.map { ($0.key.lowercased(), $0.value) },
+            uniquingKeysWith: { _, latest in latest }
+        )
     }
 
     static func safeIntegerString(from number: Double) -> String? {

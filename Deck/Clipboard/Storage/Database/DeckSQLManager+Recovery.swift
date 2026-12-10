@@ -322,6 +322,25 @@ extension DeckSQLManager {
             return false
         }
 
+        // Acquire the exclusive lifecycle lease BEFORE entering dbQueue (with bounded retries so
+        // transient shared staging leases from active blob inserts can complete without failing restore).
+        let storageURL = URL(fileURLWithPath: basePath, isDirectory: true)
+        var acquiredLease: BlobStorage.LifecycleLease?
+        for attempt in 0..<20 {
+            if let lease = BlobStorage.LifecycleLease.acquire(in: storageURL, operation: LOCK_EX | LOCK_NB) {
+                acquiredLease = lease
+                break
+            }
+            if attempt < 19 {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        guard let lease = acquiredLease else {
+            log.warn("Recovery backup restore skipped because storage is busy")
+            return false
+        }
+        defer { withExtendedLifetime(lease) {} }
+
         let restored = syncOnDBQueue {
             closeReadOnlyDatabase()
             finalizeCachedStatements()
@@ -332,7 +351,8 @@ extension DeckSQLManager {
             return restoreDatabaseFromBackup(
                 dbPath: paths.dbPath,
                 backupPath: paths.backupPath,
-                preserveDamagedCopy: true
+                preserveDamagedCopy: true,
+                existingLease: lease
             )
         }
         let reopened = reinitialize(forceIntegrityCheck: restored)
@@ -361,6 +381,16 @@ extension DeckSQLManager {
         }
         if fileManager.fileExists(atPath: blobsTempPath) {
             try? fileManager.removeItem(atPath: blobsTempPath)
+        }
+    }
+
+    /// Removes displaced recovery copies under `Recovered/` (called when toggling Security Mode
+    /// or clearing history so plaintext/stale displaced databases never outlive encryption changes).
+    func deleteDisplacedRecoveryCopies() {
+        let recoveredDir = URL(fileURLWithPath: getStoragePath(), isDirectory: true)
+            .appendingPathComponent("Recovered", isDirectory: true)
+        if FileManager.default.fileExists(atPath: recoveredDir.path) {
+            try? FileManager.default.removeItem(at: recoveredDir)
         }
     }
     
@@ -432,6 +462,15 @@ extension DeckSQLManager {
 
         let backupBlock: @Sendable () -> Void = { [weak self] in
             guard let self, let db = self.db else { return }
+            guard !self.encryptionMigrationInProgress else { return }
+            // Coordinate with encryption migration's exclusive lifecycle lease before touching Blobs.
+            guard let lease = BlobStorage.LifecycleLease.acquire(
+                in: dbURL.deletingLastPathComponent(), operation: LOCK_SH | LOCK_NB
+            ) else {
+                log.debug("Database backup skipped because an exclusive storage lifecycle lease is active")
+                return
+            }
+            defer { withExtendedLifetime(lease) {} }
             let blobState = self.referencedBlobState(in: db)
             if let missingPath = blobState.firstMissingPath {
                 log.warn("Database backup skipped because referenced blob file is missing: \(missingPath)")
@@ -478,17 +517,28 @@ extension DeckSQLManager {
         return directory
     }
 
-    func restoreDatabaseFromBackup(dbPath: String, backupPath: String, preserveDamagedCopy: Bool = false) -> Bool {
+    func restoreDatabaseFromBackup(
+        dbPath: String,
+        backupPath: String,
+        preserveDamagedCopy: Bool = false,
+        existingLease: BlobStorage.LifecycleLease? = nil
+    ) -> Bool {
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: backupPath) else { return false }
 
         let dbURL = URL(fileURLWithPath: dbPath)
         // Hold an exclusive non-blocking lease while replacing Deck.sqlite3 and Blobs so concurrent
         // blob writers or cleanup sweeps cannot interleave with recovery (S10).
-        guard let lease = BlobStorage.LifecycleLease.acquire(
-            in: dbURL.deletingLastPathComponent(), operation: LOCK_EX | LOCK_NB
-        ) else { return false }
-        defer { withExtendedLifetime(lease) {} }
+        let ownedLease: BlobStorage.LifecycleLease?
+        if existingLease == nil {
+            guard let lease = BlobStorage.LifecycleLease.acquire(
+                in: dbURL.deletingLastPathComponent(), operation: LOCK_EX | LOCK_NB
+            ) else { return false }
+            ownedLease = lease
+        } else {
+            ownedLease = nil
+        }
+        defer { withExtendedLifetime(ownedLease) {} }
         let backupURL = URL(fileURLWithPath: backupPath)
         let tempURL = URL(fileURLWithPath: dbPath + ".restore")
         let blobsURL = URL(fileURLWithPath: blobsDirectoryPath(for: dbURL.deletingLastPathComponent().path), isDirectory: true)

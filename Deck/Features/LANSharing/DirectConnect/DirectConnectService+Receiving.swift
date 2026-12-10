@@ -9,10 +9,32 @@ extension DirectConnectService {
     // MARK: - Wire-Order Message Handling on ioQueue (N07)
 
     nonisolated func handleMessageData(_ data: Data, from ipAddress: String, connectionId: ObjectIdentifier) {
-        guard let context = activeConnectionRegistry.context(id: connectionId, for: ipAddress) else { return }
+        handleMessageData(data, from: ipAddress, connectionId: connectionId, fromPreAuthDrain: false)
+    }
+
+    nonisolated func handleMessageData(
+        _ data: Data,
+        from ipAddress: String,
+        connectionId: ObjectIdentifier,
+        fromPreAuthDrain: Bool
+    ) {
+        guard var context = activeConnectionRegistry.context(id: connectionId, for: ipAddress) else { return }
 
         // 1) Binary v3 stream chunk frames processed synchronously on ioQueue in exact TCP wire order (N07).
         if let frame = StreamChunkFrame.parse(data) {
+            if !fromPreAuthDrain {
+                switch activeConnectionRegistry.bufferIfAwaitingAuthOrDrain(data, id: connectionId, for: ipAddress) {
+                case .processImmediately(let latest):
+                    context = latest
+                case .buffered, .inactive:
+                    return
+                case .overflow:
+                    Task { @MainActor [weak self] in
+                        self?.rejectConnection(ipAddress)
+                    }
+                    return
+                }
+            }
             guard context.isAuthenticated else {
                 Task { @MainActor [weak self] in
                     self?.rejectConnection(ipAddress)
@@ -51,6 +73,20 @@ extension DirectConnectService {
             }
 
         case .data:
+            if !fromPreAuthDrain {
+                switch activeConnectionRegistry.bufferIfAwaitingAuthOrDrain(data, id: connectionId, for: ipAddress) {
+                case .processImmediately(let latest):
+                    context = latest
+                case .buffered, .inactive:
+                    return
+                case .overflow:
+                    Task { @MainActor [weak self] in
+                        log.warn("DirectConnect v3: Pre-auth frame buffer overflow from \(ipAddress)")
+                        self?.rejectConnection(ipAddress)
+                    }
+                    return
+                }
+            }
             // Encrypted data: strictly requires local Security Mode AND verified mutual authentication (N05).
             guard context.isSecurityModeEnabled, context.isAuthenticated, let sessionKeys = context.sessionKeys else {
                 Task { @MainActor [weak self] in
@@ -99,6 +135,20 @@ extension DirectConnectService {
             )
 
         case .plainData:
+            if !fromPreAuthDrain {
+                switch activeConnectionRegistry.bufferIfAwaitingAuthOrDrain(data, id: connectionId, for: ipAddress) {
+                case .processImmediately(let latest):
+                    context = latest
+                case .buffered, .inactive:
+                    return
+                case .overflow:
+                    Task { @MainActor [weak self] in
+                        log.warn("DirectConnect v3: Pre-auth frame buffer overflow from \(ipAddress)")
+                        self?.rejectConnection(ipAddress)
+                    }
+                    return
+                }
+            }
             // Plaintext data: strictly forbidden when local Security Mode is enabled (N05).
             guard !context.isSecurityModeEnabled, !DeckUserDefaults.securityModeEnabled, context.isAuthenticated else {
                 Task { @MainActor [weak self] in

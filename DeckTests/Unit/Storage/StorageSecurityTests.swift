@@ -70,6 +70,12 @@ struct StorageSecurityTests {
         try Data("this is definitely not a sqlite database".utf8).write(to: garbage)
         #expect(!SQLiteIntegrity.isValidBackup(at: garbage, isDerived: { $0.hasPrefix("ClipboardHistory_embedding_vec") }))
 
+        let empty = dir.appendingPathComponent("empty.sqlite3")
+        var emptyHandle: OpaquePointer?
+        #expect(sqlite3_open(empty.path, &emptyHandle) == SQLITE_OK)
+        sqlite3_close(emptyHandle)
+        #expect(!SQLiteIntegrity.isValidBackup(at: empty, isDerived: { $0.hasPrefix("ClipboardHistory_embedding_vec") }))
+
         let healthy = dir.appendingPathComponent("healthy.sqlite3")
         var handle: OpaquePointer?
         #expect(sqlite3_open(healthy.path, &handle) == SQLITE_OK)

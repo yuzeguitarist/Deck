@@ -160,9 +160,9 @@ final class AIService {
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> (conversation: AIConversation, messages: [AIMessage]) {
         // A provider that keeps the conversation itself also shortens it.
-        let currentSavedFacts = await savedFacts()
         guard !provider.managesOwnContext else {
             let (sent, kept) = await showingPictures(of: conversation, to: provider)
+            let currentSavedFacts = await savedFacts()
             return (
                 kept,
                 AICompactService.messages(
@@ -190,6 +190,7 @@ final class AIService {
             if let boundary, isNew { continuation.yield(.compactCompleted(boundary)) }
         }
         let (sent, kept) = await showingPictures(of: conversation, to: provider)
+        let currentSavedFacts = await savedFacts()
         let messages = AICompactService.messages(
             for: sent,
             instructions: prompt.standing,

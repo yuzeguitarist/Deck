@@ -49,7 +49,10 @@ struct ClipboardItemQuery: EntityQuery {
         guard canExpose else { return [] }
         let items = await DeckDataStore.shared.fetchRecent(count: 10)
         return await MainActor.run {
-            items.map { ClipboardItemEntity(from: $0) }
+            // Revalidate immediately before returning so an auth expiry or Security Mode toggle
+            // during the async fetch can never expose protected clipboard suggestions.
+            guard AppIntentSecurityGate.canExposeSuggestions else { return [] }
+            return items.map { ClipboardItemEntity(from: $0) }
         }
     }
 }

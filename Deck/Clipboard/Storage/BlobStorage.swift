@@ -552,8 +552,14 @@ final class BlobStorage: Sendable {
             }
 
             if hasError {
+                var cleanupFailed = 0
                 for path in writtenPaths {
-                    try? FileManager.default.removeItem(atPath: path)
+                    if !Self.removeFileWithRetry(atPath: path) {
+                        cleanupFailed += 1
+                    }
+                }
+                if cleanupFailed > 0 {
+                    await log.error("Blob migration rollback failed to remove \(cleanupFailed) staged files")
                 }
                 return BlobMigrationResult(succeeded: false, writtenPaths: [], oldPathsToDelete: [])
             }
@@ -563,12 +569,35 @@ final class BlobStorage: Sendable {
         }.value
     }
 
-    nonisolated func removeMigratedPaths(_ paths: [String]) async {
-        guard !paths.isEmpty else { return }
-        await Task.detached(priority: .utility) {
+    @discardableResult
+    nonisolated func removeMigratedPaths(_ paths: [String]) async -> Bool {
+        guard !paths.isEmpty else { return true }
+        return await Task.detached(priority: .utility) {
+            var allRemoved = true
             for path in paths {
-                try? FileManager.default.removeItem(atPath: path)
+                if !Self.removeFileWithRetry(atPath: path) {
+                    allRemoved = false
+                    await log.error("Failed to remove migrated blob file: \(URL(fileURLWithPath: path).lastPathComponent)")
+                }
             }
+            return allRemoved
         }.value
+    }
+
+    private nonisolated static func removeFileWithRetry(atPath path: String) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return true }
+        for attempt in 0..<2 {
+            do {
+                try fm.removeItem(atPath: path)
+                return true
+            } catch {
+                if !fm.fileExists(atPath: path) { return true }
+                if attempt == 0 {
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
+            }
+        }
+        return !fm.fileExists(atPath: path)
     }
 }

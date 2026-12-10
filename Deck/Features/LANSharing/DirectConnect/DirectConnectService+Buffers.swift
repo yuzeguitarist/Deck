@@ -366,6 +366,12 @@ extension DirectConnectService {
             rejectedOrder.removeAll()
         }
 
+        func sweepIdleStreams(now: Date = Date()) {
+            lock.lock()
+            defer { lock.unlock() }
+            sweepIdleStreamsLocked(now: now)
+        }
+
         private func sweepIdleStreamsLocked(now: Date) {
             let cutoff = now.addingTimeInterval(-Self.idleTimeoutSeconds)
             let staleKeys = streams.compactMap { key, state in
@@ -396,10 +402,23 @@ extension DirectConnectService {
     }
 
     nonisolated final class ActiveConnectionRegistry: @unchecked Sendable {
+        enum PreAuthBufferDecision: Sendable {
+            case processImmediately(ActiveConnectionContext)
+            case buffered
+            case overflow
+            case inactive
+        }
+
+        private static let maxPreAuthFrames = 16
+        private static let maxPreAuthBytes = 4 * 1024 * 1024
+
         private struct Entry {
-            let context: ActiveConnectionContext
+            var context: ActiveConnectionContext
             var nextSendSequence: UInt32 = 0
             var lastReceivedEnvelopeSequence: UInt32 = 0
+            var preAuthFrames: [Data] = []
+            var preAuthBytes: Int = 0
+            var isDrainingPreAuth: Bool = false
         }
 
         private let lock = NSLock()
@@ -409,6 +428,65 @@ extension DirectConnectService {
             lock.lock()
             entries[ipAddress] = Entry(context: context)
             lock.unlock()
+        }
+
+        /// Promotes an active connection to authenticated state while preserving any frames
+        /// buffered on `ioQueue` during the MainActor handshake transition. Returns true when
+        /// the caller should schedule a FIFO drain on `ioQueue`.
+        func promoteToAuthenticated(_ context: ActiveConnectionContext, for ipAddress: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if var existing = entries[ipAddress], existing.context.connectionId == context.connectionId {
+                existing.context = context
+                let needsDrain = !existing.preAuthFrames.isEmpty && !existing.isDrainingPreAuth
+                if needsDrain {
+                    existing.isDrainingPreAuth = true
+                }
+                entries[ipAddress] = existing
+                return needsDrain
+            }
+            entries[ipAddress] = Entry(context: context)
+            return false
+        }
+
+        /// Buffers data/stream frames arriving on `ioQueue` before `MainActor` publishes
+        /// authentication (or while earlier buffered frames are draining in wire order).
+        func bufferIfAwaitingAuthOrDrain(_ frameData: Data, id: ObjectIdentifier, for ipAddress: String) -> PreAuthBufferDecision {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var entry = entries[ipAddress], entry.context.connectionId == id else {
+                return .inactive
+            }
+            if entry.context.isAuthenticated && !entry.isDrainingPreAuth {
+                return .processImmediately(entry.context)
+            }
+            guard entry.preAuthFrames.count < Self.maxPreAuthFrames,
+                  entry.preAuthBytes + frameData.count <= Self.maxPreAuthBytes else {
+                return .overflow
+            }
+            entry.preAuthFrames.append(frameData)
+            entry.preAuthBytes += frameData.count
+            entries[ipAddress] = entry
+            return .buffered
+        }
+
+        func popNextDrainedPreAuthFrame(id: ObjectIdentifier, for ipAddress: String) -> Data? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard var entry = entries[ipAddress],
+                  entry.context.connectionId == id,
+                  entry.context.isAuthenticated else {
+                return nil
+            }
+            if entry.preAuthFrames.isEmpty {
+                entry.isDrainingPreAuth = false
+                entries[ipAddress] = entry
+                return nil
+            }
+            let frame = entry.preAuthFrames.removeFirst()
+            entry.preAuthBytes = max(0, entry.preAuthBytes - frame.count)
+            entries[ipAddress] = entry
+            return frame
         }
 
         func remove(for ipAddress: String) {

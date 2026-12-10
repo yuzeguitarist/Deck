@@ -78,11 +78,24 @@ nonisolated struct ReceivedFiles: Sendable {
         return folder
     }
 
-    /// Whether a path is a direct, non-escaping file in the folder of this clip (resolving symlinks, N12).
+    /// Whether a path is a direct, non-escaping, non-symlink file in a non-symlink folder of this clip (N12).
     func isFile(_ path: String, of clipID: String) -> Bool {
-        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
-        let expectedFolder = folder(of: clipID).resolvingSymlinksInPath().standardizedFileURL
+        let rawFileURL = URL(fileURLWithPath: path)
+        let expectedFolderURL = folder(of: clipID)
+        if Self.isSymbolicLink(atPath: root.path)
+            || Self.isSymbolicLink(atPath: expectedFolderURL.path)
+            || Self.isSymbolicLink(atPath: rawFileURL.path) {
+            return false
+        }
+        let url = rawFileURL.resolvingSymlinksInPath().standardizedFileURL
+        let expectedFolder = expectedFolderURL.resolvingSymlinksInPath().standardizedFileURL
         return !url.lastPathComponent.isEmpty && url.deletingLastPathComponent().path == expectedFolder.path
+    }
+
+    private static func isSymbolicLink(atPath path: String) -> Bool {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFLNK
     }
 
     /// Where a file among the files from other devices in `oldStorage` is after the storage folder was copied to

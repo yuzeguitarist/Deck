@@ -9,6 +9,9 @@ extension AIToolService {
     func executeWebSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
         guard let query = text("query", in: call) else { return failed(call, "query is empty") }
         if await asks(beforeSearching: query) {
+            // Automated Smart Rules have no human approver and run with `.full` permissions,
+            // so untrusted outbound searches must fail closed instead of bypassing through `mayRun`.
+            guard currentExecutionContext?.mode != .smartRule else { return denied(call) }
             guard await mayRun(call, risk: .destroys, scope: "search:" + query.lowercased()) else { return denied(call) }
         }
         do {
@@ -32,6 +35,7 @@ extension AIToolService {
         // Checked before any DNS lookup, because a host name can carry data as well.
         let trustSnapshot = await currentWebTrust()
         if let trustSnapshot, trustSnapshot.asks(before: url) {
+            guard currentExecutionContext?.mode != .smartRule else { return denied(call) }
             let site = URL(string: url.contains("://") ? url : "https://" + url)?.host ?? url
             guard await mayRun(call, risk: .destroys, scope: site) else { return denied(call) }
         }

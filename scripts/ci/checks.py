@@ -76,7 +76,7 @@ CHECKS = {
     "chat-and-sync": APP,
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
     "unit-tests": [
-        "Config/", "Deck.xcodeproj/", "Deck/Core/",
+        "Config/", "Deck.xcodeproj/", "Deck/Core/", "DeckPluginRunner/",
         "Deck/Features/Plugins/ScriptPluginService+ExampleScripts.swift",
         "DeckTests/Unit/", *SYNC_ENGINE,
     ],

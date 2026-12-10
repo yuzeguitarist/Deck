@@ -46,6 +46,8 @@ final class MultipeerService: NSObject {
 
     /// Prefer streaming resources for large payloads (MCSession.send is best-effort for small data).
     let inlinePayloadThresholdBytes: Int = 1_048_576  // 1MB
+    /// Cap in-memory AEAD encryption/decryption of Multipeer resources (use DirectConnect streaming for >256 MiB transfers).
+    nonisolated static let maxInMemoryEncryptedResourceBytes: Int64 = 256 * 1024 * 1024
 
     struct IncomingResourceManifest: Sendable {
         enum Role: String, Sendable {
@@ -195,10 +197,16 @@ final class MultipeerService: NSObject {
     var waitingCodePeerID: MCPeerID?
     /// Peers whose Ed25519 identity has been cryptographically verified in the current session.
     var verifiedIdentityPublicKeys: [MCPeerID: Data] = [:]
+    /// Pinned Ed25519 keys verified from an inbound invitation; enforced by post-connect identity challenge.
+    var expectedPinnedIdentityKeys: [MCPeerID: Data] = [:]
     /// Pending post-connect Ed25519 identity challenges for non-security-mode or freshly accepted peers.
     var pendingIdentityChallenges: [MCPeerID: (nonce: Data, expectedPublicKey: Data?)] = [:]
     /// Recently accepted signed invitation nonces to prevent replay within the timestamp window.
     var seenInviteNonces: [Data: Date] = [:]
+    /// Monotonic generation bumped on disconnect, clear, security-mode toggle, or key rotation to reject stale async decodes.
+    var sessionGeneration: UInt64 = 0
+    /// Per-peer cooldown after failed/timed-out pairing commits to prevent pairing-slot DoS.
+    var pairingCommitCooldownUntil: [MCPeerID: Date] = [:]
     var activeOutgoingSends = 0
     /// Counts incoming delegate payloads queued before their MainActor task acquires `UnfinishedWork`.
     nonisolated let inFlightIncomingData = OSAllocatedUnfairLock(initialState: 0)
@@ -458,6 +466,7 @@ final class MultipeerService: NSObject {
     }
 
     func clearTransientPeerState() {
+        sessionGeneration &+= 1
         discoveredPeers.removeAll()
         connectedPeers.removeAll()
         refreshConnectedPeersMenuCache()
@@ -467,8 +476,10 @@ final class MultipeerService: NSObject {
         peerSessionKeys.removeAll()
         replayTracker.clearAll()
         verifiedIdentityPublicKeys.removeAll()
+        expectedPinnedIdentityKeys.removeAll()
         pendingIdentityChallenges.removeAll()
         seenInviteNonces.removeAll()
+        pairingCommitCooldownUntil.removeAll()
     }
 
     func connectedPeersMenuSnapshot() -> [PeerDevice] {

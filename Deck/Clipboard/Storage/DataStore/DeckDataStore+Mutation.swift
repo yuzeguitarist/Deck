@@ -33,10 +33,11 @@ extension DeckDataStore {
                 }
             }
 
-            // Invalidate old-mode rollback snapshots and recovery backups before flipping the flag
-            // (and before the caller deletes the master key when turning Security Mode off) (S04).
+            // Invalidate old-mode rollback snapshots, recovery backups, and displaced Recovered/ copies
+            // before flipping the flag (and before the caller deletes the master key when turning Security Mode off) (S04).
             await StorageMaintenanceService.shared.invalidateActiveSnapshot()
             self.sqlManager.deleteDatabaseRecoveryBackup()
+            self.sqlManager.deleteDisplacedRecoveryCopies()
 
             // Publish the new security-mode flag BEFORE releasing encryptionMigrationInProgress and
             // the exclusive lifecycle lease so no concurrent write can land in the old mode.
@@ -590,8 +591,9 @@ extension DeckDataStore {
     func clearHistoryAndReset() -> URL? {
         cancelInFlightTasksForReset()
         guard let directory = sqlManager.deleteAll() else { return nil }
-        // Remove recovery backups and maintenance snapshots so cleared history cannot survive or be restored (S09).
+        // Remove recovery backups, displaced recovery copies, and maintenance snapshots so cleared history cannot survive or be restored (S09).
         sqlManager.deleteDatabaseRecoveryBackup()
+        sqlManager.deleteDisplacedRecoveryCopies()
         Task(priority: .utility) {
             await StorageMaintenanceService.shared.invalidateActiveSnapshot()
         }

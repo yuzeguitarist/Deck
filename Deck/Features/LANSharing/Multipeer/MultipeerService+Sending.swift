@@ -207,6 +207,13 @@ extension MultipeerService {
                         let resourceToSendURL: URL
                         if let sessionKeys {
                             defer { try? LANFileArchiver.cleanupTempArtifact(at: plainArchiveURL) }
+                            let attrs = try FileManager.default.attributesOfItem(atPath: plainArchiveURL.path)
+                            let archiveSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                            guard archiveSize >= 0, archiveSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                                log.warn("Multipeer: Encrypted archive (\(archiveSize) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryEncryptedResourceBytes))")
+                                continuation.resume(returning: false)
+                                return
+                            }
                             let archiveBytes = try Data(contentsOf: plainArchiveURL, options: [.mappedIfSafe])
                             let sealedArchive = try LANProtocolV3.sealMultipeerEnvelope(
                                 plaintext: archiveBytes,
@@ -269,6 +276,11 @@ extension MultipeerService {
 
                     // 2) Large non-file payloads -> resource transfer with encrypted manifest & data when sessionKeys are present (N23).
                     if dataSnapshot.count > inlineThreshold {
+                        guard Int64(dataSnapshot.count) <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                            log.warn("Multipeer: Data resource (\(dataSnapshot.count) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryEncryptedResourceBytes))")
+                            continuation.resume(returning: false)
+                            return
+                        }
                         let transferId = UUID().uuidString
                         let wireBytes: Data
                         if let sessionKeys {

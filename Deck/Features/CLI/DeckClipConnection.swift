@@ -19,6 +19,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     private static let writePatience = timeval(tv_sec: 15, tv_usec: 0)
     private static let maxRequests = 32
     private static let maxPendingWrites = 512
+    private static let maxPendingWriteBytes = 16 * 1024 * 1024
 
     let peer: DeckClipPeer
     private let socket: Int32
@@ -32,6 +33,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     private var requests: [UInt64: Task<Void, Never>] = [:]
     private let pendingWritesLock = NSLock()
     private var pendingWrites = 0
+    private var pendingWriteBytes = 0
 
     init(socket: Int32, peer: DeckClipPeer, onClose: @escaping @Sendable (DeckClipConnection) -> Void) {
         self.socket = socket
@@ -65,19 +67,35 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     }
 
     func send(_ message: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(message),
+              let body = try? JSONSerialization.data(withJSONObject: message) else {
+            log.error("DeckClip: cannot encode outgoing message for \(peer.pid)")
+            close()
+            return
+        }
+        let bodySize = body.count
+        let requestID = message["id"] as? UInt64
         let accepted = pendingWritesLock.withLock { () -> Bool in
-            guard pendingWrites < Self.maxPendingWrites else { return false }
+            guard pendingWrites < Self.maxPendingWrites,
+                  pendingWriteBytes + bodySize <= Self.maxPendingWriteBytes else {
+                return false
+            }
             pendingWrites += 1
+            pendingWriteBytes += bodySize
             return true
         }
         guard accepted else {
-            log.warn("DeckClip: dropping outgoing message for \(peer.pid) due to send queue limit")
+            // Terminate the stream explicitly rather than silently dropping events for slow/backpressured clients (CLI-11).
+            log.error("DeckClip: closing connection for \(peer.pid) due to send queue limit (count/bytes exceeded)")
+            close()
             return
         }
-        let message = UncheckedSendable(message)
         queue.async { [self] in
-            pendingWritesLock.withLock { pendingWrites = max(0, pendingWrites - 1) }
-            write(message.value)
+            pendingWritesLock.withLock {
+                pendingWrites = max(0, pendingWrites - 1)
+                pendingWriteBytes = max(0, pendingWriteBytes - bodySize)
+            }
+            writeEncodedBody(body, requestID: requestID)
         }
     }
 
@@ -178,17 +196,23 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
 
     private func write(_ message: [String: Any]) {
         guard source != nil else { return }
-        guard JSONSerialization.isValidJSONObject(message), var body = try? JSONSerialization.data(withJSONObject: message) else {
+        guard JSONSerialization.isValidJSONObject(message), let body = try? JSONSerialization.data(withJSONObject: message) else {
             log.error("DeckClip: cannot encode a reply")
             return end()
         }
+        writeEncodedBody(body, requestID: message["id"] as? UInt64)
+    }
+
+    private func writeEncodedBody(_ rawBody: Data, requestID: UInt64?) {
+        guard source != nil else { return }
+        var body = rawBody
         if case .open(let incoming, var outgoing) = state {
             if body.count > DeckClipFrame.maxSize - DeckClipFrameKey.macSize {
                 let refusal = DeckClipRefusal(code: "TOO_LARGE", message: "The answer is larger than deckclip can receive.")
-                guard let requestID = message["id"] as? UInt64,
+                guard let requestID,
                       let fallback = try? JSONSerialization.data(withJSONObject: Self.reply(requestID, refusal: refusal)) else {
-                    log.warn("DeckClip: dropping oversized event frame for \(peer.pid)")
-                    return
+                    log.error("DeckClip: closing connection for \(peer.pid) due to oversized event frame")
+                    return end()
                 }
                 body = fallback
             }

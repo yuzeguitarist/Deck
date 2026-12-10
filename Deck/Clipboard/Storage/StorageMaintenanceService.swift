@@ -89,8 +89,11 @@ actor StorageMaintenanceService {
     let snapshotDefaultsKey = "com.deck.storageMaintenance.snapshot"
     var cachedSnapshot: SnapshotMetadata?
     var stagedSnapshotId: String?
+    var activeRollbackSnapshotId: String?
+    var snapshotInvalidationGeneration: UInt64 = 0
+    var pendingSnapshotInvalidation = false
     var expiryTask: Task<Void, Never>?
-    private var isRunning = false {
+    var isRunning = false {
         didSet {
             let value = isRunning
             runningFlag.withLock { $0 = value }
@@ -152,7 +155,12 @@ actor StorageMaintenanceService {
         }
 
         isRunning = true
-        defer { isRunning = false }
+        defer {
+            isRunning = false
+            if pendingSnapshotInvalidation {
+                Task { await self.flushPendingSnapshotInvalidation() }
+            }
+        }
 
         let startedAt = Date()
         var warnings: [String] = []
@@ -222,6 +230,7 @@ actor StorageMaintenanceService {
         var didVacuum = false
 
         if !deleteIds.isEmpty {
+            let startInvalidationGeneration = snapshotInvalidationGeneration
             let snapshotDir = snapshotsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
             stagedSnapshotId = snapshotDir.lastPathComponent
             defer {
@@ -263,17 +272,25 @@ actor StorageMaintenanceService {
                 isSnapshotExpirySuspended = false
 
                 if let result {
-                    setActiveSnapshot(stagedSnapshot)
-                    snapshot = stagedSnapshot
                     deletedCount = result
                     deletedBlobPaths = snapshotBlobs.map(\.blobPath)
+                    if snapshotInvalidationGeneration == startInvalidationGeneration && !pendingSnapshotInvalidation {
+                        setActiveSnapshot(stagedSnapshot)
+                        snapshot = stagedSnapshot
+                    } else {
+                        clearSnapshotAndDeleteFiles(stagedSnapshot)
+                    }
                 } else {
-                    if let previousEncodedSnapshot {
-                        UserDefaults.standard.set(previousEncodedSnapshot, forKey: defaultsKey)
+                    if snapshotInvalidationGeneration == startInvalidationGeneration && !pendingSnapshotInvalidation {
+                        if let previousEncodedSnapshot {
+                            UserDefaults.standard.set(previousEncodedSnapshot, forKey: defaultsKey)
+                        } else {
+                            UserDefaults.standard.removeObject(forKey: defaultsKey)
+                        }
+                        resumeSnapshotExpiry()
                     } else {
                         UserDefaults.standard.removeObject(forKey: defaultsKey)
                     }
-                    resumeSnapshotExpiry()
                     await log.warn("Storage maintenance could not commit the deletion plan; keeping the previous rollback snapshot")
                 }
             } catch {
@@ -397,7 +414,14 @@ actor StorageMaintenanceService {
         }
 
         isRunning = true
-        defer { isRunning = false }
+        let rollbackInvalidationGeneration = snapshotInvalidationGeneration
+        defer {
+            activeRollbackSnapshotId = nil
+            isRunning = false
+            if pendingSnapshotInvalidation {
+                Task { await self.flushPendingSnapshotInvalidation() }
+            }
+        }
 
         let startedAt = Date()
         var warnings: [String] = []
@@ -435,8 +459,9 @@ actor StorageMaintenanceService {
             )
         }
 
+        activeRollbackSnapshotId = snapshot.id
         let currentSecurityMode = await MainActor.run { DeckUserDefaults.securityModeEnabled }
-        if snapshot.isEncrypted != currentSecurityMode {
+        if let recordedEncrypted = snapshot.isEncrypted, recordedEncrypted != currentSecurityMode {
             clearSnapshotAndDeleteFiles(snapshot)
             let finishedAt = Date()
             return Report(
@@ -506,10 +531,51 @@ actor StorageMaintenanceService {
             }
 
             let restoreDBPath = snapshot.snapshotDBCompressed ? tempDBURL.path : compressedDBURL.path
+            // For pre-1.4.8 snapshots without `isEncrypted`, verify every row in the decoded snapshot DB
+            // matches `currentSecurityMode` before restoring so valid 1.4.7 snapshots still work cleanly.
+            if snapshot.isEncrypted == nil,
+               !Self.snapshotDatabaseMatchesSecurityMode(atPath: restoreDBPath, expectedEncrypted: currentSecurityMode) {
+                clearSnapshotAndDeleteFiles(snapshot)
+                let finishedAt = Date()
+                return Report(
+                    action: .rollback,
+                    startedAt: startedAt,
+                    finishedAt: finishedAt,
+                    duration: finishedAt.timeIntervalSince(startedAt),
+                    retentionDays: currentRetentionDays,
+                    expiredCandidateCount: 0,
+                    missingFileCandidateCount: 0,
+                    brokenBlobCandidateCount: 0,
+                    deletedItemCount: 0,
+                    restoredItemCount: 0,
+                    deletedBlobFileCount: 0,
+                    orphanBlobFileCount: 0,
+                    orphanBlobBytesRemoved: 0,
+                    removedLogFileCount: 0,
+                    removedCacheFileCount: 0,
+                    cacheBytesRemoved: 0,
+                    storageBytesBefore: storageBefore,
+                    storageBytesAfter: Self.directorySize(at: storageDir),
+                    dbBytesBefore: dbBefore,
+                    dbBytesAfter: Self.fileSize(at: dbURL),
+                    walBytesBefore: walBefore,
+                    walBytesAfter: Self.fileSize(at: walURL),
+                    didWalCheckpoint: false,
+                    didOptimize: false,
+                    didVacuum: false,
+                    snapshot: nil,
+                    warnings: [NSLocalizedString("安全模式状态已更改，旧整理快照已自动失效。", comment: "Snapshot invalidated by security mode change")]
+                )
+            }
+
             guard let lease = await BlobStorage.acquireStagingLease(in: storageDir) else {
                 throw DeckSQLManager.ImportError.databaseUnavailable
             }
             defer { withExtendedLifetime(lease) {} }
+
+            guard snapshotInvalidationGeneration == rollbackInvalidationGeneration && !pendingSnapshotInvalidation else {
+                throw CancellationError()
+            }
 
             let blobsDir = storageDir.appendingPathComponent("Blobs", isDirectory: true)
             try? FileManager.default.createDirectory(at: blobsDir, withIntermediateDirectories: true)

@@ -51,14 +51,19 @@ final class AIToolService: @unchecked Sendable {
 
     private init() {}
 
+    struct RefusalKey: Hashable, Sendable {
+        let conversationID: UUID?
+        let callID: String
+    }
+
     /// Trust state of each chat since launch.
     var webTrust: [UUID: AIWebTrust] = [:]
-    /// Feedback given with a denial, by call id.
-    var refusals: [String: String] = [:]
+    /// Feedback given with a denial, scoped by conversation id and model call id.
+    var refusals: [RefusalKey: String] = [:]
 
-    func recordRefusal(_ reason: String, for callID: String) {
+    func recordRefusal(_ reason: String, for callID: String, conversationID: UUID? = nil) {
         stateLock.withLock {
-            refusals[callID] = reason
+            refusals[RefusalKey(conversationID: conversationID, callID: callID)] = reason
         }
     }
 
@@ -66,6 +71,7 @@ final class AIToolService: @unchecked Sendable {
         stateLock.withLock {
             webTrust.removeValue(forKey: conversationID)
             toolsAllowedInChat.removeValue(forKey: conversationID)
+            refusals = refusals.filter { $0.key.conversationID != conversationID }
         }
     }
 
@@ -86,7 +92,8 @@ final class AIToolService: @unchecked Sendable {
     func execute(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
         let result = await run(toolCall)
         await note(result)
-        let reason = stateLock.withLock { refusals.removeValue(forKey: toolCall.id) }
+        let refusalKey = RefusalKey(conversationID: currentExecutionContext?.conversationID, callID: toolCall.id)
+        let reason = stateLock.withLock { refusals.removeValue(forKey: refusalKey) }
         guard let reason, var fields = result.toolCall.result?.objectValue, fields["denied"] == .bool(true) else { return result }
         var call = result.toolCall
         fields["error"] = .string("The person did not allow this and said: \(reason)\nGo on as they say.")

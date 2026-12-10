@@ -67,6 +67,16 @@ struct ReceivedFilesTests {
         #expect(!received.isFile(folder + "/inner/a.mov", of: "clip"))
         #expect(!received.isFile(folder + "/../other/a.mov", of: "clip"))
         #expect(!received.isFile("/Users/example/Received/clip/a.mov", of: "clip"))
+
+        // Reject a symlinked clip directory redirecting into an external folder.
+        let outside = storage.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: received.root, withIntermediateDirectories: true)
+        let outsideFile = outside.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: outsideFile)
+        let symlinkedClipFolder = received.folder(of: "symlinkclip")
+        try FileManager.default.createSymbolicLink(at: symlinkedClipFolder, withDestinationURL: outside)
+        #expect(!received.isFile(symlinkedClipFolder.appendingPathComponent("secret.txt").path, of: "symlinkclip"))
     }
 
     @Test("Folders go with their clips, and old ones that no clip has go in a sweep")

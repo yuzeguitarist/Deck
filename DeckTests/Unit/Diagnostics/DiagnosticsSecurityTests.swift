@@ -40,16 +40,19 @@ struct DiagnosticsSecurityTests {
         let content = """
         [\(ts)] [ERROR] Failed reading /Users/example/Documents/secret.txt and file:///Users/username/Library/Deck
         [\(ts)] [WARNING] Upstream rejected Authorization: Bearer sk-live-secret1234567890
+        [\(ts)] [WARNING] Short token rejected Authorization: Bearer secret
         """
 
         let result = DiagnosticsLogSanitizer.filterAndSanitizeLines(content, from: from, to: now)
-        #expect(result.lines.count == 2)
+        #expect(result.lines.count == 3)
         #expect(!result.lines[0].contains("/Users/example"))
         #expect(!result.lines[0].contains("/Users/username"))
         #expect(result.lines[0].contains("~/Documents/secret.txt"))
         #expect(result.lines[0].contains("file://~/Library/Deck"))
         #expect(!result.lines[1].contains("sk-live-secret1234567890"))
         #expect(result.lines[1].contains("Bearer <redacted>"))
+        #expect(!result.lines[2].contains("secret"))
+        #expect(result.lines[2].contains("Bearer <redacted>"))
     }
 
     @Test("Caps retained lines to 200 most recent entries")

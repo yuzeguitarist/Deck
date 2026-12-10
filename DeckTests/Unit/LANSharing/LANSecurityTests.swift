@@ -428,4 +428,41 @@ struct LANSecurityTests {
 
         #expect(!received.isFile(link.path, of: "clip1"))
     }
+
+    @Test("LANArchivePolicy accepts negative compression ratio summary lines for incompressible media")
+    func archivePolicyAcceptsNegativeCompressionRatio() throws {
+        let negativeRatioListing = """
+        Archive:  /tmp/photos.zip
+        Zip file size: 500320 bytes, number of entries: 2
+        -rw-r--r--  2.1 unx   250000 bx   250060 defN 26-Dec-10 12:00 photo1.jpg
+        -rw-r--r--  2.1 unx   250000 bx   250060 defN 26-Dec-10 12:00 photo2.jpg
+        2 files, 500000 bytes uncompressed, 500120 bytes compressed:  -0.0%
+        """
+        let entries = try LANArchivePolicy.parseZipInfoLongListing(negativeRatioListing, wasTruncated: false)
+        #expect(entries.count == 2)
+        #expect(entries[0].normalizedPath == "photo1.jpg")
+        #expect(entries[1].normalizedPath == "photo2.jpg")
+    }
+
+    @Test("DeckOutboundNetworkPolicy blocks 6to4, Teredo, and network-specific NAT64 private IPv4 targets")
+    func outboundPolicyBlocksEmbeddedIPv6Translations() {
+        // 6to4 embedding 10.0.0.1 (2002:0a00:0001::1)
+        let sixToFourPrivate: [UInt8] = [0x20, 0x02, 10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(sixToFourPrivate))
+
+        // 6to4 embedding public 93.184.216.34 should not be blocked
+        let sixToFourPublic: [UInt8] = [0x20, 0x02, 93, 184, 216, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        #expect(!DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(sixToFourPublic))
+
+        // Teredo embedding 127.0.0.1 (bitwise inverted in bytes 12..15)
+        let teredoLoopback: [UInt8] = [0x20, 0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 127 ^ 0xff, 0 ^ 0xff, 0 ^ 0xff, 1 ^ 0xff]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(teredoLoopback))
+
+        // Custom network-specific NAT64 /96 prefix synthesizing 192.168.1.10 vs public 93.184.216.34
+        let customPrefix: [UInt8] = [0x20, 0x01, 0x0d, 0xb8, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        let nat64Private = customPrefix + [192, 168, 1, 10]
+        let nat64Public = customPrefix + [93, 184, 216, 34]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private, nat64Prefixes: [customPrefix]))
+        #expect(!DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Public, nat64Prefixes: [customPrefix]))
+    }
 }

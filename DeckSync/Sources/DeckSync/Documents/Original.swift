@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import Darwin
 public import Foundation
 
 /// The data of a clip that is too large for its record. A file is read a slice at a time and never as a whole.
@@ -31,10 +32,37 @@ final class OriginalReader {
         case .data(let data):
             (self.data, handle, size) = (data, nil, data.count)
         case .file(let url):
-            let handle = try FileHandle(forReadingFrom: url)
+            let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+            guard fd >= 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            var st = stat()
+            var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard fstat(fd, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  fcntl(fd, F_GETPATH, &pathBuf) == 0 else {
+                Darwin.close(fd)
+                throw CocoaError(.fileReadNoPermission)
+            }
+            let length = pathBuf.firstIndex(of: 0) ?? pathBuf.count
+            let openedPath = String(decoding: pathBuf[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            let expectedPath = Self.expectedCanonicalPath(for: url)
+            guard openedPath == expectedPath else {
+                Darwin.close(fd)
+                throw CocoaError(.fileReadNoPermission)
+            }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
             (data, self.handle) = (nil, handle)
-            size = Int(try handle.seekToEnd())
+            size = Int(st.st_size)
         }
+    }
+
+    private static func expectedCanonicalPath(for url: URL) -> String {
+        let standardized = url.standardizedFileURL.path
+        if standardized.hasPrefix("/var/") || standardized.hasPrefix("/tmp/") || standardized.hasPrefix("/etc/") {
+            return "/private" + standardized
+        }
+        return standardized
     }
 
     deinit { try? handle?.close() }

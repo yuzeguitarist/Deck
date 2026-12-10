@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import AppKit
 import Foundation
 import LocalAuthentication
 import CryptoKit
@@ -210,8 +211,40 @@ final class SecurityService {
     private let encryptionKeyLock = NSLock()
     private var cachedEncryptionKey: SymmetricKey?
     private var cachedEncryptionKeyLastAccess: Date?
-    
-    private init() {}
+    private var sessionLockObservers: [NSObjectProtocol] = []
+    private var distributedLockObserver: NSObjectProtocol?
+
+    private init() {
+        registerSessionLockObservers()
+    }
+
+    /// Immediately clears cached biometric auth and in-memory key material when macOS locks,
+    /// sleeps, or switches away from the active user session (CLI-16 / S03).
+    private func registerSessionLockObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let workspaceNotifications: [NSNotification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.willSleepNotification
+        ]
+        for name in workspaceNotifications {
+            let observer = workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.resetAuthentication()
+                }
+            }
+            sessionLockObservers.append(observer)
+        }
+        distributedLockObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.resetAuthentication()
+            }
+        }
+    }
 
     /// The key from the Keychain, off the main thread. Nil only when the Keychain has none; throws when it
     /// cannot be read now.

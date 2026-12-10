@@ -183,8 +183,11 @@ final class PasteQueueService: @unchecked Sendable {
         PasteQueueHUDController.shared.update()
     }
 
+    private var pasteDeliveryGeneration: UInt64 = 0
+
     func clearQueue() {
         cancelAutoExitIfNeeded()
+        pasteDeliveryGeneration &+= 1
         isPasteDeliveryInFlight = false
         pendingPasteNextCount = 0
         queue.removeAll()
@@ -233,10 +236,11 @@ final class PasteQueueService: @unchecked Sendable {
         }
         currentIndex += 1
         isPasteDeliveryInFlight = true
+        let generation = pasteDeliveryGeneration
 
         // Simulate Cmd+V from a separate event source so it does not clash with the user's keys.
-        simulatePaste { [weak self] in
-            guard let self else { return }
+        simulatePaste(generation: generation) { [weak self] in
+            guard let self, self.pasteDeliveryGeneration == generation else { return }
             self.isPasteDeliveryInFlight = false
             if self.pendingPasteNextCount > 0, self.isQueueMode {
                 self.pendingPasteNextCount -= 1
@@ -266,7 +270,7 @@ final class PasteQueueService: @unchecked Sendable {
         max(0, queue.count - currentIndex)
     }
 
-    private func simulatePaste(completion: @escaping @MainActor () -> Void) {
+    private func simulatePaste(generation: UInt64, completion: @escaping @MainActor () -> Void) {
         #if DEBUG
         // An isolated run does not type into the person's apps.
         if MemOptIsolation.isActive {
@@ -276,27 +280,38 @@ final class PasteQueueService: @unchecked Sendable {
         #endif
 
         guard AXIsProcessTrusted() else {
+            guard pasteDeliveryGeneration == generation else { return }
             runAppleScriptPaste()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, self.pasteDeliveryGeneration == generation else { return }
+                completion()
+            }
             return
         }
 
         // Use a separate event source so events do not clash with user input.
         // privateState keeps the events from mixing with the user's key state.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.pasteDeliveryGeneration == generation else { return }
             let source = CGEventSource(stateID: .privateState)
             source?.localEventsSuppressionInterval = 0.0
 
             guard let source else {
                 self.runAppleScriptPaste()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self, self.pasteDeliveryGeneration == generation else { return }
+                    completion()
+                }
                 return
             }
 
             guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
                   let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
                 self.runAppleScriptPaste()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self, self.pasteDeliveryGeneration == generation else { return }
+                    completion()
+                }
                 return
             }
 
@@ -307,9 +322,12 @@ final class PasteQueueService: @unchecked Sendable {
 
             // Delay keyUp slightly so the target app handles the keystroke correctly, then wait
             // briefly before releasing the pasteboard for the next queued item.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                 keyUp.post(tap: .cghidEventTap)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: completion)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+                    guard let self, self.pasteDeliveryGeneration == generation else { return }
+                    completion()
+                }
             }
         }
     }

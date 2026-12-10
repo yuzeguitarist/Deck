@@ -551,6 +551,15 @@ final class UpdateService {
             throw UpdateError.updateAssetNameMismatch(expected: expectedAssetName, got: latestHash.assetName)
         }
 
+        // Upgrade legacy 1.4.7 cached UpdateHashRecord entries that lacked `signatureDownloadURL`
+        // by refreshing release metadata for the same verified version/hash before downloading.
+        if update.signatureDownloadURL == nil {
+            let refreshed = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
+            try UpdateHashRecordStore.persist(update: refreshed)
+            availableUpdate = refreshed
+            return refreshed
+        }
+
         return update.withIntegrity(
             assetSHA256: latestHash.sha256,
             assetSize: latestHash.size ?? localRecord.size ?? update.assetSize,

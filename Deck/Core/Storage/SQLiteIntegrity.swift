@@ -103,9 +103,17 @@ nonisolated enum SQLiteIntegrity {
         return check(handle, maxErrors: maxErrors, isDerived: isDerived)
     }
 
-    /// Returns true only when the candidate backup file can be opened and has intact primary tables.
+    /// Returns true only when the candidate backup file can be opened, contains the primary
+    /// `ClipboardHistory` table, and has intact primary tables.
     static func isValidBackup(at url: URL, isDerived: (String) -> Bool) -> Bool {
-        switch check(at: url, isDerived: isDerived) {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(handle) }
+        guard rc == SQLITE_OK, let handle else { return false }
+        guard (try? strings(handle, "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'ClipboardHistory'")) == ["1"] else {
+            return false
+        }
+        switch check(handle, isDerived: isDerived) {
         case .ok, .derivedOnly:
             return true
         case .corrupt, .unavailable:

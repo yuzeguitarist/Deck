@@ -70,9 +70,12 @@ nonisolated enum StorageSecurityHelpers {
         guard busy == 0 else { return false }
         if logFrames < 0 || checkpointedFrames < 0 {
             let walPath = dbPath + "-wal"
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: walPath),
-                  let size = attrs[.size] as? Int64 else {
+            guard FileManager.default.fileExists(atPath: walPath) else {
                 return true
+            }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: walPath),
+                  let size = (attrs[.size] as? NSNumber)?.int64Value else {
+                return false
             }
             return size == 0
         }
@@ -97,6 +100,9 @@ nonisolated enum StorageSecurityHelpers {
         var hasDatabaseRollback = false
         var hasBlobsRollback = false
         var replacedDatabase = false
+        var replacedBlobs = false
+        var preservedDatabaseURL: URL?
+        var preservedBlobsURL: URL?
 
         if fileManager.fileExists(atPath: databaseRollbackURL.path) {
             try fileManager.removeItem(at: databaseRollbackURL)
@@ -119,13 +125,18 @@ nonisolated enum StorageSecurityHelpers {
             replacedDatabase = true
             if let stagedBlobsURL {
                 try fileManager.moveItem(at: stagedBlobsURL, to: blobsURL)
+                replacedBlobs = true
             }
             if let preservationURL {
                 if hasDatabaseRollback {
-                    try? fileManager.moveItem(at: databaseRollbackURL, to: preservationURL.appendingPathComponent(databaseURL.lastPathComponent))
+                    let target = preservationURL.appendingPathComponent(databaseURL.lastPathComponent)
+                    try fileManager.moveItem(at: databaseRollbackURL, to: target)
+                    preservedDatabaseURL = target
                 }
                 if hasBlobsRollback {
-                    try? fileManager.moveItem(at: blobsRollbackURL, to: preservationURL.appendingPathComponent(blobsURL.lastPathComponent))
+                    let target = preservationURL.appendingPathComponent(blobsURL.lastPathComponent)
+                    try fileManager.moveItem(at: blobsRollbackURL, to: target)
+                    preservedBlobsURL = target
                 }
             } else {
                 if hasDatabaseRollback, fileManager.fileExists(atPath: databaseRollbackURL.path) {
@@ -136,6 +147,15 @@ nonisolated enum StorageSecurityHelpers {
                 }
             }
         } catch {
+            if let preservedBlobsURL, fileManager.fileExists(atPath: preservedBlobsURL.path) {
+                try? fileManager.moveItem(at: preservedBlobsURL, to: blobsRollbackURL)
+            }
+            if let preservedDatabaseURL, fileManager.fileExists(atPath: preservedDatabaseURL.path) {
+                try? fileManager.moveItem(at: preservedDatabaseURL, to: databaseRollbackURL)
+            }
+            if replacedBlobs, fileManager.fileExists(atPath: blobsURL.path) {
+                try? fileManager.removeItem(at: blobsURL)
+            }
             if replacedDatabase, fileManager.fileExists(atPath: databaseURL.path) {
                 try? fileManager.removeItem(at: databaseURL)
             }

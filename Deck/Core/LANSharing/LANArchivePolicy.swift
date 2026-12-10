@@ -64,7 +64,7 @@ nonisolated enum LANArchivePolicy {
     }
 
     private static let summaryLinePattern = try? NSRegularExpression(
-        pattern: #"^\d+\s+files?,\s+\d+\s+bytes uncompressed,\s+\d+\s+bytes compressed:\s+[0-9.]+%$"#
+        pattern: #"^\d+\s+files?,\s+\d+\s+bytes uncompressed,\s+\d+\s+bytes compressed:\s+-?[0-9.]+%$"#
     )
 
     /// Parses `zipinfo -l` output strictly, failing closed on truncation, symlinks, or unparseable lines.

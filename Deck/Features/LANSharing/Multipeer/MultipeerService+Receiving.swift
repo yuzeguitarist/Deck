@@ -26,22 +26,18 @@ extension MultipeerService: MCSessionDelegate {
                     refreshConnectedPeersMenuCache()
                 }
 
-                // Only remember peers after cryptographic Ed25519 identity proof (N03).
-                if let verifiedKey = verifiedIdentityPublicKeys[peerID] {
-                    let securityModeActive = DeckUserDefaults.securityModeEnabled
-                        || (peerMetadata[peerID]?.isSecurityModeEnabled ?? false)
-                    if !securityModeActive {
-                        rememberTrustedPeer(peerID, verifiedPublicKey: verifiedKey)
-                    }
-                } else {
-                    let pinnedKey = rememberedPeer(forDeviceId: peerMetadata[peerID]?.deviceId)?.identityPublicKey
-                    sendIdentityChallenge(to: peerID, expectedPublicKey: pinnedKey ?? peerMetadata[peerID]?.identityPublicKey)
-                }
+                // Always require a live post-connect Ed25519 identity challenge over MCSession before
+                // marking `verifiedIdentityPublicKeys[peerID]` (N03).
+                let expectedKey = expectedPinnedIdentityKeys.removeValue(forKey: peerID)
+                    ?? rememberedPeer(forDeviceId: peerMetadata[peerID]?.deviceId)?.identityPublicKey
+                    ?? peerMetadata[peerID]?.identityPublicKey
+                sendIdentityChallenge(to: peerID, expectedPublicKey: expectedKey)
 
                 log.info("Connected to \(peerID.displayName)")
                 applyDiscoveryState()
 
             case .notConnected:
+                sessionGeneration &+= 1
                 cancelPendingAutoReconnect(for: peerID)
                 connectingPeers.remove(peerID)
                 let wasConnected = connectedPeers.contains(where: { $0.id == peerID })
@@ -51,6 +47,7 @@ extension MultipeerService: MCSessionDelegate {
                     replayTracker.reset(sessionId: oldKeys.sessionId)
                 }
                 verifiedIdentityPublicKeys.removeValue(forKey: peerID)
+                expectedPinnedIdentityKeys.removeValue(forKey: peerID)
                 pendingIdentityChallenges.removeValue(forKey: peerID)
 
                 if activeVerificationPeerID == peerID || waitingCodePeerID == peerID {
@@ -111,7 +108,7 @@ extension MultipeerService: MCSessionDelegate {
         service.payloadQueue.async { [weak service, peerBox] in
             let decoded = Self.decodeIncomingPayload(data: data, snapshot: snapshot, replayTracker: replayTracker)
             Task { @MainActor [weak service, peerBox] in
-                service?.deliverDecodedIncoming(decoded, from: peerBox.value)
+                service?.deliverDecodedIncoming(decoded, snapshot: snapshot, from: peerBox.value)
                 UnfinishedWork.end()
             }
         }
@@ -122,6 +119,7 @@ extension MultipeerService: MCSessionDelegate {
     private struct IncomingSecuritySnapshot: Sendable {
         let requiresEncryption: Bool
         let sessionKeys: LANProtocolV3.MultipeerSessionKeys?
+        let generation: UInt64
     }
 
     private struct DecodedItemPayload: Sendable {
@@ -157,7 +155,22 @@ extension MultipeerService: MCSessionDelegate {
             ?? false
         let requiresEncryption = DeckUserDefaults.securityModeEnabled || peerSecurityEnabled
         let sessionKeys = peerSessionKeys[peerID]
-        return IncomingSecuritySnapshot(requiresEncryption: requiresEncryption, sessionKeys: sessionKeys)
+        return IncomingSecuritySnapshot(
+            requiresEncryption: requiresEncryption,
+            sessionKeys: sessionKeys,
+            generation: sessionGeneration
+        )
+    }
+
+    private func isSnapshotStillCurrent(_ snapshot: IncomingSecuritySnapshot, for peerID: MCPeerID) -> Bool {
+        guard connectedPeers.contains(where: { $0.id == peerID }),
+              sessionGeneration == snapshot.generation else {
+            return false
+        }
+        if DeckUserDefaults.securityModeEnabled && !snapshot.requiresEncryption {
+            return false
+        }
+        return peerSessionKeys[peerID]?.sessionId == snapshot.sessionKeys?.sessionId
     }
 
     private enum ProcessResourceResult: Sendable {
@@ -198,6 +211,9 @@ extension MultipeerService: MCSessionDelegate {
             case .archive:
                 let archiveSourceURL: URL
                 if manifest.isEncrypted {
+                    guard resourceSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                        return .failure("Encrypted Multipeer archive (\(resourceSize) bytes) exceeds in-memory limit")
+                    }
                     guard let sessionKeys = snapshot.sessionKeys else {
                         return .failure("Missing verified session keys for encrypted archive")
                     }
@@ -262,6 +278,9 @@ extension MultipeerService: MCSessionDelegate {
                 guard PasteboardType(manifest.pasteboardType) != .fileURL else {
                     return .failure("Rejected non-archive fileURL payload")
                 }
+                guard resourceSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                    return .failure("Received Multipeer data resource (\(resourceSize) bytes) exceeds in-memory limit")
+                }
 
                 var data = try Data(contentsOf: resourceURL, options: [.mappedIfSafe])
                 if manifest.isEncrypted {
@@ -314,16 +333,19 @@ extension MultipeerService: MCSessionDelegate {
         }
     }
 
-    private func deliverDecodedIncoming(_ decoded: IncomingDecodedPayload, from peerID: MCPeerID) {
+    private func deliverDecodedIncoming(_ decoded: IncomingDecodedPayload, snapshot: IncomingSecuritySnapshot, from peerID: MCPeerID) {
         let peerDevice = discoveredPeers.first(where: { $0.id == peerID }) ?? PeerDevice(id: peerID)
         switch decoded {
         case .control(let message):
+            guard connectedPeers.contains(where: { $0.id == peerID }) else { return }
             handleControlMessage(message, from: peerID)
 
         case .manifest(let manifest):
+            guard isSnapshotStillCurrent(snapshot, for: peerID) else { return }
             handleIncomingResourceManifest(manifest, from: peerID)
 
         case .item(let payload):
+            guard isSnapshotStillCurrent(snapshot, for: peerID) else { return }
             let pasteboardType = PasteboardType(payload.type)
             guard pasteboardType != .fileURL else { return }
             let item = ClipboardItem(
@@ -349,6 +371,7 @@ extension MultipeerService: MCSessionDelegate {
             onDataReceived?(item, peerDevice)
 
         case .group(let group):
+            guard isSnapshotStillCurrent(snapshot, for: peerID) else { return }
             var receivedItems: [ClipboardItem] = []
             receivedItems.reserveCapacity(group.items.count)
 
@@ -625,6 +648,10 @@ extension MultipeerService: MCSessionDelegate {
             Task { @MainActor [weak service, peerDeviceBox] in
                 defer { UnfinishedWork.end() }
                 guard let service else { return }
+                guard service.isSnapshotStillCurrent(snapshot, for: peerDeviceBox.value.id) else {
+                    log.debug("Multipeer: dropped stale decoded resource \(resourceName) after session change")
+                    return
+                }
                 switch result {
                 case .success(let payload):
                     let pasteboardType = PasteboardType(payload.type)

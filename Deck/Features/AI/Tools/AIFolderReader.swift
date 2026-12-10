@@ -96,7 +96,8 @@ nonisolated struct AIFolderReader: Sendable {
                 return true
             }
             current = current.appendingPathComponent(component)
-            if (try? current.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true {
+            let values = try? current.resourceValues(forKeys: [.isPackageKey, .isHiddenKey])
+            if values?.isHidden == true || values?.isPackage == true {
                 return true
             }
         }

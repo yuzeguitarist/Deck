@@ -59,7 +59,7 @@ extension DeckDataStore {
         return await sqlManager.count(typeFilter: typeFilter)
     }
 
-    func updateItemTagById(id: Int64, tagId: Int) async {
+    func updateItemTagById(id: Int64, tagId: Int, cancelAutoDeletion: Bool = true) async {
         if let index = items.firstIndex(where: { $0.id == id }) {
             if tagId == DeckTag.importantTagId && items[index].isTemporary {
                 await log.warn("updateItemTagById: skip important tag for temporary item id=\(id)")
@@ -71,7 +71,7 @@ extension DeckDataStore {
             items[index].tagId = tagId
         }
 
-        if tagId != -1 {
+        if cancelAutoDeletion && tagId != -1 {
             SmartRuleService.shared.cancelAutoDeletion(itemId: id)
         }
     }

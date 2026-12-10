@@ -500,11 +500,13 @@ extension MultipeerService: MCNearbyServiceAdvertiserDelegate {
             }
 
             // Auto-accept ONLY after verifying a fresh Ed25519 signature from a pinned remembered peer (N03 / D05).
+            // Defer populating `verifiedIdentityPublicKeys` until the post-connect `id_challenge_v3` completes
+            // over the live MCSession so a replayed invitation context cannot authenticate an attacker session.
             if let verifiedKey = verifyRememberedInvitation(rawContext: rawContext, metadata: peerMetadata[peerID]) {
                 if let session = ensureSession() {
-                    verifiedIdentityPublicKeys[peerID] = verifiedKey
+                    expectedPinnedIdentityKeys[peerID] = verifiedKey
                     invitationHandlerBox.value(true, session)
-                    log.info("Auto-accepted cryptographically verified remembered peer \(peerID.displayName) (protocol v\(peerCompatibility.remoteProtocolVersion))")
+                    log.info("Auto-accepted signed invitation from remembered peer \(peerID.displayName) (awaiting live identity proof)")
                 } else {
                     invitationHandlerBox.value(false, nil)
                     log.warn("Rejected auto-accepted invitation from \(peerID.displayName): session unavailable")

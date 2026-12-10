@@ -30,6 +30,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private let lock = NSLock()
     private var lineBuffer = AgentLineBuffer()
     private var errorTail = Data()
+    private var launchIdentity: ProcessTree.ProcessIdentity?
+    private var ownedProcessGroup: pid_t?
     private var exit: Exit?
     private var exitWaiters: [CheckedContinuation<Exit, Never>] = []
 
@@ -80,6 +82,14 @@ nonisolated final class AgentProcess: @unchecked Sendable {
             linesContinuation.finish()
             throw error
         }
+        let root = process.processIdentifier
+        let ownGroup = getpgrp()
+        let isolatedGroup: pid_t? = (root > 0 && setpgid(root, root) == 0 && getpgid(root) == root && root != ownGroup) ? root : nil
+        let identity = ProcessTree.identity(of: root)
+        lock.withLock {
+            launchIdentity = identity
+            ownedProcessGroup = isolatedGroup
+        }
         Self.live.insert(self)
     }
 
@@ -101,27 +111,45 @@ nonisolated final class AgentProcess: @unchecked Sendable {
 
     /// Asks the agent and every process it started to end, and forces them after `grace` seconds.
     func stop(grace: TimeInterval = 3) {
-        let root = process.processIdentifier
-        guard root > 0 else { return }
-        let rootIdentity = ProcessTree.identity(of: root)
-        let snapshotDescendants = ProcessTree.descendantIdentities(of: root)
-        guard process.isRunning || !snapshotDescendants.isEmpty else { return }
+        let (rootIdentity, ownedGroup) = lock.withLock { (launchIdentity, ownedProcessGroup) }
+        guard let rootIdentity else { return }
+        let rootMatches = ProcessTree.identity(of: rootIdentity.pid) == rootIdentity
+        var snapshotDescendants: [ProcessTree.ProcessIdentity] = rootMatches
+            ? ProcessTree.descendantIdentities(of: rootIdentity.pid)
+            : []
+        if let ownedGroup {
+            for member in ProcessTree.processGroupMembers(pgid: ownedGroup, notStartedBefore: rootIdentity)
+            where member != rootIdentity && !snapshotDescendants.contains(member) {
+                snapshotDescendants.append(member)
+            }
+        }
+        guard rootMatches || !snapshotDescendants.isEmpty else { return }
         for target in snapshotDescendants.reversed() {
             ProcessTree.signalIfSameProcess(target, SIGTERM)
         }
-        if let rootIdentity {
+        if rootMatches {
             ProcessTree.signalIfSameProcess(rootIdentity, SIGTERM)
         }
-        // Always enforce SIGKILL on surviving descendants even if the root exited before `grace` (CLI-15),
-        // verifying start timestamps to prevent PID-reuse kills.
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) { [weak self] in
-            if self?.process.isRunning == true, let rootIdentity {
-                ProcessTree.signal(root: root, SIGKILL)
-                ProcessTree.signalIfSameProcess(rootIdentity, SIGKILL)
+        // Always enforce SIGKILL on surviving descendants (including helpers spawned during shutdown)
+        // using launch-time/process-group identities so PID reuse can never kill an unrelated process (CLI-15).
+        let capturedDescendants = snapshotDescendants
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) {
+            var targets = capturedDescendants
+            if ProcessTree.identity(of: rootIdentity.pid) == rootIdentity {
+                for child in ProcessTree.descendantIdentities(of: rootIdentity.pid) where !targets.contains(child) {
+                    targets.append(child)
+                }
             }
-            for target in snapshotDescendants.reversed() {
+            if let ownedGroup {
+                for member in ProcessTree.processGroupMembers(pgid: ownedGroup, notStartedBefore: rootIdentity)
+                where member != rootIdentity && !targets.contains(member) {
+                    targets.append(member)
+                }
+            }
+            for target in targets.reversed() {
                 ProcessTree.signalIfSameProcess(target, SIGKILL)
             }
+            ProcessTree.signalIfSameProcess(rootIdentity, SIGKILL)
         }
     }
 
@@ -164,7 +192,7 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     /// Stops every agent still running, for when Deck quits.
     static func stopAll() {
         for agent in live.all() {
-            ProcessTree.signal(root: agent.processIdentifier, SIGTERM)
+            agent.stop(grace: 1)
         }
     }
 
@@ -174,13 +202,25 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         if chunk.isEmpty {
             output.fileHandleForReading.readabilityHandler = nil
             let last = lock.withLock { lineBuffer.finish() }
-            if let last { linesContinuation.yield(last) }
+            if let last { _ = linesContinuation.yield(last) }
             linesContinuation.finish()
             return
         }
         let lines = lock.withLock { lineBuffer.append(chunk) }
         for line in lines {
-            linesContinuation.yield(line)
+            if case .dropped = linesContinuation.yield(line) {
+                output.fileHandleForReading.readabilityHandler = nil
+                let note = Data("\n[Deck] Agent stdout line buffer overflowed; stopping agent.\n".utf8)
+                lock.withLock {
+                    errorTail.append(note)
+                    if errorTail.count > Self.errorTailLimit {
+                        errorTail = Data(errorTail.suffix(Self.errorTailLimit))
+                    }
+                }
+                linesContinuation.finish()
+                stop(grace: 0.5)
+                return
+            }
         }
     }
 
@@ -264,6 +304,32 @@ nonisolated enum ProcessTree {
 
     static func descendantIdentities(of root: pid_t) -> [ProcessIdentity] {
         descendants(of: root).compactMap(identity(of:))
+    }
+
+    /// Returns identities of live processes belonging to `pgid` that started at or after `root`.
+    static func processGroupMembers(pgid: pid_t, notStartedBefore root: ProcessIdentity) -> [ProcessIdentity] {
+        guard pgid > 0 else { return [] }
+        let capacity = Int(proc_listallpids(nil, 0)) + 64
+        guard capacity > 64 else { return [] }
+        var pids = [pid_t](repeating: 0, count: capacity)
+        let count = Int(proc_listallpids(&pids, Int32(capacity * MemoryLayout<pid_t>.size)))
+        guard count > 0 else { return [] }
+        var members: [ProcessIdentity] = []
+        for pid in pids.prefix(count) where pid > 0 {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+                  pid_t(info.pbi_pgid) == pgid else { continue }
+            let startedAtOrAfter = info.pbi_start_tvsec > root.startSeconds
+                || (info.pbi_start_tvsec == root.startSeconds && info.pbi_start_tvusec >= root.startMicroseconds)
+            guard startedAtOrAfter else { continue }
+            members.append(ProcessIdentity(
+                pid: pid,
+                startSeconds: info.pbi_start_tvsec,
+                startMicroseconds: info.pbi_start_tvusec
+            ))
+        }
+        return members
     }
 
     /// The parent of `pid`, its parent and so on, nearest first.

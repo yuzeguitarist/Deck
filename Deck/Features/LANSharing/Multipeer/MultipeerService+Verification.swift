@@ -59,6 +59,13 @@ extension MultipeerService {
     }
 
     func handleVerifyCommitV3(_ message: [String: String], from peerID: MCPeerID) {
+        guard connectedPeers.contains(where: { $0.id == peerID }) else {
+            return
+        }
+        if let cooldownUntil = pairingCommitCooldownUntil[peerID], cooldownUntil > Date() {
+            sendControlMessage(["type": "verify_failed_v3", "reason": "rate_limited"], to: peerID)
+            return
+        }
         guard !isWaitingForCode,
               incomingPairing == nil,
               waitingCodePeerID == nil,
@@ -99,7 +106,9 @@ extension MultipeerService {
             receiverNonce: receiverNonce
         )
         waitingCodePeerID = peerID
-        setupVerificationTimeout()
+        // Use a short 10s window while waiting for `verify_reveal_v3` so a stalled commit cannot
+        // squat on the single pairing slot for 60s.
+        setupVerificationTimeout(seconds: 10, cooldownPeerID: peerID)
 
         let challenge: [String: String] = [
             "type": "verify_challenge_v3",
@@ -219,6 +228,7 @@ extension MultipeerService {
             incomingPairing = nil
             isWaitingForCode = false
             waitingCodePeerID = nil
+            pairingCommitCooldownUntil[peerID] = Date().addingTimeInterval(15)
             sendControlMessage(["type": "verify_failed_v3", "reason": "invalid_reveal"], to: peerID)
             onVerificationFailed?()
             return
@@ -233,6 +243,8 @@ extension MultipeerService {
         state.derivedSessionKeys = derived.sessionKeys
         incomingPairing = state
         isWaitingForCode = true
+        // Escalate to the full human SAS display timeout now that the commit-reveal succeeded.
+        setupVerificationTimeout(seconds: verificationTimeout)
         onCodeRequired?(derived.sasCode)
     }
 
@@ -316,6 +328,7 @@ extension MultipeerService {
         if let oldKeys = peerSessionKeys[peerID] {
             replayTracker.reset(sessionId: oldKeys.sessionId)
         }
+        sessionGeneration &+= 1
         peerSessionKeys[peerID] = sessionKeys
         replayTracker.reset(sessionId: sessionKeys.sessionId)
         verifiedIdentityPublicKeys[peerID] = state.senderIdentityPublicKey
@@ -364,6 +377,7 @@ extension MultipeerService {
         if let oldKeys = peerSessionKeys[peerID] {
             replayTracker.reset(sessionId: oldKeys.sessionId)
         }
+        sessionGeneration &+= 1
         peerSessionKeys[peerID] = sessionKeys
         replayTracker.reset(sessionId: sessionKeys.sessionId)
         verifiedIdentityPublicKeys[peerID] = peerIdPub
@@ -543,11 +557,15 @@ extension MultipeerService {
         }
     }
 
-    func setupVerificationTimeout() {
+    func setupVerificationTimeout(seconds: TimeInterval? = nil, cooldownPeerID: MCPeerID? = nil) {
         verificationTimeoutTask?.cancel()
+        let timeoutSeconds = seconds ?? verificationTimeout
         verificationTimeoutTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(self?.verificationTimeout ?? 60) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds) * 1_000_000_000)
             guard !Task.isCancelled else { return }
+            if let cooldownPeerID {
+                self?.pairingCommitCooldownUntil[cooldownPeerID] = Date().addingTimeInterval(15)
+            }
             self?.cancelVerification()
             await log.warn("Multipeer v3 pairing verification timed out")
         }

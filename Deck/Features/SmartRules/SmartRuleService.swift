@@ -275,6 +275,7 @@ final class SmartRuleService {
         }
         let isSensitiveItem = item.tagId == 999
             || actions.contains(where: { if case .markSensitive = $0 { return true }; return false })
+        let hasAutoDeleteAction = actions.contains(where: { if case .autoDelete = $0 { return true }; return false })
         for action in actions {
             switch action {
             case .addTag(let tagName):
@@ -293,7 +294,12 @@ final class SmartRuleService {
                     UnfinishedWork.begin()
                     Task {
                         defer { UnfinishedWork.end() }
-                        await DeckDataStore.shared.updateItemTagById(id: itemId, tagId: 999)
+                        // Preserve rule-scheduled auto-deletion when the same rule also marks the item sensitive.
+                        await DeckDataStore.shared.updateItemTagById(
+                            id: itemId,
+                            tagId: 999,
+                            cancelAutoDeletion: !hasAutoDeleteAction
+                        )
                     }
                 }
                 

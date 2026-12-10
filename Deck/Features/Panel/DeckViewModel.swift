@@ -771,7 +771,9 @@ final class DeckViewModel {
             for _ in 0..<40 where !app.isActive && !app.isTerminated {
                 try? await Task.sleep(for: .milliseconds(20))
             }
-            guard !app.isTerminated && app.isActive else {
+            guard !app.isTerminated,
+                  app.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
                 NSSound.beep()
                 return
             }

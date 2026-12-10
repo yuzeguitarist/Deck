@@ -106,8 +106,10 @@ store_diagnostics_token() {
 store_update_signing_key() {
   local key_file="deck-update-signing-PRIVATE.pem"
   if [[ ! -f "$key_file" ]]; then
+    local openssl_bin
+    openssl_bin="$(python3 -c 'import sys; sys.path.insert(0, "scripts/release"); import sign_update; print(sign_update.find_openssl())')"
     umask 077
-    openssl genpkey -algorithm ED25519 -out "$key_file"
+    "$openssl_bin" genpkey -algorithm ED25519 -out "$key_file"
     chmod 600 "$key_file"
     echo "Generated $key_file (gitignored). Back it up securely and update the pinned public key in UpdateReleaseSignature.swift and scripts/release/sign_update.py."
   fi

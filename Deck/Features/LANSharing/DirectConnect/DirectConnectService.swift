@@ -50,6 +50,7 @@ final class DirectConnectService {
     let bufferStore: ReceiveBufferStore
     nonisolated let streamStore: StreamStore
     nonisolated let activeConnectionRegistry: ActiveConnectionRegistry
+    @ObservationIgnored private var idleStreamSweepTimer: DispatchSourceTimer?
 
     struct PendingServerHandshake {
         let sessionId: Data
@@ -118,7 +119,7 @@ final class DirectConnectService {
         activeConnectionRegistry.clearAll()
         connectionIdentifiers.removeAll()
         connectionOutboundStartedAt.removeAll()
-        outboundConnectEpoch.removeAll()
+        outboundConnectEpoch = outboundConnectEpoch.mapValues { $0 &+ 1 }
         connectionRoles.removeAll()
         authenticatedConnections.removeAll()
         sessionKeysByIP.removeAll()
@@ -207,6 +208,7 @@ final class DirectConnectService {
             listener.newConnectionHandler = Self.makeNewConnectionHandler(for: self)
 
             listener.start(queue: ioQueue)
+            startIdleStreamSweepTimer()
             isListening = true
             await log.info("DirectConnect: Started listening on port \(boundPort)")
 
@@ -295,6 +297,7 @@ final class DirectConnectService {
 
 
     func stop() {
+        stopIdleStreamSweepTimer()
         listener?.cancel()
         listener = nil
         listeningPort = nil
@@ -308,7 +311,7 @@ final class DirectConnectService {
         activeConnectionRegistry.clearAll()
         connectionIdentifiers.removeAll()
         connectionOutboundStartedAt.removeAll()
-        outboundConnectEpoch.removeAll()
+        outboundConnectEpoch = outboundConnectEpoch.mapValues { $0 &+ 1 }
         connectionRoles.removeAll()
         authenticatedConnections.removeAll()
         sessionKeysByIP.removeAll()
@@ -538,7 +541,7 @@ final class DirectConnectService {
         if let connectionId = connectionIdentifiers[ipAddress],
            let role = connectionRoles[ipAddress] {
             let peerName = manualPeers.first(where: { $0.ipAddress == ipAddress })?.displayName ?? ipAddress
-            activeConnectionRegistry.set(
+            let needsDrain = activeConnectionRegistry.promoteToAuthenticated(
                 ActiveConnectionContext(
                     connectionId: connectionId,
                     role: role,
@@ -549,6 +552,9 @@ final class DirectConnectService {
                 ),
                 for: ipAddress
             )
+            if needsDrain {
+                Self.schedulePreAuthDrain(service: self, ipAddress: ipAddress, connectionId: connectionId)
+            }
         }
         if let index = manualPeers.firstIndex(where: { $0.ipAddress == ipAddress }) {
             manualPeers[index].isConnected = true
@@ -680,6 +686,42 @@ final class DirectConnectService {
 
             if !isComplete {
                 self.setupReceive(on: connection, from: capturedIP, connectionId: connectionId)
+            }
+        }
+    }
+
+    private func startIdleStreamSweepTimer() {
+        stopIdleStreamSweepTimer()
+        idleStreamSweepTimer = Self.makeIdleStreamSweepTimer(streamStore: streamStore, queue: ioQueue)
+    }
+
+    private func stopIdleStreamSweepTimer() {
+        idleStreamSweepTimer?.cancel()
+        idleStreamSweepTimer = nil
+    }
+
+    private nonisolated static func makeIdleStreamSweepTimer(
+        streamStore: StreamStore,
+        queue: DispatchQueue
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5))
+        timer.setEventHandler {
+            streamStore.sweepIdleStreams()
+        }
+        timer.resume()
+        return timer
+    }
+
+    private nonisolated static func schedulePreAuthDrain(
+        service: DirectConnectService,
+        ipAddress: String,
+        connectionId: ObjectIdentifier
+    ) {
+        service.ioQueue.async { [weak service] in
+            guard let service else { return }
+            while let frame = service.activeConnectionRegistry.popNextDrainedPreAuthFrame(id: connectionId, for: ipAddress) {
+                service.handleMessageData(frame, from: ipAddress, connectionId: connectionId, fromPreAuthDrain: true)
             }
         }
     }

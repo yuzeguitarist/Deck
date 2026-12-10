@@ -391,10 +391,12 @@ extension DeckSQLManager {
         }
     }
 
-    func dropVecTables() {
+    @discardableResult
+    func dropVecTables() -> Bool {
         syncOnDBQueue {
-            guard let db = db else { return }
+            guard let db = db else { return false }
             let tables = listVecTables()
+            var succeeded = true
             for name in tables {
                 do {
                     if let dimension = vecDimension(from: name) {
@@ -408,10 +410,12 @@ extension DeckSQLManager {
                     }
                     try db.run("DROP TABLE IF EXISTS \(name)")
                 } catch {
-                    log.debug("Failed to drop vec table \(name): \(error.localizedDescription)")
+                    succeeded = false
+                    log.error("Failed to drop vec table \(name): \(error.localizedDescription)")
                 }
             }
             resetVecRuntimeState()
+            return succeeded
         }
     }
 

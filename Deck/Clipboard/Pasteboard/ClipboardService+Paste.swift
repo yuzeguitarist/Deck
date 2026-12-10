@@ -528,8 +528,47 @@ extension ClipboardService {
         }
     }
 
+    /// Writes `text` to the general pasteboard transactionally: captures existing pasteboard
+    /// representations beforehand and restores them if `setString` fails so the user's clipboard is never lost.
+    func writeStringTransactionally(_ text: String) -> Bool {
+        let pasteboard = NSPasteboard.general
+        let previousSnapshots: [[(NSPasteboard.PasteboardType, Data)]] = (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in
+                guard let data = item.data(forType: type) else { return nil }
+                return (type, data)
+            }
+        }
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) {
+            return true
+        }
+        if !previousSnapshots.isEmpty {
+            pasteboard.clearContents()
+            let restoredItems: [NSPasteboardItem] = previousSnapshots.compactMap { pairs in
+                guard !pairs.isEmpty else { return nil }
+                let item = NSPasteboardItem()
+                for (type, data) in pairs {
+                    item.setData(data, forType: type)
+                }
+                return item
+            }
+            if !restoredItems.isEmpty {
+                pasteboard.writeObjects(restoredItems)
+            }
+        }
+        return false
+    }
+
     func simulatePaste(item: ClipboardItem? = nil, targetApplication: NSRunningApplication? = nil) {
         guard AXIsProcessTrusted() else { return }
+        if let targetApplication {
+            guard !targetApplication.isTerminated,
+                  targetApplication.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApplication.processIdentifier else {
+                NSSound.beep()
+                return
+            }
+        }
         
         let shortcut = simulatedPasteShortcut(
             for: item ?? lastPastedItem,
@@ -538,17 +577,36 @@ extension ClipboardService {
         let source = CGEventSource(stateID: .combinedSessionState)
 
         guard let source else {
+            if let targetApplication,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                NSSound.beep()
+                return
+            }
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
+            if let targetApplication,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                NSSound.beep()
+                return
+            }
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
 
         keyDown.flags = shortcut.eventFlags
         keyUp.flags = shortcut.eventFlags
+
+        // Final focus check immediately before posting Cmd+V to minimize focus-stealing race windows (CL-02).
+        if let targetApplication,
+           targetApplication.isTerminated
+            || !targetApplication.isActive
+            || NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+            NSSound.beep()
+            return
+        }
 
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)

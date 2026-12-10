@@ -1,8 +1,17 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 
 nonisolated enum DeckOutboundNetworkPolicy {
+    private struct NAT64Cache {
+        var prefixes: [[UInt8]] = []
+        var fetchedAt: TimeInterval = -.infinity
+    }
+
+    private static let nat64Cache = OSAllocatedUnfairLock(initialState: NAT64Cache())
+    private static let nat64CacheTTL: TimeInterval = 60
+
     static func rejectionReason(for url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
@@ -104,6 +113,12 @@ nonisolated enum DeckOutboundNetworkPolicy {
 
     private static func isBlockedIPv6(_ address: in6_addr) -> Bool {
         let bytes = withUnsafeBytes(of: address) { Array($0) }
+        return isBlockedIPv6Bytes(bytes, nat64Prefixes: activeNAT64Prefixes())
+    }
+
+    /// Evaluates IPv6 address bytes against local/reserved ranges, well-known and network-specific
+    /// RFC 7050 NAT64 `/96` prefixes, IPv4-mapped/translated addresses, 6to4, and Teredo.
+    static func isBlockedIPv6Bytes(_ bytes: [UInt8], nat64Prefixes: [[UInt8]] = []) -> Bool {
         guard bytes.count == 16 else { return true }
 
         let isUnspecified = bytes.allSatisfy { $0 == 0 }
@@ -116,6 +131,23 @@ nonisolated enum DeckOutboundNetworkPolicy {
         if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b {
             return true
         }
+        // Network-specific NAT64 /96 prefixes discovered via RFC 7050 (ipv4only.arpa).
+        for prefix in nat64Prefixes where prefix.count == 12 {
+            if bytes.prefix(12).elementsEqual(prefix) {
+                let ipv4 = ipv4Address(from: bytes[12], bytes[13], bytes[14], bytes[15])
+                if isBlockedIPv4(ipv4) { return true }
+            }
+        }
+        // 6to4 (2002::/16) embeds the IPv4 address in bytes 2...5.
+        if bytes[0] == 0x20 && bytes[1] == 0x02 {
+            let ipv4 = ipv4Address(from: bytes[2], bytes[3], bytes[4], bytes[5])
+            if isBlockedIPv4(ipv4) { return true }
+        }
+        // Teredo (2001:0000::/32) embeds the bitwise-inverted client IPv4 address in bytes 12...15.
+        if bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00 {
+            let ipv4 = ipv4Address(from: bytes[12] ^ 0xff, bytes[13] ^ 0xff, bytes[14] ^ 0xff, bytes[15] ^ 0xff)
+            if isBlockedIPv4(ipv4) { return true }
+        }
         // IPv4-translated (::ffff:0:0:0/96) and IPv4-mapped (::ffff:0:0/96) prefixes.
         let isIPv4Translated = bytes[0..<8].allSatisfy { $0 == 0 }
             && bytes[8] == 0xff
@@ -123,25 +155,68 @@ nonisolated enum DeckOutboundNetworkPolicy {
             && bytes[10] == 0x00
             && bytes[11] == 0x00
         if isIPv4Translated {
-            let value = (UInt32(bytes[12]) << 24)
-                | (UInt32(bytes[13]) << 16)
-                | (UInt32(bytes[14]) << 8)
-                | UInt32(bytes[15])
-            return isBlockedIPv4(in_addr(s_addr: value.bigEndian))
+            return isBlockedIPv4(ipv4Address(from: bytes[12], bytes[13], bytes[14], bytes[15]))
         }
 
         let isIPv4Mapped = bytes[0..<10].allSatisfy { $0 == 0 }
             && bytes[10] == 0xff
             && bytes[11] == 0xff
         if isIPv4Mapped {
-            let value = (UInt32(bytes[12]) << 24)
-                | (UInt32(bytes[13]) << 16)
-                | (UInt32(bytes[14]) << 8)
-                | UInt32(bytes[15])
-            let ipv4 = in_addr(s_addr: value.bigEndian)
-            return isBlockedIPv4(ipv4)
+            return isBlockedIPv4(ipv4Address(from: bytes[12], bytes[13], bytes[14], bytes[15]))
         }
 
         return false
+    }
+
+    private static func ipv4Address(from b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> in_addr {
+        let value = (UInt32(b0) << 24)
+            | (UInt32(b1) << 16)
+            | (UInt32(b2) << 8)
+            | UInt32(b3)
+        return in_addr(s_addr: value.bigEndian)
+    }
+
+    /// Discovers any active network-specific NAT64 `/96` prefix via RFC 7050 (`ipv4only.arpa`).
+    private static func activeNAT64Prefixes() -> [[UInt8]] {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = nat64Cache.withLock({ state -> [[UInt8]]? in
+            now - state.fetchedAt < nat64CacheTTL ? state.prefixes : nil
+        }) {
+            return cached
+        }
+
+        var hints = addrinfo()
+        hints.ai_family = AF_INET6
+        hints.ai_socktype = SOCK_STREAM
+        hints.ai_flags = AI_ADDRCONFIG
+
+        var results: UnsafeMutablePointer<addrinfo>?
+        var discovered: [[UInt8]] = []
+        if getaddrinfo("ipv4only.arpa", nil, &hints, &results) == 0, let first = results {
+            defer { freeaddrinfo(first) }
+            var pointer: UnsafeMutablePointer<addrinfo>? = first
+            while let current = pointer {
+                defer { pointer = current.pointee.ai_next }
+                guard let addr = current.pointee.ai_addr, Int32(addr.pointee.sa_family) == AF_INET6 else { continue }
+                let bytes = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { ptr in
+                    withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
+                }
+                guard bytes.count == 16 else { continue }
+                let tail = Array(bytes[12..<16])
+                if tail == [192, 0, 0, 170] || tail == [192, 0, 0, 171] {
+                    let prefix = Array(bytes[0..<12])
+                    if !discovered.contains(prefix) {
+                        discovered.append(prefix)
+                    }
+                }
+            }
+        }
+
+        let snapshot = discovered
+        nat64Cache.withLock { state in
+            state.prefixes = snapshot
+            state.fetchedAt = now
+        }
+        return snapshot
     }
 }

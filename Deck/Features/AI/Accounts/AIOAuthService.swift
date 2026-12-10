@@ -51,6 +51,10 @@ final class AIOAuthService {
 
         if let keychainData = readKeychainDataLocked(),
            let decoded = decodeTokens(from: keychainData) {
+            // Retry removing any leftover legacy 1.4.7 plaintext auth.json once Keychain holds the tokens (AI-07).
+            if fileManager.fileExists(atPath: tokenFileURL.path) {
+                try? fileManager.removeItem(at: tokenFileURL)
+            }
             return decoded
         }
 
@@ -95,7 +99,8 @@ final class AIOAuthService {
         }
 
         // Prefer macOS Keychain (matching Codex keyring security). If Keychain is unavailable,
-        // fall back to an atomic 0600 file write without ever storing OPENAI_API_KEY (AI-05/AI-07).
+        // remove any stale Keychain item before falling back to an atomic 0600 file so an older
+        // Keychain entry can never shadow the newly written fallback file (AI-05/AI-07).
         if writeKeychainDataLocked(data) {
             if fileManager.fileExists(atPath: tokenFileURL.path) {
                 try? fileManager.removeItem(at: tokenFileURL)
@@ -103,6 +108,11 @@ final class AIOAuthService {
             return true
         }
 
+        deleteKeychainDataLocked()
+        if readKeychainDataLocked() != nil {
+            AppLogger.shared.error("AIOAuthService: refusing fallback write because a stale Keychain token record could not be removed")
+            return false
+        }
         return writeSecureFallbackFileLocked(data)
     }
 
@@ -345,27 +355,23 @@ final class AIOAuthService {
     }
 
     func logout() {
-        let inFlightRefresh: Task<String, Error>? = lock.withLock {
+        let (inFlightRefresh, legacyDerivedKey): (Task<String, Error>?, String?) = lock.withLock {
             authEpoch &+= 1
             let active = refreshing
             refreshing = nil
-            return active
+            let legacyKey = readExistingLegacyDerivedAPIKeyLocked()
+            deleteKeychainDataLocked()
+            if fileManager.fileExists(atPath: tokenFileURL.path) {
+                try? fileManager.removeItem(at: tokenFileURL)
+            }
+            return (active, legacyKey)
         }
         inFlightRefresh?.cancel()
         cancelCurrentLogin()
-        removeLegacyDerivedAPIKey()
-        clearTokens()
-    }
-
-    /// Removes a legacy 1.4.7 ChatGPT-derived OpenAI API key on logout only when it matches
-    /// the key recorded in either the migrated Keychain OAuth record or a legacy `auth.json`.
-    /// User-entered `.openaiAPI` keys are never touched.
-    private func removeLegacyDerivedAPIKey() {
-        guard let key = lock.withLock({ readExistingLegacyDerivedAPIKeyLocked() }),
-              AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == key else {
-            return
+        if let legacyDerivedKey,
+           AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == legacyDerivedKey {
+            AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
         }
-        AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
     }
 
     func cancelCurrentLogin() {
@@ -382,6 +388,7 @@ final class AIOAuthService {
         allowManualBrowserFallback: Bool = false
     ) async throws -> AIOAuthBrowserLoginStart {
         try beginLoginGate()
+        let loginEpoch = lock.withLock { authEpoch }
 
         let state = Self.randomURLSafeToken(byteCount: 32)
         let pkce = Self.generatePKCEPair()
@@ -418,7 +425,6 @@ final class AIOAuthService {
             }
 
             let service = self
-            let loginEpoch = lock.withLock { authEpoch }
             let loginTask = Task<AIOAuthTokens, Error> {
                 let finalResult: Result<AIOAuthTokens, AIOAuthError>
 

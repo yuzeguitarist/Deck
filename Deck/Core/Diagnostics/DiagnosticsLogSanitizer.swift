@@ -112,7 +112,7 @@ nonisolated enum DiagnosticsLogSanitizer {
                 tokenEnd = text.index(after: tokenEnd)
             }
             let tokenLength = text.distance(from: range.upperBound, to: tokenEnd)
-            if tokenLength >= 8 {
+            if tokenLength > 0 {
                 output.append("<redacted>")
                 cursor = tokenEnd
             } else {
