@@ -53,7 +53,7 @@ extension ClipboardService {
 
         // 3 & 4. String-based checks (avoid pulling the pasteboard string twice)
         if DeckUserDefaults.ignoreBankCardNumbers || DeckUserDefaults.ignoreIdentityNumbers,
-           let string = pasteboard.string(forType: .string) {
+           let string = pasteboard.string(forType: .string)?.inNativeStorage {
             if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(string) {
                 log.debug("Detected bank card number, skipping")
                 return true
@@ -75,7 +75,10 @@ extension ClipboardService {
     /// Whether the string is a bank card number (Luhn check)
     private func isBankCardNumber(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 64 else { return false }
+        // No more than 64 characters, without counting those of a long text.
+        guard !trimmed.isEmpty, trimmed.index(trimmed.startIndex, offsetBy: 65, limitedBy: trimmed.endIndex) == nil else {
+            return false
+        }
 
         // Single-pass extraction to avoid multiple string allocations on every clipboard change.
         // Only allow digits, spaces, and hyphens; anything else invalidates.

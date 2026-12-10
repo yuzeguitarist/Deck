@@ -122,6 +122,10 @@ writes a picture of the panel for a scene file, and `history-strip` checks that 
 card of the history strip keeps the state of its own item. A scenario that needs more
 settings names them when they are missing.
 
+`Info.plist` sets `MallocSpaceEfficient=1` for a copy that LaunchServices starts, which makes
+the allocator give memory back as soon as it is free. A binary started directly has it only
+with that variable in its environment, and memory is measured with it.
+
 `settings` and `ai-chat` open the settings window and the chat window and fail when a
 page, a menu or a state of the chat is wrong. They save files under the home folder, so
 they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they

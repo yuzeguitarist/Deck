@@ -8,6 +8,9 @@ enum DeckApp {
     private static let delegate = AppDelegate()
 
     static func main() {
+        // Info.plist asks the allocator to give memory back as soon as it is free, as it does on iOS. It has
+        // read that by now, and the processes Deck starts keep their own way.
+        unsetenv("MallocSpaceEfficient")
         LaunchedExecutable.record()
         // The same executable recognizes text for the app in a process of its own.
         if CommandLine.arguments.dropFirst().first == OCRWorker.argument { OCRWorker.run() }

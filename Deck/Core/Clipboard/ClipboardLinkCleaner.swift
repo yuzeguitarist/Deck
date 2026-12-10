@@ -46,7 +46,7 @@ enum ClipboardLinkCleaner {
 
         let types = item.types
         let url = types.contains(.URL) ? item.string(forType: .URL) : nil
-        let text = types.contains(.string) ? item.string(forType: .string) : nil
+        let text = types.contains(.string) ? item.string(forType: .string)?.inNativeStorage : nil
         guard !types.contains(.URL) || url != nil,
               !types.contains(.string) || text != nil,
               let candidate = url ?? text else { return false }
