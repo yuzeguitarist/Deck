@@ -221,7 +221,11 @@ final class TemplatePayloadStore {
         return Self.plainBundleMagic + encoded
     }
 
-    private func decodeStoredBundle(_ raw: Data, using key: SymmetricKey?) throws -> (data: Data, previewData: Data?, searchText: String) {
+    private func decodeStoredBundle(
+        _ raw: Data,
+        using key: SymmetricKey?,
+        allowPlaintext: Bool
+    ) throws -> (data: Data, previewData: Data?, searchText: String) {
         if raw.starts(with: Self.encryptedBundleMagic) {
             guard let key else { throw TemplatePayloadStoreError.decryptionFailed }
             let cipher = Data(raw.dropFirst(Self.encryptedBundleMagic.count))
@@ -232,6 +236,7 @@ final class TemplatePayloadStore {
             return decoded
         }
         if raw.starts(with: Self.plainBundleMagic) {
+            guard allowPlaintext else { throw TemplatePayloadStoreError.decryptionFailed }
             let plain = Data(raw.dropFirst(Self.plainBundleMagic.count))
             guard let decoded = Self.decodeBundle(plain) else {
                 throw TemplatePayloadStoreError.decryptionFailed
@@ -339,6 +344,7 @@ final class TemplatePayloadStore {
         ioLock.lock()
         defer { ioLock.unlock() }
 
+        let expectsEncrypted = decryptionKey != nil || (useSecurityModeDefault && DeckUserDefaults.securityModeEnabled)
         let key: SymmetricKey? = if let decryptionKey {
             decryptionKey
         } else if useSecurityModeDefault && DeckUserDefaults.securityModeEnabled {
@@ -350,7 +356,7 @@ final class TemplatePayloadStore {
         let bURL = bundleURL(for: id)
         if fileManager.fileExists(atPath: bURL.path) {
             guard let rawBundle = try? Data(contentsOf: bURL),
-                  let decoded = try? decodeStoredBundle(rawBundle, using: key) else {
+                  let decoded = try? decodeStoredBundle(rawBundle, using: key, allowPlaintext: !expectsEncrypted) else {
                 return nil
             }
             return decoded
@@ -419,6 +425,7 @@ final class TemplatePayloadStore {
             let target: URL
             let temp: URL
             let existingRaw: Data?
+            let legacyOriginals: [(url: URL, raw: Data)]
         }
 
         // Phase 1: read, decrypt, re-encode, and stage every bundle as a temp file before mutating live files.
@@ -427,31 +434,38 @@ final class TemplatePayloadStore {
             for idx in indices {
                 let bURL = bundleURL(for: idx.id)
                 let dURL = dataURL(for: idx.id)
+                let pURL = previewURL(for: idx.id)
+                let mURL = metaURL(for: idx.id)
 
                 let decoded: (data: Data, previewData: Data?, searchText: String)
                 let existingRaw: Data?
+                var legacyOriginals: [(url: URL, raw: Data)] = []
 
                 if fileManager.fileExists(atPath: bURL.path) {
                     let raw = try Data(contentsOf: bURL)
-                    decoded = try decodeStoredBundle(raw, using: key)
+                    decoded = try decodeStoredBundle(raw, using: key, allowPlaintext: true)
                     existingRaw = raw
+                    for legacyURL in [dURL, pURL, mURL] where fileManager.fileExists(atPath: legacyURL.path) {
+                        legacyOriginals.append((legacyURL, try Data(contentsOf: legacyURL)))
+                    }
                 } else if fileManager.fileExists(atPath: dURL.path) {
                     let rawData = try Data(contentsOf: dURL)
+                    legacyOriginals.append((dURL, rawData))
                     let plainData = try decryptLegacyBytes(rawData, using: key)
 
                     var plainPreview: Data?
-                    let pURL = previewURL(for: idx.id)
                     if fileManager.fileExists(atPath: pURL.path) {
                         let rawPrev = try Data(contentsOf: pURL)
+                        legacyOriginals.append((pURL, rawPrev))
                         if !rawPrev.isEmpty {
                             plainPreview = try decryptLegacyBytes(rawPrev, using: key)
                         }
                     }
 
                     let plainSearchText: String
-                    let mURL = metaURL(for: idx.id)
                     if fileManager.fileExists(atPath: mURL.path) {
                         let rawMeta = try Data(contentsOf: mURL)
+                        legacyOriginals.append((mURL, rawMeta))
                         let decryptedMeta = try decryptLegacyBytes(rawMeta, using: key)
                         guard let text = String(data: decryptedMeta, encoding: .utf8) else {
                             throw TemplatePayloadStoreError.decryptionFailed
@@ -476,7 +490,15 @@ final class TemplatePayloadStore {
                     using: key
                 )
                 let tmp = try writeStagedTemp(wire, for: bURL, tag: runTag)
-                staged.append(StagedMigration(id: idx.id, target: bURL, temp: tmp, existingRaw: existingRaw))
+                staged.append(
+                    StagedMigration(
+                        id: idx.id,
+                        target: bURL,
+                        temp: tmp,
+                        existingRaw: existingRaw,
+                        legacyOriginals: legacyOriginals
+                    )
+                )
             }
         } catch {
             log.error("TemplatePayloadStore: failed staging template migration: \(error.localizedDescription)")
@@ -484,6 +506,20 @@ final class TemplatePayloadStore {
                 _ = removeFileVerified(item.temp)
             }
             return nil
+        }
+
+        func rollbackSwapped(_ swappedEntries: [StagedMigration]) {
+            for entry in swappedEntries.reversed() {
+                if let existingRaw = entry.existingRaw {
+                    do {
+                        try atomicWrite(existingRaw, to: entry.target)
+                    } catch {
+                        log.error("TemplatePayloadStore: rollback restore failed for \(entry.id): \(error.localizedDescription)")
+                    }
+                } else {
+                    _ = removeFileVerified(entry.target)
+                }
+            }
         }
 
         // Phase 2: atomically swap each staged bundle into place without writing on-disk backup files.
@@ -499,17 +535,7 @@ final class TemplatePayloadStore {
             }
         } catch {
             log.error("TemplatePayloadStore: failed swapping migrated templates: \(error.localizedDescription); rolling back")
-            for entry in swapped.reversed() {
-                if let existingRaw = entry.existingRaw {
-                    do {
-                        try atomicWrite(existingRaw, to: entry.target)
-                    } catch {
-                        log.error("TemplatePayloadStore: rollback restore failed for \(entry.id): \(error.localizedDescription)")
-                    }
-                } else {
-                    _ = removeFileVerified(entry.target)
-                }
-            }
+            rollbackSwapped(swapped)
             for entry in staged {
                 _ = removeFileVerified(entry.temp)
             }
@@ -517,18 +543,41 @@ final class TemplatePayloadStore {
         }
 
         // Phase 3: verified cleanup of superseded legacy 1.4.7 split files.
+        // When enabling Security Mode, fail closed and roll back if any plaintext legacy file cannot be removed.
+        var removedLegacy: [(url: URL, raw: Data)] = []
+        var legacyCleanupFailed = false
         for entry in swapped {
-            _ = removeLegacyFiles(for: entry.id)
+            for legacy in entry.legacyOriginals {
+                if removeFileVerified(legacy.url) {
+                    removedLegacy.append(legacy)
+                } else {
+                    legacyCleanupFailed = true
+                }
+            }
+        }
+        if encrypt && legacyCleanupFailed {
+            log.error("TemplatePayloadStore: failed to remove legacy plaintext template files; rolling back encryption migration")
+            for legacy in removedLegacy {
+                do {
+                    try atomicWrite(legacy.raw, to: legacy.url)
+                } catch {
+                    log.error("TemplatePayloadStore: failed to restore legacy file \(legacy.url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            rollbackSwapped(swapped)
+            return nil
         }
         return resolvedSearchTexts
     }
 
-    func deletePayload(for id: UUID) {
+    @discardableResult
+    func deletePayload(for id: UUID) -> Bool {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        _ = removeFileVerified(bundleURL(for: id))
-        _ = removeLegacyFiles(for: id)
+        let removedBundle = removeFileVerified(bundleURL(for: id))
+        let removedLegacy = removeLegacyFiles(for: id)
+        return removedBundle && removedLegacy
     }
 }
 

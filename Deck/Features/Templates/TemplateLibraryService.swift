@@ -226,17 +226,30 @@ final class TemplateLibraryService {
         log.debug("TemplateLibrary: Updated library '\(libraries[index].name)'")
     }
 
-    /// Deletes a library (including all its items and related trigger bindings)
-    func deleteLibrary(_ library: TemplateLibrary) {
+    /// Deletes a library (including all its items and related trigger bindings).
+    @discardableResult
+    func deleteLibrary(_ library: TemplateLibrary) -> Bool {
         guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
             log.warn("TemplateLibrary: refused deleteLibrary while encryption migration is in progress")
-            return
+            return false
         }
+        var deletedItemIDs = Set<UUID>()
+        var failedCount = 0
         for item in items where item.libraryId == library.id {
-            TemplatePayloadStore.shared.deletePayload(for: item.id)
+            if TemplatePayloadStore.shared.deletePayload(for: item.id) {
+                deletedItemIDs.insert(item.id)
+            } else {
+                failedCount += 1
+            }
         }
-        items.removeAll { $0.libraryId == library.id }
-        persistItemIndicesOnly()
+        if !deletedItemIDs.isEmpty {
+            items.removeAll { deletedItemIDs.contains($0.id) }
+            persistItemIndicesOnly()
+        }
+        guard failedCount == 0 else {
+            log.error("TemplateLibrary: refused to remove library '\(library.name)' because \(failedCount) item payload(s) could not be deleted")
+            return false
+        }
 
         libraries.removeAll { $0.id == library.id }
         saveLibraries()
@@ -246,6 +259,7 @@ final class TemplateLibraryService {
         DeckUserDefaults.cursorAssistantTemplateBindings = bindings
 
         log.info("TemplateLibrary: Deleted library '\(library.name)' and its items")
+        return true
     }
 
     // MARK: - Item Management
@@ -377,15 +391,20 @@ final class TemplateLibraryService {
         persistItemIndicesOnly()
     }
 
-    func removeItem(_ item: TemplateItem) {
+    @discardableResult
+    func removeItem(_ item: TemplateItem) -> Bool {
         guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
             log.warn("TemplateLibrary: refused removeItem while encryption migration is in progress")
-            return
+            return false
         }
-        TemplatePayloadStore.shared.deletePayload(for: item.id)
+        guard TemplatePayloadStore.shared.deletePayload(for: item.id) else {
+            log.error("TemplateLibrary: failed to remove payload on disk for item \(item.id); keeping index intact")
+            return false
+        }
         items.removeAll { $0.id == item.id }
         persistItemIndicesOnly()
         log.debug("TemplateLibrary: Removed item from library")
+        return true
     }
 
     func moveItem(_ item: TemplateItem, to library: TemplateLibrary) {
