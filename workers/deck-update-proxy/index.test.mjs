@@ -112,29 +112,50 @@ function limiterStorage(initial = {}) {
   return { storage, entries, alarm: () => alarm };
 }
 
-test("the counts of past days are deleted when a day ends", async () => {
+// 16:00 UTC is midnight in Beijing, where the proxy's day ends.
+const midnight = Date.UTC(2026, 0, 1, 16);
+const count = (limiter, ip, more = {}) => limiter.fetch(new Request("https://rate-limiter/check", {
+  method: "POST",
+  body: JSON.stringify({ ip, bucket: "dmg", max: 5, ...more }),
+}));
+
+test("the counts of past days are deleted when a day ends", async (t) => {
   const { RateLimiter } = await import("./index.js");
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1000 });
   const stale = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`d:2020-01-01:dmg:198.51.100.${i}`, 1]));
   const { storage, entries, alarm } = limiterStorage(stale);
   const limiter = new RateLimiter({ storage }, {});
-  const expiresAt = Math.floor(Date.now() / 1000) + 600;
 
-  const response = await limiter.fetch(new Request("https://rate-limiter/check", {
-    method: "POST",
-    body: JSON.stringify({ ip: "203.0.113.7", bucket: "dmg", max: 5, day, expiresAt }),
-  }));
-  assert.deepEqual(await response.json(), { allowed: true, remaining: 4, limit: 5, reset: expiresAt });
-  assert.equal(alarm(), expiresAt * 1000);
+  const response = await count(limiter, "203.0.113.7");
+  assert.deepEqual(await response.json(), { allowed: true, remaining: 4, limit: 5, reset: midnight / 1000 });
+  assert.equal(alarm(), midnight);
 
   await limiter.alarm();
-  assert.deepEqual([...entries.keys()], [`d:${day}:dmg:203.0.113.7`]);
-  assert.ok(alarm() > Date.now());
+  assert.deepEqual([...entries.keys()], ["d:2026-01-01:dmg:203.0.113.7"]);
+  assert.equal(alarm(), midnight);
 
-  entries.clear();
-  entries.set("d:2020-01-02:dmg:203.0.113.7", 2);
+  t.mock.timers.setTime(midnight);
   await storage.setAlarm(null);
   await limiter.alarm();
   assert.equal(entries.size, 0);
   assert.equal(alarm(), null);
+});
+
+test("a download sent before midnight and counted after the clean-up leaves no count of the past day", async (t) => {
+  const { RateLimiter } = await import("./index.js");
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1000 });
+  const { storage, entries, alarm } = limiterStorage();
+  const limiter = new RateLimiter({ storage }, {});
+
+  await count(limiter, "203.0.113.7");
+  t.mock.timers.setTime(midnight + 1000);
+  await count(limiter, "203.0.113.8");
+  await limiter.alarm();
+  assert.deepEqual([...entries.keys()], ["d:2026-01-02:dmg:203.0.113.8"]);
+  assert.equal(alarm(), midnight + 24 * 3600 * 1000);
+
+  // what the Worker of an older deployment sent along: the day and its end as it saw them
+  const late = await count(limiter, "203.0.113.9", { day: "2026-01-01", expiresAt: midnight / 1000 });
+  assert.equal((await late.json()).reset, midnight / 1000 + 24 * 3600);
+  assert.deepEqual([...entries.keys()].sort(), ["d:2026-01-02:dmg:203.0.113.8", "d:2026-01-02:dmg:203.0.113.9"]);
 });
