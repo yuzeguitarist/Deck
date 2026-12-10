@@ -206,8 +206,11 @@ extension AppDelegate: NSApplicationDelegate {
         _ = ContextAwareService.shared
 
         // What was copied while the previous process handed over is recorded now.
-        if let changeCount = ProcessRenewal.takePreviousChangeCount() {
-            ClipboardService.shared.changeCount = changeCount
+        if let state = ProcessRenewal.takePreviousClipboardState() {
+            ClipboardService.shared.changeCount = state.changeCount
+            if state.isUniversalClipboardUnrecorded {
+                ClipboardService.shared.universalClipboardUnrecorded = state.changeCount
+            }
         }
         ClipboardService.shared.startListening()
         // While the displays sleep the pasteboard is polled without the event bridge, as the previous process did.

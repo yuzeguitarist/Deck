@@ -17,6 +17,35 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         case failed
     }
 
+    private final class WorkerSession {
+        let id: ObjectIdentifier
+        let process: Process
+        var input: FileHandle?
+        let output: FileHandle
+        var frames = OCRWorkerMessage.Frames()
+        var deadlineWork: DispatchWorkItem?
+        var ending: DispatchWorkItem?
+
+        init(process: Process, input: FileHandle, output: FileHandle) {
+            self.id = ObjectIdentifier(process)
+            self.process = process
+            self.input = input
+            self.output = output
+        }
+
+        func cancelTimers() {
+            deadlineWork?.cancel()
+            deadlineWork = nil
+            ending?.cancel()
+            ending = nil
+        }
+
+        func closeInput() {
+            if let input { try? input.close() }
+            input = nil
+        }
+    }
+
     private static let lifetime: TimeInterval = 30
     /// A picture the worker has not answered by then fails, and the worker is ended.
     private static let deadline: TimeInterval = 120
@@ -25,32 +54,28 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     /// State lives on `queue`; writes go through `writing`, so that a large picture never holds up answers.
     private let queue = DispatchQueue(label: "deck.ocr.worker", qos: .utility)
     private let writing = DispatchQueue(label: "deck.ocr.worker.write", qos: .utility)
-    private var process: Process?
-    private var input: FileHandle?
-    private var output: FileHandle?
-    private var frames = OCRWorkerMessage.Frames()
-    /// What each worker still has to answer, by the worker that was asked.
+    /// Currently accepting new requests.
+    private var activeSession: WorkerSession?
+    /// All live or draining worker sessions keyed by `ObjectIdentifier(process)` so stdout chunks never mix across workers.
+    private var sessions: [ObjectIdentifier: WorkerSession] = [:]
+    /// What each worker still has to answer, by request id.
     private var waiting: [UInt32: (worker: ObjectIdentifier, completion: @Sendable (Answer) -> Void)] = [:]
-    /// Workers that were ended because they did not answer in time.
-    private var abandoned: Set<ObjectIdentifier> = []
     private var nextID: UInt32 = 0
-    private var ending: DispatchWorkItem?
-    private var deadlineWork: DispatchWorkItem?
 
     func recognize(
         _ source: OCRRecognizer.Source, settings: OCRRecognizer.Settings,
         completion: @escaping @Sendable (Answer) -> Void
     ) {
         queue.async { [self] in
-            ending?.cancel()
-            ending = nil
-            guard let input = startIfNeeded(), let worker = process else {
+            guard let session = startIfNeeded(), let input = session.input else {
                 completion(.unavailable)
                 return
             }
+            session.ending?.cancel()
+            session.ending = nil
             nextID &+= 1
             let id = nextID
-            let workerID = ObjectIdentifier(worker)
+            let workerID = session.id
             waiting[id] = (workerID, completion)
             let frame = OCRWorkerMessage.encode(OCRWorkerMessage.Request(id: id, settings: settings, source: source))
             writing.async { [weak self] in
@@ -58,17 +83,19 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
                     try input.write(contentsOf: frame)
                 } catch {
                     guard let self else { return }
-                    self.queue.async { self.finish(input) }
+                    self.queue.async { self.finish(input, on: workerID) }
                 }
             }
-            if deadlineWork == nil {
-                armDeadlineIfNeeded()
+            if session.deadlineWork == nil {
+                armDeadlineIfNeeded(for: session)
             }
         }
     }
 
-    private func startIfNeeded() -> FileHandle? {
-        if let input, process?.isRunning == true { return input }
+    private func startIfNeeded() -> WorkerSession? {
+        if let activeSession, activeSession.input != nil, activeSession.process.isRunning {
+            return activeSession
+        }
         // An update put in place while Deck runs would not understand this version, or not be a worker.
         guard LaunchedExecutable.isUnchanged, let executable = Bundle.main.executableURL else { return nil }
         let process = Process()
@@ -83,11 +110,12 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         process.standardOutput = fromWorker
         process.standardError = FileHandle.nullDevice
         let output = fromWorker.fileHandleForReading
+        let workerID = ObjectIdentifier(process)
         output.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil }
             guard let self else { return }
-            self.queue.async { self.received(data) }
+            self.queue.async { self.received(data, from: workerID) }
         }
         process.terminationHandler = { [weak self] ended in
             guard let self else { return }
@@ -99,82 +127,107 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
             output.readabilityHandler = nil
             return nil
         }
-        self.process = process
-        self.input = toWorker.fileHandleForWriting
-        self.output = output
-        frames = OCRWorkerMessage.Frames()
-        return self.input
+        let session = WorkerSession(process: process, input: toWorker.fileHandleForWriting, output: output)
+        sessions[workerID] = session
+        activeSession = session
+        return session
     }
 
-    private func received(_ data: Data) {
-        guard !data.isEmpty else { return }
-        frames.append(data)
-        while let frame = frames.next() {
+    private func received(_ data: Data, from workerID: ObjectIdentifier) {
+        guard !data.isEmpty, let session = sessions[workerID] else { return }
+        session.frames.append(data)
+        while let frame = session.frames.next() {
             guard let response = OCRWorkerMessage.decodeResponse(frame),
-                  let entry = waiting.removeValue(forKey: response.id) else { continue }
+                  let entry = waiting[response.id], entry.worker == workerID else { continue }
+            waiting.removeValue(forKey: response.id)
             entry.completion(.recognized(response.outcome))
         }
         // Reset the head-of-line deadline after each response so queued pictures do not eat into the next one's budget.
-        armDeadlineIfNeeded()
-        if waiting.isEmpty, process != nil {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.waiting.isEmpty, let input = self.input else { return }
-                self.finish(input)
-            }
-            ending?.cancel()
-            ending = work
-            queue.asyncAfter(deadline: .now() + Self.lifetime, execute: work)
-        }
+        armDeadlineIfNeeded(for: session)
+        scheduleIdleShutdownIfNeeded(for: session)
     }
 
-    /// Arms a deadline for the oldest unanswered request on the active worker.
-    private func armDeadlineIfNeeded() {
-        deadlineWork?.cancel()
-        deadlineWork = nil
-        guard let process else { return }
-        let workerID = ObjectIdentifier(process)
-        guard let oldest = waiting.filter({ $0.value.worker == workerID }).min(by: { $0.key < $1.key }) else { return }
+    private func scheduleIdleShutdownIfNeeded(for session: WorkerSession) {
+        guard activeSession === session, !hasWaitingRequests(for: session.id), session.input != nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            self?.expire(oldest.key, of: workerID)
+            guard let self, let current = self.sessions[session.id],
+                  !self.hasWaitingRequests(for: session.id), let input = current.input else { return }
+            self.finish(input, on: session.id)
         }
-        deadlineWork = work
+        session.ending?.cancel()
+        session.ending = work
+        queue.asyncAfter(deadline: .now() + Self.lifetime, execute: work)
+    }
+
+    private func hasWaitingRequests(for workerID: ObjectIdentifier) -> Bool {
+        waiting.values.contains { $0.worker == workerID }
+    }
+
+    /// Arms a deadline for the oldest unanswered request on `session`.
+    private func armDeadlineIfNeeded(for session: WorkerSession) {
+        session.deadlineWork?.cancel()
+        session.deadlineWork = nil
+        guard let oldest = waiting.filter({ $0.value.worker == session.id }).min(by: { $0.key < $1.key }) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.expire(oldest.key, of: session.id)
+        }
+        session.deadlineWork = work
         queue.asyncAfter(deadline: .now() + Self.deadline, execute: work)
     }
 
-    /// Ends a worker that has not answered `id` in time.
-    private func expire(_ id: UInt32, of worker: ObjectIdentifier) {
-        guard waiting[id]?.worker == worker, let process, ObjectIdentifier(process) == worker else { return }
-        abandoned.insert(worker)
+    /// Settles the timed-out request immediately, detaches the worker, lets queued requests fall back, and terminates the worker.
+    private func expire(_ id: UInt32, of workerID: ObjectIdentifier) {
+        guard let entry = waiting[id], entry.worker == workerID, let session = sessions[workerID] else { return }
+        waiting.removeValue(forKey: id)
+        session.cancelTimers()
+        if activeSession === session { activeSession = nil }
+        session.closeInput()
+        session.output.readabilityHandler = nil
+
+        let remaining = waiting.filter { $0.value.worker == workerID }.sorted { $0.key < $1.key }
+        for (otherID, _) in remaining { waiting.removeValue(forKey: otherID) }
+
+        let process = session.process
+        let pid = process.processIdentifier
         process.terminate()
+        if pid > 0 {
+            queue.asyncAfter(deadline: .now() + 1) {
+                if process.isRunning { kill(pid, SIGKILL) }
+            }
+        }
+
+        entry.completion(.failed)
+        for (_, other) in remaining {
+            other.completion(.unavailable)
+        }
     }
 
     /// Closing the worker's input ends it once it has answered everything.
-    private func finish(_ handle: FileHandle) {
-        guard handle === input else { return }
-        try? handle.close()
-        input = nil
+    private func finish(_ handle: FileHandle, on workerID: ObjectIdentifier) {
+        guard let session = sessions[workerID], session.input === handle else { return }
+        session.closeInput()
+        if activeSession === session { activeSession = nil }
     }
 
     private func ended(_ ended: Process) {
-        let worker = ObjectIdentifier(ended)
-        let failing = abandoned.remove(worker) != nil
-            || (ended.terminationReason == .uncaughtSignal && Self.crashSignals.contains(ended.terminationStatus))
-        // The worker reads one picture after another, so the oldest unanswered one is the one it was on.
-        let unanswered = waiting.filter { $0.value.worker == worker }.sorted { $0.key < $1.key }
-        for (id, _) in unanswered { waiting.removeValue(forKey: id) }
-        if ended === process {
-            process = nil
-            if let input { try? input.close() }
-            input = nil
-            output?.readabilityHandler = nil
-            output = nil
-            ending?.cancel()
-            ending = nil
-            deadlineWork?.cancel()
-            deadlineWork = nil
+        let workerID = ObjectIdentifier(ended)
+        if let session = sessions[workerID] {
+            session.output.readabilityHandler = nil
+            // Drain any complete responses written before the worker exited or crashed so only the true failing picture fails.
+            while let chunk = try? session.output.read(upToCount: 65_536), !chunk.isEmpty {
+                received(chunk, from: workerID)
+            }
+            session.cancelTimers()
+            session.closeInput()
+            if activeSession === session { activeSession = nil }
+            sessions.removeValue(forKey: workerID)
         }
+        let crashed = ended.terminationReason == .uncaughtSignal && Self.crashSignals.contains(ended.terminationStatus)
+        // The worker reads one picture after another, so the oldest remaining unanswered one is the one it crashed on.
+        let unanswered = waiting.filter { $0.value.worker == workerID }.sorted { $0.key < $1.key }
+        for (id, _) in unanswered { waiting.removeValue(forKey: id) }
         for (index, entry) in unanswered.enumerated() {
-            entry.value.completion(failing && index == 0 ? .failed : .unavailable)
+            entry.value.completion(crashed && index == 0 ? .failed : .unavailable)
         }
     }
 }

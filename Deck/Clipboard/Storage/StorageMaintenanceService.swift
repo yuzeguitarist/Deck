@@ -11,6 +11,7 @@
 
 import Compression
 import Foundation
+import os.lock
 import SQLite
 
 actor StorageMaintenanceService {
@@ -95,8 +96,16 @@ actor StorageMaintenanceService {
     var cachedSnapshot: SnapshotMetadata?
     var stagedSnapshotId: String?
     var expiryTask: Task<Void, Never>?
-    private var isRunning = false
+    private var isRunning = false {
+        didSet {
+            let value = isRunning
+            runningFlag.withLock { $0 = value }
+        }
+    }
+    private let runningFlag = OSAllocatedUnfairLock(initialState: false)
     var isWorking: Bool { isRunning }
+    /// Non-blocking snapshot of `isWorking` for synchronous hand-over checks.
+    nonisolated var isWorkingSync: Bool { runningFlag.withLock { $0 } }
     var isSnapshotExpirySuspended = false
 
     private init() {

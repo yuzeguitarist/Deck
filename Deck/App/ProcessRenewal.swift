@@ -118,6 +118,7 @@ final class ProcessRenewal {
         if ClipboardService.shared.isPaused { return "recording is paused" }
         if ClipboardService.shared.isCheckingForChanges { return "a copy is being recorded" }
         if !UnfinishedWork.isEmpty { return "something is still being saved" }
+        if StorageMaintenanceService.shared.isWorkingSync { return "storage maintenance runs" }
         if SmartRuleService.shared.hasPendingAutoDeletesSync { return "items wait to be deleted" }
         if OCRService.shared.isBusy || OCRBacklog.shared.isRunning { return "text is being recognized" }
         if DeckSQLManager.shared.encryptionMigrationInProgress { return "the history is being encrypted or decrypted" }
@@ -216,7 +217,9 @@ final class ProcessRenewal {
         let service = ClipboardService.shared
         service.stopListening()
         service.isHandedOver = true
-        try? String(service.changeCount).write(to: Self.countFile(token), atomically: true, encoding: .utf8)
+        let isUniversalUnrecorded = service.universalClipboardUnrecorded == service.changeCount
+        let payload = isUniversalUnrecorded ? "\(service.changeCount)\n1" : "\(service.changeCount)"
+        try? payload.write(to: Self.countFile(token), atomically: true, encoding: .utf8)
         NSApp.terminate(nil)
     }
 
@@ -264,16 +267,27 @@ final class ProcessRenewal {
         return arguments[index + 1]
     }
 
+    /// The count of the last copy the previous process recorded and whether it was a deferred Universal Clipboard
+    /// generation whose fetch was not yet asked for.
+    static func takePreviousClipboardState() -> (changeCount: Int, isUniversalClipboardUnrecorded: Bool)? {
+        if let token = Self.token, let text = try? String(contentsOf: countFile(token), encoding: .utf8) {
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            if let first = lines.first, let count = Int(first) {
+                try? FileManager.default.removeItem(at: countFile(token))
+                let unrecorded = lines.count > 1 && lines[1] == "1"
+                return (count, unrecorded)
+            }
+        }
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: changeCountArgument), index + 1 < arguments.count,
+              let count = Int(arguments[index + 1]) else { return nil }
+        return (count, false)
+    }
+
     /// The count of the last copy the previous process recorded: the one it left when it ended, or, if it was
     /// ended before it could, the one it had when the hand-over began.
     static func takePreviousChangeCount() -> Int? {
-        if let token = Self.token, let text = try? String(contentsOf: countFile(token), encoding: .utf8), let count = Int(text) {
-            try? FileManager.default.removeItem(at: countFile(token))
-            return count
-        }
-        let arguments = CommandLine.arguments
-        guard let index = arguments.firstIndex(of: changeCountArgument), index + 1 < arguments.count else { return nil }
-        return Int(arguments[index + 1])
+        takePreviousClipboardState()?.changeCount
     }
 
     /// Whether the displays slept when the previous process handed over.
@@ -286,13 +300,17 @@ final class ProcessRenewal {
     nonisolated static func whenExited(_ process: pid_t, _ body: @escaping @Sendable () -> Void) {
         let token = Self.token
         DispatchQueue.global(qos: .userInitiated).async {
-            let exited = waitForExit(process, seconds: exitTime)
+            var exited = waitForExit(process, seconds: exitTime)
             endIfTakenBack(token)
             if !exited, isDeck(process) {
                 kill(process, SIGKILL)
-                _ = waitForExit(process, seconds: 5)
+                exited = waitForExit(process, seconds: 5)
             }
             endIfTakenBack(token)
+            // Never start recording concurrently if exit of the previous Deck process could not be confirmed.
+            if !exited, isDeck(process) {
+                exit(EXIT_SUCCESS)
+            }
             body()
         }
     }
@@ -305,19 +323,35 @@ final class ProcessRenewal {
         exit(EXIT_SUCCESS)
     }
 
-    /// Whether `process` exited within `seconds`.
+    /// Whether `process` is confirmed to have exited within `seconds`.
     private nonisolated static func waitForExit(_ process: pid_t, seconds: Int) -> Bool {
         let queue = kqueue()
+        if queue < 0 {
+            return pollForExit(process, seconds: seconds)
+        }
         defer { close(queue) }
         var change = kevent(
             ident: UInt(process), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
             fflags: NOTE_EXIT, data: 0, udata: nil
         )
-        // A process that is gone already cannot be watched.
-        guard kevent(queue, &change, 1, nil, 0, nil) == 0 else { return true }
+        if kevent(queue, &change, 1, nil, 0, nil) != 0 {
+            // Only ESRCH confirms the process is already gone; any other error falls back to polling.
+            if errno == ESRCH { return true }
+            return pollForExit(process, seconds: seconds)
+        }
         var event = kevent()
         var timeout = timespec(tv_sec: seconds, tv_nsec: 0)
         return kevent(queue, nil, 0, &event, 1, &timeout) > 0
+    }
+
+    /// Fallback exit check when `kqueue`/`kevent` registration fails without `ESRCH`.
+    private nonisolated static func pollForExit(_ process: pid_t, seconds: Int) -> Bool {
+        let deadline = Date().addingTimeInterval(TimeInterval(seconds))
+        while true {
+            if kill(process, 0) != 0, errno == ESRCH { return true }
+            if Date() >= deadline { return false }
+            usleep(50_000)
+        }
     }
 
     private nonisolated static func isDeck(_ process: pid_t) -> Bool {

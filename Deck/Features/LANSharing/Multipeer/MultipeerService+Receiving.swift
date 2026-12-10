@@ -609,6 +609,8 @@ extension MultipeerService: MCSessionDelegate {
             ?? PeerDevice(id: peerID)
         let storagePath = DeckSQLManager.shared.getStorageDirectory()
 
+        // Keep process renewal blocked while the received resource is decoded and handed to storage.
+        UnfinishedWork.begin()
         Self.processClaimedResourceAsync(
             claimedURL: claimedURL,
             resourceName: resourceName,
@@ -642,6 +644,7 @@ extension MultipeerService: MCSessionDelegate {
             try? LANFileArchiver.cleanupTempArtifact(at: claimedURL)
 
             Task { @MainActor [weak service, peerDeviceBox] in
+                defer { UnfinishedWork.end() }
                 guard let service else { return }
                 switch result {
                 case .success(let payload):

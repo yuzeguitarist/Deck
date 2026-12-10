@@ -128,13 +128,43 @@ nonisolated enum HistoryThumbnailStore {
     }
 
     /// Removes all cached thumbnails on the serial queue and waits until deletion finishes.
-    static func removeAllAndWait() async {
-        guard let directory else { return }
-        await withCheckedContinuation { continuation in
+    /// - Returns: `true` if no thumbnail files remain on disk.
+    @discardableResult
+    static func removeAllAndWait() async -> Bool {
+        guard let directory else { return true }
+        return await withCheckedContinuation { continuation in
             queue.async {
-                try? FileManager.default.removeItem(at: directory)
-                continuation.resume()
+                let removed = removeDirectoryContents(at: directory)
+                continuation.resume(returning: removed)
             }
+        }
+    }
+
+    private static func removeDirectoryContents(at directory: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.path) else { return true }
+        do {
+            try fm.removeItem(at: directory)
+            return true
+        } catch {
+            // Fall back to removing individual files so no plaintext thumbnail survives a directory error.
+            var allRemoved = true
+            if let names = try? fm.contentsOfDirectory(atPath: directory.path) {
+                for name in names {
+                    do {
+                        try fm.removeItem(at: directory.appendingPathComponent(name))
+                    } catch {
+                        allRemoved = false
+                    }
+                }
+                _ = try? fm.removeItem(at: directory)
+            } else {
+                allRemoved = false
+            }
+            if !allRemoved {
+                log.error("HistoryThumbnailStore: failed to remove cached thumbnails: \(error.localizedDescription)")
+            }
+            return allRemoved || !fm.fileExists(atPath: directory.path)
         }
     }
 

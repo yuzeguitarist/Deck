@@ -16,6 +16,7 @@ actor AutoDeleteScheduler {
 
     private var entries: [Entry] = []
     private var activeTokenByItem: [Int64: UUID] = [:]
+    private var activeDeletes = 0
     private var timerTask: Task<Void, Never>?
     // Protect against stale timer tasks that were cancelled cooperatively but still
     // reached the actor later.
@@ -38,12 +39,12 @@ actor AutoDeleteScheduler {
     }
 
     /// Deadlines live only in this process.
-    var hasPending: Bool { !entries.isEmpty }
+    var hasPending: Bool { !entries.isEmpty || activeDeletes > 0 }
     /// Non-blocking snapshot of `hasPending` for synchronous hand-over checks.
     nonisolated var hasPendingSync: Bool { pendingFlag.withLock { $0 } }
 
     private func publishPendingState() {
-        let pending = !entries.isEmpty
+        let pending = !entries.isEmpty || activeDeletes > 0
         pendingFlag.withLock { $0 = pending }
     }
 
@@ -122,12 +123,21 @@ actor AutoDeleteScheduler {
         }
 
         entries.removeAll { $0.deadline <= now || activeTokenByItem[$0.itemId] != $0.token }
+        if !dueIds.isEmpty {
+            activeDeletes += 1
+        }
         publishPendingState()
 
-        for id in dueIds {
-            await deleteHandler(id)
-            await MainActor.run {
-                log.info("Auto-deleted item \(id)")
+        if !dueIds.isEmpty {
+            defer {
+                activeDeletes = max(0, activeDeletes - 1)
+                publishPendingState()
+            }
+            for id in dueIds {
+                await deleteHandler(id)
+                await MainActor.run {
+                    log.info("Auto-deleted item \(id)")
+                }
             }
         }
 

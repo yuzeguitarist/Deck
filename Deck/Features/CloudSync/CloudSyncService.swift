@@ -54,7 +54,7 @@ final class CloudSyncService {
 
     /// Whether a sync transfer, key change or device pairing is under way.
     var isBusy: Bool {
-        if isChangingMode || isShowingCode || pairingCode != nil || isAskingForKeyGuests { return true }
+        if isChangingMode || isShowingCode || pairingCode != nil { return true }
         switch status {
         case .sending, .resealing: return true
         case .off, .starting, .upToDate, .problem: return false
