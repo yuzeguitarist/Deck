@@ -290,7 +290,7 @@ extension ClipboardService {
         let thread = Thread { [weak self] in
             guard let pasteboard = self?.pasteboard else { return }
             // The first request brings all of it. The others only make sure, and none follows a slow one.
-            var (isHere, isSlow) = (true, false)
+            var (isHere, isSlow, hasAsked) = (true, false, false)
             let item = pasteboard.pasteboardItems?.first
             let types = item?.types ?? []
             for type in types.sorted(by: { $0 == .string && $1 != .string }) where !isSlow && pasteboard.changeCount == currentChangeCount {
@@ -298,9 +298,12 @@ extension ClipboardService {
                 let data = item?.data(forType: type)
                 isSlow = ProcessInfo.processInfo.systemUptime - start >= limit
                 if isSlow { isHere = data != nil }
+                hasAsked = true
             }
+            // Another copy came first: nothing was asked for, and nothing is known of the other device.
+            let state: UniversalClipboardFetch = !hasAsked ? .notAsked : isHere ? .here : .givenUp
             Task { @MainActor [weak self] in
-                await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, isHere: isHere, isSlow: isSlow)
+                await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, state: state, isSlow: hasAsked ? isSlow : nil)
             }
         }
         thread.name = "deck.universal-clipboard"
@@ -310,14 +313,18 @@ extension ClipboardService {
     }
 
     @MainActor
-    private func endUniversalClipboardFetch(changeCount fetched: Int, isHere: Bool, isSlow: Bool) async {
-        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, isHere ? .here : .givenUp) }
-        if isSlow {
+    /// - Parameter isSlow: Nil when nothing was asked for.
+    private func endUniversalClipboardFetch(changeCount fetched: Int, state: UniversalClipboardFetch, isSlow: Bool?) async {
+        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, state) }
+        if isSlow == true {
             DeckUserDefaults.universalClipboardPausedUntil = Date().timeIntervalSince1970 + universalClipboardPause
             await log.warn("The clipboard of another device took more than \(Int(universalClipboardAnswerLimit)) s. Deck asks for none by itself for a week.")
-        } else {
+        } else if isSlow == false {
             DeckUserDefaults.universalClipboardPausedUntil = 0
         }
+        // Deck did not ask for it by itself and counted it as seen. The person pasted it, it is here, and it is
+        // recorded like any other copy.
+        if state == .here, changeCount == fetched, pasteboard.changeCount == fetched { changeCount = fetched - 1 }
         await checkForChanges()
     }
 

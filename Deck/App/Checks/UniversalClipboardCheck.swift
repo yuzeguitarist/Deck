@@ -157,7 +157,10 @@ enum UniversalClipboardCheck {
         service.changeCount = pasteboard.changeCount
         let provider = put(secret, after: 0.2, marker: "org.nspasteboard.ConcealedType")
         await service.checkForChanges()
-        try await Task.sleep(for: .seconds(2))
+        // Longer than Deck waits before it looks at a clipboard of another device at all.
+        try await Task.sleep(for: .seconds(4))
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(1))
         expect(provider.requests == 0, "Deck asked for a password of another device")
         expect(!(await isRecorded(secret, manager)), "a password of another device was recorded")
     }
@@ -188,6 +191,12 @@ enum UniversalClipboardCheck {
         let isHere = await MemOptBenchmark.wait(10) { !ClipboardService.shouldAvoidSynchronousUniversalClipboardRead() }
         expect(isHere && second.requests == 1, "pasting did not ask for the text once: \(second.requests)")
         expect(DeckUserDefaults.universalClipboardPausedUntil == 0, "a quick answer did not let Deck ask again")
+        var isRecorded = false
+        for _ in 0..<20 where !isRecorded {
+            try await Task.sleep(for: .milliseconds(250))
+            isRecorded = await Self.isRecorded(next, manager)
+        }
+        expect(isRecorded, "a text that the person pasted from another device was not recorded")
     }
 
     /// The other device is not reached, and nothing comes. Deck gives that copy up: it asked once, and does not ask
