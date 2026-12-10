@@ -1,6 +1,9 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import Foundation
+#if canImport(AppKit)
 import AppKit
+#endif
 
 enum LaTeXPreviewRenderer {
     nonisolated static let defaultMaxLength = 200_000
@@ -10,6 +13,7 @@ enum LaTeXPreviewRenderer {
     nonisolated static let maxFormulaCharacters = 4_096
     nonisolated static let triggerCharacters = CharacterSet(charactersIn: "$\\")
 
+#if canImport(AppKit)
     nonisolated(unsafe) private static let formulaCache: NSCache<NSString, NSAttributedString> = {
         let cache = NSCache<NSString, NSAttributedString>()
         cache.countLimit = 512
@@ -85,6 +89,7 @@ enum LaTeXPreviewRenderer {
     ) -> NSAttributedString {
         renderFormula(expression, displayMode: true, baseFontSize: max(baseFont.pointSize + 2, 15), color: color)
     }
+#endif
 
     nonisolated static func plainText(for expression: String) -> String {
         // Markdown "copy plain text" should export the formula as the user sees it, not raw TeX.
@@ -122,6 +127,7 @@ enum LaTeXPreviewRenderer {
             .replacingOccurrences(of: "\r", with: "\n")
     }
 
+#if canImport(AppKit)
     private nonisolated static func appendInlineLine(_ line: String, to output: NSMutableAttributedString) {
         let rendered = renderInlineText(
             line,
@@ -677,6 +683,7 @@ enum LaTeXPreviewRenderer {
 
         return output
     }
+#endif
 
     nonisolated static func matrixDelimiters(for environment: String) -> (left: String?, right: String?) {
         switch environment {
@@ -723,6 +730,7 @@ enum LaTeXPreviewRenderer {
         return normalized
     }
 
+#if canImport(AppKit)
     private nonisolated static func mathFont(size: CGFloat, weight: NSFont.Weight) -> NSFont {
         NSFont(name: "STIXTwoMath-Regular", size: size)
             ?? NSFont(name: "STIXGeneral-Regular", size: size)
@@ -733,6 +741,7 @@ enum LaTeXPreviewRenderer {
     private nonisolated static func italicMathFont(size: CGFloat) -> NSFont {
         NSFontManager.shared.convert(mathFont(size: size, weight: .regular), toHaveTrait: .italicFontMask)
     }
+#endif
 
     private nonisolated static func mathSpace(for command: String) -> String {
         switch command {
