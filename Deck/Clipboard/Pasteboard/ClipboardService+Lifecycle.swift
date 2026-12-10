@@ -252,19 +252,69 @@ extension ClipboardService {
         }
     }
 
+    /// Whatever the time, content from another device is read on the main thread only once it is here. The person
+    /// wants to paste it, so it is asked for.
     @MainActor
     private func isSynchronousUniversalClipboardReadQuarantined() -> Bool {
         clearUniversalClipboardReadQuarantineIfStale()
-        guard let quarantine = universalClipboardReadQuarantine else {
-            let currentChangeCount = pasteboard.changeCount
-            guard currentChangeCount != changeCount,
-                  Self.pasteboardHasUniversalClipboardMarker(pasteboard) else {
-                return false
-            }
-            quarantineUniversalClipboardRead(changeCount: currentChangeCount)
-            return true
+        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        return !hasFetchedUniversalClipboard(changeCount: pasteboard.changeCount, isAskedFor: true)
+    }
+
+    /// Whether the pasteboard holds content from another device that is not here.
+    func isWaitingForUniversalClipboard(_ pasteboard: NSPasteboard) -> Bool {
+        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        guard let fetch = universalClipboardFetch, fetch.changeCount == pasteboard.changeCount else { return true }
+        return fetch.state != .here
+    }
+
+    /// Asks for the content from another device on a thread of its own, once for a generation, and checks the
+    /// pasteboard again when it is here. Returns whether it is here already.
+    ///
+    /// An answer that does not come at once ends it: the generation is given up, and Deck asks for none by itself
+    /// for a week.
+    ///
+    /// - Parameter isAskedFor: The person pastes. Then it is asked for also within that week.
+    @MainActor
+    func hasFetchedUniversalClipboard(changeCount currentChangeCount: Int, isAskedFor: Bool = false) -> Bool {
+        if let fetch = universalClipboardFetch {
+            if fetch.changeCount == currentChangeCount, !(fetch.state == .notAsked && isAskedFor) { return fetch.state == .here }
+            guard fetch.state != .underWay else { return false }
         }
-        return pasteboard.changeCount == quarantine.changeCount &&
-            Self.pasteboardHasUniversalClipboardMarker(pasteboard)
+        guard isAskedFor || Date().timeIntervalSince1970 >= DeckUserDefaults.universalClipboardPausedUntil else {
+            universalClipboardFetch = (currentChangeCount, .notAsked)
+            return false
+        }
+        universalClipboardFetch = (currentChangeCount, .underWay)
+        let limit = universalClipboardAnswerLimit
+        let thread = Thread { [weak self] in
+            guard let pasteboard = self?.pasteboard else { return }
+            // The first request brings all of it. The others only make sure, and none follows a slow one.
+            var isHere = true
+            let item = pasteboard.pasteboardItems?.first
+            let types = item?.types ?? []
+            for type in types.sorted(by: { first, _ in first == .string }) where isHere && pasteboard.changeCount == currentChangeCount {
+                let start = ProcessInfo.processInfo.systemUptime
+                _ = item?.data(forType: type)
+                isHere = ProcessInfo.processInfo.systemUptime - start < limit
+            }
+            Task { @MainActor [weak self] in await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, isHere: isHere) }
+        }
+        thread.name = "deck.universal-clipboard"
+        thread.qualityOfService = .utility
+        thread.start()
+        return false
+    }
+
+    @MainActor
+    private func endUniversalClipboardFetch(changeCount fetched: Int, isHere: Bool) async {
+        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, isHere ? .here : .givenUp) }
+        if isHere {
+            DeckUserDefaults.universalClipboardPausedUntil = 0
+        } else {
+            DeckUserDefaults.universalClipboardPausedUntil = Date().timeIntervalSince1970 + universalClipboardPause
+            await log.warn("The clipboard of another device did not arrive within \(Int(universalClipboardAnswerLimit)) s. Deck asks for none by itself for a week.")
+        }
+        await checkForChanges()
     }
 }

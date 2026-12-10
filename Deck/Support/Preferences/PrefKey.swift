@@ -39,6 +39,7 @@ enum PrefKey: String {
     case smartPurePaste
     // Focus Mode / Pause
     case isPaused
+    case universalClipboardPausedUntil
     case pauseEndTime
     // Smart Window Title Detection
     case smartWindowTitleDetection

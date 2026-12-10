@@ -72,6 +72,13 @@ extension ClipboardService {
             return
         } else if !Self.pasteboardHasUniversalClipboardMarker(pasteboard) {
             universalClipboardReadQuarantine = nil
+        } else if !hasFetchedUniversalClipboard(changeCount: currentChangeCount) {
+            // What Deck does not ask for, or has given up, is not recorded.
+            if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state == .givenUp || fetch.state == .notAsked {
+                changeCount = currentChangeCount
+            }
+            adjustPollInterval(success: true)
+            return
         }
         unpopulatedPasteboardChangeCount = nil
 
