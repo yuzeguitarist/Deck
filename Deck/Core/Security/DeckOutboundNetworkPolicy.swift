@@ -4,13 +4,19 @@ import Foundation
 import os.lock
 
 nonisolated enum DeckOutboundNetworkPolicy {
+    struct NAT64Prefix: Equatable, Sendable {
+        let prefixLength: Int // RFC 6052: 32, 40, 48, 56, 64, or 96
+        let bytes: [UInt8]
+    }
+
     private struct NAT64Cache {
-        var prefixes: [[UInt8]] = []
+        var prefixes: [NAT64Prefix] = []
         var fetchedAt: TimeInterval = -.infinity
     }
 
     private static let nat64Cache = OSAllocatedUnfairLock(initialState: NAT64Cache())
     private static let nat64CacheTTL: TimeInterval = 60
+    private static let rfc6052PrefixLengths = [96, 64, 56, 48, 40, 32]
 
     static func rejectionReason(for url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(),
@@ -117,8 +123,8 @@ nonisolated enum DeckOutboundNetworkPolicy {
     }
 
     /// Evaluates IPv6 address bytes against local/reserved ranges, well-known and network-specific
-    /// RFC 7050 NAT64 `/96` prefixes, IPv4-mapped/translated addresses, 6to4, and Teredo.
-    static func isBlockedIPv6Bytes(_ bytes: [UInt8], nat64Prefixes: [[UInt8]] = []) -> Bool {
+    /// RFC 6052/7050 NAT64 prefixes (`/32`, `/40`, `/48`, `/56`, `/64`, `/96`), IPv4-mapped/translated addresses, 6to4, and Teredo.
+    static func isBlockedIPv6Bytes(_ bytes: [UInt8], nat64Prefixes: [NAT64Prefix] = []) -> Bool {
         guard bytes.count == 16 else { return true }
 
         let isUnspecified = bytes.allSatisfy { $0 == 0 }
@@ -131,11 +137,11 @@ nonisolated enum DeckOutboundNetworkPolicy {
         if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b {
             return true
         }
-        // Network-specific NAT64 /96 prefixes discovered via RFC 7050 (ipv4only.arpa).
-        for prefix in nat64Prefixes where prefix.count == 12 {
-            if bytes.prefix(12).elementsEqual(prefix) {
-                let ipv4 = ipv4Address(from: bytes[12], bytes[13], bytes[14], bytes[15])
-                if isBlockedIPv4(ipv4) { return true }
+        // Network-specific NAT64 prefixes discovered via RFC 7050 (ipv4only.arpa) across all RFC 6052 prefix lengths.
+        for prefix in nat64Prefixes {
+            if let embedded = extractRFC6052IPv4(from: bytes, matching: prefix),
+               isBlockedIPv4(embedded) {
+                return true
             }
         }
         // 6to4 (2002::/16) embeds the IPv4 address in bytes 2...5.
@@ -168,6 +174,45 @@ nonisolated enum DeckOutboundNetworkPolicy {
         return false
     }
 
+    /// Extracts an embedded IPv4 address according to RFC 6052 Section 2.2 when `bytes` starts with `prefix`.
+    static func extractRFC6052IPv4(from bytes: [UInt8], matching prefix: NAT64Prefix) -> in_addr? {
+        guard bytes.count == 16 else { return nil }
+        let prefixByteCount = prefix.prefixLength / 8
+        guard prefix.bytes.count == prefixByteCount,
+              bytes.prefix(prefixByteCount).elementsEqual(prefix.bytes) else {
+            return nil
+        }
+        guard let octets = rfc6052IPv4Octets(in: bytes, prefixLength: prefix.prefixLength) else {
+            return nil
+        }
+        return ipv4Address(from: octets.0, octets.1, octets.2, octets.3)
+    }
+
+    private static func rfc6052IPv4Octets(in bytes: [UInt8], prefixLength: Int) -> (UInt8, UInt8, UInt8, UInt8)? {
+        guard bytes.count == 16 else { return nil }
+        switch prefixLength {
+        case 32:
+            guard bytes[8] == 0 else { return nil }
+            return (bytes[4], bytes[5], bytes[6], bytes[7])
+        case 40:
+            guard bytes[8] == 0 else { return nil }
+            return (bytes[5], bytes[6], bytes[7], bytes[9])
+        case 48:
+            guard bytes[8] == 0 else { return nil }
+            return (bytes[6], bytes[7], bytes[9], bytes[10])
+        case 56:
+            guard bytes[8] == 0 else { return nil }
+            return (bytes[7], bytes[9], bytes[10], bytes[11])
+        case 64:
+            guard bytes[8] == 0 else { return nil }
+            return (bytes[9], bytes[10], bytes[11], bytes[12])
+        case 96:
+            return (bytes[12], bytes[13], bytes[14], bytes[15])
+        default:
+            return nil
+        }
+    }
+
     private static func ipv4Address(from b0: UInt8, _ b1: UInt8, _ b2: UInt8, _ b3: UInt8) -> in_addr {
         let value = (UInt32(b0) << 24)
             | (UInt32(b1) << 16)
@@ -176,10 +221,11 @@ nonisolated enum DeckOutboundNetworkPolicy {
         return in_addr(s_addr: value.bigEndian)
     }
 
-    /// Discovers any active network-specific NAT64 `/96` prefix via RFC 7050 (`ipv4only.arpa`).
-    private static func activeNAT64Prefixes() -> [[UInt8]] {
+    /// Discovers any active network-specific NAT64 prefix via RFC 7050 (`ipv4only.arpa`) across all RFC 6052 lengths.
+    /// Does not cache transient DNS lookup failures as an empty prefix set.
+    private static func activeNAT64Prefixes() -> [NAT64Prefix] {
         let now = ProcessInfo.processInfo.systemUptime
-        if let cached = nat64Cache.withLock({ state -> [[UInt8]]? in
+        if let cached = nat64Cache.withLock({ state -> [NAT64Prefix]? in
             now - state.fetchedAt < nat64CacheTTL ? state.prefixes : nil
         }) {
             return cached
@@ -191,8 +237,9 @@ nonisolated enum DeckOutboundNetworkPolicy {
         hints.ai_flags = AI_ADDRCONFIG
 
         var results: UnsafeMutablePointer<addrinfo>?
-        var discovered: [[UInt8]] = []
-        if getaddrinfo("ipv4only.arpa", nil, &hints, &results) == 0, let first = results {
+        let status = getaddrinfo("ipv4only.arpa", nil, &hints, &results)
+        var discovered: [NAT64Prefix] = []
+        if status == 0, let first = results {
             defer { freeaddrinfo(first) }
             var pointer: UnsafeMutablePointer<addrinfo>? = first
             while let current = pointer {
@@ -202,20 +249,29 @@ nonisolated enum DeckOutboundNetworkPolicy {
                     withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
                 }
                 guard bytes.count == 16 else { continue }
-                let tail = Array(bytes[12..<16])
-                if tail == [192, 0, 0, 170] || tail == [192, 0, 0, 171] {
-                    let prefix = Array(bytes[0..<12])
-                    if !discovered.contains(prefix) {
-                        discovered.append(prefix)
+                for length in rfc6052PrefixLengths {
+                    guard let octets = rfc6052IPv4Octets(in: bytes, prefixLength: length) else { continue }
+                    let isRFC7050Marker = (octets.0 == 192 && octets.1 == 0 && octets.2 == 0 && (octets.3 == 170 || octets.3 == 171))
+                    if isRFC7050Marker {
+                        let prefix = NAT64Prefix(prefixLength: length, bytes: Array(bytes.prefix(length / 8)))
+                        if !discovered.contains(prefix) {
+                            discovered.append(prefix)
+                        }
+                        break
                     }
                 }
             }
         }
 
         let snapshot = discovered
-        nat64Cache.withLock { state in
-            state.prefixes = snapshot
-            state.fetchedAt = now
+        // Only cache negative results when DNS explicitly reports no AAAA record (`EAI_NONAME`/`EAI_NODATA`)
+        // or when lookup succeeded; never cache transient resolver failures (`EAI_AGAIN`/`EAI_FAIL`) as empty.
+        let shouldCache = status == 0 || status == EAI_NONAME || status == EAI_NODATA
+        if shouldCache {
+            nat64Cache.withLock { state in
+                state.prefixes = snapshot
+                state.fetchedAt = now
+            }
         }
         return snapshot
     }

@@ -209,8 +209,8 @@ extension MultipeerService {
                             defer { try? LANFileArchiver.cleanupTempArtifact(at: plainArchiveURL) }
                             let attrs = try FileManager.default.attributesOfItem(atPath: plainArchiveURL.path)
                             let archiveSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                            guard archiveSize >= 0, archiveSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
-                                log.warn("Multipeer: Encrypted archive (\(archiveSize) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryEncryptedResourceBytes))")
+                            guard archiveSize >= 0, archiveSize <= MultipeerService.maxInMemoryResourcePlaintextBytes else {
+                                log.warn("Multipeer: Encrypted archive (\(archiveSize) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryResourcePlaintextBytes))")
                                 continuation.resume(returning: false)
                                 return
                             }
@@ -276,8 +276,8 @@ extension MultipeerService {
 
                     // 2) Large non-file payloads -> resource transfer with encrypted manifest & data when sessionKeys are present (N23).
                     if dataSnapshot.count > inlineThreshold {
-                        guard Int64(dataSnapshot.count) <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
-                            log.warn("Multipeer: Data resource (\(dataSnapshot.count) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryEncryptedResourceBytes))")
+                        guard Int64(dataSnapshot.count) <= MultipeerService.maxInMemoryResourcePlaintextBytes else {
+                            log.warn("Multipeer: Data resource (\(dataSnapshot.count) bytes) exceeds in-memory limit (\(MultipeerService.maxInMemoryResourcePlaintextBytes))")
                             continuation.resume(returning: false)
                             return
                         }

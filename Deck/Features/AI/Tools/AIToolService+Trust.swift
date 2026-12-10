@@ -42,7 +42,7 @@ extension AIToolService {
             var trust = AIWebTrust()
             trust.sawPrivate()
             if let prompt = context.smartRulePrompt {
-                trust.readMessage(prompt)
+                trust.trustAuthorPrompt(prompt)
             }
             return trust
         }

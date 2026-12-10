@@ -528,33 +528,17 @@ extension ClipboardService {
         }
     }
 
-    /// Writes `text` to the general pasteboard transactionally: captures existing pasteboard
-    /// representations beforehand and restores them if `setString` fails so the user's clipboard is never lost.
+    /// Writes `text` to the configured pasteboard transactionally: captures a size-bounded snapshot
+    /// respecting Universal Clipboard quarantine and restores it if `setString` fails.
     func writeStringTransactionally(_ text: String) -> Bool {
-        let pasteboard = NSPasteboard.general
-        let previousSnapshots: [[(NSPasteboard.PasteboardType, Data)]] = (pasteboard.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in
-                guard let data = item.data(forType: type) else { return nil }
-                return (type, data)
-            }
-        }
+        let pasteboard = self.pasteboard
+        let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
         pasteboard.clearContents()
         if pasteboard.setString(text, forType: .string) {
             return true
         }
-        if !previousSnapshots.isEmpty {
-            pasteboard.clearContents()
-            let restoredItems: [NSPasteboardItem] = previousSnapshots.compactMap { pairs in
-                guard !pairs.isEmpty else { return nil }
-                let item = NSPasteboardItem()
-                for (type, data) in pairs {
-                    item.setData(data, forType: type)
-                }
-                return item
-            }
-            if !restoredItems.isEmpty {
-                pasteboard.writeObjects(restoredItems)
-            }
+        if !restoreSnapshot.isEmpty, !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
+            log.error("Transformed paste failed and pasteboard snapshot restore failed")
         }
         return false
     }

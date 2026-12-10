@@ -534,7 +534,11 @@ actor StorageMaintenanceService {
             // For pre-1.4.8 snapshots without `isEncrypted`, verify every row in the decoded snapshot DB
             // matches `currentSecurityMode` before restoring so valid 1.4.7 snapshots still work cleanly.
             if snapshot.isEncrypted == nil,
-               !Self.snapshotDatabaseMatchesSecurityMode(atPath: restoreDBPath, expectedEncrypted: currentSecurityMode) {
+               !Self.snapshotDatabaseMatchesSecurityMode(
+                   atPath: restoreDBPath,
+                   blobs: snapshot.blobs,
+                   expectedEncrypted: currentSecurityMode
+               ) {
                 clearSnapshotAndDeleteFiles(snapshot)
                 let finishedAt = Date()
                 return Report(

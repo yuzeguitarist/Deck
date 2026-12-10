@@ -34,6 +34,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     private let pendingWritesLock = NSLock()
     private var pendingWrites = 0
     private var pendingWriteBytes = 0
+    private var socketClosed = false
 
     init(socket: Int32, peer: DeckClipPeer, onClose: @escaping @Sendable (DeckClipConnection) -> Void) {
         self.socket = socket
@@ -63,20 +64,41 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     }
 
     func close() {
+        // Shut down the socket immediately so any blocked synchronous `Darwin.write` on `queue`
+        // wakes up promptly instead of stalling behind writePatience (CLI-11).
+        pendingWritesLock.withLock {
+            if !socketClosed {
+                _ = Darwin.shutdown(socket, SHUT_RDWR)
+            }
+        }
         queue.async { [self] in end() }
     }
 
     func send(_ message: [String: Any]) {
         guard JSONSerialization.isValidJSONObject(message),
-              let body = try? JSONSerialization.data(withJSONObject: message) else {
+              var body = try? JSONSerialization.data(withJSONObject: message) else {
             log.error("DeckClip: cannot encode outgoing message for \(peer.pid)")
             close()
             return
         }
-        let bodySize = body.count
         let requestID = message["id"] as? UInt64
+        // Convert oversized request replies into a compact TOO_LARGE refusal BEFORE applying the
+        // queued byte budget so clients receive the structured refusal instead of a disconnect.
+        if body.count > DeckClipFrame.maxSize - DeckClipFrameKey.macSize {
+            let refusal = DeckClipRefusal(code: "TOO_LARGE", message: "The answer is larger than deckclip can receive.")
+            guard let requestID,
+                  let fallback = try? JSONSerialization.data(withJSONObject: Self.reply(requestID, refusal: refusal)) else {
+                log.error("DeckClip: closing connection for \(peer.pid) due to oversized event frame")
+                close()
+                return
+            }
+            body = fallback
+        }
+        let encodedBody = body
+        let bodySize = encodedBody.count
         let accepted = pendingWritesLock.withLock { () -> Bool in
-            guard pendingWrites < Self.maxPendingWrites,
+            guard !socketClosed,
+                  pendingWrites < Self.maxPendingWrites,
                   pendingWriteBytes + bodySize <= Self.maxPendingWriteBytes else {
                 return false
             }
@@ -85,7 +107,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
             return true
         }
         guard accepted else {
-            // Terminate the stream explicitly rather than silently dropping events for slow/backpressured clients (CLI-11).
+            // Terminate the stream promptly rather than silently dropping events for slow/backpressured clients (CLI-11).
             log.error("DeckClip: closing connection for \(peer.pid) due to send queue limit (count/bytes exceeded)")
             close()
             return
@@ -95,7 +117,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
                 pendingWrites = max(0, pendingWrites - 1)
                 pendingWriteBytes = max(0, pendingWriteBytes - bodySize)
             }
-            writeEncodedBody(body, requestID: requestID)
+            writeEncodedBody(encodedBody, requestID: requestID)
         }
     }
 
@@ -235,6 +257,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
 
     private func end() {
         guard let source else { return }
+        pendingWritesLock.withLock { socketClosed = true }
         self.source = nil
         state = .closed
         for request in requests.values { request.cancel() }

@@ -459,10 +459,39 @@ struct LANSecurityTests {
         #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(teredoLoopback))
 
         // Custom network-specific NAT64 /96 prefix synthesizing 192.168.1.10 vs public 93.184.216.34
-        let customPrefix: [UInt8] = [0x20, 0x01, 0x0d, 0xb8, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
-        let nat64Private = customPrefix + [192, 168, 1, 10]
-        let nat64Public = customPrefix + [93, 184, 216, 34]
-        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private, nat64Prefixes: [customPrefix]))
-        #expect(!DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Public, nat64Prefixes: [customPrefix]))
+        let customPrefix96 = DeckOutboundNetworkPolicy.NAT64Prefix(
+            prefixLength: 96,
+            bytes: [0x20, 0x01, 0x0d, 0xb8, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        )
+        let nat64Private96 = customPrefix96.bytes + [192, 168, 1, 10]
+        let nat64Public96 = customPrefix96.bytes + [93, 184, 216, 34]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private96, nat64Prefixes: [customPrefix96]))
+        #expect(!DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Public96, nat64Prefixes: [customPrefix96]))
+
+        // Custom RFC 6052 /64 NAT64 prefix (u-byte 0 at index 8, IPv4 at indices 9..12)
+        let customPrefix64 = DeckOutboundNetworkPolicy.NAT64Prefix(
+            prefixLength: 64,
+            bytes: [0x20, 0x01, 0x0d, 0xb8, 0x00, 0x64, 0x00, 0x01]
+        )
+        let nat64Private64 = customPrefix64.bytes + [0, 10, 0, 0, 5, 0, 0, 0]
+        let nat64Public64 = customPrefix64.bytes + [0, 93, 184, 216, 34, 0, 0, 0]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private64, nat64Prefixes: [customPrefix64]))
+        #expect(!DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Public64, nat64Prefixes: [customPrefix64]))
+
+        // Custom RFC 6052 /48 NAT64 prefix (IPv4 at indices 6,7, u-byte 0 at 8, IPv4 at 9,10)
+        let customPrefix48 = DeckOutboundNetworkPolicy.NAT64Prefix(
+            prefixLength: 48,
+            bytes: [0x20, 0x01, 0x0d, 0xb8, 0x12, 0x34]
+        )
+        let nat64Private48 = customPrefix48.bytes + [127, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private48, nat64Prefixes: [customPrefix48]))
+
+        // Custom RFC 6052 /32 NAT64 prefix (IPv4 at indices 4..7, u-byte 0 at 8)
+        let customPrefix32 = DeckOutboundNetworkPolicy.NAT64Prefix(
+            prefixLength: 32,
+            bytes: [0x20, 0x01, 0x0d, 0xb8]
+        )
+        let nat64Private32 = customPrefix32.bytes + [169, 254, 169, 254, 0, 0, 0, 0, 0, 0, 0, 0]
+        #expect(DeckOutboundNetworkPolicy.isBlockedIPv6Bytes(nat64Private32, nat64Prefixes: [customPrefix32]))
     }
 }

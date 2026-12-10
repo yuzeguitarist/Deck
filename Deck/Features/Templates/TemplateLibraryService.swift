@@ -227,6 +227,10 @@ final class TemplateLibraryService {
 
     /// Deletes a library (including all its items and related trigger bindings)
     func deleteLibrary(_ library: TemplateLibrary) {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused deleteLibrary while encryption migration is in progress")
+            return
+        }
         for item in items where item.libraryId == library.id {
             TemplatePayloadStore.shared.deletePayload(for: item.id)
         }
@@ -245,10 +249,15 @@ final class TemplateLibraryService {
 
     // MARK: - Item Management
 
-    func addItem(_ clipboardItem: ClipboardItem, to library: TemplateLibrary) {
+    @discardableResult
+    func addItem(_ clipboardItem: ClipboardItem, to library: TemplateLibrary) -> Bool {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused addItem while encryption migration is in progress")
+            return false
+        }
         if items.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId }) {
             log.info("TemplateLibrary: Item already exists in library '\(library.name)'")
-            return
+            return true
         }
 
         let sortOrder = items.filter { $0.libraryId == library.id }.count
@@ -285,12 +294,14 @@ final class TemplateLibraryService {
         }
 
         log.debug("TemplateLibrary: Added item to library '\(library.name)'")
+        return true
     }
 
-    func addTextItem(_ text: String, to library: TemplateLibrary) {
+    @discardableResult
+    func addTextItem(_ text: String, to library: TemplateLibrary) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        addItem(makeTextItem(text), to: library)
+        guard !trimmed.isEmpty else { return false }
+        return addItem(makeTextItem(text), to: library)
     }
 
     private func makeTextItem(_ text: String) -> ClipboardItem {
@@ -314,9 +325,14 @@ final class TemplateLibraryService {
     }
 
     /// Replaces the text of a phrase, which stays where it is.
-    func updateTextItem(_ item: TemplateItem, text: String) {
+    @discardableResult
+    func updateTextItem(_ item: TemplateItem, text: String) -> Bool {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused updateTextItem while encryption migration is in progress")
+            return false
+        }
         guard let index = items.firstIndex(where: { $0.id == item.id }),
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let edited = makeTextItem(text)
         items[index] = TemplateItem(
             id: item.id,
@@ -332,10 +348,15 @@ final class TemplateLibraryService {
             sortOrder: items[index].sortOrder
         )
         persistPayloadAndIndices(for: items[index])
+        return true
     }
 
     /// Moves an item up or down in its library.
     func moveItem(_ item: TemplateItem, by offset: Int) {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused moveItem while encryption migration is in progress")
+            return
+        }
         var order = items.filter { $0.libraryId == item.libraryId }.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
         guard let index = order.firstIndex(of: item.id), order.indices.contains(index + offset) else { return }
         order.swapAt(index, index + offset)
@@ -347,6 +368,10 @@ final class TemplateLibraryService {
     }
 
     func removeItem(_ item: TemplateItem) {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused removeItem while encryption migration is in progress")
+            return
+        }
         TemplatePayloadStore.shared.deletePayload(for: item.id)
         items.removeAll { $0.id == item.id }
         persistItemIndicesOnly()
@@ -354,6 +379,10 @@ final class TemplateLibraryService {
     }
 
     func moveItem(_ item: TemplateItem, to library: TemplateLibrary) {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: refused moveItem(to:) while encryption migration is in progress")
+            return
+        }
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
 
         let newItem = TemplateItem(

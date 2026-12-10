@@ -27,16 +27,27 @@ nonisolated struct AIWebTrust: Equatable, Sendable {
         if text.count > Self.longMessage {
             hasSeenPrivate = true
         } else {
-            let normalizedText = Self.normalizedSearchText(text)
-            if !normalizedText.isEmpty {
-                if userMessages.count >= Self.maxUserMessages {
-                    userMessages.removeFirst()
-                }
-                userMessages.append(normalizedText)
-                userTokens.formUnion(Self.searchTokens(in: normalizedText))
-            }
+            recordAuthorText(text)
         }
         learn(from: text)
+    }
+
+    /// Records a user-authored prompt (such as a Smart Rule instruction) regardless of length,
+    /// preserving its search terms and URLs without relaxing `hasSeenPrivate`.
+    mutating func trustAuthorPrompt(_ text: String) {
+        recordAuthorText(text)
+        learn(from: text)
+    }
+
+    private mutating func recordAuthorText(_ text: String) {
+        let normalizedText = Self.normalizedSearchText(text)
+        if !normalizedText.isEmpty {
+            if userMessages.count >= Self.maxUserMessages {
+                userMessages.removeFirst()
+            }
+            userMessages.append(normalizedText)
+            userTokens.formUnion(Self.searchTokens(in: normalizedText))
+        }
     }
 
     /// Remembers the addresses in a text.

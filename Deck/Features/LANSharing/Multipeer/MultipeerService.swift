@@ -47,7 +47,10 @@ final class MultipeerService: NSObject {
     /// Prefer streaming resources for large payloads (MCSession.send is best-effort for small data).
     let inlinePayloadThresholdBytes: Int = 1_048_576  // 1MB
     /// Cap in-memory AEAD encryption/decryption of Multipeer resources (use DirectConnect streaming for >256 MiB transfers).
-    nonisolated static let maxInMemoryEncryptedResourceBytes: Int64 = 256 * 1024 * 1024
+    nonisolated static let maxInMemoryResourcePlaintextBytes: Int64 = 256 * 1024 * 1024
+    /// AES-GCM combined ciphertext overhead (12-byte nonce + 16-byte authentication tag).
+    nonisolated static let multipeerAEADOverheadBytes: Int64 = 28
+    nonisolated static let maxInMemoryEncryptedResourceWireBytes: Int64 = maxInMemoryResourcePlaintextBytes + multipeerAEADOverheadBytes
 
     struct IncomingResourceManifest: Sendable {
         enum Role: String, Sendable {
@@ -203,8 +206,10 @@ final class MultipeerService: NSObject {
     var pendingIdentityChallenges: [MCPeerID: (nonce: Data, expectedPublicKey: Data?)] = [:]
     /// Recently accepted signed invitation nonces to prevent replay within the timestamp window.
     var seenInviteNonces: [Data: Date] = [:]
-    /// Monotonic generation bumped on disconnect, clear, security-mode toggle, or key rotation to reject stale async decodes.
-    var sessionGeneration: UInt64 = 0
+    /// Service-wide epoch bumped on full reset / Security Mode toggle so all stale async decodes drop cleanly.
+    var globalSessionEpoch: UInt64 = 0
+    /// Per-peer generation bumped on that peer's disconnect or key rotation without affecting other peers.
+    var peerSessionGenerations: [MCPeerID: UInt64] = [:]
     /// Per-peer cooldown after failed/timed-out pairing commits to prevent pairing-slot DoS.
     var pairingCommitCooldownUntil: [MCPeerID: Date] = [:]
     var activeOutgoingSends = 0
@@ -466,7 +471,8 @@ final class MultipeerService: NSObject {
     }
 
     func clearTransientPeerState() {
-        sessionGeneration &+= 1
+        globalSessionEpoch &+= 1
+        peerSessionGenerations.removeAll()
         discoveredPeers.removeAll()
         connectedPeers.removeAll()
         refreshConnectedPeersMenuCache()

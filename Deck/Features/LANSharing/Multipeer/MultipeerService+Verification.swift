@@ -328,7 +328,7 @@ extension MultipeerService {
         if let oldKeys = peerSessionKeys[peerID] {
             replayTracker.reset(sessionId: oldKeys.sessionId)
         }
-        sessionGeneration &+= 1
+        peerSessionGenerations[peerID, default: 0] &+= 1
         peerSessionKeys[peerID] = sessionKeys
         replayTracker.reset(sessionId: sessionKeys.sessionId)
         verifiedIdentityPublicKeys[peerID] = state.senderIdentityPublicKey
@@ -377,7 +377,7 @@ extension MultipeerService {
         if let oldKeys = peerSessionKeys[peerID] {
             replayTracker.reset(sessionId: oldKeys.sessionId)
         }
-        sessionGeneration &+= 1
+        peerSessionGenerations[peerID, default: 0] &+= 1
         peerSessionKeys[peerID] = sessionKeys
         replayTracker.reset(sessionId: sessionKeys.sessionId)
         verifiedIdentityPublicKeys[peerID] = peerIdPub

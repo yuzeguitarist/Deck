@@ -154,8 +154,18 @@ extension StorageMaintenanceService {
     }
 
     /// Inspects a legacy pre-1.4.8 snapshot SQLite file (where `isEncrypted` metadata was absent)
-    /// and returns `true` only when every row's `is_encrypted` flag matches `expectedEncrypted`.
-    static func snapshotDatabaseMatchesSecurityMode(atPath path: String, expectedEncrypted: Bool) -> Bool {
+    /// and verifies both flags AND actual payload/blob encryption before allowing restoration.
+    static func snapshotDatabaseMatchesSecurityMode(
+        atPath path: String,
+        blobs: [SnapshotBlob],
+        expectedEncrypted: Bool
+    ) -> Bool {
+        if expectedEncrypted {
+            guard blobs.allSatisfy({ $0.filename.hasSuffix(".enc") }) else { return false }
+        } else {
+            guard blobs.allSatisfy({ !$0.filename.hasSuffix(".enc") }) else { return false }
+        }
+
         guard let db = try? Connection(path, readonly: true) else { return false }
         let expected = expectedEncrypted ? 1 : 0
         do {
@@ -163,7 +173,29 @@ extension StorageMaintenanceService {
                 "SELECT EXISTS(SELECT 1 FROM ClipboardHistory WHERE COALESCE(is_encrypted, 0) != ? LIMIT 1)",
                 expected
             ) as? Int64
-            return mismatch == 0
+            guard mismatch == 0 else { return false }
+
+            // When Security Mode is enabled, do not trust `is_encrypted = 1` alone on legacy pre-1.4.8 rows
+            // (which could carry plaintext under the encrypted flag); verify payloads actually decrypt with the key.
+            if expectedEncrypted {
+                guard let key = (try? SecurityService.storedKey()) ?? nil else { return false }
+                let stmt = try db.prepare("SELECT data, search_text FROM ClipboardHistory")
+                for row in stmt {
+                    if let rawBlob = row[0] as? SQLite.Blob, !rawBlob.bytes.isEmpty {
+                        let data = Data(rawBlob.bytes)
+                        guard SecurityService.decryptWithKeySilently(data, using: key) != nil else {
+                            return false
+                        }
+                    }
+                    if let rawSearch = row[1] as? String, !rawSearch.isEmpty {
+                        guard let cipher = Data(base64Encoded: rawSearch),
+                              SecurityService.decryptWithKeySilently(cipher, using: key) != nil else {
+                            return false
+                        }
+                    }
+                }
+            }
+            return true
         } catch {
             return false
         }

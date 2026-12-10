@@ -108,8 +108,7 @@ final class AIOAuthService {
             return true
         }
 
-        deleteKeychainDataLocked()
-        if readKeychainDataLocked() != nil {
+        guard deleteKeychainDataLocked(), readKeychainDataLocked() == nil else {
             AppLogger.shared.error("AIOAuthService: refusing fallback write because a stale Keychain token record could not be removed")
             return false
         }
@@ -138,13 +137,21 @@ final class AIOAuthService {
         return nil
     }
 
-    func clearTokens() {
+    @discardableResult
+    func clearTokens() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        deleteKeychainDataLocked()
+        let keychainCleared = deleteKeychainDataLocked()
+        var fileCleared = true
         if fileManager.fileExists(atPath: tokenFileURL.path) {
-            try? fileManager.removeItem(at: tokenFileURL)
+            do {
+                try fileManager.removeItem(at: tokenFileURL)
+            } catch {
+                fileCleared = false
+                AppLogger.shared.error("AIOAuthService: failed removing fallback token file: \(error.localizedDescription)")
+            }
         }
+        return keychainCleared && fileCleared
     }
 
     private func decodeTokens(from data: Data) -> AIOAuthTokens? {
@@ -242,11 +249,12 @@ final class AIOAuthService {
         return false
     }
 
-    private func deleteKeychainDataLocked() {
+    @discardableResult
+    private func deleteKeychainDataLocked() -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive {
             IsolatedKeychain[keychainAccount] = nil
-            return
+            return true
         }
         #endif
         let query: [String: Any] = [
@@ -254,7 +262,12 @@ final class AIOAuthService {
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: keychainAccount
         ]
-        _ = SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            return true
+        }
+        AppLogger.shared.error("AIOAuthService: keychain delete failed status=\(status)")
+        return false
     }
 
     private func writeSecureFallbackFileLocked(_ data: Data) -> Bool {
@@ -354,17 +367,24 @@ final class AIOAuthService {
         loadTokens()?.accountId
     }
 
-    func logout() {
-        let (inFlightRefresh, legacyDerivedKey): (Task<String, Error>?, String?) = lock.withLock {
+    @discardableResult
+    func logout() -> Bool {
+        let (inFlightRefresh, legacyDerivedKey, keychainCleared, fileCleared): (Task<String, Error>?, String?, Bool, Bool) = lock.withLock {
             authEpoch &+= 1
             let active = refreshing
             refreshing = nil
             let legacyKey = readExistingLegacyDerivedAPIKeyLocked()
-            deleteKeychainDataLocked()
+            let deletedKeychain = deleteKeychainDataLocked() && readKeychainDataLocked() == nil
+            var deletedFile = true
             if fileManager.fileExists(atPath: tokenFileURL.path) {
-                try? fileManager.removeItem(at: tokenFileURL)
+                do {
+                    try fileManager.removeItem(at: tokenFileURL)
+                } catch {
+                    deletedFile = false
+                    AppLogger.shared.error("AIOAuthService: logout failed removing fallback token file: \(error.localizedDescription)")
+                }
             }
-            return (active, legacyKey)
+            return (active, legacyKey, deletedKeychain, deletedFile)
         }
         inFlightRefresh?.cancel()
         cancelCurrentLogin()
@@ -372,6 +392,7 @@ final class AIOAuthService {
            AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == legacyDerivedKey {
             AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
         }
+        return keychainCleared && fileCleared
     }
 
     func cancelCurrentLogin() {

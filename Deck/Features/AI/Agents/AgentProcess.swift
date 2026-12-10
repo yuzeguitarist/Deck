@@ -32,6 +32,7 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private var errorTail = Data()
     private var launchIdentity: ProcessTree.ProcessIdentity?
     private var ownedProcessGroup: pid_t?
+    private var hasExited = false
     private var exit: Exit?
     private var exitWaiters: [CheckedContinuation<Exit, Never>] = []
 
@@ -86,11 +87,14 @@ nonisolated final class AgentProcess: @unchecked Sendable {
         let ownGroup = getpgrp()
         let isolatedGroup: pid_t? = (root > 0 && setpgid(root, root) == 0 && getpgid(root) == root && root != ownGroup) ? root : nil
         let identity = ProcessTree.identity(of: root)
+        // Register atomically under `lock` so a fast-exiting process can never be inserted after `exited(...)` ran.
         lock.withLock {
             launchIdentity = identity
             ownedProcessGroup = isolatedGroup
+            if !hasExited {
+                Self.live.insert(self)
+            }
         }
-        Self.live.insert(self)
     }
 
     /// Queues `data` for the agent's input. Writes keep their order and never block the caller.
@@ -182,11 +186,17 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     }
 
     /// Whether the process `pid` runs under a live agent started with Deck's tools for `key`: only
-    /// the MCP server that agent started may use them.
+    /// the MCP server that agent started may use them. Validates launch-time process identities so
+    /// PID reuse after an agent exits cannot inherit tool access.
     static func serves(key: String, pid: pid_t) -> Bool {
-        let agents = Set(live.all().filter { $0.toolKey == key }.map(\.processIdentifier))
-        guard !agents.isEmpty else { return false }
-        return ProcessTree.ancestors(of: pid).contains { agents.contains($0) }
+        let liveIdentities: Set<ProcessTree.ProcessIdentity> = Set(
+            live.all().compactMap { agent -> ProcessTree.ProcessIdentity? in
+                guard agent.toolKey == key else { return nil }
+                return agent.lock.withLock { agent.hasExited ? nil : agent.launchIdentity }
+            }
+        )
+        guard !liveIdentities.isEmpty else { return false }
+        return ProcessTree.ancestorIdentities(of: pid).contains { liveIdentities.contains($0) }
     }
 
     /// Stops every agent still running, for when Deck quits.
@@ -225,7 +235,10 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     }
 
     private func exited(status: Int32) {
-        Self.live.remove(self)
+        lock.withLock {
+            hasExited = true
+            Self.live.remove(self)
+        }
         // Give the readers a moment to drain what the agent wrote last.
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) { [self] in
             let (exit, waiters) = lock.withLock { () -> (Exit, [CheckedContinuation<Exit, Never>]) in
@@ -266,7 +279,7 @@ nonisolated private final class LiveProcesses: @unchecked Sendable {
 
 /// A process and the processes it started, signalled deepest first.
 nonisolated enum ProcessTree {
-    struct ProcessIdentity: Sendable, Equatable {
+    struct ProcessIdentity: Sendable, Equatable, Hashable {
         let pid: pid_t
         let startSeconds: UInt64
         let startMicroseconds: UInt64
@@ -334,14 +347,21 @@ nonisolated enum ProcessTree {
 
     /// The parent of `pid`, its parent and so on, nearest first.
     static func ancestors(of pid: pid_t) -> [pid_t] {
-        var chain: [pid_t] = []
+        ancestorIdentities(of: pid).map(\.pid)
+    }
+
+    /// Launch-time identities of `pid`'s ancestors, nearest first.
+    static func ancestorIdentities(of pid: pid_t) -> [ProcessIdentity] {
+        var chain: [ProcessIdentity] = []
         var current = pid
         while chain.count < 32 {
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard current > 1, proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size) == size else { break }
-            current = pid_t(info.pbi_ppid)
-            chain.append(current)
+            let parent = pid_t(info.pbi_ppid)
+            guard parent > 1, let parentIdentity = identity(of: parent) else { break }
+            chain.append(parentIdentity)
+            current = parent
         }
         return chain
     }

@@ -28,6 +28,19 @@ struct AISecurityTests {
         pastedTrust.readMessage(pastedDoc)
         #expect(pastedTrust.hasSeenPrivate)
         #expect(pastedTrust.asks(beforeSearching: "secret_key_xyz987"))
+
+        // User-authored prompts longer than 400 chars (e.g. Smart Rules) keep authored search terms
+        // while still requiring approval for queries derived from private clipboard content.
+        var ruleTrust = AIWebTrust()
+        let longRulePrompt = String(repeating: "Summarize Swift release notes and API changes cleanly. ", count: 12)
+            + "Check https://swift.org/blog/ for details."
+        #expect(longRulePrompt.count > 400)
+        ruleTrust.sawPrivate()
+        ruleTrust.trustAuthorPrompt(longRulePrompt)
+        #expect(ruleTrust.hasSeenPrivate)
+        #expect(!ruleTrust.asks(beforeSearching: "Swift release notes"))
+        #expect(!ruleTrust.asks(before: "https://swift.org/blog/"))
+        #expect(ruleTrust.asks(beforeSearching: "clipboard_secret_token_4455"))
     }
 
     @Test("Canonical same-host redirect policy blocks cross-host, scheme downgrade, port changes, and query-injecting redirects")

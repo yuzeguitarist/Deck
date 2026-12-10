@@ -37,7 +37,7 @@ extension MultipeerService: MCSessionDelegate {
                 applyDiscoveryState()
 
             case .notConnected:
-                sessionGeneration &+= 1
+                peerSessionGenerations[peerID, default: 0] &+= 1
                 cancelPendingAutoReconnect(for: peerID)
                 connectingPeers.remove(peerID)
                 let wasConnected = connectedPeers.contains(where: { $0.id == peerID })
@@ -119,7 +119,8 @@ extension MultipeerService: MCSessionDelegate {
     private struct IncomingSecuritySnapshot: Sendable {
         let requiresEncryption: Bool
         let sessionKeys: LANProtocolV3.MultipeerSessionKeys?
-        let generation: UInt64
+        let globalEpoch: UInt64
+        let peerGeneration: UInt64
     }
 
     private struct DecodedItemPayload: Sendable {
@@ -158,13 +159,15 @@ extension MultipeerService: MCSessionDelegate {
         return IncomingSecuritySnapshot(
             requiresEncryption: requiresEncryption,
             sessionKeys: sessionKeys,
-            generation: sessionGeneration
+            globalEpoch: globalSessionEpoch,
+            peerGeneration: peerSessionGenerations[peerID] ?? 0
         )
     }
 
     private func isSnapshotStillCurrent(_ snapshot: IncomingSecuritySnapshot, for peerID: MCPeerID) -> Bool {
         guard connectedPeers.contains(where: { $0.id == peerID }),
-              sessionGeneration == snapshot.generation else {
+              globalSessionEpoch == snapshot.globalEpoch,
+              (peerSessionGenerations[peerID] ?? 0) == snapshot.peerGeneration else {
             return false
         }
         if DeckUserDefaults.securityModeEnabled && !snapshot.requiresEncryption {
@@ -211,7 +214,7 @@ extension MultipeerService: MCSessionDelegate {
             case .archive:
                 let archiveSourceURL: URL
                 if manifest.isEncrypted {
-                    guard resourceSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                    guard resourceSize <= MultipeerService.maxInMemoryEncryptedResourceWireBytes else {
                         return .failure("Encrypted Multipeer archive (\(resourceSize) bytes) exceeds in-memory limit")
                     }
                     guard let sessionKeys = snapshot.sessionKeys else {
@@ -278,7 +281,10 @@ extension MultipeerService: MCSessionDelegate {
                 guard PasteboardType(manifest.pasteboardType) != .fileURL else {
                     return .failure("Rejected non-archive fileURL payload")
                 }
-                guard resourceSize <= MultipeerService.maxInMemoryEncryptedResourceBytes else {
+                let maxDataSize = manifest.isEncrypted
+                    ? MultipeerService.maxInMemoryEncryptedResourceWireBytes
+                    : MultipeerService.maxInMemoryResourcePlaintextBytes
+                guard resourceSize <= maxDataSize else {
                     return .failure("Received Multipeer data resource (\(resourceSize) bytes) exceeds in-memory limit")
                 }
 

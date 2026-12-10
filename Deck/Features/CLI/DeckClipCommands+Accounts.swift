@@ -145,10 +145,13 @@ extension DeckClipCommands {
             // Changes come in bursts and are announced just before they happen.
             try await Task.sleep(for: .milliseconds(80))
             guard DeckUserDefaults.cliBridgeEnabled else { throw DeckClipRefusal.turnedOff }
-            // Re-validate auth expiry / Security Mode transitions on every emitted account state (CLI-16).
+            let candidate = state() as NSDictionary
+            guard candidate != last else { continue }
+            // Only re-authenticate when account state actually changed and cached auth expired (CLI-16).
             if DeckUserDefaults.securityModeEnabled, !SecurityService.shared.isRecentlyAuthenticated {
                 try await requireHistoryAccess()
             }
+            guard DeckUserDefaults.cliBridgeEnabled else { throw DeckClipRefusal.turnedOff }
             let current = state() as NSDictionary
             guard current != last else { continue }
             last = current
