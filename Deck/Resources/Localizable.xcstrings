@@ -7386,6 +7386,53 @@
         }
       }
     },
+    "要安装插件「%@」吗？" : {
+      "comment" : "Plugin install link from outside the store: title, with the plugin's identifier",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in „%@“ installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the plugin “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer le plug-in « %@ » ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグイン“%@”をインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 ‘%@’을(를) 설치할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要安装插件「%@」吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要安裝外掛「%@」嗎？"
+          }
+        }
+      }
+    },
     "要导入以下规则吗？\n\n%@" : {
       "comment" : "Smart rule import confirmation, followed by the rule names",
       "localizations" : {
@@ -82560,6 +82607,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此 Mac 登入了另一個 Apple 帳號，同步已停止。若要與此帳號同步，請關閉 iCloud 同步，然後重新打開。"
+          }
+        }
+      }
+    },
+    "此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。" : {
+      "comment" : "Plugin install link from outside the store: message, with the host it comes from",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Plug-in stammt von %@ und nicht aus dem Plug-in-Store von Deck. Installieren Sie nur Plug-ins aus Quellen, denen Sie vertrauen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This plugin comes from %@, not from Deck’s plugin store. Install plugins only from sources you trust."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce plug-in provient de %@ et non de la boutique de plug-ins de Deck. N’installez que des plug-ins provenant de sources fiables."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプラグインは %@ から提供されており、Deck のプラグインストアにはありません。信頼できる提供元のプラグインのみをインストールしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 플러그인은 %@에서 제공되며 Deck 플러그인 스토어에 없습니다. 신뢰하는 출처의 플러그인만 설치하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此外掛來自 %@，不在 Deck 外掛商店中。請僅安裝來源可信的外掛。"
           }
         }
       }
