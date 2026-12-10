@@ -10,8 +10,12 @@ public func fuzzDeckCore(_ input: UnsafePointer<UInt8>, _ size: Int) -> CInt {
     case 0:
         checkMarkdownFence(bytes)
     case 1:
-        // Text functions of Foundation leave objects behind that only a pool takes away.
+        // Text functions of Foundation on Darwin leave objects behind that only a pool takes away.
+        #if canImport(ObjectiveC)
         autoreleasepool { checkMarkdownStream(bytes) }
+        #else
+        checkMarkdownStream(bytes)
+        #endif
     default:
         checkFloatVector(bytes)
     }

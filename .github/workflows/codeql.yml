@@ -1,4 +1,6 @@
 # CodeQL reports to Security and quality › Code scanning.
+# scripts/ci/codeql_plan.py analyzes only languages whose inputs changed, and on pull requests
+# re-uploads cached SARIF on Linux (5s instead of 26m on macOS) or adopts unchanged in-flight runs.
 
 name: CodeQL
 
@@ -16,42 +18,105 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: codeql-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  changes:
+    name: Choose CodeQL languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: codeql-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-changes
+      cancel-in-progress: true
+    outputs:
+      matrix: ${{ steps.choose.outputs.matrix }}
+      reupload: ${{ steps.choose.outputs.reupload }}
+      adopted-list: ${{ steps.choose.outputs.adopted-list }}
+      run: ${{ steps.choose.outputs.run }}
+      reused: ${{ steps.choose.outputs.reused }}
+      adopted: ${{ steps.choose.outputs.adopted }}
+      cancel-runs: ${{ steps.choose.outputs.cancel-runs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /scripts/ci/
+            /.github/workflows/codeql.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Choose languages by changed files and content keys
+        id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          PLAN_PATH: ${{ runner.temp }}/codeql-plan.json
+        run: python3 scripts/ci/codeql_plan.py
+      - name: Publish CodeQL content keys for reuse
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-plan
+          path: ${{ runner.temp }}/codeql-plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  cancel-obsolete:
+    name: Cancel obsolete PR CodeQL runs
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.outputs.cancel-runs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel superseded CodeQL runs on this pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ needs.changes.outputs.cancel-runs }}
+        run: |
+          for id in $(jq -r '.[] | select(type == "number" and . > 0 and (. == floor))' <<<"$RUN_IDS"); do
+            echo "Cancelling obsolete CodeQL run $id"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+          done
+
   analyze:
-    name: Analyze ${{ matrix.language }}
-    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
-    timeout-minutes: ${{ matrix.language == 'swift' && 60 || 20 }}
+    name: Analyze ${{ matrix.target.language }}
+    needs: changes
+    if: needs.changes.outputs.matrix != '[]'
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: ${{ matrix.target.timeout }}
     permissions:
       contents: read
       security-events: write
+    concurrency:
+      group: codeql-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-${{ matrix.target.language }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - language: actions
-          - language: c-cpp
-          - language: javascript-typescript
-          - language: python
-          - language: rust
-          - language: swift
-            build-mode: manual
-            # CodeQL can't analyze Swift 6.4 or trace a build with Xcode 27. The Swift 6.2 of Xcode 26
-            # reports races that 6.4 does not, so the analysis builds in the Swift 5 language mode.
-            runner: macos-26
+        target: ${{ fromJSON(needs.changes.outputs.matrix) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode || 'none' }}
+          languages: ${{ matrix.target.language }}
+          build-mode: ${{ matrix.target.build-mode }}
       - name: Build the app
-        if: matrix.language == 'swift'
+        if: matrix.target.language == 'swift'
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: |
@@ -64,12 +129,97 @@ jobs:
             EXCLUDED_SOURCE_FILE_NAMES='*.metal' SWIFT_VERSION=5 SWIFT_STRICT_CONCURRENCY=minimal
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          category: /language:${{ matrix.language }}
+          category: /language:${{ matrix.target.language }}
           output: ${{ runner.temp }}/codeql-results
           upload: failure-only
       - name: Leave out what was found in the code of other projects
         run: python3 scripts/ci/codeql_results.py "$RUNNER_TEMP/codeql-results"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-sarif-${{ matrix.target.language }}
+          path: ${{ runner.temp }}/codeql-results
+          if-no-files-found: error
+          retention-days: 7
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: ${{ runner.temp }}/codeql-results
-          category: /language:${{ matrix.language }}
+          category: /language:${{ matrix.target.language }}
+
+  reupload-sarif:
+    name: Reuse ${{ matrix.item.language }} SARIF
+    needs: changes
+    if: needs.changes.outputs.reupload != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJSON(needs.changes.outputs.reupload) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: /.github/workflows/codeql.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.item.artifact }}
+          path: ${{ runner.temp }}/codeql-results
+          run-id: ${{ matrix.item.run-id }}
+          github-token: ${{ github.token }}
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: /language:${{ matrix.item.language }}
+
+  wait-adopted:
+    name: Adopted ${{ matrix.item.language }} CodeQL
+    needs: [changes, analyze]
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.adopted-list != '[]' &&
+      (needs.analyze.result == 'success' || needs.analyze.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        item: ${{ fromJSON(needs.changes.outputs.adopted-list) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /scripts/ci/
+            /.github/workflows/codeql.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for adopted in-flight CodeQL job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANG_NAME: ${{ matrix.item.language }}
+          ADOPTED_RUN_ID: ${{ matrix.item.run-id }}
+          ADOPTED_JOB_NAME: ${{ matrix.item.job-name }}
+          ADOPTED_URL: ${{ matrix.item.url }}
+        run: |
+          ADOPTED_CHECKS="$(jq -cn --arg k "$LANG_NAME" --argjson r "$ADOPTED_RUN_ID" --arg j "$ADOPTED_JOB_NAME" --arg u "$ADOPTED_URL" '{($k): {run_id: $r, job_name: $j, url: $u}}')"
+          export ADOPTED_CHECKS
+          python3 scripts/ci/wait_checks.py --wait-adopted
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.item.artifact }}
+          path: ${{ runner.temp }}/codeql-results
+          run-id: ${{ matrix.item.run-id }}
+          github-token: ${{ github.token }}
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: /language:${{ matrix.item.language }}

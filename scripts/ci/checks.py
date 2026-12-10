@@ -1,16 +1,32 @@
 #!/usr/bin/env python3
-"""Decide which checks of .github/workflows/ci.yml a change needs.
+"""Decide which checks of .github/workflows/ci.yml a change needs, and reuse verified results.
 
-A check runs when the change touches one of its inputs. Its job checks out its inputs and nothing else, so it cannot
-read a file that does not start it, and a check that is skipped would have seen what it saw before the change.
+A check's inputs are declared once in CHECKS and enforced via sparse-checkout. Each check has a
+deterministic content key computed from its input tree entries and its workflow job definition:
+
+- If a check's inputs and job definition are unchanged from `base`, it is not needed.
+- If a needed check already passed on a trusted run with the exact same content key, it is reused.
+- On pull requests, unchanged in-flight jobs on the same PR (whose planner job succeeded) are
+  adopted instead of being cancelled and restarted, while obsolete PR runs are reported in
+  `cancel-runs` for a no-checkout cancel job with `actions: write`.
 """
 
 from functools import lru_cache
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import history  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW_PATH = ".github/workflows/ci.yml"
+PLAN_ARTIFACT = "ci-plan"
+PLAN_FILENAME = "ci-plan.json"
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
 SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
@@ -20,13 +36,32 @@ DECKCLIP = [
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
 ]
 INPUT_LAYOUT = ["deckclip/deckclip/src/commands/chat/input_layout*.rs"]
+SWIFT_FUZZ_SOURCES = [
+    "Deck/Core/Support/Float32LittleEndian.swift",
+    "Deck/Core/Text/LaTeX*.swift",
+    "Deck/Core/Text/MarkdownBlock.swift",
+    "Deck/Core/Text/MarkdownCodeFence.swift",
+    "Deck/Core/Text/MarkdownLine.swift",
+    "Deck/Core/Text/MarkdownStream.swift",
+    "Deck/Core/Text/MarkdownTableRow.swift",
+]
+AI_INTEGRATION_SOURCES = [
+    "Deck/Core/AI/",
+    "Deck/Features/AI/Accounts/",
+    "Deck/Features/AI/Agents/",
+    "Deck/Features/AI/Conversations/",
+    "Deck/Features/AI/Providers/",
+    "Deck/Features/AI/Tools/",
+    "DeckTests/Integration/AIProviders/",
+    "DeckTests/Integration/Agents/",
+]
 
 EVERYTHING = ["**/*"]
 
 # The inputs of each check, which is named after its job.
 CHECKS = {
     "choice-of-checks": EVERYTHING,
-    "source-layout": ["DEVELOPMENT.md", "Deck/", "DeckTests/Unit/", "scripts/check_layout.py"],
+    "source-layout": ["DEVELOPMENT.md", "Deck/", "DeckTests/Unit/", "scripts/check_layout.py", "scripts/test_check_layout.py"],
     "release-notes": ["CHANGELOG*.md", "Deck.xcodeproj/project.pbxproj", "releases/", "scripts/release/"],
     "workflow-lint": [".github/actionlint.yaml", ".github/workflows/"],
     "workers": ["workers/"],
@@ -38,15 +73,18 @@ CHECKS = {
     ],
     "app": APP,
     "storage-and-settings": APP,
-    "chat-window": APP,
-    "sync-with-app": APP,
+    "chat-and-sync": APP,
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
-    "unit-tests": ["Config/", "Deck.xcodeproj/", "Deck/", "DeckTests/Unit/", *SYNC_ENGINE],
-    "ai-providers": ["Deck/Core/AI/", "Deck/Features/AI/", "DeckTests/Integration/AIProviders/", "DeckTests/Integration/Agents/"],
+    "unit-tests": [
+        "Config/", "Deck.xcodeproj/", "Deck/Core/",
+        "Deck/Features/Plugins/ScriptPluginService+ExampleScripts.swift",
+        "DeckTests/Unit/", *SYNC_ENGINE,
+    ],
+    "ai-providers": AI_INTEGRATION_SOURCES,
     "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
     "sync-models": ["DeckSync/Spec/"],
     "sync-upstream": ["DeckSync/Sources/DeckPQ/upstream/"],
-    "swift-fuzz": ["Deck/Core/Support/", "Deck/Core/Text/", "verification/fuzz-finding.sh", "verification/swift-fuzz/"],
+    "swift-fuzz": [*SWIFT_FUZZ_SOURCES, "verification/fuzz-finding.sh", "verification/swift-fuzz/"],
     "rust-formatting": DECKCLIP,
     "rust-clippy": DECKCLIP,
     "rust-build": DECKCLIP,
@@ -55,11 +93,31 @@ CHECKS = {
     "deckclip-mutants": INPUT_LAYOUT + ["deckclip/Cargo.lock", "deckclip/deckclip/Cargo.toml", "verification/mutants.sh"],
 }
 
+# Files that choice-of-checks reads by content (in addition to the tracked file path list).
+CHOICE_CONTENT_INPUTS = [
+    "scripts/ci/",
+    ".github/workflows/ci.yml",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/release.yml",
+    "DeckTests/Integration/AIProviders/run.sh",
+    "DeckTests/Integration/Agents/run.sh",
+    "verification/swift-fuzz/run.sh",
+]
+
 # These run the app that the check "app" builds.
-NEED_APP = {"storage-and-settings", "chat-window", "sync-with-app", "deckclip-with-app"}
+NEED_APP = {"storage-and-settings", "chat-and-sync", "deckclip-with-app"}
+
+# Checks that consume scarce macOS runner slots (used by the stale-macOS cancellation guard).
+MACOS_CHECKS = frozenset({
+    "app", "storage-and-settings", "chat-and-sync", "deckclip-with-app",
+    "unit-tests", "ai-providers", "sync-engine",
+})
 
 # This compares two commits, so it only runs for a change.
 NEEDS_CHANGE = "dependency-review"
+
+# Checks whose result depends on external state or commit-range diffs and must never be reused from history.
+NON_REUSABLE = frozenset({"dependency-review", "dependency-advisories"})
 
 # Checks with inputs of the app, the deckclip in it or the engine that "Check that the tests ran" in release.yml does
 # not look for. For every other one, the last commit up to the released one that ran it has to have passed it.
@@ -73,18 +131,27 @@ RELEASE_EXEMPT = {
     "deckclip-fuzz",  # As swift-fuzz, and its runs started by hand use random inputs too.
 }
 
-# What decides how the checks run is an input of every check.
-MACHINERY = [".github/workflows/ci.yml", "scripts/ci/"]
+# Files that control how CI runs.
+MACHINERY_SCRIPTS = (
+    "scripts/ci/checks.py",
+    "scripts/ci/history.py",
+    "scripts/ci/wait_checks.py",
+)
+MACHINERY = [WORKFLOW_PATH, *MACHINERY_SCRIPTS]
 
-# The other files. docs.yml checks docs/, git-hygiene.yml every file.
+# The other files. docs.yml checks docs/, git-hygiene.yml every file, codeql.yml runs CodeQL.
 UNUSED = [
     "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
     "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "legal/", "llms*.txt", "photos/", "press/",
-    "scripts/*", "scripts/press-kit/", "scripts/release-protection/", "verification/README.md",
+    "scripts/*", "scripts/ci/codeql_*.py", "scripts/ci/test_*.py", "scripts/press-kit/", "scripts/release-protection/",
+    "verification/README.md",
 ]
 
 # The schedule in ci.yml that fuzzes for hours. The other one runs every check.
 LONG_FUZZ = "0 17 * * *"
+
+JOB_BLOCK_RE = re.compile(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", re.M)
+JOB_NAME_RE = re.compile(r"^    name:\s*(.+?)\s*$", re.M)
 
 
 def matches(pattern, path):
@@ -100,6 +167,11 @@ def sparse(pattern):
 
 
 @lru_cache(maxsize=None)
+def is_direct_input(check, path):
+    return any(matches(pattern, path) for pattern in CHECKS[check])
+
+
+@lru_cache(maxsize=None)
 def is_input(check, path):
     return any(matches(pattern, path) for pattern in CHECKS[check] + MACHINERY)
 
@@ -111,62 +183,355 @@ def select(paths):
     return {check: found for check, found in needed.items() if found}
 
 
+def parse_workflow(text):
+    """Extract workflow-level env/defaults, per-job YAML blocks, and job display names."""
+    head, _, body = text.partition("\njobs:\n")
+    env_defaults = []
+    for section in ("env", "defaults"):
+        match = re.search(rf"^{section}:\n(?:  .*\n)*", head, re.M)
+        if match:
+            env_defaults.append(match.group(0))
+    jobs = dict(JOB_BLOCK_RE.findall(body + "\n"))
+    names = {}
+    for job_id, block in jobs.items():
+        match = JOB_NAME_RE.search(block)
+        names[job_id] = match.group(1) if match else job_id
+    return "\n".join(env_defaults), jobs, names
+
+
 def git(*arguments):
     return subprocess.run(["git", *arguments], check=True, capture_output=True, text=True).stdout
 
 
-def changed_paths(event, base):
-    """The paths that differ from the commit the change is compared with, or None without such a commit."""
+def ls_tree(ref="HEAD"):
+    return git("ls-tree", "-r", "-z", ref).split("\0")[:-1]
+
+
+def tree_blobs_for(entries, paths):
+    wanted = set(paths)
+    blobs = {}
+    for entry in entries:
+        meta, path = entry.split("\t", 1)
+        if path in wanted:
+            parts = meta.split()
+            if len(parts) >= 3:
+                blobs[path] = parts[2]
+    return blobs
+
+
+def git_show(ref, path):
+    try:
+        return git("show", f"{ref}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def fuzz_mode(event, request):
+    if event == "schedule" and request == LONG_FUZZ:
+        return "long"
+    if event == "workflow_dispatch":
+        return "extended"
+    return "pr"
+
+
+def compute_check_keys(entries, workflow_text, *, mode="pr"):
+    """Compute a deterministic content key for every check from tree entries and workflow YAML."""
+    preamble, jobs, _ = parse_workflow(workflow_text)
+    path_entries = [(entry, entry.split("\t", 1)[1]) for entry in entries]
+    all_paths = [path for _, path in path_entries]
+    app_block = jobs.get("app", "")
+    shard_block = jobs.get("sync-models-shard", "")
+
+    keys = {}
+    for check, patterns in CHECKS.items():
+        hasher = hashlib.sha256()
+        hasher.update(f"v1\0{check}\0".encode())
+        if check == "choice-of-checks":
+            hasher.update("\0".join(all_paths).encode())
+            hasher.update(b"\0--content--\0")
+            matched = [
+                entry for entry, path in path_entries
+                if any(matches(pattern, path) for pattern in CHOICE_CONTENT_INPUTS)
+            ]
+            hasher.update("\0".join(matched).encode())
+        else:
+            hasher.update("\0".join(patterns).encode())
+            hasher.update(b"\0--files--\0")
+            matched = [entry for entry, path in path_entries if any(matches(pattern, path) for pattern in patterns)]
+            hasher.update("\0".join(matched).encode())
+        hasher.update(b"\0--workflow--\0")
+        hasher.update(preamble.encode())
+        hasher.update(b"\0")
+        hasher.update(jobs.get(check, "").encode())
+        if check in NEED_APP:
+            hasher.update(b"\0--app-job--\0")
+            hasher.update(app_block.encode())
+        if check == "sync-models":
+            hasher.update(b"\0--shard-job--\0")
+            hasher.update(shard_block.encode())
+        if check in ("swift-fuzz", "deckclip-fuzz"):
+            hasher.update(f"\0--fuzz-mode--\0{mode}".encode())
+        keys[check] = hasher.hexdigest()
+    return keys
+
+
+def build_sync_model_shards(entries):
+    """Partition every DeckSync/Spec/*.cfg into 6 balanced Linux shards run in parallel.
+
+    Running all 6 shards in parallel finishes in ~7 minutes (bounded by the longest single shard)
+    while guaranteeing every passing `TLA+ models of sync` run certifies the entire `DeckSync/Spec/` tree.
+    """
+    cfgs = sorted(
+        path.rsplit("/", 1)[1]
+        for entry in entries
+        for path in (entry.split("\t", 1)[1],)
+        if path.startswith("DeckSync/Spec/") and path.endswith(".cfg")
+    )
+    if not cfgs:
+        return []
+
+    buckets = {
+        "Relay-two": [],
+        "Relay-rest": [],
+        "Switch": [],
+        "Replica": [],
+        "Direct": [],
+        "Other": [],
+    }
+    for cfg in cfgs:
+        module = Path(cfg).stem.split("-", 1)[0]
+        if cfg == "Relay-two.cfg":
+            buckets["Relay-two"].append(cfg)
+        elif module == "Relay":
+            buckets["Relay-rest"].append(cfg)
+        elif module in ("Switch", "Replica", "Direct"):
+            buckets[module].append(cfg)
+        else:
+            buckets["Other"].append(cfg)
+
+    return [{"name": name, "configs": " ".join(items)} for name, items in buckets.items() if items]
+
+
+def resolve_base(event, base):
+    """Resolve the git ref to compare HEAD against, or None if unavailable."""
     if event == "pull_request":
-        # GitHub checks out the pull request merged into its base.
         if len(git("rev-list", "--parents", "--max-count=1", "HEAD").split()) != 3:
             return None
-        base = "HEAD^1"
-    elif not base.strip("0"):
+        return "HEAD^1"
+    if not base.strip("0"):
         return None
-    else:
-        try:
-            git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", base)
-        except subprocess.CalledProcessError:
-            return None
-    return git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1]
+    try:
+        git("fetch", "--no-tags", "--depth=1", "--filter=blob:none", "origin", base)
+    except subprocess.CalledProcessError:
+        return None
+    return base
 
 
-def choose(event, base, request):
+def changed_paths(event, base):
+    """The paths that differ from the commit the change is compared with, or None without such a commit."""
+    resolved = resolve_base(event, base)
+    if resolved is None:
+        return None
+    return git("diff", "--name-only", "--no-renames", "-z", resolved, "HEAD").split("\0")[:-1]
+
+
+def refine_machinery_only(selected, paths, head_keys, base_ref, *, mode="pr"):
+    """Drop checks selected solely via ci.yml edits when their own content key is unchanged vs base.
+
+    When any Python file in MACHINERY_SCRIPTS changed (e.g. `checks.py` narrowed a check's patterns),
+    skip refinement here because `base_keys` would otherwise be computed with HEAD's `CHECKS` dict;
+    `history.resolve_history` still safely reuses checks whose hashed patterns + files match history.
+    """
+    if not base_ref or not selected:
+        return selected
+    if any(path in MACHINERY_SCRIPTS for path in paths):
+        return selected
+    base_workflow = git_show(base_ref, WORKFLOW_PATH)
+    if base_workflow is None:
+        return selected
+    try:
+        base_entries = ls_tree(base_ref)
+    except subprocess.CalledProcessError:
+        return selected
+    base_keys = compute_check_keys(base_entries, base_workflow, mode=mode)
+
+    refined = {}
+    for check, found in selected.items():
+        if check in NON_REUSABLE:
+            refined[check] = found
+            continue
+        if check == "choice-of-checks":
+            if head_keys.get(check) != base_keys.get(check):
+                refined[check] = found
+            continue
+        direct = [path for path in paths if is_direct_input(check, path)]
+        if direct:
+            refined[check] = direct
+        elif head_keys.get(check) != base_keys.get(check):
+            refined[check] = found
+    if refined.keys() & NEED_APP and "app" not in refined:
+        refined["app"] = [path for check in NEED_APP for path in refined.get(check, ())]
+    return refined
+
+
+def choose(event, base, request, *, head_entries=None, head_workflow=None):
     """The checks to run, each with the reason, and what they were chosen by."""
     if event == "schedule" and request == LONG_FUZZ:
-        return dict.fromkeys(("swift-fuzz", "deckclip-fuzz"), "requested"), "The long fuzz run."
+        return dict.fromkeys(("swift-fuzz", "deckclip-fuzz"), "requested"), "The long fuzz run.", None
     if event in ("schedule", "workflow_dispatch"):
         wanted = {request} if request in CHECKS else CHECKS.keys() - {NEEDS_CHANGE}
         wanted |= {"app"} if wanted & NEED_APP else set()
-        return dict.fromkeys(sorted(wanted), "requested"), "Requested by hand or by the schedule."
-    paths = changed_paths(event, base)
-    if paths is None:
-        return dict.fromkeys(CHECKS, "nothing to compare with"), "There is no earlier commit to compare with."
+        return dict.fromkeys(sorted(wanted), "requested"), "Requested by hand or by the schedule.", None
+
+    base_ref = resolve_base(event, base)
+    if base_ref is None:
+        return dict.fromkeys(CHECKS, "nothing to compare with"), "There is no earlier commit to compare with.", None
+
+    paths = git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD").split("\0")[:-1]
+    selected = select(paths)
+    if head_entries is not None and head_workflow is not None:
+        mode = fuzz_mode(event, request)
+        head_keys = compute_check_keys(head_entries, head_workflow, mode=mode)
+        selected = refine_machinery_only(selected, paths, head_keys, base_ref, mode=mode)
+
     reasons = {
         check: f"`{found[0]}`" + (f" and {len(found) - 1} more" if len(found) > 1 else "")
-        for check, found in select(paths).items()
+        for check, found in selected.items()
     }
-    return reasons, f"{len(paths)} changed files."
+    return reasons, f"{len(paths)} changed files.", paths
 
 
-def app_key():
+def app_key(entries=None, workflow_text=None):
     """Stands for the content of everything the app is built from and for how ci.yml builds it."""
-    patterns = [*CHECKS["app"], ".github/workflows/ci.yml"]
-    entries = git("ls-tree", "-r", "-z", "HEAD").split("\0")[:-1]
-    inputs = [entry for entry in entries if any(matches(pattern, entry.split("\t", 1)[1]) for pattern in patterns)]
-    return hashlib.sha256("\0".join(inputs).encode()).hexdigest()
+    entries = ls_tree("HEAD") if entries is None else entries
+    workflow_text = (ROOT / WORKFLOW_PATH).read_text(encoding="utf-8") if workflow_text is None else workflow_text
+    return compute_check_keys(entries, workflow_text)["app"]
+
+
+def _int_env(name):
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isdigit() else 0
+
+
+def _pr_env():
+    value = os.environ.get("PR_NUMBER", "").strip()
+    return int(value) if value.isdigit() else None
 
 
 def main():
-    reasons, chosen_by = choose(*(os.environ.get(name, "") for name in ("EVENT", "BASE", "REQUEST")))
-    table = [f"| {check} | {reasons.get(check, '')} |" for check in CHECKS]
-    summary = [f"{chosen_by} {len(reasons)} of {len(CHECKS)} checks run.", "", "| Check | Runs because of |", "| --- | --- |", *table]
+    event = os.environ.get("EVENT", "")
+    base = os.environ.get("BASE", "")
+    request = os.environ.get("REQUEST", "")
+    mode = fuzz_mode(event, request)
+
+    entries = ls_tree("HEAD")
+    workflow_text = (ROOT / WORKFLOW_PATH).read_text(encoding="utf-8")
+    tree_id = git("rev-parse", "HEAD^{tree}").strip()
+    head_sha = git("rev-parse", "HEAD").strip()
+    keys = compute_check_keys(entries, workflow_text, mode=mode)
+    _, _, job_names = parse_workflow(workflow_text)
+
+    reasons, chosen_by, _ = choose(event, base, request, head_entries=entries, head_workflow=workflow_text)
+
+    reused = {}
+    adopted = {}
+    run_now = list(reasons)
+    app_run_id = ""
+    await_app = {}
+    cancel_runs = []
+
+    if event in ("pull_request", "push", "merge_group"):
+        ctx = history.RunContext(
+            repo=os.environ.get("GITHUB_REPOSITORY", ""),
+            workflow_file="ci.yml",
+            artifact_name=PLAN_ARTIFACT,
+            event=event,
+            run_id=_int_env("GITHUB_RUN_ID"),
+            run_number=_int_env("GITHUB_RUN_NUMBER"),
+            head_repo=(
+                os.environ.get("HEAD_REPO", "")
+                if event == "pull_request"
+                else os.environ.get("GITHUB_REPOSITORY", "")
+            ),
+            head_ref=os.environ.get("HEAD_REF", ""),
+            pr_number=_pr_env(),
+            token=os.environ.get("GH_TOKEN", ""),
+        )
+        client = history.GitHubClient(ctx.repo, ctx.token)
+        resolution = history.resolve_history(
+            reasons,
+            keys,
+            job_names,
+            tree_id=tree_id,
+            ctx=ctx,
+            client=client,
+            planner_job_name=job_names.get("changes", "Choose the checks"),
+            non_reusable=NON_REUSABLE,
+            need_app=NEED_APP,
+            macos_checks=MACOS_CHECKS,
+            trusted_ci_blobs=tree_blobs_for(entries, MACHINERY),
+        )
+        reused = resolution["reused"]
+        adopted = resolution["adopted"]
+        run_now = resolution["run"]
+        app_run_id = resolution["app_run_id"]
+        await_app = resolution["await_app"]
+        cancel_runs = resolution["cancel_runs"]
+
+    sync_shards = build_sync_model_shards(entries) if "sync-models" in run_now else []
+
+    plan_path = os.environ.get("PLAN_PATH", "")
+    if plan_path:
+        plan = {
+            "version": 1,
+            "head_sha": head_sha,
+            "tree_id": tree_id,
+            "event": event,
+            "needed": list(reasons),
+            "run": run_now,
+            "reused": {k: v["run_id"] for k, v in reused.items()},
+            "adopted": {k: v["run_id"] for k, v in adopted.items()},
+            "keys": keys,
+        }
+        Path(plan_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(plan_path).write_text(json.dumps(plan, sort_keys=True), encoding="utf-8")
+
+    table = []
+    for check in CHECKS:
+        if check in run_now:
+            status = f"Run ({reasons[check]})"
+        elif check in reused:
+            info = reused[check]
+            label = "tree match" if info.get("source") == "tree" else "content key match"
+            status = f"Reused ([run {info['run_id']}]({info['url']}), {label})"
+        elif check in adopted:
+            info = adopted[check]
+            status = f"Adopted in-flight ([run {info['run_id']}]({info['url']}))"
+        else:
+            status = ""
+        table.append(f"| {check} | {status} |")
+
+    headline = (
+        f"{chosen_by} {len(reasons)} needed: "
+        f"{len(run_now)} run, {len(reused)} reused, {len(adopted)} adopted in-flight."
+    )
+    summary = [headline]
+    if cancel_runs:
+        summary.append(f"Scheduled cancellation of obsolete PR run(s): {', '.join(map(str, cancel_runs))}.")
+    summary.extend(["", "| Check | Decision |", "| --- | --- |", *table])
     print("\n".join(summary))
+
     outputs = {
         "checks": json.dumps(list(reasons)),
+        "run": json.dumps(run_now),
+        "reused": json.dumps(reused),
+        "adopted": json.dumps(adopted),
         "inputs": json.dumps({check: "\n".join(map(sparse, patterns)) for check, patterns in CHECKS.items()}),
-        "app-key": app_key(),
+        "app-key": keys["app"],
+        "app-run-id": app_run_id,
+        "await-app": json.dumps(await_app),
+        "sync-model-shards": json.dumps(sync_shards),
+        "cancel-runs": json.dumps(cancel_runs),
     }
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
         file.writelines(f"{name}={value}\n" for name, value in outputs.items())

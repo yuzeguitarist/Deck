@@ -201,29 +201,35 @@ through the accessibility interface of its own process.
 ## Engineering checks
 
 `.github/workflows/ci.yml` runs the checks below on pull requests and on `main`.
-`scripts/ci/checks.py` lists the inputs of each check, and a change runs the checks whose
-inputs it touches. A job checks out the inputs of its check and nothing else, so a check
-that starts to read another file fails until that file is one of its inputs. A new file
-has to be an input of a check or listed in `UNUSED`.
+`scripts/ci/checks.py` lists the inputs of each check, and computes a deterministic content key
+from those inputs and each check's workflow definition. A job checks out the inputs of its check
+and nothing else, so a check that starts to read another file fails until that file is one of its
+inputs. A new file has to be an input of a check or listed in `UNUSED`.
 
-- The summary of a run names the file each check runs for.
+- Checks whose content key already passed in a recent trusted workflow run are reused without
+  re-running.
+- On pull requests, checks whose content key matches an active in-flight job on the same PR are
+  adopted instead of being cancelled and restarted, while obsolete PR runs and replaced jobs are
+  cancelled immediately.
+- `codeql.yml` (`scripts/ci/codeql_plan.py`) analyzes only languages whose inputs changed and
+  reuses or adopts unchanged language analyses on pull requests.
+- The summary of a run lists whether each check ran, was reused, or was adopted in-flight.
 - **Actions › CI › Run workflow** runs every check, or one of them, on any branch. So does
   `gh workflow run ci.yml --ref <branch> -f check=all`.
 - Every check runs once a day on `main`.
-- `All needed checks passed` fails unless every chosen check passed.
+- `All needed checks passed` fails unless every chosen check passed (locally, reused, or adopted).
 
 First-time fork contributors may need a maintainer to approve the workflow.
 
 | Area | Check |
 |---|---|
-| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`, check settings pages, chat window states, `cloud-sync` and `remote-ai`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | Sync engine | `swift test --package-path DeckSync` |
-| Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, on every model. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
+| Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, in parallel shards on Linux. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
 | Cryptography of other projects | `DeckSync/Sources/DeckPQ/upstream/check --fetch` compares the vendored C code with its manifest and with the named commits of its repositories. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
-| Sync with the app | The Debug app syncs two stores through a stand-in iCloud (`cloud-sync`) and answers questions from a stand-in iPhone (`remote-ai`). |
-| Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files and compares the jobs with the inputs. |
-| Source layout | `python3 scripts/check_layout.py` |
+| Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files, verifies content-key reuse and cancellation logic, and compares the jobs with the inputs. |
+| Source layout | `python3 scripts/check_layout.py` checks folders, file names, sizes, layers, and settings source rules on Linux. |
 | Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
@@ -232,6 +238,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 
 ### Fuzzing and test effectiveness
 
+In CI, `swift-fuzz` runs natively on Linux (`ubuntu-latest`) using `swiftc -sanitize=fuzzer,address`.
 On macOS, install Homebrew `llvm@21` for the libFuzzer runtime. Run
 `verification/swift-fuzz/run.sh /tmp/deck-swift-fuzz-results` to exercise the Swift
 Markdown fence parser, the Markdown stream of the chat and the binary float codec under
