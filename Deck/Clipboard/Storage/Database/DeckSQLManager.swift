@@ -199,8 +199,11 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     /// Semantic embedding cache backfill in progress (prevents schema migration and startup catch-up from running it twice)
     nonisolated(unsafe) var semanticEmbeddingBackfillInProgress = false
+    /// Keyset cursor for semantic backfill rounds so unreadable rows at the front never starve later rows.
+    nonisolated(unsafe) var semanticEmbeddingBackfillCursor: (storageGeneration: UInt64, lastSeenID: Int64) = (0, 0)
+    nonisolated(unsafe) var semanticEmbeddingConsecutiveWriteFailures = 0
 
-    /// Guards the semantic backfill flag
+    /// Guards the semantic backfill flag and cursor
     nonisolated let semanticEmbeddingBackfillStateQueue = DispatchQueue(label: "com.deck.semantic.backfill.state")
 
     // Writer queue only. A complete scan applies to one connection and one database version.
@@ -210,6 +213,9 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
         let attempted: Int
         let advanced: Int
         let retryableFailures: Int
+        let writeFailures: Int
+        let lastSeenID: Int64
+        let reachedEnd: Bool
     }
 
     nonisolated enum BackgroundStringDecryptionResult: Sendable {

@@ -8,7 +8,20 @@ extension DeckDataStore {
     /// - Parameter encrypt: true to encrypt, false to decrypt
     /// - Returns: whether the migration succeeded. securityModeEnabled is updated only on success
     func resaveWithCurrentEncryption(encrypt: Bool) async -> Bool {
+        // When transitioning from plaintext into Security Mode, verify plaintext thumbnails can be removed
+        // before migrating the DB so the database state and security flag stay consistent if cleanup fails.
+        // If Security Mode is already active (e.g. re-encrypting a restored backup), always encrypt the DB
+        // even if thumbnail cleanup reports an error.
+        if encrypt {
+            let cleanedBefore = await HistoryThumbnailStore.removeAllAndWait()
+            if !cleanedBefore, !DeckUserDefaults.securityModeEnabled {
+                await log.error("Failed to remove plaintext thumbnails before enabling Security Mode")
+                return false
+            }
+        }
+
         let success = await sqlManager.migrateEncryption(encrypt: encrypt)
+        let cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
 
         guard success else {
             await log.error("Encryption migration failed, flag and key will not be changed")
@@ -21,6 +34,11 @@ extension DeckDataStore {
         await encryptionChanged?()
 
         await loadInitialData()
+        // Drop any thumbnail written concurrently from a blob under its old name before reload completed.
+        let cleanedFinal = await HistoryThumbnailStore.removeAllAndWait()
+        if encrypt && (!cleanedAfterMigrate || !cleanedFinal) {
+            await log.error("Security Mode enabled, but some cached thumbnails could not be removed")
+        }
         return true
     }
 
@@ -80,7 +98,9 @@ extension DeckDataStore {
 
     /// Adds an already-parsed item and applies rules (avoids parsing twice)
     func addParsedItemWithRules(_ item: ClipboardItem, shouldScheduleSemanticEmbedding: Bool = true) {
+        UnfinishedWork.begin()
         Task { [weak self] in
+            defer { UnfinishedWork.end() }
             await self?.processParsedItemWithRules(
                 item,
                 shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
@@ -160,7 +180,9 @@ extension DeckDataStore {
     ) {
         let storageGeneration = sqlManager.currentStorageGeneration
         let resetSerial = historyResetSerial
+        UnfinishedWork.begin()
         Task {
+            defer { UnfinishedWork.end() }
             let itemId = await sqlManager.insert(
                 item: item,
                 scheduleSemanticEmbedding: shouldScheduleSemanticEmbedding,

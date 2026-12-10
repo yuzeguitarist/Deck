@@ -48,6 +48,8 @@ final class RemoteAIService {
     /// What was sent before this is too old to run.
     private var earliest = Date.distantPast
     private var turns: [String: RemoteAITurn] = [:]
+    /// Whether this Mac is currently answering a question from another device.
+    var hasActiveTurns: Bool { !turns.isEmpty }
     private var desk: RemoteAIDesk?
     private var calming: Task<Void, Never>?
     /// What each device said last about whether somebody looks at it. In memory only: after a launch

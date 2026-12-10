@@ -640,6 +640,13 @@ final class ClipboardItem: Identifiable, Equatable {
 
     func loadHistoryImageThumbnail(fitting pixelBounds: CGSize, prefersOriginal: Bool = false) async -> HistoryImageThumbnail? {
         guard !Task.isCancelled else { return nil }
+        // A large original was decoded for this size before.
+        let storedBlobPath = prefersOriginal || pasteboardType == .fileURL ? nil : blobPath
+        if let storedBlobPath, let stored = await HistoryThumbnailStore.load(blobPath: storedBlobPath, fitting: pixelBounds) {
+            guard !Task.isCancelled else { return nil }
+            cachedHistoryImageDimensions = stored.sourceSize
+            return HistoryImageThumbnail(image: stored.image, sourceSize: stored.sourceSize, satisfiesRequest: true, isPreferredSavedPreview: false)
+        }
         let isFile = pasteboardType == .fileURL
         let filePath = isFile ? await historyImageFilePath() : nil
         let needsDeferredOriginal = !isFile && blobPath == nil && !hasFullData
@@ -669,6 +676,9 @@ final class ClipboardItem: Identifiable, Equatable {
         guard !Task.isCancelled else { return nil }
         if let sourceSize = thumbnail?.sourceSize {
             cachedHistoryImageDimensions = sourceSize
+            if let storedBlobPath, let image = thumbnail?.image {
+                HistoryThumbnailStore.save(image, sourceSize: sourceSize, blobPath: storedBlobPath, fitting: pixelBounds)
+            }
         }
         return thumbnail
     }

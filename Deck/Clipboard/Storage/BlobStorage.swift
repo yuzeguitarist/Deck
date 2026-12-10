@@ -139,10 +139,14 @@ final class BlobStorage: Sendable {
         let filename = shouldEncrypt ? "\(safeId).enc" : safeId
         let url = directory.appendingPathComponent(filename)
         
+        let existed = FileManager.default.fileExists(atPath: url.path)
         do {
             // Always atomic: the row may already reference this path, and a torn
             // overwrite would leave it pointing at a truncated file.
             try dataToStore.write(to: url, options: .atomic)
+            if existed {
+                HistoryThumbnailStore.remove(blobNames: [filename])
+            }
             return url.path
         } catch {
             log.error("Failed to persist blob: \(error)")
@@ -387,6 +391,7 @@ final class BlobStorage: Sendable {
                 let referenced = try DeckSQLManager.referencedBlobNames(in: storageDirectory, caseSensitive: caseSensitive)
                 if referenced.isEmpty {
                     try fileManager.removeItem(at: root)
+                    HistoryThumbnailStore.removeAll()
                     log.info("Cleared all blob files at \(root.path)")
                     return 0
                 }
@@ -401,19 +406,23 @@ final class BlobStorage: Sendable {
         }
 
         var candidates: [String: URL] = [:]
+        // Every blob asked about, by its name, also one whose file is gone already: its thumbnails go too.
+        var requested: [String: String] = [:]
         for path in paths where !path.isEmpty {
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard url.deletingLastPathComponent().resolvingSymlinksInPath().path == base.path,
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+            guard url.deletingLastPathComponent().resolvingSymlinksInPath().path == base.path else { continue }
+            let name = comparisonName(url.lastPathComponent, caseSensitive: caseSensitive)
+            requested[name] = url.lastPathComponent
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                   values.isRegularFile == true, values.isSymbolicLink == false else { continue }
-            candidates[comparisonName(url.lastPathComponent, caseSensitive: caseSensitive)] = url
+            candidates[name] = url
         }
-        guard !candidates.isEmpty else { return 0 }
+        guard !requested.isEmpty else { return 0 }
 
         let referenced: Set<String>
         do {
             referenced = try allReferences ?? DeckSQLManager.referencedBlobNames(
-                in: storageDirectory, caseSensitive: caseSensitive, matching: Set(candidates.keys)
+                in: storageDirectory, caseSensitive: caseSensitive, matching: Set(requested.keys)
             )
         } catch {
             log.warn("Could not read blob references; keeping deleted items' files: \(error.localizedDescription)")
@@ -428,6 +437,12 @@ final class BlobStorage: Sendable {
             } catch {
                 log.warn("Could not remove unreferenced blob: \(error.localizedDescription)")
             }
+        }
+        // Thumbnails go with their blobs.
+        if allReferences != nil {
+            HistoryThumbnailStore.keep(blobNames: referenced) { comparisonName($0, caseSensitive: caseSensitive) }
+        } else {
+            HistoryThumbnailStore.remove(blobNames: requested.filter { !referenced.contains($0.key) }.map(\.value))
         }
         return removed
     }
@@ -462,6 +477,7 @@ final class BlobStorage: Sendable {
 
     /// Migrates blob encryption state: true encrypts all plaintext blobs, false decrypts all encrypted ones.
     func migrateEncryption(encrypt: Bool, lease: LifecycleLease) async -> Bool {
+        HistoryThumbnailStore.removeAll()
         let dir = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
         guard let migrationKey = SecurityService.shared.getOrCreateEncryptionKey() else {
             await log.error("Blob encryption migration failed: encryption key unavailable")

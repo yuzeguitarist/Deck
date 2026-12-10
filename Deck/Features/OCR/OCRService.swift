@@ -4,7 +4,6 @@
 // Automatically extracts text from images in the background
 
 import AppKit
-import Vision
 
 private nonisolated final class OCRCompletionBox: @unchecked Sendable {
     let completion: (String?) -> Void
@@ -31,21 +30,12 @@ private nonisolated struct OCRPendingItem: Sendable {
 final class OCRService: @unchecked Sendable {
     static let shared = OCRService()
 
-    /// Max image dimension to process (avoids huge images).
-    private nonisolated let maxImageDimension: CGFloat = 4096
-
-    /// Reduces OCR workload under Low Power Mode or high thermal state, where OCR causes CPU/energy spikes.
-    private nonisolated func currentMaxImageDimension() -> CGFloat {
-        let thermal = ProcessInfo.processInfo.thermalState
-        if ProcessInfo.processInfo.isLowPowerModeEnabled || thermal == .serious || thermal == .critical {
-            return min(maxImageDimension, 2048)
-        }
-        return maxImageDimension
-    }
-
     private nonisolated let ocrQueue = DispatchQueue(label: "deck.ocr", qos: .utility)
 
     private nonisolated(unsafe) var processingItems = Set<OCRItemIdentity>()
+    /// Whether pictures wait in the queue below, kept under `lock` for those who must not wait for `ocrQueue`.
+    private nonisolated(unsafe) var hasWaitingItems = false
+    private nonisolated(unsafe) var activeRecognitions = 0
     private nonisolated(unsafe) var waiters: [OCRItemIdentity: [CheckedContinuation<Void, Never>]] = [:]
     private nonisolated let lock = NSLock()
 
@@ -61,6 +51,21 @@ final class OCRService: @unchecked Sendable {
     private nonisolated let maxImageDataBytesForOCR: Int = 20 * 1024 * 1024
 
     private init() {}
+
+    /// Pictures wait for their text or are being read.
+    nonisolated var isBusy: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return hasWaitingItems || !processingItems.isEmpty || activeRecognitions > 0
+    }
+
+    /// Call on `ocrQueue` after the queue changed.
+    private nonisolated func publishWaitingItems() {
+        let isWaiting = !pendingItemIds.isEmpty || isPreparingDeferredImage
+        lock.lock()
+        hasWaitingItems = isWaiting
+        lock.unlock()
+    }
 
     private nonisolated func removeFromProcessing(_ identity: OCRItemIdentity) {
         lock.lock()
@@ -100,6 +105,7 @@ final class OCRService: @unchecked Sendable {
                 // Refresh stored item snapshot (e.g. filePaths resolved later)
                 service.pendingItems[itemId] = pendingItem
             }
+            service.publishWaitingItems()
 
             service.scheduleDrain(after: service.drainDebounce)
         }
@@ -109,39 +115,44 @@ final class OCRService: @unchecked Sendable {
 
     /// Recognizes text in image data. `completion` receives the text (possibly empty).
     nonisolated func recognizeText(from imageData: Data, completion: @escaping (String?) -> Void) {
-        let completion = OCRCompletionBox(completion)
-        ocrQueue.async { [weak self] in
-            guard let self = self else {
-                Self.dispatchCompletion(completion, result: nil)
-                return
-            }
-
-            guard let cgImage = self.createCGImage(from: imageData) else {
-                log.warn("OCR: Failed to create CGImage from data (\(imageData.count) bytes)")
-                Self.dispatchCompletion(completion, result: nil)
-                return
-            }
-
-            self.performOCR(on: cgImage, completion: completion)
-        }
+        recognize(.data(imageData), completion: OCRCompletionBox(completion))
     }
 
     /// Runs OCR on a local image file (downsampled via ImageIO).
     nonisolated func recognizeText(from imageURL: URL, completion: @escaping (String?) -> Void) {
-        let completion = OCRCompletionBox(completion)
-        ocrQueue.async { [weak self] in
-            guard let self = self else {
-                Self.dispatchCompletion(completion, result: nil)
-                return
-            }
+        recognize(.file(imageURL.path), completion: OCRCompletionBox(completion))
+    }
 
-            guard let cgImage = self.createCGImage(from: imageURL) else {
-                log.warn("OCR: Failed to create CGImage from URL: \(imageURL.path)")
-                Self.dispatchCompletion(completion, result: nil)
-                return
+    /// Vision runs in the worker process. If that cannot take the picture, the text is recognized here, as
+    /// before.
+    private nonisolated func recognize(_ source: OCRRecognizer.Source, completion: OCRCompletionBox) {
+        lock.withLock { activeRecognitions += 1 }
+        let finish: @Sendable (String?) -> Void = { [weak self] result in
+            if let self {
+                self.lock.withLock { self.activeRecognitions = max(0, self.activeRecognitions - 1) }
             }
-
-            self.performOCR(on: cgImage, completion: completion)
+            Self.dispatchCompletion(completion, result: result)
+        }
+        let settings = OCRRecognizer.Settings.current()
+        OCRWorkerConnection.shared.recognize(source, settings: settings) { [weak self] answer in
+            switch answer {
+            case .recognized(let outcome):
+                if let problem = outcome.problem { log.warn("OCR: \(problem)") }
+                finish(outcome.text)
+            case .failed:
+                log.warn("OCR: the worker crashed on a picture or did not answer in time")
+                finish(nil)
+            case .unavailable:
+                guard let self else {
+                    finish(nil)
+                    return
+                }
+                self.ocrQueue.async {
+                    let outcome = OCRRecognizer.recognize(source, settings: settings)
+                    if let problem = outcome.problem { log.warn("OCR: \(problem)") }
+                    finish(outcome.text)
+                }
+            }
         }
     }
 
@@ -219,12 +230,22 @@ final class OCRService: @unchecked Sendable {
         // If Low Power Mode gets enabled after scheduling, stop draining.
         guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
 
+        // One picture at a time, as when its text was recognized on this queue: the next waits for the answer.
+        lock.lock()
+        let isRecognizing = !processingItems.isEmpty
+        lock.unlock()
+        guard !isRecognizing else {
+            scheduleDrain(after: drainInterItemDelay)
+            return
+        }
+
         while !pendingItemIds.isEmpty {
             let itemId = pendingItemIds.removeFirst()
             guard let item = pendingItems.removeValue(forKey: itemId), item.identity.isCurrent else { continue }
             processImageItemImmediate(item)
             break
         }
+        publishWaitingItems()
 
         if !pendingItemIds.isEmpty {
             scheduleDrain(after: drainInterItemDelay)
@@ -252,6 +273,7 @@ final class OCRService: @unchecked Sendable {
             let finalText = String(trimmed.prefix(maxLength))
             let fileText = filePaths.map(Self.searchTextForFilePaths) ?? ""
             let searchText = fileText.isEmpty ? finalText : fileText + "\n" + finalText
+            // The picture counts as being read until its text is saved.
             Task {
                 await DeckDataStore.shared.updateItemSearchText(matching: identity, searchText: searchText)
                 self?.removeFromProcessing(identity)
@@ -321,11 +343,13 @@ final class OCRService: @unchecked Sendable {
     ) {
         let completion = OCRCompletionBox(completion)
         isPreparingDeferredImage = true
+        publishWaitingItems()
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
             let data = identity.isCurrent ? await load() : nil
             self.ocrQueue.async {
                 self.isPreparingDeferredImage = false
+                self.publishWaitingItems()
                 if identity.isCurrent, isAwaited || !ProcessInfo.processInfo.isLowPowerModeEnabled {
                     self.recognizeCapturedData(data ?? fallback, matching: identity, completion: completion.completion)
                 } else {
@@ -370,68 +394,5 @@ final class OCRService: @unchecked Sendable {
         }
 
         return tokens.joined(separator: "\n")
-    }
-
-    /// Creates a downsampled CGImage (ImageIO) from image data.
-    private nonisolated func createCGImage(from imageData: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else {
-            return nil
-        }
-        return createDownsampledCGImage(from: source)
-    }
-
-    /// Creates a downsampled CGImage (ImageIO) from an image file.
-    private nonisolated func createCGImage(from imageURL: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else {
-            return nil
-        }
-        return createDownsampledCGImage(from: source)
-    }
-
-    private nonisolated func createDownsampledCGImage(from source: CGImageSource) -> CGImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceShouldCache: false,
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(currentMaxImageDimension())
-        ]
-
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    }
-
-    private nonisolated func performOCR(on cgImage: CGImage, completion: OCRCompletionBox) {
-        log.debug("OCR: Starting Vision request, image size: \(cgImage.width)x\(cgImage.height)")
-
-        let request = VNRecognizeTextRequest()
-
-        // Configure recognition (degrades automatically based on energy/thermal state).
-        let thermal = ProcessInfo.processInfo.thermalState
-        let constrained = ProcessInfo.processInfo.isLowPowerModeEnabled || thermal == .serious || thermal == .critical
-
-        let recognitionLevel = DeckUserDefaults.ocrRecognitionLevel.lowercased()
-        let userLevel: VNRequestTextRecognitionLevel = (recognitionLevel == "fast") ? .fast : .accurate
-        request.recognitionLevel = constrained ? .fast : userLevel
-        request.usesLanguageCorrection = constrained ? false : DeckUserDefaults.ocrUsesLanguageCorrection
-        let languages = DeckUserDefaults.ocrRecognitionLanguages
-        if !languages.isEmpty {
-            request.recognitionLanguages = languages
-        }
-
-        // Vision reports a failure to the completion handler of a request and also throws it, so there is no handler here:
-        // `completion` may only be called once.
-        do {
-            try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
-        } catch {
-            log.error("OCR Vision error: \(error.localizedDescription)")
-            Self.dispatchCompletion(completion, result: nil)
-            return
-        }
-
-        let observations = request.results ?? []
-        log.debug("OCR: Found \(observations.count) text observations")
-
-        let fullText = observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        log.debug("OCR: Recognized text length: \(fullText.count)")
-        Self.dispatchCompletion(completion, result: fullText.isEmpty ? nil : fullText)
     }
 }

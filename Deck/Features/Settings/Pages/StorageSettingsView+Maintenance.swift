@@ -8,8 +8,10 @@ extension StorageSettingsView {
     func startMaintenance() {
         guard !isMaintenanceRunning else { return }
         isMaintenanceRunning = true
+        UnfinishedWork.begin()
 
         Task {
+            defer { UnfinishedWork.end() }
             let report = await StorageMaintenanceService.shared.runMaintenance(retentionDays: DeckUserDefaults.historyRetentionDays)
             await MainActor.run {
                 isMaintenanceRunning = false
@@ -23,8 +25,10 @@ extension StorageSettingsView {
     func undoMaintenance() {
         guard !isMaintenanceRunning else { return }
         isMaintenanceRunning = true
+        UnfinishedWork.begin()
 
         Task {
+            defer { UnfinishedWork.end() }
             let report = await StorageMaintenanceService.shared.rollbackLastMaintenance()
             await MainActor.run {
                 isMaintenanceRunning = false

@@ -65,7 +65,6 @@ LANGUAGES = {
         "inputs": [
             "Config/", "Deck.xcodeproj/", "Deck/",
             "DeckSync/Package.swift", "DeckSync/Sources/",
-            "scripts/release-protection/protect_release.sh",
         ],
         "runner": "macos-26",
         "build_mode": "manual",

@@ -61,6 +61,12 @@ final class SteganographyService: @unchecked Sendable {
         UnicodeScalar(0x200D)!,
         UnicodeScalar(0xFEFF)!
     ]
+
+    /// Whether a text has a scalar of the zero-width alphabet.
+    nonisolated static func hasZeroWidthScalar(in text: String) -> Bool {
+        CharacterIndexedText.containsScalar(from: zeroWidthAlphabet, in: text)
+    }
+
     nonisolated static let zeroWidthIndexMap: [UnicodeScalar: Int] = {
         var map: [UnicodeScalar: Int] = [:]
         for (index, scalar) in zeroWidthAlphabet.enumerated() {

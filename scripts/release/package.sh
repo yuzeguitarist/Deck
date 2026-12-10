@@ -6,8 +6,7 @@
 #   scripts/release/package.sh                 every step
 #   scripts/release/package.sh build sign …    these steps, in this order
 #
-#   build      archives the universal Release app, adds deckclip, Orbit and the third-party notices,
-#              and audits the result
+#   build      archives the universal Release app and adds deckclip, Orbit and the third-party notices
 #   sign       signs the app
 #   image      puts the app into a signed disk image
 #   notarize   has Apple notarize the image, and staples the ticket to it
@@ -109,9 +108,6 @@ build() {
   echo "Adding the third-party notices"
   python3 -B scripts/check_third_party_notices.py
   ditto THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
-
-  echo "Auditing the app"
-  python3 -B scripts/release-protection/macho_swift_scrub.py "$APP" --audit-app >/dev/null
 }
 
 sign() {

@@ -8,6 +8,7 @@ import CoreGraphics
 extension ClipboardService {
     @MainActor
     func checkForChanges() async {
+        guard !isHandedOver else { return }
         if isCheckingForChanges {
             hasPendingCheckForChanges = true
             return
@@ -125,7 +126,8 @@ extension ClipboardService {
         // would keep Universal Clipboard content out of Deck forever (#173). Handoff content is skipped only if it carries a privacy marker.
         let isRemoteGeneration = Self.pasteboardHasUniversalClipboardMarker(pasteboard)
         let shouldRespectSystemExclusion = !isRemoteGeneration || pasteboardHasPrivacyMarker()
-        if shouldRespectSystemExclusion,
+        // The mark belongs to the Mac's clipboard; a check that records a clipboard of its own ignores it.
+        if shouldRespectSystemExclusion, pasteboard.name == .general,
            DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
             await log.debug("Pasteboard generation is excluded from system history, skipping")
             changeCount = pasteboard.changeCount
@@ -224,9 +226,7 @@ extension ClipboardService {
                 return SteganographyKeyStore.shared.hasSharedKey
             case .text, .code, .richText:
                 // Zero-width decode is cheap; skip unless it looks like stego.
-                return workingItem.searchText.unicodeScalars.contains { scalar in
-                    SteganographyService.zeroWidthAlphabet.contains(scalar)
-                }
+                return SteganographyService.hasZeroWidthScalar(in: workingItem.searchText)
             default:
                 return false
             }
@@ -333,7 +333,7 @@ extension ClipboardService {
 
     private func shouldApplySmartLineBreakRemoval(_ item: ClipboardItem, sourceApp: NSRunningApplication?) -> Bool {
         guard item.itemType == .text else { return false }
-        guard item.searchText.contains("\n") else { return false }
+        guard CharacterIndexedText.containsLineFeed(item.searchText) else { return false }
 
         let bundleId = sourceApp?.bundleIdentifier ?? ""
         if Self.lineBreakRemovalBundleIds.contains(bundleId) {

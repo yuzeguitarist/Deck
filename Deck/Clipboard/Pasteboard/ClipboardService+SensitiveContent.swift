@@ -54,15 +54,15 @@ extension ClipboardService {
             }
         }
 
-        // 3 & 4. String-based checks (avoid pulling the pasteboard string twice)
+        // 3 & 4. String-based checks (avoid pulling or copying megabytes of pasteboard text)
         if DeckUserDefaults.ignoreBankCardNumbers || DeckUserDefaults.ignoreIdentityNumbers,
-           let string = pasteboard.string(forType: .string) {
-            if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(string) {
+           let raw = pasteboard.string(forType: .string) {
+            if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(raw) {
                 log.debug("Detected bank card number, skipping")
                 return true
             }
 
-            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(string) {
+            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(raw.nativePrefix(8000)) {
                 log.debug("Detected identity number, skipping")
                 return true
             }
@@ -77,8 +77,24 @@ extension ClipboardService {
 
     /// Whether the string is a bank card number (Luhn check)
     private func isBankCardNumber(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 64 else { return false }
+        let trimmed: String
+        if text.isContiguousUTF8 {
+            trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            let ns = text as NSString
+            let nonWhitespace = CharacterSet.whitespacesAndNewlines.inverted
+            let first = ns.rangeOfCharacter(from: nonWhitespace)
+            guard first.location != NSNotFound else { return false }
+            let last = ns.rangeOfCharacter(from: nonWhitespace, options: .backwards)
+            let spanLength = (last.location + last.length) - first.location
+            // A valid bank card is <= 64 characters of digits, spaces and hyphens (at most 128 UTF-16 units even with combining marks).
+            guard spanLength <= 256 else { return false }
+            trimmed = ns.substring(with: NSRange(location: first.location, length: spanLength)).inNativeStorage
+        }
+        // No more than 64 characters, without counting those of a long text.
+        guard !trimmed.isEmpty, trimmed.index(trimmed.startIndex, offsetBy: 65, limitedBy: trimmed.endIndex) == nil else {
+            return false
+        }
 
         // Single-pass extraction to avoid multiple string allocations on every clipboard change.
         // Only allow digits, spaces, and hyphens; anything else invalidates.

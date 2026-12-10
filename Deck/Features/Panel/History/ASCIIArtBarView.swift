@@ -40,6 +40,9 @@ struct ASCIIArtBarView: View {
     private static let restAfterInactivity: UInt64 = 8_000_000_000
     @State private var isResting = false
     @State private var restTask: Task<Void, Never>?
+    /// The moment the shown frame belongs to. A timer moves it ten times a second while the bar animates;
+    /// a periodic TimelineView would keep the display link, and with it the whole panel, at 120 Hz.
+    @State private var frameDate = Date()
 
     var body: some View {
         GeometryReader { geo in
@@ -159,14 +162,25 @@ struct ASCIIArtBarView: View {
 
     // MARK: - Render Frame
 
+    private var isAnimating: Bool {
+        dataStore.isPanelActive && !isResting && !reduceMotion
+    }
+
     @ViewBuilder
     private var ambientContent: some View {
-        if dataStore.isPanelActive, !isResting, !reduceMotion {
-            TimelineView(.periodic(from: .now, by: Self.activeFrameInterval)) { context in
-                ambientText(rendered: renderFrame(date: context.date))
+        Group {
+            if isAnimating {
+                ambientText(rendered: renderFrame(date: max(frameDate, transitionStart ?? .distantPast)))
+            } else {
+                ambientText(rendered: renderInactiveFrame())
             }
-        } else {
-            ambientText(rendered: renderInactiveFrame())
+        }
+        .task(id: isAnimating) {
+            guard isAnimating else { return }
+            while !Task.isCancelled {
+                frameDate = Date()
+                try? await Task.sleep(for: .seconds(Self.activeFrameInterval), tolerance: .milliseconds(5))
+            }
         }
     }
 
@@ -189,7 +203,7 @@ struct ASCIIArtBarView: View {
         charColumns = max(Int(width / Self.charWidth), 20)
     }
 
-    /// Extracted so the TimelineView closure stays simple enough to avoid compiler type-check timeouts.
+    /// Extracted so the view builder stays simple enough to avoid compiler type-check timeouts.
     private func renderFrame(date: Date) -> String {
         let tick = frameTick(from: date)
 

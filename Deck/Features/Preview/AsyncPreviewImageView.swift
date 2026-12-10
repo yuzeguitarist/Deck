@@ -49,7 +49,7 @@ struct AsyncPreviewImageView: View {
         guard cgImage == nil else { return }
 
         let cacheKey = ("preview:" + item.uniqueId) as NSString
-        if let cached = ClipItemCardCache.thumbnailCache.object(forKey: cacheKey) {
+        if let cached = ClipItemCardCache.thumbnail(forKey: cacheKey) {
             cgImage = cached
             return
         }
@@ -65,7 +65,7 @@ struct AsyncPreviewImageView: View {
         isLoading = false
 
         if let decoded {
-            ClipItemCardCache.thumbnailCache.setObject(decoded, forKey: cacheKey, cost: decoded.bytesPerRow * decoded.height)
+            ClipItemCardCache.setThumbnail(decoded, forKey: cacheKey)
         }
         cgImage = decoded
     }

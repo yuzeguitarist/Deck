@@ -11,7 +11,9 @@ extension AppDelegate {
 
         multipeerService.onGroupReceived = { groupName, colorHex, items, peer in
             log.info("Received group '\(groupName)' with \(items.count) items from \(peer.displayName)")
+            UnfinishedWork.begin()
             Task { @MainActor in
+                defer { UnfinishedWork.end() }
                 await DeckDataStore.shared.receiveGroup(name: groupName, colorHex: colorHex, items: items)
             }
         }

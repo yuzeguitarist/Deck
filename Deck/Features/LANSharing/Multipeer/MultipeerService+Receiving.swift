@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import MultipeerConnectivity
 import CryptoKit
 
@@ -70,13 +71,18 @@ extension MultipeerService: MCSessionDelegate {
             return
         }
 
+        // Reserve a synchronous marker before hopping to MainActor so renewal cannot fire in the gap.
+        inFlightIncomingData.withLock { $0 += 1 }
         // Capture security snapshot on the main actor (fast), then decode/decrypt off-main.
         Task { @MainActor [weak self] in
+            defer { self?.inFlightIncomingData.withLock { $0 = max(0, $0 - 1) } }
             guard let self else { return }
             guard self.session === session else { return }
 
             let snapshot = self.makeIncomingSecuritySnapshot(for: peerID)
 
+            // What arrived lives only in this process until it is saved.
+            UnfinishedWork.begin()
             Self.decodeIncomingPayloadAsync(data: data, snapshot: snapshot, peerID: peerID, service: self)
         }
     }
@@ -92,6 +98,7 @@ extension MultipeerService: MCSessionDelegate {
             let decoded = Self.decodeIncomingPayload(data: data, snapshot: snapshot)
             Task { @MainActor [weak service, peerBox] in
                 service?.deliverDecodedIncoming(decoded, from: peerBox.value)
+                UnfinishedWork.end()
             }
         }
     }
@@ -606,6 +613,8 @@ extension MultipeerService: MCSessionDelegate {
             ?? PeerDevice(id: peerID)
         let storagePath = DeckSQLManager.shared.getStorageDirectory()
 
+        // Keep process renewal blocked while the received resource is decoded and handed to storage.
+        UnfinishedWork.begin()
         Self.processClaimedResourceAsync(
             claimedURL: claimedURL,
             resourceName: resourceName,
@@ -639,6 +648,7 @@ extension MultipeerService: MCSessionDelegate {
             try? LANFileArchiver.cleanupTempArtifact(at: claimedURL)
 
             Task { @MainActor [weak service, peerDeviceBox] in
+                defer { UnfinishedWork.end() }
                 guard let service else { return }
                 switch result {
                 case .success(let payload):

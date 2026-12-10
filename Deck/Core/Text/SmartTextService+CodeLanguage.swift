@@ -46,8 +46,9 @@ extension SmartTextService {
         // colons and shell snippets; strong Markdown evidence must be scored before weak
         // HTML/Shell/TypeScript hits, or Markdown is misdetected as HTML.
         let markdownSignals = detectMarkdownSignals(in: analysisText)
-        let hasShellEvidence = hasShellStructuralEvidence(in: lowerAnalysisText)
-        let hasFencedCode = analysisText.contains("```") || analysisText.contains("~~~")
+        let searchedLower = CharacterIndexedText(lowerAnalysisText)
+        let hasShellEvidence = hasShellStructuralEvidence(in: lowerAnalysisText, searched: searchedLower)
+        let hasFencedCode = Self.codeFences.contains(where: CharacterIndexedText(analysisText).contains)
         if markdownSignals.isHighConfidence && (!hasShellEvidence || hasFencedCode) {
             let detected: CodeLanguage? = .markdown
             if let cacheKey {
@@ -99,7 +100,7 @@ extension SmartTextService {
 
         let structureScore = detectCodeStructure(analysisText)
 
-        var languageScores = detectLanguagePatterns(inLowercased: lowerAnalysisText)
+        var languageScores = detectLanguagePatterns(inLowercased: lowerAnalysisText, searched: searchedLower)
         if markupSignals.isHTML && !markdownSignals.isMarkdown {
             languageScores[.html, default: 0] += 4
         } else {
@@ -367,28 +368,32 @@ extension SmartTextService {
         let isXML: Bool
     }
 
-    private nonisolated static let markupFastIndicators: [String] = [
+    private nonisolated static let markupFastIndicators: [CharacterIndexedText.Needle] = [
         "<!doctype", "<html", "<head", "<body", "</", "/>", "<?xml",
         "<div", "<span", "<p", "<a ", "<ul", "<ol", "<li", "<table",
         "<section", "<article", "<main", "<header", "<footer", "<nav",
         "<img", "<br", "<hr", "<pre", "<code", "<blockquote", "<details", "<summary"
-    ]
+    ].map(CharacterIndexedText.Needle.init)
+    private nonisolated static let angleBrackets = ["<", ">"].map(CharacterIndexedText.Needle.init)
+    private nonisolated static let htmlRootTags = ["<head", "<body"].map(CharacterIndexedText.Needle.init)
+    private nonisolated static let codeFences = ["```", "~~~"].map(CharacterIndexedText.Needle.init)
+    private nonisolated static let shellMarks = ["$(", "&&", "||"].map(CharacterIndexedText.Needle.init)
 
     private nonisolated func detectMarkupSignals(in text: String) -> MarkupSignals {
         let empty = MarkupSignals(isHTML: false, isXML: false)
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.contains("<"), trimmed.contains(">") else { return empty }
+        guard Self.angleBrackets.allSatisfy(CharacterIndexedText(trimmed).contains) else { return empty }
 
         let lower = trimmed.lowercased()
-        guard Self.markupFastIndicators.contains(where: { lower.contains($0) }) else {
+        let searchedLower = CharacterIndexedText(lower)
+        guard Self.markupFastIndicators.contains(where: searchedLower.contains) else {
             return empty
         }
         if looksLikeSingleAngleBracketURL(trimmed) { return empty }
 
         let htmlRoot = lower.hasPrefix("<!doctype html") ||
             lower.hasPrefix("<html") ||
-            lower.contains("<head") ||
-            lower.contains("<body")
+            Self.htmlRootTags.contains(where: searchedLower.contains)
 
         let htmlTagPattern = #"(?i)</?\s*(?:html|head|body|main|section|article|header|footer|nav|div|span|p|a|ul|ol|li|table|thead|tbody|tr|td|th|h[1-6]|img|br|hr|pre|code|blockquote|details|summary|script|style|form|input|button|label|meta|link|title)(?:\s+[^<>]*)?/?>"#
         let htmlClosingPattern = #"(?i)</\s*(?:html|head|body|main|section|article|header|footer|nav|div|span|p|a|ul|ol|li|table|thead|tbody|tr|td|th|h[1-6]|pre|code|blockquote|details|summary|script|style|form|button|label|title)\s*>"#
@@ -533,18 +538,22 @@ extension SmartTextService {
             ])
     ]
 
-    private nonisolated static let languagePatternsLowercased: [(CodeLanguage, [(String, Int)])] = {
+    private nonisolated static let languagePatternsLowercased: [(CodeLanguage, [(CharacterIndexedText.Needle, Int)])] = {
         languagePatterns.map { language, patterns in
-            (language, patterns.map { ($0.0.lowercased(), $0.1) })
+            (language, patterns.map { (CharacterIndexedText.Needle($0.0.lowercased()), $0.1) })
         }
     }()
 
-    private nonisolated func detectLanguagePatterns(inLowercased lower: String) -> [CodeLanguage: Int] {
+    private nonisolated static let swiftMarks = ["guard ", "@", "func "].map(CharacterIndexedText.Needle.init)
+    private nonisolated static let javaScriptMarks = ["console.", "document.", "=>"].map(CharacterIndexedText.Needle.init)
+
+    /// - Parameter searched: `lower`, prepared for the some two hundred searches here.
+    private nonisolated func detectLanguagePatterns(inLowercased lower: String, searched: CharacterIndexedText) -> [CodeLanguage: Int] {
         var scores: [CodeLanguage: Int] = [:]
 
         for (language, patternList) in Self.languagePatternsLowercased {
             for (pattern, weight) in patternList {
-                if lower.contains(pattern) {
+                if searched.contains(pattern) {
                     scores[language, default: 0] += weight
                 }
             }
@@ -552,10 +561,10 @@ extension SmartTextService {
 
         // Distinguish Swift from JavaScript (both have let, const)
         if let swiftScore = scores[.swift], let jsScore = scores[.javascript] {
-            if lower.contains("guard ") || lower.contains("@") || lower.contains("func ") {
+            if Self.swiftMarks.contains(where: searched.contains) {
                 scores[.swift] = swiftScore + 3
             }
-            if lower.contains("console.") || lower.contains("document.") || lower.contains("=>") {
+            if Self.javaScriptMarks.contains(where: searched.contains) {
                 scores[.javascript] = jsScore + 3
             }
         }
@@ -563,7 +572,7 @@ extension SmartTextService {
         // Shell's "fi" / "done" / "source" and TypeScript's "as" are very common in English prose,
         // release notes and path descriptions. Without line-level structural evidence, damp them so
         // Markdown and plain text aren't misdetected as Shell or TypeScript.
-        if scores[.shell] != nil, !hasShellStructuralEvidence(in: lower) {
+        if scores[.shell] != nil, !hasShellStructuralEvidence(in: lower, searched: searched) {
             scores[.shell] = nil
         }
 
@@ -584,12 +593,13 @@ extension SmartTextService {
         return scores
     }
 
-    nonisolated func hasShellStructuralEvidence(in lowercasedText: String) -> Bool {
+    /// - Parameter searched: `lowercasedText` prepared for searches, if the caller has it.
+    nonisolated func hasShellStructuralEvidence(in lowercasedText: String, searched: CharacterIndexedText? = nil) -> Bool {
         if lowercasedText.hasPrefix("#!/bin/") || lowercasedText.hasPrefix("#!/usr/bin/env") {
             return true
         }
 
-        if lowercasedText.contains("$(") || lowercasedText.contains("&&") || lowercasedText.contains("||") {
+        if Self.shellMarks.contains(where: (searched ?? CharacterIndexedText(lowercasedText)).contains) {
             return true
         }
 

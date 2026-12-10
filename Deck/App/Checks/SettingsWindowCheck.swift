@@ -97,7 +97,7 @@ enum SettingsWindowCheck {
 
     /// Shows the window below the desktop picture, where nobody is disturbed and nothing disturbs it,
     /// and lets it draw as the key window of the active app.
-    private static func showBehindDesktop(_ window: NSWindow) {
+    static func showBehindDesktop(_ window: NSWindow) {
         let always: @convention(block) (AnyObject) -> Bool = { _ in true }
         for name in ["isKeyWindow", "isMainWindow", "hasKeyAppearance", "hasMainAppearance", "_hasActiveAppearance"] {
             class_addMethod(SettingsWindow.self, NSSelectorFromString(name), imp_implementationWithBlock(always), "B@:")

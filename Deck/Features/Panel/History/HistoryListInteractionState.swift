@@ -22,6 +22,8 @@ final class HistoryListInteractionState {
     var routedScrollRemainder: CGFloat = 0
     var lastRoutedScrollTimestamp: TimeInterval?
     weak var historyScrollView: NSScrollView?
+    /// The AppKit strip of the horizontal layout, which scrolls to a card itself.
+    weak var historyStrip: HistoryStripView?
     var scrollTask: Task<Void, Never>?
     var pendingSearchScroll: (publication: UInt64, id: Int64, token: Int)?
     var listJumpTask: Task<Void, Never>?

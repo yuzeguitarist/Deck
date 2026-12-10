@@ -10,7 +10,7 @@ final class AppDelegate: NSObject {
     private let forceWelcomeGuideOnLaunch = false
 
     var menuBarItem: NSStatusItem?
-    let statusBarIconState = StatusBarIconState()
+    var statusBarIcon: StatusBarIcon?
     var pauseMenuItem: NSMenuItem?
     private var pauseSubmenu: NSMenu?
     private var pauseStateObserver: NSObjectProtocol?
@@ -102,6 +102,7 @@ extension AppDelegate: NSApplicationDelegate {
         let callbackStarted = DispatchTime.now().uptimeNanoseconds
         #endif
         Self.shared = self
+        ScrollGestureGuard.shared.start()
 
         #if DEBUG
         // Memory-benchmark host: open an isolated database and do not start
@@ -136,7 +137,21 @@ extension AppDelegate: NSApplicationDelegate {
         #endif
 
         NSApp.setActivationPolicy(.accessory)
-        
+
+        // A renewed process waits for the one it replaces, which was asked to quit.
+        if let previous = ProcessRenewal.previousProcess {
+            hasShownAccessibilityPermissionAlert = true
+            ProcessRenewal.whenExited(previous) {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.initializeApp()
+                        self.applyAppearanceSettings()
+                    }
+                }
+            }
+            return
+        }
+
         initializeApp()
         applyAppearanceSettings()
         
@@ -190,7 +205,18 @@ extension AppDelegate: NSApplicationDelegate {
         // Initialize early so it captures the last non-Deck app.
         _ = ContextAwareService.shared
 
+        // What was copied while the previous process handed over is recorded now.
+        if let state = ProcessRenewal.takePreviousClipboardState() {
+            ClipboardService.shared.changeCount = state.changeCount
+            if state.isUniversalClipboardUnrecorded {
+                ClipboardService.shared.universalClipboardUnrecorded = state.changeCount
+            }
+        }
         ClipboardService.shared.startListening()
+        // While the displays sleep the pasteboard is polled without the event bridge, as the previous process did.
+        if ProcessRenewal.screensWereAsleep, CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+            ClipboardService.shared.suspendPrivatePasteboardBridgeForSystemTransition(reason: "screen sleep before launch")
+        }
 
         DeckSQLManager.shared.configureSensitiveCacheObservation()
         DeckDataStore.shared.setup()
@@ -233,6 +259,7 @@ extension AppDelegate: NSApplicationDelegate {
         DiagnosticsUploadService.shared.start()
 
         scheduleDeferredPerformanceWarmups()
+        ProcessRenewal.shared.start()
         OCRBacklog.shared.resume()
 
         pauseStateObserver = NotificationCenter.default.addObserver(

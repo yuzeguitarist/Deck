@@ -234,6 +234,13 @@ extension DirectConnectService {
             rejectedTransfers = Set(rejectedTransfers.filter { !$0.hasPrefix(prefix) })
         }
 
+        /// Whether a transfer is being received.
+        var hasActiveStreams: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return !streams.isEmpty
+        }
+
         func clearAll() {
             lock.lock()
             defer { lock.unlock() }

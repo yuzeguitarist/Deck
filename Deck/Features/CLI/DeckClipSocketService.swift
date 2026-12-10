@@ -21,6 +21,13 @@ final class DeckClipSocketService {
     @ObservationIgnored
     private nonisolated let connectionsLock = NSLock()
 
+    /// A client is connected, for example `deckclip watch`.
+    nonisolated var hasConnections: Bool {
+        connectionsLock.lock()
+        defer { connectionsLock.unlock() }
+        return !connections.isEmpty
+    }
+
     nonisolated static var socketPath: String {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory,

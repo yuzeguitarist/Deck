@@ -30,7 +30,7 @@ PLAN_FILENAME = "ci-plan.json"
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
 SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", "scripts/release-protection/protect_release.sh", *SYNC_ENGINE]
+APP = ["Config/", "Deck.xcodeproj/", "Deck/", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -143,7 +143,7 @@ MACHINERY = [WORKFLOW_PATH, *MACHINERY_SCRIPTS]
 UNUSED = [
     "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
     "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "legal/", "llms*.txt", "photos/", "press/",
-    "scripts/*", "scripts/ci/codeql_*.py", "scripts/ci/test_*.py", "scripts/press-kit/", "scripts/release-protection/",
+    "scripts/*", "scripts/ci/codeql_*.py", "scripts/ci/test_*.py", "scripts/press-kit/",
     "verification/README.md",
 ]
 

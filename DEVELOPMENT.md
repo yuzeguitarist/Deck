@@ -13,7 +13,7 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
 | `verification/` | Lean proofs, fuzzing and mutation tests |
-| `scripts/` | Repository checks, the choice of CI checks, maintenance scripts, [releasing](#releasing) and release binary protection |
+| `scripts/` | Repository checks, the choice of CI checks, maintenance scripts and [releasing](#releasing) |
 | `releases/` | Release notes, one folder per version |
 | `docs/`, `photos/` | User guide and README images |
 | `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
@@ -155,6 +155,18 @@ Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text
 `build` prepares a dataset (`DECK_MEMOPT_FIXTURE=<dir>`) for `suite`,
 `publication-race` and `hybrid-paging` (pass `-searchMode mixed`; copy the fixture
 database into `$STORE/Deck/` first).
+
+Resource use is checked by `idle` (the process stops waking up once its windows are
+closed), `resident` (memory, instructions and wake-ups while Deck waits in the menu
+bar), `panel-load` (the cost of opening and scrolling the panel) and `renewal` (a
+hand-over to a new process records what was copied in between). `panel-picture`
+writes a picture of the panel for a scene file, and `history-strip` checks that every
+card of the history strip keeps the state of its own item. A scenario that needs more
+settings names them when they are missing.
+
+`Info.plist` sets `MallocSpaceEfficient=1` for a copy that LaunchServices starts, which makes
+the allocator give memory back as soon as it is free. A binary started directly has it only
+with that variable in its environment, and memory is measured with it.
 
 `settings` and `ai-chat` open the settings window and the chat window and fail when a
 page, a menu or a state of the chat is wrong. They save files under the home folder, so
@@ -307,6 +319,5 @@ With **Publish** switched off, the workflow only makes the image and keeps it wi
 - `scripts/press-kit/render.swift`: renders the [press kit](press/README.md) and the README
   pictures from the app.
 - `scripts/measure_footprint.sh`: samples the running app's memory footprint.
-- `scripts/release-protection/`: scrubs and audits Release binary metadata.
 - `benchmarks/micro/run-*.sh`: microbenchmarks; each checks its output against the
   previous implementation.

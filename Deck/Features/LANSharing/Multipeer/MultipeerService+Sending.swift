@@ -22,6 +22,8 @@ extension MultipeerService {
     }
 
     private func sendItemInternal(_ item: ClipboardItem, to peer: PeerDevice, tagOverride: DeckTag?) async -> Bool {
+        activeOutgoingSends += 1
+        defer { activeOutgoingSends = max(0, activeOutgoingSends - 1) }
         guard let session = ensureSession() else { return false }
 
         let needsVerification = DeckUserDefaults.securityModeEnabled || peer.isSecurityModeEnabled
@@ -73,6 +75,8 @@ extension MultipeerService {
     }
 
     func sendGroup(_ tag: DeckTag, items: [ClipboardItem], to peer: PeerDevice) async -> Bool {
+        activeOutgoingSends += 1
+        defer { activeOutgoingSends = max(0, activeOutgoingSends - 1) }
         guard let session = ensureSession() else { return false }
 
         let needsVerification = DeckUserDefaults.securityModeEnabled || peer.isSecurityModeEnabled

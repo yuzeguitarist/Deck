@@ -12,6 +12,130 @@ extension HistoryListView {
 
     // MARK: - Horizontal Scroll Content
 
+    /// The AppKit strip, unless the defaults key `DeckHistoryStripDisabled` asks for the SwiftUI stack.
+    static var usesHistoryStrip: Bool {
+        !UserDefaults.standard.bool(forKey: "DeckHistoryStripDisabled")
+    }
+
+    @ViewBuilder
+    func horizontalHistory() -> some View {
+        if Self.usesHistoryStrip {
+            horizontalStripContent()
+        } else {
+            horizontalScrollContent()
+        }
+    }
+
+    func horizontalStripContent() -> some View {
+        let items = displayItems
+        let publication = dataStore.searchPublicationSerial
+        let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        let showsSurvey = shouldShowFeedbackSurveyCard
+        let offset = showsSurvey ? 1 : 0
+        var ids: [AnyHashable] = showsSurvey ? ["survey"] : []
+        var collapsing: Set<Int> = isFeedbackSurveyCardCollapsing && showsSurvey ? [0] : []
+        var raised: Set<Int> = []
+        for (index, item) in items.enumerated() {
+            ids.append(item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item)))
+            if let id = item.id, horizontallyCollapsingItemIDs.contains(id) { collapsing.insert(index + offset) }
+            if quickPasteNumbers[item.id] != nil || selectionNumber(of: item) != nil { raised.insert(index + offset) }
+        }
+        let configuration = HistoryStripView.Configuration(
+            ids: ids, cardSize: vm.horizontalCardSize, collapsing: collapsing, raised: raised
+        ) { place in
+            let margin = HistoryStripView.margin
+            if showsSurvey, place == 0 {
+                return AnyView(HorizontalCardRemovalSlot(
+                    cardWidth: vm.horizontalCardSize,
+                    trailingSpacing: items.isEmpty ? 0 : Const.cardSpace,
+                    isBlurred: isFeedbackSurveyCardBlurring,
+                    isFading: isFeedbackSurveyCardFading,
+                    isWidthCollapsing: isFeedbackSurveyCardCollapsing
+                ) {
+                    FeedbackSurveyCardView(
+                        cardSize: vm.horizontalCardSize,
+                        isHorizontalLayout: true,
+                        onOpenSurvey: openFeedbackSurvey,
+                        onHide: hideFeedbackSurvey
+                    )
+                }
+                .padding(margin))
+            }
+            let index = place - offset
+            let item = items[index]
+            return AnyView(stripCard(
+                for: item, quickPasteNumbers: quickPasteNumbers,
+                trailingSpacing: index == items.count - 1 ? 0 : Const.cardSpace
+            )
+            .padding(margin))
+        }
+        return HistoryStrip(
+            configuration: configuration,
+            onAppear: { place in
+                let index = place - offset
+                if items.indices.contains(index) { requestAutomaticPage(at: index, publication: publication) }
+            },
+            onVisibleChange: { range in
+                stripVisibilityChanged(range.map { ($0.lowerBound - offset)...($0.upperBound - offset) }, publication: publication)
+            },
+            onResolve: { strip in
+                interaction.historyStrip = strip
+                interaction.historyScrollView = strip.scrollView
+            }
+        )
+        .onChange(of: pasteQueue.isQueueMode) { _, _ in
+            refreshDisplayItems()
+        }
+    }
+
+    /// A card of the strip: what `horizontalCard` builds, without what the strip does itself.
+    func stripCard(
+        for item: ClipboardItem,
+        quickPasteNumbers: [ClipboardItem.ID: Int],
+        trailingSpacing: CGFloat
+    ) -> some View {
+        let itemID = item.id
+        let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
+        let isFading = itemID.map { horizontallyFadingItemIDs.contains($0) } ?? false
+        let isWidthCollapsing = itemID.map { horizontallyCollapsingItemIDs.contains($0) } ?? false
+        return HorizontalCardRemovalSlot(
+            cardWidth: vm.horizontalCardSize,
+            trailingSpacing: trailingSpacing,
+            isBlurred: isBlurred,
+            isFading: isFading,
+            isWidthCollapsing: isWidthCollapsing
+        ) {
+            ClipItemCardView(
+                item: item,
+                isSelected: isItemSelected(item),
+                showPreview: makePreviewBinding(for: item.id),
+                cardSize: vm.horizontalCardSize,
+                isHorizontalLayout: true,
+                quickPasteNumber: quickPasteNumbers[item.id],
+                selectionNumber: selectionNumber(of: item),
+                onDelete: { deleteItem(item) }
+            )
+            .onTapGesture {
+                guard !isBlurred, !isFading, !isWidthCollapsing else { return }
+                handleTap(on: item)
+            }
+        }
+    }
+
+    /// What `paginationVisibility` does for the stack: the first card in sight unlocks paging, and the last
+    /// ones in sight load a deferred page.
+    func stripVisibilityChanged(_ range: ClosedRange<Int>?, publication: UInt64) {
+        guard let range, publication == dataStore.searchPublicationSerial else { return }
+        if range.contains(0), pagingReadyPublication != publication {
+            allowPagingForCurrentPublication()
+        }
+        guard deferredPagingPublication == publication, pagingReadyPublication == publication,
+              dataStore.isPanelActive, !dataStore.isLoading else { return }
+        if let index = range.reversed().first(where: shouldLoadMore(at:)) {
+            requestAutomaticPage(at: index, publication: publication)
+        }
+    }
+
     func horizontalScrollContent() -> some View {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
@@ -130,35 +254,11 @@ extension HistoryListView {
         quickPasteNumbers: [ClipboardItem.ID: Int],
         trailingSpacing: CGFloat
     ) -> some View {
-        let isItemSelected = isItemSelected(item)
-        let quickPasteNumber = quickPasteNumbers[item.id]
-        let itemID = item.id
-        let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
-        let isFading = itemID.map { horizontallyFadingItemIDs.contains($0) } ?? false
-        let isWidthCollapsing = itemID.map { horizontallyCollapsingItemIDs.contains($0) } ?? false
-
-        HorizontalCardRemovalSlot(
-            cardWidth: vm.horizontalCardSize,
-            trailingSpacing: trailingSpacing,
-            isBlurred: isBlurred,
-            isFading: isFading,
-            isWidthCollapsing: isWidthCollapsing
-        ) {
-            ClipItemCardView(
-                item: item,
-                isSelected: isItemSelected,
-                showPreview: makePreviewBinding(for: item.id),
-                cardSize: vm.horizontalCardSize,
-                isHorizontalLayout: true,
-                quickPasteNumber: quickPasteNumber,
-                selectionNumber: selectionNumber(of: item),
-                onDelete: { deleteItem(item) }
-            )
-            .onTapGesture {
-                guard !isBlurred, !isFading, !isWidthCollapsing else { return }
-                handleTap(on: item)
-            }
-        }
+        stripCard(
+            for: item,
+            quickPasteNumbers: quickPasteNumbers,
+            trailingSpacing: trailingSpacing
+        )
         .background { paginationVisibility(at: index, axis: .horizontal, publication: publication) }
         .onAppear { requestAutomaticPage(at: index, publication: publication) }
     }

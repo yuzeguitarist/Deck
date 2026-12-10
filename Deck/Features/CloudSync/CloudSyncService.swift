@@ -52,6 +52,15 @@ final class CloudSyncService {
     /// Whether a code is shown or on its way.
     private(set) var isShowingCode = false
 
+    /// Whether a sync transfer, key change or device pairing is under way.
+    var isBusy: Bool {
+        if isChangingMode || isShowingCode || pairingCode != nil { return true }
+        switch status {
+        case .sending, .resealing: return true
+        case .off, .starting, .upToDate, .problem: return false
+        }
+    }
+
     /// iCloud sync is off, or could not start.
     struct NoConnection: Error {}
 

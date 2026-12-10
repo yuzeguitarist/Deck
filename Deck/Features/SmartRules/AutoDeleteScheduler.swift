@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 
 actor AutoDeleteScheduler {
     struct Entry {
@@ -15,6 +16,7 @@ actor AutoDeleteScheduler {
 
     private var entries: [Entry] = []
     private var activeTokenByItem: [Int64: UUID] = [:]
+    private var activeDeletes = 0
     private var timerTask: Task<Void, Never>?
     // Protect against stale timer tasks that were cancelled cooperatively but still
     // reached the actor later.
@@ -22,6 +24,7 @@ actor AutoDeleteScheduler {
     private let nowProvider: NowProvider
     private let sleepHandler: SleepHandler
     private let deleteHandler: DeleteHandler
+    private let pendingFlag = OSAllocatedUnfairLock(initialState: false)
 
     init(
         nowProvider: @escaping NowProvider = { Date() },
@@ -35,12 +38,23 @@ actor AutoDeleteScheduler {
         self.deleteHandler = deleteHandler
     }
 
+    /// Deadlines live only in this process.
+    var hasPending: Bool { !entries.isEmpty || activeDeletes > 0 }
+    /// Non-blocking snapshot of `hasPending` for synchronous hand-over checks.
+    nonisolated var hasPendingSync: Bool { pendingFlag.withLock { $0 } }
+
+    private func publishPendingState() {
+        let pending = !entries.isEmpty || activeDeletes > 0
+        pendingFlag.withLock { $0 = pending }
+    }
+
     func schedule(itemId: Int64, minutes: Int) {
         let clampedMinutes = max(minutes, 1)
         let token = UUID()
         activeTokenByItem[itemId] = token
         let deadline = nowProvider().addingTimeInterval(TimeInterval(clampedMinutes * 60))
         entries.append(Entry(deadline: deadline, itemId: itemId, token: token))
+        publishPendingState()
         rescheduleIfNeeded()
     }
 
@@ -48,6 +62,7 @@ actor AutoDeleteScheduler {
         let existed = activeTokenByItem.removeValue(forKey: itemId) != nil
         if existed {
             entries.removeAll { $0.itemId == itemId }
+            publishPendingState()
             rescheduleIfNeeded()
         }
         return existed
@@ -59,6 +74,7 @@ actor AutoDeleteScheduler {
         scheduleGeneration &+= 1
         let generation = scheduleGeneration
         entries.removeAll { activeTokenByItem[$0.itemId] != $0.token }
+        publishPendingState()
 
         guard !entries.isEmpty else { return }
 
@@ -107,11 +123,21 @@ actor AutoDeleteScheduler {
         }
 
         entries.removeAll { $0.deadline <= now || activeTokenByItem[$0.itemId] != $0.token }
+        if !dueIds.isEmpty {
+            activeDeletes += 1
+        }
+        publishPendingState()
 
-        for id in dueIds {
-            await deleteHandler(id)
-            await MainActor.run {
-                log.info("Auto-deleted item \(id)")
+        if !dueIds.isEmpty {
+            defer {
+                activeDeletes = max(0, activeDeletes - 1)
+                publishPendingState()
+            }
+            for id in dueIds {
+                await deleteHandler(id)
+                await MainActor.run {
+                    log.info("Auto-deleted item \(id)")
+                }
             }
         }
 

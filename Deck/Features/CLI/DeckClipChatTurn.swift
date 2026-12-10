@@ -72,7 +72,9 @@ struct DeckClipChatTurn {
     /// Deck goes on without deckclip. The answer is saved in the chat; `notify` tells the person.
     private func finishInBackground(_ answer: AsyncThrowingStream<AIStreamEvent, Error>, _ title: String) {
         let notifies = request.flag("notify")
+        UnfinishedWork.begin()
         Task {
+            defer { UnfinishedWork.end() }
             var result = ""
             do {
                 for try await event in answer {

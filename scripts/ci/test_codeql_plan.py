@@ -42,7 +42,6 @@ class CodeQLPlanTests(unittest.TestCase):
             ("workers/a/app.cjs", "javascript-typescript"),
             ("workers/a/app.mts", "javascript-typescript"),
             (".github/actions/local/action.yml", "actions"),
-            ("scripts/release-protection/protect_release.sh", "swift"),
         ):
             self.assertIn(lang, codeql_plan.select_languages([path]), path)
 

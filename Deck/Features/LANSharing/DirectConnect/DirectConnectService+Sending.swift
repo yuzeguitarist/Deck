@@ -19,6 +19,8 @@ extension DirectConnectService {
     }
 
     func sendItem(_ item: ClipboardItem, to peer: ManualPeer) async -> Bool {
+        UnfinishedWork.begin()
+        defer { UnfinishedWork.end() }
         guard let connection = connections[peer.ipAddress] else {
             await log.error("DirectConnect: No connection to \(peer.ipAddress)")
             return false

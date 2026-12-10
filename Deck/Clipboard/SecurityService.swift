@@ -3,6 +3,7 @@
 import Foundation
 import LocalAuthentication
 import CryptoKit
+import os.lock
 
 final class SecurityService {
     static let shared = SecurityService()
@@ -22,11 +23,34 @@ final class SecurityService {
             case failure(OSStatus)
         }
 
+        private struct Cache {
+            var entry: (key: SymmetricKey, readAt: TimeInterval)?
+            /// Counts the times the key was forgotten, so that a read begun before is not kept after.
+            var generation: UInt64 = 0
+        }
+
+        /// The key as last read from the Keychain, kept for a minute like the service's own copy, so that
+        /// a burst of thumbnails or blobs does not ask the Keychain for every one.
+        private static let cache = OSAllocatedUnfairLock(initialState: Cache())
+        private static let cacheLifetime: TimeInterval = 60
+
         static func currentKey() -> SymmetricKey? {
+            let now = ProcessInfo.processInfo.systemUptime
+            let (cached, generation) = cache.withLock { ($0.entry, $0.generation) }
+            if let cached, now - cached.readAt < cacheLifetime { return cached.key }
             guard case .success(let keyData) = loadKeyFromKeychain() else {
                 return nil
             }
-            return SymmetricKey(data: keyData)
+            let key = SymmetricKey(data: keyData)
+            cache.withLock { if $0.generation == generation { $0.entry = (key, now) } }
+            return key
+        }
+
+        static func forgetKey() {
+            cache.withLock {
+                $0.entry = nil
+                $0.generation &+= 1
+            }
         }
 
         /// Nil only when the Keychain has no key.
@@ -62,6 +86,7 @@ final class SecurityService {
         }
 
         static func currentOrCreateKey() -> SymmetricKey? {
+            if let key = currentKey() { return key }
             switch loadKeyFromKeychain() {
             case .success(let keyData):
                 return SymmetricKey(data: keyData)
@@ -79,6 +104,8 @@ final class SecurityService {
         }
 
         static func saveKeyToKeychain(_ keyData: Data) -> Bool {
+            forgetKey()
+            defer { forgetKey() }
             let deleteQuery: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: keychainService,
@@ -324,6 +351,7 @@ final class SecurityService {
         cachedEncryptionKey = nil
         cachedEncryptionKeyLastAccess = nil
         encryptionKeyLock.unlock()
+        BackgroundCrypto.forgetKey()
         DeckSQLManager.shared.encryptedSearchCache.invalidate(revokingScope: true)
     }
     
@@ -384,6 +412,8 @@ final class SecurityService {
     }
     
     private func saveKeyToKeychain(_ keyData: Data) -> Bool {
+        BackgroundCrypto.forgetKey()
+        defer { BackgroundCrypto.forgetKey() }
         let deleteQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,

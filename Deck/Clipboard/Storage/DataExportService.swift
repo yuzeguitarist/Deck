@@ -171,7 +171,10 @@ final class DataExportService {
     }
 
     private func exportDataInternal(targetURL: URL?, completion: @escaping (Result<URL, Error>) -> Void) {
+        // An export goes on after its window closes.
+        UnfinishedWork.begin()
         Task { @MainActor in
+            defer { UnfinishedWork.end() }
             let isSecurityMode = DeckUserDefaults.securityModeEnabled
             if isSecurityMode {
                 let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以导出数据", comment: "Authenticate to export data"))
@@ -316,7 +319,9 @@ final class DataExportService {
     // MARK: - Import
     
     func importData(from url: URL, completion: @escaping (Result<Int, Error>) -> Void) {
+        UnfinishedWork.begin()
         Task {
+            defer { UnfinishedWork.end() }
             // Check if security mode is enabled - require authentication
             if DeckUserDefaults.securityModeEnabled {
                 let authenticated = await SecurityService.shared.authenticate(reason: NSLocalizedString("验证身份以导入数据", comment: "Authenticate to import data"))
