@@ -19,6 +19,11 @@ enum DeckSupportLinks {
         return URL(string: base + path)!
     }
 
+    /// A legal document on the website, e.g. "eula".
+    static func legal(_ page: String) -> URL {
+        URL(string: (prefersChineseLocalization() ? "https://deckclip.app/zh-cn/" : "https://deckclip.app/") + page)!
+    }
+
     private static func supportDevelopmentPageBaseURLString() -> String {
         if prefersChineseLocalization() {
             return "https://deckclip.app/zh-cn/support-development"

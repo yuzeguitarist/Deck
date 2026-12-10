@@ -6775,6 +6775,53 @@
         }
       }
     },
+    "继续即表示你同意%1$@和%2$@。" : {
+      "comment" : "Welcome: the line under the first button. %1$@ is the license agreement and %2$@ the privacy policy; both are links",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durch Fortfahren akzeptieren Sie den %1$@ und die %2$@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "By continuing, you agree to the %1$@ and %2$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En continuant, vous acceptez le %1$@ et la %2$@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "続けると、%1$@と%2$@に同意したことになります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속하면 %1$@ 및 %2$@에 동의하게 됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续即表示你同意%1$@和%2$@。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續即表示你同意%1$@和%2$@。"
+          }
+        }
+      }
+    },
     "自动共享加密密钥？" : {
       "comment" : "iCloud sync: title before the key goes into iCloud Keychain",
       "localizations" : {
@@ -7335,6 +7382,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你要儲存對此文字所作的更動嗎？"
+          }
+        }
+      }
+    },
+    "要安装插件「%@」吗？" : {
+      "comment" : "Plugin install link from outside the store: title, with the plugin's identifier",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in „%@“ installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the plugin “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer le plug-in « %@ » ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグイン“%@”をインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 ‘%@’을(를) 설치할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要安装插件「%@」吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要安裝外掛「%@」嗎？"
           }
         }
       }
@@ -54272,6 +54366,53 @@
         }
       }
     },
+    "无法验证此更新的签名。请从 deckclip.app 下载最新版本。" : {
+      "comment" : "Update error: the downloaded update has no valid Developer ID signature",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Signatur dieses Updates kann nicht überprüft werden. Laden Sie die neueste Version von deckclip.app."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The signature of this update can’t be verified. Download the latest version from deckclip.app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier la signature de cette mise à jour. Téléchargez la dernière version sur deckclip.app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアップデートの署名を検証できません。deckclip.app から最新バージョンをダウンロードしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 업데이트의 서명을 확인할 수 없습니다. deckclip.app에서 최신 버전을 다운로드하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法验证此更新的签名。请从 deckclip.app 下载最新版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法驗證此更新的簽名。請從 deckclip.app 下載最新版本。"
+          }
+        }
+      }
+    },
     "无法验证账户。请重新登录或检查 API 密钥。" : {
       "comment" : "AI error: the key or sign-in was refused",
       "localizations" : {
@@ -79742,6 +79883,53 @@
         }
       }
     },
+    "隐私政策" : {
+      "comment" : "Welcome: the Privacy Policy, as a link in a sentence",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datenschutzrichtlinie"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privacy Policy"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "politique de confidentialité"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライバシーポリシー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인정보 처리방침"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐私政策"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隱私權政策"
+          }
+        }
+      }
+    },
     "隐私选项" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -82423,6 +82611,53 @@
         }
       }
     },
+    "此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。" : {
+      "comment" : "Plugin install link from outside the store: message, with the host it comes from",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Plug-in stammt von %@ und nicht aus dem Plug-in-Store von Deck. Installieren Sie nur Plug-ins aus Quellen, denen Sie vertrauen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This plugin comes from %@, not from Deck’s plugin store. Install plugins only from sources you trust."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce plug-in provient de %@ et non de la boutique de plug-ins de Deck. N’installez que des plug-ins provenant de sources fiables."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプラグインは %@ から提供されており、Deck のプラグインストアにはありません。信頼できる提供元のプラグインのみをインストールしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 플러그인은 %@에서 제공되며 Deck 플러그인 스토어에 없습니다. 신뢰하는 출처의 플러그인만 설치하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此外掛來自 %@，不在 Deck 外掛商店中。請僅安裝來源可信的外掛。"
+          }
+        }
+      }
+    },
     "Deck 在 iCloud 中的数据已在系统设置中删除，同步已停止。此 Mac 上的历史未受影响。若要继续同步，请关闭 iCloud 同步，然后重新打开。" : {
       "comment" : "iCloud sync advice: data deleted",
       "localizations" : {
@@ -82983,6 +83218,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "內容過長，無法完整顯示。"
+          }
+        }
+      }
+    },
+    "许可协议" : {
+      "comment" : "Welcome: the End User License Agreement, as a link in a sentence",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lizenzvertrag"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "License Agreement"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "contrat de licence"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用許諾契約"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용권 계약"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "许可协议"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可協議"
           }
         }
       }

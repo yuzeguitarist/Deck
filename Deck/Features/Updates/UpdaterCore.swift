@@ -392,8 +392,9 @@ enum UpdaterCore {
         // 5) Detach DMG ASAP (reduce “busy” failures)
         try? detachDMG(devEntry: mounted.devEntry)
 
-        // 6) Verify new build identity (Team ID + Bundle ID)
+        // 6) Verify the new build: its bundle ID, and a Developer ID signature that matches its content
         try verifyBundleIdMatchesCurrent(newAppURL: stagedApp, currentAppURL: currentApp)
+        try verifyDeveloperIDSignature(appURL: stagedApp)
         if enforceCodeSign {
             try verifyCodeSignatureStrict(appURL: currentApp)
             try verifyCodeSignatureStrict(appURL: stagedApp)

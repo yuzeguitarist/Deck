@@ -76,6 +76,8 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
     private func startListening(on port: NWEndpoint.Port?) async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
+        // The browser that signs in runs on this Mac: no other machine may reach the callback.
+        parameters.acceptLocalOnly = true
 
         let listener = try {
             if let port {

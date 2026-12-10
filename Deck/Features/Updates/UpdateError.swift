@@ -12,6 +12,7 @@ enum UpdateError: LocalizedError {
     case bundleIdMismatch(expected: String, got: String?)
     case teamIdMismatch(expected: String, got: String?)
     case missingSigningTeamIdentifier(target: String)
+    case updateSignatureInvalid(OSStatus)
     case processFailed(String, UpdaterCore.ProcessResult)
     case translocatedApp
     case installScriptDidNotStart
@@ -68,6 +69,8 @@ enum UpdateError: LocalizedError {
                 format: NSLocalizedString("%@缺少可用的签名 Team ID，已阻止更新。", comment: "Update error: missing signing team id"),
                 target
             )
+        case .updateSignatureInvalid:
+            return NSLocalizedString("无法验证此更新的签名。请从 deckclip.app 下载最新版本。", comment: "Update error: the downloaded update has no valid Developer ID signature")
         case .processFailed(let name, let result):
             return String(
                 format: NSLocalizedString("命令执行失败：%@（code=%d）\n%@", comment: "Update error: process failed"),
