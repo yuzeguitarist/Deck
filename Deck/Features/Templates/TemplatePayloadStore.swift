@@ -59,7 +59,8 @@ final class TemplatePayloadStore {
         _ = removeFileVerified(pendingMigrationURL)
     }
 
-    /// Returns true if every existing template file on disk for `indices` is provably a plaintext bundle.
+    /// Returns true if every existing template file on disk for `indices` is provably a plaintext bundle
+    /// with no leftover legacy split files alongside it.
     func allExistingFilesArePlaintext(for indices: [TemplateItemIndex]) -> Bool {
         ioLock.lock()
         defer { ioLock.unlock() }
@@ -70,7 +71,6 @@ final class TemplatePayloadStore {
                 guard let raw = try? Data(contentsOf: bURL), raw.starts(with: Self.plainBundleMagic) else {
                     return false
                 }
-                continue
             }
             // Legacy 1.4.7 split files lack a plaintext magic header, so without a key we cannot prove they are plaintext.
             for legacyURL in [dataURL(for: idx.id), previewURL(for: idx.id), metaURL(for: idx.id)]
@@ -79,6 +79,13 @@ final class TemplatePayloadStore {
             }
         }
         return true
+    }
+
+    func hasPayloadOnDisk(for id: UUID) -> Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        return fileManager.fileExists(atPath: bundleURL(for: id).path)
+            || fileManager.fileExists(atPath: dataURL(for: id).path)
     }
 
     private func ensureDirectory() throws {
@@ -569,6 +576,9 @@ final class TemplatePayloadStore {
 
         // Persist a recovery marker BEFORE mutating any live file so a crash before Security Mode
         // publishes its new flag can be reconciled back to the authoritative mode on next launch.
+        // Record whether a marker already existed (e.g. startup recovery of mixed-mode state) so
+        // failed recovery attempts never clear a pre-existing marker.
+        let markerPreexisted = fileManager.fileExists(atPath: pendingMigrationURL.path)
         do {
             try atomicWrite(Data((encrypt ? "encrypt" : "decrypt").utf8), to: pendingMigrationURL)
         } catch {
@@ -596,7 +606,7 @@ final class TemplatePayloadStore {
             for entry in staged {
                 _ = removeFileVerified(entry.temp)
             }
-            if rollbackOK {
+            if !markerPreexisted && rollbackOK {
                 _ = removeFileVerified(pendingMigrationURL)
             }
             return nil
@@ -627,7 +637,7 @@ final class TemplatePayloadStore {
                 }
             }
             let rollbackOK = rollbackSwapped(swapped, skipBundleDeletionFor: failedLegacyRestoreIDs)
-            if rollbackOK && failedLegacyRestoreIDs.isEmpty {
+            if !markerPreexisted && rollbackOK && failedLegacyRestoreIDs.isEmpty {
                 _ = removeFileVerified(pendingMigrationURL)
             }
             return nil

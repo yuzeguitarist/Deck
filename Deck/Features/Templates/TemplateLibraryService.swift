@@ -11,7 +11,7 @@ final class TemplateLibraryService {
     private(set) var items: [TemplateItem] = []
     /// Persisted indices whose payloads could not be hydrated (e.g. locked Keychain or interrupted migration),
     /// preserved across unrelated template edits so they are never orphaned.
-    private var unhydratedIndices: [TemplateItemIndex] = []
+    private(set) var unhydratedIndices: [TemplateItemIndex] = []
 
     private init() {
         loadAll()
@@ -313,14 +313,29 @@ final class TemplateLibraryService {
             log.warn("TemplateLibrary: refused addItem while encryption migration is in progress")
             return false
         }
-        if items.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId })
-            || unhydratedIndices.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId }) {
+        if items.contains(where: { $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId }) {
             log.info("TemplateLibrary: Item already exists in library '\(library.name)'")
             return true
         }
 
-        let sortOrder = items.filter { $0.libraryId == library.id }.count
-            + unhydratedIndices.filter { $0.libraryId == library.id }.count
+        let matchingUnhydratedIndex = unhydratedIndices.firstIndex(where: {
+            $0.libraryId == library.id && $0.uniqueId == clipboardItem.uniqueId
+        })
+        if let matchingUnhydratedIndex {
+            let existing = unhydratedIndices[matchingUnhydratedIndex]
+            if TemplatePayloadStore.shared.hasPayloadOnDisk(for: existing.id) {
+                // Existing payload file is present but currently unreadable (e.g. locked Keychain):
+                // refuse instead of reporting false success for an invisible entry.
+                log.warn("TemplateLibrary: refused addItem because an unreadable payload already exists for \(existing.id)")
+                return false
+            }
+        }
+
+        let reusedIndex = matchingUnhydratedIndex.map { unhydratedIndices[$0] }
+        let itemID = reusedIndex?.id ?? UUID()
+        let sortOrder = reusedIndex?.sortOrder
+            ?? (items.filter { $0.libraryId == library.id }.count
+                + unhydratedIndices.filter { $0.libraryId == library.id }.count)
 
         let fullData = clipboardItem.resolvedData() ?? clipboardItem.data
 
@@ -333,7 +348,7 @@ final class TemplateLibraryService {
         }
 
         let templateItem = TemplateItem(
-            id: UUID(),
+            id: itemID,
             libraryId: library.id,
             uniqueId: clipboardItem.uniqueId,
             pasteboardTypeRaw: pasteboardTypeRaw,
@@ -342,13 +357,20 @@ final class TemplateLibraryService {
             searchText: clipboardItem.searchText,
             contentLength: clipboardItem.contentLength,
             itemTypeRaw: clipboardItem.itemType.rawValue,
-            addedAt: Int64(Date().timeIntervalSince1970),
+            addedAt: reusedIndex?.addedAt ?? Int64(Date().timeIntervalSince1970),
             sortOrder: sortOrder
         )
+        if let matchingUnhydratedIndex {
+            unhydratedIndices.remove(at: matchingUnhydratedIndex)
+        }
         items.append(templateItem)
         guard persistPayloadAndIndices(for: templateItem) else {
             items.removeAll { $0.id == templateItem.id }
-            TemplatePayloadStore.shared.deletePayload(for: templateItem.id)
+            if let reusedIndex {
+                unhydratedIndices.append(reusedIndex)
+            } else {
+                TemplatePayloadStore.shared.deletePayload(for: templateItem.id)
+            }
             return false
         }
 
@@ -470,7 +492,7 @@ final class TemplateLibraryService {
             contentLength: item.contentLength,
             itemTypeRaw: item.itemTypeRaw,
             addedAt: item.addedAt,
-            sortOrder: items.filter { $0.libraryId == library.id }.count
+            sortOrder: getItemCount(for: library)
         )
         items[index] = newItem
         persistItemIndicesOnly()
@@ -492,6 +514,11 @@ final class TemplateLibraryService {
 
     func getItemCount(for library: TemplateLibrary) -> Int {
         items.filter { $0.libraryId == library.id }.count
+            + unhydratedIndices.filter { $0.libraryId == library.id }.count
+    }
+
+    func getUnhydratedItemCount(for library: TemplateLibrary) -> Int {
+        unhydratedIndices.filter { $0.libraryId == library.id }.count
     }
 
     // MARK: - Persistence
