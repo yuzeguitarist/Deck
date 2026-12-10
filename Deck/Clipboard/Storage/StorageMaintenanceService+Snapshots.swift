@@ -180,7 +180,7 @@ extension StorageMaintenanceService {
             if expectedEncrypted {
                 guard let key = (try? SecurityService.storedKey()) ?? nil else { return false }
                 let stmt = try db.prepare("SELECT data, search_text FROM ClipboardHistory")
-                for row in stmt {
+                while let row = try stmt.failableNext() {
                     if let rawBlob = row[0] as? SQLite.Blob, !rawBlob.bytes.isEmpty {
                         let data = Data(rawBlob.bytes)
                         guard SecurityService.decryptWithKeySilently(data, using: key) != nil else {

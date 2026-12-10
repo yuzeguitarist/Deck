@@ -218,7 +218,6 @@ struct TemplateLibraryDetailPage: View {
                     text: item.searchText
                 ) { text in
                     templateService.updateTextItem(item, text: text)
-                    return true
                 }
             })
         }
@@ -244,8 +243,9 @@ struct TemplateLibraryDetailPage: View {
     private func addPhrase(to library: TemplateLibrary) {
         let phrase = newPhrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phrase.isEmpty else { return }
-        templateService.addTextItem(phrase, to: library)
-        newPhrase = ""
+        if templateService.addTextItem(phrase, to: library) {
+            newPhrase = ""
+        }
     }
 
     private func preview(of item: TemplateItem) -> String {

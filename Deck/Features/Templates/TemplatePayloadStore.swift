@@ -165,12 +165,20 @@ final class TemplatePayloadStore {
             return try encryptBytes(plain, using: key)
         }
 
-        try atomicWrite(try transform(data), to: dataURL(for: id))
-        try atomicWrite(try transform(Data(searchText.utf8)), to: metaURL(for: id))
+        let preparedData = try transform(data)
+        let preparedMeta = try transform(Data(searchText.utf8))
+        let preparedPreview: Data? = if let previewData, !previewData.isEmpty {
+            try transform(previewData)
+        } else {
+            nil
+        }
+
+        try atomicWrite(preparedData, to: dataURL(for: id))
+        try atomicWrite(preparedMeta, to: metaURL(for: id))
 
         let previewFile = previewURL(for: id)
-        if let previewData, !previewData.isEmpty {
-            try atomicWrite(try transform(previewData), to: previewFile)
+        if let preparedPreview {
+            try atomicWrite(preparedPreview, to: previewFile)
         } else if fileManager.fileExists(atPath: previewFile.path) {
             try fileManager.removeItem(at: previewFile)
         }

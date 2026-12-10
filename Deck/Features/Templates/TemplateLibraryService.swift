@@ -286,7 +286,11 @@ final class TemplateLibraryService {
             sortOrder: sortOrder
         )
         items.append(templateItem)
-        persistPayloadAndIndices(for: templateItem)
+        guard persistPayloadAndIndices(for: templateItem) else {
+            items.removeAll { $0.id == templateItem.id }
+            TemplatePayloadStore.shared.deletePayload(for: templateItem.id)
+            return false
+        }
 
         if let index = libraries.firstIndex(where: { $0.id == library.id }) {
             libraries[index].updatedAt = Int64(Date().timeIntervalSince1970)
@@ -334,7 +338,8 @@ final class TemplateLibraryService {
         guard let index = items.firstIndex(where: { $0.id == item.id }),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let edited = makeTextItem(text)
-        items[index] = TemplateItem(
+        let previous = items[index]
+        let updated = TemplateItem(
             id: item.id,
             libraryId: item.libraryId,
             uniqueId: edited.uniqueId,
@@ -345,9 +350,13 @@ final class TemplateLibraryService {
             contentLength: edited.contentLength,
             itemTypeRaw: edited.itemType.rawValue,
             addedAt: item.addedAt,
-            sortOrder: items[index].sortOrder
+            sortOrder: previous.sortOrder
         )
-        persistPayloadAndIndices(for: items[index])
+        items[index] = updated
+        guard persistPayloadAndIndices(for: updated) else {
+            items[index] = previous
+            return false
+        }
         return true
     }
 
@@ -436,17 +445,19 @@ final class TemplateLibraryService {
         DeckUserDefaults.templateItemsStorageVersion = 1
     }
 
-    /// Writes a single item's payload (on add or content change) and refreshes the index
-    private func persistPayloadAndIndices(for item: TemplateItem) {
+    /// Writes a single item's payload (on add or content change) and refreshes the index.
+    private func persistPayloadAndIndices(for item: TemplateItem) -> Bool {
         guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
             log.warn("TemplateLibrary: skipped payload write while encryption migration is in progress")
-            return
+            return false
         }
         do {
             try TemplatePayloadStore.shared.savePayload(for: item.id, data: item.data, previewData: item.previewData, searchText: item.searchText)
             persistItemIndicesOnly()
+            return true
         } catch {
             log.error("TemplateLibrary: persistPayloadAndIndices failed for \(item.id): \(error.localizedDescription)")
+            return false
         }
     }
 }

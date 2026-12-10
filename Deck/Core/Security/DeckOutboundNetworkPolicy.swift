@@ -221,6 +221,23 @@ nonisolated enum DeckOutboundNetworkPolicy {
         return in_addr(s_addr: value.bigEndian)
     }
 
+    /// Extracts an RFC 7050 NAT64 prefix from a single `ipv4only.arpa` AAAA record across all RFC 6052 lengths.
+    /// Rejects ambiguous records where a well-known IPv4 marker (`192.0.0.170` / `192.0.0.171`) appears
+    /// at more than one valid RFC 6052 prefix position (RFC 7050 Section 3.1.2).
+    static func discoverNAT64Prefix(fromIPv6Bytes bytes: [UInt8]) -> NAT64Prefix? {
+        guard bytes.count == 16 else { return nil }
+        var matched: [NAT64Prefix] = []
+        for length in rfc6052PrefixLengths {
+            guard let octets = rfc6052IPv4Octets(in: bytes, prefixLength: length) else { continue }
+            let isRFC7050Marker = (octets.0 == 192 && octets.1 == 0 && octets.2 == 0 && (octets.3 == 170 || octets.3 == 171))
+            if isRFC7050Marker {
+                matched.append(NAT64Prefix(prefixLength: length, bytes: Array(bytes.prefix(length / 8))))
+            }
+        }
+        guard matched.count == 1 else { return nil }
+        return matched[0]
+    }
+
     /// Discovers any active network-specific NAT64 prefix via RFC 7050 (`ipv4only.arpa`) across all RFC 6052 lengths.
     /// Does not cache transient DNS lookup failures as an empty prefix set.
     private static func activeNAT64Prefixes() -> [NAT64Prefix] {
@@ -248,17 +265,8 @@ nonisolated enum DeckOutboundNetworkPolicy {
                 let bytes = addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { ptr in
                     withUnsafeBytes(of: ptr.pointee.sin6_addr) { Array($0) }
                 }
-                guard bytes.count == 16 else { continue }
-                for length in rfc6052PrefixLengths {
-                    guard let octets = rfc6052IPv4Octets(in: bytes, prefixLength: length) else { continue }
-                    let isRFC7050Marker = (octets.0 == 192 && octets.1 == 0 && octets.2 == 0 && (octets.3 == 170 || octets.3 == 171))
-                    if isRFC7050Marker {
-                        let prefix = NAT64Prefix(prefixLength: length, bytes: Array(bytes.prefix(length / 8)))
-                        if !discovered.contains(prefix) {
-                            discovered.append(prefix)
-                        }
-                        break
-                    }
+                if let prefix = discoverNAT64Prefix(fromIPv6Bytes: bytes), !discovered.contains(prefix) {
+                    discovered.append(prefix)
                 }
             }
         }
