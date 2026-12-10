@@ -43,6 +43,11 @@ actor RemoteAIPost {
         if isLast { await worker.value }
     }
 
+    /// A device has come near. It may leave again within seconds, so what waits for it is tried now.
+    func hurry() {
+        pauses.values.forEach { $0.cancel() }
+    }
+
     /// Sync ends or starts again. Only how a request ended is still worth sending.
     func stop() {
         newest = newest.filter { Self.slot(of: $0.value).isLast }
@@ -86,6 +91,6 @@ extension RemoteAIService.Connection {
     /// - Parameter isNearby: Whether a device is connected directly.
     init(device: String, nearby: (any RelayChannel)?, cloud: (any RelayChannel)?, isNearby: @escaping (String) -> Bool, setPace: @escaping (RelayPace) -> Void) {
         let post = RemoteAIPost(nearby: nearby, cloud: cloud)
-        self.init(device: device, isNearby: isNearby, setPace: setPace, send: { await post.send($0) }, close: { await post.stop() })
+        self.init(device: device, isNearby: isNearby, setPace: setPace, send: { await post.send($0) }, hurry: { await post.hurry() }, close: { await post.stop() })
     }
 }

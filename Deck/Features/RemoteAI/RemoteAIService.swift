@@ -20,6 +20,8 @@ final class RemoteAIService {
         /// Told how often to look for messages in iCloud.
         let setPace: (RelayPace) -> Void
         let send: (RelayMessage) async -> Void
+        /// Tries now what could not be sent.
+        var hurry: () async -> Void = {}
         /// Called when the connection is not used any more.
         var close: () async -> Void = {}
     }
@@ -86,7 +88,10 @@ final class RemoteAIService {
     }
 
     /// Without iCloud a device hears only while it is near which models and chats there are.
-    func deviceCameNear() { desk?.sendAgain() }
+    func deviceCameNear() {
+        if let connection { Task { await connection.hurry() } }
+        desk?.sendAgain()
+    }
 
     /// Deck quits. What runs now is reported after the next launch.
     func quit() {
