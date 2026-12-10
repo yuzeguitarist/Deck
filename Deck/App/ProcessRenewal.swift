@@ -20,6 +20,7 @@ final class ProcessRenewal {
     static let previousProcessArgument = "--renews"
     static let changeCountArgument = "--change-count"
     static let screensAsleepArgument = "--screens-asleep"
+    static let universalUnrecordedArgument = "--universal-unrecorded"
     /// Names the hand-over, for the count it leaves and for the mark of a hand-over that did not happen.
     nonisolated static let tokenArgument = "--renewal"
 
@@ -152,11 +153,13 @@ final class ProcessRenewal {
         configuration.createsNewApplicationInstance = true
         configuration.activates = false
         configuration.addsToRecentItems = false
+        let isUniversalUnrecorded = ClipboardService.shared.universalClipboardUnrecorded == ClipboardService.shared.changeCount
         configuration.arguments = [
             Self.previousProcessArgument, String(ProcessInfo.processInfo.processIdentifier),
             Self.changeCountArgument, String(ClipboardService.shared.changeCount),
             Self.tokenArgument, token,
         ] + (areScreensAsleep ? [Self.screensAsleepArgument] : [])
+          + (isUniversalUnrecorded ? [Self.universalUnrecordedArgument] : [])
         if let environment { configuration.environment = environment }
         log.info("ProcessRenewal: handing over at \(Self.footprint() >> 20) MB")
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, error in
@@ -281,7 +284,7 @@ final class ProcessRenewal {
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: changeCountArgument), index + 1 < arguments.count,
               let count = Int(arguments[index + 1]) else { return nil }
-        return (count, false)
+        return (count, arguments.contains(universalUnrecordedArgument))
     }
 
     /// The count of the last copy the previous process recorded: the one it left when it ended, or, if it was

@@ -21,7 +21,9 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         let id: ObjectIdentifier
         let process: Process
         var input: FileHandle?
+        /// Kept alive until `readSource`'s cancel handler closes it, so `readSource` never observes a reused fd.
         let output: FileHandle
+        var readSource: DispatchSourceRead?
         var frames = OCRWorkerMessage.Frames()
         var deadlineWork: DispatchWorkItem?
         var ending: DispatchWorkItem?
@@ -44,6 +46,11 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
             if let input { try? input.close() }
             input = nil
         }
+
+        func cancelReadSource() {
+            readSource?.cancel()
+            readSource = nil
+        }
     }
 
     private static let lifetime: TimeInterval = 30
@@ -51,7 +58,7 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     private static let deadline: TimeInterval = 120
     /// Signals that end a process because of something it did, not because it was asked to.
     private static let crashSignals: Set<Int32> = [SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE, SIGSYS]
-    /// State lives on `queue`; writes go through `writing`, so that a large picture never holds up answers.
+    /// State and stdout reads are serialized on `queue`; writes go through `writing`, so that a large picture never holds up answers.
     private let queue = DispatchQueue(label: "deck.ocr.worker", qos: .utility)
     private let writing = DispatchQueue(label: "deck.ocr.worker.write", qos: .utility)
     /// Currently accepting new requests.
@@ -106,17 +113,14 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         let fromWorker = Pipe()
         // A write after the worker has gone fails instead of raising SIGPIPE in Deck.
         _ = fcntl(toWorker.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        let output = fromWorker.fileHandleForReading
+        let outputFD = output.fileDescriptor
+        let flags = fcntl(outputFD, F_GETFL)
+        if flags >= 0 { _ = fcntl(outputFD, F_SETFL, flags | O_NONBLOCK) }
         process.standardInput = toWorker
         process.standardOutput = fromWorker
         process.standardError = FileHandle.nullDevice
-        let output = fromWorker.fileHandleForReading
         let workerID = ObjectIdentifier(process)
-        output.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil }
-            guard let self else { return }
-            self.queue.async { self.received(data, from: workerID) }
-        }
         process.terminationHandler = { [weak self] ended in
             guard let self else { return }
             self.queue.async { self.ended(ended) }
@@ -124,13 +128,47 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         do {
             try process.run()
         } catch {
-            output.readabilityHandler = nil
+            try? output.close()
             return nil
         }
         let session = WorkerSession(process: process, input: toWorker.fileHandleForWriting, output: output)
+        // Serialize stdout reads directly on `queue` so termination cleanup can never race with an in-flight read callback.
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: outputFD, queue: queue)
+        readSource.setEventHandler { [weak self] in
+            self?.drainOutput(of: workerID)
+        }
+        readSource.setCancelHandler {
+            try? output.close()
+        }
+        session.readSource = readSource
         sessions[workerID] = session
         activeSession = session
+        readSource.resume()
         return session
+    }
+
+    /// Reads all currently available bytes from `workerID`'s non-blocking stdout pipe on `queue`.
+    private func drainOutput(of workerID: ObjectIdentifier) {
+        guard let session = sessions[workerID] else { return }
+        let fd = session.output.fileDescriptor
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                received(Data(buffer[..<count]), from: workerID)
+            } else if count == 0 {
+                session.cancelReadSource()
+                return
+            } else if errno == EINTR {
+                continue
+            } else {
+                // EAGAIN / EWOULDBLOCK: pipe drained for now; any other error stops reading.
+                if errno != EAGAIN && errno != EWOULDBLOCK {
+                    session.cancelReadSource()
+                }
+                return
+            }
+        }
     }
 
     private func received(_ data: Data, from workerID: ObjectIdentifier) {
@@ -182,7 +220,7 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
         session.cancelTimers()
         if activeSession === session { activeSession = nil }
         session.closeInput()
-        session.output.readabilityHandler = nil
+        session.cancelReadSource()
 
         let remaining = waiting.filter { $0.value.worker == workerID }.sorted { $0.key < $1.key }
         for (otherID, _) in remaining { waiting.removeValue(forKey: otherID) }
@@ -212,13 +250,13 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     private func ended(_ ended: Process) {
         let workerID = ObjectIdentifier(ended)
         if let session = sessions[workerID] {
-            session.output.readabilityHandler = nil
-            // Drain any complete responses written before the worker exited or crashed so only the true failing picture fails.
-            while let chunk = try? session.output.read(upToCount: 65_536), !chunk.isEmpty {
-                received(chunk, from: workerID)
+            // Since stdout reads are serialized on `queue`, draining here sees every complete response written before exit.
+            if session.readSource != nil {
+                drainOutput(of: workerID)
             }
             session.cancelTimers()
             session.closeInput()
+            session.cancelReadSource()
             if activeSession === session { activeSession = nil }
             sessions.removeValue(forKey: workerID)
         }
