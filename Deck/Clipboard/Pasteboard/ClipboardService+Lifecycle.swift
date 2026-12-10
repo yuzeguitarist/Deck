@@ -301,7 +301,8 @@ extension ClipboardService {
                 hasAsked = true
             }
             // Another copy came first: nothing was asked for, and nothing is known of the other device.
-            let state: UniversalClipboardFetch = !hasAsked ? .notAsked : isHere ? .here : .givenUp
+            let isReplaced = pasteboard.changeCount != currentChangeCount
+            let state: UniversalClipboardFetch = hasAsked ? (isHere ? .here : .givenUp) : isReplaced ? .notAsked : .here
             Task { @MainActor [weak self] in
                 await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, state: state, isSlow: hasAsked ? isSlow : nil)
             }
@@ -323,8 +324,11 @@ extension ClipboardService {
             DeckUserDefaults.universalClipboardPausedUntil = 0
         }
         // Deck did not ask for it by itself and counted it as seen. The person pasted it, it is here, and it is
-        // recorded like any other copy.
-        if state == .here, changeCount == fetched, pasteboard.changeCount == fetched { changeCount = fetched - 1 }
+        // recorded like any other copy. What counts as seen for another reason, as a copy made while recording
+        // was paused, stays out.
+        if state == .here, universalClipboardUnrecorded == fetched, changeCount == fetched, pasteboard.changeCount == fetched {
+            (universalClipboardUnrecorded, changeCount) = (nil, fetched - 1)
+        }
         await checkForChanges()
     }
 

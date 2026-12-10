@@ -80,6 +80,7 @@ extension ClipboardService {
         } else if !hasFetchedUniversalClipboard(changeCount: currentChangeCount) {
             // What Deck does not ask for, or has given up, is not recorded.
             if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state == .givenUp || fetch.state == .notAsked {
+                if fetch.state == .notAsked { universalClipboardUnrecorded = currentChangeCount }
                 unpopulatedPasteboardChangeCount = nil
                 changeCount = currentChangeCount
             }

@@ -99,6 +99,8 @@ final class ClipboardService: @unchecked Sendable {
     /// the other device does not answer, the pasteboard of the whole Mac waits: about half a minute for each request,
     /// during which other apps take no keys.
     var universalClipboardFetch: (changeCount: Int, state: UniversalClipboardFetch)?
+    /// A clipboard of another device that Deck did not ask for by itself, and so counted as seen without recording it.
+    var universalClipboardUnrecorded: Int?
     /// An answer that takes longer says that the other device is hard to reach.
     let universalClipboardAnswerLimit: TimeInterval = 4
     /// After such an answer Deck asks for nothing by itself for this long, or until the person pastes from another
