@@ -79,8 +79,12 @@ extension HistoryListView {
                 stripVisibilityChanged(range.map { ($0.lowerBound - offset)...($0.upperBound - offset) }, publication: publication)
             },
             onResolve: { strip in
-                interaction.historyStrip = strip
-                interaction.historyScrollView = strip.scrollView
+                if interaction.historyStrip !== strip {
+                    interaction.historyStrip = strip
+                }
+                if interaction.historyScrollView !== strip.scrollView {
+                    interaction.historyScrollView = strip.scrollView
+                }
             }
         )
         .onChange(of: pasteQueue.isQueueMode) { _, _ in

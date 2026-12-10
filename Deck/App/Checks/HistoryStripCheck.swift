@@ -76,8 +76,81 @@ enum HistoryStripCheck {
             strip.layoutSubtreeIfNeeded()
         }
 
+        // Vertical trackpad / Magic Mouse gestures rely on a local `.scrollWheel` event monitor to route
+        // every event of the gesture horizontally; responsive scrolling would bypass the monitor after `.began`.
+        if type(of: strip.scrollView).isCompatibleWithResponsiveScrolling {
+            problems.append("the strip scroll view enables responsive scrolling, which bypasses vertical wheel routing")
+        }
+        try await checkVerticalWheelRouting(in: strip, window: window, problems: &problems)
+
         if !problems.isEmpty { throw Failure(description: problems.joined(separator: "\n")) }
         print("HISTORY_STRIP_OK")
+    }
+
+    private static func checkVerticalWheelRouting(
+        in strip: HistoryStripView,
+        window: NSWindow,
+        problems: inout [String]
+    ) async throws {
+        typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation") else {
+            problems.append("could not resolve CGEventSetWindowLocation for scroll check")
+            return
+        }
+        let setWindowLocation = unsafeBitCast(symbol, to: SetWindowLocation.self)
+
+        strip.update(configuration(Array(1...20)), transaction: Transaction())
+        strip.layoutSubtreeIfNeeded()
+        strip.scrollView.contentView.setBoundsOrigin(.zero)
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        var monitorCalls = 0
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            guard event.window === window else { return event }
+            monitorCalls += 1
+            let dy = event.scrollingDeltaY
+            guard abs(dy) > 0.01, let cg = event.cgEvent?.copy() else { return event }
+            let routedDelta = Int64((-dy).rounded())
+            let wholeLines = routedDelta / 10
+            let coarseDelta = wholeLines == 0 ? routedDelta.signum() : wholeLines
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 0)
+            cg.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: coarseDelta)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
+            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(routedDelta) / 10)
+            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 0)
+            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: routedDelta)
+            return NSEvent(cgEvent: cg) ?? event
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+        let gesture: [(dy: Int32, phase: Int64)] = [(20, 1)] + Array(repeating: (20, 2), count: 8) + [(0, 4)]
+        for step in gesture {
+            guard let cg = CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: step.dy, wheel2: 0, wheel3: 0
+            ) else { continue }
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
+            if let field = CGEventField(rawValue: 51) {
+                cg.setIntegerValueField(field, value: Int64(window.windowNumber))
+            }
+            setWindowLocation(cg, CGPoint(x: 200, y: 150))
+            if let event = NSEvent(cgEvent: cg) {
+                NSApp.postEvent(event, atStart: false)
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let originX = strip.scrollView.contentView.bounds.minX
+        if monitorCalls != gesture.count {
+            problems.append("vertical gesture hit scroll monitor \(monitorCalls) of \(gesture.count) times")
+        }
+        if originX < 160 {
+            problems.append("vertical gesture only scrolled strip to \(originX) pt")
+        }
     }
 
     private static func configuration(_ ids: [Int], collapsing: Set<Int> = []) -> HistoryStripView.Configuration {

@@ -23,7 +23,7 @@ final class HistoryStripView: NSView {
 
     /// Room around every slot for the card's shadow, inside its view: as much as the slot leaves to it.
     static let margin: CGFloat = 24
-    let scrollView = NSScrollView()
+    let scrollView: NSScrollView = HistoryStripScrollView()
     private let document = FlippedView()
     private var cells: [Int: HistoryStripCell] = [:]
     private var spare: [HistoryStripCell] = []
@@ -304,4 +304,12 @@ final class HistoryStripView: NSView {
 /// A document view that counts from the top.
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Keeps trackpad and Magic Mouse scroll events on the app's event dispatch path so `HistoryListView`'s
+/// local `.scrollWheel` monitor can route every vertical event of a gesture horizontally. Plain
+/// `NSScrollView` enables responsive scrolling, which consumes events after `.began` internally and
+/// bypasses `NSEvent.addLocalMonitorForEvents`.
+private final class HistoryStripScrollView: NSScrollView {
+    override class var isCompatibleWithResponsiveScrolling: Bool { false }
 }

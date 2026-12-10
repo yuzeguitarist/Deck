@@ -23,6 +23,7 @@ struct HistoryStrip: NSViewRepresentable {
     }
 
     func updateNSView(_ view: HistoryStripView, context: Context) {
+        onResolve(view)
         view.onAppear = onAppear
         view.onVisibleChange = onVisibleChange
         view.update(configuration, transaction: context.transaction)
