@@ -252,19 +252,91 @@ extension ClipboardService {
         }
     }
 
+    /// Whatever the time, content from another device is read on the main thread only once it is here. The person
+    /// wants to paste it, so it is asked for.
     @MainActor
     private func isSynchronousUniversalClipboardReadQuarantined() -> Bool {
         clearUniversalClipboardReadQuarantineIfStale()
-        guard let quarantine = universalClipboardReadQuarantine else {
-            let currentChangeCount = pasteboard.changeCount
-            guard currentChangeCount != changeCount,
-                  Self.pasteboardHasUniversalClipboardMarker(pasteboard) else {
-                return false
-            }
-            quarantineUniversalClipboardRead(changeCount: currentChangeCount)
-            return true
+        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        return !hasFetchedUniversalClipboard(changeCount: pasteboard.changeCount, isAskedFor: true)
+    }
+
+    /// Whether the pasteboard holds content from another device that is not here.
+    func isWaitingForUniversalClipboard(_ pasteboard: NSPasteboard) -> Bool {
+        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        guard let fetch = universalClipboardFetch, fetch.changeCount == pasteboard.changeCount else { return true }
+        return fetch.state != .here
+    }
+
+    /// Asks for the content from another device on a thread of its own, once for a generation, and checks the
+    /// pasteboard again when it is here. Returns whether it is here already.
+    ///
+    /// An answer that takes long ends it, and Deck asks for none by itself for a week. What came late is here all
+    /// the same. What did not come is given up.
+    ///
+    /// - Parameter isAskedFor: The person pastes. Then it is asked for also within that week.
+    @MainActor
+    func hasFetchedUniversalClipboard(changeCount currentChangeCount: Int, isAskedFor: Bool = false) -> Bool {
+        if let fetch = universalClipboardFetch {
+            if fetch.changeCount == currentChangeCount, !(fetch.state == .notAsked && isAskedFor) { return fetch.state == .here }
+            guard fetch.state != .underWay else { return false }
         }
-        return pasteboard.changeCount == quarantine.changeCount &&
-            Self.pasteboardHasUniversalClipboardMarker(pasteboard)
+        guard isAskedFor || Date().timeIntervalSince1970 >= DeckUserDefaults.universalClipboardPausedUntil else {
+            universalClipboardFetch = (currentChangeCount, .notAsked)
+            return false
+        }
+        universalClipboardFetch = (currentChangeCount, .underWay)
+        let limit = universalClipboardAnswerLimit
+        let thread = Thread { [weak self] in
+            guard let pasteboard = self?.pasteboard else { return }
+            // The first request brings all of it. The others only make sure, and none follows a slow one.
+            var (isHere, isSlow, hasAsked) = (true, false, false)
+            let item = pasteboard.pasteboardItems?.first
+            let types = item?.types ?? []
+            for type in types.sorted(by: { $0 == .string && $1 != .string }) where !isSlow && pasteboard.changeCount == currentChangeCount {
+                let start = ProcessInfo.processInfo.systemUptime
+                let data = item?.data(forType: type)
+                isSlow = ProcessInfo.processInfo.systemUptime - start >= limit
+                if isSlow { isHere = data != nil }
+                hasAsked = true
+            }
+            // Another copy came first: nothing was asked for, and nothing is known of the other device.
+            let isReplaced = pasteboard.changeCount != currentChangeCount
+            let state: UniversalClipboardFetch = hasAsked ? (isHere ? .here : .givenUp) : isReplaced ? .notAsked : .here
+            Task { @MainActor [weak self] in
+                await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, state: state, isSlow: hasAsked ? isSlow : nil)
+            }
+        }
+        thread.name = "deck.universal-clipboard"
+        thread.qualityOfService = .utility
+        thread.start()
+        return false
+    }
+
+    @MainActor
+    /// - Parameter isSlow: Nil when nothing was asked for.
+    private func endUniversalClipboardFetch(changeCount fetched: Int, state: UniversalClipboardFetch, isSlow: Bool?) async {
+        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, state) }
+        if isSlow == true {
+            DeckUserDefaults.universalClipboardPausedUntil = Date().timeIntervalSince1970 + universalClipboardPause
+            await log.warn("The clipboard of another device took more than \(Int(universalClipboardAnswerLimit)) s. Deck asks for none by itself for a week.")
+        } else if isSlow == false {
+            DeckUserDefaults.universalClipboardPausedUntil = 0
+        }
+        // Deck did not ask for it by itself and counted it as seen. The person pasted it, it is here, and it is
+        // recorded like any other copy. What counts as seen for another reason, as a copy made while recording
+        // was paused, stays out.
+        if state == .here, universalClipboardUnrecorded == fetched, changeCount == fetched, pasteboard.changeCount == fetched {
+            (universalClipboardUnrecorded, changeCount) = (nil, fetched - 1)
+        }
+        await checkForChanges()
+    }
+
+    /// Whether Deck records nothing of this clipboard of another device, whatever it holds. Its types say so, and
+    /// it is not asked for.
+    @MainActor
+    func discardsUniversalClipboardUnread() -> Bool {
+        if pasteboardHasPrivacyMarker(), DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() { return true }
+        return DeckUserDefaults.ignoreSensitiveContent && pasteboardHasSensitiveMarker()
     }
 }

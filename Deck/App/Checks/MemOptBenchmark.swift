@@ -83,6 +83,8 @@ enum MemOptBenchmark {
             try await CloudSyncCheck.run()
         case "paste-queue":
             try await PasteQueueCheck.run(output: active.output)
+        case "universal-clipboard":
+            try await UniversalClipboardCheck.run(manager: manager)
         case "cursor-assistant":
             try await CursorAssistantCheck.run(manager: manager, output: active.output)
         case "welcome":

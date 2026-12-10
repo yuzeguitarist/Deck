@@ -32,15 +32,18 @@ extension ClipboardService {
         return (pasteboard.types ?? []).contains { markers.contains($0.rawValue) }
     }
 
-    func containsSensitiveContent() -> Bool {
+    /// Types that say by themselves that the content is a password or the like.
+    func pasteboardHasSensitiveMarker() -> Bool {
         let sensitiveTypes = [
             "org.nspasteboard.ConcealedType",
             "com.apple.password",
             "com.apple.securetext"
         ]
+        return (pasteboard.types ?? []).contains { sensitiveTypes.contains($0.rawValue) }
+    }
 
-        let types = pasteboard.types ?? []
-        if types.contains(where: { sensitiveTypes.contains($0.rawValue) }) {
+    func containsSensitiveContent() -> Bool {
+        if pasteboardHasSensitiveMarker() {
             return true
         }
 

@@ -738,6 +738,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         vm.notePanelWillPresent()
         dataStore.notePanelWillPresent()
         CloudSyncService.shared.refresh()
+        CloudSyncService.shared.wakeNearbyDevices()
         discardMarkedTextIfNeeded(in: win)
         win.makeFirstResponder(nil)
 

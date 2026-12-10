@@ -20,6 +20,8 @@ actor RemoteAIPost {
     private var newest: [String: RelayMessage] = [:]
     private var workers: [String: Task<Void, Never>] = [:]
     private var pauses: [String: Task<Void, Never>] = [:]
+    /// How often a device came near.
+    private var arrivals = 0
 
     init(nearby: (any RelayChannel)?, cloud: (any RelayChannel)?, pause: Duration = .milliseconds(900), retry: Duration = .seconds(2)) {
         self.nearby = nearby
@@ -43,6 +45,14 @@ actor RemoteAIPost {
         if isLast { await worker.value }
     }
 
+    /// A device has come near. It may leave again within seconds, so what waits for it is tried now. With iCloud
+    /// nothing waits for the device, and the pauses are for iCloud.
+    func hurry() {
+        guard cloud == nil else { return }
+        arrivals += 1
+        pauses.values.forEach { $0.cancel() }
+    }
+
     /// Sync ends or starts again. Only how a request ended is still worth sending.
     func stop() {
         newest = newest.filter { Self.slot(of: $0.value).isLast }
@@ -51,6 +61,7 @@ actor RemoteAIPost {
     private func deliver(_ slot: String) async {
         var wait = retry
         while let message = newest[slot], message.sent.timeIntervalSinceNow > -Self.lifetime {
+            let before = arrivals
             do {
                 try await (cloud ?? nearby)?.send(message)
                 if newest[slot]?.id == message.id { newest[slot] = nil }
@@ -58,6 +69,8 @@ actor RemoteAIPost {
                 if Self.slot(of: message).isLast { break }
                 if newest[slot].map({ Self.slot(of: $0).isLast }) != true { await rest(pause, slot) }
             } catch {
+                // A device that came near while this was tried gets it at once.
+                guard arrivals == before else { continue }
                 await rest(wait, slot)
                 wait = min(wait * 2, Self.longestRetry)
             }
@@ -86,6 +99,6 @@ extension RemoteAIService.Connection {
     /// - Parameter isNearby: Whether a device is connected directly.
     init(device: String, nearby: (any RelayChannel)?, cloud: (any RelayChannel)?, isNearby: @escaping (String) -> Bool, setPace: @escaping (RelayPace) -> Void) {
         let post = RemoteAIPost(nearby: nearby, cloud: cloud)
-        self.init(device: device, isNearby: isNearby, setPace: setPace, send: { await post.send($0) }, close: { await post.stop() })
+        self.init(device: device, isNearby: isNearby, setPace: setPace, send: { await post.send($0) }, hurry: { await post.hurry() }, close: { await post.stop() })
     }
 }

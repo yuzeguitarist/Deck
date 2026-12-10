@@ -295,7 +295,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         flights = [:]
         (refusals, originalsHaveNoRoom) = (Refusals(), false)
         status = next
-        await old?.cancelOperations()
+        await old?.cancelDetached()
     }
 
     private func run(with sealer: Sealer, isChecked: Bool) async throws {
@@ -452,7 +452,7 @@ public actor CloudLink: CKSyncEngineDelegate {
                 guard let left = try? await replica.unsentNames(.whenever, limit: 50), !left.isEmpty else { break }
                 if isVerified, !refusals.holdsAll(), engine.state.pendingRecordZoneChanges.isEmpty {
                     engine.state.add(pendingRecordZoneChanges: left.filter { !refusals.holdsBack($0) }.map { .saveRecord(recordID($0)) })
-                    try? await engine.sendChanges()
+                    try? await engine.sendDetached()
                 }
                 try? await Task.sleep(for: .seconds(20), tolerance: .seconds(5))
             }
@@ -475,7 +475,7 @@ public actor CloudLink: CKSyncEngineDelegate {
                 try await queueUnsent()
                 if isVerified, !engine.state.pendingRecordZoneChanges.isEmpty {
                     showProgress()
-                    try await engine.sendChanges()
+                    try await engine.sendDetached()
                     showProgress()
                 }
                 moveBlobs()
@@ -856,6 +856,21 @@ public actor CloudLink: CKSyncEngineDelegate {
         case .operationCancelled, .partialFailure: break
         default: status = .problem(.unavailable)
         }
+    }
+}
+
+extension CKSyncEngine {
+    /// Sends in a task of its own. The engine stops the app when it is asked to send from one of its own events,
+    /// and it takes every task that began in an event for that event, also long after the event ended. A detached
+    /// task carries nothing of where it began.
+    func sendDetached() async throws {
+        let work = Task.detached { try await self.sendChanges() }
+        try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// Cancels in a task of its own, for the same reason as `sendDetached`.
+    func cancelDetached() async {
+        await Task.detached { await self.cancelOperations() }.value
     }
 }
 
