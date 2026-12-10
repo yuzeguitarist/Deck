@@ -46,13 +46,15 @@ extension RemoteAICheck {
 
         // Nobody answers, and then somebody does.
         let quick = Phone(approval: .milliseconds(300))
+        let before = model.holdCount
         request = quick.ask("Delete it", .call(deletion(of: kept)), .hold, .text("Then not."))
         question = try await quick.question(in: request)
         try await wait("the end of the wait") { quick.report(request)?.entries.last?.outcome == .denied }
         expect(quick.report(request)?.question == nil, "a question stays on the phone after its time")
         quick.permit(question, in: request, .allow)
         try await pause(150)
-        model.goOn()
+        let hold = try await waitForHold(after: before)
+        try model.goOn(hold)
         end = try await quick.end(of: request)
         expect(end.entries[1].outcome == .denied, "a question without an answer ended with \(String(describing: end.entries[1].outcome))")
         expect(await hasClip(kept), "a late answer counted")
