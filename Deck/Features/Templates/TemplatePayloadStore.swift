@@ -6,7 +6,8 @@
 import CryptoKit
 import Foundation
 
-/// Writes template item payloads to Application Support; encrypted in secure mode.
+/// Writes template item payloads to Application Support as a single atomically replaced bundle per item,
+/// while remaining read-compatible with legacy 1.4.7 split `.data`/`.preview`/`.meta` files.
 final class TemplatePayloadStore {
     static let shared = TemplatePayloadStore()
 
@@ -26,6 +27,10 @@ final class TemplatePayloadStore {
             .appendingPathComponent("TemplateItems", isDirectory: true)
     }
 
+    private func bundleURL(for id: UUID) -> URL {
+        rootDirectory.appendingPathComponent("\(id.uuidString).bundle", isDirectory: false)
+    }
+
     private func dataURL(for id: UUID) -> URL {
         rootDirectory.appendingPathComponent("\(id.uuidString).data", isDirectory: false)
     }
@@ -43,9 +48,8 @@ final class TemplatePayloadStore {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDirectory.path)
     }
 
-    private func writeStagedTemp(_ bytes: Data, for targetURL: URL, tag: String) throws -> URL {
-        let tmp = targetURL.appendingPathExtension("tmp.\(tag)")
-        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+    private func writePrivateFile(_ bytes: Data, to fileURL: URL) throws {
+        let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard fd >= 0 else {
             throw TemplatePayloadStoreError.ioFailed
         }
@@ -74,11 +78,16 @@ final class TemplatePayloadStore {
                 throw TemplatePayloadStoreError.ioFailed
             }
             closed = true
-            return tmp
         } catch {
-            try? fileManager.removeItem(at: tmp)
+            try? fileManager.removeItem(at: fileURL)
             throw error
         }
+    }
+
+    private func writeStagedTemp(_ bytes: Data, for targetURL: URL, tag: String) throws -> URL {
+        let tmp = targetURL.appendingPathExtension("tmp.\(tag)")
+        try writePrivateFile(bytes, to: tmp)
+        return tmp
     }
 
     private func atomicWrite(_ bytes: Data, to targetURL: URL) throws {
@@ -89,20 +98,159 @@ final class TemplatePayloadStore {
         }
     }
 
-    /// Magic prefix for encrypted template files so turning Security Mode off fails closed
-    /// on decryption errors instead of silently treating ciphertext as plaintext (D09).
-    private static let encryptedMagic = Data([0x44, 0x43, 0x4B, 0x54, 0x01]) // "DCKT\x01"
+    @discardableResult
+    private func removeFileVerified(_ url: URL) -> Bool {
+        guard fileManager.fileExists(atPath: url.path) else { return true }
+        for attempt in 1...3 {
+            do {
+                try fileManager.removeItem(at: url)
+                return true
+            } catch {
+                if !fileManager.fileExists(atPath: url.path) {
+                    return true
+                }
+                if attempt == 3 {
+                    log.error("TemplatePayloadStore: failed to remove \(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+        }
+        return !fileManager.fileExists(atPath: url.path)
+    }
 
-    private func encryptBytes(_ plain: Data, using key: SymmetricKey) throws -> Data {
+    @discardableResult
+    private func removeLegacyFiles(for id: UUID) -> Bool {
+        var allRemoved = true
+        for url in [dataURL(for: id), previewURL(for: id), metaURL(for: id)] {
+            if !removeFileVerified(url) {
+                allRemoved = false
+            }
+        }
+        return allRemoved
+    }
+
+    /// Removes any stale `.tmp.*` or `.bak.*` files left behind if a previous process exited mid-operation.
+    func cleanupStaleArtifacts() {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: rootDirectory,
+            includingPropertiesForKeys: nil,
+            options: []
+        ) else {
+            return
+        }
+        for url in entries {
+            let name = url.lastPathComponent
+            if name.contains(".tmp.") || name.contains(".bak.") {
+                _ = removeFileVerified(url)
+            }
+        }
+    }
+
+    /// Magic prefixes distinguishing single-file bundles (plaintext vs encrypted) and legacy per-file encryption (D09).
+    private static let plainBundleMagic = Data([0x44, 0x43, 0x4B, 0x42, 0x01]) // "DCKB\x01"
+    private static let encryptedBundleMagic = Data([0x44, 0x43, 0x4B, 0x45, 0x01]) // "DCKE\x01"
+    private static let legacyEncryptedMagic = Data([0x44, 0x43, 0x4B, 0x54, 0x01]) // "DCKT\x01"
+
+    private static func encodeBundle(data: Data, previewData: Data?, searchText: String) -> Data {
+        let normalizedPreview: Data? = (previewData?.isEmpty == false) ? previewData : nil
+        let preview = normalizedPreview ?? Data()
+        let search = Data(searchText.utf8)
+        var out = Data(capacity: 25 + data.count + preview.count + search.count)
+        var dataLen = UInt64(data.count).bigEndian
+        var previewLen = UInt64(preview.count).bigEndian
+        var searchLen = UInt64(search.count).bigEndian
+        withUnsafeBytes(of: &dataLen) { out.append(contentsOf: $0) }
+        out.append(normalizedPreview != nil ? 1 : 0)
+        withUnsafeBytes(of: &previewLen) { out.append(contentsOf: $0) }
+        withUnsafeBytes(of: &searchLen) { out.append(contentsOf: $0) }
+        out.append(data)
+        out.append(preview)
+        out.append(search)
+        return out
+    }
+
+    private static func decodeBundle(_ raw: Data) -> (data: Data, previewData: Data?, searchText: String)? {
+        guard raw.count >= 25 else { return nil }
+        func readUInt64BE(at offset: Int) -> Int? {
+            var value: UInt64 = 0
+            for i in 0..<8 {
+                value = (value << 8) | UInt64(raw[raw.startIndex + offset + i])
+            }
+            return Int(exactly: value)
+        }
+        guard let dataLen = readUInt64BE(at: 0),
+              let previewLen = readUInt64BE(at: 9),
+              let searchLen = readUInt64BE(at: 17) else {
+            return nil
+        }
+        let hasPreview = raw[raw.startIndex + 8]
+        guard hasPreview == 0 || hasPreview == 1 else { return nil }
+        if hasPreview == 0 && previewLen != 0 { return nil }
+        let (sum1, ov1) = dataLen.addingReportingOverflow(previewLen)
+        let (sum2, ov2) = sum1.addingReportingOverflow(searchLen)
+        let (total, ov3) = sum2.addingReportingOverflow(25)
+        guard !ov1, !ov2, !ov3, total == raw.count else { return nil }
+
+        let dataStart = raw.startIndex + 25
+        let previewStart = dataStart + dataLen
+        let searchStart = previewStart + previewLen
+        let data = Data(raw[dataStart..<previewStart])
+        let previewData: Data? = hasPreview == 1 ? Data(raw[previewStart..<searchStart]) : nil
+        guard let searchText = String(data: raw[searchStart..<raw.endIndex], encoding: .utf8) else {
+            return nil
+        }
+        return (data, previewData, searchText)
+    }
+
+    private func encodeBundleForStorage(
+        data: Data,
+        previewData: Data?,
+        searchText: String,
+        encrypt: Bool,
+        using key: SymmetricKey?
+    ) throws -> Data {
+        let encoded = Self.encodeBundle(data: data, previewData: previewData, searchText: searchText)
+        if encrypt {
+            guard let key, let cipher = SecurityService.encryptWithKey(encoded, using: key) else {
+                throw TemplatePayloadStoreError.encryptionFailed
+            }
+            return Self.encryptedBundleMagic + cipher
+        }
+        return Self.plainBundleMagic + encoded
+    }
+
+    private func decodeStoredBundle(_ raw: Data, using key: SymmetricKey?) throws -> (data: Data, previewData: Data?, searchText: String) {
+        if raw.starts(with: Self.encryptedBundleMagic) {
+            guard let key else { throw TemplatePayloadStoreError.decryptionFailed }
+            let cipher = Data(raw.dropFirst(Self.encryptedBundleMagic.count))
+            guard let plain = SecurityService.decryptWithKeySilently(cipher, using: key),
+                  let decoded = Self.decodeBundle(plain) else {
+                throw TemplatePayloadStoreError.decryptionFailed
+            }
+            return decoded
+        }
+        if raw.starts(with: Self.plainBundleMagic) {
+            let plain = Data(raw.dropFirst(Self.plainBundleMagic.count))
+            guard let decoded = Self.decodeBundle(plain) else {
+                throw TemplatePayloadStoreError.decryptionFailed
+            }
+            return decoded
+        }
+        throw TemplatePayloadStoreError.decryptionFailed
+    }
+
+    private func encryptLegacyBytes(_ plain: Data, using key: SymmetricKey) throws -> Data {
         guard let enc = SecurityService.encryptWithKey(plain, using: key) else {
             throw TemplatePayloadStoreError.encryptionFailed
         }
-        return Self.encryptedMagic + enc
+        return Self.legacyEncryptedMagic + enc
     }
 
-    private func decryptBytes(_ raw: Data, using key: SymmetricKey, strict: Bool) throws -> Data {
-        if raw.starts(with: Self.encryptedMagic) {
-            let cipher = Data(raw.dropFirst(Self.encryptedMagic.count))
+    private func decryptLegacyBytes(_ raw: Data, using key: SymmetricKey) throws -> Data {
+        if raw.starts(with: Self.legacyEncryptedMagic) {
+            let cipher = Data(raw.dropFirst(Self.legacyEncryptedMagic.count))
             guard let dec = SecurityService.decryptWithKeySilently(cipher, using: key) else {
                 throw TemplatePayloadStoreError.decryptionFailed
             }
@@ -111,16 +259,14 @@ final class TemplatePayloadStore {
         if let dec = SecurityService.decryptWithKeySilently(raw, using: key) {
             return dec
         }
-        if strict {
-            return raw
-        }
         return raw
     }
 
     func hasMetaFile(for id: UUID) -> Bool {
         ioLock.lock()
         defer { ioLock.unlock() }
-        return fileManager.fileExists(atPath: metaURL(for: id).path)
+        return fileManager.fileExists(atPath: bundleURL(for: id).path)
+            || fileManager.fileExists(atPath: metaURL(for: id).path)
     }
 
     /// Backfills missing `.meta` files for 1.4.7 -> 1.4.8 upgraded templates before
@@ -140,13 +286,14 @@ final class TemplatePayloadStore {
         }
 
         for idx in indices {
+            if fileManager.fileExists(atPath: bundleURL(for: idx.id).path) { continue }
             let mURL = metaURL(for: idx.id)
             if fileManager.fileExists(atPath: mURL.path) { continue }
             guard fileManager.fileExists(atPath: dataURL(for: idx.id).path) else { continue }
             do {
                 let plain = Data(idx.searchText.utf8)
                 let toWrite: Data = if let key, encrypt {
-                    try encryptBytes(plain, using: key)
+                    try encryptLegacyBytes(plain, using: key)
                 } else {
                     plain
                 }
@@ -159,6 +306,7 @@ final class TemplatePayloadStore {
         return true
     }
 
+    /// Saves a template item's payload, preview, and search metadata as one atomically replaced file.
     func savePayload(for id: UUID, data: Data, previewData: Data?, searchText: String) throws {
         ioLock.lock()
         defer { ioLock.unlock() }
@@ -171,88 +319,15 @@ final class TemplatePayloadStore {
             throw TemplatePayloadStoreError.encryptionFailed
         }
 
-        func transform(_ plain: Data) throws -> Data {
-            guard let key else { return plain }
-            return try encryptBytes(plain, using: key)
-        }
-
-        let preparedData = try transform(data)
-        let preparedMeta = try transform(Data(searchText.utf8))
-        let preparedPreview: Data? = if let previewData, !previewData.isEmpty {
-            try transform(previewData)
-        } else {
-            nil
-        }
-
-        let runTag = UUID().uuidString
-        let dURL = dataURL(for: id)
-        let mURL = metaURL(for: id)
-        let pURL = previewURL(for: id)
-
-        // Phase 1: write all staged temp siblings before modifying any live file.
-        var stagedFiles: [(target: URL, temp: URL?)] = []
-        do {
-            let tmpData = try writeStagedTemp(preparedData, for: dURL, tag: runTag)
-            stagedFiles.append((dURL, tmpData))
-            let tmpMeta = try writeStagedTemp(preparedMeta, for: mURL, tag: runTag)
-            stagedFiles.append((mURL, tmpMeta))
-            if let preparedPreview {
-                let tmpPreview = try writeStagedTemp(preparedPreview, for: pURL, tag: runTag)
-                stagedFiles.append((pURL, tmpPreview))
-            } else if fileManager.fileExists(atPath: pURL.path) {
-                stagedFiles.append((pURL, nil))
-            }
-        } catch {
-            for entry in stagedFiles {
-                if let temp = entry.temp {
-                    try? fileManager.removeItem(at: temp)
-                }
-            }
-            throw error
-        }
-
-        // Phase 2: move existing live files aside via same-directory rename, then promote all
-        // staged files; roll back every file on any error so data/meta/preview stay consistent.
-        var backups: [(target: URL, backup: URL, existed: Bool)] = []
-        var promotedTargets: [URL] = []
-        do {
-            for entry in stagedFiles {
-                let backup = entry.target.appendingPathExtension("bak.\(runTag)")
-                let existed = fileManager.fileExists(atPath: entry.target.path)
-                if existed {
-                    guard Darwin.rename(entry.target.path, backup.path) == 0 else {
-                        throw TemplatePayloadStoreError.ioFailed
-                    }
-                }
-                backups.append((entry.target, backup, existed))
-            }
-            for entry in stagedFiles {
-                if let temp = entry.temp {
-                    guard Darwin.rename(temp.path, entry.target.path) == 0 else {
-                        throw TemplatePayloadStoreError.ioFailed
-                    }
-                    promotedTargets.append(entry.target)
-                }
-            }
-        } catch {
-            for target in promotedTargets {
-                try? fileManager.removeItem(at: target)
-            }
-            for entry in backups.reversed() where entry.existed {
-                _ = Darwin.rename(entry.backup.path, entry.target.path)
-            }
-            for entry in stagedFiles {
-                if let temp = entry.temp {
-                    try? fileManager.removeItem(at: temp)
-                }
-            }
-            throw error
-        }
-
-        // Phase 3: remove backups once the full payload set is committed.
-        for entry in backups where entry.existed {
-            try? fileManager.removeItem(at: entry.backup)
-        }
+        let wire = try encodeBundleForStorage(
+            data: data,
+            previewData: previewData,
+            searchText: searchText,
+            encrypt: encrypt,
+            using: key
+        )
+        try atomicWrite(wire, to: bundleURL(for: id))
+        _ = removeLegacyFiles(for: id)
     }
 
     func loadPayload(
@@ -264,13 +339,6 @@ final class TemplatePayloadStore {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        let dURL = dataURL(for: id)
-        guard fileManager.fileExists(atPath: dURL.path),
-              let rawData = try? Data(contentsOf: dURL),
-              !rawData.isEmpty else {
-            return nil
-        }
-
         let key: SymmetricKey? = if let decryptionKey {
             decryptionKey
         } else if useSecurityModeDefault && DeckUserDefaults.securityModeEnabled {
@@ -278,31 +346,49 @@ final class TemplatePayloadStore {
         } else {
             nil
         }
-        func readBytes(_ raw: Data) -> Data? {
-            if let key {
-                return try? decryptBytes(raw, using: key, strict: false)
+
+        let bURL = bundleURL(for: id)
+        if fileManager.fileExists(atPath: bURL.path) {
+            guard let rawBundle = try? Data(contentsOf: bURL),
+                  let decoded = try? decodeStoredBundle(rawBundle, using: key) else {
+                return nil
             }
-            if raw.starts(with: Self.encryptedMagic) {
+            return decoded
+        }
+
+        // Legacy 1.4.7 split-file fallback (`.data` + optional `.preview` + optional `.meta`).
+        let dURL = dataURL(for: id)
+        guard fileManager.fileExists(atPath: dURL.path),
+              let rawData = try? Data(contentsOf: dURL),
+              !rawData.isEmpty else {
+            return nil
+        }
+
+        func readLegacyBytes(_ raw: Data) -> Data? {
+            if let key {
+                return try? decryptLegacyBytes(raw, using: key)
+            }
+            if raw.starts(with: Self.legacyEncryptedMagic) {
                 return nil
             }
             return raw
         }
 
-        guard let data = readBytes(rawData) else { return nil }
+        guard let data = readLegacyBytes(rawData) else { return nil }
 
         let pURL = previewURL(for: id)
         var preview: Data?
         if fileManager.fileExists(atPath: pURL.path),
            let rawPrev = try? Data(contentsOf: pURL),
            !rawPrev.isEmpty {
-            preview = readBytes(rawPrev)
+            preview = readLegacyBytes(rawPrev)
         }
 
         let mURL = metaURL(for: id)
         let searchText: String
         if fileManager.fileExists(atPath: mURL.path),
            let rawMeta = try? Data(contentsOf: mURL),
-           let metaBytes = readBytes(rawMeta) {
+           let metaBytes = readLegacyBytes(rawMeta) {
             searchText = String(data: metaBytes, encoding: .utf8) ?? fallbackSearchText
         } else {
             searchText = fallbackSearchText
@@ -311,8 +397,8 @@ final class TemplatePayloadStore {
         return (data, preview, searchText)
     }
 
-    /// Migrates all template payloads and searchText metadata to the target encryption mode (D09)
-    /// with full rollback on any item failure so partial mixed-mode residue is impossible.
+    /// Migrates all template payloads and searchText metadata to single-file bundles in the target
+    /// encryption mode (D09) with crash-safe atomic swaps and full rollback on any failure.
     func migrateAll(encrypt: Bool, using key: SymmetricKey, indices: [TemplateItemIndex]) -> [UUID: String]? {
         ioLock.lock()
         defer { ioLock.unlock() }
@@ -327,106 +413,122 @@ final class TemplatePayloadStore {
             return nil
         }
 
-        // Snapshot originals into backup paths before mutating any file so failure rolls back cleanly.
-        var backups: [(original: URL, backup: URL, existed: Bool)] = []
         let runTag = UUID().uuidString
-
-        func stageBackupAndWrite(_ bytes: Data, to targetURL: URL) throws {
-            let backupURL = targetURL.appendingPathExtension("bak.\(runTag)")
-            let existed = fileManager.fileExists(atPath: targetURL.path)
-            if existed {
-                try fileManager.copyItem(at: targetURL, to: backupURL)
-            }
-            backups.append((targetURL, backupURL, existed))
-            try atomicWrite(bytes, to: targetURL)
+        struct StagedMigration {
+            let id: UUID
+            let target: URL
+            let temp: URL
+            let existingRaw: Data?
         }
 
-        func rollbackAll() {
-            for entry in backups.reversed() {
-                if entry.existed {
-                    try? fileManager.removeItem(at: entry.original)
-                    try? fileManager.moveItem(at: entry.backup, to: entry.original)
-                } else {
-                    try? fileManager.removeItem(at: entry.original)
-                }
-            }
-        }
+        // Phase 1: read, decrypt, re-encode, and stage every bundle as a temp file before mutating live files.
+        var staged: [StagedMigration] = []
+        do {
+            for idx in indices {
+                let bURL = bundleURL(for: idx.id)
+                let dURL = dataURL(for: idx.id)
 
-        for idx in indices {
-            let dURL = dataURL(for: idx.id)
-            let pURL = previewURL(for: idx.id)
-            let mURL = metaURL(for: idx.id)
+                let decoded: (data: Data, previewData: Data?, searchText: String)
+                let existingRaw: Data?
 
-            do {
-                if fileManager.fileExists(atPath: dURL.path) {
-                    let raw = try Data(contentsOf: dURL)
-                    let migrated = try migrateBlob(raw, encrypt: encrypt, using: key)
-                    try stageBackupAndWrite(migrated, to: dURL)
-                }
-                if fileManager.fileExists(atPath: pURL.path) {
-                    let raw = try Data(contentsOf: pURL)
-                    if !raw.isEmpty {
-                        let migrated = try migrateBlob(raw, encrypt: encrypt, using: key)
-                        try stageBackupAndWrite(migrated, to: pURL)
+                if fileManager.fileExists(atPath: bURL.path) {
+                    let raw = try Data(contentsOf: bURL)
+                    decoded = try decodeStoredBundle(raw, using: key)
+                    existingRaw = raw
+                } else if fileManager.fileExists(atPath: dURL.path) {
+                    let rawData = try Data(contentsOf: dURL)
+                    let plainData = try decryptLegacyBytes(rawData, using: key)
+
+                    var plainPreview: Data?
+                    let pURL = previewURL(for: idx.id)
+                    if fileManager.fileExists(atPath: pURL.path) {
+                        let rawPrev = try Data(contentsOf: pURL)
+                        if !rawPrev.isEmpty {
+                            plainPreview = try decryptLegacyBytes(rawPrev, using: key)
+                        }
                     }
-                }
 
-                let plainSearchText: String
-                if fileManager.fileExists(atPath: mURL.path) {
-                    let raw = try Data(contentsOf: mURL)
-                    let decrypted = try decryptBytes(raw, using: key, strict: true)
-                    guard let decoded = String(data: decrypted, encoding: .utf8) else {
-                        throw TemplatePayloadStoreError.decryptionFailed
+                    let plainSearchText: String
+                    let mURL = metaURL(for: idx.id)
+                    if fileManager.fileExists(atPath: mURL.path) {
+                        let rawMeta = try Data(contentsOf: mURL)
+                        let decryptedMeta = try decryptLegacyBytes(rawMeta, using: key)
+                        guard let text = String(data: decryptedMeta, encoding: .utf8) else {
+                            throw TemplatePayloadStoreError.decryptionFailed
+                        }
+                        plainSearchText = text
+                    } else {
+                        plainSearchText = idx.searchText
                     }
-                    plainSearchText = decoded
+                    decoded = (plainData, plainPreview, plainSearchText)
+                    existingRaw = nil
                 } else {
-                    plainSearchText = idx.searchText
+                    resolvedSearchTexts[idx.id] = idx.searchText
+                    continue
                 }
-                resolvedSearchTexts[idx.id] = plainSearchText
 
-                let metaPlain = Data(plainSearchText.utf8)
-                let metaToWrite: Data = if encrypt {
-                    try encryptBytes(metaPlain, using: key)
-                } else {
-                    metaPlain
-                }
-                try stageBackupAndWrite(metaToWrite, to: mURL)
-            } catch {
-                log.error("TemplatePayloadStore: failed to migrate template \(idx.id): \(error.localizedDescription); rolling back")
-                rollbackAll()
-                return nil
+                resolvedSearchTexts[idx.id] = decoded.searchText
+                let wire = try encodeBundleForStorage(
+                    data: decoded.data,
+                    previewData: decoded.previewData,
+                    searchText: decoded.searchText,
+                    encrypt: encrypt,
+                    using: key
+                )
+                let tmp = try writeStagedTemp(wire, for: bURL, tag: runTag)
+                staged.append(StagedMigration(id: idx.id, target: bURL, temp: tmp, existingRaw: existingRaw))
             }
+        } catch {
+            log.error("TemplatePayloadStore: failed staging template migration: \(error.localizedDescription)")
+            for item in staged {
+                _ = removeFileVerified(item.temp)
+            }
+            return nil
         }
 
-        for entry in backups where entry.existed {
-            try? fileManager.removeItem(at: entry.backup)
+        // Phase 2: atomically swap each staged bundle into place without writing on-disk backup files.
+        // Because `existingRaw` is retained in memory (and legacy split files remain untouched until Phase 3),
+        // there is no crash window with missing files and no backup files that can be stranded on disk.
+        var swapped: [StagedMigration] = []
+        do {
+            for entry in staged {
+                guard Darwin.rename(entry.temp.path, entry.target.path) == 0 else {
+                    throw TemplatePayloadStoreError.ioFailed
+                }
+                swapped.append(entry)
+            }
+        } catch {
+            log.error("TemplatePayloadStore: failed swapping migrated templates: \(error.localizedDescription); rolling back")
+            for entry in swapped.reversed() {
+                if let existingRaw = entry.existingRaw {
+                    do {
+                        try atomicWrite(existingRaw, to: entry.target)
+                    } catch {
+                        log.error("TemplatePayloadStore: rollback restore failed for \(entry.id): \(error.localizedDescription)")
+                    }
+                } else {
+                    _ = removeFileVerified(entry.target)
+                }
+            }
+            for entry in staged {
+                _ = removeFileVerified(entry.temp)
+            }
+            return nil
+        }
+
+        // Phase 3: verified cleanup of superseded legacy 1.4.7 split files.
+        for entry in swapped {
+            _ = removeLegacyFiles(for: entry.id)
         }
         return resolvedSearchTexts
-    }
-
-    private func migrateBlob(_ raw: Data, encrypt: Bool, using key: SymmetricKey) throws -> Data {
-        if encrypt {
-            if raw.starts(with: Self.encryptedMagic) {
-                // Already tagged encrypted — verify decryptable with current key.
-                _ = try decryptBytes(raw, using: key, strict: true)
-                return raw
-            }
-            if let existingPlain = SecurityService.decryptWithKeySilently(raw, using: key) {
-                return try encryptBytes(existingPlain, using: key)
-            }
-            return try encryptBytes(raw, using: key)
-        } else {
-            return try decryptBytes(raw, using: key, strict: true)
-        }
     }
 
     func deletePayload(for id: UUID) {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        try? fileManager.removeItem(at: dataURL(for: id))
-        try? fileManager.removeItem(at: previewURL(for: id))
-        try? fileManager.removeItem(at: metaURL(for: id))
+        _ = removeFileVerified(bundleURL(for: id))
+        _ = removeLegacyFiles(for: id)
     }
 }
 

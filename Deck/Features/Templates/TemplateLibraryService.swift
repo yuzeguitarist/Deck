@@ -23,6 +23,7 @@ final class TemplateLibraryService {
     // MARK: - Data Loading
 
     func loadAll() {
+        TemplatePayloadStore.shared.cleanupStaleArtifacts()
         libraries = DeckUserDefaults.templateLibraries
         migrateLegacyTemplateItemsIfNeeded()
         repairTemplateItemsFromOrphanLegacyBlobIfNeeded()
