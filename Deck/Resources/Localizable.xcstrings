@@ -54319,6 +54319,53 @@
         }
       }
     },
+    "无法验证此更新的签名。请从 deckclip.app 下载最新版本。" : {
+      "comment" : "Update error: the downloaded update has no valid Developer ID signature",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Signatur dieses Updates kann nicht überprüft werden. Laden Sie die neueste Version von deckclip.app."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The signature of this update can’t be verified. Download the latest version from deckclip.app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier la signature de cette mise à jour. Téléchargez la dernière version sur deckclip.app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このアップデートの署名を検証できません。deckclip.app から最新バージョンをダウンロードしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 업데이트의 서명을 확인할 수 없습니다. deckclip.app에서 최신 버전을 다운로드하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法验证此更新的签名。请从 deckclip.app 下载最新版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法驗證此更新的簽名。請從 deckclip.app 下載最新版本。"
+          }
+        }
+      }
+    },
     "无法验证账户。请重新登录或检查 API 密钥。" : {
       "comment" : "AI error: the key or sign-in was refused",
       "localizations" : {

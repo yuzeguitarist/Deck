@@ -126,6 +126,12 @@ extension UpdaterCore {
         }
     }
 
+    /// The update has to carry a Developer ID signature that still matches its content (UpdateSignature).
+    static func verifyDeveloperIDSignature(appURL: URL) throws {
+        let status = UpdateSignature.status(ofAppAt: appURL)
+        guard status == errSecSuccess else { throw UpdateError.updateSignatureInvalid(status) }
+    }
+
     static func verifyCodeSignatureStrict(appURL: URL) throws {
         let result = try runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", appURL.path])
         guard result.exitCode == 0 else {
