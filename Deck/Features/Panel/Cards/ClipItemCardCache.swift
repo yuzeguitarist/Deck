@@ -40,41 +40,60 @@ enum ClipItemCardCache {
 
     /// The pixels of a picture, without the picture. Core Animation keeps a copy of every picture it has
     /// shown for as long as the picture lives, so a cache of pictures would hold each one twice; a picture
-    /// made from these pixels for a card lives only as long as the card.
+    /// made from these pixels for a card lives only as long as the card. Falls back to retaining the original
+    /// `CGImage` when it cannot be reconstructed without a color space or decode array.
     final class Pixels {
-        private let provider: CGDataProvider
-        private let width: Int
-        private let height: Int
-        private let bitsPerComponent: Int
-        private let bitsPerPixel: Int
-        private let bytesPerRow: Int
-        private let space: CGColorSpace
-        private let bitmapInfo: CGBitmapInfo
-        private let shouldInterpolate: Bool
-        private let renderingIntent: CGColorRenderingIntent
-
-        init?(_ image: CGImage) {
-            guard let provider = image.dataProvider, let space = image.colorSpace, image.decode == nil else { return nil }
-            self.provider = provider
-            width = image.width
-            height = image.height
-            bitsPerComponent = image.bitsPerComponent
-            bitsPerPixel = image.bitsPerPixel
-            bytesPerRow = image.bytesPerRow
-            self.space = space
-            bitmapInfo = image.bitmapInfo
-            shouldInterpolate = image.shouldInterpolate
-            renderingIntent = image.renderingIntent
+        private enum Backing {
+            case raw(
+                provider: CGDataProvider,
+                width: Int,
+                height: Int,
+                bitsPerComponent: Int,
+                bitsPerPixel: Int,
+                bytesPerRow: Int,
+                space: CGColorSpace,
+                bitmapInfo: CGBitmapInfo,
+                shouldInterpolate: Bool,
+                renderingIntent: CGColorRenderingIntent
+            )
+            case image(CGImage)
         }
 
-        var cost: Int { bytesPerRow * height }
+        private let backing: Backing
+        let cost: Int
+
+        init(_ image: CGImage) {
+            cost = image.bytesPerRow * image.height
+            if let provider = image.dataProvider, let space = image.colorSpace, image.decode == nil {
+                backing = .raw(
+                    provider: provider,
+                    width: image.width,
+                    height: image.height,
+                    bitsPerComponent: image.bitsPerComponent,
+                    bitsPerPixel: image.bitsPerPixel,
+                    bytesPerRow: image.bytesPerRow,
+                    space: space,
+                    bitmapInfo: image.bitmapInfo,
+                    shouldInterpolate: image.shouldInterpolate,
+                    renderingIntent: image.renderingIntent
+                )
+            } else {
+                backing = .image(image)
+            }
+        }
 
         func makeImage() -> CGImage? {
-            CGImage(
-                width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel,
-                bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo, provider: provider, decode: nil,
-                shouldInterpolate: shouldInterpolate, intent: renderingIntent
-            )
+            switch backing {
+            case .raw(let provider, let width, let height, let bitsPerComponent, let bitsPerPixel,
+                      let bytesPerRow, let space, let bitmapInfo, let shouldInterpolate, let renderingIntent):
+                CGImage(
+                    width: width, height: height, bitsPerComponent: bitsPerComponent, bitsPerPixel: bitsPerPixel,
+                    bytesPerRow: bytesPerRow, space: space, bitmapInfo: bitmapInfo, provider: provider, decode: nil,
+                    shouldInterpolate: shouldInterpolate, intent: renderingIntent
+                )
+            case .image(let image):
+                image
+            }
         }
     }
 
@@ -92,7 +111,7 @@ enum ClipItemCardCache {
 
     /// Keeps the pixels of `image`; `extraCost` counts what the key holds besides.
     static func setThumbnail(_ image: CGImage, forKey key: NSObject, extraCost: Int = 0) {
-        guard let pixels = Pixels(image) else { return }
+        let pixels = Pixels(image)
         thumbnailCache.setObject(pixels, forKey: key, cost: pixels.cost + extraCost)
     }
 

@@ -88,9 +88,13 @@ enum RenewalCheck {
             throw Failure(description: "the process does not record after the hand-over was given up")
         }
         for _ in 0..<600 {
-            let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-                .filter { $0.processIdentifier != getpid() && !$0.isTerminated }
-            if others.isEmpty {
+            let successorStillRunning: Bool
+            if let pid = ProcessRenewal.shared.lastSuccessorPID {
+                successorStillRunning = NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+            } else {
+                successorStillRunning = false
+            }
+            if !successorStillRunning {
                 try "RENEWAL_TAKE_BACK_OK".write(toFile: output, atomically: true, encoding: .utf8)
                 return
             }

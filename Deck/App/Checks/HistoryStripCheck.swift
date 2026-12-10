@@ -96,7 +96,10 @@ enum HistoryStripCheck {
             view.layoutSubtreeIfNeeded()
         }
         strip.window?.displayIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ids.contains(where: { seen[$0] == nil }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let drawn = ids.filter { seen[$0] != nil }
         if drawn.count != ids.count {
             throw Failure(description: "\(ids.count) items drew \(drawn.count) cards")

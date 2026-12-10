@@ -5,9 +5,10 @@ import Foundation
 import ImageIO
 import Vision
 
-/// Recognizes the text in one picture with Vision. It runs in the worker process (OCRWorker), so that
-/// Vision's models and caches never stay in Deck itself. It does not log: the worker shares no log file
-/// with the app, and the app logs what comes back.
+/// Recognizes the text in one picture with Vision. It normally runs in the worker process (OCRWorker), so
+/// that Vision's models and caches do not stay in Deck itself, with an in-process fallback when the worker
+/// is unavailable. It does not log: the worker shares no log file with the app, and the app logs what comes
+/// back.
 nonisolated enum OCRRecognizer {
     typealias Settings = OCRWorkerMessage.Settings
     typealias Source = OCRWorkerMessage.Source

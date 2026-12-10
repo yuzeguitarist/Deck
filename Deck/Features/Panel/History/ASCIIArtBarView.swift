@@ -170,7 +170,7 @@ struct ASCIIArtBarView: View {
     private var ambientContent: some View {
         Group {
             if isAnimating {
-                ambientText(rendered: renderFrame(date: frameDate))
+                ambientText(rendered: renderFrame(date: max(frameDate, transitionStart ?? .distantPast)))
             } else {
                 ambientText(rendered: renderInactiveFrame())
             }

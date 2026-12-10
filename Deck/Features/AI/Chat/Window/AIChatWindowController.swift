@@ -75,7 +75,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
 
     /// Whether the chat is on screen, writes, holds a draft, or may still be called back as it is.
     var isInUse: Bool {
-        isShown || model.hasText || model.thread.isAnswering || Date().timeIntervalSince(hiddenAt) < Self.chatLifetime
+        isShown || model.hasText || model.isAnyThreadAnswering || Date().timeIntervalSince(hiddenAt) < Self.chatLifetime
     }
 
     func toggle() {

@@ -46,11 +46,14 @@ enum ClipboardLinkCleaner {
 
         let types = item.types
         let url = types.contains(.URL) ? item.string(forType: .URL) : nil
-        let text = types.contains(.string) ? item.string(forType: .string)?.inNativeStorage : nil
+        let rawText = types.contains(.string) ? item.string(forType: .string) : nil
         guard !types.contains(.URL) || url != nil,
-              !types.contains(.string) || text != nil,
-              let candidate = url ?? text else { return false }
-        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+              !types.contains(.string) || rawText != nil,
+              let candidate = url ?? rawText else { return false }
+        // Reject non-URL clipboard text before materializing native UTF-8 storage for large strings.
+        guard hasHTTPURLPrefix(candidate) else { return false }
+        let text = rawText?.inNativeStorage
+        let trimmed = (url ?? text ?? candidate).trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.prefix(8).lowercased()
         guard prefix.hasPrefix("http://") || prefix.hasPrefix("https://") else { return false }
 
@@ -91,5 +94,16 @@ enum ClipboardLinkCleaner {
             _ = pasteboard.writeObjects([backup])
         }
         return false
+    }
+
+    /// Checks whether `string` starts with `http://` or `https://` after leading whitespace without copying a long string.
+    private static func hasHTTPURLPrefix(_ string: String) -> Bool {
+        let ns = string as NSString
+        let firstNonWhitespace = ns.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted)
+        guard firstNonWhitespace.location != NSNotFound else { return false }
+        let remaining = ns.length - firstNonWhitespace.location
+        guard remaining >= 7 else { return false }
+        let prefix = ns.substring(with: NSRange(location: firstNonWhitespace.location, length: min(8, remaining))).lowercased()
+        return prefix.hasPrefix("http://") || prefix.hasPrefix("https://")
     }
 }

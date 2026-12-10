@@ -509,8 +509,10 @@ extension DeckSQLManager {
             if let preservationURL {
                 log.warn("Damaged database kept at \(preservationURL.path)")
             }
-            // The thumbnails belong to the blobs that were replaced.
-            HistoryThumbnailStore.removeAll()
+            if hasBlobBackup {
+                // The thumbnails belong to the blobs that were replaced.
+                HistoryThumbnailStore.removeAll()
+            }
             cleanupSQLiteSidecarFiles(for: dbPath)
             if hasBlobBackup {
                 log.info("Blob recovery backup restored")

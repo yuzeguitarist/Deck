@@ -87,10 +87,12 @@ nonisolated enum HistoryThumbnailStore {
     /// The thumbnails of blobs that were removed.
     static func remove(blobNames: [String]) {
         guard !blobNames.isEmpty, let directory else { return }
-        let prefixes = blobNames.map { $0.lowercased() + "-" }
+        let removed = Set(blobNames.map { $0.lowercased() })
         queue.async {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
-            for name in names where prefixes.contains(where: { name.lowercased().hasPrefix($0) }) {
+            for name in names {
+                guard let dash = name.lastIndex(of: "-"),
+                      removed.contains(String(name[..<dash]).lowercased()) else { continue }
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
         }
@@ -114,6 +116,17 @@ nonisolated enum HistoryThumbnailStore {
         guard let directory else { return }
         queue.async {
             try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    /// Removes all cached thumbnails on the serial queue and waits until deletion finishes.
+    static func removeAllAndWait() async {
+        guard let directory else { return }
+        await withCheckedContinuation { continuation in
+            queue.async {
+                try? FileManager.default.removeItem(at: directory)
+                continuation.resume()
+            }
         }
     }
 

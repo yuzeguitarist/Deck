@@ -39,6 +39,10 @@ final class SmartRuleService {
     func hasPendingAutoDeletes() async -> Bool {
         await autoDeleteScheduler.hasPending
     }
+
+    var hasPendingAutoDeletesSync: Bool {
+        autoDeleteScheduler.hasPendingSync
+    }
     @ObservationIgnored private let evaluationCacheLock = NSLock()
     @ObservationIgnored private var enabledRuleEvaluationCache: [CompiledSmartRule] = []
     @ObservationIgnored private var enabledRulesContainIgnoreAction = false

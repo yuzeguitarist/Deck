@@ -42,14 +42,16 @@ acknowledges 11 and schedules another check when recording is active. The proof
 assumes a successful enqueue. The earlier stale-snapshot and skip branches have
 their own transitions, and SQLite persistence occurs later.
 
-### Hand-over during a capture
+### Hand-over during a capture (guarded)
 
-If the old process ended while a capture was in flight, the capture finished
-after the count had been left for the new process, and both processes recorded
-the same generation. `handOverDuringCaptureRecordsTwice` checks this trace. The
-implementation looks at `isCheckingForChanges` and at work that is still being
-saved immediately before it stops recording and leaves the count, with no wait
-in between, and `ClipboardService.checkForChanges` does nothing after that.
+This hazard is prevented in production by `ProcessRenewal.reasonToStay`, which
+checks `isCheckingForChanges` and `UnfinishedWork` immediately before stopping
+recording and leaving the change count, with no wait in between, and
+`ClipboardService.checkForChanges` records nothing after hand-over. The Lean
+trace `handOverDuringCaptureRecordsTwice` demonstrates why that guard is
+necessary: without it, an old process ending while a capture is in flight would
+leave the old count for the successor and let both processes record the same
+generation.
 
 ### Streamed import
 

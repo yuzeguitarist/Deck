@@ -139,10 +139,14 @@ final class BlobStorage: Sendable {
         let filename = shouldEncrypt ? "\(safeId).enc" : safeId
         let url = directory.appendingPathComponent(filename)
         
+        let existed = FileManager.default.fileExists(atPath: url.path)
         do {
             // Always atomic: the row may already reference this path, and a torn
             // overwrite would leave it pointing at a truncated file.
             try dataToStore.write(to: url, options: .atomic)
+            if existed {
+                HistoryThumbnailStore.remove(blobNames: [filename])
+            }
             return url.path
         } catch {
             log.error("Failed to persist blob: \(error)")

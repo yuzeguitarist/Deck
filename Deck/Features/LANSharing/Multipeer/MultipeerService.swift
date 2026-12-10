@@ -99,10 +99,12 @@ final class MultipeerService: NSObject {
     var isWaitingForCode = false
     var activeVerificationPeerID: MCPeerID?
     var waitingCodePeerID: MCPeerID?
+    var activeOutgoingSends = 0
     /// A transfer, an invitation or a verification is under way.
     var isExchanging: Bool {
-        !pendingReceivedResources.isEmpty || !incomingResourceManifests.isEmpty || pendingInvitation != nil
-            || pendingVerification != nil || activeVerificationPeerID != nil || waitingCodePeerID != nil
+        activeOutgoingSends > 0 || !pendingReceivedResources.isEmpty || !incomingResourceManifests.isEmpty
+            || pendingInvitation != nil || pendingVerification != nil || activeVerificationPeerID != nil
+            || waitingCodePeerID != nil
     }
 
     var currentTOTPCode: String? {

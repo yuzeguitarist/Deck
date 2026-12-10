@@ -35,6 +35,7 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     private var abandoned: Set<ObjectIdentifier> = []
     private var nextID: UInt32 = 0
     private var ending: DispatchWorkItem?
+    private var deadlineWork: DispatchWorkItem?
 
     func recognize(
         _ source: OCRRecognizer.Source, settings: OCRRecognizer.Settings,
@@ -60,8 +61,8 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
                     self.queue.async { self.finish(input) }
                 }
             }
-            queue.asyncAfter(deadline: .now() + Self.deadline) { [weak self] in
-                self?.expire(id, of: workerID)
+            if deadlineWork == nil {
+                armDeadlineIfNeeded()
             }
         }
     }
@@ -113,6 +114,8 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
                   let entry = waiting.removeValue(forKey: response.id) else { continue }
             entry.completion(.recognized(response.outcome))
         }
+        // Reset the head-of-line deadline after each response so queued pictures do not eat into the next one's budget.
+        armDeadlineIfNeeded()
         if waiting.isEmpty, process != nil {
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.waiting.isEmpty, let input = self.input else { return }
@@ -122,6 +125,20 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
             ending = work
             queue.asyncAfter(deadline: .now() + Self.lifetime, execute: work)
         }
+    }
+
+    /// Arms a deadline for the oldest unanswered request on the active worker.
+    private func armDeadlineIfNeeded() {
+        deadlineWork?.cancel()
+        deadlineWork = nil
+        guard let process else { return }
+        let workerID = ObjectIdentifier(process)
+        guard let oldest = waiting.filter({ $0.value.worker == workerID }).min(by: { $0.key < $1.key }) else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.expire(oldest.key, of: workerID)
+        }
+        deadlineWork = work
+        queue.asyncAfter(deadline: .now() + Self.deadline, execute: work)
     }
 
     /// Ends a worker that has not answered `id` in time.
@@ -153,6 +170,8 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
             output = nil
             ending?.cancel()
             ending = nil
+            deadlineWork?.cancel()
+            deadlineWork = nil
         }
         for (index, entry) in unanswered.enumerated() {
             entry.value.completion(failing && index == 0 ? .failed : .unavailable)

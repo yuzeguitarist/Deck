@@ -9,8 +9,9 @@ extension DeckDataStore {
     /// - Returns: whether the migration succeeded. securityModeEnabled is updated only on success
     func resaveWithCurrentEncryption(encrypt: Bool) async -> Bool {
         let success = await sqlManager.migrateEncryption(encrypt: encrypt)
-        // A thumbnail written meanwhile from a blob under its old name would stay as it was.
-        defer { HistoryThumbnailStore.removeAll() }
+        // Wait for cached thumbnails to be removed before finishing migration so plaintext thumbnails never
+        // survive enabling Security Mode.
+        await HistoryThumbnailStore.removeAllAndWait()
 
         guard success else {
             await log.error("Encryption migration failed, flag and key will not be changed")
@@ -23,6 +24,8 @@ extension DeckDataStore {
         await encryptionChanged?()
 
         await loadInitialData()
+        // Drop any thumbnail written concurrently from a blob under its old name before reload completed.
+        await HistoryThumbnailStore.removeAllAndWait()
         return true
     }
 

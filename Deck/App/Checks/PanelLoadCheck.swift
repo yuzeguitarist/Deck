@@ -28,7 +28,8 @@ enum PanelLoadCheck {
         let controller = MainWindowController.shared
         try await stage("launched", seconds: 4)
 
-        for round in 1...(Int(environment["PANEL_LOAD_ROUNDS"] ?? "") ?? 1) {
+        let rounds = max(1, Int(environment["PANEL_LOAD_ROUNDS"] ?? "") ?? 1)
+        for round in 1...rounds {
             let opened = ContinuousClock.now
             await withCheckedContinuation { done in controller.setPresented(true, animated: true) { done.resume() } }
             let presented = (ContinuousClock.now - opened) / .milliseconds(1)

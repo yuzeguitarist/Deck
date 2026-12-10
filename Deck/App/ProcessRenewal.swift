@@ -43,12 +43,17 @@ final class ProcessRenewal {
     /// The hand-over under way, and the new process once LaunchServices reports it.
     private var token: String?
     private var successor: NSRunningApplication?
+    #if DEBUG
+    /// The PID of the last successor launched by this process, for take-back verification.
+    private(set) var lastSuccessorPID: pid_t?
+    #endif
 
     /// Measures the fresh process and starts to listen for the moments that may allow a renewal.
     func start() {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.settleTime))
             self?.freshFootprint = Self.footprint()
+            self?.schedule(after: Self.idleTime)
         }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -83,9 +88,11 @@ final class ProcessRenewal {
             schedule(after: Self.idleTime - idle)
             return
         }
+        let workBegun = UnfinishedWork.begun
         var reason = reasonToStay(whileSomeoneIsHere: true)
         if reason == nil { reason = await Self.reasonToStayAfterAsking() }
-        // Again after the wait: a check that ran meanwhile may have started a hand-over already.
+        // Again after the wait: work may have begun and ended, or a hand-over may have started meanwhile.
+        if reason == nil, UnfinishedWork.begun != workBegun { reason = "something started while checking" }
         if reason == nil, isHandingOver { reason = "a hand-over is under way" }
         if reason == nil { reason = reasonToStay(whileSomeoneIsHere: true) }
         if let reason {
@@ -111,6 +118,7 @@ final class ProcessRenewal {
         if ClipboardService.shared.isPaused { return "recording is paused" }
         if ClipboardService.shared.isCheckingForChanges { return "a copy is being recorded" }
         if !UnfinishedWork.isEmpty { return "something is still being saved" }
+        if SmartRuleService.shared.hasPendingAutoDeletesSync { return "items wait to be deleted" }
         if OCRService.shared.isBusy || OCRBacklog.shared.isRunning { return "text is being recognized" }
         if DeckSQLManager.shared.encryptionMigrationInProgress { return "the history is being encrypted or decrypted" }
         if ClipboardMigration.shared.isImporting { return "another clipboard app's history is being imported" }
@@ -153,6 +161,9 @@ final class ProcessRenewal {
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { app, error in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    #if DEBUG
+                    if let app { self.lastSuccessorPID = app.processIdentifier }
+                    #endif
                     guard self.token == token, error == nil, let app else {
                         // Too late, or started despite the error: it must not record.
                         if self.token == token {

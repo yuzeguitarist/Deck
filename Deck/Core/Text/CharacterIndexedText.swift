@@ -88,14 +88,21 @@ nonisolated struct CharacterIndexedText: Sendable {
         return false
     }
 
+    /// Lookup table for characters canonically equal to an ASCII character (e.g. U+037E -> ';').
+    private static let asciiBytes: [Character: UInt8] = {
+        var map: [Character: UInt8] = [:]
+        map.reserveCapacity(128)
+        for value in UInt8(0)..<0x80 {
+            map[Character(Unicode.Scalar(value))] = value
+        }
+        return map
+    }()
+
     private static func byte(for character: Character) -> UInt8 {
         let utf8 = character.utf8
         if utf8.count == 1 { return utf8[utf8.startIndex] }
         // A character that equals an ASCII character is ordered where that character is: before U+0080.
         guard character < "\u{80}" else { return unmatched }
-        for value in UInt8(0)..<0x80 where character == Character(Unicode.Scalar(value)) {
-            return value
-        }
-        return unmatched
+        return asciiBytes[character] ?? unmatched
     }
 }

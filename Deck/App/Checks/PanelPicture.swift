@@ -126,7 +126,7 @@ enum PanelPicture {
 
         if let clicks = scene.clicks {
             guard Set(clicks).count == clicks.count else {
-                throw Failure(description: "a card clicked twice would be pasted")
+                throw Failure(description: "scene clicks must name distinct cards")
             }
             for card in clicks {
                 try await click(card: card, in: window)
@@ -169,10 +169,21 @@ enum PanelPicture {
             throw Failure(description: "the panel has no history to click")
         }
         let pitch = DeckViewModel.shared.horizontalCardSize + Const.cardSpace
-        let bounds = history.contentView.bounds
+        let cardLeft = Const.cardSpace + CGFloat(card) * pitch
+        let cardRight = cardLeft + DeckViewModel.shared.horizontalCardSize
+        var bounds = history.contentView.bounds
+        // Scroll the requested card into view if it lies outside the visible viewport.
+        if cardLeft < bounds.minX || cardRight > bounds.maxX {
+            let maxOriginX = max(0, (history.documentView?.frame.width ?? 0) - bounds.width)
+            let targetX = min(max(0, cardLeft - Const.cardSpace), maxOriginX)
+            history.contentView.scroll(to: NSPoint(x: targetX, y: bounds.minY))
+            history.reflectScrolledClipView(history.contentView)
+            try await Task.sleep(for: .milliseconds(100))
+            bounds = history.contentView.bounds
+        }
         // A card cut off by the edge is clicked where it shows.
         let middle = NSPoint(
-            x: min(Const.cardSpace + CGFloat(card) * pitch + DeckViewModel.shared.horizontalCardSize / 2 - bounds.minX, history.bounds.maxX - 24),
+            x: min(max(cardLeft + DeckViewModel.shared.horizontalCardSize / 2 - bounds.minX, 24), history.bounds.maxX - 24),
             y: history.bounds.midY
         )
         let location = history.convert(middle, to: nil)

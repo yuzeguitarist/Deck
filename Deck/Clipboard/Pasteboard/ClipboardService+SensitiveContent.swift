@@ -51,15 +51,15 @@ extension ClipboardService {
             }
         }
 
-        // 3 & 4. String-based checks (avoid pulling the pasteboard string twice)
+        // 3 & 4. String-based checks (avoid pulling or copying megabytes of pasteboard text)
         if DeckUserDefaults.ignoreBankCardNumbers || DeckUserDefaults.ignoreIdentityNumbers,
-           let string = pasteboard.string(forType: .string)?.inNativeStorage {
-            if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(string) {
+           let raw = pasteboard.string(forType: .string) {
+            if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(raw) {
                 log.debug("Detected bank card number, skipping")
                 return true
             }
 
-            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(string) {
+            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(nativePrefix(of: raw, maxCharacters: 8000)) {
                 log.debug("Detected identity number, skipping")
                 return true
             }
@@ -68,13 +68,38 @@ extension ClipboardService {
         return false
     }
 
+    /// Converts at most the leading portion needed for sensitive-content scanning into native Swift storage.
+    private func nativePrefix(of text: String, maxCharacters: Int) -> String {
+        if text.isContiguousUTF8 { return text }
+        let ns = text as NSString
+        // Bound UTF-16 slice conservatively (at least maxCharacters scalars even for astral code points).
+        let utf16Limit = maxCharacters * 2
+        if ns.length <= utf16Limit { return text.inNativeStorage }
+        let safeRange = ns.rangeOfComposedCharacterSequence(at: utf16Limit - 1)
+        let cut = min(ns.length, safeRange.location + safeRange.length)
+        return ns.substring(to: cut).inNativeStorage
+    }
+
     private static let bankCardPrefixes: [String] = [
         "4", "51", "52", "53", "54", "55", "34", "37", "62", "6011", "65", "35"
     ]
 
     /// Whether the string is a bank card number (Luhn check)
     private func isBankCardNumber(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed: String
+        if text.isContiguousUTF8 {
+            trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            let ns = text as NSString
+            let nonWhitespace = CharacterSet.whitespacesAndNewlines.inverted
+            let first = ns.rangeOfCharacter(from: nonWhitespace)
+            guard first.location != NSNotFound else { return false }
+            let last = ns.rangeOfCharacter(from: nonWhitespace, options: .backwards)
+            let spanLength = (last.location + last.length) - first.location
+            // A valid bank card is <= 64 characters of digits, spaces and hyphens (at most 128 UTF-16 units even with combining marks).
+            guard spanLength <= 256 else { return false }
+            trimmed = ns.substring(with: NSRange(location: first.location, length: spanLength)).inNativeStorage
+        }
         // No more than 64 characters, without counting those of a long text.
         guard !trimmed.isEmpty, trimmed.index(trimmed.startIndex, offsetBy: 65, limitedBy: trimmed.endIndex) == nil else {
             return false

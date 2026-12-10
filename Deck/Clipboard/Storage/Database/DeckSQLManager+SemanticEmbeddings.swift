@@ -19,24 +19,41 @@ extension DeckSQLManager {
 
     nonisolated func scheduleSemanticEmbeddingBackfillIfNeeded() {
         guard shouldScheduleSemanticEmbeddingBackfill() else { return }
-        let shouldStart = semanticEmbeddingBackfillStateQueue.sync {
-            guard !semanticEmbeddingBackfillInProgress else { return false }
+        let generation = currentStorageGeneration
+        let startAfterID: Int64? = semanticEmbeddingBackfillStateQueue.sync {
+            guard !semanticEmbeddingBackfillInProgress else { return nil }
             semanticEmbeddingBackfillInProgress = true
-            return true
+            if semanticEmbeddingBackfillCursor.storageGeneration != generation {
+                semanticEmbeddingBackfillCursor = (generation, 0)
+                semanticEmbeddingConsecutiveWriteFailures = 0
+            }
+            return semanticEmbeddingBackfillCursor.lastSeenID
         }
-        guard shouldStart else { return }
+        guard let startAfterID else { return }
         Task(priority: .background) { [weak self] in
             guard let self else { return }
-            let result = await self.performSemanticEmbeddingBackfill()
+            let result = await self.performSemanticEmbeddingBackfill(startAfterID: startAfterID)
 
             let shouldContinue = !Task.isCancelled && self.shouldScheduleSemanticEmbeddingBackfill()
-            self.semanticEmbeddingBackfillStateQueue.sync {
+            let canContinueAfterRound: Bool = self.semanticEmbeddingBackfillStateQueue.sync {
                 self.semanticEmbeddingBackfillInProgress = false
+                if self.currentStorageGeneration == generation {
+                    self.semanticEmbeddingBackfillCursor = (generation, result.reachedEnd ? 0 : result.lastSeenID)
+                }
+                if result.advanced > 0 {
+                    self.semanticEmbeddingConsecutiveWriteFailures = 0
+                    return true
+                }
+                if result.writeFailures > 0 {
+                    self.semanticEmbeddingConsecutiveWriteFailures += 1
+                    return self.semanticEmbeddingConsecutiveWriteFailures <= 3
+                }
+                self.semanticEmbeddingConsecutiveWriteFailures = 0
+                // Advance across unreadable prefixes in later rounds, but stop once the full table was scanned.
+                return !result.reachedEnd
             }
 
-            // A round that stored nothing would only repeat itself: rows that cannot be read now wait for the
-            // next panel or search, which start the backfill again.
-            if shouldContinue, result.advanced > 0 {
+            if shouldContinue, canContinueAfterRound {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 self.scheduleSemanticEmbeddingBackfillIfNeeded()
             }
@@ -80,16 +97,18 @@ extension DeckSQLManager {
         return sqlite3_file_control(db.handle, "main", SQLITE_FCNTL_DATA_VERSION, &version) == SQLITE_OK ? version : nil
     }
 
-    nonisolated func performSemanticEmbeddingBackfill() async -> SemanticEmbeddingBackfillResult {
+    nonisolated func performSemanticEmbeddingBackfill(startAfterID initialCursor: Int64 = 0) async -> SemanticEmbeddingBackfillResult {
         let batchSize = 50
         let maxItems = DeckUserDefaults.securityModeEnabled ? 100 : 200
         var processed = 0
         var advanced = 0
         var retryableFailures = 0
-        var lastSeenID: Int64 = 0
+        var writeFailures = 0
+        var lastSeenID = initialCursor
         /// Rows that cannot be read are passed over, so that they do not hold up the rows after them.
         var scanned = 0
         let maxScanned = 2_000
+        var reachedEnd = false
 
         while processed < maxItems, scanned < maxScanned {
             guard !Task.isCancelled else { break }
@@ -127,12 +146,15 @@ extension DeckSQLManager {
                 return result
             } ?? []
 
-            guard !rows.isEmpty else { break }
-            lastSeenID = rows.last?.id ?? lastSeenID
+            guard !rows.isEmpty else {
+                reachedEnd = true
+                break
+            }
             scanned += rows.count
 
             for row in rows {
                 guard !Task.isCancelled else { break }
+                lastSeenID = row.id
                 let rawText: String
                 switch decryptStringForBackgroundBackfill(row.searchText, isEncrypted: row.isEncrypted) {
                 case .text(let text):
@@ -146,7 +168,8 @@ extension DeckSQLManager {
                 guard !normalized.isEmpty else {
                     let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "empty")
                     processed += 1
-                    if stored { advanced += 1 }
+                    if stored { advanced += 1 } else { writeFailures += 1 }
+                    if processed >= maxItems { break }
                     continue
                 }
 
@@ -154,13 +177,19 @@ extension DeckSQLManager {
                 guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(row.id)-\(textHash)") else {
                     let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "unavailable")
                     processed += 1
-                    if stored { advanced += 1 }
+                    if stored { advanced += 1 } else { writeFailures += 1 }
+                    if processed >= maxItems { break }
                     continue
                 }
                 let stored = storeSemanticEmbedding(id: row.id, textHash: textHash, vector: vector)
                 processed += 1
-                if stored { advanced += 1 }
+                if stored { advanced += 1 } else { writeFailures += 1 }
                 if processed >= maxItems { break }
+            }
+
+            if rows.count < batchSize && processed < maxItems {
+                reachedEnd = true
+                break
             }
 
             await Task.yield()
@@ -168,9 +197,12 @@ extension DeckSQLManager {
         }
 
         if processed > 0 {
-            await log.info("Semantic embedding backfill completed: attempted=\(processed), advanced=\(advanced), retryable=\(retryableFailures)")
+            await log.info("Semantic embedding backfill completed: attempted=\(processed), advanced=\(advanced), retryable=\(retryableFailures), writeFailures=\(writeFailures)")
         }
-        return SemanticEmbeddingBackfillResult(attempted: processed, advanced: advanced, retryableFailures: retryableFailures)
+        return SemanticEmbeddingBackfillResult(
+            attempted: processed, advanced: advanced, retryableFailures: retryableFailures,
+            writeFailures: writeFailures, lastSeenID: lastSeenID, reachedEnd: reachedEnd
+        )
     }
 
     private nonisolated func decryptStringForBackgroundBackfill(_ string: String, isEncrypted: Bool?) -> BackgroundStringDecryptionResult {

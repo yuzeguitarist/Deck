@@ -254,35 +254,11 @@ extension HistoryListView {
         quickPasteNumbers: [ClipboardItem.ID: Int],
         trailingSpacing: CGFloat
     ) -> some View {
-        let isItemSelected = isItemSelected(item)
-        let quickPasteNumber = quickPasteNumbers[item.id]
-        let itemID = item.id
-        let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
-        let isFading = itemID.map { horizontallyFadingItemIDs.contains($0) } ?? false
-        let isWidthCollapsing = itemID.map { horizontallyCollapsingItemIDs.contains($0) } ?? false
-
-        HorizontalCardRemovalSlot(
-            cardWidth: vm.horizontalCardSize,
-            trailingSpacing: trailingSpacing,
-            isBlurred: isBlurred,
-            isFading: isFading,
-            isWidthCollapsing: isWidthCollapsing
-        ) {
-            ClipItemCardView(
-                item: item,
-                isSelected: isItemSelected,
-                showPreview: makePreviewBinding(for: item.id),
-                cardSize: vm.horizontalCardSize,
-                isHorizontalLayout: true,
-                quickPasteNumber: quickPasteNumber,
-                selectionNumber: selectionNumber(of: item),
-                onDelete: { deleteItem(item) }
-            )
-            .onTapGesture {
-                guard !isBlurred, !isFading, !isWidthCollapsing else { return }
-                handleTap(on: item)
-            }
-        }
+        stripCard(
+            for: item,
+            quickPasteNumbers: quickPasteNumbers,
+            trailingSpacing: trailingSpacing
+        )
         .background { paginationVisibility(at: index, axis: .horizontal, publication: publication) }
         .onAppear { requestAutomaticPage(at: index, publication: publication) }
     }

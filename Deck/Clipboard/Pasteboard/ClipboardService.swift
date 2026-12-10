@@ -147,7 +147,7 @@ final class ClipboardService: @unchecked Sendable {
     var sensitiveWindowTitleCache: (pid: pid_t, timestamp: TimeInterval, result: Bool)?
 
     @MainActor var isCheckingForChanges = false
-    /// Set once a new process of Deck records the copies, and checks then record nothing here.
+    /// Set when this process hands over recording to a successor; checks then record nothing here.
     @MainActor var isHandedOver = false
     @MainActor var hasPendingCheckForChanges = false
     @MainActor var unpopulatedPasteboardChangeCount: Int?

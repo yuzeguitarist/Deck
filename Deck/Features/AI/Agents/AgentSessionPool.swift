@@ -65,8 +65,10 @@ actor AgentSessionPool {
 
     private var running: [UUID: Running] = [:]
     private var spare: Spare?
-    /// No agent process runs or waits for a turn.
-    var isIdle: Bool { running.isEmpty && spare == nil }
+    private var pendingStarts = 0
+    private var activeOneOffs = 0
+    /// No agent process runs, starts, or waits for a turn.
+    var isIdle: Bool { running.isEmpty && spare == nil && pendingStarts == 0 && activeOneOffs == 0 }
     private var ledgers: [UUID: AgentSessionLedger]?
     /// Sessions are handed out one at a time, so two quick turns of a chat never start two agents.
     private let handing = AgentTurnQueue()
@@ -78,7 +80,9 @@ actor AgentSessionPool {
     func lease(
         conversation: UUID, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition], makeLaunch: @escaping LaunchMaker
     ) async throws -> Lease {
-        try await handing.run {
+        pendingStarts += 1
+        defer { pendingStarts = max(0, pendingStarts - 1) }
+        return try await handing.run {
             try await self.handOut(conversation: conversation, tool: tool, earlier: earlier, instructions: instructions, tools: tools, makeLaunch: makeLaunch)
         }
     }
@@ -183,6 +187,7 @@ actor AgentSessionPool {
         conversation: UUID?, tool: AgentCLITool, earlier: [String], instructions: String, tools: [AIToolDefinition],
         model: String, effort: String, makeLaunch: @escaping LaunchMaker
     ) async {
+        pendingStarts += 1
         let started = try? await handing.run {
             if let conversation, let current = await self.running[conversation] {
                 await self.waitForNextTurn(conversation)
@@ -195,6 +200,7 @@ actor AgentSessionPool {
             }
             return await self.installSpare(tool: tool, instructions: instructions, tools: tools, makeLaunch: makeLaunch)
         }
+        pendingStarts = max(0, pendingStarts - 1)
         guard let session = started ?? nil else { return }
         do {
             try await session.warmUp(model: model, effort: effort)
@@ -269,6 +275,8 @@ actor AgentSessionPool {
         makeLaunch: LaunchMaker,
         _ body: @Sendable (Lease) async throws -> T
     ) async throws -> T {
+        activeOneOffs += 1
+        defer { activeOneOffs = max(0, activeOneOffs - 1) }
         let key = AgentToolBridge.newKey()
         let session = Self.makeSession(try await makeLaunch(nil, key, false))
         await AgentToolBridge.shared.register(key: key, tools: tools)

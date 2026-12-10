@@ -37,6 +37,10 @@ final class AIChatModel {
     @ObservationIgnored var onQuestion: (() -> Void)?
     /// Chats that are still being answered while another one is shown.
     private var background: [AIChatThread] = []
+    /// Whether the visible chat or any background chat is currently answering.
+    var isAnyThreadAnswering: Bool {
+        thread.isAnswering || background.contains { $0.isAnswering }
+    }
     @ObservationIgnored private(set) var recentClips: [ClipboardItem] = []
     @ObservationIgnored private var isSendingWhenLoaded = false
     @ObservationIgnored private var observer: NSObjectProtocol?

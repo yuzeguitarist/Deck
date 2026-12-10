@@ -84,5 +84,16 @@ struct OCRWorkerMessageTests {
             #expect(OCRWorkerMessage.decodeRequest(Data(body.prefix(cut))) == nil)
         }
         #expect(OCRWorkerMessage.decodeResponse(Data([1, 0, 0, 0, 9, 0, 0, 0])) == nil)
+        // Invalid UTF-8 in text or problem must be refused rather than decoded as nil.
+        #expect(OCRWorkerMessage.decodeResponse(Data([
+            1, 0, 0, 0,
+            2, 0, 0, 0, 0xFF, 0xFE,
+            0xFF, 0xFF, 0xFF, 0xFF,
+        ])) == nil)
+        #expect(OCRWorkerMessage.decodeResponse(Data([
+            1, 0, 0, 0,
+            0xFF, 0xFF, 0xFF, 0xFF,
+            2, 0, 0, 0, 0xFF, 0xFE,
+        ])) == nil)
     }
 }

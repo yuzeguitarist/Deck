@@ -35,9 +35,13 @@ final class ScrollGestureGuard {
     }
 
     @objc private func check() {
-        for index in scrolled.indices where scrolled[index].view.window?.isVisible != true {
+        // `end(_:isPosted:)` can synchronously trigger `scrollingEnded` and mutate `scrolled`.
+        for view in scrolled.map(\.view) {
+            guard let index = scrolled.firstIndex(where: { $0.view === view }),
+                  scrolled[index].view.window?.isVisible != true else { continue }
             scrolled[index].attempts += 1
-            end(scrolled[index].view, isPosted: scrolled[index].attempts > 1)
+            let isPosted = scrolled[index].attempts > 1
+            end(view, isPosted: isPosted)
         }
         scrolled.removeAll { $0.attempts > 2 }
         stopIfDone()

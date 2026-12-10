@@ -35,6 +35,7 @@ final class OCRService: @unchecked Sendable {
     private nonisolated(unsafe) var processingItems = Set<OCRItemIdentity>()
     /// Whether pictures wait in the queue below, kept under `lock` for those who must not wait for `ocrQueue`.
     private nonisolated(unsafe) var hasWaitingItems = false
+    private nonisolated(unsafe) var activeRecognitions = 0
     private nonisolated(unsafe) var waiters: [OCRItemIdentity: [CheckedContinuation<Void, Never>]] = [:]
     private nonisolated let lock = NSLock()
 
@@ -55,7 +56,7 @@ final class OCRService: @unchecked Sendable {
     nonisolated var isBusy: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return hasWaitingItems || !processingItems.isEmpty
+        return hasWaitingItems || !processingItems.isEmpty || activeRecognitions > 0
     }
 
     /// Call on `ocrQueue` after the queue changed.
@@ -125,29 +126,34 @@ final class OCRService: @unchecked Sendable {
     /// Vision runs in the worker process. If that cannot take the picture, the text is recognized here, as
     /// before.
     private nonisolated func recognize(_ source: OCRRecognizer.Source, completion: OCRCompletionBox) {
+        lock.withLock { activeRecognitions += 1 }
+        let finish: @Sendable (String?) -> Void = { [weak self] result in
+            if let self {
+                self.lock.withLock { self.activeRecognitions = max(0, self.activeRecognitions - 1) }
+            }
+            Self.dispatchCompletion(completion, result: result)
+        }
         let settings = OCRRecognizer.Settings.current()
         OCRWorkerConnection.shared.recognize(source, settings: settings) { [weak self] answer in
             switch answer {
             case .recognized(let outcome):
-                Self.report(outcome, completion: completion)
+                if let problem = outcome.problem { log.warn("OCR: \(problem)") }
+                finish(outcome.text)
             case .failed:
                 log.warn("OCR: the worker crashed on a picture or did not answer in time")
-                Self.dispatchCompletion(completion, result: nil)
+                finish(nil)
             case .unavailable:
                 guard let self else {
-                    Self.dispatchCompletion(completion, result: nil)
+                    finish(nil)
                     return
                 }
                 self.ocrQueue.async {
-                    Self.report(OCRRecognizer.recognize(source, settings: settings), completion: completion)
+                    let outcome = OCRRecognizer.recognize(source, settings: settings)
+                    if let problem = outcome.problem { log.warn("OCR: \(problem)") }
+                    finish(outcome.text)
                 }
             }
         }
-    }
-
-    private nonisolated static func report(_ outcome: OCRRecognizer.Outcome, completion: OCRCompletionBox) {
-        if let problem = outcome.problem { log.warn("OCR: \(problem)") }
-        dispatchCompletion(completion, result: outcome.text)
     }
 
     /// Runs OCR on a clipboard item and updates its searchText.

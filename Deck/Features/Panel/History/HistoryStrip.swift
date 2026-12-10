@@ -9,7 +9,7 @@ struct HistoryStrip: NSViewRepresentable {
     let onVisibleChange: (ClosedRange<Int>?) -> Void
     let onResolve: (HistoryStripView) -> Void
 
-    /// The strip fills what it is offered and never takes its size from the cards inside it. Without the
+    /// The strip fills what it is offered and never takes its size from the cards inside it. With the
     /// default option, a card that scrolls asks SwiftUI to measure the strip again, and the whole panel was
     /// laid out anew on every frame of scrolling.
     static func _layoutOptions(_ provider: HistoryStripView) -> LayoutOptions {

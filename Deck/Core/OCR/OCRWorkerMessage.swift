@@ -103,14 +103,27 @@ nonisolated enum OCRWorkerMessage {
 
     static func decodeResponse(_ frame: Data) -> Response? {
         var reader = Reader(frame)
-        guard let id = reader.word(), let text = reader.optional(), let problem = reader.optional() else { return nil }
-        return Response(id: id, outcome: Outcome(
-            text: text.flatMap { String(data: $0, encoding: .utf8) }, problem: problem.flatMap { String(data: $0, encoding: .utf8) }
-        ))
+        guard let id = reader.word(), let rawText = reader.optional(), let rawProblem = reader.optional() else { return nil }
+        let text: String?
+        if let rawText {
+            guard let decoded = String(data: rawText, encoding: .utf8) else { return nil }
+            text = decoded
+        } else {
+            text = nil
+        }
+        let problem: String?
+        if let rawProblem {
+            guard let decoded = String(data: rawProblem, encoding: .utf8) else { return nil }
+            problem = decoded
+        } else {
+            problem = nil
+        }
+        return Response(id: id, outcome: Outcome(text: text, problem: problem))
     }
 
     private struct Writer {
-        private var data = Data()
+        /// Reserve the 4-byte little-endian length prefix upfront so `framed()` avoids copying the body.
+        private var data = Data(count: 4)
 
         mutating func word(_ value: UInt32) {
             withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
@@ -130,11 +143,11 @@ nonisolated enum OCRWorkerMessage {
             if let value { bytes(value) } else { word(.max) }
         }
 
-        func framed() -> Data {
-            var frame = Data()
-            withUnsafeBytes(of: UInt32(data.count).littleEndian) { frame.append(contentsOf: $0) }
-            frame.append(data)
-            return frame
+        consuming func framed() -> Data {
+            var framed = data
+            let length = UInt32(framed.count - 4).littleEndian
+            withUnsafeBytes(of: length) { framed.replaceSubrange(0..<4, with: $0) }
+            return framed
         }
     }
 

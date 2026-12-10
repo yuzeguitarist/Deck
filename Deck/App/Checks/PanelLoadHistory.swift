@@ -70,7 +70,8 @@ enum PanelLoadHistory {
         // Two of three are pictures, unless PANEL_LOAD_TEXT_ONLY asks for text alone.
         if index % 3 != 0, ProcessInfo.processInfo.environment["PANEL_LOAD_TEXT_ONLY"] == nil {
             let isPhoto = index % 5 == 0
-            let size = [(2880, 1800), (1512, 982), (1200, 1600), (640, 480), (3840, 2160), (900, 300)][index % 6]
+            let pictureIndex = index - (index + 2) / 3
+            let size = [(2880, 1800), (1512, 982), (1200, 1600), (640, 480), (3840, 2160), (900, 300)][pictureIndex % 6]
             let type = isPhoto ? UTType.jpeg : .png
             return Clip(type: type.identifier, data: picture(index, width: size.0, height: size.1, as: type), text: nil, app: app)
         }
