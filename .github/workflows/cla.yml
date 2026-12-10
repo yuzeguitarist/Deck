@@ -8,6 +8,7 @@ on:
     types: [created, edited, deleted]
 
 permissions:
+  contents: read
   pull-requests: write
   statuses: write
 
@@ -63,7 +64,10 @@ jobs:
               reminder = undefined;
             }
             if (!exempt && !reminder) {
-              const agreement = `${pr.base.repo.html_url}/blob/${pr.base.sha}/legal/CLA.md`;
+              // The agreement as main has it now: the base commit that a pull request records can be
+              // older than the file.
+              const { data: base } = await github.rest.repos.getBranch({ ...repo, branch: pr.base.ref });
+              const agreement = `${pr.base.repo.html_url}/blob/${base.commit.sha}/legal/CLA.md`;
               const body = [
                 marker,
                 `Please read the [Deck Contributor License Agreement](${agreement}).`,
