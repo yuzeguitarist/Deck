@@ -3,19 +3,21 @@
 #if DEBUG
 // Universal Clipboard check for isolated debug runs (DECK_MEMOPT_SCENARIO=universal-clipboard).
 // Puts texts on the isolated pasteboard that are marked as another device's and arrive seconds after they are
-// asked for, and fails when the main thread waits for one, when Deck does not record one that arrives at once,
-// when pasting a clip waits for one that has not arrived, or when Deck asks again after an answer that was slow.
+// asked for, and fails when the main thread waits for one, when Deck does not record one that arrives, when
+// pasting a clip waits for one that has not arrived, when Deck asks again after an answer that was slow, or when it
+// asks for one that it would not record.
 
 import AppKit
 
-/// Gives its text late, as a device does that is slow to reach. It is asked on the thread that reads.
+/// Gives its text late, as a device does that is slow to reach, or nothing, as one that is not reached. It is asked
+/// on the thread that reads.
 private nonisolated final class LateText: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
-    private let text: String
+    private let text: String?
     private let delay: TimeInterval
     private let lock = NSLock()
     private var asked = 0
 
-    init(_ text: String, after delay: TimeInterval) {
+    init(_ text: String?, after delay: TimeInterval) {
         self.text = text
         self.delay = delay
     }
@@ -26,7 +28,7 @@ private nonisolated final class LateText: NSObject, NSPasteboardItemDataProvider
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
         lock.withLock { asked += 1 }
         Thread.sleep(forTimeInterval: delay)
-        item.setString(text, forType: type)
+        if let text { item.setString(text, forType: type) }
     }
 }
 
@@ -73,7 +75,9 @@ enum UniversalClipboardCheck {
         try await recording(manager)
         try await pasting()
         try await asking()
+        try await discarding(manager)
         try await givingUp(manager)
+        try await losing()
 
         for problem in problems { print("UNIVERSAL_CLIPBOARD_PROBLEM \(problem)") }
         guard problems.isEmpty else { throw Failure(description: "\(problems.count) problems") }
@@ -83,12 +87,13 @@ enum UniversalClipboardCheck {
         if !condition { problems.append(problem) }
     }
 
-    @discardableResult private static func put(_ text: String, after delay: TimeInterval) -> LateText {
+    @discardableResult private static func put(_ text: String?, after delay: TimeInterval, marker: String? = nil) -> LateText {
         let provider = LateText(text, after: delay)
         providers.append(provider)
         let item = NSPasteboardItem()
         item.setDataProvider(provider, forTypes: [.string])
         item.setData(Data([1]), forType: .universalClipboard)
+        if let marker { item.setData(Data(), forType: NSPasteboard.PasteboardType(marker)) }
         pasteboard.clearContents()
         pasteboard.writeObjects([item])
         return provider
@@ -145,8 +150,20 @@ enum UniversalClipboardCheck {
         expect(longestPause < 0.5, "the main thread waited \(longestPause) s while it was asked about a text of another device")
     }
 
-    /// A text takes six seconds: the other device is hard to reach. Deck asks for it once and for nothing more by
-    /// itself, until the person pastes and that works.
+    /// A password of the other device. Deck would keep none of it, so it does not ask for it.
+    private static func discarding(_ manager: DeckSQLManager) async throws {
+        let secret = "Secret \(UUID().uuidString)"
+        DeckUserDefaults.ignoreSensitiveContent = true
+        service.changeCount = pasteboard.changeCount
+        let provider = put(secret, after: 0.2, marker: "org.nspasteboard.ConcealedType")
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(2))
+        expect(provider.requests == 0, "Deck asked for a password of another device")
+        expect(!(await isRecorded(secret, manager)), "a password of another device was recorded")
+    }
+
+    /// A text takes six seconds: the other device is hard to reach. Deck asks for it once, keeps it when it is here,
+    /// and asks for nothing more by itself, until the person pastes and that works.
     private static func givingUp(_ manager: DeckSQLManager) async throws {
         let slow = "Slow \(UUID().uuidString)"
         service.changeCount = pasteboard.changeCount
@@ -155,7 +172,8 @@ enum UniversalClipboardCheck {
         await service.checkForChanges()
         try await Task.sleep(for: .seconds(10))
         expect(first.requests == 1, "a slow text of another device was asked for \(first.requests) times")
-        expect(!(await isRecorded(slow, manager)), "a text that Deck gave up was recorded")
+        expect(await isRecorded(slow, manager), "a text of another device that came late was not recorded")
+        expect(!ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "a text that came late cannot be read")
         expect(DeckUserDefaults.universalClipboardPausedUntil > Date().timeIntervalSince1970 + 3600, "a slow answer did not stop Deck asking")
 
         let next = "Next \(UUID().uuidString)"
@@ -170,6 +188,22 @@ enum UniversalClipboardCheck {
         let isHere = await MemOptBenchmark.wait(10) { !ClipboardService.shouldAvoidSynchronousUniversalClipboardRead() }
         expect(isHere && second.requests == 1, "pasting did not ask for the text once: \(second.requests)")
         expect(DeckUserDefaults.universalClipboardPausedUntil == 0, "a quick answer did not let Deck ask again")
+    }
+
+    /// The other device is not reached, and nothing comes. Deck gives that copy up: it asked once, and does not ask
+    /// again when the person pastes.
+    private static func losing() async throws {
+        service.changeCount = pasteboard.changeCount
+        rest()
+        let lost = put(nil, after: 4.5)
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(7))
+        expect(lost.requests == 1, "a text that never came was asked for \(lost.requests) times")
+        expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "a text that never came may be read")
+        try await Task.sleep(for: .seconds(1))
+        expect(lost.requests == 1, "pasting asked again for a text that never came: \(lost.requests)")
+        expect(DeckUserDefaults.universalClipboardPausedUntil > Date().timeIntervalSince1970 + 3600, "a text that never came did not stop Deck asking")
+        expect(longestPause < 0.5, "the main thread waited \(longestPause) s for a text that never came")
     }
 }
 #endif
