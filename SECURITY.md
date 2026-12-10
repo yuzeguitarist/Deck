@@ -143,8 +143,9 @@ The Licensor offers no reward or other payment for reports.
 `~/Library/Application Support/Deck`, or in the storage folder that you choose. It does not encrypt the history unless you turn on Biometric
 Protection, which is off by default. With Biometric Protection on:
 
-(a) Deck encrypts the content of history items, the files in the `Blobs` folder and the document bodies
-of the local sync copy with AES-GCM and a 256-bit key kept in the macOS Keychain; and
+(a) Deck encrypts the content of history items, the files in the `Blobs` folder and, in versions of Deck
+that offer sync, the document bodies of the local sync copy with AES-GCM and a 256-bit key kept in the
+macOS Keychain; and
 
 (b) Deck asks macOS to authenticate you with Touch ID, or with your password where biometrics are not
 available, before it opens the panel and before other protected operations. After a successful check it
@@ -157,9 +158,9 @@ Deck encrypts the memories and notes of its AI features separately, with another
 (a) some details of each history item: its type, its time, its size, an identifier derived from its
 content, its tag, the location of its file and the location of the app that it came from;
 
-(b) files received from other devices, which are kept as they came, as files copied in Finder are:
-those of sync in the `Received` folder of the storage folder, and those of LAN sharing in its
-`LANReceived` folder, which Deck clears after about 30 days;
+(b) files received from other devices, which are kept as they came, as files copied in Finder are: those
+of sync, in versions of Deck that offer it, in the `Received` folder of the storage folder, and those of
+LAN sharing in its `LANReceived` folder, which Deck clears after about 30 days;
 
 (c) AI conversations, the ChatGPT sign-in file, which has owner-only file permissions, logs,
 which Deck clears after about seven days, installed plugins, downloaded updates, settings, exports that
@@ -178,8 +179,9 @@ each other, Deck can also encrypt the content of items other than files. The sea
 accompanies an item can contain the whole text that was copied. That text, files and the other details
 that accompany an item rely on the encryption of the connection by macOS.
 
-(c) AI features, link previews, sync, plugins that you allowed to use the network, and MCP clients can
-send data from your Mac, as the [Privacy Policy](legal/PRIVACY.md) describes.
+(c) AI features, link previews, sync (in versions of Deck that offer it), plugins that you allowed to
+use the network, and MCP clients can send data from your Mac, as the [Privacy Policy](legal/PRIVACY.md)
+describes.
 
 9.4 No independent security audit of Deck has been published.
 

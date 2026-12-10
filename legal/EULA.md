@@ -122,10 +122,10 @@ recognize every case.
 
 ## 6. AI features
 
-6.1 The AI features of Deck are optional. Depending on how you set them up, they use a model that
-runs on your device, an AI model provider that you choose, a command-line tool of another company that
-is installed on your Mac, or another Mac of yours. You use each provider under your own account, with
-your own credentials and at your own cost.
+6.1 The AI features of Deck are optional. Depending on how you set them up, they use a model that runs
+on your device, an AI model provider that you choose, or a command-line tool of another company that is
+installed on your Mac. You use each provider under your own account, with your own credentials and at
+your own cost.
 
 6.2 **When you use an AI feature with a provider, Deck sends the content that the feature needs, which
 can include your messages, attached files, clipboard items and other parts of Your Content, from your

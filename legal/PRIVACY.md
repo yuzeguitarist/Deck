@@ -34,8 +34,8 @@ offered there.
   and no clipboard content.
 - Diagnostics are off unless you turn them on.
 - Some features send content from your Mac to services and devices that we do not operate: link
-  previews, which are on by default, and AI features, sync and sharing, which you set up. Section 4
-  lists them. We do not receive that content.
+  previews, which are on by default, and AI features, sharing and, in versions of Deck that offer it,
+  sync, which you set up. Section 4 lists them. We do not receive that content.
 - The Website counts visits without storing anything in your browser.
 - Feedback that you send through the Website is published.
 - We do not show advertising, and we do not sell personal information.
@@ -86,13 +86,13 @@ Security, which stops these requests. In versions before 1.4.8, showing a link i
 opening its QR code could still request the site's icon or the page while the setting was off.
 
 4.2 **AI features (off until you add an account).** An AI request can be answered by a model that runs
-on your Mac, by an AI model provider that you set up, by a command-line tool of another company, or by
-another Mac of yours. When a provider answers, Deck sends to it, at the address that you set, what the
-feature needs: your messages and attachments, Deck's instructions to the model, the memories and notes
-that Deck has saved for the AI feature, and the results of the tools that the model uses. Tool results
-can include the text of clipboard items with their source app, time, title and tags, and the contents
-of files in folders that you attach. Deck also asks the provider for its list of models and, to answer
-faster, opens a connection to the provider when you start typing. In addition:
+on your Mac, by an AI model provider that you set up, or by a command-line tool of another company. When
+a provider answers, Deck sends to it, at the address that you set, what the feature needs: your messages
+and attachments, Deck's instructions to the model, the memories and notes that Deck has saved for the AI
+feature, and the results of the tools that the model uses. Tool results can include the text of
+clipboard items with their source app, time, title and tags, and the contents of files in folders that
+you attach. Deck also asks the provider for its list of models and, to answer faster, opens a connection
+to the provider when you start typing. In addition:
 
 (a) where the model and the feature that you use support Deck's web tools, the model can search and read
 the web without asking you first, even if it runs on your Mac. Deck then sends the search terms to Exa
@@ -112,7 +112,7 @@ each time the rule applies, and sends it to the provider if one answers; and
 (e) if you connect another AI application to Deck through DeckClip, that application can read, search
 and add to your history, and handles what it reads itself.
 
-4.3 **Sync and sharing (off until you turn them on).**
+4.3 **Sharing, and sync in versions of Deck that offer it (off until you turn them on).**
 
 (a) *LAN sharing.* Deck announces your Mac on the local network with its name, a device identifier,
 the Deck version and whether Biometric Protection is on, and sends the items that you share to the
@@ -120,8 +120,8 @@ devices that you choose. macOS encrypts the connection to a device found on the 
 connect by entering an address, Deck sends items to that address, wherever it is, without transport
 encryption, and encrypts their content only while Biometric Protection is on.**
 
-(b) *Nearby sync.* Deck sends your history to your other devices over the local network or Bluetooth,
-and encrypts it before it is sent.
+(b) *Nearby sync, in versions of Deck that offer it.* Deck sends your history to your other devices over
+the local network or Bluetooth, and encrypts it before it is sent.
 
 (c) *iCloud sync, in versions of Deck that offer it.* Deck encrypts your history on your Mac and stores
 it in your private iCloud database, and registers with Apple's push notification service. Apple stores
@@ -130,8 +130,9 @@ size and time, and one unencrypted record that holds the hashed names of the key
 that you chose. Depending on that option, the key is kept in your iCloud Keychain or only on your
 devices.
 
-(d) *Deck AI on iPhone.* Questions and answers travel between your iPhone and your Mac over a nearby
-connection or through your private iCloud database, and your Mac answers them as Section 4.2 describes.
+(d) *Deck AI on iPhone, in versions of Deck that offer it.* Questions and answers travel between your
+iPhone and your Mac over a nearby connection or through your private iCloud database, and your Mac
+answers them as Section 4.2 describes.
 
 (e) *Earlier versions.* Deck versions 1.4.0 to 1.4.7 also offered sync with iOS Shortcuts over the local
 network. A pairing code controlled access, and the traffic was not encrypted.
