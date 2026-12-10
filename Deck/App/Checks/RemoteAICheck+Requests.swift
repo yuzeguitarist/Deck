@@ -27,15 +27,16 @@ extension RemoteAICheck {
         let clip = try await addClip("Invoice B42, due 12 December: 1,280.00 EUR")
         let phone = Phone()
         let search = AIToolCall(tool: "search_clipboard", parameters: ["query": .string("invoice")])
+        let before = model.holdCount
         let request = phone.ask("Where is the invoice?", .text("I look "), .text("for it.\n\n"), .call(search), .hold, .text("It is "), .text("B42."))
         try await wait("the first report") { phone.reports[request]?.isEmpty == false }
         let first = phone.reports[request]?.first
         expect(first?.state == .running && first?.entries.map(\.text) == ["Where is the invoice?"], "the first report is \(String(describing: first))")
-        try await wait("the model") { model.isHolding }
+        let hold = try await waitForHold(after: before)
         expect(keepsAwake, "the Mac can fall asleep while it answers")
         expect(phone.interrupted == [request], "the request is not written down while it runs")
         try await wait("the search") { phone.texts(request).count == 2 }
-        model.goOn()
+        try model.goOn(hold)
 
         let end = try await phone.end(of: request)
         expect(end.state == .done && end.problem == nil && end.question == nil, "the end is \(end.state), \(end.problem ?? "")")
@@ -237,25 +238,29 @@ extension RemoteAICheck {
     /// An answer in Deck's own window is not interrupted from outside. The person at the Mac may interrupt one for the phone.
     static func busyChat() async throws {
         let phone = Phone()
+        let before = model.holdCount
         model.script = [.text("From the window"), .hold, .text(", whole.")]
         let (chat, stream) = try await AIService.shared.sendUserMessage(text: "Asked on the Mac", in: nil)
-        try await wait("the window's answer") { model.isHolding }
+        let hold = try await waitForHold(after: before)
         let asked = model.requests
         let request = phone.post(.ask(RelayQuestion(text: "Asked on the phone", chat: chat.id.uuidString)))
         let end = try await phone.end(of: request)
         expect(end.state == .failed && end.problem?.contains("Mac") == true && end.chat == chat.id.uuidString, "the end is \(end)")
         expect(model.requests == asked && AIService.shared.isAnswering(chat.id), "the answer on the Mac was interrupted")
-        model.goOn()
+        try model.goOn(hold)
+        try await wait("the Mac's answer to end") { !AIService.shared.isAnswering(chat.id) }
         var text = ""
         for try await event in stream { if case .done(let message) = event { text = message.content.text } }
         expect(text == "From the window, whole.", "the answer on the Mac is \(text)")
 
         let remote = phone.ask("Asked on the phone", in: chat.id.uuidString, .text("For the phone"), .hold)
+        _ = try await waitForHold(after: hold)
         try await wait("the phone's answer") { phone.texts(remote) == ["For the phone"] }
         model.script = [.text("From the window again.")]
         let saved = try await AIService.shared.loadConversation(id: chat.id)
         let (_, second) = try await AIService.shared.sendUserMessage(text: "Asked on the Mac again", in: saved)
         expect(try await phone.end(of: remote).state == .stopped, "the phone was not told that its answer ended")
+        try await wait("the second Mac answer to end") { !AIService.shared.isAnswering(chat.id) }
         for try await _ in second {}
     }
 

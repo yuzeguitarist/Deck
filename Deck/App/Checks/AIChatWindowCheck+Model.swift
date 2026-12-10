@@ -39,11 +39,25 @@ extension AIChatWindowCheck {
         private(set) var tools: [String] = []
         /// How often it was asked.
         private(set) var requests = 0
-        private(set) var isHolding = false
+        private(set) var holdCount = 0
+        private var activeHolds: Set<Int> = []
+        var isHolding: Bool { !activeHolds.isEmpty }
         private var task: Task<Void, Never>?
 
-        func goOn() {
-            isHolding = false
+        /// Waits for a pause reached after the check started the request or released its previous pause.
+        func waitForHold(after previous: Int, timeout: Duration = .seconds(4), line: Int = #line) async throws -> Int {
+            let end = ContinuousClock.now + timeout
+            while ContinuousClock.now < end {
+                if let hold = activeHolds.filter({ $0 > previous }).min() { return hold }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            throw Failure(description: "the model did not reach a pause after \(previous) (line \(line))")
+        }
+
+        func goOn(_ hold: Int, line: Int = #line) throws {
+            guard activeHolds.remove(hold) != nil else {
+                throw Failure(description: "the model was no longer at pause \(hold) (line \(line))")
+            }
         }
 
         func sendMessage(
@@ -76,8 +90,11 @@ extension AIChatWindowCheck {
                         case .pause(let time):
                             try? await Task.sleep(for: .milliseconds(time))
                         case .hold:
-                            self.isHolding = true
-                            while self.isHolding, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                            self.holdCount += 1
+                            let hold = self.holdCount
+                            self.activeHolds.insert(hold)
+                            while self.activeHolds.contains(hold), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+                            self.activeHolds.remove(hold)
                         case .fail(let error):
                             continuation.finish(throwing: error)
                             return

@@ -211,14 +211,16 @@ final class AIChatStage {
     private func answers() async throws {
         standIn.script = [.hold, .text(String(AIChatWindowCheck.answer.prefix(220))), .hold, .text(String(AIChatWindowCheck.answer.dropFirst(220)))]
         model.remove(model.attachments[3])
-        model.submit()
+        let first = try await submitAndWaitForHold()
         try await settle()
         try await pictures("waiting")
-        standIn.goOn()
+        try standIn.goOn(first)
+        let second = try await standIn.waitForHold(after: first)
         try await settle(900)
         try await pictures("streaming")
-        standIn.goOn()
+        try standIn.goOn(second)
         try await answered()
+        try expect(model.thread.lastAnswer?.state == .complete && model.thread.lastAnswer?.text == AIChatWindowCheck.answer, "the streaming answer did not finish with its full text")
         try await pictures("markdown")
         try await ask("写个脚本整理剪贴板里的链接", .text(AIChatWindowCheck.codeAnswer))
         try await pictures("code-and-table")
@@ -325,7 +327,7 @@ final class AIChatStage {
         model.startNew()
         standIn.script = [.text("这件事要分成三个部分来看，第一部分是"), .hold]
         write("讲讲这件事")
-        model.submit()
+        _ = try await submitAndWaitForHold()
         try await settle(600)
         model.thread.stop()
         try await answered()
@@ -434,21 +436,30 @@ final class AIChatStage {
         try await Task.sleep(for: .milliseconds(milliseconds))
     }
 
-    func answered() async throws {
+    func submitAndWaitForHold(line: Int = #line) async throws -> Int {
+        let before = standIn.holdCount
+        model.submit()
+        return try await standIn.waitForHold(after: before, line: line)
+    }
+
+    func answered(function: String = #function, line: Int = #line) async throws {
         for _ in 0..<400 where model.thread.isAnswering { try await Task.sleep(for: .milliseconds(10)) }
-        guard !model.thread.isAnswering else { throw AIChatWindowCheck.Failure(description: "the answer did not end") }
+        guard !model.thread.isAnswering else {
+            let state = "model paused = \(standIn.isHolding), pending approvals = \(model.thread.approvals.count)"
+            throw AIChatWindowCheck.Failure(description: "the answer did not end in \(function) at line \(line) (\(state))")
+        }
         try await settle()
     }
 
-    func ask(_ question: String, _ script: AIChatWindowCheck.StandInModel.Step...) async throws {
-        try await ask(question, script)
+    func ask(_ question: String, _ script: AIChatWindowCheck.StandInModel.Step..., function: String = #function, line: Int = #line) async throws {
+        try await ask(question, script, function: function, line: line)
     }
 
-    func ask(_ question: String, _ script: [AIChatWindowCheck.StandInModel.Step]) async throws {
+    func ask(_ question: String, _ script: [AIChatWindowCheck.StandInModel.Step], function: String = #function, line: Int = #line) async throws {
         standIn.script = script
         write(question)
         model.submit()
-        try await answered()
+        try await answered(function: function, line: line)
     }
 
     /// Code and tables that are too wide for the conversation.
