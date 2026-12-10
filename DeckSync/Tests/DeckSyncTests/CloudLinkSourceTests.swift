@@ -17,8 +17,9 @@ struct CloudLinkSourceTests {
         #expect(lines.count > 500)
         for call in [".sendChanges(", ".fetchChanges(", ".cancelOperations("] {
             for line in lines {
-                guard let place = line.range(of: call) else { continue }
-                #expect(line[..<place.lowerBound].contains("Task.detached {"), "\(call) outside a detached task")
+                for place in line.ranges(of: call) {
+                    #expect(line[..<place.lowerBound].contains("Task.detached {"), "\(call) outside a detached task")
+                }
             }
         }
     }

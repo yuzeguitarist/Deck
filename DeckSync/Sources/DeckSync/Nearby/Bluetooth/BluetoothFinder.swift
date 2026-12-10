@@ -353,12 +353,16 @@ actor BluetoothFinder: NearbyFinder {
             guard !Task.isCancelled else { return }
             timers[id] = nil
             guard contacts[id]?.state == .connecting else { return }
-            logger.info("Bluetooth: a device in reach did not connect")
-            forget(id)
-            avoid(id)
-            // It may be the one that the system is connected to, and the system knows by now what it offers.
-            radio.checkLinks(for: soughtIDs)
+            giveUp(id)
         }
+    }
+
+    private func giveUp(_ id: UUID) {
+        logger.info("Bluetooth: a device in reach did not connect")
+        forget(id)
+        avoid(id)
+        // It may be the one that the system is connected to, and the system knows by now what it offers.
+        radio.checkLinks(for: soughtIDs)
     }
 
     /// Looks again when the time is over.
@@ -400,6 +404,9 @@ actor BluetoothFinder: NearbyFinder {
     /// by then, so it is looked for as well.
     private func lose(_ id: UUID) {
         guard let contact = contacts[id], contact.state != .ignored else { return }
+        // It was in reach and never connected: the radio says so before the deadline. It is given up as if it had
+        // stayed silent, and not asked again at once.
+        if contact.state == .connecting, timers[id] != nil { return giveUp(id) }
         contacts = contacts.filter { $0.value.state != .ignored || $0.value.name != contact.name }
         if contact.state == .connected { logger.info("Bluetooth: a connection ended") }
         timers.removeValue(forKey: id)?.cancel()

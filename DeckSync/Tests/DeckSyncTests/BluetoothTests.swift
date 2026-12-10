@@ -390,6 +390,25 @@ struct BluetoothTests {
         await finder.follow(FinderPlan())
     }
 
+    /// The radio says at once that it cannot connect to a device in reach. The device is left alone for a while,
+    /// like one that stays silent, and not asked again and again.
+    @Test func aDeviceThatTheRadioCannotConnectToIsLeftAlone() async throws {
+        let (key, other) = (VaultKey(), UUID())
+        let radio = Script()
+        let finder = BluetoothFinder(radio, isHost: false, timing: Self.timing) { _, _, _ in nil } report: { _ in }
+        func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
+        await finder.follow(FinderPlan(keys: [key], sought: nil))
+        radio.send(.power(.on))
+        radio.send(.found(other))
+        #expect(try await eventually { asks() == 1 })
+        radio.send(.disconnected(other))
+        #expect(try await eventually { radio.calls.contains(.disconnect(other)) })
+        radio.send(.found(other))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asks() == 1)
+        await finder.follow(FinderPlan())
+    }
+
     /// Deck on the Mac quits and starts again, and the system stays connected to the Mac all the while.
     @Test func aPhoneComesBackWhenDeckOnTheMacStartsAgain() async throws {
         var timing = Self.timing
