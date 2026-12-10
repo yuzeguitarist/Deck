@@ -12,7 +12,7 @@ extension RemoteAICheck {
         let phone = Phone()
         let clip = try await addClip("A clip to delete while nobody looks")
         let request = phone.ask(
-            "Delete it", .text("I look for it. "), .hold, .text("Here it is."), .hold, .call(deletion(of: clip)), .hold, .text("Deleted."), .hold,
+            "Delete it", .text("I look for it."), .hold, .text(" Here it is."), .hold, .call(deletion(of: clip)), .hold, .text("Deleted."), .hold,
             .text(" Done"), .hold, .text("."))
         // Until the phone says otherwise, somebody looks.
         try await wait("the words") { phone.texts(request) == ["I look for it."] }
