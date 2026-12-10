@@ -287,8 +287,10 @@ extension ClipboardService {
         }
         universalClipboardFetch = (currentChangeCount, .underWay)
         let limit = universalClipboardAnswerLimit
+        let pasteboardName = pasteboard.name
         let thread = Thread { [weak self] in
-            guard let pasteboard = self?.pasteboard else { return }
+            guard self != nil else { return }
+            let pasteboard = NSPasteboard(name: pasteboardName)
             // The first request brings all of it. The others only make sure, and none follows a slow one.
             var (isHere, isSlow, hasAsked) = (true, false, false)
             let item = pasteboard.pasteboardItems?.first
