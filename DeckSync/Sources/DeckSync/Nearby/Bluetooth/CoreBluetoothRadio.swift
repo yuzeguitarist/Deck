@@ -2,13 +2,18 @@
 
 import CoreBluetooth
 import Foundation
+import os
 
 /// The radio of the device. The managers are made in `start`, which is when the system asks for the
 /// permission.
 final class CoreBluetoothRadio: NSObject, BluetoothRadio, @unchecked Sendable {
     private static let restoreIdentifier = "com.yuzeguitar.deck.nearby"
 
+    /// Every device has these. The system does not say which of the devices that it is connected to offer Deck.
+    private static let commonServices = ["1800", "1801", "180A"]
+
     private let queue = DispatchQueue(label: "deck.bluetooth", qos: .userInitiated)
+    private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "nearby")
 
     // Everything from here is used on the queue alone.
     private var handle: (@Sendable (RadioEvent) -> Void)?
@@ -83,6 +88,19 @@ extension CoreBluetoothRadio: CBCentralManagerDelegate, CBPeripheralDelegate {
                 central.stopScan()
             } else {
                 central.scanForPeripherals(withServices: ids.map { CBUUID(nsuuid: $0.service) }, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            }
+        }
+    }
+
+    func checkLinks(for ids: [BluetoothIDs]) {
+        queue.async { [self] in
+            guard let central, central.state == .poweredOn, !ids.isEmpty else { return }
+            let ours = central.retrieveConnectedPeripherals(withServices: ids.map { CBUUID(nsuuid: $0.service) })
+            let all = central.retrieveConnectedPeripherals(withServices: Self.commonServices.map { CBUUID(string: $0) })
+            logger.info("Bluetooth: the system is connected to \(all.count) devices, \(ours.count) with Deck")
+            for peripheral in ours + all.filter({ other in !ours.contains { $0.identifier == other.identifier } }) {
+                if peripherals[peripheral.identifier] == nil { peripherals[peripheral.identifier] = peripheral }
+                handle?(.linked(peripheral.identifier))
             }
         }
     }

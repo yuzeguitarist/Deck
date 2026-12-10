@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os
 
 /// Finds devices over Bluetooth LE and opens L2CAP channels to them.
 ///
@@ -9,6 +10,10 @@ import Foundation
 ///
 /// An iPhone stays connected while it is in reach, also in the background. There it has no channel open,
 /// because iOS does not wake a suspended app for what comes in over one. It does for the doorbell.
+///
+/// Two devices have one connection at most. The Mac of a person is connected to their iPhone by itself, and
+/// then ignores a second connection that the iPhone asks for. The iPhone knows that Mac under two ids: the one
+/// that advertises, which never connects, and the one that the system is connected to. It uses the second.
 actor BluetoothFinder: NearbyFinder {
     struct Timing: Sendable {
         /// The search of a Mac, and the pause after it. The pause doubles up to the longest.
@@ -20,6 +25,13 @@ actor BluetoothFinder: NearbyFinder {
         /// The doorbell does not ring again within this time.
         var silence = Duration.seconds(10)
         var retry = Duration.seconds(3)
+        /// How long a device in reach may take to connect, in front and in the background. The system would try
+        /// for ever.
+        var patience = Duration.seconds(8)
+        var restingPatience = Duration.seconds(4)
+        /// A device that did not connect is left alone for this time. It doubles up to the longest.
+        var avoidance = Duration.seconds(60)
+        var longestAvoidance = Duration.seconds(900)
     }
 
     /// Keeps the ids of known Macs between runs of the app.
@@ -32,6 +44,8 @@ actor BluetoothFinder: NearbyFinder {
     private static let memoryLimit = 4
     /// An iPhone that is not opened for days still knows what the Mac calls itself by then.
     private static let daysAhead = 7
+    /// The system listens for no more ids at a time.
+    static let scanLimit = 9
     private static let renewalInterval = Duration.seconds(6 * 3600)
 
     private struct Contact {
@@ -48,6 +62,15 @@ actor BluetoothFinder: NearbyFinder {
         var device: String?
         var isOpen = false
         var failures = 0
+        /// The system was connected to it before this device asked.
+        var isLinked = false
+    }
+
+    private struct Avoidance {
+        var until: ContinuousClock.Instant
+        var times: Int
+        /// The devices whose advertisement has ended it early: see `handle`.
+        var endedBy: Set<UUID> = []
     }
 
     private let radio: any BluetoothRadio
@@ -56,12 +79,19 @@ actor BluetoothFinder: NearbyFinder {
     private let serve: ServeChannel
     private let report: @Sendable (BluetoothState) async -> Void
     private let memory: Memory
+    private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "nearby")
 
     private var plan = FinderPlan()
     private var names = NearbyNames(Date())
     private var isStarted = false
     private var power: RadioEvent.Power?
     private var contacts: [UUID: Contact] = [:]
+    /// Devices in reach that did not connect.
+    private var avoided: [UUID: Avoidance] = [:]
+    /// Those of them that the system is connected to and that had no Deck.
+    private var linkedWithoutDeck: Set<UUID> = []
+    /// What ends the wait for a connection, or the time for which a device is left alone.
+    private var timers: [UUID: Task<Void, Never>] = [:]
     /// Devices that listen to the doorbell.
     private var listeners: Set<UUID> = []
     /// Who the devices are that have called.
@@ -129,11 +159,12 @@ actor BluetoothFinder: NearbyFinder {
 
     private func end() async {
         guard isStarted else { return }
-        for task in [events, search, turns, renewal] { task?.cancel() }
+        for task in [events, search, turns, renewal] + Array(timers.values) { task?.cancel() }
         (events, search, turns, renewal) = (nil, nil, nil, nil)
         radio.stop()
         (isStarted, isScanning, power) = (false, false, nil)
         (contacts, listeners, callers, lastRings, ringing) = ([:], [], [:], [:], [])
+        (avoided, timers, linkedWithoutDeck) = ([:], [:], [])
         await tell()
     }
 
@@ -180,10 +211,20 @@ actor BluetoothFinder: NearbyFinder {
         (plan.scanned.map { [$0] } ?? plan.keys).flatMap(ids)
     }
 
+    /// The ids to listen for: those of today first, and of each secret in turn.
+    private var soughtIDs: [BluetoothIDs] {
+        let today = NearbyName.day(Date())
+        let keys = plan.scanned.map { [$0] } ?? plan.keys
+        let ids = ([0, -1] + Array(1...Self.daysAhead)).flatMap { day in keys.map { BluetoothIDs(key: $0, day: today + day) } }
+        return Array(ids.prefix(Self.scanLimit))
+    }
+
+    /// The devices that are connected and have said who they are.
+    private var here: Set<String> { Set(contacts.values.filter { $0.state == .connected }.compactMap(\.device)) }
+
     /// Whether somebody is missing who could be found.
     private var isMissingSomebody: Bool {
         if plan.scanned != nil { return true }
-        let here = Set(contacts.values.filter { $0.state == .connected }.compactMap(\.device))
         guard let sought = plan.sought else { return here.isEmpty && !plan.isResting }
         return !sought.isSubset(of: here)
     }
@@ -194,7 +235,13 @@ actor BluetoothFinder: NearbyFinder {
         guard isOn, isMissingSomebody else {
             search?.cancel()
             search = nil
-            return scan(false)
+            scan(false)
+            // Everybody is here. Who was found and still waits to be connected is one of them under another id, and
+            // an iPhone waits for nobody else.
+            if isOn, !here.isEmpty {
+                for (id, contact) in contacts where contact.state == .connecting && (!isHost || timers[id] != nil) { forget(id) }
+            }
+            return
         }
         guard isNew || search == nil else { return }
         search?.cancel()
@@ -219,7 +266,8 @@ actor BluetoothFinder: NearbyFinder {
     private func scan(_ isScanning: Bool) {
         guard isScanning != self.isScanning else { return }
         self.isScanning = isScanning
-        radio.scan(for: isScanning ? wantedIDs : [])
+        radio.scan(for: isScanning ? soughtIDs : [])
+        if isScanning { radio.checkLinks(for: soughtIDs) }
     }
 
     // MARK: What the radio says
@@ -234,17 +282,35 @@ actor BluetoothFinder: NearbyFinder {
                 look(isNew: true)
                 for id in await memory.load() where contacts[id] == nil && isOn && !isHost { connect(id) }
             } else {
-                (contacts, listeners, isScanning) = ([:], [], false)
+                timers.values.forEach { $0.cancel() }
+                (contacts, listeners, isScanning, avoided, timers, linkedWithoutDeck) = ([:], [], false, [:], [:], [])
             }
         case .restored(let ids): for id in ids where contacts[id] == nil { connect(id) }
-        // A Mac that this one waits for may have started again under a larger name and wait for this one in turn.
-        // Its card is read again.
-        case .found(let id): if contacts[id].map({ $0.state == .ignored }) ?? true { connect(id) }
+        case .found(let id):
+            // It is in reach. The system may be connected to it under another id, and may have said before that
+            // there is no Deck: Deck was not running then. Each advertiser gets that device asked again once.
+            for other in linkedWithoutDeck where avoided[other]?.endedBy.insert(id).inserted == true { avoided[other]?.until = .now }
+            radio.checkLinks(for: soughtIDs)
+            // A Mac that this one waits for may have started again under a larger name and wait for this one in
+            // turn. Its card is read again.
+            if contacts[id].map({ $0.state == .ignored }) ?? true, !isAvoided(id) { connect(id) }
+            expect(id)
+        case .linked(let id):
+            guard contacts[id] == nil, !isAvoided(id) else { break }
+            connect(id, isLinked: true)
+            expect(id)
         case .connected(let id, let service, let name): meet(id, service, name)
         case .disconnected(let id): lose(id)
         case .hasNothing(let id):
-            // It is found again when Deck is.
+            // It is found again when Deck is. The system says of a device that it is connected to that Deck is
+            // there, so that one would be asked again at once.
+            let isLinked = contacts[id]?.isLinked == true
             forget(id)
+            if isLinked {
+                logger.info("Bluetooth: a device of the system has no Deck")
+                linkedWithoutDeck.insert(id)
+                avoid(id)
+            }
             look(isNew: true)
         case .rang(let id): open(id)
         case .opened(let id, let channel): use(channel, to: id)
@@ -260,15 +326,49 @@ actor BluetoothFinder: NearbyFinder {
         await tell()
     }
 
-    private func connect(_ id: UUID, device: String? = nil) {
+    private func connect(_ id: UUID, device: String? = nil, isLinked: Bool = false) {
         let ids = wantedIDs
-        contacts[id] = Contact(services: Set(ids.map(\.service)), device: device)
+        contacts[id] = Contact(services: Set(ids.map(\.service)), device: device, isLinked: isLinked)
         radio.connect(id, for: ids)
     }
 
     private func forget(_ id: UUID) {
         contacts[id] = nil
+        timers.removeValue(forKey: id)?.cancel()
         radio.disconnect(id)
+    }
+
+    // MARK: Devices that do not connect
+
+    private func isAvoided(_ id: UUID) -> Bool { avoided[id].map { $0.until > .now } ?? false }
+
+    /// A device in reach connects within moments.
+    private func expect(_ id: UUID) {
+        guard contacts[id]?.state == .connecting, timers[id] == nil else { return }
+        let patience = plan.isResting ? timing.restingPatience : timing.patience
+        timers[id] = Task {
+            try? await Task.sleep(for: patience)
+            guard !Task.isCancelled, contacts[id]?.state == .connecting else { return }
+            logger.info("Bluetooth: a device in reach did not connect")
+            forget(id)
+            avoid(id)
+            // It may be the one that the system is connected to, and the system knows by now what it offers.
+            radio.checkLinks(for: soughtIDs)
+        }
+    }
+
+    /// Looks again when the time is over.
+    private func avoid(_ id: UUID) {
+        let times = (avoided[id]?.times ?? 0) + 1
+        let time = min(timing.avoidance * (1 << min(times - 1, 6)), timing.longestAvoidance)
+        avoided[id] = Avoidance(until: .now + time, times: times, endedBy: avoided[id]?.endedBy ?? [])
+        timers[id]?.cancel()
+        timers[id] = Task {
+            try? await Task.sleep(for: time)
+            guard !Task.isCancelled else { return }
+            timers[id] = nil
+            look(isNew: true)
+        }
     }
 
     private func meet(_ id: UUID, _ service: UUID, _ name: String) {
@@ -285,6 +385,9 @@ actor BluetoothFinder: NearbyFinder {
         contacts[id]?.state = .connected
         contacts[id]?.name = name
         contacts[id]?.key = key
+        timers.removeValue(forKey: id)?.cancel()
+        avoided[id] = nil
+        linkedWithoutDeck.remove(id)
         // In the background it opens one too: the app may have been away for long.
         open(id)
     }
@@ -294,7 +397,11 @@ actor BluetoothFinder: NearbyFinder {
     private func lose(_ id: UUID) {
         guard let contact = contacts[id], contact.state != .ignored else { return }
         contacts = contacts.filter { $0.value.state != .ignored || $0.value.name != contact.name }
-        connect(id, device: contact.device)
+        if contact.state == .connected { logger.info("Bluetooth: a connection ended") }
+        timers.removeValue(forKey: id)?.cancel()
+        // Whoever did not connect because of this connection can now.
+        (avoided, linkedWithoutDeck) = ([:], [])
+        connect(id, device: contact.device, isLinked: contact.isLinked)
         look(isNew: true)
     }
 
@@ -322,6 +429,11 @@ actor BluetoothFinder: NearbyFinder {
         guard !isCaller else { return callers[id] = device }
         guard contacts[id] != nil, contacts[id]?.key != plan.scanned else { return }
         contacts[id]?.device = device
+        if contacts[id]?.isLinked == true {
+            logger.info("Bluetooth: connected, over a connection of the system")
+        } else {
+            logger.info("Bluetooth: connected")
+        }
         // The same device under an id that it had before.
         for (old, contact) in contacts where old != id && contact.device == device { forget(old) }
         look(isNew: false)

@@ -34,6 +34,8 @@ protocol BluetoothRadio: Sendable {
 
     /// An empty list ends the search. Whoever was found is not found again before the next call.
     func scan(for ids: [BluetoothIDs])
+    /// Tells of the devices that the system is connected to already, for whoever, and that offer one of these ids.
+    func checkLinks(for ids: [BluetoothIDs])
     /// Connects as soon as the device is in reach, however long that takes, reads its card and listens to
     /// its doorbell.
     func connect(_ peripheral: UUID, for ids: [BluetoothIDs])
@@ -49,6 +51,8 @@ enum RadioEvent: Sendable {
     /// Devices that the system kept connected, or kept trying to connect, while the app was not running.
     case restored([UUID])
     case found(UUID)
+    /// The system is connected to the device already. It may be one that was found under another id.
+    case linked(UUID)
     case connected(UUID, service: UUID, name: String)
     case disconnected(UUID)
     /// The device is there, and Deck on it is not.
