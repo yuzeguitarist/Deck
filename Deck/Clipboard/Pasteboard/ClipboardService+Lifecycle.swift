@@ -293,7 +293,7 @@ extension ClipboardService {
             var (isHere, isSlow) = (true, false)
             let item = pasteboard.pasteboardItems?.first
             let types = item?.types ?? []
-            for type in types.sorted(by: { first, _ in first == .string }) where !isSlow && pasteboard.changeCount == currentChangeCount {
+            for type in types.sorted(by: { $0 == .string && $1 != .string }) where !isSlow && pasteboard.changeCount == currentChangeCount {
                 let start = ProcessInfo.processInfo.systemUptime
                 let data = item?.data(forType: type)
                 isSlow = ProcessInfo.processInfo.systemUptime - start >= limit
