@@ -52,7 +52,6 @@ enum PrefKey: String {
     // Script Safety
     case scriptTimeout
     case scriptMaxInputLength
-    case authorizedNetworkPlugins  // IDs of plugins granted network access
     case authorizedNetworkPluginHashes  // Script hash bound to each network-authorized plugin
     // OCR
     case ocrRecognitionLevel

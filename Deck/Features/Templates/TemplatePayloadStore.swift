@@ -1,7 +1,9 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
-// Writes large template item data / previewData to disk (not into UserDefaults)
+// Writes template item payloads and search text to Application Support;
+// encrypted and migrated with Security Mode (D09).
 
+import CryptoKit
 import Foundation
 
 /// Writes template item payloads to Application Support; encrypted in secure mode.
@@ -10,10 +12,14 @@ final class TemplatePayloadStore {
 
     private let fileManager = FileManager.default
     private let ioLock = NSLock()
+    private let customRootDirectory: URL?
 
-    private init() {}
+    init(rootDirectory: URL? = nil) {
+        self.customRootDirectory = rootDirectory
+    }
 
     private var rootDirectory: URL {
+        if let customRootDirectory { return customRootDirectory }
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return appSupport.appendingPathComponent("Deck", isDirectory: true)
@@ -28,108 +34,325 @@ final class TemplatePayloadStore {
         rootDirectory.appendingPathComponent("\(id.uuidString).preview", isDirectory: false)
     }
 
+    private func metaURL(for id: UUID) -> URL {
+        rootDirectory.appendingPathComponent("\(id.uuidString).meta", isDirectory: false)
+    }
+
     private func ensureDirectory() throws {
         try fileManager.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootDirectory.path)
     }
 
-    func savePayload(for id: UUID, data: Data, previewData: Data?) throws {
+    private func atomicWrite(_ bytes: Data, to targetURL: URL) throws {
+        let tmp = targetURL.appendingPathExtension("tmp.\(UUID().uuidString)")
+        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw TemplatePayloadStoreError.ioFailed
+        }
+        var closed = false
+        defer {
+            if !closed { close(fd) }
+        }
+        do {
+            try bytes.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        throw TemplatePayloadStoreError.ioFailed
+                    }
+                    written += n
+                }
+            }
+            close(fd)
+            closed = true
+            guard Darwin.rename(tmp.path, targetURL.path) == 0 else {
+                throw TemplatePayloadStoreError.ioFailed
+            }
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+        } catch {
+            try? fileManager.removeItem(at: tmp)
+            throw error
+        }
+    }
+
+    /// Magic prefix for encrypted template files so turning Security Mode off fails closed
+    /// on decryption errors instead of silently treating ciphertext as plaintext (D09).
+    private static let encryptedMagic = Data([0x44, 0x43, 0x4B, 0x54, 0x01]) // "DCKT\x01"
+
+    private func encryptBytes(_ plain: Data, using key: SymmetricKey) throws -> Data {
+        guard let enc = SecurityService.encryptWithKey(plain, using: key) else {
+            throw TemplatePayloadStoreError.encryptionFailed
+        }
+        return Self.encryptedMagic + enc
+    }
+
+    private func decryptBytes(_ raw: Data, using key: SymmetricKey, strict: Bool) throws -> Data {
+        if raw.starts(with: Self.encryptedMagic) {
+            let cipher = Data(raw.dropFirst(Self.encryptedMagic.count))
+            guard let dec = SecurityService.decryptWithKeySilently(cipher, using: key) else {
+                throw TemplatePayloadStoreError.decryptionFailed
+            }
+            return dec
+        }
+        if let dec = SecurityService.decryptWithKeySilently(raw, using: key) {
+            return dec
+        }
+        if strict {
+            return raw
+        }
+        return raw
+    }
+
+    func hasMetaFile(for id: UUID) -> Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        return fileManager.fileExists(atPath: metaURL(for: id).path)
+    }
+
+    /// Backfills missing `.meta` files for 1.4.7 -> 1.4.8 upgraded templates before
+    /// `UserDefaults.templateItemIndices` redacts `searchText` in Security Mode (D09).
+    func backfillMissingMeta(indices: [TemplateItemIndex], encrypt: Bool, using key: SymmetricKey?) -> Bool {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+
+        guard !indices.isEmpty else { return true }
+        if encrypt && key == nil { return false }
+
+        do {
+            try ensureDirectory()
+        } catch {
+            log.error("TemplatePayloadStore: backfill directory check failed: \(error.localizedDescription)")
+            return false
+        }
+
+        for idx in indices {
+            let mURL = metaURL(for: idx.id)
+            if fileManager.fileExists(atPath: mURL.path) { continue }
+            guard fileManager.fileExists(atPath: dataURL(for: idx.id).path) else { continue }
+            do {
+                let plain = Data(idx.searchText.utf8)
+                let toWrite: Data = if let key, encrypt {
+                    try encryptBytes(plain, using: key)
+                } else {
+                    plain
+                }
+                try atomicWrite(toWrite, to: mURL)
+            } catch {
+                log.error("TemplatePayloadStore: failed backfilling meta for \(idx.id): \(error.localizedDescription)")
+                return false
+            }
+        }
+        return true
+    }
+
+    func savePayload(for id: UUID, data: Data, previewData: Data?, searchText: String) throws {
         ioLock.lock()
         defer { ioLock.unlock() }
 
         try ensureDirectory()
 
-        let toWriteData: Data
-        if DeckUserDefaults.securityModeEnabled {
-            guard let enc = SecurityService.shared.encrypt(data) else {
-                throw TemplatePayloadStoreError.encryptionFailed
-            }
-            toWriteData = enc
-        } else {
-            toWriteData = data
+        let encrypt = DeckUserDefaults.securityModeEnabled
+        let key = encrypt ? SecurityService.shared.getOrCreateEncryptionKey() : nil
+        if encrypt && key == nil {
+            throw TemplatePayloadStoreError.encryptionFailed
         }
 
-        let dataURL = dataURL(for: id)
-        let tmp = dataURL.appendingPathExtension("tmp")
-        try toWriteData.write(to: tmp, options: .atomic)
-        if fileManager.fileExists(atPath: dataURL.path) {
-            try fileManager.removeItem(at: dataURL)
+        func transform(_ plain: Data) throws -> Data {
+            guard let key else { return plain }
+            return try encryptBytes(plain, using: key)
         }
-        try fileManager.moveItem(at: tmp, to: dataURL)
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dataURL.path)
 
-        let previewURL = previewURL(for: id)
+        try atomicWrite(try transform(data), to: dataURL(for: id))
+        try atomicWrite(try transform(Data(searchText.utf8)), to: metaURL(for: id))
+
+        let previewFile = previewURL(for: id)
         if let previewData, !previewData.isEmpty {
-            let prevWrite: Data
-            if DeckUserDefaults.securityModeEnabled {
-                guard let enc = SecurityService.shared.encrypt(previewData) else {
-                    throw TemplatePayloadStoreError.encryptionFailed
-                }
-                prevWrite = enc
-            } else {
-                prevWrite = previewData
-            }
-            let ptmp = previewURL.appendingPathExtension("tmp")
-            try prevWrite.write(to: ptmp, options: .atomic)
-            if fileManager.fileExists(atPath: previewURL.path) {
-                try fileManager.removeItem(at: previewURL)
-            }
-            try fileManager.moveItem(at: ptmp, to: previewURL)
-            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: previewURL.path)
-        } else if fileManager.fileExists(atPath: previewURL.path) {
-            try fileManager.removeItem(at: previewURL)
+            try atomicWrite(try transform(previewData), to: previewFile)
+        } else if fileManager.fileExists(atPath: previewFile.path) {
+            try fileManager.removeItem(at: previewFile)
         }
     }
 
-    /// Reads a payload; if decryption fails, falls back to plaintext (compat with files written when secure mode was off)
-    func loadPayload(for id: UUID) -> (data: Data, previewData: Data?)? {
+    func loadPayload(
+        for id: UUID,
+        fallbackSearchText: String = "",
+        decryptionKey: SymmetricKey? = nil,
+        useSecurityModeDefault: Bool = true
+    ) -> (data: Data, previewData: Data?, searchText: String)? {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        let dataURL = dataURL(for: id)
-        guard fileManager.fileExists(atPath: dataURL.path),
-              let rawData = try? Data(contentsOf: dataURL),
+        let dURL = dataURL(for: id)
+        guard fileManager.fileExists(atPath: dURL.path),
+              let rawData = try? Data(contentsOf: dURL),
               !rawData.isEmpty else {
             return nil
         }
 
-        let data: Data
-        if DeckUserDefaults.securityModeEnabled {
-            if let dec = SecurityService.shared.decryptSilently(rawData) {
-                data = dec
-            } else {
-                data = rawData
-            }
+        let key: SymmetricKey? = if let decryptionKey {
+            decryptionKey
+        } else if useSecurityModeDefault && DeckUserDefaults.securityModeEnabled {
+            SecurityService.shared.existingEncryptionKey()
         } else {
-            data = rawData
+            nil
+        }
+        func readBytes(_ raw: Data) -> Data? {
+            if let key {
+                return try? decryptBytes(raw, using: key, strict: false)
+            }
+            if raw.starts(with: Self.encryptedMagic) {
+                return nil
+            }
+            return raw
         }
 
-        let previewURL = previewURL(for: id)
+        guard let data = readBytes(rawData) else { return nil }
+
+        let pURL = previewURL(for: id)
         var preview: Data?
-        if fileManager.fileExists(atPath: previewURL.path),
-           let rawPrev = try? Data(contentsOf: previewURL),
+        if fileManager.fileExists(atPath: pURL.path),
+           let rawPrev = try? Data(contentsOf: pURL),
            !rawPrev.isEmpty {
-            if DeckUserDefaults.securityModeEnabled {
-                preview = SecurityService.shared.decryptSilently(rawPrev) ?? rawPrev
-            } else {
-                preview = rawPrev
+            preview = readBytes(rawPrev)
+        }
+
+        let mURL = metaURL(for: id)
+        let searchText: String
+        if fileManager.fileExists(atPath: mURL.path),
+           let rawMeta = try? Data(contentsOf: mURL),
+           let metaBytes = readBytes(rawMeta) {
+            searchText = String(data: metaBytes, encoding: .utf8) ?? fallbackSearchText
+        } else {
+            searchText = fallbackSearchText
+        }
+
+        return (data, preview, searchText)
+    }
+
+    /// Migrates all template payloads and searchText metadata to the target encryption mode (D09)
+    /// with full rollback on any item failure so partial mixed-mode residue is impossible.
+    func migrateAll(encrypt: Bool, using key: SymmetricKey, indices: [TemplateItemIndex]) -> [UUID: String]? {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+
+        var resolvedSearchTexts: [UUID: String] = [:]
+        guard !indices.isEmpty else { return resolvedSearchTexts }
+
+        do {
+            try ensureDirectory()
+        } catch {
+            log.error("TemplatePayloadStore: migration directory check failed: \(error.localizedDescription)")
+            return nil
+        }
+
+        // Snapshot originals into backup paths before mutating any file so failure rolls back cleanly.
+        var backups: [(original: URL, backup: URL, existed: Bool)] = []
+        let runTag = UUID().uuidString
+
+        func stageBackupAndWrite(_ bytes: Data, to targetURL: URL) throws {
+            let backupURL = targetURL.appendingPathExtension("bak.\(runTag)")
+            let existed = fileManager.fileExists(atPath: targetURL.path)
+            if existed {
+                try fileManager.copyItem(at: targetURL, to: backupURL)
+            }
+            backups.append((targetURL, backupURL, existed))
+            try atomicWrite(bytes, to: targetURL)
+        }
+
+        func rollbackAll() {
+            for entry in backups.reversed() {
+                if entry.existed {
+                    try? fileManager.removeItem(at: entry.original)
+                    try? fileManager.moveItem(at: entry.backup, to: entry.original)
+                } else {
+                    try? fileManager.removeItem(at: entry.original)
+                }
             }
         }
 
-        return (data, preview)
+        for idx in indices {
+            let dURL = dataURL(for: idx.id)
+            let pURL = previewURL(for: idx.id)
+            let mURL = metaURL(for: idx.id)
+
+            do {
+                if fileManager.fileExists(atPath: dURL.path) {
+                    let raw = try Data(contentsOf: dURL)
+                    let migrated = try migrateBlob(raw, encrypt: encrypt, using: key)
+                    try stageBackupAndWrite(migrated, to: dURL)
+                }
+                if fileManager.fileExists(atPath: pURL.path) {
+                    let raw = try Data(contentsOf: pURL)
+                    if !raw.isEmpty {
+                        let migrated = try migrateBlob(raw, encrypt: encrypt, using: key)
+                        try stageBackupAndWrite(migrated, to: pURL)
+                    }
+                }
+
+                let plainSearchText: String
+                if fileManager.fileExists(atPath: mURL.path) {
+                    let raw = try Data(contentsOf: mURL)
+                    let decrypted = try decryptBytes(raw, using: key, strict: true)
+                    guard let decoded = String(data: decrypted, encoding: .utf8) else {
+                        throw TemplatePayloadStoreError.decryptionFailed
+                    }
+                    plainSearchText = decoded
+                } else {
+                    plainSearchText = idx.searchText
+                }
+                resolvedSearchTexts[idx.id] = plainSearchText
+
+                let metaPlain = Data(plainSearchText.utf8)
+                let metaToWrite: Data = if encrypt {
+                    try encryptBytes(metaPlain, using: key)
+                } else {
+                    metaPlain
+                }
+                try stageBackupAndWrite(metaToWrite, to: mURL)
+            } catch {
+                log.error("TemplatePayloadStore: failed to migrate template \(idx.id): \(error.localizedDescription); rolling back")
+                rollbackAll()
+                return nil
+            }
+        }
+
+        for entry in backups where entry.existed {
+            try? fileManager.removeItem(at: entry.backup)
+        }
+        return resolvedSearchTexts
+    }
+
+    private func migrateBlob(_ raw: Data, encrypt: Bool, using key: SymmetricKey) throws -> Data {
+        if encrypt {
+            if raw.starts(with: Self.encryptedMagic) {
+                // Already tagged encrypted — verify decryptable with current key.
+                _ = try decryptBytes(raw, using: key, strict: true)
+                return raw
+            }
+            if let existingPlain = SecurityService.decryptWithKeySilently(raw, using: key) {
+                return try encryptBytes(existingPlain, using: key)
+            }
+            return try encryptBytes(raw, using: key)
+        } else {
+            return try decryptBytes(raw, using: key, strict: true)
+        }
     }
 
     func deletePayload(for id: UUID) {
         ioLock.lock()
         defer { ioLock.unlock() }
 
-        let d = dataURL(for: id)
-        let p = previewURL(for: id)
-        try? fileManager.removeItem(at: d)
-        try? fileManager.removeItem(at: p)
+        try? fileManager.removeItem(at: dataURL(for: id))
+        try? fileManager.removeItem(at: previewURL(for: id))
+        try? fileManager.removeItem(at: metaURL(for: id))
     }
 }
 
 enum TemplatePayloadStoreError: Error {
     case encryptionFailed
+    case decryptionFailed
+    case ioFailed
 }

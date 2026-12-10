@@ -159,3 +159,110 @@ test("a download sent before midnight and counted after the clean-up leaves no c
   assert.equal((await late.json()).reset, midnight / 1000 + 24 * 3600);
   assert.deepEqual([...entries.keys()].sort(), ["d:2026-01-02:dmg:203.0.113.8", "d:2026-01-02:dmg:203.0.113.9"]);
 });
+
+test("single-flight latest release does not leak a conditional 304 to concurrent unconditional callers", async (t) => {
+  const assetUrl = "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg";
+  const etag = '"release-4.2.0-sf"';
+  let releaseUpstream;
+  let calls = 0;
+
+  installBindings(t, async (_url, options) => {
+    calls += 1;
+    if (calls === 1) {
+      return Response.json({
+        tag_name: "v4.2.0",
+        assets: [{ name: "Deck.dmg", browser_download_url: assetUrl }],
+      }, { headers: { etag } });
+    }
+    assert.equal(new Headers(options.headers).get("If-None-Match"), etag);
+    await new Promise((resolve) => { releaseUpstream = resolve; });
+    return new Response(null, { status: 304, headers: { etag } });
+  });
+
+  // Prime the edge cache so the next concurrent revalidation hits the 304 refresh path.
+  const prime = await request(releasePath + "/latest");
+  assert.equal(prime.status, 200);
+
+  const conditionalPromise = request(releasePath + "/latest", { "If-None-Match": etag });
+  const unconditionalPromise = request(releasePath + "/latest");
+  // Wait a microtask for both requests to attach to the single-flight promise.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  releaseUpstream();
+
+  const [conditionalResp, unconditionalResp] = await Promise.all([conditionalPromise, unconditionalPromise]);
+  assert.equal(calls, 2);
+  assert.equal(conditionalResp.status, 304);
+  assert.equal(await conditionalResp.text(), "");
+  assert.equal(unconditionalResp.status, 200);
+  const body = await unconditionalResp.json();
+  assert.equal(body.tag_name, "v4.2.0");
+  assert.equal(body.assets[0].browser_download_url,
+    origin + "/gh/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg");
+});
+
+test("releases list filters out draft releases", async (t) => {
+  installBindings(t, async () => Response.json([
+    { tag_name: "v4.3.0-draft", draft: true, assets: [] },
+    {
+      tag_name: "v4.2.0",
+      draft: false,
+      assets: [{
+        name: "Deck.dmg",
+        browser_download_url: "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg",
+      }],
+    },
+  ]));
+
+  const response = await request(releasePath);
+  assert.equal(response.status, 200);
+  const items = await response.json();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].tag_name, "v4.2.0");
+});
+
+test("download redirect does not double-count against the dmg rate-limit bucket", async (t) => {
+  const seenBuckets = [];
+  const RATE_LIMITER = {
+    idFromName() { return "global"; },
+    get() {
+      return {
+        async fetch(_url, init) {
+          const payload = JSON.parse(init.body);
+          seenBuckets.push(payload.bucket);
+          return Response.json({ allowed: true });
+        },
+      };
+    },
+  };
+
+  installBindings(t, async (url) => {
+    if (String(url).startsWith("https://api.github.com/")) {
+      return Response.json({
+        tag_name: "v4.2.0",
+        assets: [{
+          name: "Deck.dmg",
+          browser_download_url: "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg",
+        }],
+      });
+    }
+    return new Response("dmg-bytes", { status: 200 });
+  });
+
+  const testEnv = { ...env, RATE_LIMITER };
+  const redirectResp = await worker.fetch(
+    new Request(origin + "/download/deck.dmg", { headers: { "CF-Connecting-IP": "203.0.113.5" } }),
+    testEnv,
+    {}
+  );
+  assert.equal(redirectResp.status, 302);
+  const location = redirectResp.headers.get("location");
+  assert.ok(location?.endsWith("/gh/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg"));
+
+  const downloadResp = await worker.fetch(
+    new Request(location, { headers: { "CF-Connecting-IP": "203.0.113.5" } }),
+    testEnv,
+    {}
+  );
+  assert.equal(downloadResp.status, 200);
+  assert.deepEqual(seenBuckets, ["dmg_redirect", "dmg"]);
+});

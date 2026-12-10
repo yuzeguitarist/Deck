@@ -135,62 +135,91 @@ extension ClipboardService {
             return
         }
 
-        if DeckUserDefaults.ignoreSensitiveContent && containsSensitiveContent() {
+        let capturingApp = getSourceApplication()
+        if containsSensitiveContent(forApp: capturingApp) {
             await log.debug("Detected sensitive content, skipping")
-            changeCount = pasteboard.changeCount
+            changeCount = currentChangeCount
             adjustPollInterval(success: true)
             return
         }
 
-        let capturingApp = getSourceApplication()
+        if let capturingApp, isIgnoredApplication(capturingApp) {
+            await log.debug("Content from ignored app: \(capturingApp.localizedName ?? "Unknown")")
+            changeCount = currentChangeCount
+            adjustPollInterval(success: true)
+            return
+        }
 
-        if let sourceApp = capturingApp {
-            let ignoredApps = DeckUserDefaults.ignoredApps
-            let shouldIgnore = ignoredApps.contains { app in
-                if let bundleId = app.bundleIdentifier,
-                   bundleId == sourceApp.bundleIdentifier {
-                    return true
-                }
-                return app.path == sourceApp.bundleURL?.path
+        let sourceApp = attributedSourceApplication(capturingApp)
+        // Re-check ignored app and sensitive window title after screenshot attribution (D-2).
+        if let sourceApp, sourceApp.processIdentifier != capturingApp?.processIdentifier {
+            if isIgnoredApplication(sourceApp) {
+                await log.debug("Attributed content from ignored app: \(sourceApp.localizedName ?? "Unknown")")
+                changeCount = currentChangeCount
+                adjustPollInterval(success: true)
+                return
             }
-
-            if shouldIgnore {
-                await log.debug("Content from ignored app: \(sourceApp.localizedName ?? "Unknown")")
-                changeCount = pasteboard.changeCount
+            if DeckUserDefaults.smartWindowTitleDetection && isSensitiveWindowTitle(for: sourceApp) {
+                await log.debug("Attributed content from sensitive window title, skipping")
+                changeCount = currentChangeCount
                 adjustPollInterval(success: true)
                 return
             }
         }
 
-        let sourceApp = attributedSourceApplication(capturingApp)
+        // Reject if the pasteboard changed while evaluating privacy filters so a new generation
+        // cannot bypass filtering via TOCTOU (CL-07).
+        guard pasteboard.changeCount == currentChangeCount else {
+            hasPendingCheckForChanges = true
+            adjustPollInterval(success: false)
+            return
+        }
 
+        var expectedSnapshotChangeCount = currentChangeCount
         if DeckUserDefaults.cleanTrackingParams {
             ClipboardLinkCleaner.clean(pasteboard, changeCount: currentChangeCount)
+            let afterClean = pasteboard.changeCount
+            if afterClean != currentChangeCount {
+                // Only accept the single generation bump written by tracking-param cleanup.
+                if afterClean == currentChangeCount + 1 {
+                    expectedSnapshotChangeCount = afterClean
+                } else {
+                    hasPendingCheckForChanges = true
+                    adjustPollInterval(success: false)
+                    return
+                }
+            }
         }
 
         guard let item = pasteboard.pasteboardItems?.first, !item.types.isEmpty else {
-            await retryUnpopulatedPasteboard(changeCount: currentChangeCount)
+            await retryUnpopulatedPasteboard(changeCount: expectedSnapshotChangeCount)
             return
         }
 
         let types = item.types.map(\.rawValue)
 
-        // Give immediate accepted-copy feedback before heavier snapshot/parsing/rule/storage work.
-        // All skip cases above have already returned, so this still matches "recorded copy"
-        // semantics while removing the user-visible delay from rich payload processing.
+        guard let snapshot = makePasteboardSnapshot(
+            sourceApp: sourceApp,
+            expectedChangeCount: expectedSnapshotChangeCount
+        ) else {
+            if pasteboard.changeCount != expectedSnapshotChangeCount {
+                hasPendingCheckForChanges = true
+                adjustPollInterval(success: false)
+            } else {
+                changeCount = expectedSnapshotChangeCount
+                adjustPollInterval(success: true)
+            }
+            return
+        }
+
+        // Give immediate accepted-copy feedback after snapshot consistency is verified.
         AppDelegate.shared?.triggerStatusBarPulse()
         if DeckUserDefaults.soundEnabled,
-           localCopyFeedbackChangeCount != pasteboard.changeCount {
+           localCopyFeedbackChangeCount != snapshot.changeCount {
             self.playSound()
         }
         localCopyFeedbackChangeCount = nil
         await log.debug("Available types: \(types)")
-
-        guard let snapshot = makePasteboardSnapshot(sourceApp: sourceApp) else {
-            changeCount = pasteboard.changeCount
-            adjustPollInterval(success: true)
-            return
-        }
 
         // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails off the UI actor.
         let (parsedPayload, representationData) = await Task.detached(priority: .userInitiated) { [snapshot] in
@@ -270,12 +299,17 @@ extension ClipboardService {
             }
         }
 
-        if DeckUserDefaults.enableLinkPreview, let url = workingItem.url {
-            // Hero images are fetched when a card is shown; while the panel is closed
-            // (or in Low Power Mode) only metadata is prefetched.
-            let includeImage = !ProcessInfo.processInfo.isLowPowerModeEnabled
-                && DeckDataStore.shared.isPanelVisibleOrPresenting
-            LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
+        // Abort commit if recording was paused or a newer generation arrived during async work (CL-07).
+        guard SensitiveContentDetector.canCommitCapture(
+            expectedChangeCount: snapshot.changeCount,
+            currentChangeCount: pasteboard.changeCount,
+            isPaused: isPaused
+        ) else {
+            if !isPaused && pasteboard.changeCount != snapshot.changeCount {
+                hasPendingCheckForChanges = true
+                adjustPollInterval(success: false)
+            }
+            return
         }
 
         DeckDataStore.shared.addParsedItemWithRules(workingItem)
@@ -289,6 +323,16 @@ extension ClipboardService {
             hasPendingCheckForChanges = true
         }
         adjustPollInterval(success: true)
+    }
+
+    private func isIgnoredApplication(_ app: NSRunningApplication) -> Bool {
+        DeckUserDefaults.ignoredApps.contains { ignored in
+            if let bundleId = ignored.bundleIdentifier,
+               bundleId == app.bundleIdentifier {
+                return true
+            }
+            return ignored.path == app.bundleURL?.path
+        }
     }
 
     private static let lineBreakRemovalBundleIds: Set<String> = [

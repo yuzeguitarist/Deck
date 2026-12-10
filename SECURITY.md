@@ -143,9 +143,10 @@ The Licensor offers no reward or other payment for reports.
 `~/Library/Application Support/Deck`, or in the storage folder that you choose. It does not encrypt the history unless you turn on Biometric
 Protection, which is off by default. With Biometric Protection on:
 
-(a) Deck encrypts the content of history items, the files in the `Blobs` folder and, in versions of Deck
+(a) Deck encrypts the content of history items, saved template payloads, the files in the `Blobs` folder and, in versions of Deck
 that offer sync, the document bodies of the local sync copy with AES-GCM and a 256-bit key kept in the
-macOS Keychain; and
+macOS Keychain. When you switch Biometric Protection on or off, Deck removes prior automatic backups and
+organization snapshots created in the previous mode; and
 
 (b) Deck asks macOS to authenticate you with Touch ID, or with your password where biometrics are not
 available, before it opens the panel and before other protected operations. After a successful check it
@@ -162,22 +163,25 @@ content, its tag, the location of its file and the location of the app that it c
 of sync, in versions of Deck that offer it, in the `Received` folder of the storage folder, and those of
 LAN sharing in its `LANReceived` folder, which Deck clears after about 30 days;
 
-(c) AI conversations, the ChatGPT sign-in file, which has owner-only file permissions, logs,
-which Deck clears after about seven days, installed plugins, downloaded updates, settings, exports that
-you make, and backups made before you turned Biometric Protection on.
+(c) AI conversations, logs (which Deck clears after about seven days), installed plugins, downloaded
+updates, settings and exports that you make. ChatGPT sign-in tokens are stored in the macOS Keychain
+(falling back to an owner-only file only if Keychain storage is unavailable). Script plugins run inside
+an App-Sandboxed helper process (`DeckPluginRunner`) without direct filesystem or network access; any
+HTTP requests a user-approved plugin makes are proxied by Deck with private-network blocking.
 
 FileVault protects all of these at rest on a volume where it is turned on.
 
 9.3 **Sharing.**
 
-(a) When you connect over LAN by entering an address, Deck sends items to that address over TCP without
-TLS. It encrypts the content of an item while Biometric Protection is on. Otherwise the content travels
-unencrypted.
+(a) Starting in Deck 1.4.8, LAN sharing uses an end-to-end authenticated and encrypted protocol (v3)
+that is incompatible with 1.4.7 and earlier. When you connect over LAN by entering an address, both
+devices mutually authenticate with a pre-shared key and encrypt all transferred items, metadata and
+file archives with per-session directional AES-GCM keys.
 
-(b) macOS encrypts the connection to a device found on the network. After the devices have verified
-each other, Deck can also encrypt the content of items other than files. The search text that
-accompanies an item can contain the whole text that was copied. That text, files and the other details
-that accompany an item rely on the encryption of the connection by macOS.
+(b) For devices discovered on the local network, macOS encrypts the underlying transport and Deck
+additionally pins each peer's Ed25519 identity key, verifies pairing with ephemeral X25519 key
+agreement and a short-lived one-time code, and encrypts transferred items, search text, group metadata
+and file archives in an application-layer AES-GCM envelope.
 
 (c) AI features, link previews, sync (in versions of Deck that offer it), plugins that you allowed to
 use the network, and MCP clients can send data from your Mac, as the [Privacy Policy](legal/PRIVACY.md)
@@ -192,8 +196,9 @@ describes.
 (`brew install --cask yuzeguitarist-deck`).
 
 10.2 To check a downloaded disk image, compare its SHA-256 checksum with the `SHA256SUMS` file of the
-same release. With its default settings, macOS checks the Developer ID signature and the notarization
-when you first open a downloaded app.
+same release. Official releases also publish an Ed25519 signature (`Deck.dmg.sig`) verified by Deck's
+built-in updater alongside Apple Developer ID Team ID and Bundle ID pinning. With its default settings,
+macOS also checks the Developer ID signature and the notarization when you first open a downloaded app.
 
 10.3 Keep Deck up to date.
 

@@ -43,25 +43,37 @@ extension DeckSQLManager {
 
     /// Points file clips at the copies of their files from other devices, after the storage folder was copied from
     /// `oldStorage` to `newStorage`. It works on the copied database file before the history opens it.
-    static func moveReceivedPaths(inDatabaseAt path: String, from oldStorage: String, to newStorage: String) {
+    @discardableResult
+    static func moveReceivedPaths(inDatabaseAt path: String, from oldStorage: String, to newStorage: String) -> Bool {
         do {
             let db = try Connection(path)
             let table = Table("ClipboardHistory")
-            try db.transaction {
+            try db.transaction(.immediate) {
                 let rows = Array(try db.prepare(table.select(Col.id, Col.data, Col.isEncrypted).filter(Col.type == PasteboardType.fileURL.rawValue)))
                 for row in rows {
                     let (id, isEncrypted, stored) = (try row.get(Col.id), try row.get(Col.isEncrypted), try row.get(Col.data))
-                    guard let data = isEncrypted ? SecurityService.shared.decryptSilently(stored) : stored else { continue }
+                    if stored.isEmpty { continue }
+                    guard let data = isEncrypted ? SecurityService.shared.decryptSilently(stored) : stored else {
+                        throw NSError(domain: "DeckSQL", code: -33, userInfo: [
+                            NSLocalizedDescriptionKey: "Unable to decrypt file path row \(id) during storage migration"
+                        ])
+                    }
                     let paths = ClipboardItem.parseClipboardFilePaths(String(decoding: data, as: UTF8.self)).map(ClipboardItem.normalizeFilePath)
                     let moved = paths.map { ReceivedFiles.moved($0, from: oldStorage, to: newStorage) }
                     guard moved.contains(where: { $0 != nil }) else { continue }
                     let text = Data(zip(paths, moved).map { $1 ?? $0 }.joined(separator: "\n").utf8)
-                    guard let new = isEncrypted ? SecurityService.shared.encrypt(text) : text else { continue }
+                    guard let new = isEncrypted ? SecurityService.shared.encrypt(text) : text else {
+                        throw NSError(domain: "DeckSQL", code: -34, userInfo: [
+                            NSLocalizedDescriptionKey: "Unable to re-encrypt file path row \(id) during storage migration"
+                        ])
+                    }
                     try db.run(table.filter(Col.id == id).update(Col.data <- new))
                 }
             }
+            return true
         } catch {
             log.error("Failed to move the paths of received files: \(error)")
+            return false
         }
     }
 

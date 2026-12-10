@@ -175,8 +175,8 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if error != nil {
-                self.sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-                self.finish(.failed("the callback was not received"))
+                // Close only this connection; never abort an active sign-in due to local noise (D18).
+                connection.cancel()
                 return
             }
 
@@ -187,11 +187,14 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
 
             if current.count > 64 * 1024 {
                 self.sendResponse(on: connection, status: "413 Payload Too Large", body: "Too Large")
-                self.finish(.failed("the callback is too large"))
                 return
             }
 
             if current.range(of: Data("\r\n\r\n".utf8)) != nil || isComplete {
+                if current.isEmpty {
+                    connection.cancel()
+                    return
+                }
                 self.handleRequestData(current, connection: connection)
                 return
             }
@@ -200,74 +203,28 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
     }
 
     private func handleRequestData(_ data: Data, connection: NWConnection) {
-        guard let request = String(data: data, encoding: .utf8),
-              let requestLine = request.components(separatedBy: "\r\n").first,
-              !requestLine.isEmpty else {
-            sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("the callback is malformed"))
-            return
-        }
-
-        let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2 else {
-            sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("the callback is malformed"))
-            return
-        }
-
-        let rawPath = String(parts[1])
-        guard let url = URL(string: "http://localhost\(rawPath)"),
-              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            sendResponse(on: connection, status: "400 Bad Request", body: "Bad Request")
-            finish(.failed("the parameters of the callback are malformed"))
-            return
-        }
-
-        switch components.path {
-        case "/cancel":
+        let decision = OAuthCallbackValidator.evaluate(requestData: data, expectedState: expectedState)
+        switch decision {
+        case .rejectConnection(let status, let body, let htmlFailure):
+            if htmlFailure {
+                sendResponse(
+                    on: connection,
+                    status: status,
+                    contentType: "text/html; charset=utf-8",
+                    body: statusPageHTML(for: .failed)
+                )
+            } else {
+                sendResponse(on: connection, status: status, body: body)
+            }
+        case .completeWithProviderError(let error):
             sendResponse(
                 on: connection,
-                status: "200 OK",
+                status: "400 Bad Request",
                 contentType: "text/html; charset=utf-8",
-                body: statusPageHTML(for: .cancelled)
+                body: statusPageHTML(for: .failed)
             )
-            finish(.cancelled)
-        case "/auth/callback":
-            var query: [String: String] = [:]
-            for item in components.queryItems ?? [] {
-                // Match codex-rs: for duplicate keys the last value wins
-                query[item.name] = item.value ?? ""
-            }
-            guard query["state"] == expectedState else {
-                sendResponse(
-                    on: connection,
-                    status: "400 Bad Request",
-                    contentType: "text/html; charset=utf-8",
-                    body: statusPageHTML(for: .failed)
-                )
-                finish(.failed("the state does not match"))
-                return
-            }
-            if let error = query["error"], !error.isEmpty {
-                sendResponse(
-                    on: connection,
-                    status: "400 Bad Request",
-                    contentType: "text/html; charset=utf-8",
-                    body: statusPageHTML(for: .failed)
-                )
-                finish(.failed(error))
-                return
-            }
-            guard let code = query["code"], !code.isEmpty else {
-                sendResponse(
-                    on: connection,
-                    status: "400 Bad Request",
-                    contentType: "text/html; charset=utf-8",
-                    body: statusPageHTML(for: .failed)
-                )
-                finish(.failed("no authorization code"))
-                return
-            }
+            finish(.failed(error))
+        case .completeWithCode(let code):
             sendResponse(
                 on: connection,
                 status: "200 OK",
@@ -275,8 +232,6 @@ nonisolated final class OAuthCallbackServer: @unchecked Sendable {
                 body: statusPageHTML(for: .success)
             )
             finish(.code(code))
-        default:
-            sendResponse(on: connection, status: "404 Not Found", body: "Not Found")
         }
     }
 

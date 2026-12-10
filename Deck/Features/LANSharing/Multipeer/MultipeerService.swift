@@ -13,8 +13,13 @@ final class MultipeerService: NSObject {
     static let shared = MultipeerService()
 
     private let serviceType = "deck-share"
-    let currentProtocolVersion = 2
-    let minimumSupportedProtocolVersion = 1
+    let currentProtocolVersion = LANProtocolV3.multipeerProtocolVersion
+    let minimumSupportedProtocolVersion = LANProtocolV3.multipeerMinimumSupportedVersion
+    /// Persistent Ed25519 identity keypair for this Mac (stored in Keychain) (N03 / D05).
+    @ObservationIgnored lazy var localIdentityPrivateKey: Curve25519.Signing.PrivateKey = Self.loadOrCreateIdentityKey()
+    var localIdentityPublicKeyRaw: Data {
+        localIdentityPrivateKey.publicKey.rawRepresentation
+    }
     var peerID: MCPeerID?
     /// Keep the Bonjour advertiser/browser lightweight while idle. `MCSession`
     /// owns the hot gcksession send/recv workers, so create it only when an
@@ -95,11 +100,105 @@ final class MultipeerService: NSObject {
     let idleSuspensionUserIdleThreshold: TimeInterval = 8.0
     let minimumIdleSuspensionDelayNanoseconds: UInt64 = 1_000_000_000
 
+    struct OutgoingPairingState {
+        let peer: PeerDevice
+        let ephemeralPrivateKey: Curve25519.KeyAgreement.PrivateKey
+        let senderNonce: Data
+        let senderCommit: Data
+        var peerEphemeralPublicKey: Data?
+        var peerNonce: Data?
+        var peerIdentityPublicKey: Data?
+        var expectedSASCode: String?
+        var hasSubmittedLocalCode: Bool = false
+        var senderConfirmTag: Data?
+        var expectedReceiverTag: Data?
+        var transcriptHash: Data?
+        var derivedSessionKeys: LANProtocolV3.MultipeerSessionKeys?
+    }
+
+    struct IncomingPairingState {
+        let peerID: MCPeerID
+        let senderCommit: Data
+        let senderIdentityPublicKey: Data
+        let ephemeralPrivateKey: Curve25519.KeyAgreement.PrivateKey
+        let receiverNonce: Data
+        var senderEphemeralPublicKey: Data?
+        var senderNonce: Data?
+        var pairingCode: String?
+        var expectedSenderTag: Data?
+        var receiverConfirmTag: Data?
+        var transcriptHash: Data?
+        var derivedSessionKeys: LANProtocolV3.MultipeerSessionKeys?
+    }
+
+    /// Thread-safe per-session send/receive envelope sequence and resource transfer replay tracker.
+    nonisolated final class ReplayTracker: @unchecked Sendable {
+        private static let maxSeenResourcesPerSession = 10_000
+        private let lock = NSLock()
+        private var sendSequences: [Data: UInt32] = [:]
+        private var lastReceivedSequences: [Data: UInt32] = [:]
+        private var seenResourceTransfers: [Data: Set<String>] = [:]
+
+        func reset(sessionId: Data) {
+            lock.lock()
+            sendSequences.removeValue(forKey: sessionId)
+            lastReceivedSequences.removeValue(forKey: sessionId)
+            seenResourceTransfers.removeValue(forKey: sessionId)
+            lock.unlock()
+        }
+
+        func clearAll() {
+            lock.lock()
+            sendSequences.removeAll()
+            lastReceivedSequences.removeAll()
+            seenResourceTransfers.removeAll()
+            lock.unlock()
+        }
+
+        func nextSendSequence(for sessionId: Data) -> UInt32? {
+            lock.lock()
+            defer { lock.unlock() }
+            let current = sendSequences[sessionId] ?? 0
+            guard current < UInt32.max else { return nil }
+            let next = current + 1
+            sendSequences[sessionId] = next
+            return next
+        }
+
+        func acceptReceiveSequence(_ sequence: UInt32, for sessionId: Data) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let last = lastReceivedSequences[sessionId] ?? 0
+            guard sequence > last else { return false }
+            lastReceivedSequences[sessionId] = sequence
+            return true
+        }
+
+        func acceptResourceTransfer(_ transferId: String, for sessionId: Data) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            var seen = seenResourceTransfers[sessionId] ?? []
+            guard !seen.contains(transferId), seen.count < Self.maxSeenResourcesPerSession else {
+                return false
+            }
+            seen.insert(transferId)
+            seenResourceTransfers[sessionId] = seen
+            return true
+        }
+    }
+
     var pendingVerification: PeerDevice?
-    var totpGenerator: TOTPGenerator?
+    var outgoingPairing: OutgoingPairingState?
+    var incomingPairing: IncomingPairingState?
     var isWaitingForCode = false
     var activeVerificationPeerID: MCPeerID?
     var waitingCodePeerID: MCPeerID?
+    /// Peers whose Ed25519 identity has been cryptographically verified in the current session.
+    var verifiedIdentityPublicKeys: [MCPeerID: Data] = [:]
+    /// Pending post-connect Ed25519 identity challenges for non-security-mode or freshly accepted peers.
+    var pendingIdentityChallenges: [MCPeerID: (nonce: Data, expectedPublicKey: Data?)] = [:]
+    /// Recently accepted signed invitation nonces to prevent replay within the timestamp window.
+    var seenInviteNonces: [Data: Date] = [:]
     var activeOutgoingSends = 0
     /// Counts incoming delegate payloads queued before their MainActor task acquires `UnfinishedWork`.
     nonisolated let inFlightIncomingData = OSAllocatedUnfairLock(initialState: 0)
@@ -108,12 +207,12 @@ final class MultipeerService: NSObject {
         activeOutgoingSends > 0 || inFlightIncomingData.withLock { $0 > 0 }
             || !pendingReceivedResources.isEmpty || !incomingResourceManifests.isEmpty
             || pendingInvitation != nil || pendingVerification != nil || activeVerificationPeerID != nil
-            || waitingCodePeerID != nil
+            || waitingCodePeerID != nil || outgoingPairing != nil || incomingPairing != nil
     }
 
     var currentTOTPCode: String? {
-        guard isWaitingForCode, let generator = totpGenerator else { return nil }
-        return generator.currentCode
+        guard isWaitingForCode else { return nil }
+        return incomingPairing?.pairingCode
     }
     var verificationTimeoutTask: Task<Void, Never>?
     let verificationTimeout: TimeInterval = 60  // 60-second timeout
@@ -130,8 +229,10 @@ final class MultipeerService: NSObject {
     var onVerificationFailed: (() -> Void)?
     var onInvitationReceived: ((PendingInvitation) -> Void)?  // Incoming connection invitation awaiting user confirmation
 
-    // Shared key (established after TOTP verification)
-    var sharedKeys: [MCPeerID: SymmetricKey] = [:]
+    // Directional session keys established after Commit-then-Reveal X25519 SAS verification (N02 / D06 / N23).
+    var peerSessionKeys: [MCPeerID: LANProtocolV3.MultipeerSessionKeys] = [:]
+    nonisolated let replayTracker = ReplayTracker()
+    @ObservationIgnored private var securityModeObserver: NSObjectProtocol?
 
     // Continuation waiting for verification
     var verificationContinuation: CheckedContinuation<Bool, Never>?
@@ -139,6 +240,26 @@ final class MultipeerService: NSObject {
     private override init() {
         super.init()
         loadRememberedPeers()
+        securityModeObserver = NotificationCenter.default.addObserver(
+            forName: .deckSecurityModeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSecurityModeDidChange()
+            }
+        }
+    }
+
+    private func handleSecurityModeDidChange() {
+        cancelVerification()
+        if isRunning {
+            log.info("MultipeerService: Security Mode changed; disconnecting active sessions and refreshing discovery")
+            restart()
+        } else {
+            tearDownNetworkingStack(preservePeerIdentity: true)
+            clearTransientPeerState()
+        }
     }
 
     /// Local IP address list (only RFC1918 addresses usable as LAN endpoints are shown)
@@ -343,7 +464,11 @@ final class MultipeerService: NSObject {
         peerMetadata.removeAll()
         connectingPeers.removeAll()
         rejectedPeersRetryAt.removeAll()
-        sharedKeys.removeAll()
+        peerSessionKeys.removeAll()
+        replayTracker.clearAll()
+        verifiedIdentityPublicKeys.removeAll()
+        pendingIdentityChallenges.removeAll()
+        seenInviteNonces.removeAll()
     }
 
     func connectedPeersMenuSnapshot() -> [PeerDevice] {

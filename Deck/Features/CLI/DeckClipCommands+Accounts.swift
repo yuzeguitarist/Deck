@@ -10,25 +10,31 @@ import Foundation
 extension DeckClipCommands {
     static let accounts: [String: Command] = [
         "ai.state": { _ in
+            try await requireHistoryAccess()
             AIAccountStore.shared.refreshAll()
             return state()
         },
         "ai.watch": watch,
         "ai.select": { request in
+            try await requireHistoryAccess()
             AIAccountStore.shared.select(try choice(request) ?? AIAccountStore.shared.selection)
             return state()
         },
         "ai.permissions": { request in
             let mode = try request.requiredString("mode")
             guard let permissions = AIPermissionMode(rawValue: mode) else { throw DeckClipRefusal.badRequest("mode must be ask, auto or full") }
+            // Elevating AI permissions (especially to full autonomy) requires authentication in Security Mode (CLI-16).
+            try await requireHistoryAccess(allowCached: permissions != .full)
             DeckUserDefaults.aiPermissionMode = permissions
             return state()
         },
         "ai.refresh": { _ in
+            try await requireHistoryAccess()
             AIAccountStore.shared.refreshAll(forceModels: true)
             return state()
         },
         "ai.remove": { request in
+            try await requireHistoryAccess()
             AIAccountStore.shared.remove(try provider(request))
             return state()
         },
@@ -123,6 +129,7 @@ extension DeckClipCommands {
 
     /// The state now and after every change, wherever it was made.
     private static func watch(_ request: DeckClipRequest) async throws -> [String: Any] {
+        try await requireHistoryAccess()
         let store = AIAccountStore.shared
         store.refreshAll()
         request.event("state", state())
@@ -206,6 +213,7 @@ extension DeckClipCommands {
     /// ChatGPT signs in in the browser, while this request waits. The other plans sign in with their
     /// own command, which deckclip runs in its terminal before asking again.
     private static func signIn(_ request: DeckClipRequest) async throws -> [String: Any] {
+        try await requireHistoryAccess()
         let provider = try provider(request)
         let store = AIAccountStore.shared
         if provider == .chatgpt {
@@ -234,6 +242,7 @@ extension DeckClipCommands {
     }
 
     private static func saveKey(_ request: DeckClipRequest) async throws -> [String: Any] {
+        try await requireHistoryAccess()
         let provider = try provider(request)
         guard provider.isAPIKey || provider == .ollama else {
             throw DeckClipRefusal.badRequest(NSLocalizedString("此账户需要登录，不使用 API 密钥。", comment: "DeckClip: the account signs in, it has no API key"))

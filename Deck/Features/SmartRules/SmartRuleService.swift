@@ -273,10 +273,13 @@ final class SmartRuleService {
         if actions.contains(where: { if case .ignore = $0 { return true }; return false }) {
             return
         }
+        let isSensitiveItem = item.tagId == 999
+            || actions.contains(where: { if case .markSensitive = $0 { return true }; return false })
         for action in actions {
             switch action {
             case .addTag(let tagName):
-                if let tag = ensureTagExists(name: tagName),
+                if !isSensitiveItem,
+                   let tag = ensureTagExists(name: tagName),
                    let itemId = item.id {
                     UnfinishedWork.begin()
                     Task {
@@ -295,7 +298,7 @@ final class SmartRuleService {
                 }
                 
             case .autoDelete(let minutes):
-                if item.tagId != -1 {
+                if item.tagId != -1 && item.tagId != 999 {
                     log.debug("Auto-delete skipped for tagged item: id=\(item.id ?? -1), tagId=\(item.tagId)")
                     break
                 }
@@ -310,6 +313,10 @@ final class SmartRuleService {
                 log.debug("Transform '\(typeName)' already applied before saving")
 
             case .aiPrompt(let prompt):
+                if isSensitiveItem {
+                    log.warn("Smart Rule AI action skipped for sensitive item: item_id=\(item.id ?? -1)")
+                    break
+                }
                 let normalizedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !normalizedPrompt.isEmpty else {
                     log.warn("Smart Rule AI action skipped: prompt is empty")
@@ -480,16 +487,56 @@ final class SmartRuleService {
         return file.rules
     }
 
-    /// Adds imported rules (new UUIDs are generated to avoid conflicts)
+    /// Builds a detailed human-readable summary of imported rules (conditions, actions, AI prompts,
+    /// and outbound/network warnings) so users can review everything before importing (D11).
+    func importConfirmationDetails(for importedRules: [SmartRule]) -> (message: String, hasHighRiskAction: Bool) {
+        var blocks: [String] = []
+        var hasHighRisk = false
+
+        for rule in importedRules {
+            let preview = makeApprovalPreview(for: rule)
+            if preview.containsAIAutomation || preview.containsNetworkPlugin {
+                hasHighRisk = true
+            }
+            var lines: [String] = ["• \(rule.name)"]
+            if !preview.conditions.isEmpty {
+                let condText = preview.conditions.map(\.title).joined(separator: "; ")
+                lines.append("  \(NSLocalizedString("条件", comment: "AI approval: conditions of a smart rule")): \(condText)")
+            }
+            if !preview.actions.isEmpty {
+                let actionText = preview.actions.map { row -> String in
+                    if let detail = row.detail, !detail.isEmpty {
+                        let snippet = detail.count > 160 ? String(detail.prefix(160)) + "…" : detail
+                        return "\(row.title) (\(snippet))"
+                    }
+                    return row.title
+                }.joined(separator: "; ")
+                lines.append("  \(NSLocalizedString("动作", comment: "AI approval: actions of a smart rule")): \(actionText)")
+            }
+            for warning in preview.warnings {
+                lines.append("  ⚠ \(warning.title)")
+            }
+            blocks.append(lines.joined(separator: "\n"))
+        }
+
+        let disabledNotice = NSLocalizedString(
+            "为保障安全，导入的规则将默认处于关闭状态。你可以在“智能规则”设置中检查后再启用。",
+            comment: "Smart rule import safety note: imported rules start disabled"
+        )
+        return (blocks.joined(separator: "\n\n") + "\n\n" + disabledNotice, hasHighRisk)
+    }
+
+    /// Adds imported rules (new UUIDs are generated to avoid conflicts; always disabled by default for safety, D11).
     func addImportedRules(_ importedRules: [SmartRule]) {
         for var rule in importedRules {
             rule.id = UUID()
+            rule.isEnabled = false
             rule.createdAt = Date()
             rules.append(rule)
         }
         rebuildRuleEvaluationCache()
         saveRules()
-        log.info("Imported \(importedRules.count) rules")
+        log.info("Imported \(importedRules.count) rules (disabled by default)")
     }
 
     func generateShareURL(for rule: SmartRule, author: String? = nil) -> URL? {

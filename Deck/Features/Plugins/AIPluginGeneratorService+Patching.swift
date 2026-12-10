@@ -93,6 +93,8 @@ extension AIPluginGeneratorService {
             let applied = try applyPatchOperations(draft.operations, to: pluginDirectory, fileManager: fileManager)
 
             try validatePatchedPlugin(at: pluginDirectory)
+            // Patched script code must be explicitly re-authorized before using the network (D03 / CLI-04).
+            ScriptPluginService.shared.revokeNetworkPermission(for: draft.pluginId)
             ScriptPluginService.shared.reloadPlugins()
 
             return AIPluginPatchResult(

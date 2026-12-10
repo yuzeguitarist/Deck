@@ -403,6 +403,11 @@ extension MultipeerService {
             return
         }
 
+        guard peer.isProtocolCompatible else {
+            log.warn("Skipping connection to incompatible peer \(peer.displayName): requires Deck 1.4.8+ (protocol v3)")
+            return
+        }
+
         log.info("Initiating connection to \(peer.displayName)")
 
         cancelPendingAutoReconnect(for: peer.id)
@@ -413,7 +418,7 @@ extension MultipeerService {
             connectingPeers.remove(peer.id)
             return
         }
-        browser.invitePeer(peer.id, to: session, withContext: makeInvitationContext(), timeout: 30)
+        browser.invitePeer(peer.id, to: session, withContext: makeInvitationContext(for: peer.id), timeout: 30)
     }
 
     /// Manually retries connecting to a specific device
@@ -438,6 +443,11 @@ extension MultipeerService {
             return
         }
 
+        guard peer.isProtocolCompatible else {
+            log.warn("Skipping retry to incompatible peer \(peer.displayName): requires Deck 1.4.8+ (protocol v3)")
+            return
+        }
+
         log.info("Retrying connection to \(peer.displayName)")
 
         cancelPendingAutoReconnect(for: peer.id)
@@ -448,7 +458,7 @@ extension MultipeerService {
             connectingPeers.remove(peer.id)
             return
         }
-        browser.invitePeer(peer.id, to: session, withContext: makeInvitationContext(), timeout: 30)
+        browser.invitePeer(peer.id, to: session, withContext: makeInvitationContext(for: peer.id), timeout: 30)
     }
 }
 
@@ -467,8 +477,16 @@ extension MultipeerService: MCNearbyServiceAdvertiserDelegate {
                 return
             }
 
-            let inboundMetadata = parsePeerMetadata(from: context)
+            let rawContext = parseRawContextDictionary(from: context)
+            let inboundMetadata = parsePeerMetadata(from: rawContext)
             peerMetadata[peerID] = mergedMetadata(peerMetadata[peerID], with: inboundMetadata)
+
+            let peerCompatibility = compatibility(for: peerMetadata[peerID])
+            guard peerCompatibility.isCompatible else {
+                log.warn("Rejected incompatible LAN Sharing peer \(peerID.displayName) (protocol v\(peerCompatibility.remoteProtocolVersion); Deck 1.4.8+ requires v\(currentProtocolVersion))")
+                invitationHandlerBox.value(false, nil)
+                return
+            }
 
             // Already connected: accept directly (handles reconnects)
             if connectedPeers.contains(where: { $0.id == peerID }) {
@@ -481,13 +499,12 @@ extension MultipeerService: MCNearbyServiceAdvertiserDelegate {
                 return
             }
 
-            if shouldAutoReconnect(to: peerID, metadata: peerMetadata[peerID]) {
-                let peerCompatibility = compatibility(for: peerMetadata[peerID])
+            // Auto-accept ONLY after verifying a fresh Ed25519 signature from a pinned remembered peer (N03 / D05).
+            if let verifiedKey = verifyRememberedInvitation(rawContext: rawContext, metadata: peerMetadata[peerID]) {
                 if let session = ensureSession() {
+                    verifiedIdentityPublicKeys[peerID] = verifiedKey
                     invitationHandlerBox.value(true, session)
-                    log.info(
-                        "Auto-accepted remembered peer \(peerID.displayName) (protocol v\(peerCompatibility.remoteProtocolVersion)\(peerCompatibility.usesLegacyFallback ? ", legacy fallback" : ""))"
-                    )
+                    log.info("Auto-accepted cryptographically verified remembered peer \(peerID.displayName) (protocol v\(peerCompatibility.remoteProtocolVersion))")
                 } else {
                     invitationHandlerBox.value(false, nil)
                     log.warn("Rejected auto-accepted invitation from \(peerID.displayName): session unavailable")
@@ -515,11 +532,13 @@ extension MultipeerService: MCNearbyServiceAdvertiserDelegate {
 
             if let existingIndex = discoveredPeers.firstIndex(where: { $0.id == peerID }) {
                 discoveredPeers[existingIndex].isSecurityModeEnabled = peerMetadata[peerID]?.isSecurityModeEnabled ?? false
+                discoveredPeers[existingIndex].isProtocolCompatible = true
             } else {
                 discoveredPeers.append(
                     PeerDevice(
                         id: peerID,
-                        isSecurityModeEnabled: peerMetadata[peerID]?.isSecurityModeEnabled ?? false
+                        isSecurityModeEnabled: peerMetadata[peerID]?.isSecurityModeEnabled ?? false,
+                        isProtocolCompatible: true
                     )
                 )
             }
@@ -564,9 +583,11 @@ extension MultipeerService: MCNearbyServiceBrowserDelegate {
                 }
             }
 
+            let peerCompatibility = compatibility(for: metadata)
             let device = PeerDevice(
                 id: peerID,
-                isSecurityModeEnabled: metadata?.isSecurityModeEnabled ?? false
+                isSecurityModeEnabled: metadata?.isSecurityModeEnabled ?? false,
+                isProtocolCompatible: peerCompatibility.isCompatible
             )
 
             if let existingIndex = discoveredPeers.firstIndex(where: { $0.id == peerID }) {
@@ -575,9 +596,8 @@ extension MultipeerService: MCNearbyServiceBrowserDelegate {
                 discoveredPeers.append(device)
             }
 
-            let peerCompatibility = compatibility(for: metadata)
             log.info(
-                "Discovered peer: \(peerID.displayName) (security mode: \(device.isSecurityModeEnabled), protocol v\(peerCompatibility.remoteProtocolVersion)\(peerCompatibility.usesLegacyFallback ? ", legacy fallback" : ""))"
+                "Discovered peer: \(peerID.displayName) (security mode: \(device.isSecurityModeEnabled), protocol v\(peerCompatibility.remoteProtocolVersion), compatible: \(peerCompatibility.isCompatible))"
             )
 
             scheduleAutoReconnectIfNeeded(for: device, metadata: metadata)

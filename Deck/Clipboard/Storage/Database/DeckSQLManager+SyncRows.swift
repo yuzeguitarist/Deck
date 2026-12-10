@@ -14,7 +14,7 @@ extension DeckSQLManager {
 
     private nonisolated static let recordColumns: [any Expressible] = [
         Col.id, Col.uniqueId, Col.type, Col.itemType, Col.ts, Col.appPath, Col.appName, Col.customTitle, Col.searchText, Col.length,
-        Col.tagId, Col.isTemporary, Col.isEncrypted, Col.hasClipboardRepresentations, filePaths
+        Col.tagId, Col.isTemporary, Col.isEncrypted, Col.hasClipboardRepresentations, Col.receivedFromLan, filePaths
     ]
 
     @concurrent nonisolated func historyRecords(_ uniqueIds: [String]) async throws -> [HistoryRecord] {
@@ -72,7 +72,7 @@ extension DeckSQLManager {
         if let path = try row.get(Col.blobPath) {
             if let data = BlobStorage.loadForBackgroundThumbnail(path: path) { return ClipPayload(data: data, archive: archive) }
             let now = try await syncRows([uniqueId], columns: [Col.uniqueId, Col.blobPath]).first?.get(Col.blobPath)
-            if await encryptionMigrationInProgress || now != path { throw SyncError.locked }
+            if encryptionMigrationInProgress || now != path { throw SyncError.locked }
             return nil
         }
         return ClipPayload(data: try open(try row.get(Col.data)), archive: archive)
@@ -128,7 +128,8 @@ extension DeckSQLManager {
                 title: try open(try row.get(Col.customTitle) ?? ""), text: try open(try row.get(Col.searchText)),
                 length: try row.get(Col.length), tagId: try row.get(Col.tagId), isTemporary: try row.get(Col.isTemporary),
                 hasArchive: try row.get(Col.hasClipboardRepresentations),
-                isReceived: paths.count == 1 && received.isFile(ClipboardItem.normalizeFilePath(paths[0]), of: uniqueId))
+                isReceived: paths.count == 1 && received.isFile(ClipboardItem.normalizeFilePath(paths[0]), of: uniqueId),
+                receivedFromLAN: (try? row.get(Col.receivedFromLan)) ?? false)
         }
     }
 

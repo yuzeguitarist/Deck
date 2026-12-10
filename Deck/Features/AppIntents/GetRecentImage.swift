@@ -9,6 +9,7 @@ struct GetRecentImage: AppIntent {
     
     @MainActor
     func perform() async throws -> some ReturnsValue<IntentFile?> {
+        try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.fetchRecent(count: 1, typeFilter: ["image"])
         guard let item = items.first else {
             return .result(value: nil)

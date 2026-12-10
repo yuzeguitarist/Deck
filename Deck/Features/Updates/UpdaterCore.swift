@@ -175,7 +175,8 @@ enum UpdaterCore {
         }
 
         guard let releaseURL = URL(string: best.release.htmlURL),
-              let downloadURL = URL(string: best.dmg.browserDownloadURL) else {
+              let downloadURL = URL(string: best.dmg.browserDownloadURL),
+              downloadURL.scheme?.lowercased() == "https" else {
             throw UpdateError.invalidReleaseURL
         }
 
@@ -190,12 +191,16 @@ enum UpdaterCore {
         }
 
         let versionTag = normalizedVersionPrefix(from: best.release.tagName) ?? best.version.description
+        let sigURL = selectSignatureAsset(from: best.release.assets, forDMGName: safeAssetName)
+            .flatMap { URL(string: $0.browserDownloadURL) }
+            .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
 
         return UpdateInfo(
             version: best.version,
             tag: best.release.tagName,
             releasePageURL: releaseURL,
             downloadURL: downloadURL,
+            signatureDownloadURL: sigURL,
             releaseNotes: best.release.body,
             publishedAt: best.release.publishedAt,
             assetName: safeAssetName,
@@ -247,7 +252,8 @@ enum UpdaterCore {
         }
 
         guard let releaseURL = URL(string: latest.htmlURL),
-              let downloadURL = URL(string: dmg.browserDownloadURL) else {
+              let downloadURL = URL(string: dmg.browserDownloadURL),
+              downloadURL.scheme?.lowercased() == "https" else {
             throw UpdateError.invalidReleaseURL
         }
 
@@ -260,12 +266,16 @@ enum UpdaterCore {
         }
 
         let versionTag = normalizedVersionPrefix(from: latest.tagName) ?? ver.description
+        let sigURL = selectSignatureAsset(from: latest.assets, forDMGName: safeAssetName)
+            .flatMap { URL(string: $0.browserDownloadURL) }
+            .flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil }
 
         return UpdateInfo(
             version: ver,
             tag: latest.tagName,
             releasePageURL: releaseURL,
             downloadURL: downloadURL,
+            signatureDownloadURL: sigURL,
             releaseNotes: latest.body,
             publishedAt: latest.publishedAt,
             assetName: safeAssetName,
@@ -342,13 +352,16 @@ enum UpdaterCore {
         return assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
     }
 
+    private static func selectSignatureAsset(from assets: [GitHubAsset], forDMGName dmgName: String) -> GitHubAsset? {
+        let expected = "\(dmgName).sig"
+        return assets.first(where: { $0.name.caseInsensitiveCompare(expected) == .orderedSame })
+    }
+
     // MARK: Install Plan
 
-    struct InstallPlan {
-        let workDir: URL
-        let scriptURL: URL
-        let arguments: [String]
-        let requiresAdmin: Bool
+    enum InstallPlan: Sendable {
+        case automatic(workDir: URL, scriptURL: URL, arguments: [String])
+        case manualDMG(workDir: URL, dmgURL: URL)
     }
 
     struct ReleaseHashInfo: Sendable {
@@ -361,21 +374,64 @@ enum UpdaterCore {
     static func downloadAndPrepareInstallPlan(
         for update: UpdateInfo,
         downloadURLOverride: URL? = nil,
-        progress: (@Sendable (Double) -> Void)? = nil,
-        enforceCodeSign: Bool = true
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> InstallPlan {
+        let localVersion = try localAppVersion()
+        guard update.version > localVersion else {
+            throw UpdateError.updateDowngradeBlocked(current: localVersion.description, candidate: update.versionString)
+        }
+        guard let signatureURL = update.signatureDownloadURL else {
+            throw UpdateError.missingReleaseSignature(update.versionString)
+        }
+
         let workDir = try makeWorkDir(version: update.versionString)
+        var keepWorkDir = false
+        defer {
+            if !keepWorkDir {
+                try? FileManager.default.removeItem(at: workDir)
+            }
+        }
+
         guard let safeAssetName = normalizedDMGAssetName(update.assetName) else {
             throw UpdateError.invalidAssetName(update.assetName)
         }
         let dmgURL = workDir.appendingPathComponent(safeAssetName, isDirectory: false)
+        let sigURL = workDir.appendingPathComponent("\(safeAssetName).sig", isDirectory: false)
 
-        try await downloadFile(from: downloadURLOverride ?? update.downloadURL, to: dmgURL, progress: progress)
+        try await downloadFile(
+            from: signatureURL,
+            to: sigURL,
+            expectedSize: nil,
+            maxBytes: maxSignatureDownloadBytes,
+            progress: nil
+        )
+        try await downloadFile(
+            from: downloadURLOverride ?? update.downloadURL,
+            to: dmgURL,
+            expectedSize: update.assetSize,
+            maxBytes: maxDMGDownloadBytes,
+            progress: progress
+        )
         try verifyDownloadedDMGIntegrity(
             dmgURL: dmgURL,
             expectedSHA256: update.assetSHA256,
             expectedSize: update.assetSize
         )
+
+        let actualSize = fileSize(at: dmgURL)
+        let actualSHA256 = try fileSHA256Hex(at: dmgURL)
+        let sigData = try Data(contentsOf: sigURL)
+        do {
+            _ = try UpdateReleaseSignature.verify(
+                envelopeData: sigData,
+                expectedVersion: update.versionString,
+                expectedFileName: safeAssetName,
+                actualSHA256: actualSHA256,
+                actualSize: actualSize
+            )
+        } catch {
+            throw UpdateError.invalidReleaseSignature(String(describing: error))
+        }
 
         let mounted = try mountDMG(dmgURL: dmgURL)
         defer { try? detachDMG(devEntry: mounted.devEntry) }
@@ -389,30 +445,25 @@ enum UpdaterCore {
         let stagedApp = stagedDir.appendingPathComponent(currentAppName, isDirectory: true)
         try copyAppBundle(from: appInDMG, to: stagedApp)
 
-        // 5) Detach DMG ASAP (reduce “busy” failures)
+        // Detach DMG ASAP (reduce "busy" failures)
         try? detachDMG(devEntry: mounted.devEntry)
 
-        // 6) Verify the new build: its bundle ID, and a Developer ID signature that matches its content
+        // Verify the staged build against pinned Developer ID + Team ID + Bundle ID + monotonic version.
         try verifyBundleIdMatchesCurrent(newAppURL: stagedApp, currentAppURL: currentApp)
+        try verifyStagedAppVersion(newAppURL: stagedApp, expectedVersion: update.version, localVersion: localVersion)
         try verifyDeveloperIDSignature(appURL: stagedApp)
-        if enforceCodeSign {
-            try verifyCodeSignatureStrict(appURL: currentApp)
-            try verifyCodeSignatureStrict(appURL: stagedApp)
-            try verifySignatureMatchesCurrent(newAppURL: stagedApp, currentAppURL: currentApp)
-        }
 
-        let scriptURL = try writeInstallScript(workDir: workDir, enforceCodeSign: enforceCodeSign)
-
-        // 8) Decide whether we need admin privileges (destination folder not writable)
+        // Never run a privileged root install script from user-writable caches (REL-02 / D02).
         let destApp = currentApp
         let destDir = destApp.deletingLastPathComponent()
-        let requiresAdmin = !FileManager.default.isWritableFile(atPath: destDir.path)
+        if !FileManager.default.isWritableFile(atPath: destDir.path) {
+            try? FileManager.default.removeItem(at: stagedDir)
+            keepWorkDir = true
+            return .manualDMG(workDir: workDir, dmgURL: dmgURL)
+        }
 
-        // Arguments the script expects:
-        // 1) current PID
-        // 2) destination app path
-        // 3) staged app path
-        // 4) workDir path (for logging / cleanup)
+        let scriptURL = try writeInstallScript(workDir: workDir, expectedVersion: update.versionString)
+
         let args: [String] = [
             String(getpid()),
             destApp.path,
@@ -420,7 +471,8 @@ enum UpdaterCore {
             workDir.path
         ]
 
-        return InstallPlan(workDir: workDir, scriptURL: scriptURL, arguments: args, requiresAdmin: requiresAdmin)
+        keepWorkDir = true
+        return .automatic(workDir: workDir, scriptURL: scriptURL, arguments: args)
     }
 
     static func makeWorkDir(version: String) throws -> URL {

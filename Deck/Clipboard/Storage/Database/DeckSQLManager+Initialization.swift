@@ -8,10 +8,12 @@ extension DeckSQLManager {
         initializeDatabase()
     }
     
-    func reinitialize() {
+    @discardableResult
+    func reinitialize(forceIntegrityCheck: Bool = false) -> Bool {
         stopSecurityScopedAccess()
         Self.initLock.lock()
         Self.isInitialized = false
+        lastInitFailureAt = nil
         Self.initLock.unlock()
         closeReadOnlyDatabase()
         syncOnDBQueue {
@@ -35,14 +37,15 @@ extension DeckSQLManager {
             vecLegacyTableCleaned = false
             ftsUsesTrigram = false
         }
-        initializeDatabase()
+        initializeDatabase(forceIntegrityCheck: forceIntegrityCheck)
+        return Self.initLock.withLock { Self.isInitialized }
     }
     
     /// Initializes the database (thread-safe; safe to call repeatedly; `initLock` ensures it runs once).
     /// Flow: check `isInitialized`, resolve storage path, create directory, restore from backup if needed, open connection,
     /// integrity check (restore from backup on failure), register REGEXP, create tables, apply schema migrations,
     /// start background tasks (FTS trigram, backup, backfill).
-    private func initializeDatabase() {
+    private func initializeDatabase(forceIntegrityCheck: Bool = false) {
         Self.initLock.lock()
         defer { Self.initLock.unlock() }
 
@@ -88,7 +91,7 @@ extension DeckSQLManager {
             let semanticBackfillDB: Connection? = try syncOnDBQueue {
                 try openDatabase(at: dbPath)
 
-                var integrityOK = performIntegrityCheckIfNeeded(force: restoredFromBackupAtStartup)
+                var integrityOK = performIntegrityCheckIfNeeded(force: restoredFromBackupAtStartup || forceIntegrityCheck)
                 if !integrityOK {
                     log.warn("Database integrity check failed, attempting to restore from backup")
                     closeReadOnlyDatabase()
@@ -397,66 +400,14 @@ extension DeckSQLManager {
         removeExistingBlobsIfNoStage: Bool,
         preserveReplacedIn preservationURL: URL? = nil
     ) throws {
-        let fileManager = FileManager.default
-        let parentURL = databaseURL.deletingLastPathComponent()
-        let databaseRollbackURL = parentURL.appendingPathComponent(".\(databaseURL.lastPathComponent).rollback-\(UUID().uuidString)")
-        let blobsRollbackURL = parentURL.appendingPathComponent(".\(blobsURL.lastPathComponent).rollback-\(UUID().uuidString)")
-        let shouldTouchBlobs = stagedBlobsURL != nil || removeExistingBlobsIfNoStage
-        var hasDatabaseRollback = false
-        var hasBlobsRollback = false
-
-        if fileManager.fileExists(atPath: databaseRollbackURL.path) {
-            try fileManager.removeItem(at: databaseRollbackURL)
-        }
-        if fileManager.fileExists(atPath: blobsRollbackURL.path) {
-            try fileManager.removeItem(at: blobsRollbackURL)
-        }
-
-        if fileManager.fileExists(atPath: databaseURL.path) {
-            try fileManager.moveItem(at: databaseURL, to: databaseRollbackURL)
-            hasDatabaseRollback = true
-        }
-        if shouldTouchBlobs, fileManager.fileExists(atPath: blobsURL.path) {
-            try fileManager.moveItem(at: blobsURL, to: blobsRollbackURL)
-            hasBlobsRollback = true
-        }
-
-        do {
-            try fileManager.moveItem(at: stagedDatabaseURL, to: databaseURL)
-            if let stagedBlobsURL {
-                try fileManager.moveItem(at: stagedBlobsURL, to: blobsURL)
-            }
-            if let preservationURL {
-                // Keep the rollback copy where it is if it cannot be moved aside.
-                if hasDatabaseRollback {
-                    try? fileManager.moveItem(at: databaseRollbackURL, to: preservationURL.appendingPathComponent(databaseURL.lastPathComponent))
-                }
-                if hasBlobsRollback {
-                    try? fileManager.moveItem(at: blobsRollbackURL, to: preservationURL.appendingPathComponent(blobsURL.lastPathComponent))
-                }
-            } else {
-                if hasDatabaseRollback, fileManager.fileExists(atPath: databaseRollbackURL.path) {
-                    try? fileManager.removeItem(at: databaseRollbackURL)
-                }
-                if hasBlobsRollback, fileManager.fileExists(atPath: blobsRollbackURL.path) {
-                    try? fileManager.removeItem(at: blobsRollbackURL)
-                }
-            }
-        } catch {
-            if fileManager.fileExists(atPath: databaseURL.path) {
-                try? fileManager.removeItem(at: databaseURL)
-            }
-            if shouldTouchBlobs, fileManager.fileExists(atPath: blobsURL.path) {
-                try? fileManager.removeItem(at: blobsURL)
-            }
-            if hasDatabaseRollback, fileManager.fileExists(atPath: databaseRollbackURL.path) {
-                try? fileManager.moveItem(at: databaseRollbackURL, to: databaseURL)
-            }
-            if hasBlobsRollback, fileManager.fileExists(atPath: blobsRollbackURL.path) {
-                try? fileManager.moveItem(at: blobsRollbackURL, to: blobsURL)
-            }
-            throw error
-        }
+        try StorageSecurityHelpers.commitStagedDatabaseAndBlobSnapshot(
+            databaseURL: databaseURL,
+            stagedDatabaseURL: stagedDatabaseURL,
+            blobsURL: blobsURL,
+            stagedBlobsURL: stagedBlobsURL,
+            removeExistingBlobsIfNoStage: removeExistingBlobsIfNoStage,
+            preserveReplacedIn: preservationURL
+        )
     }
 
     nonisolated func configureSQLiteConnection(_ connection: Connection, role: String, readOnly: Bool) {

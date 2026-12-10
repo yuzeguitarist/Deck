@@ -7,7 +7,10 @@ import Foundation
 extension AIToolService {
     /// Tools whose results count as private content.
     private nonisolated static let revealing: Set<String> = [
-        "search_clipboard", "read_clipboard", "transform_text", "list_templates", "read_session_context", "run_script_transform", "look_in_folder"
+        "search_clipboard", "read_clipboard", "transform_text", "list_templates",
+        "read_session_context", "run_script_transform", "look_in_folder",
+        "list_smart_rules", "read_smart_rule", "read_script_plugin",
+        "clipboard_stats", "list_tags"
     ]
 
     /// Records the URLs and private content in a result.
@@ -16,16 +19,33 @@ extension AIToolService {
         guard let context = currentExecutionContext, context.mode == .chat, let chat = context.conversationID,
               Self.revealing.contains(call.tool) || call.tool == "web_search", let output = call.result else { return }
         let learned = await Task.detached { Self.learned(from: output, of: call.tool, AIWebTrust()) }.value
-        webTrust[chat, default: AIWebTrust()].formUnion(learned)
+        stateLock.withLock {
+            webTrust[chat, default: AIWebTrust()].formUnion(learned)
+        }
+    }
+
+    /// Snapshot of the current chat's web trust state, synchronized across concurrent tool calls.
+    func currentWebTrust() async -> AIWebTrust? {
+        guard let context = currentExecutionContext, context.mode == .chat else { return nil }
+        let history = context.history
+        var trust = await Task.detached { Self.trust(in: history) }.value
+        if let chat = context.conversationID {
+            let recent = stateLock.withLock { webTrust[chat] }
+            if let recent { trust.formUnion(recent) }
+        }
+        return trust
     }
 
     /// Whether opening `address` needs approval.
     func asks(beforeOpening address: String) async -> Bool {
-        guard let context = currentExecutionContext, context.mode == .chat else { return false }
-        let history = context.history
-        var trust = await Task.detached { Self.trust(in: history) }.value
-        if let chat = context.conversationID, let recent = webTrust[chat] { trust.formUnion(recent) }
+        guard let trust = await currentWebTrust() else { return false }
         return trust.asks(before: address)
+    }
+
+    /// Whether sending `query` to an external web search needs approval.
+    func asks(beforeSearching query: String) async -> Bool {
+        guard let trust = await currentWebTrust() else { return false }
+        return trust.asks(beforeSearching: query)
     }
 
     /// Rebuilds the state from the saved messages of a chat.

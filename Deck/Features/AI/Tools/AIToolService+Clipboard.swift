@@ -121,7 +121,7 @@ extension AIToolService {
 
     private static func parseStructuredRuleFilters(_ raw: [String: AIJSONValue]) -> SearchRuleFilters {
         var filters = SearchRuleFilters()
-        let normalized = Dictionary(uniqueKeysWithValues: raw.map { ($0.key.lowercased(), $0.value) })
+        let normalized = normalizeKeys(raw)
 
         func value(for keys: [String]) -> AIJSONValue? {
             for key in keys {
@@ -171,8 +171,8 @@ extension AIToolService {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? [] : [trimmed]
         case .number(let number):
-            if !number.isFinite { return [] }
-            return [String(Int(number.rounded()))]
+            guard let formatted = safeIntegerString(from: number) else { return [] }
+            return [formatted]
         case .bool(let bool):
             return [bool ? "true" : "false"]
         case .array(let values):

@@ -30,6 +30,7 @@ final class CursorAssistantController {
 
         let window = window ?? makeWindow()
         self.window = window
+        configureWindowSharing()
         let size = CursorAssistantView.size(for: items.count)
         let origin = CaretGeometry.listOrigin(
             size: size, textInset: CursorAssistantView.textInset, caret: caret, screens: NSScreen.screens.map(\.visibleFrame)
@@ -50,15 +51,20 @@ final class CursorAssistantController {
     }
 
     private func paste(_ item: ClipboardItem) {
-        ClipboardService.shared.paste(item, asPlainText: false)
+        guard ClipboardService.shared.paste(item, asPlainText: false) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             ClipboardService.shared.simulatePaste()
         }
     }
 
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
     private func makeWindow() -> NSWindow {
         let window = ClearGlassPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.level = level
+        window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true

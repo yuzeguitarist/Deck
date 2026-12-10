@@ -114,6 +114,7 @@ sign() {
   [[ -n "$SIGN_IDENTITY" ]] || fail "no Developer ID Application certificate of team $TEAM in the keychain"
   echo "Signing with $SIGN_IDENTITY"
   codesign_code --options runtime "$APP/Contents/Resources/deckclip"
+  codesign_code --options runtime --entitlements Config/DeckPluginRunner.entitlements "$APP/Contents/Helpers/DeckPluginRunner"
   codesign_code --options runtime --entitlements "$WORK/Deck.entitlements" "$APP"
 }
 
@@ -157,6 +158,7 @@ verify() {
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$VERSION" ]] ||
     fail "the app in the image is not version $VERSION"
   [[ "$(lipo -archs "$app/Contents/MacOS/Deck")" == "x86_64 arm64" ]] || fail "Deck is not universal"
+  [[ "$(lipo -archs "$app/Contents/Helpers/DeckPluginRunner")" == "x86_64 arm64" ]] || fail "DeckPluginRunner is not universal"
   [[ "$(lipo -archs "$app/Contents/Resources/deckclip")" == "x86_64 arm64" ]] || fail "deckclip is not universal"
   clip="$("$app/Contents/Resources/deckclip" --version)"
   cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
@@ -166,6 +168,7 @@ verify() {
     echo "Signed ad hoc: Gatekeeper's checks are skipped"
   else
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app"
+    codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Helpers/DeckPluginRunner"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Resources/deckclip"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$DMG"
     xcrun stapler validate "$DMG"

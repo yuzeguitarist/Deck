@@ -78,10 +78,11 @@ nonisolated struct ReceivedFiles: Sendable {
         return folder
     }
 
-    /// Whether a path is a file in the folder of this clip.
+    /// Whether a path is a direct, non-escaping file in the folder of this clip (resolving symlinks, N12).
     func isFile(_ path: String, of clipID: String) -> Bool {
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        return !url.lastPathComponent.isEmpty && url.deletingLastPathComponent().path == folder(of: clipID).standardizedFileURL.path
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
+        let expectedFolder = folder(of: clipID).resolvingSymlinksInPath().standardizedFileURL
+        return !url.lastPathComponent.isEmpty && url.deletingLastPathComponent().path == expectedFolder.path
     }
 
     /// Where a file among the files from other devices in `oldStorage` is after the storage folder was copied to

@@ -68,22 +68,37 @@ nonisolated enum LANReceivedCleanup {
         }
     }
 
-    /// After deleting a clipboard item, remove on-disk files that live under LANReceived and prune empty parents.
-    static func removeArtifactsForDeletedClipboardItem(paths: [String]) {
+    /// After deleting a clipboard item, remove on-disk files that live strictly inside Deck's
+    /// `<storage>/LANReceived/` directory (never matching arbitrary user folders named `LANReceived`)
+    /// and prune empty parents up to `LANReceived` (N12).
+    static func removeArtifactsForDeletedClipboardItem(
+        paths: [String],
+        storagePath: String? = nil
+    ) {
         let fm = FileManager.default
-        let marker = "/" + folderComponent + "/"
+        let resolvedStorage = storagePath ?? DeckSQLManager.shared.getStorageDirectory()
+        let rootURL = URL(fileURLWithPath: receivedRootPath(underStorageDirectory: resolvedStorage), isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+
         for raw in paths {
-            let norm = (raw as NSString).standardizingPath
-            guard norm.contains(marker) else { continue }
-            guard fm.fileExists(atPath: norm) else { continue }
+            let candidateURL = URL(fileURLWithPath: raw).standardizedFileURL
+            let resolvedParent = candidateURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+            let resolvedCandidate = resolvedParent.appendingPathComponent(candidateURL.lastPathComponent).standardizedFileURL
+            guard resolvedCandidate.path.hasPrefix(rootPrefix),
+                  resolvedCandidate.path != rootURL.path else {
+                continue
+            }
+            guard fm.fileExists(atPath: resolvedCandidate.path) else { continue }
             do {
-                try fm.removeItem(atPath: norm)
+                try fm.removeItem(atPath: resolvedCandidate.path)
             } catch {
                 Task { @MainActor in
-                    await log.debug("LANReceivedCleanup: could not remove \(norm): \(error.localizedDescription)")
+                    await log.debug("LANReceivedCleanup: could not remove \(resolvedCandidate.lastPathComponent): \(error.localizedDescription)")
                 }
             }
-            pruneEmptyParents(fromDeletedPath: norm)
+            pruneEmptyParents(fromDeletedPath: resolvedCandidate.path, stoppingAt: rootURL.path)
         }
     }
 
@@ -105,12 +120,11 @@ nonisolated enum LANReceivedCleanup {
         return maxDate
     }
 
-    private static func pruneEmptyParents(fromDeletedPath removedPath: String) {
+    private static func pruneEmptyParents(fromDeletedPath removedPath: String, stoppingAt rootPath: String) {
         let fm = FileManager.default
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         var current = (removedPath as NSString).deletingLastPathComponent
-        while !current.isEmpty {
-            let leaf = (current as NSString).lastPathComponent
-            if leaf == folderComponent { break }
+        while !current.isEmpty, current != rootPath, current.hasPrefix(rootPrefix) {
             let contents = (try? fm.contentsOfDirectory(atPath: current)) ?? []
             if contents.isEmpty {
                 try? fm.removeItem(atPath: current)

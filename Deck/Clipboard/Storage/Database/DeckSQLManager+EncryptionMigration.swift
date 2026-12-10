@@ -7,13 +7,19 @@ import CryptoKit
 extension DeckSQLManager {
     // MARK: - Encryption Migration
 
-    /// Re-encrypt or decrypt all existing data when security mode changes
-    /// - Parameter encrypt: true to encrypt, false to decrypt
-    /// - Returns: true if migration succeeded, false if failed
-    func migrateEncryption(encrypt: Bool) async -> Bool {
-        guard !encryptionMigrationInProgress else { return false }
-        encryptionMigrationInProgress = true
+    /// Re-encrypt or decrypt all existing data when security mode changes.
+    /// Keeps `encryptionMigrationInProgress` and the exclusive `BlobStorage.LifecycleLease` held
+    /// throughout `beforePublish` (template migration, backup/snapshot cleanup, and publishing the
+    /// `securityModeEnabled` flag) so no concurrent clipboard/template/backup write can interleave
+    /// in a mixed encryption state.
+    func migrateEncryption(
+        encrypt: Bool,
+        beforePublish: (@MainActor (SymmetricKey) async -> Bool)? = nil
+    ) async -> Bool {
+        guard beginEncryptionMigration() else { return false }
         defer { encryptionMigrationInProgress = false }
+        // Drain any writes already enqueued on the writer queue before locking and migrating (S05).
+        _ = await withDBAsync { true }
         guard syncOnDBQueue({ db != nil && table != nil }) else {
             await log.error("Database not initialized for encryption migration")
             return false
@@ -23,7 +29,9 @@ extension DeckSQLManager {
             await log.error("Encryption migration failed: encryption key unavailable")
             return false
         }
-        guard let lease = await BlobStorage.acquireStagingLease() else { return false }
+        // Hold an exclusive lifecycle lease for the full migration so concurrent blob writers,
+        // maintenance sweeps, imports, or restores cannot interleave with encryption state changes (S05).
+        guard let lease = await BlobStorage.acquireExclusiveLease() else { return false }
         defer { withExtendedLifetime(lease) {} }
 
         let vecReadsWereSuspended = dbPathLock.withLock {
@@ -33,7 +41,6 @@ extension DeckSQLManager {
         }
         var encryptionMigrated = false
         defer {
-            // The caller publishes the new security preference after returning.
             dbPathLock.withLock {
                 vecReadsSuspendedForEncryption = encryptionMigrated ? encrypt : vecReadsWereSuspended
             }
@@ -46,13 +53,88 @@ extension DeckSQLManager {
         let shouldRestoreFTSOnFailure = !DeckUserDefaults.securityModeEnabled
         dropFTS5TableAndTriggers(reason: "encryption migration")
 
-        // Batched to avoid loading the whole table into memory
+        let rowsMigrated = await migrateAllHistoryRows(encrypt: encrypt, using: migrationKey, lease: lease)
+        guard rowsMigrated else {
+            _ = await migrateAllHistoryRows(encrypt: !encrypt, using: migrationKey, lease: lease)
+            if shouldRestoreFTSOnFailure {
+                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+            }
+            await log.error("Encryption migration failed while migrating history rows")
+            return false
+        }
+
+        let blobResult = await BlobStorage.shared.migrateEncryption(encrypt: encrypt, lease: lease)
+        guard blobResult.succeeded else {
+            _ = await migrateAllHistoryRows(encrypt: !encrypt, using: migrationKey, lease: lease)
+            if shouldRestoreFTSOnFailure {
+                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+            }
+            await log.error("Encryption migration failed: blob migration failed")
+            return false
+        }
+
+        // Update blob_path rows (the .enc suffix changed)
+        let blobPathUpdated = await updateBlobPathsAfterMigration(encrypt: encrypt, lease: lease)
+        guard blobPathUpdated else {
+            await BlobStorage.shared.removeMigratedPaths(blobResult.writtenPaths)
+            _ = await migrateAllHistoryRows(encrypt: !encrypt, using: migrationKey, lease: lease)
+            if shouldRestoreFTSOnFailure {
+                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+            }
+            await log.error("Encryption migration failed: blob_path update failed")
+            return false
+        }
+
+        let embeddingMigrated = await migrateEmbeddingEncryption(encrypt: encrypt, using: migrationKey, lease: lease)
+        guard embeddingMigrated else {
+            _ = await updateBlobPathsAfterMigration(encrypt: !encrypt, lease: lease)
+            await BlobStorage.shared.removeMigratedPaths(blobResult.writtenPaths)
+            _ = await migrateAllHistoryRows(encrypt: !encrypt, using: migrationKey, lease: lease)
+            if shouldRestoreFTSOnFailure {
+                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+            }
+            await log.error("Encryption migration failed: embedding migration failed")
+            return false
+        }
+
+        if let beforePublish {
+            let published = await beforePublish(migrationKey)
+            guard published else {
+                await log.error("Encryption migration beforePublish failed; rolling back database, blobs, and embeddings")
+                _ = await migrateEmbeddingEncryption(encrypt: !encrypt, using: migrationKey, lease: lease)
+                _ = await updateBlobPathsAfterMigration(encrypt: !encrypt, lease: lease)
+                await BlobStorage.shared.removeMigratedPaths(blobResult.writtenPaths)
+                _ = await migrateAllHistoryRows(encrypt: !encrypt, using: migrationKey, lease: lease)
+                if shouldRestoreFTSOnFailure {
+                    rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+                }
+                return false
+            }
+        }
+
+        // Only remove original unmigrated blob files AFTER DB, templates, and flag are committed.
+        await BlobStorage.shared.removeMigratedPaths(blobResult.oldPathsToDelete)
+
+        if !encrypt {
+            rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
+        }
+
+        // Cached decrypted text is stale once the encryption state changes
+        invalidateSearchCache()
+        encryptionMigrated = true
+        return true
+    }
+
+    private func migrateAllHistoryRows(
+        encrypt: Bool,
+        using migrationKey: SymmetricKey,
+        lease: BlobStorage.LifecycleLease
+    ) async -> Bool {
         let batchSize = 100
         var lastId: Int64 = 0
         var totalProcessed = 0
-        var hasError = false
 
-        while !hasError {
+        while true {
             let batchResult = await withDBAsync { () throws -> (rows: [Row], count: Int)? in
                 guard let db = self.db, let table = self.table,
                       Self.database(db, matches: lease) else { return nil }
@@ -67,12 +149,13 @@ extension DeckSQLManager {
             } ?? nil
 
             guard let batch = batchResult else {
-                hasError = true
-                break
+                await log.error("Encryption migration row scan failed after processing \(totalProcessed) items")
+                return false
             }
 
             if batch.rows.isEmpty {
-                break
+                await log.info("Encryption migration rows completed: \(totalProcessed) items processed (encrypt=\(encrypt))")
+                return true
             }
 
             let batchSuccess = await withDBAsync {
@@ -80,9 +163,9 @@ extension DeckSQLManager {
                 return self.migrateEncryptionBatch(batch.rows, encrypt: encrypt, using: migrationKey, db: db)
             }
 
-            if batchSuccess != true {
-                hasError = true
-                break
+            guard batchSuccess == true else {
+                await log.error("Encryption migration batch failed after processing \(totalProcessed) items")
+                return false
             }
 
             totalProcessed += batch.count
@@ -93,48 +176,8 @@ extension DeckSQLManager {
                 break
             }
 
-            // Yield between batches so long scans do not hog the thread.
             await Task.yield()
         }
-
-        if hasError {
-            if shouldRestoreFTSOnFailure {
-                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
-            }
-            await log.error("Encryption migration failed after processing \(totalProcessed) items")
-            return false
-        }
-
-        await log.info("Encryption migration completed: \(totalProcessed) items processed")
-
-        let blobMigrated = await BlobStorage.shared.migrateEncryption(encrypt: encrypt, lease: lease)
-        guard blobMigrated else {
-            if shouldRestoreFTSOnFailure {
-                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
-            }
-            await log.error("Encryption migration failed: blob migration failed")
-            return false
-        }
-
-        // Update blob_path rows (the .enc suffix changed)
-        let blobPathUpdated = await updateBlobPathsAfterMigration(encrypt: encrypt, lease: lease)
-        guard blobPathUpdated else {
-            if shouldRestoreFTSOnFailure {
-                rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
-            }
-            await log.error("Encryption migration failed: blob_path update failed")
-            return false
-        }
-
-        await migrateEmbeddingEncryption(encrypt: encrypt, using: migrationKey)
-
-        if !encrypt {
-            rebuildFTSIndex(preferTrigram: ftsPreferTrigram, respectSecurityMode: false)
-        }
-
-        // Cached decrypted text is stale once the encryption state changes
-        invalidateSearchCache()
-        encryptionMigrated = true
         return true
     }
 
@@ -386,50 +429,64 @@ extension DeckSQLManager {
         return !hasError
     }
 
-    private func migrateEmbeddingEncryption(encrypt: Bool, using migrationKey: SymmetricKey) async {
+    private func migrateEmbeddingEncryption(
+        encrypt: Bool,
+        using migrationKey: SymmetricKey,
+        lease: BlobStorage.LifecycleLease
+    ) async -> Bool {
+        // Drop plaintext vector index tables BEFORE encrypting embeddings so an interrupted
+        // migration never leaves plaintext vec0 tables behind (S02).
+        if encrypt {
+            dropVecTables()
+        }
+
         let tab = Table("ClipboardHistory_embedding")
         let batchSize = 200
         var lastId: Int64 = 0
 
         while true {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled else { return false }
 
-            let rows: [Row] = await withDBAsync {
-                guard let db = self.db else { return [] }
-                let query = tab.select(EmbeddingCol.id, EmbeddingCol.embedding)
+            let fetchedRows: [Row]? = await withDBAsync { () throws -> [Row]? in
+                guard let db = self.db, Self.database(db, matches: lease) else { return nil }
+                let query = tab.select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
                     .filter(EmbeddingCol.id > lastId)
                     .order(EmbeddingCol.id.asc)
                     .limit(batchSize)
                 return Array(try db.prepare(query))
-            } ?? []
+            } ?? nil
+
+            guard let rows = fetchedRows else {
+                await log.error("Embedding encryption migration failed while reading batch after id=\(lastId)")
+                return false
+            }
 
             guard !rows.isEmpty else { break }
 
-            var lastBatchId = lastId
-            if let lastRow = rows.last, let id = try? lastRow.get(EmbeddingCol.id) {
-                lastBatchId = id
+            guard let lastRow = rows.last, let lastBatchId = try? lastRow.get(EmbeddingCol.id), lastBatchId > lastId else {
+                await log.error("Embedding encryption migration failed: invalid batch cursor")
+                return false
             }
+
             let batchSuccess = await withDBAsync {
-                guard let db = self.db else { return false }
+                guard let db = self.db, Self.database(db, matches: lease) else { return false }
                 return self.migrateEmbeddingEncryptionBatch(rows, encrypt: encrypt, using: migrationKey, table: tab, db: db)
             }
 
-            guard batchSuccess == true else { return }
-            if lastBatchId <= lastId { break }
+            guard batchSuccess == true else { return false }
             lastId = lastBatchId
 
             if rows.count < batchSize { break }
             await Task.yield()
         }
 
-        if encrypt {
-            dropVecTables()
-        } else {
+        if !encrypt {
             loadSQLiteVecExtensionIfAvailable()
             if syncOnDBQueue({ vecIndexEnabled }) {
                 scheduleVecIndexBackfillIfNeeded()
             }
         }
+        return true
     }
 
     private nonisolated func migrateEmbeddingEncryptionBatch(
@@ -439,39 +496,64 @@ extension DeckSQLManager {
         table tab: Table,
         db: Connection
     ) -> Bool {
-        var shouldAbort = false
         do {
             try db.transaction {
                 for row in rows {
-                    if shouldAbort { break }
-                    do {
-                        let id = try row.get(EmbeddingCol.id)
-                        let rawEmbedding = try row.get(EmbeddingCol.embedding)
+                    let id = try row.get(EmbeddingCol.id)
+                    let rawTextHash = try row.get(EmbeddingCol.textHash)
+                    let rawEmbedding = try row.get(EmbeddingCol.embedding)
 
-                        let newEmbedding: Data
-                        if encrypt {
-                            if SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) != nil {
-                                newEmbedding = rawEmbedding
-                            } else if let encrypted = SecurityService.encryptWithKey(rawEmbedding, using: migrationKey) {
-                                newEmbedding = encrypted
-                            } else {
-                                notifyEncryptionFailureIfNeeded()
-                                shouldAbort = true
-                                break
-                            }
+                    let newEmbedding: Data
+                    let newTextHash: String
+                    if encrypt {
+                        if SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) != nil {
+                            newEmbedding = rawEmbedding
+                        } else if let encrypted = SecurityService.encryptWithKey(rawEmbedding, using: migrationKey) {
+                            newEmbedding = encrypted
                         } else {
-                            newEmbedding = SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) ?? rawEmbedding
+                            notifyEncryptionFailureIfNeeded()
+                            throw NSError(domain: "DeckSQL", code: -40, userInfo: nil)
                         }
 
-                        let updateQuery = tab.filter(EmbeddingCol.id == id)
-                        try db.run(updateQuery.update(EmbeddingCol.embedding <- newEmbedding))
-                    } catch {
-                        continue
+                        if rawTextHash.hasPrefix(Self.encryptedTextHashPrefix),
+                           Self.decodeStoredTextHash(rawTextHash, key: migrationKey) != nil {
+                            newTextHash = rawTextHash
+                        } else if let encryptedHash = Self.encodeTextHash(rawTextHash, using: migrationKey) {
+                            newTextHash = encryptedHash
+                        } else {
+                            notifyEncryptionFailureIfNeeded()
+                            throw NSError(domain: "DeckSQL", code: -41, userInfo: nil)
+                        }
+                    } else {
+                        let hashWasEncrypted = rawTextHash.hasPrefix(Self.encryptedTextHashPrefix)
+                        if hashWasEncrypted {
+                            guard let decryptedHash = Self.decodeStoredTextHash(rawTextHash, key: migrationKey) else {
+                                throw NSError(domain: "DeckSQL", code: -42, userInfo: nil)
+                            }
+                            newTextHash = decryptedHash
+                        } else {
+                            newTextHash = rawTextHash
+                        }
+
+                        if let decrypted = SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) {
+                            newEmbedding = decrypted
+                        } else if hashWasEncrypted {
+                            throw NSError(domain: "DeckSQL", code: -43, userInfo: nil)
+                        } else {
+                            newEmbedding = rawEmbedding
+                        }
                     }
+
+                    let updateQuery = tab.filter(EmbeddingCol.id == id)
+                    try db.run(updateQuery.update(
+                        EmbeddingCol.textHash <- newTextHash,
+                        EmbeddingCol.embedding <- newEmbedding
+                    ))
                 }
             }
-            return !shouldAbort
+            return true
         } catch {
+            log.error("Embedding encryption migration batch failed: \(error.localizedDescription)")
             return false
         }
     }
@@ -479,41 +561,50 @@ extension DeckSQLManager {
     // MARK: - Storage Migration
 
     /// Update blob paths in a database file (used during storage migration)
-    static func updateBlobPaths(inDatabaseAt dbPath: String, oldBlobsPath: String, newBlobsPath: String) {
+    @discardableResult
+    static func updateBlobPaths(inDatabaseAt dbPath: String, oldBlobsPath: String, newBlobsPath: String) -> Bool {
         guard let db = try? Connection(dbPath) else {
             log.error("Failed to open database for blob path migration: \(dbPath)")
-            return
+            return false
         }
 
         do {
-            let sql = """
-                UPDATE ClipboardHistory
-                SET blob_path = REPLACE(blob_path, ?, ?)
-                WHERE blob_path IS NOT NULL AND blob_path LIKE ?
-            """
-            try db.run(sql, oldBlobsPath, newBlobsPath, oldBlobsPath + "%")
+            let table = Table("ClipboardHistory")
+            try db.transaction(.immediate) {
+                let rows = Array(try db.prepare(
+                    table.select(Col.id, Col.blobPath).filter(Col.blobPath != nil)
+                ))
+                for row in rows {
+                    let id = try row.get(Col.id)
+                    guard let path = try row.get(Col.blobPath),
+                          let updated = StorageSecurityHelpers.rewriteBlobPath(
+                              path,
+                              oldBlobsPath: oldBlobsPath,
+                              newBlobsPath: newBlobsPath
+                          ) else {
+                        continue
+                    }
+                    try db.run(table.filter(Col.id == id).update(Col.blobPath <- updated))
+                }
+            }
             log.info("Blob paths updated in migrated database")
+            return true
         } catch {
             log.error("Failed to update blob paths: \(error)")
+            return false
         }
     }
 
     /// Checkpoint WAL to ensure all transactions are written to the main database file
     /// - Parameter dbPath: Path to the SQLite database
-    /// - Returns: true if checkpoint succeeded, false otherwise
+    /// - Returns: true only if SQLite reported busy == 0 and all WAL frames were checkpointed (S08)
     static func checkpointWAL(at dbPath: String) -> Bool {
-        guard let db = try? Connection(dbPath) else {
-            log.error("Failed to open database for WAL checkpoint: \(dbPath)")
-            return false
-        }
-
-        do {
-            try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        let ok = StorageSecurityHelpers.checkpointWAL(at: dbPath)
+        if ok {
             log.info("WAL checkpoint completed for \(dbPath)")
-            return true
-        } catch {
-            log.warn("Failed to checkpoint WAL: \(error)")
-            return false
+        } else {
+            log.warn("WAL checkpoint incomplete or failed for \(dbPath)")
         }
+        return ok
     }
 }

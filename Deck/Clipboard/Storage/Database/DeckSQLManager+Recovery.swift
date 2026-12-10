@@ -327,14 +327,22 @@ extension DeckSQLManager {
             finalizeCachedStatements()
             db = nil
             table = nil
-            return restoreDatabaseFromBackup(dbPath: paths.dbPath, backupPath: paths.backupPath)
+            // Preserve the replaced database in Recovered/ so items written since the last backup
+            // are never discarded outright (S11).
+            return restoreDatabaseFromBackup(
+                dbPath: paths.dbPath,
+                backupPath: paths.backupPath,
+                preserveDamagedCopy: true
+            )
         }
-        reinitialize()
-        if restored {
-            clearMissingBlobReferences(reason: "recovery backup restore")
-            rebuildFTSIndex()
+        let reopened = reinitialize(forceIntegrityCheck: restored)
+        guard restored && reopened else {
+            log.error("Recovery backup restore did not finish cleanly (restored=\(restored), reopened=\(reopened))")
+            return false
         }
-        return restored
+        clearMissingBlobReferences(reason: "recovery backup restore")
+        rebuildFTSIndex()
+        return true
     }
 
     func removeRecoveryBackupFiles(at backupPath: String) {
@@ -365,6 +373,7 @@ extension DeckSQLManager {
         synchronous: Bool = false
     ) {
         guard DeckUserDefaults.databaseAutoBackupEnabled else { return }
+        guard !encryptionMigrationInProgress else { return }
         guard FileManager.default.fileExists(atPath: dbPath) else { return }
 
         if !force, let attrs = try? FileManager.default.attributesOfItem(atPath: backupPath),
@@ -474,9 +483,10 @@ extension DeckSQLManager {
         guard fileManager.fileExists(atPath: backupPath) else { return false }
 
         let dbURL = URL(fileURLWithPath: dbPath)
-        // Recovery can already be on the database queue. Never wait for a sweep here.
+        // Hold an exclusive non-blocking lease while replacing Deck.sqlite3 and Blobs so concurrent
+        // blob writers or cleanup sweeps cannot interleave with recovery (S10).
         guard let lease = BlobStorage.LifecycleLease.acquire(
-            in: dbURL.deletingLastPathComponent(), operation: LOCK_SH | LOCK_NB
+            in: dbURL.deletingLastPathComponent(), operation: LOCK_EX | LOCK_NB
         ) else { return false }
         defer { withExtendedLifetime(lease) {} }
         let backupURL = URL(fileURLWithPath: backupPath)
@@ -484,6 +494,7 @@ extension DeckSQLManager {
         let blobsURL = URL(fileURLWithPath: blobsDirectoryPath(for: dbURL.deletingLastPathComponent().path), isDirectory: true)
         let blobsBackupURL = URL(fileURLWithPath: recoveryBlobsBackupPath(for: backupPath), isDirectory: true)
         let blobsTempURL = URL(fileURLWithPath: blobsURL.path + ".restore", isDirectory: true)
+        var preservationURL: URL?
 
         do {
             if fileManager.fileExists(atPath: tempURL.path) {
@@ -493,11 +504,17 @@ extension DeckSQLManager {
                 try fileManager.removeItem(at: blobsTempURL)
             }
             try fileManager.copyItem(at: backupURL, to: tempURL)
+            // Validate backup integrity BEFORE touching the live database or creating preservation copies (S10).
+            guard SQLiteIntegrity.isValidBackup(at: tempURL, isDerived: isVectorIndexObject) else {
+                throw NSError(domain: "DeckSQL", code: -32, userInfo: [
+                    NSLocalizedDescriptionKey: "Recovery backup failed SQLite integrity verification"
+                ])
+            }
             let hasBlobBackup = directoryExists(at: blobsBackupURL)
             if hasBlobBackup {
                 try fileManager.copyItem(at: blobsBackupURL, to: blobsTempURL)
             }
-            let preservationURL = preserveDamagedCopy ? makeDamagedDatabasePreservationDirectory(for: dbPath) : nil
+            preservationURL = preserveDamagedCopy ? makeDamagedDatabasePreservationDirectory(for: dbPath) : nil
             try commitStagedDatabaseAndBlobSnapshot(
                 databaseURL: dbURL,
                 stagedDatabaseURL: tempURL,
@@ -528,6 +545,9 @@ extension DeckSQLManager {
             }
             if fileManager.fileExists(atPath: blobsTempURL.path) {
                 try? fileManager.removeItem(at: blobsTempURL)
+            }
+            if let preservationURL, fileManager.fileExists(atPath: preservationURL.path) {
+                try? fileManager.removeItem(at: preservationURL)
             }
             return false
         }

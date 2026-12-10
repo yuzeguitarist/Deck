@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import CryptoKit
 
 @Observable
 final class TemplateLibraryService {
@@ -25,18 +26,101 @@ final class TemplateLibraryService {
         libraries = DeckUserDefaults.templateLibraries
         migrateLegacyTemplateItemsIfNeeded()
         repairTemplateItemsFromOrphanLegacyBlobIfNeeded()
+        backfillUpgradedTemplateMetadataIfNeeded()
         items = Self.hydrateItems(from: DeckUserDefaults.templateItemIndices)
         log.debug("TemplateLibrary: Loaded \(self.libraries.count) libraries, \(self.items.count) items")
     }
 
-    private static func hydrateItems(from indices: [TemplateItemIndex]) -> [TemplateItem] {
+    /// Seamless 1.4.7 -> 1.4.8 upgrade: ensures every existing template has its `.meta` file on disk
+    /// (encrypted when Security Mode is enabled) BEFORE any future mutation redacts `UserDefaults.templateItemIndices` (D09).
+    private func backfillUpgradedTemplateMetadataIfNeeded() {
+        let indices = DeckUserDefaults.templateItemIndices
+        guard !indices.isEmpty else { return }
+
+        let encrypt = DeckUserDefaults.securityModeEnabled
+        let missingMeta = indices.contains { !TemplatePayloadStore.shared.hasMetaFile(for: $0.id) }
+        let unredactedInSecurityMode = encrypt && indices.contains { !$0.searchText.isEmpty }
+        guard missingMeta || unredactedInSecurityMode else { return }
+
+        let key = encrypt ? SecurityService.shared.getOrCreateEncryptionKey() : nil
+        if encrypt && key == nil {
+            log.error("TemplateLibrary: encryption key unavailable for 1.4.7 template metadata backfill")
+            return
+        }
+
+        guard TemplatePayloadStore.shared.backfillMissingMeta(indices: indices, encrypt: encrypt, using: key) else {
+            log.error("TemplateLibrary: failed to backfill template .meta files; retaining existing UserDefaults indices")
+            return
+        }
+
+        if encrypt && unredactedInSecurityMode {
+            let redacted = indices.map { idx in
+                TemplateItemIndex(
+                    id: idx.id,
+                    libraryId: idx.libraryId,
+                    uniqueId: idx.uniqueId,
+                    pasteboardTypeRaw: idx.pasteboardTypeRaw,
+                    searchText: "",
+                    contentLength: idx.contentLength,
+                    itemTypeRaw: idx.itemTypeRaw,
+                    addedAt: idx.addedAt,
+                    sortOrder: idx.sortOrder
+                )
+            }
+            DeckUserDefaults.templateItemIndices = redacted
+            log.info("TemplateLibrary: Backfilled encrypted .meta files and redacted \(redacted.count) UserDefaults indices")
+        }
+    }
+
+    private static func hydrateItems(
+        from indices: [TemplateItemIndex],
+        decryptionKey: SymmetricKey? = nil,
+        useSecurityModeDefault: Bool = true
+    ) -> [TemplateItem] {
         indices.compactMap { idx -> TemplateItem? in
-            guard let loaded = TemplatePayloadStore.shared.loadPayload(for: idx.id) else {
+            guard let loaded = TemplatePayloadStore.shared.loadPayload(
+                for: idx.id,
+                fallbackSearchText: idx.searchText,
+                decryptionKey: decryptionKey,
+                useSecurityModeDefault: useSecurityModeDefault
+            ) else {
                 log.warn("TemplateLibrary: Missing payload on disk for item \(idx.id)")
                 return nil
             }
-            return TemplateItem(index: idx, data: loaded.data, previewData: loaded.previewData)
+            return TemplateItem(index: idx, data: loaded.data, previewData: loaded.previewData, searchText: loaded.searchText)
         }
+    }
+
+    /// Migrates all template files and UserDefaults searchText indices when Security Mode toggles (D09).
+    func migrateEncryption(encrypt: Bool, using key: SymmetricKey) -> Bool {
+        let currentIndices = DeckUserDefaults.templateItemIndices
+        guard let resolvedTexts = TemplatePayloadStore.shared.migrateAll(
+            encrypt: encrypt,
+            using: key,
+            indices: currentIndices
+        ) else {
+            return false
+        }
+        let updatedIndices = currentIndices.map { idx in
+            TemplateItemIndex(
+                id: idx.id,
+                libraryId: idx.libraryId,
+                uniqueId: idx.uniqueId,
+                pasteboardTypeRaw: idx.pasteboardTypeRaw,
+                searchText: encrypt ? "" : (resolvedTexts[idx.id] ?? idx.searchText),
+                contentLength: idx.contentLength,
+                itemTypeRaw: idx.itemTypeRaw,
+                addedAt: idx.addedAt,
+                sortOrder: idx.sortOrder
+            )
+        }
+        DeckUserDefaults.templateItemIndices = updatedIndices
+        items = Self.hydrateItems(
+            from: updatedIndices,
+            decryptionKey: encrypt ? key : nil,
+            useSecurityModeDefault: false
+        )
+        return true
     }
 
     private func decodeLegacyTemplateItems(from blob: Data, context: String) -> [TemplateItem]? {
@@ -51,7 +135,7 @@ final class TemplateLibraryService {
     private func persistLegacyTemplateItems(_ legacy: [TemplateItem], failurePrefix: String) -> Bool {
         for item in legacy {
             do {
-                try TemplatePayloadStore.shared.savePayload(for: item.id, data: item.data, previewData: item.previewData)
+                try TemplatePayloadStore.shared.savePayload(for: item.id, data: item.data, previewData: item.previewData, searchText: item.searchText)
             } catch {
                 log.error("\(failurePrefix) failed for item \(item.id): \(error.localizedDescription)")
                 return false
@@ -315,14 +399,22 @@ final class TemplateLibraryService {
 
     /// Syncs only the `UserDefaults` index; payload files on disk are unchanged (for metadata changes such as delete/move/reorder)
     private func persistItemIndicesOnly() {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: skipped index write while encryption migration is in progress")
+            return
+        }
         DeckUserDefaults.templateItemIndices = items.map { $0.toIndex() }
         DeckUserDefaults.templateItemsStorageVersion = 1
     }
 
     /// Writes a single item's payload (on add or content change) and refreshes the index
     private func persistPayloadAndIndices(for item: TemplateItem) {
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            log.warn("TemplateLibrary: skipped payload write while encryption migration is in progress")
+            return
+        }
         do {
-            try TemplatePayloadStore.shared.savePayload(for: item.id, data: item.data, previewData: item.previewData)
+            try TemplatePayloadStore.shared.savePayload(for: item.id, data: item.data, previewData: item.previewData, searchText: item.searchText)
             persistItemIndicesOnly()
         } catch {
             log.error("TemplateLibrary: persistPayloadAndIndices failed for \(item.id): \(error.localizedDescription)")

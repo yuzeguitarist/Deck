@@ -81,7 +81,7 @@ extension ClipboardItem {
             filePaths = Self.filePaths(from: snapshot, item: item)
             guard !filePaths.isEmpty else { return nil }
 
-            log.debug("File paths: \(filePaths)")
+            log.debug("Captured file URLs (count=\(filePaths.count))")
             let filePathsString = filePaths.joined(separator: "\n")
             content = filePathsString.data(using: .utf8) ?? Data()
         } else {

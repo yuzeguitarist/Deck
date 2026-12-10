@@ -29,9 +29,6 @@ final class UpdateService {
 
     var includePrereleases: Bool = false
     var autoCheckInterval: TimeInterval = 12 * 60 * 60 // 12h throttling
-    // Product policy: an update is verified by its SHA-256, its bundle ID and a valid Developer ID signature
-    // (UpdaterCore.verifyDeveloperIDSignature). The team that signed it is not compared with this app's.
-    var enforceCodeSignature: Bool = false
 
     private let owner = "yuzeguitarist"
     private let repo = "Deck"
@@ -280,37 +277,44 @@ final class UpdateService {
         }
 
         do {
-            let enforceCodeSign = false
             let plan = try await downloadAndPrepareInstallPlanWithRecovery(
                 for: verifiedUpdate,
-                progress: progressHandler,
-                enforceCodeSign: enforceCodeSign
+                progress: progressHandler
             )
 
-            await MainActor.run {
-                self._setStatus(NSLocalizedString("正在安装并重启…", comment: "Installing and restarting"))
-            }
-
-            markPendingUpdate(version: verifiedUpdate.versionString)
-
-            // Launch installer script (background), then quit current app.
-            try UpdaterCore.launchInstallScript(
-                scriptURL: plan.scriptURL,
-                arguments: plan.arguments,
-                requiresAdmin: plan.requiresAdmin
-            )
-
-            let marker = plan.workDir.appendingPathComponent("started", isDirectory: false)
-            let didStart = await UpdaterCore.waitForFile(at: marker, timeout: 8.0)
-            if !didStart {
-                _fail(UpdateError.installScriptDidNotStart)
+            switch plan {
+            case .manualDMG(_, let dmgURL):
+                NSWorkspace.shared.activateFileViewerSelecting([dmgURL])
+                NSWorkspace.shared.open(dmgURL)
+                _fail(UpdateError.installDirectoryNotWritable(dmgPath: dmgURL.path))
                 _setStatus(nil)
                 return
-            }
 
-            // Give the script a tiny head-start to spawn, then quit.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                NSApplication.shared.terminate(nil)
+            case .automatic(let workDir, let scriptURL, let arguments):
+                await MainActor.run {
+                    self._setStatus(NSLocalizedString("正在安装并重启…", comment: "Installing and restarting"))
+                }
+
+                // Launch installer script (background), then mark pending only once started.
+                try UpdaterCore.launchInstallScript(
+                    scriptURL: scriptURL,
+                    arguments: arguments
+                )
+
+                let marker = workDir.appendingPathComponent("started", isDirectory: false)
+                let didStart = await UpdaterCore.waitForFile(at: marker, timeout: 8.0)
+                if !didStart {
+                    _fail(UpdateError.installScriptDidNotStart)
+                    _setStatus(nil)
+                    return
+                }
+
+                markPendingUpdate(version: verifiedUpdate.versionString)
+
+                // Give the script a tiny head-start to spawn, then quit.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    NSApplication.shared.terminate(nil)
+                }
             }
         } catch {
             _fail(error)
@@ -320,23 +324,20 @@ final class UpdateService {
 
     private func downloadAndPrepareInstallPlanWithRecovery(
         for update: UpdateInfo,
-        progress: (@Sendable (Double) -> Void)? = nil,
-        enforceCodeSign: Bool
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> UpdaterCore.InstallPlan {
         do {
             return try await prepareInstallPlan(
                 for: update,
                 downloadURLOverride: nil,
-                progress: progress,
-                enforceCodeSign: enforceCodeSign
+                progress: progress
             )
         } catch let error as UpdateError {
             switch error {
             case .downloadedFileSizeMismatch, .downloadedFileHashMismatch:
                 return try await recoverFromDownloadedIntegrityMismatch(
                     for: update,
-                    progress: progress,
-                    enforceCodeSign: enforceCodeSign
+                    progress: progress
                 )
             default:
                 throw error
@@ -349,31 +350,29 @@ final class UpdateService {
     private func prepareInstallPlan(
         for update: UpdateInfo,
         downloadURLOverride: URL?,
-        progress: (@Sendable (Double) -> Void)? = nil,
-        enforceCodeSign: Bool
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> UpdaterCore.InstallPlan {
         try await Task.detached(priority: .userInitiated) {
             try await UpdaterCore.downloadAndPrepareInstallPlan(
                 for: update,
                 downloadURLOverride: downloadURLOverride,
-                progress: progress,
-                enforceCodeSign: enforceCodeSign
+                progress: progress
             )
         }.value
     }
 
     private func recoverFromDownloadedIntegrityMismatch(
         for update: UpdateInfo,
-        progress: (@Sendable (Double) -> Void)? = nil,
-        enforceCodeSign: Bool
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> UpdaterCore.InstallPlan {
         _setStatus(NSLocalizedString("检测到更新资源可能刚被替换，正在重新校验…", comment: "Update install recovery: revalidating after mismatch"))
 
+        let runningVersion = try UpdaterCore.localAppVersion()
         let updateVersion = normalizedVersionToken(update.versionString)
         if let latestHash = await fetchLatestReleaseHashForRecovery() {
             let latestVersion = normalizedVersionToken(latestHash.version)
             if latestVersion != updateVersion {
-                let latest = try await latestUpdateInfo(synchronizedWith: latestHash)
+                let latest = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
                 try UpdateHashRecordStore.persist(update: latest)
                 availableUpdate = latest
                 _setStatus(NSLocalizedString("检测到新版本，请重新确认后再更新。", comment: "Update version changed, reconfirm"))
@@ -382,7 +381,7 @@ final class UpdateService {
             }
 
             if !matchesIntegrity(update, latestHash: latestHash) {
-                let latest = try await latestUpdateInfo(synchronizedWith: latestHash)
+                let latest = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
                 try UpdateHashRecordStore.persist(update: latest)
                 availableUpdate = latest
                 _setStatus(NSLocalizedString("检测到更新资源已刷新，请再次确认后更新。", comment: "Update asset changed, reconfirm"))
@@ -398,8 +397,7 @@ final class UpdateService {
             return try await prepareInstallPlan(
                 for: update,
                 downloadURLOverride: UpdaterCore.cacheBustedURL(from: update.downloadURL),
-                progress: progress,
-                enforceCodeSign: enforceCodeSign
+                progress: progress
             )
         } catch let error as UpdateError {
             switch error {
@@ -407,7 +405,7 @@ final class UpdateService {
                 if let latestHash = await fetchLatestReleaseHashForRecovery() {
                     let latestVersion = normalizedVersionToken(latestHash.version)
                     if latestVersion != updateVersion {
-                        let latest = try await latestUpdateInfo(synchronizedWith: latestHash)
+                        let latest = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
                         try UpdateHashRecordStore.persist(update: latest)
                         availableUpdate = latest
                         _setStatus(NSLocalizedString("检测到新版本，请重新确认后再更新。", comment: "Update version changed, reconfirm"))
@@ -416,7 +414,7 @@ final class UpdateService {
                     }
 
                     if !matchesIntegrity(update, latestHash: latestHash) {
-                        let latest = try await latestUpdateInfo(synchronizedWith: latestHash)
+                        let latest = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
                         try UpdateHashRecordStore.persist(update: latest)
                         availableUpdate = latest
                         _setStatus(NSLocalizedString("检测到更新资源已刷新，请再次确认后更新。", comment: "Update asset changed, reconfirm"))
@@ -448,8 +446,17 @@ final class UpdateService {
         }
     }
 
-    private func latestUpdateInfo(synchronizedWith latestHash: UpdaterCore.ReleaseHashInfo) async throws -> UpdateInfo {
+    private func latestUpdateInfo(
+        synchronizedWith latestHash: UpdaterCore.ReleaseHashInfo,
+        runningVersion: SemVer
+    ) async throws -> UpdateInfo {
         let latestVersion = normalizedVersionToken(latestHash.version)
+        if let parsedRemote = SemVer.extract(from: latestHash.version), parsedRemote <= runningVersion {
+            availableUpdate = nil
+            UpdateHashRecordStore.clearRecord()
+            throw UpdateError.updateDowngradeBlocked(current: runningVersion.description, candidate: parsedRemote.description)
+        }
+
         let latest = try await UpdaterCore.fetchLatestUpdateInfoWithFallback(
             owner: owner,
             repo: repo,
@@ -457,6 +464,12 @@ final class UpdateService {
             expectedDMGName: "Deck.dmg",
             apiBaseURLs: updateBaseURLs
         )
+
+        guard latest.version > runningVersion else {
+            availableUpdate = nil
+            UpdateHashRecordStore.clearRecord()
+            throw UpdateError.updateDowngradeBlocked(current: runningVersion.description, candidate: latest.versionString)
+        }
 
         let detailVersion = normalizedVersionToken(latest.versionString)
         guard detailVersion == latestVersion else {
@@ -490,6 +503,13 @@ final class UpdateService {
     }
 
     private func performInstallPreflight(for update: UpdateInfo) async throws -> UpdateInfo {
+        let runningVersion = try UpdaterCore.localAppVersion()
+        guard update.version > runningVersion else {
+            availableUpdate = nil
+            UpdateHashRecordStore.clearRecord()
+            throw UpdateError.updateDowngradeBlocked(current: runningVersion.description, candidate: update.versionString)
+        }
+
         guard let localRecord = try UpdateHashRecordStore.loadValidatedRecord() else {
             throw UpdateError.updateHashRecordMissing
         }
@@ -510,7 +530,7 @@ final class UpdateService {
 
         let latestVersion = normalizedVersionToken(latestHash.version)
         if latestVersion != localVersion {
-            let latest = try await latestUpdateInfo(synchronizedWith: latestHash)
+            let latest = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
             try UpdateHashRecordStore.persist(update: latest)
             availableUpdate = latest
             _setStatus(NSLocalizedString("检测到新版本，请重新确认后再更新。", comment: "Update version changed, reconfirm"))

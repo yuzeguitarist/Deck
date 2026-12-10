@@ -18,10 +18,12 @@ final class PasteQueueService: @unchecked Sendable {
         case systemSleep
         case appTerminating
         case safetyLimit
+        case focusChanged
     }
 
     struct TypingPasteRuntimeState {
         var activeSessionID: UUID?
+        var targetAppPID: pid_t?
         var suppressShortcutStartUntil: TimeInterval = 0
     }
 
@@ -30,6 +32,8 @@ final class PasteQueueService: @unchecked Sendable {
     var isTypingPasteActive: Bool = false
     private var currentIndex: Int = 0
     private var autoExitWorkItem: DispatchWorkItem?
+    @ObservationIgnored private var isPasteDeliveryInFlight = false
+    @ObservationIgnored private var pendingPasteNextCount = 0
 
     // Uses a CGEvent tap instead of an NSEvent monitor, which is more reliable.
     // A low-frequency flagsChanged tap stays resident; a keyDown tap is attached only when a Deck shortcut might match,
@@ -155,7 +159,7 @@ final class PasteQueueService: @unchecked Sendable {
         cancelAutoExitIfNeeded()
         if !queue.contains(where: { $0.uniqueId == item.uniqueId }) {
             queue.append(item)
-            log.debug("Added to queue: \(item.searchText.prefix(30))... (total: \(queue.count))")
+            log.debug("Added item to paste queue (total: \(queue.count))")
             PasteQueueHUDController.shared.show()
         }
     }
@@ -181,6 +185,8 @@ final class PasteQueueService: @unchecked Sendable {
 
     func clearQueue() {
         cancelAutoExitIfNeeded()
+        isPasteDeliveryInFlight = false
+        pendingPasteNextCount = 0
         queue.removeAll()
         currentIndex = 0
         PasteQueueHUDController.shared.hide()
@@ -208,16 +214,35 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     func pasteNext() {
-        guard let item = dequeueNext() else {
+        // Serialize rapid queue pastes so the next pasteboard write never races an in-flight Cmd+V (CL-09).
+        if isPasteDeliveryInFlight {
+            pendingPasteNextCount += 1
+            return
+        }
+        guard !queue.isEmpty, currentIndex < queue.count else {
             // Queue is empty; leave queue mode.
             autoExitQueueMode()
             return
         }
 
-        ClipboardService.shared.paste(item, asPlainText: false)
+        let item = queue[currentIndex]
+        guard ClipboardService.shared.paste(item, asPlainText: false) else {
+            pendingPasteNextCount = 0
+            NSSound.beep()
+            return
+        }
+        currentIndex += 1
+        isPasteDeliveryInFlight = true
 
         // Simulate Cmd+V from a separate event source so it does not clash with the user's keys.
-        simulatePaste()
+        simulatePaste { [weak self] in
+            guard let self else { return }
+            self.isPasteDeliveryInFlight = false
+            if self.pendingPasteNextCount > 0, self.isQueueMode {
+                self.pendingPasteNextCount -= 1
+                self.pasteNext()
+            }
+        }
 
         if item.isTemporary && item.tagId != DeckTag.importantTagId {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -241,14 +266,18 @@ final class PasteQueueService: @unchecked Sendable {
         max(0, queue.count - currentIndex)
     }
 
-    private func simulatePaste() {
+    private func simulatePaste(completion: @escaping @MainActor () -> Void) {
         #if DEBUG
         // An isolated run does not type into the person's apps.
-        if MemOptIsolation.isActive { return }
+        if MemOptIsolation.isActive {
+            completion()
+            return
+        }
         #endif
 
         guard AXIsProcessTrusted() else {
             runAppleScriptPaste()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
             return
         }
 
@@ -260,12 +289,14 @@ final class PasteQueueService: @unchecked Sendable {
 
             guard let source else {
                 self.runAppleScriptPaste()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
                 return
             }
 
             guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
                   let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
                 self.runAppleScriptPaste()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: completion)
                 return
             }
 
@@ -274,9 +305,11 @@ final class PasteQueueService: @unchecked Sendable {
 
             keyDown.post(tap: .cghidEventTap)
 
-            // Delay keyUp slightly so the target app handles the keystroke correctly.
+            // Delay keyUp slightly so the target app handles the keystroke correctly, then wait
+            // briefly before releasing the pasteboard for the next queued item.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
                 keyUp.post(tap: .cghidEventTap)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: completion)
             }
         }
     }

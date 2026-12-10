@@ -238,7 +238,6 @@ extension ClipboardService {
             NSSound.beep()
             return false
         }
-        DeckDataStore.shared.recordPaste(item)
 
         var restoreSnapshot: [PasteboardRestoreSnapshotItem]?
         func beginWrite() {
@@ -370,6 +369,8 @@ extension ClipboardService {
             lastPastedItem = item
             lastPastedAsText = recognizedText != nil
             lastPastedChangeCount = pasteboard.changeCount
+            // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
+            DeckDataStore.shared.recordPaste(item)
             if item.isTemporary && item.tagId != DeckTag.importantTagId {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     DeckDataStore.shared.deleteItem(item)

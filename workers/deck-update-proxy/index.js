@@ -253,6 +253,8 @@ export default {
         const ghApiUrl = new URL(`https://api.github.com${url.pathname}${url.search}`);
   
         const staleEtag = staleCached ? staleCached.headers.get("etag") : "";
+        // Always build an unconditional response inside single-flight so one caller's
+        // If-None-Match header never turns another concurrent caller's response into 304.
         const revalidateAndBuildResponse = async () => {
           const headers = buildGithubApiHeaders(UA, githubToken, staleEtag);
           let resp;
@@ -271,7 +273,7 @@ export default {
             );
           } catch {
             if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-              return respondWithClientCache(withCORS(staleCached, corsAllowOrigin, corsAllowed), request);
+              return stripInternalCacheHeaders(withCORS(staleCached, corsAllowOrigin, corsAllowed));
             }
             const out = new Response("Upstream unavailable", {
               status: 502,
@@ -292,12 +294,12 @@ export default {
             if (API_CACHE_TTL > 0) {
               await cache.put(cacheKey, refreshedCache.clone());
             }
-            return respondWithClientCache(refreshedCache, request);
+            return stripInternalCacheHeaders(refreshedCache);
           }
   
           if (!resp.ok) {
             if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-              return respondWithClientCache(withCORS(staleCached, corsAllowOrigin, corsAllowed), request);
+              return stripInternalCacheHeaders(withCORS(staleCached, corsAllowOrigin, corsAllowed));
             }
             const out = new Response(await safeReadText(resp), {
               status: resp.status,
@@ -312,7 +314,7 @@ export default {
             data = await resp.json();
           } catch {
             if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-              return respondWithClientCache(withCORS(staleCached, corsAllowOrigin, corsAllowed), request);
+              return stripInternalCacheHeaders(withCORS(staleCached, corsAllowOrigin, corsAllowed));
             }
             const out = new Response("Invalid upstream JSON", {
               status: 502,
@@ -346,17 +348,19 @@ export default {
             );
             await cache.put(cacheKey, outWithCors.clone());
           }
-          if (isNotModifiedRequest(request, outWithCors.headers.get("etag"))) {
-            return make304Response(outWithCors);
-          }
           return stripInternalCacheHeaders(outWithCors);
         };
 
-        if (!shouldStrictLatest) {
-          return revalidateAndBuildResponse();
+        const liveResp = shouldStrictLatest
+          ? await runSingleFlightResponse(
+              `api-latest-live:${cacheKey.url}:${staleEtag || "none"}`,
+              revalidateAndBuildResponse
+            )
+          : await revalidateAndBuildResponse();
+        if (liveResp.status === 200) {
+          return respondWithClientCache(liveResp, request);
         }
-        const sharedKey = `api-latest-live:${cacheKey.url}:${staleEtag || "none"}`;
-        return runSingleFlightResponse(sharedKey, revalidateAndBuildResponse);
+        return liveResp;
       }
   
       // 2) GitHub download/page proxy: /gh/*
@@ -424,6 +428,11 @@ export default {
     if (isDmgRequest(pathname, owner, repo)) {
       return { bucket: "dmg", max: 5 };
     }
+    if (isDmgRedirectRequest(pathname)) {
+      // Count redirect entrypoints separately so a single /download/deck.dmg -> /gh/.../*.dmg
+      // download does not consume two slots of the dmg bucket.
+      return { bucket: "dmg_redirect", max: 30 };
+    }
     if (isReleasePageRequest(pathname, owner, repo)) {
       return { bucket: "release_page", max: 30 };
     }
@@ -431,12 +440,14 @@ export default {
   }
 
   function isDmgRequest(pathname, owner, repo) {
-    if (pathname === "/download/deck.dmg") return true;
-    if (isLegacyDmgAssetRequest(pathname)) return true;
     if (!pathname.startsWith("/gh/")) return false;
     const lower = pathname.toLowerCase();
     const prefix = `/gh/${owner}/${repo}/releases/download/`.toLowerCase();
     return lower.startsWith(prefix) && lower.endsWith(".dmg");
+  }
+
+  function isDmgRedirectRequest(pathname) {
+    return pathname === "/download/deck.dmg" || isLegacyDmgAssetRequest(pathname);
   }
 
   function isLegacyDmgAssetRequest(pathname) {
@@ -550,9 +561,11 @@ export default {
   
   // Rewrites github.com links in the releases JSON to this Worker's /gh/ links.
   function rewriteReleaseJson(data, workerOrigin) {
-    // list: /releases -> array
+    // list: /releases -> array (never expose draft releases)
     if (Array.isArray(data)) {
-      return data.map((r) => rewriteOneRelease(r, workerOrigin));
+      return data
+        .filter((r) => !r || typeof r !== "object" || r.draft !== true)
+        .map((r) => rewriteOneRelease(r, workerOrigin));
     }
   
     // latest: /releases/latest -> object

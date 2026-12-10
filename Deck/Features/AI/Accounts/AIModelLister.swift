@@ -86,7 +86,7 @@ enum AIModelLister {
         var request = request
         request.timeoutInterval = 12
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await AIHTTPRedirectDelegate.sharedSession.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AIProviderError.invalidResponse("No HTTP response")
         }

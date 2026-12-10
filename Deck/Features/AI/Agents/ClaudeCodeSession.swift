@@ -19,7 +19,7 @@ actor ClaudeCodeSession: AgentSession {
     private let launch: AgentLaunch
     private let turns = AgentTurnQueue()
     private var process: AgentProcess?
-    private var promptFiles: [ObjectIdentifier: URL] = [:]
+    private var tempFiles: [ObjectIdentifier: [URL]] = [:]
     private var reader = ClaudeCodeOutputReader()
     private var claudeSessionID: String
     /// Whether Claude Code has saved the session, so a new process continues it.
@@ -99,20 +99,24 @@ actor ClaudeCodeSession: AgentSession {
     }
 
     private func start(model: String, effort: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("deck-agent-\(UUID().uuidString).md")
+        let promptFile = FileManager.default.temporaryDirectory.appendingPathComponent("deck-agent-\(UUID().uuidString).md")
+        let mcpConfigFile = FileManager.default.temporaryDirectory.appendingPathComponent("deck-mcp-\(UUID().uuidString).json")
         do {
-            try Data(launch.instructions.utf8).write(to: file, options: [.atomic])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try Self.writePrivateFile(Data(launch.instructions.utf8), to: promptFile)
+            // Keep MCP server session credentials out of process argv (`ps`) by passing a 0600 file (CLI-08).
+            try Self.writePrivateFile(Data(Self.mcpConfig(launch.tools?.server).utf8), to: mcpConfigFile)
         } catch {
+            try? FileManager.default.removeItem(at: promptFile)
+            try? FileManager.default.removeItem(at: mcpConfigFile)
             throw AgentSessionError.couldNotStart(tool, error.localizedDescription)
         }
 
         var arguments = [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--tools", "", "--strict-mcp-config",
-            "--mcp-config", Self.mcpConfig(launch.tools?.server),
+            "--mcp-config", mcpConfigFile.path,
             "--setting-sources", "", "--disable-slash-commands",
-            "--system-prompt-file", file.path
+            "--system-prompt-file", promptFile.path
         ]
         if let server = launch.tools?.server { arguments += ["--allowedTools", "mcp__\(server.name)"] }
         if !model.isEmpty { arguments += ["--model", model] }
@@ -133,16 +137,37 @@ actor ClaudeCodeSession: AgentSession {
         do {
             try process.start()
         } catch {
-            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: promptFile)
+            try? FileManager.default.removeItem(at: mcpConfigFile)
             throw AgentSessionError.couldNotStart(tool, error.localizedDescription)
         }
         self.process = process
-        promptFiles[ObjectIdentifier(process)] = file
+        tempFiles[ObjectIdentifier(process)] = [promptFile, mcpConfigFile]
         processReady = false
         runningModel = model
         runningEffort = effort
         reader = ClaudeCodeOutputReader()
         Task { await self.readLines(of: process) }
+    }
+
+    nonisolated private static func writePrivateFile(_ data: Data, to file: URL) throws {
+        let fd = Darwin.open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { Darwin.close(fd) }
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var written = 0
+            while written < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                }
+                written += n
+            }
+        }
     }
 
     nonisolated private static func mcpConfig(_ server: ACPServer?) -> String {
@@ -187,8 +212,8 @@ actor ClaudeCodeSession: AgentSession {
     }
 
     private func ended(_ ended: AgentProcess, exit: AgentProcess.Exit) {
-        if let file = promptFiles.removeValue(forKey: ObjectIdentifier(ended)) {
-            try? FileManager.default.removeItem(at: file)
+        if let files = tempFiles.removeValue(forKey: ObjectIdentifier(ended)) {
+            files.forEach { try? FileManager.default.removeItem(at: $0) }
         }
         guard ended === process else { return }
         process = nil

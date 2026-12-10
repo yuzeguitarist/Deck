@@ -17,6 +17,7 @@ struct GetRecentClipboardItems: AppIntent {
     }
     
     func perform() async throws -> some ReturnsValue<[ClipboardItemEntity]> {
+        try await AppIntentSecurityGate.requireAccess()
         let typeFilter = itemType?.toItemTypes()
         let items = await DeckDataStore.shared.fetchRecent(count: count, typeFilter: typeFilter)
         let entities = await MainActor.run {

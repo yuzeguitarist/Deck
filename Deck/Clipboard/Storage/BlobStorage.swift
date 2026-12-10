@@ -54,6 +54,10 @@ final class BlobStorage: Sendable {
         await acquireLease(in: nil, operation: LOCK_EX)
     }
 
+    static nonisolated func acquireExclusiveLease(in storageDirectory: URL? = nil) async -> LifecycleLease? {
+        await acquireLease(in: storageDirectory, operation: LOCK_EX)
+    }
+
     private static nonisolated func acquireLease(in storageDirectory: URL?, operation: Int32) async -> LifecycleLease? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
@@ -475,66 +479,96 @@ final class BlobStorage: Sendable {
         return standardizedDirectory.lastPathComponent == "Blobs"
     }
 
+    nonisolated struct BlobMigrationResult: Sendable {
+        let succeeded: Bool
+        let writtenPaths: [String]
+        let oldPathsToDelete: [String]
+    }
+
     /// Migrates blob encryption state: true encrypts all plaintext blobs, false decrypts all encrypted ones.
-    func migrateEncryption(encrypt: Bool, lease: LifecycleLease) async -> Bool {
+    /// Does NOT delete old blob files immediately so callers can roll back cleanly if SQLite or template
+    /// migration fails; callers must remove `oldPathsToDelete` on commit or `writtenPaths` on rollback.
+    func migrateEncryption(encrypt: Bool, lease: LifecycleLease) async -> BlobMigrationResult {
         HistoryThumbnailStore.removeAll()
         let dir = lease.storageDirectory.appendingPathComponent("Blobs", isDirectory: true)
         guard let migrationKey = SecurityService.shared.getOrCreateEncryptionKey() else {
             await log.error("Blob encryption migration failed: encryption key unavailable")
-            return false
+            return BlobMigrationResult(succeeded: false, writtenPaths: [], oldPathsToDelete: [])
         }
         return await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: dir.path) else { return true }
-            
-            guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return false }
-            
-            var migrated = 0
+            guard FileManager.default.fileExists(atPath: dir.path) else {
+                return BlobMigrationResult(succeeded: true, writtenPaths: [], oldPathsToDelete: [])
+            }
+
+            guard let files = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else {
+                return BlobMigrationResult(succeeded: false, writtenPaths: [], oldPathsToDelete: [])
+            }
+
+            var writtenPaths: [String] = []
+            var oldPathsToDelete: [String] = []
             var hasError = false
-            
+
             for filename in files {
                 let filePath = (dir.path as NSString).appendingPathComponent(filename)
                 let isEncrypted = filename.hasSuffix(".enc")
-                
+
                 if encrypt == isEncrypted { continue }
-                
+
                 guard let data = try? Data(contentsOf: URL(fileURLWithPath: filePath), options: [.mappedIfSafe]) else {
                     hasError = true
-                    continue
+                    break
                 }
-                
+
                 let newData: Data
                 let newFilename: String
-                
+
                 if encrypt {
                     guard let encrypted = SecurityService.encryptWithKey(data, using: migrationKey) else {
                         hasError = true
-                        continue
+                        break
                     }
                     newData = encrypted
                     newFilename = "\(filename).enc"
                 } else {
                     guard let decrypted = SecurityService.decryptWithKey(data, using: migrationKey) else {
                         hasError = true
-                        continue
+                        break
                     }
                     newData = decrypted
                     newFilename = String(filename.dropLast(4))  // drop .enc
                 }
-                
+
                 let newPath = (dir.path as NSString).appendingPathComponent(newFilename)
-                
+
                 do {
                     try newData.write(to: URL(fileURLWithPath: newPath), options: .atomic)
-                    try FileManager.default.removeItem(atPath: filePath)
-                    migrated += 1
+                    writtenPaths.append(newPath)
+                    oldPathsToDelete.append(filePath)
                 } catch {
                     hasError = true
                     await log.error("Failed to migrate blob \(filename): \(error)")
+                    break
                 }
             }
 
-            await log.info("Blob encryption migration completed: \(migrated) files migrated")
-            return !hasError
+            if hasError {
+                for path in writtenPaths {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                return BlobMigrationResult(succeeded: false, writtenPaths: [], oldPathsToDelete: [])
+            }
+
+            await log.info("Blob encryption migration staged: \(writtenPaths.count) files ready")
+            return BlobMigrationResult(succeeded: true, writtenPaths: writtenPaths, oldPathsToDelete: oldPathsToDelete)
+        }.value
+    }
+
+    nonisolated func removeMigratedPaths(_ paths: [String]) async {
+        guard !paths.isEmpty else { return }
+        await Task.detached(priority: .utility) {
+            for path in paths {
+                try? FileManager.default.removeItem(atPath: path)
+            }
         }.value
     }
 }

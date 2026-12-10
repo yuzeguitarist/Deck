@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+# Git clients launched from Finder may omit Homebrew's bin directories.
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "The push checks require Python 3. See CONTRIBUTING.md." >&2
+    exit 1
+fi
+
+EMPTY_SHA="0000000000000000000000000000000000000000"
+checked=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "$local_sha" ] && continue
+    [ "$local_sha" = "$EMPTY_SHA" ] && continue
+    checked=1
+    if [ "$remote_sha" = "$EMPTY_SHA" ] || ! git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        python3 scripts/check_git_hygiene.py --snapshot "$local_sha"
+    else
+        python3 scripts/check_git_hygiene.py --range "$remote_sha" "$local_sha"
+    fi
+done
+
+if [ "$checked" -eq 0 ]; then
+    python3 scripts/check_git_hygiene.py --snapshot HEAD
+fi

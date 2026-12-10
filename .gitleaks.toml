@@ -1,6 +1,12 @@
 [extend]
 useDefault = true
 
+[allowlist]
+description = "Allow Swift CryptoKit type annotations that are not literal secrets"
+regexes = [
+  '''Curve25519\.(?:Signing|KeyAgreement)\.PrivateKey'''
+]
+
 [[rules]]
 id = "deck-diagnostics-upload-token"
 description = "Deck diagnostics upload token in Xcode configuration"
@@ -12,3 +18,9 @@ keywords = ["deck_diagnostics_upload_token"]
 [[rules.allowlists]]
 regexTarget = "secret"
 regexes = ['''^your-token-here$''']
+
+[[rules]]
+id = "deck-update-signing-private-key"
+description = "Deck Ed25519 update release signing private key or PEM private key material"
+regex = '''(?is)-----BEGIN\s+(?:ENCRYPTED\s+|OPENSSH\s+|RSA\s+|EC\s+)?PRIVATE\s+KEY-----|DECK_UPDATE_SIGNING_KEY\s*=\s*["']?[A-Za-z0-9+/=-]{16,}'''
+keywords = ["PRIVATE KEY", "DECK_UPDATE_SIGNING_KEY"]

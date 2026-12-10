@@ -9,6 +9,7 @@ extension DeckClipCommands {
     static let chats: [String: Command] = [
         "chat.send": { request in try await DeckClipChatTurn(request).run() },
         "chat.prepare": { request in
+            try await requireHistoryAccess()
             AIService.shared.prepareAnswer(in: request.string("chat") == nil ? nil : try await load(request))
             return [:]
         },
@@ -22,6 +23,8 @@ extension DeckClipCommands {
             return [:]
         },
         "chat.stop": { request in
+            // Stopping an in-flight answer discloses no conversation or clipboard content,
+            // so it stays available even while Security Mode is active.
             let id = try await load(request).id
             let wasAnswering = AIService.shared.isAnswering(id)
             await AIService.shared.stopAnswer(in: id)

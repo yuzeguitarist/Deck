@@ -20,18 +20,42 @@ extension DeckDataStore {
             }
         }
 
-        let success = await sqlManager.migrateEncryption(encrypt: encrypt)
-        let cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
+        var cleanedAfterMigrate = true
+        let success = await sqlManager.migrateEncryption(encrypt: encrypt) { [weak self] migrationKey in
+            guard let self else { return false }
+            cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
+
+            if let migrateTemplatesEncryption = self.migrateTemplatesEncryption {
+                let templatesMigrated = await migrateTemplatesEncryption(encrypt, migrationKey)
+                guard templatesMigrated else {
+                    await log.error("Template encryption migration failed; rolling back database encryption state")
+                    return false
+                }
+            }
+
+            // Invalidate old-mode rollback snapshots and recovery backups before flipping the flag
+            // (and before the caller deletes the master key when turning Security Mode off) (S04).
+            await StorageMaintenanceService.shared.invalidateActiveSnapshot()
+            self.sqlManager.deleteDatabaseRecoveryBackup()
+
+            // Publish the new security-mode flag BEFORE releasing encryptionMigrationInProgress and
+            // the exclusive lifecycle lease so no concurrent write can land in the old mode.
+            DeckUserDefaults.securityModeEnabled = encrypt
+            return true
+        }
 
         guard success else {
+            _ = await HistoryThumbnailStore.removeAllAndWait()
             await log.error("Encryption migration failed, flag and key will not be changed")
             return false
         }
 
-        // Important: update the security-mode flag only when the migration succeeded
-        // Update the flag first, then reload data; otherwise loadInitialData would try to decrypt/encrypt using the old securityModeEnabled value
-        DeckUserDefaults.securityModeEnabled = encrypt
         await encryptionChanged?()
+        NotificationCenter.default.post(name: .deckSecurityModeDidChange, object: nil, userInfo: ["enabled": encrypt])
+
+        if DeckUserDefaults.databaseAutoBackupEnabled {
+            sqlManager.createDatabaseRecoveryBackupNow(synchronous: false)
+        }
 
         await loadInitialData()
         // Drop any thumbnail written concurrently from a blob under its old name before reload completed.
@@ -120,6 +144,9 @@ extension DeckDataStore {
             return
         }
 
+        let isMarkedSensitive = workingItem.tagId == 999
+            || actions.contains(where: { if case .markSensitive = $0 { return true }; return false })
+
         // Apply transform before persisting so stored data matches rule result
         if let transformName = actions.compactMap({ action -> String? in
             if case .transform(let typeName) = action { return typeName }
@@ -131,28 +158,35 @@ extension DeckDataStore {
                 workingItem = makeTransformedItem(from: workingItem, newText: transformedText)
                 await log.debug("Applied transform '\(transformName)' before saving item")
             } else if let pluginId = RuleAction.scriptPluginId(fromTransformValue: transformName) {
-                let result = await ScriptPluginService.shared.executeTransformAsync(
-                    pluginId: pluginId,
-                    input: workingItem.searchText
-                )
-                if result.success, let output = result.output {
-                    workingItem = makeTransformedItem(from: workingItem, newText: output)
-                    await log.debug("Applied script plugin '\(pluginId)' before saving item")
-                } else if let error = result.error {
-                    await log.warn("Script plugin '\(pluginId)' failed: \(error)")
+                // Never send sensitive-marked items to network-capable script plugins (D11).
+                if isMarkedSensitive, ScriptPluginService.shared.plugin(by: pluginId)?.requiresNetwork == true {
+                    await log.warn("Skipped network script plugin '\(pluginId)' for sensitive item")
                 } else {
-                    await log.warn("Script plugin '\(pluginId)' returned empty output")
+                    let result = await ScriptPluginService.shared.executeTransformAsync(
+                        pluginId: pluginId,
+                        input: workingItem.searchText
+                    )
+                    if result.success, let output = result.output {
+                        workingItem = makeTransformedItem(from: workingItem, newText: output)
+                        await log.debug("Applied script plugin '\(pluginId)' before saving item")
+                    } else if let error = result.error {
+                        await log.warn("Script plugin '\(pluginId)' failed: \(error)")
+                    } else {
+                        await log.warn("Script plugin '\(pluginId)' returned empty output")
+                    }
                 }
             } else {
                 await log.warn("Unknown transform '\(transformName)', skipping")
             }
         }
 
-        // Apply non-delayed actions before saving
+        // Apply non-delayed actions before saving; sensitive marking is sticky and cannot be
+        // overwritten by a subsequent addTag action (CL-08 / D11).
         for action in actions {
             switch action {
             case .addTag(let tagName):
-                if let tag = DeckUserDefaults.userTags.first(where: { $0.name == tagName }) {
+                if !isMarkedSensitive,
+                   let tag = DeckUserDefaults.userTags.first(where: { $0.name == tagName }) {
                     workingItem.tagId = tag.id
                 }
             case .markSensitive:
@@ -160,6 +194,19 @@ extension DeckDataStore {
             default:
                 break
             }
+        }
+        if isMarkedSensitive {
+            workingItem.tagId = 999
+        }
+
+        // Prefetch link metadata ONLY after smart rules confirm the item is not ignored or marked sensitive (CL-08).
+        if DeckUserDefaults.enableLinkPreview,
+           !isMarkedSensitive,
+           workingItem.tagId != 999,
+           let url = workingItem.url {
+            let includeImage = !ProcessInfo.processInfo.isLowPowerModeEnabled
+                && isPanelVisibleOrPresenting
+            prefetchLinkMetadata?(url, includeImage)
         }
 
         // Insert the item and then run actions that require a persisted id
@@ -534,6 +581,7 @@ extension DeckDataStore {
             return
         }
         Task(priority: .utility) {
+            await StorageMaintenanceService.shared.invalidateActiveSnapshot()
             await BlobStorage.shared.clearUnreferenced(in: directory)
             completion?()
         }
@@ -542,6 +590,11 @@ extension DeckDataStore {
     func clearHistoryAndReset() -> URL? {
         cancelInFlightTasksForReset()
         guard let directory = sqlManager.deleteAll() else { return nil }
+        // Remove recovery backups and maintenance snapshots so cleared history cannot survive or be restored (S09).
+        sqlManager.deleteDatabaseRecoveryBackup()
+        Task(priority: .utility) {
+            await StorageMaintenanceService.shared.invalidateActiveSnapshot()
+        }
 
         resetSearchCache()
         preparedGeneration &+= 1

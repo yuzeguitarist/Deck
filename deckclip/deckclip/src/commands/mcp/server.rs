@@ -305,8 +305,7 @@ impl DeckMcpServer {
 
     #[tool(
         name = "deck_transform_clipboard_text",
-        description = "Transform text with Deck AI. If text is omitted, Deck uses the latest clipboard item.",
-        annotations(read_only_hint = true)
+        description = "Transform text with Deck AI or an installed script plugin. If text is omitted, Deck uses the latest clipboard item."
     )]
     async fn transform_clipboard_text(
         &self,
@@ -567,5 +566,25 @@ mod tests {
         let tools = DeckMcpServer::tool_router().list_all();
         let schema = tools[0].output_schema.as_ref().unwrap();
         assert_eq!(schema["properties"]["data"]["type"], "object");
+    }
+
+    #[test]
+    fn plugin_tools_are_not_marked_read_only() {
+        let tools = DeckMcpServer::tool_router().list_all();
+        for name in ["deck_transform_clipboard_text", "deck_run_script_transform"] {
+            let tool = tools
+                .iter()
+                .find(|t| t.name.as_ref() == name)
+                .unwrap_or_else(|| panic!("missing MCP tool {name}"));
+            let is_read_only = tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.read_only_hint)
+                .unwrap_or(false);
+            assert!(
+                !is_read_only,
+                "{name} must not advertise read_only_hint = true"
+            );
+        }
     }
 }

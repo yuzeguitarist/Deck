@@ -3,7 +3,14 @@
 import AppKit
 
 extension ClipboardService {
-    func makePasteboardSnapshot(sourceApp: NSRunningApplication?) -> ClipboardItem.PasteboardSnapshot? {
+    func makePasteboardSnapshot(
+        sourceApp: NSRunningApplication?,
+        expectedChangeCount: Int? = nil
+    ) -> ClipboardItem.PasteboardSnapshot? {
+        let initialChangeCount = pasteboard.changeCount
+        if let expectedChangeCount, initialChangeCount != expectedChangeCount {
+            return nil
+        }
         guard let pasteboardItems = pasteboard.pasteboardItems, !pasteboardItems.isEmpty else { return nil }
 
         let timestamp = Int64(Date().timeIntervalSince1970)
@@ -104,6 +111,10 @@ extension ClipboardService {
             fallbackImageData = nil
         }
 
+        let finalChangeCount = pasteboard.changeCount
+        if finalChangeCount != initialChangeCount {
+            return nil
+        }
         return ClipboardItem.PasteboardSnapshot(
             items: payloadItems,
             fileURLPaths: fileURLPaths,
@@ -111,7 +122,7 @@ extension ClipboardService {
             timestamp: timestamp,
             appPath: sourceApp?.bundleURL?.path ?? "",
             appName: sourceApp?.localizedName ?? "",
-            changeCount: pasteboard.changeCount
+            changeCount: finalChangeCount
         )
     }
 

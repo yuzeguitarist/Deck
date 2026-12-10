@@ -7,17 +7,20 @@
 import AppKit
 import Foundation
 import Network
+import Security
 
 @Observable
 final class OrbitCLIBridgeService {
     static let shared = OrbitCLIBridgeService()
 
     private static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
+    private static let orbitTeamIdentifier = "9A3Z3BZGG8"
     private static let port: NWEndpoint.Port = 53129
     private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 10 * 1024 * 1024
     private static let maxResponseBytes = 20 * 1024 * 1024
     private static let rateLimiter = OrbitCLIRateLimiter(maxRequests: 60, per: 1.0)
+    private static var inFlightAuthTask: Task<Bool, Never>?
 
     @ObservationIgnored
     private let ioQueue = DispatchQueue(label: "deck.orbit.bridge", qos: .utility)
@@ -52,14 +55,35 @@ final class OrbitCLIBridgeService {
 
     private func updateListenerForOrbit() {
         guard orbitApplicationsObservation != nil else { return }
-        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains {
-            $0.bundleIdentifier == Self.orbitBundleIdentifier && !$0.isTerminated
+        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains { app in
+            guard app.bundleIdentifier == Self.orbitBundleIdentifier, !app.isTerminated else { return false }
+            return Self.isTrustedOrbitApplication(app)
         }
         if isOrbitRunning {
             start()
         } else {
             stop()
         }
+    }
+
+    private static func isTrustedOrbitApplication(_ app: NSRunningApplication) -> Bool {
+        #if DEBUG
+        return true
+        #else
+        var code: SecCode?
+        let attrs: [CFString: Any] = [kSecGuestAttributePid: app.processIdentifier]
+        guard SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, SecCSFlags(), &code) == errSecSuccess,
+              let code else {
+            return false
+        }
+        var requirement: SecRequirement?
+        let reqString = "anchor apple generic and identifier \"\(orbitBundleIdentifier)\" and certificate leaf[subject.OU] = \"\(orbitTeamIdentifier)\""
+        guard SecRequirementCreateWithString(reqString as CFString, SecCSFlags(), &requirement) == errSecSuccess,
+              let requirement else {
+            return false
+        }
+        return SecCodeCheckValidity(code, SecCSFlags(), requirement) == errSecSuccess
+        #endif
     }
 
     private func start() {
@@ -535,6 +559,27 @@ private struct OrbitCopyRequest: Codable {
 }
 
 private extension OrbitCLIBridgeService {
+    /// Enforces Security Mode authentication for Orbit history/mutation routes (CLI-01).
+    /// Deduplicates concurrent auth prompts so rapid retries from Orbit's 2s timeout do not stack dialogs.
+    private static func requireOrbitAccess() async -> Bool {
+        guard DeckUserDefaults.securityModeEnabled else { return true }
+        if SecurityService.shared.isRecentlyAuthenticated { return true }
+        if let existing = inFlightAuthTask {
+            return await existing.value
+        }
+        let task = Task<Bool, Never> { @MainActor in
+            defer { inFlightAuthTask = nil }
+            return await SecurityService.shared.authenticate(
+                reason: NSLocalizedString(
+                    "验证身份以允许 Orbit 访问剪贴板历史",
+                    comment: "Orbit bridge authentication reason"
+                )
+            )
+        }
+        inFlightAuthTask = task
+        return await task.value
+    }
+
     static func handleRequest(
         _ request: OrbitCLIBridgeRequest,
         respond: @escaping @Sendable (OrbitCLIBridgeResponse) -> Void
@@ -560,6 +605,10 @@ private extension OrbitCLIBridgeService {
                 let limit = request.query["limit"].flatMap { Int($0) } ?? 9
                 let clamped = max(1, min(limit, 50))
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     let items = await DeckDataStore.shared.fetchRecentItems(limit: clamped, types: [])
                     let summaries = items.map { summarize(item: $0) }
                     respondJSON(summaries, respond: respond)
@@ -575,6 +624,10 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     guard let item = await DeckDataStore.shared.fetchItem(uniqueId: trimmed, loadFullData: true) else {
                         respond(.badRequest("Item not found"))
                         return
@@ -594,6 +647,10 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     for id in ids {
                         _ = await DeckDataStore.shared.deleteItemByUniqueId(id)
                     }
@@ -610,6 +667,10 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     guard let item = await DeckDataStore.shared.fetchItem(uniqueId: trimmed, loadFullData: true) else {
                         respond(.badRequest("Item not found"))
                         return

@@ -78,9 +78,16 @@ struct SmartRulesView: View {
             exportingRule = nil
         }
         .alert(item: $importAlert) { alertData in
-            Alert(
+            let details = ruleService.importConfirmationDetails(for: alertData.rules).message
+            return Alert(
                 title: Text(NSLocalizedString("导入规则", comment: "Import rules")),
-                message: Text(String.localizedStringWithFormat(NSLocalizedString("确定要导入 %d 条规则吗？\n来源: %@", comment: "Confirm import rules"), alertData.rules.count, alertData.fileName)),
+                message: Text(
+                    String.localizedStringWithFormat(
+                        NSLocalizedString("确定要导入 %d 条规则吗？\n来源: %@", comment: "Confirm import rules"),
+                        alertData.rules.count,
+                        alertData.fileName
+                    ) + "\n\n" + details
+                ),
                 primaryButton: .default(Text(NSLocalizedString("导入", comment: "Import"))) {
                     ruleService.addImportedRules(alertData.rules)
                 },

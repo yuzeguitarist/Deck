@@ -846,7 +846,7 @@ struct ClipItemRowView: View {
             return
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(transformed, forType: .string)
+        guard NSPasteboard.general.setString(transformed, forType: .string) else { return }
         MainWindowController.shared.returnToPreviousApp {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 ClipboardService.shared.simulatePaste()
@@ -871,7 +871,7 @@ struct ClipItemRowView: View {
             }
 
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(output, forType: .string)
+            guard NSPasteboard.general.setString(output, forType: .string) else { return }
             MainWindowController.shared.returnToPreviousApp {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     ClipboardService.shared.simulatePaste()

@@ -12,6 +12,7 @@
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER_ID       an App Store Connect API key
 #   SYMBOLS_PASSWORD                                  encrypts the debug symbols; symbols.sh reads it from the keychain
 #   DECK_DIAGNOSTICS_UPLOAD_TOKEN                     the token in Config/Secrets.xcconfig
+#   DECK_UPDATE_SIGNING_KEY                           Ed25519 private key (PEM) that signs Deck.dmg.sig
 #
 # Each value goes from the keychain or its file to GitHub without being shown or written elsewhere.
 
@@ -102,6 +103,17 @@ store_diagnostics_token() {
   printf '%s' "$token" | store DECK_DIAGNOSTICS_UPLOAD_TOKEN
 }
 
+store_update_signing_key() {
+  local key_file="deck-update-signing-PRIVATE.pem"
+  if [[ ! -f "$key_file" ]]; then
+    umask 077
+    openssl genpkey -algorithm ED25519 -out "$key_file"
+    chmod 600 "$key_file"
+    echo "Generated $key_file (gitignored). Back it up securely and update the pinned public key in UpdateReleaseSignature.swift and scripts/release/sign_update.py."
+  fi
+  store DECK_UPDATE_SIGNING_KEY <"$key_file"
+}
+
 [[ -t 0 && -t 1 ]] || fail "setup.sh asks questions; run it in a terminal"
 [[ "$(gh api "repos/$REPOSITORY" --jq .permissions.admin)" == true ]] || fail "gh is not signed in as an owner of $REPOSITORY"
 
@@ -111,6 +123,7 @@ if confirm "Store the Developer ID certificate of this Mac?"; then store_certifi
 if confirm "Store an App Store Connect API key for notarization?"; then store_notary_key; fi
 if confirm "Store a password for the debug symbols, and keep it in this Mac's keychain?"; then store_symbols_password; fi
 if confirm "Store the diagnostics token of Config/Secrets.xcconfig?"; then store_diagnostics_token; fi
+if confirm "Store the Ed25519 update signing key (deck-update-signing-PRIVATE.pem)?"; then store_update_signing_key; fi
 
 echo
 gh secret list --repo "$REPOSITORY" --env release

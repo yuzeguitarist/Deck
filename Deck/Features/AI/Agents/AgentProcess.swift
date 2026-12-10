@@ -34,7 +34,8 @@ nonisolated final class AgentProcess: @unchecked Sendable {
     private var exitWaiters: [CheckedContinuation<Exit, Never>] = []
 
     init(executable: URL, arguments: [String], environment: [String: String], directory: URL, toolKey: String? = nil) {
-        (lines, linesContinuation) = AsyncStream.makeStream(of: Data.self)
+        // Bound buffered output lines so a noisy/misbehaving agent cannot exhaust memory (CLI-11).
+        (lines, linesContinuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingOldest(2048))
         self.toolKey = toolKey
         process.executableURL = executable
         process.arguments = arguments
@@ -100,12 +101,27 @@ nonisolated final class AgentProcess: @unchecked Sendable {
 
     /// Asks the agent and every process it started to end, and forces them after `grace` seconds.
     func stop(grace: TimeInterval = 3) {
-        guard process.isRunning else { return }
         let root = process.processIdentifier
-        ProcessTree.signal(root: root, SIGTERM)
+        guard root > 0 else { return }
+        let rootIdentity = ProcessTree.identity(of: root)
+        let snapshotDescendants = ProcessTree.descendantIdentities(of: root)
+        guard process.isRunning || !snapshotDescendants.isEmpty else { return }
+        for target in snapshotDescendants.reversed() {
+            ProcessTree.signalIfSameProcess(target, SIGTERM)
+        }
+        if let rootIdentity {
+            ProcessTree.signalIfSameProcess(rootIdentity, SIGTERM)
+        }
+        // Always enforce SIGKILL on surviving descendants even if the root exited before `grace` (CLI-15),
+        // verifying start timestamps to prevent PID-reuse kills.
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + grace) { [weak self] in
-            guard let self, self.process.isRunning else { return }
-            ProcessTree.signal(root: root, SIGKILL)
+            if self?.process.isRunning == true, let rootIdentity {
+                ProcessTree.signal(root: root, SIGKILL)
+                ProcessTree.signalIfSameProcess(rootIdentity, SIGKILL)
+            }
+            for target in snapshotDescendants.reversed() {
+                ProcessTree.signalIfSameProcess(target, SIGKILL)
+            }
         }
     }
 
@@ -210,12 +226,44 @@ nonisolated private final class LiveProcesses: @unchecked Sendable {
 
 /// A process and the processes it started, signalled deepest first.
 nonisolated enum ProcessTree {
+    struct ProcessIdentity: Sendable, Equatable {
+        let pid: pid_t
+        let startSeconds: UInt64
+        let startMicroseconds: UInt64
+    }
+
+    static func identity(of pid: pid_t) -> ProcessIdentity? {
+        guard pid > 0 else { return nil }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return ProcessIdentity(
+            pid: pid,
+            startSeconds: info.pbi_start_tvsec,
+            startMicroseconds: info.pbi_start_tvusec
+        )
+    }
+
+    static func signalIfSameProcess(_ expected: ProcessIdentity, _ signal: Int32) {
+        guard let current = identity(of: expected.pid), current == expected else { return }
+        kill(expected.pid, signal)
+    }
+
     static func signal(root: pid_t, _ signal: Int32) {
         guard root > 0 else { return }
         for pid in descendants(of: root).reversed() {
             kill(pid, signal)
         }
         kill(root, signal)
+    }
+
+    static func isAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        return kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    static func descendantIdentities(of root: pid_t) -> [ProcessIdentity] {
+        descendants(of: root).compactMap(identity(of:))
     }
 
     /// The parent of `pid`, its parent and so on, nearest first.

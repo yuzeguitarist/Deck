@@ -87,6 +87,7 @@ final class AIService {
         try await conversationStore.delete(id: id)
         await AgentSessionPool.shared.forget(conversation: id)
         CursorWorkspace.remove(id)
+        toolService.forgetChat(id)
     }
 
     func renameConversation(id: UUID, newTitle: String) async throws {
@@ -159,9 +160,17 @@ final class AIService {
         continuation: AsyncThrowingStream<AIStreamEvent, Error>.Continuation
     ) async throws -> (conversation: AIConversation, messages: [AIMessage]) {
         // A provider that keeps the conversation itself also shortens it.
+        let currentSavedFacts = await savedFacts()
         guard !provider.managesOwnContext else {
             let (sent, kept) = await showingPictures(of: conversation, to: provider)
-            return (kept, AICompactService.messages(forAgent: sent, instructions: Self.systemPrompt(prompt)))
+            return (
+                kept,
+                AICompactService.messages(
+                    forAgent: sent,
+                    instructions: Self.systemPrompt(prompt),
+                    activeSavedFacts: currentSavedFacts
+                )
+            )
         }
         let compactor = compactor(for: provider, instructions: prompt.standing + prompt.turnContext, tools: tools, window: window)
         var conversation = conversation
@@ -181,7 +190,11 @@ final class AIService {
             if let boundary, isNew { continuation.yield(.compactCompleted(boundary)) }
         }
         let (sent, kept) = await showingPictures(of: conversation, to: provider)
-        let messages = AICompactService.messages(for: sent, instructions: prompt.standing)
+        let messages = AICompactService.messages(
+            for: sent,
+            instructions: prompt.standing,
+            activeSavedFacts: currentSavedFacts
+        )
         return (kept, await Task.detached { compactor.fitted(messages) }.value)
     }
 

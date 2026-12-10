@@ -50,7 +50,14 @@ extension AIToolService {
     }
 
     static func normalizeKeys(_ object: [String: AIJSONValue]) -> [String: AIJSONValue] {
-        Dictionary(uniqueKeysWithValues: object.map { ($0.key.lowercased(), $0.value) })
+        // Avoid Dictionary(uniqueKeysWithValues:) trap on case-colliding JSON keys (AI-09).
+        Dictionary(object.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { _, latest in latest })
+    }
+
+    static func safeIntegerString(from number: Double) -> String? {
+        guard number.isFinite else { return nil }
+        guard let integer = Int64(exactly: number.rounded()) else { return nil }
+        return String(integer)
     }
 
     static func stringValue(in object: [String: AIJSONValue], keys: [String]) -> String? {
@@ -61,7 +68,7 @@ extension AIToolService {
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
             case .number(let number):
-                if number.isFinite { return String(Int(number.rounded())) }
+                if let formatted = safeIntegerString(from: number) { return formatted }
             default:
                 continue
             }

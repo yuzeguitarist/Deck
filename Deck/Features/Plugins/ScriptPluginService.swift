@@ -17,7 +17,6 @@ nonisolated final class ScriptPluginService: @unchecked Sendable {
     var scriptContentCache: [String: String] = [:]
     let networkAuthCacheLock = NSLock()
     var authorizedNetworkPluginHashesCache: [String: String] = [:]
-    var authorizedNetworkLegacyPluginsCache: Set<String> = []
     let maxManifestBytes = 64 * 1024
     let maxScriptBytes = 1 * 1024 * 1024
     let reloadQueue = DispatchQueue(label: "deck.script.reload", qos: .utility)

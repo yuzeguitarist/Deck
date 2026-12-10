@@ -17,15 +17,25 @@ struct PasteFromHistory: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        try await AppIntentSecurityGate.requireAccess(
+            reason: NSLocalizedString("验证身份以允许快捷指令粘贴剪贴板记录", comment: "App Intent paste auth reason")
+        )
         let items = await DeckDataStore.shared.fetchItems(ids: [item.itemId])
         guard let clipboardItem = items.first else {
             return .result(value: String(localized: "找不到此记录。"))
         }
 
-        await MainActor.run {
-            _ = ClipboardService.shared.paste(clipboardItem, asPlainText: asPlainText)
+        let copied = await MainActor.run {
+            ClipboardService.shared.paste(clipboardItem, asPlainText: asPlainText)
+        }
+        guard copied else {
+            return .result(value: String(localized: "无法复制到剪贴板。"))
         }
 
+        let isSecure = await MainActor.run { DeckUserDefaults.securityModeEnabled }
+        if isSecure {
+            return .result(value: String(localized: "已复制到剪贴板。"))
+        }
         return .result(value: String(localized: "已复制到剪贴板：\(String(item.content.prefix(30)))"))
     }
 }

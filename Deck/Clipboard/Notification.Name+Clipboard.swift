@@ -11,4 +11,6 @@ extension Notification.Name {
     static let historyStorageChanged = Notification.Name("historyStorageChanged")
     /// The person's tags or their order changed.
     static let tagsChanged = Notification.Name("tagsChanged")
+    /// Security Mode encryption was enabled or disabled.
+    static let deckSecurityModeDidChange = Notification.Name("com.yuzeguitar.Deck.securityModeDidChange")
 }

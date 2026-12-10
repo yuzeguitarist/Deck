@@ -109,7 +109,7 @@ actor HistoryLink {
 
     /// Returns whether there is more to do.
     private func step() async throws -> Bool {
-        guard await !store.encryptionMigrationInProgress, try await hasJoined() else { return false }
+        guard !store.encryptionMigrationInProgress, try await hasJoined() else { return false }
         try await reconcileTags()
         try await sendOutbox()
         let place = try await receiveChanges()

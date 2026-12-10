@@ -101,7 +101,7 @@ extension AIService {
     }
 
     /// Memories and work notes saved in earlier chats.
-    private func savedFacts() async -> String {
+    func savedFacts() async -> String {
         [await memoryService.runtimeMemoryContext(), await AIContextNoteService.shared.runtimeSessionContextIndex()]
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -110,10 +110,13 @@ extension AIService {
     /// before: the time, and what was saved. Nil when there is nothing new.
     func messageContext(in conversation: AIConversation) async -> String? {
         let start = min(conversation.latestCompactBoundary?.summarizedMessageCount ?? 0, conversation.messages.count)
+        let facts = await savedFacts()
         let earlier = conversation.messages[start...].filter { $0.role == .user && $0.content.context != nil }
         let lastTime = earlier.last { $0.content.context?.hasPrefix(Self.timeMark) == true }?.timestamp ?? .distantPast
-        let known = earlier.compactMap { $0.content.context?.components(separatedBy: Self.factsMark).dropFirst().first }.last ?? Self.nothingSaved
-        let facts = await savedFacts()
+        let known = earlier.compactMap { message -> String? in
+            let sanitized = AICompactService.sanitizedContext(message.content.context, activeSavedFacts: facts)
+            return sanitized?.components(separatedBy: Self.factsMark).dropFirst().first
+        }.last ?? Self.nothingSaved
         let news = facts.isEmpty ? Self.nothingSaved : facts
         var context = -lastTime.timeIntervalSinceNow > 10 * 60 ? Self.time() : ""
         if news != known { context += Self.factsMark + news }

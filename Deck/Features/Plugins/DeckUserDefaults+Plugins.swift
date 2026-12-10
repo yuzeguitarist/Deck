@@ -9,15 +9,6 @@ extension DeckUserDefaults {
     @UserDefault(key: PrefKey.scriptMaxInputLength.rawValue, defaultValue: 100000)
     nonisolated(unsafe) static var scriptMaxInputLength: Int
 
-    nonisolated(unsafe) static var authorizedNetworkPlugins: [String] {
-        get {
-            UserDefaults.standard.stringArray(forKey: PrefKey.authorizedNetworkPlugins.rawValue) ?? []
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: PrefKey.authorizedNetworkPlugins.rawValue)
-        }
-    }
-
     nonisolated(unsafe) static var authorizedNetworkPluginHashes: [String: String] {
         get {
             guard let data = UserDefaults.standard.data(forKey: PrefKey.authorizedNetworkPluginHashes.rawValue),
@@ -33,38 +24,21 @@ extension DeckUserDefaults {
         }
     }
 
+    /// Strict hash-bound network authorization (D03 / CLI-04): modifying a script invalidates its grant.
     nonisolated static func isNetworkPluginAuthorized(pluginId: String, scriptHash: String?) -> Bool {
-        guard let scriptHash = scriptHash?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !scriptHash.isEmpty else {
-            return false
-        }
+        PluginPermissionPolicy.isPersistedHashAuthorized(
+            pluginId: pluginId,
+            scriptHash: scriptHash,
+            authorizedHashes: authorizedNetworkPluginHashes
+        )
+    }
 
-        let hashes = authorizedNetworkPluginHashes
-        if let stored = hashes[pluginId] {
-            if stored == scriptHash {
-                return true
-            }
-
-            // Same plugin ID was authorized before: re-bind to the changed script's hash.
-            var updated = hashes
-            updated[pluginId] = scriptHash
-            authorizedNetworkPluginHashes = updated
-            return true
-        }
-
-        // One-time legacy migration: only when hash-bound entry does not exist.
-        if authorizedNetworkPlugins.contains(pluginId) {
-            var updated = hashes
-            updated[pluginId] = scriptHash
-            authorizedNetworkPluginHashes = updated
-
-            var legacy = authorizedNetworkPlugins
-            legacy.removeAll { $0 == pluginId }
-            authorizedNetworkPlugins = legacy
-            return true
-        }
-
-        return false
+    nonisolated static func isNetworkPluginModifiedSinceAuthorization(pluginId: String, scriptHash: String?) -> Bool {
+        PluginPermissionPolicy.isHashModified(
+            pluginId: pluginId,
+            scriptHash: scriptHash,
+            authorizedHashes: authorizedNetworkPluginHashes
+        )
     }
 
     nonisolated static func authorizeNetworkPlugin(pluginId: String, scriptHash: String?) {
@@ -72,22 +46,13 @@ extension DeckUserDefaults {
               !scriptHash.isEmpty else { return }
 
         var hashes = authorizedNetworkPluginHashes
-        hashes[pluginId] = scriptHash
+        hashes[pluginId] = scriptHash.lowercased()
         authorizedNetworkPluginHashes = hashes
-
-        // Cleanup legacy list once hash-bound authorization is stored.
-        var legacy = authorizedNetworkPlugins
-        legacy.removeAll { $0 == pluginId }
-        authorizedNetworkPlugins = legacy
     }
 
     nonisolated static func revokeNetworkPlugin(pluginId: String) {
         var hashes = authorizedNetworkPluginHashes
         hashes.removeValue(forKey: pluginId)
         authorizedNetworkPluginHashes = hashes
-
-        var legacy = authorizedNetworkPlugins
-        legacy.removeAll { $0 == pluginId }
-        authorizedNetworkPlugins = legacy
     }
 }

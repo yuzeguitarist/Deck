@@ -116,7 +116,9 @@ extension AIService {
                     }
                 } catch {
                     let wasCancelled = Task.isCancelled
-                    if !wasCancelled, case AIProviderError.invalidResponse(let reason) = error { await log.error("AI service: \(reason)") }
+                    if !wasCancelled, case AIProviderError.invalidResponse(let reason) = error {
+                        await log.error("AI service: invalid provider response (length=\(reason.count))")
+                    }
                     for script in scripts.stopped(except: draft.callIDs) {
                         draft.add(script, output: script.resultText)
                         continuation.yield(.toolCall(script))

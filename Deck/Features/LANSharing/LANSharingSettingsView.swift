@@ -58,6 +58,12 @@ struct LANSharingSettingsView: View {
             }
 
             if isEnabled {
+                SettingsBanner(
+                    .info,
+                    title: NSLocalizedString("局域网共享已升级至加密协议 v3", comment: "LAN sharing v3 breaking upgrade banner title"),
+                    message: NSLocalizedString("自 1.4.8 版本起，局域网共享采用全新端到端加密与身份认证协议，不再兼容 1.4.7 及更早版本。请将所有设备升级至 1.4.8 或更高版本后使用。", comment: "LAN sharing v3 breaking upgrade banner message")
+                )
+
                 if multipeerService.isLikelyOnVPN {
                     SettingsBanner(
                         .warning,
@@ -193,7 +199,11 @@ struct LANSharingSettingsView: View {
 
     @ViewBuilder
     private func discoveredTrailing(_ peer: PeerDevice) -> some View {
-        if multipeerService.connectingPeers.contains(peer.id) {
+        if !peer.isProtocolCompatible {
+            Text(NSLocalizedString("请升级至 1.4.8+", comment: "LAN sharing: peer version incompatible"))
+                .font(.system(size: SettingsMetrics.subtitleFontSize))
+                .foregroundStyle(SettingsColors.danger)
+        } else if multipeerService.connectingPeers.contains(peer.id) {
             SettingsStatusLabel(state: .working, text: NSLocalizedString("正在连接…", comment: "Connecting..."))
         } else if let retryAt = multipeerService.rejectedPeersRetryAt[peer.id], retryAt > now {
             Text(String(
@@ -232,12 +242,7 @@ struct LANSharingSettingsView: View {
     }
 
     private func rememberedSubtitle(_ peer: RememberedLANPeer) -> String {
-        var parts: [String] = []
-        if peer.deviceId == nil {
-            parts.append(NSLocalizedString("旧版兼容模式", comment: "Legacy compatibility mode"))
-        } else {
-            parts.append(NSLocalizedString("自动连接", comment: "Remembered peer auto reconnect"))
-        }
+        var parts: [String] = [NSLocalizedString("自动连接", comment: "Remembered peer auto reconnect")]
         if let lastSeenAt = peer.lastSeenAt {
             parts.append(String(
                 format: NSLocalizedString("上次见到 %@", comment: "Remembered peer last seen"),
@@ -323,7 +328,7 @@ private struct PairingKeyRows: View {
                         .foregroundStyle(SettingsColors.textSecondary)
                         .textSelection(.enabled)
                         .lineLimit(1)
-                    SettingsCopyButton(value: peer.psk)
+                    SettingsCopyButton(value: peer.psk, isSensitive: true)
                 }
             }
             SettingsRow(title: NSLocalizedString("另一台设备的密钥", comment: "Peer's key"), showDivider: showDivider) {
@@ -331,8 +336,9 @@ private struct PairingKeyRows: View {
                     SettingsTextField(placeholder: NSLocalizedString("输入密钥", comment: "Paste peer's key"), text: $peerKey, monospaced: true)
                         .frame(width: 200)
                     Button(NSLocalizedString("更新", comment: "Update")) {
-                        DirectConnectService.shared.updatePSK(for: peer.ipAddress, psk: peerKey)
-                        onDone()
+                        if DirectConnectService.shared.updatePSK(for: peer.ipAddress, psk: peerKey) {
+                            onDone()
+                        }
                     }
                     .buttonStyle(SettingsButtonStyle(role: .primary))
                     .disabled(peerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

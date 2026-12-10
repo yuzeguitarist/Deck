@@ -121,6 +121,11 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func configureWindowSharing() {
+        guard isWindowLoaded else { return }
+        panel.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
     /// Everything before the window comes to the front: whose place it takes, which chat it shows and where.
     func prepareToShow(at time: Date = Date()) {
         if previousApp?.isTerminated == true { previousApp = nil }

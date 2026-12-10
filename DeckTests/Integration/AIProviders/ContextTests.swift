@@ -58,6 +58,28 @@ enum ContextTests {
         let later = AICompactService.messages(for: told, instructions: "Help.")
         try expect(later.prefix(sent.count).map(\.content.text) == sent.map(\.content.text), "And stays with it, so that a service knows the chat again")
 
+        // AI-02: Revoked memories/notes in historical <deck_context> snapshots are stripped while intact snapshots preserve caching.
+        var withMemory = short
+        withMemory.messages[0].content.context = "It is Monday.\n\nSaved:\n- Secret fact alpha\n- Keep fact beta"
+        let stillActive = AICompactService.messages(
+            for: withMemory,
+            instructions: "Help.",
+            activeSavedFacts: "- Secret fact alpha\n- Keep fact beta\n- Added fact gamma"
+        )
+        try expect(stillActive[1].content.text.contains("Secret fact alpha"), "Unrevoked saved facts remain intact for prompt caching")
+        let afterDelete = AICompactService.messages(
+            for: withMemory,
+            instructions: "Help.",
+            activeSavedFacts: "- Keep fact beta"
+        )
+        try expect(!afterDelete[1].content.text.contains("Secret fact alpha") && afterDelete[1].content.text.contains("It is Monday."), "Deleted saved facts are stripped from earlier turns")
+        let afterDisable = AICompactService.messages(
+            for: withMemory,
+            instructions: "Help.",
+            activeSavedFacts: ""
+        )
+        try expect(!afterDisable[1].content.text.contains("Secret fact alpha") && !afterDisable[1].content.text.contains("Keep fact beta"), "Disabled memory/notes never leak historical saved facts")
+
         // Said, called, returned: as in the answer it is from.
         let call = AIToolCall(id: "1", tool: "search_clipboard", parameters: ["query": .string("a")], arguments: #"{ "query": "a" }"#)
         let round: [AIMessage] = [.user(text: "Find a"), .assistant(text: "Let me look."), .assistant(text: "", toolCalls: [call, call]), .tool(toolCallId: "1", text: "x"), .tool(toolCallId: "1", text: "y")]

@@ -38,6 +38,10 @@ struct AIToolApprovalPreview {
                 if let text = string(name) { add(.added, text) }
             }
 
+        case "web_search":
+            if let query = string("query") { add(.text, query) }
+            add(.warning, NSLocalizedString("此搜索查询包含可能来自私密内容的信息，允许后会发送给外部搜索服务。", comment: "AI approval: a web search query after the AI has seen private content"))
+
         case "web_fetch":
             if let address = string("url") { add(.text, address) }
             add(.warning, NSLocalizedString("此网址并非由你提供，也不在搜索结果中。打开后，网址中包含的信息会发送给该网站。", comment: "AI approval: an address the AI made up after it has seen private things"))
@@ -99,23 +103,40 @@ struct AIToolApprovalPreview {
     private mutating func addRule(_ call: AIToolCall) {
         let isDeletion = call.tool == "delete_smart_rule"
         let rule = call.parameters["smart_rule_preview"]?.objectValue ?? [:]
-        func titles(_ name: String) -> [String] {
-            guard case .array(let rows)? = rule[name] else { return [] }
-            return rows.compactMap { $0.objectValue?["title"]?.stringValue }
+        func rows(_ name: String) -> [(title: String, detail: String?)] {
+            guard case .array(let items)? = rule[name] else { return [] }
+            return items.compactMap { item in
+                guard let object = item.objectValue,
+                      let title = object["title"]?.stringValue else { return nil }
+                let detail = object["detail"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (title: title, detail: (detail?.isEmpty == false) ? detail : nil)
+            }
         }
         add(isDeletion ? .removed : .text, call.parameters["rule_name"]?.stringValue ?? "")
         let changes = Self.strings(call.parameters["smart_rule_change_summary"])
         for change in changes { add(.added, change) }
-        if changes.isEmpty {
-            for (name, title) in [
-                ("conditions", NSLocalizedString("条件", comment: "AI approval: conditions of a smart rule")),
-                ("actions", NSLocalizedString("动作", comment: "AI approval: actions of a smart rule"))
-            ] where !titles(name).isEmpty {
-                add(.label, title)
-                for title in titles(name) { add(.text, title) }
+        // Always render full resulting conditions, actions (including AI prompt details),
+        // and warnings even when a short change summary is present (AI-11).
+        for (name, label) in [
+            ("conditions", NSLocalizedString("条件", comment: "AI approval: conditions of a smart rule")),
+            ("actions", NSLocalizedString("动作", comment: "AI approval: actions of a smart rule"))
+        ] {
+            let entries = rows(name)
+            guard !entries.isEmpty else { continue }
+            add(.label, label)
+            for entry in entries {
+                add(.text, entry.title)
+                if let detail = entry.detail {
+                    add(.added, detail)
+                }
             }
         }
-        for title in titles("warnings") { add(.warning, title) }
+        for warning in rows("warnings") {
+            add(.warning, warning.title)
+            if let detail = warning.detail {
+                add(.warning, detail)
+            }
+        }
         if isDeletion {
             add(.warning, NSLocalizedString("此规则将删除。此操作无法撤销。", comment: "AI tool approval smart rule delete warning"))
         }

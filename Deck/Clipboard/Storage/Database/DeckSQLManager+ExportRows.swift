@@ -25,19 +25,35 @@ extension DeckSQLManager {
         let blobPath: String?
     }
 
-    /// Export-only row mapper.
-    ///
-    /// This intentionally avoids constructing `ClipboardItem`: its initializer
-    /// re-detects item type and runs SmartTextService heuristics, which is useful
-    /// for capture/UI but pure overhead when rows already contain persisted
-    /// metadata. Export still loads full payload bytes (including blobs) and
-    /// decrypts only the fields that can be encrypted on disk.
+    struct ExportBatch: Sendable {
+        let rows: [ExportRow]
+        let rawRowCount: Int
+    }
+
+    enum ExportReadError: LocalizedError {
+        case databaseReadFailed
+        case rowDecodeFailed(Int64)
+        case decryptionFailed(Int64)
+
+        var errorDescription: String? {
+            switch self {
+            case .databaseReadFailed:
+                return NSLocalizedString("导出失败：读取数据库出错。", comment: "Export error: database read failed")
+            case .rowDecodeFailed(let id):
+                return String(format: NSLocalizedString("导出失败：记录 #%lld 数据损坏，无法读取。", comment: "Export error: row decode failed"), id)
+            case .decryptionFailed(let id):
+                return String(format: NSLocalizedString("导出失败：无法解密记录 #%lld，请检查密钥状态。", comment: "Export error: decryption failed"), id)
+            }
+        }
+    }
+
+    /// Export-only row mapper that strictly separates EOF from DB/decode/decrypt errors (S03).
     func fetchExportRowsBeforeCursor(
         limit: Int = 10000,
         beforeTimestamp: Int64? = nil,
         beforeId: Int64? = nil
-    ) async -> [ExportRow] {
-        let rows: [Row] = await withReadDBAsync { db, table in
+    ) async throws -> ExportBatch {
+        let fetched: [Row]? = await withReadDBAsync { db, table in
             var query = table.select(
                 Col.id,
                 Col.uniqueId,
@@ -65,16 +81,47 @@ extension DeckSQLManager {
             }
             query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
             return Array(try db.prepare(query))
-        } ?? []
+        }
+        guard let rows = fetched else {
+            throw ExportReadError.databaseReadFailed
+        }
 
         let generatedUniqueIds = generatedUniqueIdsForLegacyExportRows(rows)
         let resolvedGeneratedUniqueIds = await persistGeneratedUniqueIdsForExport(generatedUniqueIds)
-        return rows.compactMap { exportRow(from: $0, generatedUniqueIds: resolvedGeneratedUniqueIds) }
+        var exportRows: [ExportRow] = []
+        exportRows.reserveCapacity(rows.count)
+        for row in rows {
+            exportRows.append(try exportRow(from: row, generatedUniqueIds: resolvedGeneratedUniqueIds))
+        }
+        return ExportBatch(rows: exportRows, rawRowCount: rows.count)
     }
 
-    private func exportRow(from row: Row, generatedUniqueIds: [Int64: String]) -> ExportRow? {
+    private func strictDecryptData(_ data: Data, isEncrypted: Bool, rowId: Int64) throws -> Data {
+        guard isEncrypted, !data.isEmpty else { return data }
+        guard let decrypted = SecurityService.backgroundDecryptSilently(data) else {
+            throw ExportReadError.decryptionFailed(rowId)
+        }
+        return decrypted
+    }
+
+    private func strictDecryptString(_ value: String, isEncrypted: Bool, rowId: Int64) throws -> String {
+        guard isEncrypted, !value.isEmpty else { return value }
+        guard let cipher = Data(base64Encoded: value),
+              let plain = SecurityService.backgroundDecryptSilently(cipher),
+              let text = String(data: plain, encoding: .utf8) else {
+            throw ExportReadError.decryptionFailed(rowId)
+        }
+        return text
+    }
+
+    private func exportRow(from row: Row, generatedUniqueIds: [Int64: String]) throws -> ExportRow {
+        let id: Int64
         do {
-            let id = try row.get(Col.id)
+            id = try row.get(Col.id)
+        } catch {
+            throw ExportReadError.rowDecodeFailed(-1)
+        }
+        do {
             let storedUniqueId = try row.get(Col.uniqueId)
             let uniqueId: String
             if storedUniqueId.isEmpty {
@@ -101,23 +148,30 @@ extension DeckSQLManager {
             let receivedFromLAN = (try? row.get(Col.receivedFromLan)) ?? false
             let isTemporary = tagId == DeckTag.importantTagId ? false : rawIsTemporary
 
-            let previewData = rawPreviewData.map { decryptData($0, force: isEncrypted) }
+            let previewData = try rawPreviewData.map { try strictDecryptData($0, isEncrypted: isEncrypted, rowId: id) }
             let data: Data
-            if let blobPath, let blobData = BlobStorage.shared.load(path: blobPath) {
-                data = blobData
-            } else if blobPath != nil, let previewData, !previewData.isEmpty {
-                // Preserve the previous export fallback: if a referenced blob is
-                // unavailable, the ClipboardItem path exported its lightweight
-                // inline preview instead of crashing the whole export.
-                data = previewData
+            if let blobPath {
+                if let blobData = BlobStorage.shared.load(path: blobPath) {
+                    data = blobData
+                } else if blobPath.hasSuffix(".enc"), FileManager.default.fileExists(atPath: blobPath) {
+                    throw ExportReadError.decryptionFailed(id)
+                } else if let previewData, !previewData.isEmpty {
+                    data = previewData
+                } else {
+                    data = try strictDecryptData(rawData, isEncrypted: isEncrypted, rowId: id)
+                }
             } else {
-                data = decryptData(rawData, force: isEncrypted)
+                data = try strictDecryptData(rawData, isEncrypted: isEncrypted, rowId: id)
             }
 
-            let appName = decryptString(rawAppName, force: isEncrypted)
-            let customTitle = rawCustomTitle.map { decryptString($0, force: isEncrypted) }
-            let sourceAnchor = SourceAnchor.fromJSON(rawSourceAnchor.map { decryptString($0, force: isEncrypted) })
-            let searchText = decryptString(rawSearchText, force: isEncrypted)
+            let appName = try strictDecryptString(rawAppName, isEncrypted: isEncrypted, rowId: id)
+            let customTitle = try rawCustomTitle.map { try strictDecryptString($0, isEncrypted: isEncrypted, rowId: id) }
+            let decryptedAnchorJSON = try rawSourceAnchor.map { try strictDecryptString($0, isEncrypted: isEncrypted, rowId: id) }
+            let sourceAnchor = SourceAnchor.fromJSON(decryptedAnchorJSON)
+            let searchText = try strictDecryptString(rawSearchText, isEncrypted: isEncrypted, rowId: id)
+            let representationData = try (try row.get(Col.clipboardRepresentations)).map {
+                try strictDecryptData($0, isEncrypted: isEncrypted, rowId: id)
+            }
 
             return ExportRow(
                 id: id,
@@ -126,7 +180,7 @@ extension DeckSQLManager {
                 itemType: itemType,
                 data: data,
                 previewData: previewData,
-                representationData: (try row.get(Col.clipboardRepresentations)).map { decryptData($0, force: isEncrypted) },
+                representationData: representationData,
                 timestamp: timestamp,
                 appPath: appPath,
                 appName: appName,
@@ -139,9 +193,11 @@ extension DeckSQLManager {
                 receivedFromLAN: receivedFromLAN,
                 blobPath: blobPath
             )
+        } catch let err as ExportReadError {
+            throw err
         } catch {
-            log.error("Failed to convert row for export: \(error)")
-            return nil
+            log.error("Failed to convert row \(id) for export: \(error)")
+            throw ExportReadError.rowDecodeFailed(id)
         }
     }
 

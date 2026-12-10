@@ -39,6 +39,8 @@ final class AIToolService: @unchecked Sendable {
     let webToolService = WebToolService.shared
     let maxToolSnippetCharacters = 2500
 
+    /// Protects mutable per-chat state accessed from concurrent read-only tool batches.
+    let stateLock = NSLock()
     /// Tools the person allowed for the rest of a chat, by chat.
     var toolsAllowedInChat: [UUID: Set<String>] = [:]
 
@@ -53,6 +55,19 @@ final class AIToolService: @unchecked Sendable {
     var webTrust: [UUID: AIWebTrust] = [:]
     /// Feedback given with a denial, by call id.
     var refusals: [String: String] = [:]
+
+    func recordRefusal(_ reason: String, for callID: String) {
+        stateLock.withLock {
+            refusals[callID] = reason
+        }
+    }
+
+    func forgetChat(_ conversationID: UUID) {
+        stateLock.withLock {
+            webTrust.removeValue(forKey: conversationID)
+            toolsAllowedInChat.removeValue(forKey: conversationID)
+        }
+    }
 
     func withExecutionContext<T>(
         _ context: AIToolExecutionContext?,
@@ -71,7 +86,8 @@ final class AIToolService: @unchecked Sendable {
     func execute(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
         let result = await run(toolCall)
         await note(result)
-        guard let reason = refusals.removeValue(forKey: toolCall.id), var fields = result.toolCall.result?.objectValue, fields["denied"] == .bool(true) else { return result }
+        let reason = stateLock.withLock { refusals.removeValue(forKey: toolCall.id) }
+        guard let reason, var fields = result.toolCall.result?.objectValue, fields["denied"] == .bool(true) else { return result }
         var call = result.toolCall
         fields["error"] = .string("The person did not allow this and said: \(reason)\nGo on as they say.")
         call.result = .object(fields)

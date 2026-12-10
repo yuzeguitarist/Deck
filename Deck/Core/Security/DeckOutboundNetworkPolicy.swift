@@ -112,6 +112,23 @@ nonisolated enum DeckOutboundNetworkPolicy {
         if (bytes[0] & 0xfe) == 0xfc { return true }            // unique local fc00::/7
         if bytes[0] == 0xfe, (bytes[1] & 0xc0) == 0x80 { return true } // link-local fe80::/10
         if bytes[0] == 0xff { return true }                     // multicast
+        // NAT64 well-known (64:ff9b::/96) and local-use (64:ff9b:1::/48) prefixes can reach private IPv4.
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xff && bytes[3] == 0x9b {
+            return true
+        }
+        // IPv4-translated (::ffff:0:0:0/96) and IPv4-mapped (::ffff:0:0/96) prefixes.
+        let isIPv4Translated = bytes[0..<8].allSatisfy { $0 == 0 }
+            && bytes[8] == 0xff
+            && bytes[9] == 0xff
+            && bytes[10] == 0x00
+            && bytes[11] == 0x00
+        if isIPv4Translated {
+            let value = (UInt32(bytes[12]) << 24)
+                | (UInt32(bytes[13]) << 16)
+                | (UInt32(bytes[14]) << 8)
+                | UInt32(bytes[15])
+            return isBlockedIPv4(in_addr(s_addr: value.bigEndian))
+        }
 
         let isIPv4Mapped = bytes[0..<10].allSatisfy { $0 == 0 }
             && bytes[10] == 0xff

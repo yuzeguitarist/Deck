@@ -84,6 +84,10 @@ final class LANSharingAlertController {
         window = nil
     }
 
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
     private func showAlert<Content: View>(content: Content) {
         dismiss()
 
@@ -105,6 +109,7 @@ final class LANSharingAlertController {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.backgroundColor = .windowBackgroundColor
+        window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

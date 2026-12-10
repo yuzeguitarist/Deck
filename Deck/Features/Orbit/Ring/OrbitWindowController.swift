@@ -26,6 +26,7 @@ class OrbitPanel: NSPanel {
         self.hidesOnDeactivate = false
         self.isFloatingPanel = true
         self.becomesKeyOnlyIfNeeded = false
+        self.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
     }
 }
 
@@ -42,6 +43,11 @@ final class OrbitWindowController: NSObject {
 
     private override init() {
         super.init()
+    }
+
+    @MainActor
+    func configureWindowSharing() {
+        panel?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
     }
 
     @MainActor

@@ -54,6 +54,12 @@ nonisolated struct AIFolderReader: Sendable {
             named = folders.map { $0.appendingPathComponent(trimmed) } + folders.map { $0.deletingLastPathComponent().appendingPathComponent(trimmed) }
         }
         for url in named.map(Self.real) where isInside(url) && FileManager.default.fileExists(atPath: url.path) {
+            if Self.holdsSecrets(url) {
+                throw Failure(message: "Files like this usually hold keys or passwords, so Deck does not read them from a folder. The person can attach it by itself.")
+            }
+            if isBlockedByPathPolicy(url) {
+                throw Failure(message: "Hidden, generated, or package paths cannot be accessed from an attached folder.")
+            }
             return url
         }
         let known = folders.map(\.path).joined(separator: ", ")
@@ -69,7 +75,32 @@ nonisolated struct AIFolderReader: Sendable {
     }
 
     private func isInside(_ url: URL) -> Bool {
-        folders.contains { url.path == $0.path || url.path.hasPrefix($0.path + "/") }
+        matchingRoot(for: url) != nil
+    }
+
+    private func matchingRoot(for url: URL) -> URL? {
+        folders.first { url.path == $0.path || url.path.hasPrefix($0.path + "/") }
+    }
+
+    /// Enforces the same hidden-path, skipped-directory, and package-descendant exclusions on direct
+    /// path access (`place`, `text`, `find`) that `list` and `files(below:)` enforce during enumeration (AI-10).
+    private func isBlockedByPathPolicy(_ resolvedURL: URL) -> Bool {
+        guard let root = matchingRoot(for: resolvedURL) else { return true }
+        if resolvedURL.path == root.path { return false }
+
+        let relativePath = String(resolvedURL.path.dropFirst(root.path.count + 1))
+        let components = relativePath.split(separator: "/").map(String.init)
+        var current = root
+        for component in components {
+            if component.hasPrefix(".") || Self.skipped.contains(component) {
+                return true
+            }
+            current = current.appendingPathComponent(component)
+            if (try? current.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true {
+                return true
+            }
+        }
+        return false
     }
 
     private static func isFolder(_ url: URL) -> Bool {
@@ -99,11 +130,14 @@ nonisolated struct AIFolderReader: Sendable {
         }
         let inside = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey], options: [.skipsHiddenFiles])
         let end = Date(timeIntervalSinceNow: Self.patience)
-        let entries = inside.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }.map { url in
-            guard Self.isFolder(url) else { return Entry(path: url.lastPathComponent, size: Self.size(of: url)) }
-            let count = files(below: url, most: Self.counted, until: end).count
-            return Entry(path: url.lastPathComponent + "/", size: Date() < end ? count : nil)
-        }
+        let entries = inside
+            .filter { !(Self.isFolder($0) && Self.skipped.contains($0.lastPathComponent)) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { url in
+                guard Self.isFolder(url) else { return Entry(path: url.lastPathComponent, size: Self.size(of: url)) }
+                let count = files(below: url, most: Self.counted, until: end).count
+                return Entry(path: url.lastPathComponent + "/", size: Date() < end ? count : nil)
+            }
         return entries.filter { $0.path.hasSuffix("/") } + entries.filter { !$0.path.hasSuffix("/") }
     }
 
@@ -157,7 +191,14 @@ nonisolated struct AIFolderReader: Sendable {
         } catch {
             throw Failure(message: "This regular expression is not valid.")
         }
-        let all = Self.isFolder(place) ? files(below: place) : [place]
+        let resolvedPlace = Self.real(place)
+        guard !Self.holdsSecrets(resolvedPlace) else {
+            throw Failure(message: "Files like this usually hold keys or passwords, so Deck does not read them from a folder. The person can attach it by itself.")
+        }
+        guard !isBlockedByPathPolicy(resolvedPlace) else {
+            throw Failure(message: "Hidden, generated, or package paths cannot be accessed from an attached folder.")
+        }
+        let all = Self.isFolder(resolvedPlace) ? files(below: resolvedPlace) : [resolvedPlace]
         let searched = all.filter { pattern == nil || Self.fits($0, pattern ?? "") }
         let folder = Self.isFolder(place) ? place : place.deletingLastPathComponent()
         // Several files at once, each batch complete before the next, so that the first matches are the first files'.
@@ -204,13 +245,17 @@ nonisolated struct AIFolderReader: Sendable {
     /// The whole text of a file, also that in a document or a picture.
     @concurrent
     func text(of file: URL) async throws -> String {
-        guard !Self.holdsSecrets(file) else {
+        let resolvedFile = Self.real(file)
+        guard !Self.holdsSecrets(resolvedFile) else {
             throw Failure(message: "Files like this usually hold keys or passwords, so Deck does not read them from a folder. The person can attach it by itself.")
         }
-        guard Self.size(of: file) <= Self.largestFile else { throw Failure(message: "This file is too large to read.") }
-        let data = try Data(contentsOf: file, options: .mappedIfSafe)
-        if AIMessageAttachment.isPicture(data, name: file.lastPathComponent) { return await AIMessageAttachment.text(in: data) }
-        return try AIMessageAttachment.text(in: data, name: file.lastPathComponent)
+        guard !isBlockedByPathPolicy(resolvedFile) else {
+            throw Failure(message: "Hidden, generated, or package paths cannot be accessed from an attached folder.")
+        }
+        guard Self.size(of: resolvedFile) <= Self.largestFile else { throw Failure(message: "This file is too large to read.") }
+        let data = try Data(contentsOf: resolvedFile, options: .mappedIfSafe)
+        if AIMessageAttachment.isPicture(data, name: resolvedFile.lastPathComponent) { return await AIMessageAttachment.text(in: data) }
+        return try AIMessageAttachment.text(in: data, name: resolvedFile.lastPathComponent)
     }
 
     // MARK: - For the model

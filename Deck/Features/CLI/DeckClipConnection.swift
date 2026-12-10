@@ -18,6 +18,7 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     /// A deckclip that reads nothing for this long is dropped.
     private static let writePatience = timeval(tv_sec: 15, tv_usec: 0)
     private static let maxRequests = 32
+    private static let maxPendingWrites = 512
 
     let peer: DeckClipPeer
     private let socket: Int32
@@ -29,6 +30,8 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     private var state = State.expectingHello
     private var buffer = DeckClipFrameBuffer()
     private var requests: [UInt64: Task<Void, Never>] = [:]
+    private let pendingWritesLock = NSLock()
+    private var pendingWrites = 0
 
     init(socket: Int32, peer: DeckClipPeer, onClose: @escaping @Sendable (DeckClipConnection) -> Void) {
         self.socket = socket
@@ -62,8 +65,20 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
     }
 
     func send(_ message: [String: Any]) {
+        let accepted = pendingWritesLock.withLock { () -> Bool in
+            guard pendingWrites < Self.maxPendingWrites else { return false }
+            pendingWrites += 1
+            return true
+        }
+        guard accepted else {
+            log.warn("DeckClip: dropping outgoing message for \(peer.pid) due to send queue limit")
+            return
+        }
         let message = UncheckedSendable(message)
-        queue.async { [self] in write(message.value) }
+        queue.async { [self] in
+            pendingWritesLock.withLock { pendingWrites = max(0, pendingWrites - 1) }
+            write(message.value)
+        }
     }
 
     // MARK: - On the queue
@@ -133,8 +148,10 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
         let id = request.requestID
         if request.command == "cancel" {
             Task { @MainActor in
-                guard let other = request.integer("id") else { return }
-                queue.async { [self] in requests[UInt64(other)]?.cancel() }
+                // Reject negative IDs before converting to UInt64 to avoid a deterministic crash (CLI-10).
+                guard let other = request.integer("id"), other >= 0 else { return }
+                let cancelID = UInt64(other)
+                queue.async { [self] in requests[cancelID]?.cancel() }
             }
             return
         }
@@ -168,7 +185,12 @@ nonisolated final class DeckClipConnection: @unchecked Sendable {
         if case .open(let incoming, var outgoing) = state {
             if body.count > DeckClipFrame.maxSize - DeckClipFrameKey.macSize {
                 let refusal = DeckClipRefusal(code: "TOO_LARGE", message: "The answer is larger than deckclip can receive.")
-                body = (message["id"] as? UInt64).flatMap { try? JSONSerialization.data(withJSONObject: Self.reply($0, refusal: refusal)) } ?? Data()
+                guard let requestID = message["id"] as? UInt64,
+                      let fallback = try? JSONSerialization.data(withJSONObject: Self.reply(requestID, refusal: refusal)) else {
+                    log.warn("DeckClip: dropping oversized event frame for \(peer.pid)")
+                    return
+                }
+                body = fallback
             }
             body = outgoing.sign(body) + body
             state = .open(incoming: incoming, outgoing: outgoing)

@@ -44,6 +44,8 @@ actor StorageMaintenanceService {
         let snapshotBytes: Int64
         /// File clips among the deleted rows, whose files from other devices go when the snapshot goes.
         var receivedClipIDs: [String]?
+        /// Security Mode encryption state at snapshot creation time (S04).
+        var isEncrypted: Bool?
     }
 
     struct Report: Identifiable, Sendable {
@@ -67,14 +69,6 @@ actor StorageMaintenanceService {
         let removedLogFileCount: Int
         let removedCacheFileCount: Int
         let cacheBytesRemoved: Int64
-
-        let binaryScannedFileCount: Int
-        let binaryCandidateFileCount: Int
-        let binaryPotentialFreedBytes: Int64
-        let binarySlimmedFileCount: Int
-        let binaryFreedBytes: Int64
-        let binaryCleanupAttempted: Bool
-        let binaryRequiredAdmin: Bool
 
         let storageBytesBefore: Int64
         let storageBytesAfter: Int64
@@ -143,13 +137,6 @@ actor StorageMaintenanceService {
                 removedLogFileCount: 0,
                 removedCacheFileCount: 0,
                 cacheBytesRemoved: 0,
-                binaryScannedFileCount: 0,
-                binaryCandidateFileCount: 0,
-                binaryPotentialFreedBytes: 0,
-                binarySlimmedFileCount: 0,
-                binaryFreedBytes: 0,
-                binaryCleanupAttempted: false,
-                binaryRequiredAdmin: false,
                 storageBytesBefore: 0,
                 storageBytesAfter: 0,
                 dbBytesBefore: 0,
@@ -313,10 +300,7 @@ actor StorageMaintenanceService {
         let logResult = cleanupOldLogs()
         let cacheResult = cleanupCachesAndTemps()
 
-        // 7) App binary slimming is disabled by default and no longer triggered from maintenance.
-        let binarySlimReport = AppBinarySlimmingService.Report.empty
-
-        // 8) DB maintenance
+        // 7) DB maintenance
         if dbLooksHealthy {
             didWalCheckpoint = await DeckSQLManager.shared.walCheckpointTruncate()
             didOptimize = await DeckSQLManager.shared.pragmaOptimize()
@@ -363,13 +347,6 @@ actor StorageMaintenanceService {
             removedLogFileCount: logResult.removedCount,
             removedCacheFileCount: cacheResult.removedCount,
             cacheBytesRemoved: cacheResult.removedBytes,
-            binaryScannedFileCount: binarySlimReport.scannedFileCount,
-            binaryCandidateFileCount: binarySlimReport.candidateFileCount,
-            binaryPotentialFreedBytes: binarySlimReport.potentialFreedBytes,
-            binarySlimmedFileCount: binarySlimReport.slimmedFileCount,
-            binaryFreedBytes: binarySlimReport.freedBytes,
-            binaryCleanupAttempted: binarySlimReport.attemptedCleanup,
-            binaryRequiredAdmin: binarySlimReport.requiredAdmin,
             storageBytesBefore: storageBefore,
             storageBytesAfter: storageAfter,
             dbBytesBefore: dbBefore,
@@ -405,13 +382,6 @@ actor StorageMaintenanceService {
                 removedLogFileCount: 0,
                 removedCacheFileCount: 0,
                 cacheBytesRemoved: 0,
-                binaryScannedFileCount: 0,
-                binaryCandidateFileCount: 0,
-                binaryPotentialFreedBytes: 0,
-                binarySlimmedFileCount: 0,
-                binaryFreedBytes: 0,
-                binaryCleanupAttempted: false,
-                binaryRequiredAdmin: false,
                 storageBytesBefore: 0,
                 storageBytesAfter: 0,
                 dbBytesBefore: 0,
@@ -451,13 +421,6 @@ actor StorageMaintenanceService {
                 removedLogFileCount: 0,
                 removedCacheFileCount: 0,
                 cacheBytesRemoved: 0,
-                binaryScannedFileCount: 0,
-                binaryCandidateFileCount: 0,
-                binaryPotentialFreedBytes: 0,
-                binarySlimmedFileCount: 0,
-                binaryFreedBytes: 0,
-                binaryCleanupAttempted: false,
-                binaryRequiredAdmin: false,
                 storageBytesBefore: 0,
                 storageBytesAfter: 0,
                 dbBytesBefore: 0,
@@ -469,6 +432,41 @@ actor StorageMaintenanceService {
                 didVacuum: false,
                 snapshot: nil,
                 warnings: [NSLocalizedString("没有可撤回的整理快照（可能已过期/已被清理）。", comment: "No snapshot")]
+            )
+        }
+
+        let currentSecurityMode = await MainActor.run { DeckUserDefaults.securityModeEnabled }
+        if snapshot.isEncrypted != currentSecurityMode {
+            clearSnapshotAndDeleteFiles(snapshot)
+            let finishedAt = Date()
+            return Report(
+                action: .rollback,
+                startedAt: startedAt,
+                finishedAt: finishedAt,
+                duration: finishedAt.timeIntervalSince(startedAt),
+                retentionDays: currentRetentionDays,
+                expiredCandidateCount: 0,
+                missingFileCandidateCount: 0,
+                brokenBlobCandidateCount: 0,
+                deletedItemCount: 0,
+                restoredItemCount: 0,
+                deletedBlobFileCount: 0,
+                orphanBlobFileCount: 0,
+                orphanBlobBytesRemoved: 0,
+                removedLogFileCount: 0,
+                removedCacheFileCount: 0,
+                cacheBytesRemoved: 0,
+                storageBytesBefore: 0,
+                storageBytesAfter: 0,
+                dbBytesBefore: 0,
+                dbBytesAfter: 0,
+                walBytesBefore: 0,
+                walBytesAfter: 0,
+                didWalCheckpoint: false,
+                didOptimize: false,
+                didVacuum: false,
+                snapshot: nil,
+                warnings: [NSLocalizedString("安全模式状态已更改，旧整理快照已自动失效。", comment: "Snapshot invalidated by security mode change")]
             )
         }
 
@@ -573,13 +571,6 @@ actor StorageMaintenanceService {
                 removedLogFileCount: 0,
                 removedCacheFileCount: 0,
                 cacheBytesRemoved: 0,
-                binaryScannedFileCount: 0,
-                binaryCandidateFileCount: 0,
-                binaryPotentialFreedBytes: 0,
-                binarySlimmedFileCount: 0,
-                binaryFreedBytes: 0,
-                binaryCleanupAttempted: false,
-                binaryRequiredAdmin: false,
                 storageBytesBefore: storageBefore,
                 storageBytesAfter: storageAfter,
                 dbBytesBefore: dbBefore,
@@ -612,13 +603,6 @@ actor StorageMaintenanceService {
                 removedLogFileCount: 0,
                 removedCacheFileCount: 0,
                 cacheBytesRemoved: 0,
-                binaryScannedFileCount: 0,
-                binaryCandidateFileCount: 0,
-                binaryPotentialFreedBytes: 0,
-                binarySlimmedFileCount: 0,
-                binaryFreedBytes: 0,
-                binaryCleanupAttempted: false,
-                binaryRequiredAdmin: false,
                 storageBytesBefore: 0,
                 storageBytesAfter: 0,
                 dbBytesBefore: 0,

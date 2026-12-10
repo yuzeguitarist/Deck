@@ -18,7 +18,7 @@ extension DeckSQLManager {
     }
 
     nonisolated func scheduleSemanticEmbeddingBackfillIfNeeded() {
-        guard shouldScheduleSemanticEmbeddingBackfill() else { return }
+        guard shouldScheduleSemanticEmbeddingBackfill(), !encryptionMigrationInProgress else { return }
         let generation = currentStorageGeneration
         let startAfterID: Int64? = semanticEmbeddingBackfillStateQueue.sync {
             guard !semanticEmbeddingBackfillInProgress else { return nil }
@@ -32,7 +32,10 @@ extension DeckSQLManager {
         guard let startAfterID else { return }
         Task(priority: .background) { [weak self] in
             guard let self else { return }
-            let result = await self.performSemanticEmbeddingBackfill(startAfterID: startAfterID)
+            let result = await self.performSemanticEmbeddingBackfill(
+                startAfterID: startAfterID,
+                expectedStorageGeneration: generation
+            )
 
             let shouldContinue = !Task.isCancelled && self.shouldScheduleSemanticEmbeddingBackfill()
             let canContinueAfterRound: Bool = self.semanticEmbeddingBackfillStateQueue.sync {
@@ -97,7 +100,11 @@ extension DeckSQLManager {
         return sqlite3_file_control(db.handle, "main", SQLITE_FCNTL_DATA_VERSION, &version) == SQLITE_OK ? version : nil
     }
 
-    nonisolated func performSemanticEmbeddingBackfill(startAfterID initialCursor: Int64 = 0) async -> SemanticEmbeddingBackfillResult {
+    nonisolated func performSemanticEmbeddingBackfill(
+        startAfterID initialCursor: Int64 = 0,
+        expectedStorageGeneration: UInt64? = nil
+    ) async -> SemanticEmbeddingBackfillResult {
+        let generation = expectedStorageGeneration ?? currentStorageGeneration
         let batchSize = 50
         let maxItems = DeckUserDefaults.securityModeEnabled ? 100 : 200
         var processed = 0
@@ -111,11 +118,13 @@ extension DeckSQLManager {
         var reachedEnd = false
 
         while processed < maxItems, scanned < maxScanned {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
 
             let startAfterID = lastSeenID
             let rows: [(id: Int64, searchText: String, isEncrypted: Bool?)] = await withDBAsyncBackground {
-                guard let db = self.db else { return [] }
+                guard !self.encryptionMigrationInProgress,
+                      self.currentStorageGeneration == generation,
+                      let db = self.db else { return [] }
                 let sql = """
                     SELECT ch.id, ch.search_text, ch.is_encrypted
                     FROM ClipboardHistory ch
@@ -153,7 +162,7 @@ extension DeckSQLManager {
             scanned += rows.count
 
             for row in rows {
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
                 lastSeenID = row.id
                 let rawText: String
                 switch decryptStringForBackgroundBackfill(row.searchText, isEncrypted: row.isEncrypted) {
@@ -166,7 +175,12 @@ extension DeckSQLManager {
 
                 let normalized = SemanticSearchService.normalizedSemanticText(rawText)
                 guard !normalized.isEmpty else {
-                    let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "empty")
+                    let stored = storeSemanticEmbeddingSkipMarker(
+                        id: row.id,
+                        normalizedText: normalized,
+                        reason: "empty",
+                        expectedStorageGeneration: generation
+                    )
                     processed += 1
                     if stored { advanced += 1 } else { writeFailures += 1 }
                     if processed >= maxItems { break }
@@ -175,13 +189,24 @@ extension DeckSQLManager {
 
                 let textHash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
                 guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(row.id)-\(textHash)") else {
-                    let stored = storeSemanticEmbeddingSkipMarker(id: row.id, normalizedText: normalized, reason: "unavailable")
+                    let stored = storeSemanticEmbeddingSkipMarker(
+                        id: row.id,
+                        normalizedText: normalized,
+                        reason: "unavailable",
+                        expectedStorageGeneration: generation
+                    )
                     processed += 1
                     if stored { advanced += 1 } else { writeFailures += 1 }
                     if processed >= maxItems { break }
                     continue
                 }
-                let stored = storeSemanticEmbedding(id: row.id, textHash: textHash, vector: vector)
+                let stored = storeSemanticEmbedding(
+                    id: row.id,
+                    textHash: textHash,
+                    vector: vector,
+                    expectedStorageGeneration: generation,
+                    isCurrent: { self.currentStorageGeneration == generation && !self.encryptionMigrationInProgress }
+                )
                 processed += 1
                 if stored { advanced += 1 } else { writeFailures += 1 }
                 if processed >= maxItems { break }
@@ -217,6 +242,24 @@ extension DeckSQLManager {
     }
 
     // MARK: - Semantic Embedding Helpers
+
+    nonisolated static let encryptedTextHashPrefix = StorageSecurityHelpers.encryptedTextHashPrefix
+
+    nonisolated static func encodeTextHash(_ textHash: String, using key: SymmetricKey) -> String? {
+        StorageSecurityHelpers.encodeTextHash(textHash, using: key)
+    }
+
+    nonisolated static func decodeStoredTextHash(_ stored: String, key: SymmetricKey?) -> String? {
+        StorageSecurityHelpers.decodeStoredTextHash(stored, key: key)
+    }
+
+    private nonisolated func prepareStoredTextHash(_ textHash: String, encrypt: Bool) -> String? {
+        guard encrypt else { return textHash }
+        guard let encrypted = SecurityService.backgroundEncryptSilently(Data(textHash.utf8)) else {
+            return nil
+        }
+        return Self.encryptedTextHashPrefix + encrypted.base64EncodedString()
+    }
 
     func semanticTextHash(_ text: String) -> String {
         SemanticSearchService.semanticTextHash(text)
@@ -304,7 +347,8 @@ extension DeckSQLManager {
         let payload = vectorToFloat32Blob(normalized)
 
         let outcome = withDB { () -> (succeeded: Bool, shouldLogFailure: Bool) in
-            guard isCurrent(), vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return (false, false) }
+            guard isCurrent(), !self.encryptionMigrationInProgress,
+                  vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return (false, false) }
             guard let db = self.db else { return (false, false) }
             guard self.isVecDimensionUsable(dimension) else { return (false, false) }
             ensureVecTable(dimension: dimension)
@@ -376,12 +420,18 @@ extension DeckSQLManager {
 
     @discardableResult
     nonisolated func storeSemanticEmbedding(
-        id: Int64, textHash: String, vector: [Float], isCurrent: @Sendable () -> Bool = { true }
+        id: Int64,
+        textHash: String,
+        vector: [Float],
+        expectedStorageGeneration: UInt64? = nil,
+        isCurrent: @Sendable () -> Bool = { true }
     ) -> Bool {
-        guard isCurrent() else { return false }
+        guard isCurrent(), !encryptionMigrationInProgress else { return false }
+        if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return false }
+        let encrypt = DeckUserDefaults.securityModeEnabled
         let encoded = encodeEmbedding(vector)
         let storedData: Data
-        if DeckUserDefaults.securityModeEnabled {
+        if encrypt {
             guard let encrypted = SecurityService.backgroundEncryptSilently(encoded) else {
                 log.error("Security mode enabled but semantic embedding encryption failed; rejecting plaintext write")
                 notifyEncryptionFailureIfNeeded()
@@ -391,13 +441,21 @@ extension DeckSQLManager {
         } else {
             storedData = encoded
         }
+        guard let storedTextHash = prepareStoredTextHash(textHash, encrypt: encrypt) else {
+            log.error("Security mode enabled but semantic text_hash encryption failed; rejecting plaintext write")
+            notifyEncryptionFailureIfNeeded()
+            return false
+        }
 
         let stored = withDB {
-            guard isCurrent(), let db = self.db else { return false }
+            guard isCurrent(), !self.encryptionMigrationInProgress, let db = self.db else { return false }
+            if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return false }
+            // Never resurrect an orphan embedding for a deleted or cleared item (S15).
+            guard (try db.scalar("SELECT 1 FROM ClipboardHistory WHERE id = ?", id)) != nil else { return false }
             let tab = Table("ClipboardHistory_embedding")
             let insert = tab.insert(or: .replace,
                                     EmbeddingCol.id <- id,
-                                    EmbeddingCol.textHash <- textHash,
+                                    EmbeddingCol.textHash <- storedTextHash,
                                     EmbeddingCol.embedding <- storedData)
             try db.run(insert)
             return true
@@ -408,10 +466,18 @@ extension DeckSQLManager {
     }
 
     @discardableResult
-    nonisolated func storeSemanticEmbeddingSkipMarker(id: Int64, normalizedText: String, reason: String) -> Bool {
-        let textHash = "skip:\(reason):\(SemanticSearchService.semanticTextHash(normalizedText: normalizedText))"
+    nonisolated func storeSemanticEmbeddingSkipMarker(
+        id: Int64,
+        normalizedText: String,
+        reason: String,
+        expectedStorageGeneration: UInt64? = nil
+    ) -> Bool {
+        guard !encryptionMigrationInProgress else { return false }
+        if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return false }
+        let encrypt = DeckUserDefaults.securityModeEnabled
+        let plainTextHash = "skip:\(reason):\(SemanticSearchService.semanticTextHash(normalizedText: normalizedText))"
         let storedData: Data
-        if DeckUserDefaults.securityModeEnabled {
+        if encrypt {
             guard let encrypted = SecurityService.backgroundEncryptSilently(Data()) else {
                 log.error("Security mode enabled but semantic embedding skip marker encryption failed; rejecting plaintext write")
                 notifyEncryptionFailureIfNeeded()
@@ -421,13 +487,20 @@ extension DeckSQLManager {
         } else {
             storedData = Data()
         }
+        guard let storedTextHash = prepareStoredTextHash(plainTextHash, encrypt: encrypt) else {
+            log.error("Security mode enabled but semantic skip marker text_hash encryption failed; rejecting plaintext write")
+            notifyEncryptionFailureIfNeeded()
+            return false
+        }
 
         return withDB {
-            guard let db = self.db else { return false }
+            guard !self.encryptionMigrationInProgress, let db = self.db else { return false }
+            if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return false }
+            guard (try db.scalar("SELECT 1 FROM ClipboardHistory WHERE id = ?", id)) != nil else { return false }
             let tab = Table("ClipboardHistory_embedding")
             let insert = tab.insert(or: .replace,
                                     EmbeddingCol.id <- id,
-                                    EmbeddingCol.textHash <- textHash,
+                                    EmbeddingCol.textHash <- storedTextHash,
                                     EmbeddingCol.embedding <- storedData)
             try db.run(insert)
             return true
@@ -441,34 +514,51 @@ extension DeckSQLManager {
     }
 
     nonisolated func scheduleSemanticEmbeddingUpdate(id: Int64, searchText: String) {
+        let expectedGeneration = currentStorageGeneration
         if SemanticSearchService.shared.defersItemEmbedding {
             // The backfill embeds every row without an embedding when the panel opens.
             // Remove a stale vector so an edited item is re-embedded too.
             embeddingQueue.async { [weak self] in
                 self?.withDB {
-                    guard let db = self?.db else { return }
+                    guard let self, self.currentStorageGeneration == expectedGeneration,
+                          let db = self.db else { return }
                     try db.run("DELETE FROM ClipboardHistory_embedding WHERE id = ?", id)
                 }
             }
             return
         }
         embeddingQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.currentStorageGeneration == expectedGeneration,
+                  !self.encryptionMigrationInProgress else { return }
             let normalized = SemanticSearchService.normalizedSemanticText(searchText)
             guard !normalized.isEmpty else { return }
             let textHash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
             guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(id)-\(textHash)") else {
                 return
             }
-            self.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector)
+            self.storeSemanticEmbedding(
+                id: id,
+                textHash: textHash,
+                vector: vector,
+                expectedStorageGeneration: expectedGeneration,
+                isCurrent: { self.currentStorageGeneration == expectedGeneration && !self.encryptionMigrationInProgress }
+            )
         }
     }
 
     nonisolated func scheduleSemanticEmbeddingStore(
         id: Int64, textHash: String, vector: [Float], isCurrent: @escaping @Sendable () -> Bool
     ) {
+        let expectedGeneration = currentStorageGeneration
         embeddingQueue.async { [weak self] in
-            self?.storeSemanticEmbedding(id: id, textHash: textHash, vector: vector, isCurrent: isCurrent)
+            guard let self else { return }
+            self.storeSemanticEmbedding(
+                id: id,
+                textHash: textHash,
+                vector: vector,
+                expectedStorageGeneration: expectedGeneration,
+                isCurrent: { isCurrent() && self.currentStorageGeneration == expectedGeneration && !self.encryptionMigrationInProgress }
+            )
         }
     }
 
@@ -478,28 +568,34 @@ extension DeckSQLManager {
         loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
     ) async -> [Int64: [Float]] {
         guard !expectedHashes.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
-        let raw: [(Int64, Data)] = await withReadDBAsync { db, _ in
+        let raw: [(Int64, String, Data)] = await withReadDBAsync { db, _ in
             let query = Table("ClipboardHistory_embedding").select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
-            var matches: [(Int64, Data)] = []
-            matches.reserveCapacity(expectedHashes.count)
+            var candidates: [(Int64, String, Data)] = []
+            candidates.reserveCapacity(expectedHashes.count)
             for ids in Array(expectedHashes.keys).chunked(into: 900) {
                 guard isCurrent() else { return [] }
                 let rows = try db.prepareRowIterator(query.filter(ids.contains(EmbeddingCol.id)))
                 while let row = try rows.failableNext() {
                     let id = try row.get(EmbeddingCol.id)
-                    if try expectedHashes[id] == row.get(EmbeddingCol.textHash) {
-                        matches.append((id, try row.get(EmbeddingCol.embedding)))
+                    let storedHash = try row.get(EmbeddingCol.textHash)
+                    if !securityMode && expectedHashes[id] != storedHash {
+                        continue
                     }
+                    candidates.append((id, storedHash, try row.get(EmbeddingCol.embedding)))
                 }
             }
-            return matches
+            return candidates
         } ?? []
         guard !raw.isEmpty, !Task.isCancelled, isCurrent() else { return [:] }
         let key = securityMode ? await loadKey() : nil
         var result: [Int64: [Float]] = [:]
         result.reserveCapacity(raw.count)
-        for (id, data) in raw {
+        for (id, storedHash, data) in raw {
             guard !Task.isCancelled, isCurrent() else { return [:] }
+            guard let decodedHash = Self.decodeStoredTextHash(storedHash, key: key),
+                  expectedHashes[id] == decodedHash else {
+                continue
+            }
             let decoded = key.flatMap { SecurityService.decryptWithKeySilently(data, using: $0) } ?? data
             result[id] = decodeEmbedding(decoded)
         }

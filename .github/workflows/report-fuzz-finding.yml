@@ -9,42 +9,77 @@ on:
       finding:
         type: string
         required: true
+    secrets:
+      SECURITY_ADVISORY_TOKEN:
+        required: false
 
 jobs:
   report:
-    name: Open fuzz issue
+    name: Create private fuzz advisory
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      issues: write
+    permissions: {}
     steps:
-      - name: Notify the maintainer about a new finding
+      - name: File a private draft security advisory for a new finding
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TARGET: ${{ inputs.target }}
           FINDING: ${{ inputs.finding }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
+          if [[ "$TARGET" != "Swift" && "$TARGET" != "DeckClip" ]]; then
+            echo 'Invalid fuzz target.' >&2
+            exit 1
+          fi
           if [[ ! "$FINDING" =~ ^(crash|timeout|oom|leak)-[0-9a-f]{40}$ ]]; then
             echo 'Invalid libFuzzer finding name.' >&2
             exit 1
           fi
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo 'SECURITY_ADVISORY_TOKEN secret is not configured; refusing to publish fuzz findings in a public issue.' >&2
+            exit 1
+          fi
 
-          title="Nightly fuzz finding in $TARGET ($FINDING)"
-          open_titles=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
-            --jq '.[] | select(.pull_request == null) | .title')
-          if grep -Fxq -- "$title" <<< "$open_titles"; then
-            echo 'This finding already has an open issue.'
+          summary="Nightly fuzz finding in $TARGET ($FINDING)"
+          existing=$(gh api --paginate "repos/$GH_REPO/security-advisories?per_page=100" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --jq '.[] | select(.state != "closed") | .summary')
+          if grep -Fxq -- "$summary" <<< "$existing"; then
+            echo 'This finding already has an active private security advisory.'
             exit 0
           fi
 
-          gh issue create --title "$title" --body-file - <<EOF
-          @yuzeguitarist, nightly fuzzing found a problem in $TARGET.
+          description=$(cat <<EOF
+          Nightly fuzzing found a problem in $TARGET.
 
           - Finding: $FINDING
           - Commit: $COMMIT_SHA
           - [GitHub Actions run]($RUN_URL)
           EOF
+          )
+
+          jq -n \
+            --arg summary "$summary" \
+            --arg description "$description" \
+            --arg pkg "Deck-$TARGET" \
+            '{
+              summary: $summary,
+              description: $description,
+              severity: "medium",
+              vulnerabilities: [
+                {
+                  package: {
+                    ecosystem: "other",
+                    name: $pkg
+                  }
+                }
+              ]
+            }' | gh api --method POST "repos/$GH_REPO/security-advisories" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              --input - --silent
+          echo 'Created private draft security advisory.'

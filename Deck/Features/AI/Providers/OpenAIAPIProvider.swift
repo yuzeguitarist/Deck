@@ -46,11 +46,11 @@ final class OpenAIAPIProvider: AIProviderProtocol, @unchecked Sendable {
     private let responsesProvider: ChatGPTProvider
     private let requests = AIProviderRequests()
 
-    convenience init(session: URLSession = .shared, localMode: Bool = false) {
+    convenience init(session: URLSession = AIHTTPRedirectDelegate.sharedSession, localMode: Bool = false) {
         self.init(session: session, kind: localMode ? .local : .openAI)
     }
 
-    init(session: URLSession = .shared, kind: Kind) {
+    init(session: URLSession = AIHTTPRedirectDelegate.sharedSession, kind: Kind) {
         self.session = session
         self.kind = kind
         self.responsesProvider = ChatGPTProvider(session: session, apiMode: true)

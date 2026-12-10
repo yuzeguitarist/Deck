@@ -10,6 +10,7 @@
 		C4C978642EDE8E970020D773 /* SQLite in Frameworks */ = {isa = PBXBuildFile; productRef = C4C978632EDE8E970020D773 /* SQLite */; };
 		D3C0A1B20000000000000020 /* DeckSync in Frameworks */ = {isa = PBXBuildFile; productRef = D3C0A1B20000000000000022 /* DeckSync */; };
 		C4E0378C2F17B05700E26187 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4E0378B2F17B05700E26187 /* Security.framework */; };
+		D3C0A1B2000000000000010B /* DeckPluginRunner in Embed Helpers */ = {isa = PBXBuildFile; fileRef = D3C0A1B20000000000000101 /* DeckPluginRunner */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -19,6 +20,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = C4F3C9412EDD839E0085AD91;
 			remoteInfo = Deck;
+		};
+		D3C0A1B20000000000000109 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C4F3C93A2EDD839E0085AD91 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D3C0A1B20000000000000103;
+			remoteInfo = DeckPluginRunner;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -31,6 +39,17 @@
 			files = (
 			);
 			name = "Embed Libraries";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D3C0A1B2000000000000010C /* Embed Helpers */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				D3C0A1B2000000000000010B /* DeckPluginRunner in Embed Helpers */,
+			);
+			name = "Embed Helpers";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -46,6 +65,9 @@
 		D3C0A1B20000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D3C0A1B20000000000000014 /* Deck-iCloud.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Deck-iCloud.entitlements"; sourceTree = "<group>"; };
 		D3C0A1B20000000000000013 /* Secrets.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.example.xcconfig; sourceTree = "<group>"; };
+		D3C0A1B20000000000000101 /* DeckPluginRunner */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = DeckPluginRunner; sourceTree = BUILT_PRODUCTS_DIR; };
+		D3C0A1B2000000000000010D /* DeckPluginRunner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DeckPluginRunner.entitlements; sourceTree = "<group>"; };
+		D3C0A1B2000000000000010E /* DeckPluginRunner-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "DeckPluginRunner-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -83,6 +105,11 @@
 			path = DeckTests/Unit;
 			sourceTree = "<group>";
 		};
+		D3C0A1B20000000000000102 /* DeckPluginRunner */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = DeckPluginRunner;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +137,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D3C0A1B20000000000000105 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -125,6 +159,7 @@
 			isa = PBXGroup;
 			children = (
 				C4F3C9442EDD839E0085AD91 /* Deck */,
+				D3C0A1B20000000000000102 /* DeckPluginRunner */,
 				D3C0A1B20000000000000003 /* DeckTests */,
 				D3C0A1B20000000000000002 /* Core */,
 				D3C0A1B20000000000000004 /* Config */,
@@ -137,6 +172,7 @@
 			isa = PBXGroup;
 			children = (
 				C4F3C9422EDD839E0085AD91 /* Deck.app */,
+				D3C0A1B20000000000000101 /* DeckPluginRunner */,
 				C4F3C9512EDD839F0085AD91 /* DeckTests.xctest */,
 				C4F3C95B2EDD839F0085AD91 /* DeckUITests.xctest */,
 			);
@@ -148,6 +184,8 @@
 			children = (
 				C416A8892EFF7C00001FF639 /* Deck-Bridging-Header.h */,
 				D3C0A1B20000000000000014 /* Deck-iCloud.entitlements */,
+				D3C0A1B2000000000000010D /* DeckPluginRunner.entitlements */,
+				D3C0A1B2000000000000010E /* DeckPluginRunner-Info.plist */,
 				D3C0A1B20000000000000010 /* Deck.xcconfig */,
 				D3C0A1B20000000000000011 /* DeckTests-Bridging-Header.h */,
 				D3C0A1B20000000000000012 /* Info.plist */,
@@ -167,10 +205,12 @@
 				C4F3C93F2EDD839E0085AD91 /* Frameworks */,
 				C4F3C9402EDD839E0085AD91 /* Resources */,
 				C44C1BEE2EFEC6EB009DDF61 /* Embed Libraries */,
+				D3C0A1B2000000000000010C /* Embed Helpers */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D3C0A1B2000000000000010A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				C4F3C9442EDD839E0085AD91 /* Deck */,
@@ -183,6 +223,27 @@
 			productName = Deck;
 			productReference = C4F3C9422EDD839E0085AD91 /* Deck.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D3C0A1B20000000000000103 /* DeckPluginRunner */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D3C0A1B20000000000000106 /* Build configuration list for PBXNativeTarget "DeckPluginRunner" */;
+			buildPhases = (
+				D3C0A1B20000000000000104 /* Sources */,
+				D3C0A1B20000000000000105 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				D3C0A1B20000000000000102 /* DeckPluginRunner */,
+			);
+			name = DeckPluginRunner;
+			packageProductDependencies = (
+			);
+			productName = DeckPluginRunner;
+			productReference = D3C0A1B20000000000000101 /* DeckPluginRunner */;
+			productType = "com.apple.product-type.tool";
 		};
 		C4F3C9502EDD839F0085AD91 /* DeckTests */ = {
 			isa = PBXNativeTarget;
@@ -247,6 +308,9 @@
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = C4F3C9412EDD839E0085AD91;
 					};
+					D3C0A1B20000000000000103 = {
+						CreatedOnToolsVersion = 26.0;
+					};
 				};
 			};
 			buildConfigurationList = C4F3C93D2EDD839E0085AD91 /* Build configuration list for PBXProject "Deck" */;
@@ -274,6 +338,7 @@
 			projectRoot = "";
 			targets = (
 				C4F3C9412EDD839E0085AD91 /* Deck */,
+				D3C0A1B20000000000000103 /* DeckPluginRunner */,
 				C4F3C9502EDD839F0085AD91 /* DeckTests */,
 				C4F3C95A2EDD839F0085AD91 /* DeckUITests */,
 			);
@@ -326,6 +391,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D3C0A1B20000000000000104 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -333,6 +405,11 @@
 			isa = PBXTargetDependency;
 			target = C4F3C9412EDD839E0085AD91 /* Deck */;
 			targetProxy = C4F3C95C2EDD839F0085AD91 /* PBXContainerItemProxy */;
+		};
+		D3C0A1B2000000000000010A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D3C0A1B20000000000000103 /* DeckPluginRunner */;
+			targetProxy = D3C0A1B20000000000000109 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -670,6 +747,54 @@
 			};
 			name = Release;
 		};
+		D3C0A1B20000000000000107 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/DeckPluginRunner.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = 9A3Z3BZGG8;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/DeckPluginRunner-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.4.8;
+				PRODUCT_BUNDLE_IDENTIFIER = com.yuzeguitar.Deck.PluginRunner.debug;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		D3C0A1B20000000000000108 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/DeckPluginRunner.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = 9A3Z3BZGG8;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/DeckPluginRunner-Info.plist";
+				LD_EXPORT_SYMBOLS = NO;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.4.8;
+				OTHER_SWIFT_FLAGS = "$(inherited) -debug-prefix-map $(SRCROOT)=. -file-prefix-map $(SRCROOT)=.";
+				PRODUCT_BUNDLE_IDENTIFIER = com.yuzeguitar.Deck.PluginRunner;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -705,6 +830,15 @@
 			buildConfigurations = (
 				C4F3C96C2EDD839F0085AD91 /* Debug */,
 				C4F3C96D2EDD839F0085AD91 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D3C0A1B20000000000000106 /* Build configuration list for PBXNativeTarget "DeckPluginRunner" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D3C0A1B20000000000000107 /* Debug */,
+				D3C0A1B20000000000000108 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -624,7 +624,7 @@ extension DeckSQLManager {
             guard vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return false }
             guard let db = db else { return false }
 
-            guard (try? db.scalar("SELECT 1 FROM ClipboardHistory_embedding WHERE text_hash NOT LIKE 'skip:%' LIMIT 1")) != nil else {
+            guard (try? db.scalar("SELECT 1 FROM ClipboardHistory_embedding WHERE text_hash NOT LIKE 'skip:%' AND text_hash NOT LIKE 'enc:%' LIMIT 1")) != nil else {
                 return false
             }
 
@@ -690,6 +690,7 @@ extension DeckSQLManager {
                         FROM ClipboardHistory_embedding e
                         WHERE e.id < ?
                           AND e.text_hash NOT LIKE 'skip:%'
+                          AND e.text_hash NOT LIKE 'enc:%'
                         ORDER BY e.id DESC
                         LIMIT ?
                     """

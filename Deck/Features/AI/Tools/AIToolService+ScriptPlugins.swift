@@ -155,7 +155,9 @@ extension AIToolService {
             preparedCall.parameters["smart_rule_scoped_input"] = .bool(true)
         }
 
-        // Network-permission plugins need user authorization first, then run. (Smart Rules never auto-authorize, to avoid silently opening network access.)
+        // Network-permission plugins need user approval first, then run.
+        // Chat approvals are strictly ephemeral and pinned to the exact script hash (AI-08).
+        var ephemeralApprovedHash: String?
         if plugin.requiresNetwork && !plugin.isNetworkAuthorized {
             if isSmartRuleMode {
                 let hint = String(
@@ -170,15 +172,19 @@ extension AIToolService {
                 ])
                 return AIToolExecutionResult(toolCall: updated, outputText: hint)
             }
-            // For this plugin as it is now, not for others or for what it may be changed to.
-            let approved = await mayRun(preparedCall, risk: .destroys, scope: " \(plugin.id) \(plugin.scriptHash ?? "")")
+            guard let hash = plugin.scriptHash, !hash.isEmpty else {
+                return denied(preparedCall)
+            }
+            // Scoped to this exact plugin ID + script hash for this turn or conversation only.
+            let approved = await mayRun(preparedCall, risk: .destroys, scope: " \(plugin.id) \(hash)")
             guard approved else { return denied(preparedCall) }
-            ScriptPluginService.shared.authorizeNetworkPermission(for: plugin.id)
+            ephemeralApprovedHash = hash
         }
 
         let result = await ScriptPluginService.shared.executeTransformAsync(
             pluginId: plugin.id,
-            input: effectiveInput
+            input: effectiveInput,
+            ephemeralApprovedHash: ephemeralApprovedHash
         )
 
         let networkAuthorized = ScriptPluginService.shared.plugin(by: plugin.id)?.isNetworkAuthorized ?? plugin.isNetworkAuthorized

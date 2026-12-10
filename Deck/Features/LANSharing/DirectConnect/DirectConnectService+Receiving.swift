@@ -1,61 +1,266 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import AppKit
+import CryptoKit
 import Foundation
 import Network
-import CryptoKit
-import AppKit
 
 extension DirectConnectService {
-    // MARK: - Message Handling
+    // MARK: - Wire-Order Message Handling on ioQueue (N07)
 
     nonisolated func handleMessageData(_ data: Data, from ipAddress: String, connectionId: ObjectIdentifier) {
-        guard activeConnectionRegistry.isActive(id: connectionId, for: ipAddress) else { return }
+        guard let context = activeConnectionRegistry.context(id: connectionId, for: ipAddress) else { return }
 
-        // Binary stream chunk frames are not JSON.
+        // 1) Binary v3 stream chunk frames processed synchronously on ioQueue in exact TCP wire order (N07).
         if let frame = StreamChunkFrame.parse(data) {
-            handleStreamChunkFrame(frame, from: ipAddress)
+            guard context.isAuthenticated else {
+                Task { @MainActor [weak self] in
+                    self?.rejectConnection(ipAddress)
+                }
+                return
+            }
+            if streamStore.shouldSilentlyIgnoreChunk(ipAddress: ipAddress, transferId: frame.transferId) {
+                return
+            }
+            if let errorMessage = streamStore.appendChunk(
+                ipAddress: ipAddress,
+                transferId: frame.transferId,
+                sequence: frame.sequence,
+                isEncrypted: frame.isEncrypted,
+                payload: frame.payload
+            ) {
+                let message = "DirectConnect v3: Dropped stream chunk (id=\(frame.transferId) seq=\(frame.sequence)) from \(ipAddress): \(errorMessage)"
+                Task { @MainActor in
+                    log.warn(message)
+                }
+            }
             return
         }
 
         guard let message = try? JSONDecoder().decode(DirectMessage.self, from: data) else {
             Task { @MainActor in
-                log.warn("DirectConnect: Failed to decode message from \(ipAddress)")
+                log.warn("DirectConnect v3: Failed to decode message from \(ipAddress)")
             }
             return
         }
 
-        Task { @MainActor [weak self] in
-            self?.handleDecodedMessage(message, from: ipAddress, connectionId: connectionId)
-        }
-    }
-
-
-    nonisolated private func handleStreamChunkFrame(_ frame: StreamChunkFrame, from ipAddress: String) {
-        if streamStore.shouldSilentlyIgnoreChunk(ipAddress: ipAddress, transferId: frame.transferId) {
-            return
-        }
-        if let errorMessage = streamStore.appendChunk(
-            ipAddress: ipAddress,
-            transferId: frame.transferId,
-            sequence: frame.sequence,
-            isEncrypted: frame.isEncrypted,
-            payload: frame.payload
-        ) {
-            let message = "DirectConnect: Dropped stream chunk (id=\(frame.transferId) seq=\(frame.sequence)) from \(ipAddress): \(errorMessage)"
-            Task { @MainActor in
-                log.warn(message)
+        switch message.type {
+        case .challenge, .challengeResponse, .authSuccess, .authFailed:
+            Task { @MainActor [weak self] in
+                self?.handleHandshakeMessage(message, from: ipAddress, connectionId: connectionId)
             }
+
+        case .data:
+            // Encrypted data: strictly requires local Security Mode AND verified mutual authentication (N05).
+            guard context.isSecurityModeEnabled, context.isAuthenticated, let sessionKeys = context.sessionKeys else {
+                Task { @MainActor [weak self] in
+                    log.warn("DirectConnect v3: Rejected .data frame from \(ipAddress) without secure authenticated session")
+                    self?.rejectConnection(ipAddress)
+                }
+                return
+            }
+            guard let transferId = message.transferId,
+                  let kindRaw = message.kind,
+                  let kind = LANProtocolV3.DirectEnvelopeKind(rawValue: kindRaw),
+                  let sequence = message.sequence,
+                  sequence > 0 else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Missing AAD envelope metadata or sequence on .data from \(ipAddress)")
+                }
+                return
+            }
+            guard let plaintext = try? LANProtocolV3.openDirectEnvelope(
+                ciphertext: message.payload,
+                key: sessionKeys.receiveKey,
+                sessionId: sessionKeys.sessionId,
+                direction: sessionKeys.receiveDirection,
+                kind: kind,
+                transferId: transferId,
+                sequence: sequence
+            ) else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: AEAD decryption failed from \(ipAddress)")
+                }
+                return
+            }
+            // Advance anti-replay sequence watermark strictly after AEAD verification succeeds.
+            guard activeConnectionRegistry.acceptEnvelopeSequence(sequence, id: connectionId, for: ipAddress) else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected replayed or out-of-order .data envelope (seq=\(sequence)) from \(ipAddress)")
+                }
+                return
+            }
+            handleVerifiedPayloadOnIOQueue(
+                plaintext,
+                declaredKind: kind,
+                declaredTransferId: transferId,
+                context: context,
+                from: ipAddress
+            )
+
+        case .plainData:
+            // Plaintext data: strictly forbidden when local Security Mode is enabled (N05).
+            guard !context.isSecurityModeEnabled, !DeckUserDefaults.securityModeEnabled, context.isAuthenticated else {
+                Task { @MainActor [weak self] in
+                    log.warn("DirectConnect v3: Rejected .plainData frame from \(ipAddress) while security mode is enabled or unauthenticated")
+                    self?.rejectConnection(ipAddress)
+                }
+                return
+            }
+            guard let transferId = message.transferId,
+                  let kindRaw = message.kind,
+                  let kind = LANProtocolV3.DirectEnvelopeKind(rawValue: kindRaw) else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Missing metadata on .plainData from \(ipAddress)")
+                }
+                return
+            }
+            handleVerifiedPayloadOnIOQueue(
+                message.payload,
+                declaredKind: kind,
+                declaredTransferId: transferId,
+                context: context,
+                from: ipAddress
+            )
         }
     }
 
-    private func handleDecodedMessage(_ message: DirectMessage, from ipAddress: String, connectionId: ObjectIdentifier) {
+    /// Processes decoded `stream_start` / `stream_end` synchronously on `ioQueue` so chunks can never race
+    /// ahead of `stream_start` or after `stream_end` (N07).
+    nonisolated private func handleVerifiedPayloadOnIOQueue(
+        _ plaintext: Data,
+        declaredKind: LANProtocolV3.DirectEnvelopeKind,
+        declaredTransferId: String,
+        context: ActiveConnectionContext,
+        from ipAddress: String
+    ) {
+        switch declaredKind {
+        case .streamStart:
+            guard let start = try? JSONDecoder().decode(DirectStreamStartPayload.self, from: plaintext),
+                  start.kind == "stream_start",
+                  start.transferId == declaredTransferId,
+                  LANProtocolV3.isProtocolCompatible(
+                    remoteVersion: start.protocolVersion,
+                    remoteMinimum: start.minimumSupportedProtocolVersion,
+                    localVersion: LANProtocolV3.directConnectProtocolVersion,
+                    localMinimum: LANProtocolV3.directConnectMinimumSupportedVersion
+                  ) else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected invalid or incompatible stream_start from \(ipAddress)")
+                }
+                return
+            }
+
+            // Never accept raw fileURL payloads outside archive role (N12).
+            if start.role == "data", PasteboardType(start.type) == .fileURL {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected non-archive fileURL stream from \(ipAddress)")
+                }
+                return
+            }
+            guard start.role == "archive" || start.role == "data" else { return }
+
+            do {
+                let fileName = (start.role == "archive") ? "payload.zip" : "payload.bin"
+                let tempURL = try LANFileArchiver.writeTempFile(Data(), transferId: "dc-\(start.transferId)", fileName: fileName)
+                let fileHandle = try FileHandle(forWritingTo: tempURL)
+                fileHandle.seekToEndOfFile()
+
+                let isSecureAuthenticated = context.isSecurityModeEnabled && context.isAuthenticated && context.sessionKeys != nil
+                if let errorMessage = streamStore.begin(
+                    ipAddress: ipAddress,
+                    start: start,
+                    tempFileURL: tempURL,
+                    fileHandle: fileHandle,
+                    requiresEncryption: context.isSecurityModeEnabled,
+                    sessionKeys: context.sessionKeys,
+                    isSecureAuthenticated: isSecureAuthenticated
+                ) {
+                    Task { @MainActor in
+                        log.warn("DirectConnect v3: Rejected stream_start \(start.transferId) from \(ipAddress): \(errorMessage)")
+                    }
+                    return
+                }
+
+                let protoVer = start.protocolVersion
+                let minVer = start.minimumSupportedProtocolVersion
+                let appVer = start.appVersion
+                Task { @MainActor [weak self] in
+                    self?.updatePeerProtocolMetadata(
+                        for: ipAddress,
+                        protocolVersion: protoVer,
+                        minimumSupportedProtocolVersion: minVer,
+                        appVersion: appVer
+                    )
+                    log.info("DirectConnect v3: stream_start (id=\(start.transferId), role=\(start.role), bytes=\(start.totalBytes)) from \(context.peerDisplayName)")
+                }
+            } catch {
+                Task { @MainActor in
+                    log.error("DirectConnect v3: Failed to init incoming stream \(start.transferId): \(error)")
+                }
+            }
+
+        case .streamEnd:
+            guard let end = try? JSONDecoder().decode(DirectStreamEndPayload.self, from: plaintext),
+                  end.kind == "stream_end",
+                  end.transferId == declaredTransferId else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected malformed stream_end from \(ipAddress)")
+                }
+                return
+            }
+
+            switch streamStore.finish(ipAddress: ipAddress, end: end) {
+            case .failure(let reason):
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected stream_end \(end.transferId) from \(ipAddress): \(reason)")
+                }
+            case .success(let finished):
+                Task { @MainActor [weak self] in
+                    self?.handleFinishedStreamOnMain(finished, from: ipAddress)
+                }
+            }
+
+        case .inlineData:
+            guard let payload = try? JSONDecoder().decode(DirectTransferPayload.self, from: plaintext),
+                  LANProtocolV3.isProtocolCompatible(
+                    remoteVersion: payload.protocolVersion,
+                    remoteMinimum: payload.minimumSupportedProtocolVersion,
+                    localVersion: LANProtocolV3.directConnectProtocolVersion,
+                    localMinimum: LANProtocolV3.directConnectMinimumSupportedVersion
+                  ) else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected invalid or incompatible inline payload from \(ipAddress)")
+                }
+                return
+            }
+            // Reject raw fileURL payloads on inline path (N12).
+            guard PasteboardType(payload.type) != .fileURL else {
+                Task { @MainActor in
+                    log.warn("DirectConnect v3: Rejected inline fileURL payload from \(ipAddress)")
+                }
+                return
+            }
+
+            let isSecureAuthenticated = context.isSecurityModeEnabled && context.isAuthenticated && context.sessionKeys != nil
+            Task { @MainActor [weak self] in
+                self?.handleInlineTransferPayload(payload, isSecureAuthenticated: isSecureAuthenticated, from: ipAddress)
+            }
+
+        case .streamChunk:
+            break
+        }
+    }
+
+    // MARK: - Handshake Dispatch (MainActor)
+
+    private func handleHandshakeMessage(_ message: DirectMessage, from ipAddress: String, connectionId: ObjectIdentifier) {
         guard connectionIdentifiers[ipAddress] == connectionId else { return }
 
         switch message.type {
         case .challenge:
-            // Secure-mode handshake: only secure mode accepts a challenge
             guard isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received security challenge from \(ipAddress) while security mode is disabled; closing connection.")
+                log.warn("DirectConnect v3: Received challenge from \(ipAddress) while security mode is disabled; closing.")
                 rejectConnection(ipAddress)
                 return
             }
@@ -63,7 +268,7 @@ extension DirectConnectService {
 
         case .challengeResponse:
             guard isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received challengeResponse from \(ipAddress) while security mode is disabled; closing connection.")
+                log.warn("DirectConnect v3: Received challengeResponse from \(ipAddress) while security mode is disabled; closing.")
                 rejectConnection(ipAddress)
                 return
             }
@@ -71,99 +276,32 @@ extension DirectConnectService {
 
         case .authSuccess:
             guard isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received authSuccess from \(ipAddress) while security mode is disabled; closing connection.")
+                log.warn("DirectConnect v3: Received authSuccess from \(ipAddress) while security mode is disabled; closing.")
                 rejectConnection(ipAddress)
                 return
             }
-            handleAuthSuccess(from: ipAddress)
+            handleAuthSuccess(message.payload, from: ipAddress)
 
         case .authFailed:
-            guard isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received authFailed from \(ipAddress) while security mode is disabled; closing connection.")
-                rejectConnection(ipAddress)
-                return
-            }
-            log.warn("DirectConnect: Authentication rejected by \(ipAddress)")
+            log.warn("DirectConnect v3: Authentication rejected by \(ipAddress)")
             if let connection = connections[ipAddress] {
                 connection.cancel()
             }
 
-        case .data:
-            // Encrypted data: only allowed in secure mode and after authentication
-            guard isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received encrypted data from \(ipAddress) while security mode is disabled; closing connection.")
-                rejectConnection(ipAddress)
-                return
-            }
-            guard authenticatedConnections.contains(ipAddress) else {
-                log.warn("DirectConnect: Received data from unauthenticated \(ipAddress)")
-                return
-            }
-            handleEncryptedData(message.payload, from: ipAddress)
-
-        case .plainData:
-            // Plaintext data: only allowed in non-secure mode and when connected
-            guard !isSecurityModeEnabled else {
-                log.warn("DirectConnect: Received plainData from \(ipAddress) while security mode is enabled; closing connection.")
-                rejectConnection(ipAddress)
-                return
-            }
-            guard authenticatedConnections.contains(ipAddress) else {
-                log.warn("DirectConnect: Received plainData from unauthenticated \(ipAddress)")
-                return
-            }
-            handlePlainData(message.payload, from: ipAddress)
+        case .data, .plainData:
+            break
         }
     }
 
-    /// Handles plaintext data (non-secure mode); requires user confirmation.
-    private func handlePlainData(_ data: Data, from ipAddress: String) {
-        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
-            log.warn("DirectConnect: Unknown peer \(ipAddress)")
-            return
-        }
+    // MARK: - Inline Delivery
 
-        Self.decodePlainDataAsync(data, from: ipAddress, peer: peer, service: self)
-    }
-
-    private nonisolated static func decodePlainDataAsync(
-        _ data: Data,
-        from ipAddress: String,
-        peer: ManualPeer,
-        service: DirectConnectService
+    private func handleInlineTransferPayload(
+        _ payload: DirectTransferPayload,
+        isSecureAuthenticated: Bool,
+        from ipAddress: String
     ) {
-        DispatchQueue.global(qos: .utility).async { [weak service] in
-            guard let service else { return }
+        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else { return }
 
-            // Stream control messages (plain JSON).
-            if let start = try? JSONDecoder().decode(DirectStreamStartPayload.self, from: data),
-               start.kind == "stream_start" {
-                Task { @MainActor [weak service] in
-                    service?.handleIncomingStreamStart(start, from: peer, ipAddress: ipAddress)
-                }
-                return
-            }
-
-            if let end = try? JSONDecoder().decode(DirectStreamEndPayload.self, from: data),
-               end.kind == "stream_end" {
-                Task { @MainActor [weak service] in
-                    service?.handleIncomingStreamEnd(end, from: peer, ipAddress: ipAddress)
-                }
-                return
-            }
-
-            guard let payload = try? JSONDecoder().decode(DirectTransferPayload.self, from: data) else {
-                log.warn("DirectConnect: Failed to decode plainData from \(ipAddress)")
-                return
-            }
-
-            Task { @MainActor [weak service] in
-                service?.handlePlainTransferPayload(payload, from: peer, ipAddress: ipAddress)
-            }
-        }
-    }
-
-    private func handlePlainTransferPayload(_ payload: DirectTransferPayload, from peer: ManualPeer, ipAddress: String) {
         updatePeerProtocolMetadata(
             for: ipAddress,
             protocolVersion: payload.protocolVersion,
@@ -171,28 +309,32 @@ extension DirectConnectService {
             appVersion: payload.appVersion
         )
 
-        // Text uses character count; images/files use byte size
         let pasteboardType = PasteboardType(payload.type)
-        let inferredContentLength = payload.contentLength ?? (pasteboardType.isText() ? payload.searchText.count : payload.data.count)
-
-        let ts = payload.timestamp ?? Int64(Date().timeIntervalSince1970)
-        let appName = (payload.appName?.isEmpty == false) ? payload.appName! : "Deck Share"
-
+        let appName = payload.appName.isEmpty ? "Deck Share" : payload.appName
         let item = ClipboardItem(
             pasteboardType: pasteboardType,
             data: payload.data,
             previewData: nil,
-            timestamp: ts,
+            timestamp: payload.timestamp,
             appPath: "",
             appName: appName,
             searchText: payload.searchText,
-            contentLength: inferredContentLength,
+            contentLength: payload.contentLength,
             tagId: -1,
             receivedFromLAN: true
         )
 
-        let preview = generatePreview(for: item, payload: payload)
+        if isSecureAuthenticated {
+            if let tagName = payload.tagName, !tagName.isEmpty,
+               let tagColor = payload.tagColor, !tagColor.isEmpty {
+                item.tagId = ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
+            }
+            onDataReceived?(item, peer)
+            log.info("DirectConnect v3: Received authenticated item from \(peer.displayName)")
+            return
+        }
 
+        let preview = generatePreview(for: item, searchText: payload.searchText, byteCount: payload.data.count)
         let pendingReceive = PendingReceive(
             item: item,
             fromIP: ipAddress,
@@ -200,33 +342,26 @@ extension DirectConnectService {
             preview: preview,
             timestamp: Date()
         )
-
         if let callback = onReceiveConfirmationNeeded {
             callback(pendingReceive) { [weak self] accepted in
                 guard let self else { return }
-
                 if accepted {
-                    if let tagName = payload.tagName,
-                       !tagName.isEmpty,
-                       let tagColor = payload.tagColor,
-                       !tagColor.isEmpty {
+                    if let tagName = payload.tagName, !tagName.isEmpty,
+                       let tagColor = payload.tagColor, !tagColor.isEmpty {
                         item.tagId = self.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
                     }
-
                     self.onDataReceived?(item, peer)
-                    log.info("DirectConnect: Accepted item from \(peer.displayName)")
+                    log.info("DirectConnect v3: Accepted item from \(peer.displayName)")
                 } else {
-                    log.info("DirectConnect: Rejected item from \(peer.displayName)")
+                    log.info("DirectConnect v3: Rejected item from \(peer.displayName)")
                 }
             }
         } else {
-            log.warn("DirectConnect: Confirmation handler missing; rejecting item from \(peer.displayName)")
+            log.warn("DirectConnect v3: Confirmation handler missing; rejecting item from \(peer.displayName)")
         }
     }
 
-
-
-    // MARK: - Streaming Receive
+    // MARK: - Completed Stream Delivery (Deferred Extraction Before Confirmation, N11)
 
     private struct ProcessedIncomingItem: Sendable {
         let type: String
@@ -238,7 +373,6 @@ extension DirectConnectService {
         let appName: String
         let tagName: String?
         let tagColor: String?
-        let isEncrypted: Bool
     }
 
     private enum ProcessCompletedStreamResult: Sendable {
@@ -246,197 +380,112 @@ extension DirectConnectService {
         case failure(String)
     }
 
-    private func handleIncomingStreamStart(_ start: DirectStreamStartPayload, from peer: ManualPeer, ipAddress: String) {
-        updatePeerProtocolMetadata(
-            for: ipAddress,
-            protocolVersion: start.protocolVersion,
-            minimumSupportedProtocolVersion: start.minimumSupportedProtocolVersion,
-            appVersion: start.appVersion
-        )
-
-        Self.startIncomingStreamOnIOQueue(
-            queue: ioQueue,
-            streamStore: streamStore,
-            start: start,
-            peer: peer,
-            ipAddress: ipAddress
-        )
-    }
-
-    private nonisolated static func startIncomingStreamOnIOQueue(
-        queue: DispatchQueue,
-        streamStore: StreamStore,
-        start: DirectStreamStartPayload,
-        peer: ManualPeer,
-        ipAddress: String
-    ) {
-        // Initialize per-transfer temp file and register in StreamStore.
-        queue.async {
-            do {
-                let fileName = (start.role == "archive") ? "payload.zip" : "payload.bin"
-                let tempTransferId = "dc-\(start.transferId)"
-                let tempURL = try LANFileArchiver.writeTempFile(Data(), transferId: tempTransferId, fileName: fileName)
-
-                let fileHandle = try FileHandle(forWritingTo: tempURL)
-                fileHandle.seekToEndOfFile()
-
-                let key: SymmetricKey?
-                if start.isEncrypted {
-                    let pskData = Data(base64Encoded: peer.psk) ?? Data()
-                    key = SymmetricKey(data: pskData)
-                } else {
-                    key = nil
-                }
-
-                streamStore.begin(
-                    ipAddress: ipAddress,
-                    start: start,
-                    tempFileURL: tempURL,
-                    fileHandle: fileHandle,
-                    key: key
-                )
-
-                log.info("DirectConnect: stream_start (id=\(start.transferId), role=\(start.role), bytes=\(start.totalBytes)) from \(peer.displayName)")
-            } catch {
-                log.error("DirectConnect: Failed to init incoming stream \(start.transferId): \(error)")
-            }
-        }
-    }
-
-    private func handleIncomingStreamEnd(_ end: DirectStreamEndPayload, from peer: ManualPeer, ipAddress: String) {
-        // Finish stream, then process it into a ClipboardItem.
-        guard let state = streamStore.finish(ipAddress: ipAddress, transferId: end.transferId) else {
-            log.warn("DirectConnect: stream_end for unknown transfer \(end.transferId) from \(peer.displayName)")
+    private func handleFinishedStreamOnMain(_ finished: StreamStore.FinishedStream, from ipAddress: String) {
+        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
+            try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
             return
         }
 
-        let storagePath = DeckSQLManager.shared.getStorageDirectory()
+        // Security Mode + mutually authenticated: extract/load immediately and deliver.
+        if finished.isSecureAuthenticated {
+            extractAndDeliverStream(finished, from: peer)
+            return
+        }
 
-        // The item exists only in this process until it is saved.
+        // Plaintext mode: NEVER extract archive into LANReceived before user clicks Accept (N11)!
+        let previewItem = ClipboardItem(
+            pasteboardType: PasteboardType(finished.start.type),
+            data: Data(),
+            previewData: nil,
+            timestamp: finished.start.timestamp,
+            appPath: "",
+            appName: finished.start.appName.isEmpty ? "Deck Share" : finished.start.appName,
+            searchText: finished.start.searchText,
+            contentLength: finished.start.contentLength,
+            tagId: -1,
+            receivedFromLAN: true
+        )
+        let preview = generatePreview(
+            for: previewItem,
+            searchText: finished.start.searchText,
+            byteCount: Int(min(finished.start.totalBytes, Int64(Int.max)))
+        )
+        let pendingReceive = PendingReceive(
+            item: previewItem,
+            fromIP: ipAddress,
+            fromName: peer.displayName,
+            preview: preview,
+            timestamp: Date()
+        )
+
+        if let callback = onReceiveConfirmationNeeded {
+            callback(pendingReceive) { [weak self] accepted in
+                guard let self else {
+                    try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
+                    return
+                }
+                if accepted {
+                    self.extractAndDeliverStream(finished, from: peer)
+                } else {
+                    try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
+                    log.info("DirectConnect v3: Rejected streamed item from \(peer.displayName) prior to extraction")
+                }
+            }
+        } else {
+            try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
+            log.warn("DirectConnect v3: Confirmation handler missing; dropped unextracted stream from \(peer.displayName)")
+        }
+    }
+
+    private func extractAndDeliverStream(_ finished: StreamStore.FinishedStream, from peer: ManualPeer) {
+        let storagePath = DeckSQLManager.shared.getStorageDirectory()
         UnfinishedWork.begin()
-        Self.processCompletedStreamAsync(
-            end: end,
-            peer: peer,
-            ipAddress: ipAddress,
-            state: state,
+        Self.extractAndDeliverStreamAsync(
+            finished: finished,
             storagePath: storagePath,
+            peer: peer,
             service: self
         )
     }
 
-    private nonisolated static func processCompletedStreamAsync(
-        end: DirectStreamEndPayload,
-        peer: ManualPeer,
-        ipAddress: String,
-        state: StreamStore.FinishedStream,
+    private nonisolated static func extractAndDeliverStreamAsync(
+        finished: StreamStore.FinishedStream,
         storagePath: String,
+        peer: ManualPeer,
         service: DirectConnectService
     ) {
         DispatchQueue.global(qos: .userInitiated).async { [weak service] in
-            guard let service else {
-                Task { @MainActor in UnfinishedWork.end() }
-                return
-            }
-
-            let result = Self.processCompletedStream(state: state, storagePath: storagePath)
-
-            // Always clean up temp artifact (zip/data file).
-            try? LANFileArchiver.cleanupTempArtifact(at: state.tempFileURL)
+            let result = Self.processCompletedStream(state: finished, storagePath: storagePath)
+            try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
 
             Task { @MainActor [weak service] in
-                service?.handleProcessedStreamResult(result, end: end, peer: peer, ipAddress: ipAddress)
-                UnfinishedWork.end()
-            }
-        }
-    }
-
-    private func handleProcessedStreamResult(
-        _ result: ProcessCompletedStreamResult,
-        end: DirectStreamEndPayload,
-        peer: ManualPeer,
-        ipAddress: String
-    ) {
-        switch result {
-        case .failure(let message):
-            log.error("DirectConnect: Failed to process completed stream \(end.transferId): \(message)")
-            return
-
-        case .success(let processed):
-            let pasteboardType = PasteboardType(processed.type)
-            let appName = processed.appName.isEmpty ? "Deck Share" : processed.appName
-
-            let item = ClipboardItem(
-                pasteboardType: pasteboardType,
-                data: processed.data,
-                previewData: nil,
-                timestamp: processed.timestamp,
-                appPath: "",
-                appName: appName,
-                searchText: processed.searchText,
-                contentLength: processed.contentLength,
-                tagId: -1,
-                receivedFromLAN: true
-            )
-
-            if processed.isEncrypted {
-                if let tagName = processed.tagName,
-                   !tagName.isEmpty,
-                   let tagColor = processed.tagColor,
-                   !tagColor.isEmpty {
-                    item.tagId = ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-                }
-
-                onDataReceived?(item, peer)
-                log.info("DirectConnect: Received streamed item from \(peer.displayName)")
-                return
-            }
-
-            // Plain stream -> request confirmation before inserting.
-            let previewPayload = DirectTransferPayload(
-                type: processed.type,
-                itemType: processed.itemType,
-                data: processed.data,
-                searchText: processed.searchText,
-                contentLength: processed.contentLength,
-                timestamp: processed.timestamp,
-                appName: processed.appName,
-                tagName: processed.tagName,
-                tagColor: processed.tagColor,
-                protocolVersion: peer.protocolVersion,
-                minimumSupportedProtocolVersion: peer.minimumSupportedProtocolVersion,
-                appVersion: peer.appVersion
-            )
-            let preview = generatePreview(for: item, payload: previewPayload)
-
-            let pendingReceive = PendingReceive(
-                item: item,
-                fromIP: ipAddress,
-                fromName: peer.displayName,
-                preview: preview,
-                timestamp: Date()
-            )
-
-            if let callback = onReceiveConfirmationNeeded {
-                callback(pendingReceive) { [weak self] accepted in
-                    guard let self else { return }
-
-                    if accepted {
-                        if let tagName = processed.tagName,
-                           !tagName.isEmpty,
-                           let tagColor = processed.tagColor,
-                           !tagColor.isEmpty {
-                            item.tagId = self.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-                        }
-                        self.onDataReceived?(item, peer)
-                        log.info("DirectConnect: Accepted streamed item from \(peer.displayName)")
-                    } else {
-                        LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: item.normalizedFilePaths)
-                        log.info("DirectConnect: Rejected streamed item from \(peer.displayName)")
+                defer { UnfinishedWork.end() }
+                guard let service else { return }
+                switch result {
+                case .failure(let message):
+                    log.error("DirectConnect v3: Failed to process completed stream \(finished.start.transferId): \(message)")
+                case .success(let processed):
+                    let pasteboardType = PasteboardType(processed.type)
+                    let appName = processed.appName.isEmpty ? "Deck Share" : processed.appName
+                    let item = ClipboardItem(
+                        pasteboardType: pasteboardType,
+                        data: processed.data,
+                        previewData: nil,
+                        timestamp: processed.timestamp,
+                        appPath: "",
+                        appName: appName,
+                        searchText: processed.searchText,
+                        contentLength: processed.contentLength,
+                        tagId: -1,
+                        receivedFromLAN: true
+                    )
+                    if let tagName = processed.tagName, !tagName.isEmpty,
+                       let tagColor = processed.tagColor, !tagColor.isEmpty {
+                        item.tagId = service.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
                     }
+                    service.onDataReceived?(item, peer)
+                    log.info("DirectConnect v3: Delivered streamed item from \(peer.displayName)")
                 }
-            } else {
-                LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: item.normalizedFilePaths)
-                log.warn("DirectConnect: Confirmation handler missing; rejecting streamed item from \(peer.displayName)")
             }
         }
     }
@@ -449,12 +498,9 @@ extension DirectConnectService {
 
         do {
             let start = state.start
-
             switch start.role {
             case "archive":
-                // Persist extracted files under Deck's storage directory.
                 let storageURL = URL(fileURLWithPath: storagePath, isDirectory: true)
-
                 let receivedRoot = storageURL.appendingPathComponent("LANReceived", isDirectory: true)
                 try FileManager.default.createDirectory(at: receivedRoot, withIntermediateDirectories: true)
 
@@ -478,7 +524,7 @@ extension DirectConnectService {
 
                 return .success(
                     ProcessedIncomingItem(
-                        type: start.type,
+                        type: PasteboardType.fileURL.rawValue,
                         itemType: start.itemType,
                         data: fileListData,
                         searchText: previewSearchText,
@@ -486,12 +532,14 @@ extension DirectConnectService {
                         timestamp: start.timestamp,
                         appName: start.appName,
                         tagName: start.tagName,
-                        tagColor: start.tagColor,
-                        isEncrypted: start.isEncrypted
+                        tagColor: start.tagColor
                     )
                 )
 
             case "data":
+                guard PasteboardType(start.type) != .fileURL else {
+                    return .failure("Rejected non-archive fileURL stream")
+                }
                 let data = try Data(contentsOf: state.tempFileURL, options: [.mappedIfSafe])
                 let isTextLike: Bool = {
                     switch ClipItemType(rawValue: start.itemType) {
@@ -514,8 +562,7 @@ extension DirectConnectService {
                         timestamp: start.timestamp,
                         appName: start.appName,
                         tagName: start.tagName,
-                        tagColor: start.tagColor,
-                        isEncrypted: start.isEncrypted
+                        tagColor: start.tagColor
                     )
                 )
 
@@ -533,37 +580,34 @@ extension DirectConnectService {
         }
     }
 
-private func generatePreview(for item: ClipboardItem, payload: DirectTransferPayload) -> String {
+    private func generatePreview(for item: ClipboardItem, searchText: String, byteCount: Int) -> String {
         switch item.itemType {
         case .text, .url, .color:
-            // Text: show the first 100 characters
-            let text = payload.searchText
-            if text.count > 100 {
-                return String(text.prefix(100)) + "..."
+            if searchText.count > 100 {
+                return String(searchText.prefix(100)) + "..."
             }
-            return text
+            return searchText
 
         case .image:
-            let size = payload.data.count
-            if size > 1024 * 1024 {
+            if byteCount > 1024 * 1024 {
                 return String(
                     format: NSLocalizedString("图片 (%@ MB)", comment: "Direct connect preview image size in MB"),
-                    String(format: "%.1f", Double(size) / 1024 / 1024)
+                    String(format: "%.1f", Double(byteCount) / 1024 / 1024)
                 )
-            } else if size > 1024 {
+            } else if byteCount > 1024 {
                 return String(
                     format: NSLocalizedString("图片 (%@ KB)", comment: "Direct connect preview image size in KB"),
-                    String(format: "%.1f", Double(size) / 1024)
+                    String(format: "%.1f", Double(byteCount) / 1024)
                 )
             } else {
                 return String(
                     format: NSLocalizedString("图片 (%d 字节)", comment: "Direct connect preview image size in bytes"),
-                    size
+                    byteCount
                 )
             }
 
         case .file:
-            if let url = URL(string: payload.searchText) {
+            if let url = URL(string: searchText) {
                 return String(
                     format: NSLocalizedString("文件: %@", comment: "Direct connect preview file name"),
                     url.lastPathComponent
@@ -598,103 +642,5 @@ private func generatePreview(for item: ClipboardItem, payload: DirectTransferPay
         }
 
         return newTag.id
-    }
-
-    private func handleEncryptedData(_ encryptedData: Data, from ipAddress: String) {
-        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
-            log.warn("DirectConnect: No peer for \(ipAddress)")
-            return
-        }
-
-        Self.decodeEncryptedDataAsync(encryptedData, from: ipAddress, peer: peer, service: self)
-    }
-
-    private nonisolated static func decodeEncryptedDataAsync(
-        _ encryptedData: Data,
-        from ipAddress: String,
-        peer: ManualPeer,
-        service: DirectConnectService
-    ) {
-        DispatchQueue.global(qos: .utility).async { [weak service] in
-            guard let service else { return }
-
-            guard let pskData = Data(base64Encoded: peer.psk) else {
-                log.warn("DirectConnect: No PSK for \(ipAddress)")
-                return
-            }
-
-            // Decrypt payload (AES-GCM, combined).
-            let key = SymmetricKey(data: pskData)
-            guard let sealedBox = try? AES.GCM.SealedBox(combined: encryptedData),
-                  let decryptedData = try? AES.GCM.open(sealedBox, using: key) else {
-                log.warn("DirectConnect: Decryption failed from \(ipAddress)")
-                return
-            }
-
-            // Stream control messages (JSON inside the encrypted envelope).
-            if let start = try? JSONDecoder().decode(DirectStreamStartPayload.self, from: decryptedData),
-               start.kind == "stream_start" {
-                Task { @MainActor [weak service] in
-                    service?.handleIncomingStreamStart(start, from: peer, ipAddress: ipAddress)
-                }
-                return
-            }
-
-            if let end = try? JSONDecoder().decode(DirectStreamEndPayload.self, from: decryptedData),
-               end.kind == "stream_end" {
-                Task { @MainActor [weak service] in
-                    service?.handleIncomingStreamEnd(end, from: peer, ipAddress: ipAddress)
-                }
-                return
-            }
-
-            // Inline (non-stream) payload.
-            guard let payload = try? JSONDecoder().decode(DirectTransferPayload.self, from: decryptedData) else {
-                log.warn("DirectConnect: Failed to decode payload from \(ipAddress)")
-                return
-            }
-
-            Task { @MainActor [weak service] in
-                service?.handleEncryptedTransferPayload(payload, from: peer, ipAddress: ipAddress)
-            }
-        }
-    }
-
-    private func handleEncryptedTransferPayload(_ payload: DirectTransferPayload, from peer: ManualPeer, ipAddress: String) {
-        updatePeerProtocolMetadata(
-            for: ipAddress,
-            protocolVersion: payload.protocolVersion,
-            minimumSupportedProtocolVersion: payload.minimumSupportedProtocolVersion,
-            appVersion: payload.appVersion
-        )
-
-        let pasteboardType = PasteboardType(payload.type)
-        let inferredContentLength = payload.contentLength ?? (pasteboardType.isText() ? payload.searchText.count : payload.data.count)
-
-        let ts = payload.timestamp ?? Int64(Date().timeIntervalSince1970)
-        let appName = (payload.appName?.isEmpty == false) ? payload.appName! : "Deck Share"
-
-        let item = ClipboardItem(
-            pasteboardType: pasteboardType,
-            data: payload.data,
-            previewData: nil,
-            timestamp: ts,
-            appPath: "",
-            appName: appName,
-            searchText: payload.searchText,
-            contentLength: inferredContentLength,
-            tagId: -1,
-            receivedFromLAN: true
-        )
-
-        if let tagName = payload.tagName,
-           !tagName.isEmpty,
-           let tagColor = payload.tagColor,
-           !tagColor.isEmpty {
-            item.tagId = ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
-        }
-
-        onDataReceived?(item, peer)
-        log.info("DirectConnect: Received item from \(peer.displayName)")
     }
 }

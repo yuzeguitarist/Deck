@@ -1,8 +1,8 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 // Native preflight diagnostics for Deck JavaScript script plugins.
 
+import Darwin
 import Foundation
-import JavaScriptCore
 
 private struct ScriptPluginDiagnosticsManifest: Decodable {
     let name: String
@@ -14,29 +14,26 @@ private struct ScriptPluginDiagnosticsManifest: Decodable {
     }
 }
 
-private typealias ScriptDiagnosticsJSGlobalContextGetGroupFunc = @convention(c) (JSGlobalContextRef?) -> JSContextGroupRef?
-private typealias ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitCallback = @convention(c) (JSContextRef?, JSValueRef?) -> Bool
-private typealias ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitFunc = @convention(c) (JSContextGroupRef?, Double, ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitCallback?, UnsafeMutableRawPointer?) -> Void
+private struct SandboxedDiagnoseRequest: Encodable {
+    let mode: String
+    let script: String
+    let input: String
+    let allowFetch: Bool
+    let timeout: Double
+    let maxOutputLength: Int
+    let skipSmokeTest: Bool
+    let sourceFile: String
+}
 
-private enum ScriptPluginDiagnosticsTimeLimiter {
-    static let handle: UnsafeMutableRawPointer? = dlopen(
-        "/System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore",
-        RTLD_NOW
-    )
-
-    static let getGroup: ScriptDiagnosticsJSGlobalContextGetGroupFunc? = {
-        guard let handle, let symbol = dlsym(handle, "JSGlobalContextGetGroup") else { return nil }
-        return unsafeBitCast(symbol, to: ScriptDiagnosticsJSGlobalContextGetGroupFunc.self)
-    }()
-
-    static let setLimit: ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitFunc? = {
-        guard let handle, let symbol = dlsym(handle, "JSContextGroupSetExecutionTimeLimit") else { return nil }
-        return unsafeBitCast(symbol, to: ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitFunc.self)
-    }()
-
-    static let callback: ScriptDiagnosticsJSContextGroupSetExecutionTimeLimitCallback = { _, _ in
-        true
-    }
+private struct SandboxedDiagnoseResponse: Decodable {
+    let done: Bool?
+    let success: Bool?
+    let error: String?
+    let diagnosticCode: String?
+    let diagnosticMessage: String?
+    let diagnosticSource: String?
+    let diagnosticLine: Int?
+    let diagnosticColumn: Int?
 }
 
 enum ScriptPluginDiagnosticSeverity: String, Codable, Sendable {
@@ -257,122 +254,14 @@ final class ScriptPluginDiagnosticsService {
             requiresNetwork: manifest.permissions?.network ?? false
         ))
 
-        if let syntaxDiagnostic = javaScriptSyntaxDiagnostic(
-            for: scriptText,
+        // Run JS syntax & smoke checks strictly inside the App-Sandboxed DeckPluginRunner helper
+        // so untrusted plugin JavaScript never executes inside unsandboxed Deck.app (D04).
+        if let runtimeDiagnostic = runSandboxedJavaScriptDiagnostics(
+            script: scriptText,
             file: mainFile,
-            sourceURL: scriptURL
+            skipSmokeTest: shouldSkipSmokeTest(for: scriptText)
         ) {
-            diagnostics.append(syntaxDiagnostic)
-            return makeReport(from: diagnostics)
-        }
-
-        guard let context = makeJavaScriptContext(requiresNetwork: manifest.permissions?.network ?? false) else {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "js.context",
-                    message: "JavaScript could not be started for the check",
-                    source: "deck.native-js"
-                )
-            )
-            return makeReport(from: diagnostics)
-        }
-
-        _ = context.evaluateScript(scriptText, withSourceURL: scriptURL)
-        if let exception = context.exception {
-            diagnostics.append(jsExceptionDiagnostic(
-                exception,
-                fallbackFile: mainFile,
-                fallbackMessage: "The script threw an exception while loading",
-                code: "js.runtime.top_level",
-                source: "deck.native-js-runtime",
-                root: root
-            ))
-            context.exception = nil
-            return makeReport(from: diagnostics)
-        }
-
-        guard let transform = context.objectForKeyedSubscript("transform"), !transform.isUndefined else {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "transform.missing",
-                    message: "The script must define a global function transform(input)",
-                    source: "deck.native-js"
-                )
-            )
-            return makeReport(from: diagnostics)
-        }
-
-        if shouldSkipSmokeTest(for: scriptText) {
-            return makeReport(from: diagnostics)
-        }
-
-        let result = transform.call(withArguments: [smokeTestInput])
-        if let exception = context.exception {
-            diagnostics.append(jsExceptionDiagnostic(
-                exception,
-                fallbackFile: mainFile,
-                fallbackMessage: "transform(input) failed in a trial run",
-                code: "transform.runtime",
-                source: "deck.native-js-runtime",
-                root: root
-            ))
-            context.exception = nil
-            return makeReport(from: diagnostics)
-        }
-
-        guard let result else {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "transform.return.invalid",
-                    message: "transform(input) returned nothing usable",
-                    source: "deck.native-js-runtime"
-                )
-            )
-            return makeReport(from: diagnostics)
-        }
-
-        if result.isUndefined || result.isNull {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "transform.return.empty",
-                    message: "transform(input) must return a string, not null or undefined",
-                    source: "deck.native-js-runtime"
-                )
-            )
-            return makeReport(from: diagnostics)
-        }
-
-        if result.hasProperty("then") {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "transform.return.promise",
-                    message: "transform(input) must return a string, not a Promise",
-                    source: "deck.native-js-runtime"
-                )
-            )
-            return makeReport(from: diagnostics)
-        }
-
-        if !result.isString {
-            diagnostics.append(
-                makeDiagnostic(
-                    file: mainFile,
-                    severity: .error,
-                    code: "transform.return.type",
-                    message: "transform(input) must return a string",
-                    source: "deck.native-js-runtime"
-                )
-            )
+            diagnostics.append(runtimeDiagnostic)
         }
 
         return makeReport(from: diagnostics)
@@ -428,43 +317,158 @@ final class ScriptPluginDiagnosticsService {
         }
     }
 
-    private func javaScriptSyntaxDiagnostic(for script: String, file: String, sourceURL: URL) -> ScriptPluginDiagnostic? {
-        guard let context = JSContext() else {
+    private func runSandboxedJavaScriptDiagnostics(
+        script: String,
+        file: String,
+        skipSmokeTest: Bool
+    ) -> ScriptPluginDiagnostic? {
+        guard let runnerURL = ScriptPluginService.sandboxedPluginRunnerURL() else {
             return makeDiagnostic(
                 file: file,
                 severity: .error,
-                code: "js.context",
-                message: "JavaScript could not be started for the syntax check",
+                code: "js.sandbox.unavailable",
+                message: "Sandboxed plugin runner is unavailable for JavaScript verification",
                 source: "deck.native-js"
             )
         }
 
-        var exception: JSValueRef?
-        let ok = withJSString(script) { scriptRef in
-            withJSString(sourceURL.absoluteString) { sourceRef in
-                JSCheckScriptSyntax(context.jsGlobalContextRef, scriptRef, sourceRef, 1, &exception)
-            }
-        }
-        guard !ok else { return nil }
+        let process = Process()
+        process.executableURL = runnerURL
+        process.arguments = []
+        process.environment = [:]
+        process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
 
-        if let exception, let value = JSValue(jsValueRef: exception, in: context) {
-            return jsExceptionDiagnostic(
-                value,
-                fallbackFile: file,
-                fallbackMessage: "The script has a syntax error",
-                code: "js.syntax",
-                source: "deck.native-js-syntax",
-                root: sourceURL.deletingLastPathComponent()
+        let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return makeDiagnostic(
+                file: file,
+                severity: .error,
+                code: "js.context",
+                message: "JavaScript sandbox could not be started for the check",
+                source: "deck.native-js"
             )
+        }
+
+        let pid = process.processIdentifier
+        let killTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        killTimer.schedule(deadline: .now() + jsTimeoutSeconds + 1.0)
+        killTimer.setEventHandler(handler: Self.makeKillTimerHandler(pid: pid, timer: killTimer))
+        killTimer.resume()
+
+        defer {
+            killTimer.cancel()
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutPipe.fileHandleForReading.close()
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
+            process.waitUntilExit()
+        }
+
+        let payload = SandboxedDiagnoseRequest(
+            mode: "diagnose",
+            script: script,
+            input: smokeTestInput,
+            allowFetch: false,
+            timeout: jsTimeoutSeconds,
+            maxOutputLength: 100_000,
+            skipSmokeTest: skipSmokeTest,
+            sourceFile: file
+        )
+        guard var encoded = try? JSONEncoder().encode(payload) else {
+            return makeDiagnostic(
+                file: file,
+                severity: .error,
+                code: "js.context",
+                message: "JavaScript diagnostic request could not be encoded",
+                source: "deck.native-js"
+            )
+        }
+        encoded.append(0x0A)
+        let writeOK = encoded.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var written = 0
+            let fd = stdinPipe.fileHandleForWriting.fileDescriptor
+            while written < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                written += n
+            }
+            return true
+        }
+        try? stdinPipe.fileHandleForWriting.close()
+        guard writeOK else {
+            return makeDiagnostic(
+                file: file,
+                severity: .error,
+                code: "js.context",
+                message: "JavaScript sandbox closed before receiving the script",
+                source: "deck.native-js"
+            )
+        }
+
+        var responseData = Data()
+        var chunk = [UInt8](repeating: 0, count: 8192)
+        let readFD = stdoutPipe.fileHandleForReading.fileDescriptor
+        let maxResponseBytes = 256 * 1024
+        while responseData.count < maxResponseBytes {
+            let n = Darwin.read(readFD, &chunk, chunk.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                break
+            }
+            if n == 0 { break }
+            responseData.append(contentsOf: chunk[0..<n])
+            if responseData.contains(0x0A) { break }
+        }
+        if let newline = responseData.firstIndex(of: 0x0A) {
+            responseData = Data(responseData[..<newline])
+        }
+
+        guard let response = try? JSONDecoder().decode(SandboxedDiagnoseResponse.self, from: responseData) else {
+            return makeDiagnostic(
+                file: file,
+                severity: .error,
+                code: "js.runtime.timeout",
+                message: "The script timed out or crashed during sandboxed verification",
+                source: "deck.native-js-runtime"
+            )
+        }
+
+        if response.success == true {
+            return nil
         }
 
         return makeDiagnostic(
             file: file,
             severity: .error,
-            code: "js.syntax",
-            message: "The script has a syntax error",
-            source: "deck.native-js-syntax"
+            code: response.diagnosticCode ?? "transform.runtime",
+            message: response.diagnosticMessage ?? response.error ?? "The script failed sandboxed verification",
+            line: response.diagnosticLine,
+            column: response.diagnosticColumn,
+            source: response.diagnosticSource ?? "deck.native-js-runtime"
         )
+    }
+
+    private nonisolated static func makeKillTimerHandler(
+        pid: pid_t,
+        timer: DispatchSourceTimer
+    ) -> () -> Void {
+        {
+            kill(pid, SIGKILL)
+            timer.cancel()
+        }
     }
 
     private func javaScriptRuleDiagnostics(for script: String, file: String, requiresNetwork: Bool) -> [ScriptPluginDiagnostic] {
@@ -514,97 +518,6 @@ final class ScriptPluginDiagnosticsService {
         }
 
         return diagnostics
-    }
-
-    private func makeJavaScriptContext(requiresNetwork: Bool) -> JSContext? {
-        let vm = JSVirtualMachine()
-        guard let context = JSContext(virtualMachine: vm) else { return nil }
-
-        if let getGroup = ScriptPluginDiagnosticsTimeLimiter.getGroup,
-           let setLimit = ScriptPluginDiagnosticsTimeLimiter.setLimit,
-           let group = getGroup(context.jsGlobalContextRef) {
-            setLimit(group, jsTimeoutSeconds, ScriptPluginDiagnosticsTimeLimiter.callback, nil)
-        }
-
-        context.exceptionHandler = { context, exception in
-            context?.exception = exception
-        }
-
-        let detectURLs: @convention(block) (String) -> String = { _ in "" }
-        context.setObject(detectURLs, forKeyedSubscript: "__deckDetectURLs" as NSString)
-
-        let detectEmails: @convention(block) (String) -> String = { _ in "" }
-        context.setObject(detectEmails, forKeyedSubscript: "__deckDetectEmails" as NSString)
-
-        let btoa: @convention(block) (String) -> String = { input in
-            Data(input.utf8).base64EncodedString()
-        }
-        context.setObject(btoa, forKeyedSubscript: "btoa" as NSString)
-
-        let atob: @convention(block) (String) -> String = { input in
-            guard let data = Data(base64Encoded: input),
-                  let decoded = String(data: data, encoding: .utf8) else {
-                return ""
-            }
-            return decoded
-        }
-        context.setObject(atob, forKeyedSubscript: "atob" as NSString)
-
-        context.evaluateScript("""
-            var console = {
-                log: function() {},
-                warn: function() {},
-                error: function() {}
-            };
-            var Deck = {
-                shouldStop: function() { return false; },
-                checkInterrupt: function() { return false; },
-                detectURLs: function(text) { return __deckDetectURLs(String(text || \"\")); },
-                detectEmails: function(text) { return __deckDetectEmails(String(text || \"\")); }
-            };
-            var fetch = function(url, options) {
-                return {
-                    ok: false,
-                    status: 599,
-                    statusText: \"Deck preflight fetch stub\",
-                    headers: {},
-                    text: function() { return \"\"; },
-                    json: function() { return {}; }
-                };
-            };
-        """)
-
-        if !requiresNetwork {
-            _ = context.evaluateScript("fetch.__deckPreflightDisabled = true;")
-        }
-
-        return context
-    }
-
-    private func jsExceptionDiagnostic(
-        _ exception: JSValue,
-        fallbackFile: String,
-        fallbackMessage: String,
-        code: String,
-        source: String,
-        root: URL
-    ) -> ScriptPluginDiagnostic {
-        let message = exception.forProperty("message")?.toString()
-            ?? exception.toString()
-            ?? fallbackMessage
-        let lineValue = exception.forProperty("line")?.toInt32()
-        let columnValue = exception.forProperty("column")?.toInt32()
-        let sourceURL = exception.forProperty("sourceURL")?.toString()
-
-        return makeDiagnostic(
-            file: relativeFilePath(from: sourceURL, root: root) ?? fallbackFile,
-            severity: .error,
-            code: code,
-            message: message,
-            line: positiveInt(from: lineValue),
-            column: positiveColumn(from: columnValue),
-            source: source
-        )
     }
 
     private func makeDiagnostic(
@@ -664,27 +577,6 @@ final class ScriptPluginDiagnosticsService {
         return (line, column)
     }
 
-    private func relativeFilePath(from sourceURLString: String?, root: URL) -> String? {
-        guard let sourceURLString,
-              let url = URL(string: sourceURLString)?.standardizedFileURL else {
-            return nil
-        }
-        guard isURL(url, within: root) else { return url.lastPathComponent }
-
-        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        return String(url.path.dropFirst(rootPath.count))
-    }
-
-    private func positiveInt(from value: Int32?) -> Int? {
-        guard let value, value > 0 else { return nil }
-        return Int(value)
-    }
-
-    private func positiveColumn(from value: Int32?) -> Int? {
-        guard let value, value >= 0 else { return nil }
-        return Int(value) + 1
-    }
-
     private func shouldSkipSmokeTest(for script: String) -> Bool {
         script.range(of: #"\bfetch\s*\("#, options: .regularExpression) != nil
     }
@@ -694,13 +586,5 @@ final class ScriptPluginDiagnosticsService {
         let resolved = candidate.resolvingSymlinksInPath().standardizedFileURL
         let basePath = base.path.hasSuffix("/") ? base.path : (base.path + "/")
         return resolved.path.hasPrefix(basePath)
-    }
-
-    private func withJSString<T>(_ value: String, _ body: (JSStringRef) -> T) -> T {
-        let stringRef: JSStringRef = value.withCString { pointer in
-            JSStringCreateWithUTF8CString(pointer)!
-        }
-        defer { JSStringRelease(stringRef) }
-        return body(stringRef)
     }
 }

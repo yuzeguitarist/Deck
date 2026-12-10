@@ -14,6 +14,7 @@ struct GetRecentURLs: AppIntent {
     }
     
     func perform() async throws -> some ReturnsValue<[String]> {
+        try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.fetchRecent(count: count, typeFilter: ["url"])
         let urls = await MainActor.run {
             items.compactMap { item -> String? in

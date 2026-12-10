@@ -43,14 +43,14 @@ extension AppDelegate {
             return
         }
 
-        let ruleNames = rules.map { $0.name }.joined(separator: ", ")
+        let confirmation = SmartRuleService.shared.importConfirmationDetails(for: rules)
         let message = String(
             format: NSLocalizedString("要导入以下规则吗？\n\n%@", comment: "Smart rule import confirmation, followed by the rule names"),
-            ruleNames
+            confirmation.message
         )
 
         let alert = NSAlert()
-        alert.alertStyle = .informational
+        alert.alertStyle = confirmation.hasHighRiskAction ? .warning : .informational
         alert.messageText = NSLocalizedString("导入智能规则", comment: "Smart rule import alert title")
         alert.informativeText = message
         alert.addButton(withTitle: NSLocalizedString("导入", comment: "Import button"))
@@ -142,6 +142,24 @@ extension AppDelegate {
             // copy the resolved item to the pasteboard, and never jump to a stale preApp.
             let shouldPasteboardOnly = pasteboardOnly || targetBundleId == nil
 
+            // Always require fresh authentication (bypassing the 5-minute auth cache) and name the
+            // target app so an untrusted web page cannot ride on cached auth to inject paste (D14).
+            let authReason: String
+            if let targetBundleId, !shouldPasteboardOnly {
+                authReason = String(
+                    format: NSLocalizedString(
+                        "验证身份以允许 deck:// 链接粘贴剪贴板内容到 %@",
+                        comment: "deck deep link paste authentication reason with target app"
+                    ),
+                    targetBundleId
+                )
+            } else {
+                authReason = NSLocalizedString(
+                    "验证身份以允许 deck:// 链接粘贴剪贴板内容",
+                    comment: "deck deep link paste authentication reason"
+                )
+            }
+
             Task { @MainActor in
                 _ = await DeckCLIBridgeActions.quickPaste(
                     index: index,
@@ -150,10 +168,8 @@ extension AppDelegate {
                     pasteboardOnly: shouldPasteboardOnly,
                     targetBundleId: targetBundleId,
                     requiresAuthentication: true,
-                    authenticationReason: NSLocalizedString(
-                        "验证身份以允许 deck:// 链接粘贴剪贴板内容",
-                        comment: "deck deep link paste authentication reason"
-                    )
+                    allowCachedAuthentication: false,
+                    authenticationReason: authReason
                 )
             }
             return true
@@ -174,14 +190,14 @@ extension AppDelegate {
         do {
             let rules = try SmartRuleService.shared.importRules(from: url)
 
-            let ruleNames = rules.map { $0.name }.joined(separator: ", ")
+            let confirmation = SmartRuleService.shared.importConfirmationDetails(for: rules)
             let message = String(
-            format: NSLocalizedString("要导入以下规则吗？\n\n%@", comment: "Smart rule import confirmation, followed by the rule names"),
-            ruleNames
-        )
+                format: NSLocalizedString("要导入以下规则吗？\n\n%@", comment: "Smart rule import confirmation, followed by the rule names"),
+                confirmation.message
+            )
 
             let alert = NSAlert()
-            alert.alertStyle = .informational
+            alert.alertStyle = confirmation.hasHighRiskAction ? .warning : .informational
             alert.messageText = NSLocalizedString("导入智能规则", comment: "Smart rule import alert title")
             alert.informativeText = message
             alert.addButton(withTitle: NSLocalizedString("导入", comment: "Import button"))

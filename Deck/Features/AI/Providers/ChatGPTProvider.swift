@@ -9,7 +9,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
     let apiMode: Bool
     private let requests = AIProviderRequests()
 
-    init(session: URLSession = .shared, apiMode: Bool = false) {
+    init(session: URLSession = AIHTTPRedirectDelegate.sharedSession, apiMode: Bool = false) {
         self.session = session
         self.apiMode = apiMode
     }
@@ -87,7 +87,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
             var components = URLComponents(string: "https://chatgpt.com/backend-api/codex/models")!
             components.queryItems = [URLQueryItem(name: "client_version", value: clientVersion)]
             let request = try await backendRequest(components.url!)
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await AIHTTPRedirectDelegate.sharedSession.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 let models = AIModelCatalog.codexModels(data)
                 if !models.isEmpty { return models }
@@ -101,7 +101,7 @@ final class ChatGPTProvider: AIProviderProtocol, @unchecked Sendable {
     /// How much of the signed-in plan is used, from the endpoint Codex reads it from.
     static func subscriptionUsage() async throws -> AIPlanUsage? {
         let request = try await backendRequest(URL(string: "https://chatgpt.com/backend-api/wham/usage")!)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await AIHTTPRedirectDelegate.sharedSession.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
         return AIPlanUsageReader.chatGPT(data, readAt: Date())
     }

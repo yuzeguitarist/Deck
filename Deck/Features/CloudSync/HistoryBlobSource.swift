@@ -29,11 +29,15 @@ nonisolated struct HistoryBlobSource: ClipBlobSource {
         return Content(original: .data(record.isImage ? payload.data : payload.blob), type: record.type, fileName: nil)
     }
 
-    /// The one file of a clip, when there is one of up to 2 GB.
+    /// The one file of a clip, when there is one of up to 2 GB (rejecting symlinks, N12).
     private static func file(_ paths: String, isImage: Bool) -> Content? {
         let paths = ClipboardItem.parseClipboardFilePaths(paths)
         guard paths.count == 1 else { return nil }
-        let url = URL(fileURLWithPath: ClipboardItem.normalizeFilePath(paths[0])).resolvingSymlinksInPath()
+        let rawURL = URL(fileURLWithPath: ClipboardItem.normalizeFilePath(paths[0]))
+        if (try? rawURL.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+            return nil
+        }
+        let url = rawURL.resolvingSymlinksInPath()
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey]),
               values.isRegularFile == true, let size = values.fileSize, size > 0, size <= CloudBlobs.sizeLimit else { return nil }
         let type = values.contentType ?? .data

@@ -103,6 +103,25 @@ extension StorageMaintenanceService {
         removeReceivedFiles(of: snapshot)
     }
 
+    /// Immediately removes any active or leftover maintenance rollback snapshots (S04/S09).
+    func invalidateActiveSnapshot() async {
+        expiryTask?.cancel()
+        expiryTask = nil
+
+        if let snapshot = cachedSnapshot {
+            clearSnapshotAndDeleteFiles(snapshot)
+        } else {
+            UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+        }
+
+        let storagePath = await MainActor.run { DeckSQLManager.shared.getStorageDirectory() }
+        let root = URL(fileURLWithPath: storagePath, isDirectory: true)
+            .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
+        if FileManager.default.fileExists(atPath: root.path) {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
     /// Once the deletion can no longer be undone, the files from other devices of the clips that it deleted go,
     /// unless they are back in the history.
     private func removeReceivedFiles(of snapshot: SnapshotMetadata) {
@@ -220,6 +239,7 @@ extension StorageMaintenanceService {
 
         let snapshotBytes = Self.directorySize(at: snapshotDir)
 
+        let isEncrypted = await MainActor.run { DeckUserDefaults.securityModeEnabled }
         let metadata = SnapshotMetadata(
             id: snapshotDir.lastPathComponent,
             createdAt: createdAt,
@@ -230,7 +250,8 @@ extension StorageMaintenanceService {
             blobs: snapshotBlobs,
             affectedItemCount: deleteIds.count,
             snapshotBytes: snapshotBytes,
-            receivedClipIDs: await DeckSQLManager.shared.fileClipIDs(rows: deleteIds)
+            receivedClipIDs: await DeckSQLManager.shared.fileClipIDs(rows: deleteIds),
+            isEncrypted: isEncrypted
         )
         return (metadata, blobRecords)
     }

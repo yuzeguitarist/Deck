@@ -63,6 +63,18 @@ final class SecurityService {
         }
 
         private static func loadKeyFromKeychain() -> BackgroundKeychainLoadResult {
+            #if DEBUG
+            if MemOptIsolation.isActive {
+                do {
+                    if let keyData = try IsolatedKeychain.read("history") {
+                        return .success(keyData)
+                    }
+                    return .notFound
+                } catch {
+                    return .failure(errSecInteractionNotAllowed)
+                }
+            }
+            #endif
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: keychainService,
@@ -85,33 +97,62 @@ final class SecurityService {
             return .failure(status)
         }
 
+        private static let keychainCreateLock = NSLock()
+
         static func currentOrCreateKey() -> SymmetricKey? {
             if let key = currentKey() { return key }
-            switch loadKeyFromKeychain() {
-            case .success(let keyData):
-                return SymmetricKey(data: keyData)
-            case .notFound:
-                break
-            case .failure(let status):
-                log.error("BackgroundCrypto: failed to load encryption key from Keychain: \(status)")
-                return nil
-            }
+            return keychainCreateLock.withLock {
+                if let key = currentKey() { return key }
+                switch loadKeyFromKeychain() {
+                case .success(let keyData):
+                    return SymmetricKey(data: keyData)
+                case .notFound:
+                    break
+                case .failure(let status):
+                    log.error("BackgroundCrypto: failed to load encryption key from Keychain: \(status)")
+                    return nil
+                }
 
-            let key = SymmetricKey(size: .bits256)
-            let keyData = key.withUnsafeBytes { Data($0) }
-            guard saveKeyToKeychain(keyData) else { return nil }
-            return key
+                let key = SymmetricKey(size: .bits256)
+                let keyData = key.withUnsafeBytes { Data($0) }
+                switch addKeyAtomicallyToKeychain(keyData) {
+                case .added:
+                    return key
+                case .duplicate:
+                    if case .success(let existing) = loadKeyFromKeychain() {
+                        return SymmetricKey(data: existing)
+                    }
+                    return nil
+                case .failed:
+                    return nil
+                }
+            }
         }
 
-        static func saveKeyToKeychain(_ keyData: Data) -> Bool {
+        enum AtomicAddResult {
+            case added
+            case duplicate
+            case failed
+        }
+
+        /// Atomic first-time Keychain insert without deleting any concurrently created key (S16).
+        static func addKeyAtomicallyToKeychain(_ keyData: Data) -> AtomicAddResult {
             forgetKey()
             defer { forgetKey() }
-            let deleteQuery: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: keychainService,
-                kSecAttrAccount as String: keychainAccount
-            ]
-            SecItemDelete(deleteQuery as CFDictionary)
+
+            #if DEBUG
+            if MemOptIsolation.isActive {
+                do {
+                    if try IsolatedKeychain.read("history") != nil {
+                        return .duplicate
+                    }
+                    IsolatedKeychain["history"] = keyData
+                    return .added
+                } catch {
+                    return .failed
+                }
+            }
+            #endif
 
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -122,7 +163,8 @@ final class SecurityService {
             ]
 
             let status = SecItemAdd(query as CFDictionary, nil)
-            if status == errSecSuccess { return true }
+            if status == errSecSuccess { return .added }
+            if status == errSecDuplicateItem { return .duplicate }
 
             let fallbackQuery: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
@@ -130,7 +172,11 @@ final class SecurityService {
                 kSecAttrAccount as String: keychainAccount,
                 kSecValueData as String: keyData
             ]
-            return SecItemAdd(fallbackQuery as CFDictionary, nil) == errSecSuccess
+            let fallbackStatus = SecItemAdd(fallbackQuery as CFDictionary, nil)
+            if fallbackStatus == errSecSuccess { return .added }
+            if fallbackStatus == errSecDuplicateItem { return .duplicate }
+            log.error("BackgroundCrypto: failed to atomically add encryption key: \(status) / fallback: \(fallbackStatus)")
+            return .failed
         }
 
         static func encryptSilently(_ data: Data) -> Data? {
@@ -244,26 +290,35 @@ final class SecurityService {
         return Date().timeIntervalSince(lastAuthTime) < authTimeout
     }
 
-    func authenticate(reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history")) async -> Bool {
+    func authenticate(
+        reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history"),
+        allowCached: Bool = true
+    ) async -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive { return false }
         #endif
-        if isRecentlyAuthenticated { return true }
+        if allowCached, isRecentlyAuthenticated { return true }
 
         let context = LAContext()
         context.localizedCancelTitle = NSLocalizedString("取消", comment: "Cancel")
-        
+
         var error: NSError?
+        let ok: Bool
         if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
-            return await evaluate(policy: .deviceOwnerAuthenticationWithBiometrics, reason: reason, context: context)
+            ok = await evaluate(policy: .deviceOwnerAuthenticationWithBiometrics, reason: reason, context: context)
+        } else if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            ok = await evaluate(policy: .deviceOwnerAuthentication, reason: reason, context: context)
+        } else {
+            await log.warn("Authentication not available: \(error?.localizedDescription ?? "unknown")")
+            return false
         }
-
-        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
-            return await evaluate(policy: .deviceOwnerAuthentication, reason: reason, context: context)
+        // When a caller requires fresh authentication (e.g. external deck://paste) while Security Mode is off,
+        // avoid priming the shared 5-minute auth window for unrelated future external actions (D14).
+        if !allowCached && !DeckUserDefaults.securityModeEnabled {
+            isAuthenticated = false
+            lastAuthTime = nil
         }
-
-        await log.warn("Authentication not available: \(error?.localizedDescription ?? "unknown")")
-        return false
+        return ok
     }
     
     func resetAuthentication() {
@@ -291,12 +346,6 @@ final class SecurityService {
     
     private let keychainService = "com.deck.encryption"
     private let keychainAccount = "master-key"
-    
-    private enum KeychainLoadResult {
-        case success(Data)
-        case notFound
-        case failure(OSStatus)
-    }
 
     // MARK: - In-Memory Key Cache
     private func cachedKeyIfValid(now: Date = Date(), refreshAccess: Bool = true) -> SymmetricKey? {
@@ -356,106 +405,24 @@ final class SecurityService {
     }
     
     func getOrCreateEncryptionKey() -> SymmetricKey? {
-        // Fast path: return cached key (avoids Keychain round-trips during heavy encrypt/decrypt bursts).
         if let cached = cachedKeyIfValid() {
             return cached
         }
-
-        switch getKeyFromKeychain() {
-        case .success(let keyData):
-            let key = SymmetricKey(data: keyData)
-            cacheKey(key)
-            return key
-        case .failure(let status):
-            log.error("Failed to read encryption key from Keychain: \(status)")
+        guard let key = BackgroundCrypto.currentOrCreateKey() else {
             return nil
-        case .notFound:
-            break
         }
-        
-        let key = SymmetricKey(size: .bits256)
-        let keyData = key.withUnsafeBytes { Data($0) }
-        
-        // Save to Keychain with biometric protection
-        if saveKeyToKeychain(keyData) {
-            cacheKey(key)
-            return key
-        }
-        
-        return nil
+        cacheKey(key)
+        return key
     }
-    
-    private func getKeyFromKeychain() -> KeychainLoadResult {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        
-        if status == errSecSuccess {
-            guard let data = result as? Data else {
-                return .failure(errSecInternalError)
-            }
-            return .success(data)
-        }
-        
-        if status == errSecItemNotFound {
-            return .notFound
-        }
-        
-        return .failure(status)
-    }
-    
-    private func saveKeyToKeychain(_ keyData: Data) -> Bool {
-        BackgroundCrypto.forgetKey()
-        defer { BackgroundCrypto.forgetKey() }
-        let deleteQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount
-        ]
-        SecItemDelete(deleteQuery as CFDictionary)
-        
-        // Save new key with simple accessibility (no biometric requirement for key storage)
-        // Biometric auth is handled separately when opening the panel
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-        
-        let status = SecItemAdd(query as CFDictionary, nil)
-        
-        if status == errSecSuccess {
-            log.info("Encryption key saved to Keychain")
-            return true
-        } else {
-            log.error("Failed to save key to Keychain: \(status)")
-            // Fallback: try without accessibility attribute
-            let fallbackQuery: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: keychainService,
-                kSecAttrAccount as String: keychainAccount,
-                kSecValueData as String: keyData
-            ]
-            let fallbackStatus = SecItemAdd(fallbackQuery as CFDictionary, nil)
-            if fallbackStatus == errSecSuccess {
-                log.info("Encryption key saved to Keychain (fallback)")
-                return true
-            }
-            log.error("Fallback also failed: \(fallbackStatus)")
-            return false
-        }
-    }
-    
+
     func deleteEncryptionKey() {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            IsolatedKeychain["history"] = nil
+            clearCachedEncryptionKey()
+            return
+        }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -487,8 +454,8 @@ final class SecurityService {
     }
     
     private func decryptInternal(_ encryptedData: Data) -> Data? {
-        guard let key = getOrCreateEncryptionKey() else {
-            log.error("No encryption key available")
+        guard let key = existingEncryptionKey() else {
+            log.error("No encryption key available for decryption")
             return nil
         }
         
@@ -506,7 +473,7 @@ final class SecurityService {
     }
 
     func decryptSilently(_ encryptedData: Data) -> Data? {
-        guard let key = getOrCreateEncryptionKey() else {
+        guard let key = existingEncryptionKey() else {
             return nil
         }
         do {

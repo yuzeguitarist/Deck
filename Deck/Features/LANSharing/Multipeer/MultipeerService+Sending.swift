@@ -1,8 +1,8 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CryptoKit
 import Foundation
 @preconcurrency import MultipeerConnectivity
-import CryptoKit
 
 extension MultipeerService {
     private func exportTagMetadata(for item: ClipboardItem, overrideTag: DeckTag?) -> (name: String, colorHex: String)? {
@@ -14,7 +14,6 @@ extension MultipeerService {
         return (tag.name, tag.colorHex)
     }
 
-
     // MARK: - Sending
 
     func sendItem(_ item: ClipboardItem, to peer: PeerDevice) async -> Bool {
@@ -24,21 +23,23 @@ extension MultipeerService {
     private func sendItemInternal(_ item: ClipboardItem, to peer: PeerDevice, tagOverride: DeckTag?) async -> Bool {
         activeOutgoingSends += 1
         defer { activeOutgoingSends = max(0, activeOutgoingSends - 1) }
-        guard let session = ensureSession() else { return false }
+        guard peer.isProtocolCompatible, let session = ensureSession() else { return false }
 
         let needsVerification = DeckUserDefaults.securityModeEnabled || peer.isSecurityModeEnabled
-
-        if needsVerification && sharedKeys[peer.id] == nil {
-            // A secure connection must be established first
+        if needsVerification && peerSessionKeys[peer.id] == nil {
             let success = await establishSecureConnection(with: peer)
             guard success else {
-                await log.error("Failed to establish secure connection with \(peer.displayName)")
+                await log.error("Failed to establish secure v3 connection with \(peer.displayName)")
                 return false
             }
         }
 
-        // Snapshot values on the main actor. Heavy IO + crypto happens on payloadQueue.
-        let sharedKey = sharedKeys[peer.id]
+        let sessionKeys = peerSessionKeys[peer.id]
+        if needsVerification && sessionKeys == nil {
+            await log.error("Missing verified v3 session keys for \(peer.displayName)")
+            return false
+        }
+
         let peerName = peer.displayName
         let targetPeerID = UncheckedSendable(peer.id)
         let tagMeta = exportTagMetadata(for: item, overrideTag: tagOverride)
@@ -51,14 +52,13 @@ extension MultipeerService {
         let timestamp = item.timestamp
         let appName = item.appName
         let inlineThreshold = inlinePayloadThresholdBytes
-
-        // Pre-resolve file paths on main actor (for file URL payloads).
         let filePaths: [String] = isFileURLPayload ? (item.filePaths ?? []) : []
 
         return await Self.sendItemPayloadAsync(
             session: session,
             payloadQueue: payloadQueue,
-            sharedKey: sharedKey,
+            sessionKeys: sessionKeys,
+            replayTracker: replayTracker,
             peerName: peerName,
             targetPeerID: targetPeerID,
             tagMeta: tagMeta,
@@ -77,25 +77,26 @@ extension MultipeerService {
     func sendGroup(_ tag: DeckTag, items: [ClipboardItem], to peer: PeerDevice) async -> Bool {
         activeOutgoingSends += 1
         defer { activeOutgoingSends = max(0, activeOutgoingSends - 1) }
-        guard let session = ensureSession() else { return false }
+        guard peer.isProtocolCompatible, let session = ensureSession() else { return false }
 
         let needsVerification = DeckUserDefaults.securityModeEnabled || peer.isSecurityModeEnabled
-
-        if needsVerification && sharedKeys[peer.id] == nil {
+        if needsVerification && peerSessionKeys[peer.id] == nil {
             let success = await establishSecureConnection(with: peer)
             guard success else {
-                await log.error("Failed to establish secure connection with \(peer.displayName)")
+                await log.error("Failed to establish secure v3 connection with \(peer.displayName)")
                 return false
             }
         }
 
-        // If the group contains large files / file URLs, fall back to "send one by one + always include tag metadata".
-        // This reuses the sendResource path and is more robust (especially for app bundles, large images, installers, etc.).
+        let sessionKeys = peerSessionKeys[peer.id]
+        if needsVerification && sessionKeys == nil {
+            await log.error("Missing verified v3 session keys for \(peer.displayName)")
+            return false
+        }
+
         let inlineThreshold = inlinePayloadThresholdBytes
         let requiresResource = items.contains { item in
-            if item.pasteboardType == .fileURL { return true }
-            if item.contentLength > inlineThreshold { return true }
-            return false
+            item.pasteboardType == .fileURL || item.contentLength > inlineThreshold
         }
 
         if requiresResource {
@@ -107,9 +108,6 @@ extension MultipeerService {
             return true
         }
 
-        // Fast path: all items are small enough -> send as a single grouped payload.
-        // Snapshot key on the main actor. Encoding/encryption happens on payloadQueue.
-        let sharedKey = sharedKeys[peer.id]
         let peerName = peer.displayName
         let targetPeerID = UncheckedSendable(peer.id)
         let groupName = tag.name
@@ -130,7 +128,8 @@ extension MultipeerService {
         return await Self.sendGroupPayloadAsync(
             session: session,
             payloadQueue: payloadQueue,
-            sharedKey: sharedKey,
+            sessionKeys: sessionKeys,
+            replayTracker: replayTracker,
             peerName: peerName,
             targetPeerID: targetPeerID,
             groupName: groupName,
@@ -140,10 +139,42 @@ extension MultipeerService {
         )
     }
 
+    private nonisolated static func encodeManifestWireData(
+        _ manifest: MultipeerResourceManifestPayload,
+        sessionKeys: LANProtocolV3.MultipeerSessionKeys?,
+        replayTracker: ReplayTracker
+    ) throws -> Data {
+        let manifestJSON = try JSONEncoder().encode(manifest)
+        if let sessionKeys {
+            guard let sequence = replayTracker.nextSendSequence(for: sessionKeys.sessionId) else {
+                throw LANProtocolV3.CryptoError.encryptionFailed
+            }
+            let ciphertext = try LANProtocolV3.sealMultipeerEnvelope(
+                plaintext: manifestJSON,
+                key: sessionKeys.sendKey,
+                sessionId: sessionKeys.sessionId,
+                direction: sessionKeys.sendDirection,
+                kind: "resource_manifest",
+                transferId: manifest.transferId,
+                sequence: sequence
+            )
+            let envelope = MultipeerEncryptedEnvelope(
+                v: LANProtocolV3.multipeerProtocolVersion,
+                kind: "resource_manifest",
+                transferId: manifest.transferId,
+                sequence: sequence,
+                ciphertext: ciphertext
+            )
+            return try JSONEncoder().encode(envelope)
+        }
+        return manifestJSON
+    }
+
     private nonisolated static func sendItemPayloadAsync(
         session: MCSession,
         payloadQueue: DispatchQueue,
-        sharedKey: SymmetricKey?,
+        sessionKeys: LANProtocolV3.MultipeerSessionKeys?,
+        replayTracker: ReplayTracker,
         peerName: String,
         targetPeerID: UncheckedSendable<MCPeerID>,
         tagMeta: (name: String, colorHex: String)?,
@@ -161,7 +192,9 @@ extension MultipeerService {
             let sessionBox = UncheckedSendable(session)
             payloadQueue.async {
                 do {
-                    // 1) File URLs -> always transfer as a resource zip archive (reliable for folders/app bundles/large files).
+                    let isEncrypted = sessionKeys != nil
+
+                    // 1) File URLs -> always transfer as a zip archive; encrypt archive + manifest when sessionKeys are present (N23).
                     if pasteboardTypeRaw == PasteboardType.fileURL.rawValue {
                         guard !filePaths.isEmpty else {
                             log.warn("Multipeer: No file paths to send to \(peerName)")
@@ -170,37 +203,55 @@ extension MultipeerService {
                         }
 
                         let transferId = UUID().uuidString
-                        let archiveURL = try LANFileArchiver.createArchive(fromPaths: filePaths, transferId: transferId)
-
-                        var manifest: [String: String] = [
-                            "type": "resource_manifest",
-                            "transferId": transferId,
-                            "role": "archive",
-                            "pasteboardType": pasteboardTypeRaw,
-                            "itemType": itemTypeRaw,
-                            "searchText": searchText,
-                            "contentLength": "\(contentLength)",
-                            "timestamp": "\(timestamp)",
-                            "appName": appName,
-                            "isEncrypted": "0"
-                        ]
-                        if let tagMeta {
-                            manifest["tagName"] = tagMeta.name
-                            manifest["tagColor"] = tagMeta.colorHex
+                        let plainArchiveURL = try LANFileArchiver.createArchive(fromPaths: filePaths, transferId: transferId)
+                        let resourceToSendURL: URL
+                        if let sessionKeys {
+                            defer { try? LANFileArchiver.cleanupTempArtifact(at: plainArchiveURL) }
+                            let archiveBytes = try Data(contentsOf: plainArchiveURL, options: [.mappedIfSafe])
+                            let sealedArchive = try LANProtocolV3.sealMultipeerEnvelope(
+                                plaintext: archiveBytes,
+                                key: sessionKeys.sendKey,
+                                sessionId: sessionKeys.sessionId,
+                                direction: sessionKeys.sendDirection,
+                                kind: "archive",
+                                transferId: transferId,
+                                sequence: 0
+                            )
+                            resourceToSendURL = try LANFileArchiver.writeTempFile(
+                                sealedArchive,
+                                transferId: transferId,
+                                fileName: "payload.enc"
+                            )
+                        } else {
+                            resourceToSendURL = plainArchiveURL
                         }
 
-                        let manifestData = try JSONEncoder().encode(manifest)
+                        let manifest = MultipeerResourceManifestPayload(
+                            transferId: transferId,
+                            role: "archive",
+                            pasteboardType: pasteboardTypeRaw,
+                            itemType: itemTypeRaw,
+                            searchText: searchText,
+                            contentLength: contentLength,
+                            timestamp: timestamp,
+                            appName: appName,
+                            isEncrypted: isEncrypted,
+                            tagName: tagMeta?.name,
+                            tagColor: tagMeta?.colorHex,
+                            protocolVersion: LANProtocolV3.multipeerProtocolVersion
+                        )
+
+                        let manifestData = try encodeManifestWireData(manifest, sessionKeys: sessionKeys, replayTracker: replayTracker)
                         do {
                             try sessionBox.value.send(manifestData, toPeers: [targetPeerID.value], with: .reliable)
                         } catch {
-                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
+                            try? LANFileArchiver.cleanupTempArtifact(at: resourceToSendURL)
                             throw error
                         }
 
-                        guard sessionBox.value.sendResource(at: archiveURL, withName: transferId, toPeer: targetPeerID.value, withCompletionHandler: { error in
-                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
-
-                            if let error = error {
+                        guard sessionBox.value.sendResource(at: resourceToSendURL, withName: transferId, toPeer: targetPeerID.value, withCompletionHandler: { error in
+                            try? LANFileArchiver.cleanupTempArtifact(at: resourceToSendURL)
+                            if let error {
                                 log.error("Multipeer: sendResource(archive) failed: \(error)")
                                 continuation.resume(returning: false)
                                 return
@@ -208,7 +259,7 @@ extension MultipeerService {
                             log.info("Sent file archive to \(peerName)")
                             continuation.resume(returning: true)
                         }) != nil else {
-                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
+                            try? LANFileArchiver.cleanupTempArtifact(at: resourceToSendURL)
                             log.error("Multipeer: sendResource returned nil (archive)")
                             continuation.resume(returning: false)
                             return
@@ -216,41 +267,41 @@ extension MultipeerService {
                         return
                     }
 
-                    // 2) Non-file payloads -> inline for small payloads, resource file for large payloads.
-                    var dataToSend = dataSnapshot
-                    var isEncrypted = false
-
-                    // If we already established a shared key, keep existing behavior: encrypt the payload bytes.
-                    if let sharedKey {
-                        if let encrypted = Self.encryptWithSharedKey(dataToSend, key: sharedKey) {
-                            dataToSend = encrypted
-                            isEncrypted = true
-                        }
-                    }
-
-                    // Large payloads: avoid MCSession.send (best-effort). Use sendResource instead.
-                    if dataToSend.count > inlineThreshold {
+                    // 2) Large non-file payloads -> resource transfer with encrypted manifest & data when sessionKeys are present (N23).
+                    if dataSnapshot.count > inlineThreshold {
                         let transferId = UUID().uuidString
-                        let resourceURL = try LANFileArchiver.writeTempFile(dataToSend, transferId: transferId)
-
-                        var manifest: [String: String] = [
-                            "type": "resource_manifest",
-                            "transferId": transferId,
-                            "role": "data",
-                            "pasteboardType": pasteboardTypeRaw,
-                            "itemType": itemTypeRaw,
-                            "searchText": searchText,
-                            "contentLength": "\(contentLength)",
-                            "timestamp": "\(timestamp)",
-                            "appName": appName,
-                            "isEncrypted": isEncrypted ? "1" : "0"
-                        ]
-                        if let tagMeta {
-                            manifest["tagName"] = tagMeta.name
-                            manifest["tagColor"] = tagMeta.colorHex
+                        let wireBytes: Data
+                        if let sessionKeys {
+                            wireBytes = try LANProtocolV3.sealMultipeerEnvelope(
+                                plaintext: dataSnapshot,
+                                key: sessionKeys.sendKey,
+                                sessionId: sessionKeys.sessionId,
+                                direction: sessionKeys.sendDirection,
+                                kind: "data",
+                                transferId: transferId,
+                                sequence: 0
+                            )
+                        } else {
+                            wireBytes = dataSnapshot
                         }
 
-                        let manifestData = try JSONEncoder().encode(manifest)
+                        let resourceURL = try LANFileArchiver.writeTempFile(wireBytes, transferId: transferId)
+                        let manifest = MultipeerResourceManifestPayload(
+                            transferId: transferId,
+                            role: "data",
+                            pasteboardType: pasteboardTypeRaw,
+                            itemType: itemTypeRaw,
+                            searchText: searchText,
+                            contentLength: contentLength,
+                            timestamp: timestamp,
+                            appName: appName,
+                            isEncrypted: isEncrypted,
+                            tagName: tagMeta?.name,
+                            tagColor: tagMeta?.colorHex,
+                            protocolVersion: LANProtocolV3.multipeerProtocolVersion
+                        )
+
+                        let manifestData = try encodeManifestWireData(manifest, sessionKeys: sessionKeys, replayTracker: replayTracker)
                         do {
                             try sessionBox.value.send(manifestData, toPeers: [targetPeerID.value], with: .reliable)
                         } catch {
@@ -260,8 +311,7 @@ extension MultipeerService {
 
                         guard sessionBox.value.sendResource(at: resourceURL, withName: transferId, toPeer: targetPeerID.value, withCompletionHandler: { error in
                             try? LANFileArchiver.cleanupTempArtifact(at: resourceURL)
-
-                            if let error = error {
+                            if let error {
                                 log.error("Multipeer: sendResource(data) failed: \(error)")
                                 continuation.resume(returning: false)
                                 return
@@ -277,22 +327,49 @@ extension MultipeerService {
                         return
                     }
 
-                    // 3) Small payload -> inline JSON transfer.
+                    // 3) Small inline payload -> encrypt entire TransferPayload (including searchText & tags) when sessionKeys are present (N23).
                     let payload = TransferPayload(
                         type: pasteboardTypeRaw,
                         itemType: itemTypeRaw,
-                        data: dataToSend,
+                        data: dataSnapshot,
                         searchText: searchText,
-                        isEncrypted: isEncrypted,
                         contentLength: contentLength,
                         timestamp: timestamp,
                         appName: appName,
                         tagName: tagMeta?.name,
-                        tagColor: tagMeta?.colorHex
+                        tagColor: tagMeta?.colorHex,
+                        protocolVersion: LANProtocolV3.multipeerProtocolVersion
                     )
 
-                    let encoded = try JSONEncoder().encode(payload)
-                    try sessionBox.value.send(encoded, toPeers: [targetPeerID.value], with: .reliable)
+                    let payloadJSON = try JSONEncoder().encode(payload)
+                    let wireData: Data
+                    if let sessionKeys {
+                        guard let sequence = replayTracker.nextSendSequence(for: sessionKeys.sessionId) else {
+                            throw LANProtocolV3.CryptoError.encryptionFailed
+                        }
+                        let transferId = UUID().uuidString
+                        let ciphertext = try LANProtocolV3.sealMultipeerEnvelope(
+                            plaintext: payloadJSON,
+                            key: sessionKeys.sendKey,
+                            sessionId: sessionKeys.sessionId,
+                            direction: sessionKeys.sendDirection,
+                            kind: "item",
+                            transferId: transferId,
+                            sequence: sequence
+                        )
+                        let envelope = MultipeerEncryptedEnvelope(
+                            v: LANProtocolV3.multipeerProtocolVersion,
+                            kind: "item",
+                            transferId: transferId,
+                            sequence: sequence,
+                            ciphertext: ciphertext
+                        )
+                        wireData = try JSONEncoder().encode(envelope)
+                    } else {
+                        wireData = payloadJSON
+                    }
+
+                    try sessionBox.value.send(wireData, toPeers: [targetPeerID.value], with: .reliable)
                     log.info("Sent item to \(peerName)")
                     continuation.resume(returning: true)
                 } catch {
@@ -306,7 +383,8 @@ extension MultipeerService {
     private nonisolated static func sendGroupPayloadAsync(
         session: MCSession,
         payloadQueue: DispatchQueue,
-        sharedKey: SymmetricKey?,
+        sessionKeys: LANProtocolV3.MultipeerSessionKeys?,
+        replayTracker: ReplayTracker,
         peerName: String,
         targetPeerID: UncheckedSendable<MCPeerID>,
         groupName: String,
@@ -317,45 +395,42 @@ extension MultipeerService {
         await withCheckedContinuation { continuation in
             let sessionBox = UncheckedSendable(session)
             payloadQueue.async {
-                var isEncrypted = false
-                var itemPayloads: [GroupItemPayload] = []
-                itemPayloads.reserveCapacity(itemPayloadSnapshots.count)
-
-                for item in itemPayloadSnapshots {
-                    var itemData = item.data
-
-                    if let sharedKey {
-                        guard let encrypted = Self.encryptWithSharedKey(itemData, key: sharedKey) else {
-                            log.error("Failed to encrypt one item in group '\(groupName)' for \(peerName)")
-                            continuation.resume(returning: false)
-                            return
+                do {
+                    let groupPayload = GroupTransferPayload(
+                        groupName: groupName,
+                        groupColor: groupColor,
+                        items: itemPayloadSnapshots,
+                        protocolVersion: LANProtocolV3.multipeerProtocolVersion
+                    )
+                    let groupJSON = try JSONEncoder().encode(groupPayload)
+                    let wireData: Data
+                    if let sessionKeys {
+                        guard let sequence = replayTracker.nextSendSequence(for: sessionKeys.sessionId) else {
+                            throw LANProtocolV3.CryptoError.encryptionFailed
                         }
-                        itemData = encrypted
-                        isEncrypted = true
+                        let transferId = UUID().uuidString
+                        let ciphertext = try LANProtocolV3.sealMultipeerEnvelope(
+                            plaintext: groupJSON,
+                            key: sessionKeys.sendKey,
+                            sessionId: sessionKeys.sessionId,
+                            direction: sessionKeys.sendDirection,
+                            kind: "group",
+                            transferId: transferId,
+                            sequence: sequence
+                        )
+                        let envelope = MultipeerEncryptedEnvelope(
+                            v: LANProtocolV3.multipeerProtocolVersion,
+                            kind: "group",
+                            transferId: transferId,
+                            sequence: sequence,
+                            ciphertext: ciphertext
+                        )
+                        wireData = try JSONEncoder().encode(envelope)
+                    } else {
+                        wireData = groupJSON
                     }
 
-                    let itemPayload = GroupItemPayload(
-                        type: item.type,
-                        itemType: item.itemType,
-                        data: itemData,
-                        searchText: item.searchText,
-                        contentLength: item.contentLength,
-                        timestamp: item.timestamp,
-                        appName: item.appName
-                    )
-                    itemPayloads.append(itemPayload)
-                }
-
-                let groupPayload = GroupTransferPayload(
-                    groupName: groupName,
-                    groupColor: groupColor,
-                    items: itemPayloads,
-                    isEncrypted: isEncrypted
-                )
-
-                do {
-                    let encoded = try JSONEncoder().encode(groupPayload)
-                    try sessionBox.value.send(encoded, toPeers: [targetPeerID.value], with: .reliable)
+                    try sessionBox.value.send(wireData, toPeers: [targetPeerID.value], with: .reliable)
                     log.info("Sent group '\(groupName)' with \(itemCount) items to \(peerName)")
                     continuation.resume(returning: true)
                 } catch {
