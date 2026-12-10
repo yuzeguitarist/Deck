@@ -119,6 +119,14 @@ nonisolated enum HistoryThumbnailStore {
         }
     }
 
+    /// Removes all cached thumbnails synchronously on the serial queue before callers expose replaced blobs.
+    static func removeAllSync() {
+        guard let directory else { return }
+        queue.sync {
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
     /// Removes all cached thumbnails on the serial queue and waits until deletion finishes.
     static func removeAllAndWait() async {
         guard let directory else { return }

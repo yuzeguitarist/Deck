@@ -13,4 +13,19 @@ extension String {
         guard let bytes = (self as NSString).data(using: String.Encoding.utf8.rawValue) else { return self }
         return String(decoding: bytes, as: UTF8.self)
     }
+
+    /// Up to the first `maxCharacters` Swift characters in native UTF-8 storage without copying a longer suffix.
+    nonisolated func nativePrefix(_ maxCharacters: Int) -> String {
+        guard maxCharacters > 0 else { return "" }
+        if isContiguousUTF8 {
+            if let end = index(startIndex, offsetBy: maxCharacters, limitedBy: endIndex), end != endIndex {
+                return String(self[..<end])
+            }
+            return self
+        }
+        if let end = index(startIndex, offsetBy: maxCharacters, limitedBy: endIndex), end != endIndex {
+            return String(self[..<end]).inNativeStorage
+        }
+        return inNativeStorage
+    }
 }

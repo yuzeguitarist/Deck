@@ -92,7 +92,7 @@ enum RenewalCheck {
             if let pid = ProcessRenewal.shared.lastSuccessorPID {
                 successorStillRunning = NSRunningApplication(processIdentifier: pid)?.isTerminated == false
             } else {
-                successorStillRunning = false
+                successorStillRunning = true
             }
             if !successorStillRunning {
                 try "RENEWAL_TAKE_BACK_OK".write(toFile: output, atomically: true, encoding: .utf8)

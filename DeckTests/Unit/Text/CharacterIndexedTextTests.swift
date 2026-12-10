@@ -163,4 +163,17 @@ struct CharacterIndexedTextTests {
         }
         #expect((NSString(string: "中文 and text") as String).inNativeStorage.isContiguousUTF8)
     }
+
+    @Test("Native prefix advances by Swift characters even for multi-unit clusters")
+    func nativePrefixMultiUnit() {
+        // 5,500 decomposed Hangul syllables (3 UTF-16 units each = 16,500 UTF-16 units) plus a marker inside 8,000 chars.
+        let cluster = "\u{1100}\u{1161}\u{11A8}"
+        let marker = "ID110101199003071234"
+        let combined = String(repeating: cluster, count: 5_500) + marker + String(repeating: "x", count: 5_000)
+        let bridged = NSString(string: combined) as String
+        let prefix = bridged.nativePrefix(8_000)
+        #expect(prefix.isContiguousUTF8)
+        #expect(prefix.count == 8_000)
+        #expect(prefix.contains(marker))
+    }
 }

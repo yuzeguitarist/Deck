@@ -510,8 +510,8 @@ extension DeckSQLManager {
                 log.warn("Damaged database kept at \(preservationURL.path)")
             }
             if hasBlobBackup {
-                // The thumbnails belong to the blobs that were replaced.
-                HistoryThumbnailStore.removeAll()
+                // Wait for stale thumbnails to be removed before exposing restored blobs.
+                HistoryThumbnailStore.removeAllSync()
             }
             cleanupSQLiteSidecarFiles(for: dbPath)
             if hasBlobBackup {

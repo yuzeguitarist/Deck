@@ -59,25 +59,13 @@ extension ClipboardService {
                 return true
             }
 
-            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(nativePrefix(of: raw, maxCharacters: 8000)) {
+            if DeckUserDefaults.ignoreIdentityNumbers, containsIdentityNumber(raw.nativePrefix(8000)) {
                 log.debug("Detected identity number, skipping")
                 return true
             }
         }
 
         return false
-    }
-
-    /// Converts at most the leading portion needed for sensitive-content scanning into native Swift storage.
-    private func nativePrefix(of text: String, maxCharacters: Int) -> String {
-        if text.isContiguousUTF8 { return text }
-        let ns = text as NSString
-        // Bound UTF-16 slice conservatively (at least maxCharacters scalars even for astral code points).
-        let utf16Limit = maxCharacters * 2
-        if ns.length <= utf16Limit { return text.inNativeStorage }
-        let safeRange = ns.rangeOfComposedCharacterSequence(at: utf16Limit - 1)
-        let cut = min(ns.length, safeRange.location + safeRange.length)
-        return ns.substring(to: cut).inNativeStorage
     }
 
     private static let bankCardPrefixes: [String] = [
