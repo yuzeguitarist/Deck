@@ -9,6 +9,10 @@ CODE_SIGN_ENTITLEMENTS = $(DECK_ENTITLEMENTS_$(DECK_ICLOUD))
 DECK_APS_ENVIRONMENT = production
 DECK_APS_ENVIRONMENT[config=Debug] = development
 
+// Debug code signing defaults. Override locally in Config/Secrets.xcconfig if needed.
+CODE_SIGN_STYLE[config=Debug] = Automatic
+ENABLE_HARDENED_RUNTIME[config=Debug] = YES
+
 // Token for the optional diagnostics upload. Empty disables uploads.
 // Set the real value in Config/Secrets.xcconfig (not in git), see Secrets.example.xcconfig.
 DECK_DIAGNOSTICS_UPLOAD_TOKEN =
