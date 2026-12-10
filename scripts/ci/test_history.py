@@ -42,6 +42,7 @@ class FakeClient:
         artifacts_by_run=None,
         tree_blobs_by_sha=None,
         pulls_by_sha=None,
+        issue_events_by_pr=None,
         commits=None,
         check_runs_by_commit=None,
     ):
@@ -51,6 +52,7 @@ class FakeClient:
         self.artifacts_by_run = artifacts_by_run or {}
         self.tree_blobs_by_sha = tree_blobs_by_sha or {}
         self.pulls_by_sha = pulls_by_sha or {}
+        self.issue_events_by_pr = issue_events_by_pr if issue_events_by_pr is not None else {}
         self.commits = commits or []
         self.check_runs_by_commit = check_runs_by_commit or {}
         self.downloaded_run_ids = []
@@ -73,6 +75,12 @@ class FakeClient:
 
     def list_commit_pulls(self, sha):
         return list(self.pulls_by_sha.get(sha, []))
+
+    def list_issue_events(self, pr_number):
+        if pr_number in self.issue_events_by_pr:
+            value = self.issue_events_by_pr[pr_number]
+            return None if value is None else list(value)
+        return []
 
     def list_plan_artifacts(self, artifact_name, per_page=50):
         return {
@@ -117,6 +125,8 @@ def make_run(
     pr=42,
     tree_id="tree1",
     head_sha=None,
+    created_at="2026-12-10T01:30:00Z",
+    base_ref="main",
 ):
     return {
         "id": run_id,
@@ -124,11 +134,12 @@ def make_run(
         "status": status,
         "conclusion": conclusion,
         "event": event,
+        "created_at": created_at,
         "head_branch": branch,
         "head_sha": head_sha or f"sha-{run_id}",
         "head_repository": {"full_name": repo} if repo is not None else None,
         "head_commit": {"tree_id": tree_id},
-        "pull_requests": [{"number": pr}] if pr is not None else [],
+        "pull_requests": [{"number": pr, "base": {"ref": base_ref}}] if pr is not None else [],
         "html_url": f"https://github.com/yuzeguitarist/Deck/actions/runs/{run_id}",
     }
 
@@ -200,11 +211,64 @@ class SecurityIsolationTests(unittest.TestCase):
         )
         self.assertEqual(res_evil_base["reused"], {})
 
+        # Push to `main` MUST NOT trust a retargeted PR run created before `base_ref_changed` (even if current base is `main`).
+        client_retargeted = FakeClient(
+            [rogue_branch_run], plans, jobs,
+            tree_blobs_by_sha={"sha-tmp": TRUSTED_BLOBS, "sha-main-base": TRUSTED_BLOBS},
+            pulls_by_sha={"sha-tmp": [{
+                "number": 99,
+                "created_at": "2026-12-10T01:00:00Z",
+                "head": {"sha": "sha-tmp"},
+                "base": {"ref": "main", "sha": "sha-main-base"},
+                "merged_at": "2026-12-10T02:00:00Z",
+            }]},
+            issue_events_by_pr={99: [{"event": "base_ref_changed", "created_at": "2026-12-10T01:45:00Z"}]},
+        )
+        for ev_name in ("push", "merge_group"):
+            ctx_check = history.RunContext(
+                repo="yuzeguitarist/Deck", workflow_file="ci.yml", artifact_name="ci-plan",
+                event=ev_name, run_id=203, run_number=22,
+                head_repo="yuzeguitarist/Deck", head_ref="main", pr_number=None, token="tok",
+            )
+            self.assertEqual(
+                history.resolve_history({"app": "x"}, {"app": "k-app"}, JOB_NAMES, tree_id="t1", ctx=ctx_check, client=client_retargeted, trusted_ci_blobs=TRUSTED_BLOBS)["reused"],
+                {},
+                ev_name,
+            )
+
+        # A fresh run created STRICTLY AFTER `base_ref_changed` IS trusted.
+        after_retarget_run = make_run(
+            204, 23, event="pull_request", repo="yuzeguitarist/Deck", branch="tmp", pr=99,
+            head_sha="sha-tmp", created_at="2026-12-10T01:50:00Z",
+        )
+        client_after_retarget = FakeClient(
+            [after_retarget_run], {204: plans[201]}, {204: jobs[201]},
+            tree_blobs_by_sha={"sha-tmp": TRUSTED_BLOBS, "sha-main-base": TRUSTED_BLOBS},
+            pulls_by_sha={"sha-tmp": [{
+                "number": 99,
+                "created_at": "2026-12-10T01:00:00Z",
+                "head": {"sha": "sha-tmp"},
+                "base": {"ref": "main", "sha": "sha-main-base"},
+                "merged_at": "2026-12-10T02:00:00Z",
+            }]},
+            issue_events_by_pr={99: [{"event": "base_ref_changed", "created_at": "2026-12-10T01:45:00Z"}]},
+        )
+        self.assertIn(
+            "app",
+            history.resolve_history({"app": "x"}, {"app": "k-app"}, JOB_NAMES, tree_id="t1", ctx=main_ctx, client=client_after_retarget, trusted_ci_blobs=TRUSTED_BLOBS)["reused"],
+        )
+
         # Push to `main` MUST NOT trust unmerged PR #99 even when targeting `main`.
         client_unmerged = FakeClient(
             [rogue_branch_run], plans, jobs,
             tree_blobs_by_sha={"sha-tmp": TRUSTED_BLOBS, "sha-main-base": TRUSTED_BLOBS},
-            pulls_by_sha={"sha-tmp": [{"head": {"sha": "sha-tmp"}, "base": {"ref": "main", "sha": "sha-main-base"}, "merged_at": None}]},
+            pulls_by_sha={"sha-tmp": [{
+                "number": 99,
+                "created_at": "2026-12-10T01:00:00Z",
+                "head": {"sha": "sha-tmp"},
+                "base": {"ref": "main", "sha": "sha-main-base"},
+                "merged_at": None,
+            }]},
         )
         self.assertEqual(
             history.resolve_history({"app": "x"}, {"app": "k-app"}, JOB_NAMES, tree_id="t1", ctx=main_ctx, client=client_unmerged, trusted_ci_blobs=TRUSTED_BLOBS)["reused"],
@@ -216,7 +280,13 @@ class SecurityIsolationTests(unittest.TestCase):
             [rogue_branch_run], plans, jobs,
             artifacts_by_run={201: [{"name": "Deck.app.tar.zst", "expired": False}]},
             tree_blobs_by_sha={"sha-tmp": TRUSTED_BLOBS, "sha-main-base": TRUSTED_BLOBS},
-            pulls_by_sha={"sha-tmp": [{"head": {"sha": "sha-tmp"}, "base": {"ref": "main", "sha": "sha-main-base"}, "merged_at": "2026-12-10T02:00:00Z"}]},
+            pulls_by_sha={"sha-tmp": [{
+                "number": 99,
+                "created_at": "2026-12-10T01:00:00Z",
+                "head": {"sha": "sha-tmp"},
+                "base": {"ref": "main", "sha": "sha-main-base"},
+                "merged_at": "2026-12-10T02:00:00Z",
+            }]},
         )
         res_ok = history.resolve_history(
             {"app": "x"}, {"app": "k-app"}, JOB_NAMES, tree_id="t1", ctx=main_ctx, client=client_main_ok,
@@ -503,8 +573,20 @@ class WaitAndReleaseVerificationTests(unittest.TestCase):
             jobs,
             tree_blobs_by_sha={"sha-merged": ci_blobs, "sha-main-base": ci_blobs, "sha-unmerged": ci_blobs},
             pulls_by_sha={
-                "sha-unmerged": [{"head": {"sha": "sha-unmerged"}, "base": {"ref": "main", "sha": "sha-main-base"}, "merged_at": None}],
-                "sha-merged": [{"head": {"sha": "sha-merged"}, "base": {"ref": "main", "sha": "sha-main-base"}, "merged_at": "2026-12-10T03:00:00Z"}],
+                "sha-unmerged": [{
+                    "number": 88,
+                    "created_at": "2026-12-10T01:00:00Z",
+                    "head": {"sha": "sha-unmerged"},
+                    "base": {"ref": "main", "sha": "sha-main-base"},
+                    "merged_at": None,
+                }],
+                "sha-merged": [{
+                    "number": 89,
+                    "created_at": "2026-12-10T01:00:00Z",
+                    "head": {"sha": "sha-merged"},
+                    "base": {"ref": "main", "sha": "sha-main-base"},
+                    "merged_at": "2026-12-10T03:00:00Z",
+                }],
             },
             commits=["sha-head", "sha-prev"],
             check_runs_by_commit=check_runs,

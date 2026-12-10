@@ -184,19 +184,19 @@ def select(paths):
 
 
 def parse_workflow(text):
-    """Extract workflow-level env/defaults, per-job YAML blocks, and job display names."""
+    """Extract workflow-level permissions/env/defaults, per-job YAML blocks, and job display names."""
     head, _, body = text.partition("\njobs:\n")
-    env_defaults = []
-    for section in ("env", "defaults"):
-        match = re.search(rf"^{section}:\n(?:  .*\n)*", head, re.M)
+    preamble_sections = []
+    for section in ("permissions", "env", "defaults"):
+        match = re.search(rf"^{section}:[^\n]*\n(?:  .*\n)*", head, re.M)
         if match:
-            env_defaults.append(match.group(0))
+            preamble_sections.append(match.group(0))
     jobs = dict(JOB_BLOCK_RE.findall(body + "\n"))
     names = {}
     for job_id, block in jobs.items():
         match = JOB_NAME_RE.search(block)
         names[job_id] = match.group(1) if match else job_id
-    return "\n".join(env_defaults), jobs, names
+    return "\n".join(preamble_sections), jobs, names
 
 
 def git(*arguments):

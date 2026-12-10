@@ -91,6 +91,8 @@ class CodeQLPlanTests(unittest.TestCase):
         self.assertIn("actions/checkout@", JOBS["reupload-sarif"])
         self.assertIn("github/codeql-action/upload-sarif@", JOBS["reupload-sarif"])
         self.assertIn("github/codeql-action/upload-sarif@", JOBS["wait-adopted"])
+        self.assertIn("\n    needs: changes\n", "\n" + JOBS["wait-adopted"])
+        self.assertNotIn("needs.analyze.result", JOBS["wait-adopted"])
         self.assertIn("scripts/ci/checks.py", codeql_plan.MACHINERY)
 
 

@@ -17,6 +17,7 @@ Security & soundness invariants:
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 import io
 import json
 import os
@@ -168,6 +169,7 @@ class GitHubClient:
         self._artifacts_cache = {}
         self._tree_blobs_cache = {}
         self._commit_pulls_cache = {}
+        self._issue_events_cache = {}
 
     def list_workflow_runs(self, workflow_file, per_page=50):
         data = api_request(
@@ -207,6 +209,33 @@ class GitHubClient:
             pulls = []
         self._commit_pulls_cache[sha] = pulls
         return pulls
+
+    def list_issue_events(self, pr_number):
+        """Return all issue events for `pr_number`, or None on failure (fail closed)."""
+        if pr_number in self._issue_events_cache:
+            return self._issue_events_cache[pr_number]
+        events = []
+        page = 1
+        try:
+            while True:
+                batch = api_request(
+                    f"repos/{self.repo}/issues/{int(pr_number)}/events?per_page=100&page={page}",
+                    token=self.token,
+                )
+                if not isinstance(batch, list):
+                    return None
+                events.extend(batch)
+                if len(batch) < 100:
+                    break
+                if page >= 20:
+                    self._issue_events_cache[pr_number] = None
+                    return None
+                page += 1
+        except Exception:
+            self._issue_events_cache[pr_number] = None
+            return None
+        self._issue_events_cache[pr_number] = events
+        return events
 
     def list_plan_artifacts(self, artifact_name, per_page=50):
         name = urllib.parse.quote(artifact_name)
@@ -357,6 +386,15 @@ def is_candidate_run(run, ctx, *, allow_pr_on_main=True):
     return False
 
 
+def _parse_iso_time(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def is_trusted_source(run, ctx, client, *, trusted_ci_blobs=None, allow_pr_on_main=True):
     """Whether completed job results from `run` may be reused by `ctx`."""
     if run.get("id") == ctx.run_id:
@@ -369,10 +407,19 @@ def is_trusted_source(run, ctx, client, *, trusted_ci_blobs=None, allow_pr_on_ma
         if not allow_pr_on_main or not (is_same_repo(run, ctx) and run.get("event") == "pull_request"):
             return False
         # Only trust a same-repo PR run on `main` / `merge_group` if GitHub confirms:
-        # 1) Every PR for `head_sha` targets `default_branch` (defeating tampered non-main base branches),
-        # 2) On `push` (and release verification), at least one such PR is actually merged to `default_branch`,
-        # 3) Both `head_sha` and every PR's `base.sha` have the exact same CI workflow/script blobs as HEAD.
+        # 1) Any PR metadata attached directly to the run targets `default_branch`,
+        # 2) Every PR for `head_sha` targets `default_branch` (defeating tampered non-main base branches),
+        # 3) On `push` (and release verification), at least one such PR is actually merged to `default_branch`,
+        # 4) The run was created at/after each PR's `created_at` and STRICTLY AFTER any `base_ref_changed`
+        #    event on that PR (defeating retargeted PRs that originally ran against an untrusted base branch),
+        # 5) Both `head_sha` and every PR's `base.sha` have the exact same CI workflow/script blobs as HEAD.
         if not trusted_ci_blobs:
+            return False
+        run_prs = run.get("pull_requests") or []
+        if any((pr.get("base") or {}).get("ref") != ctx.default_branch for pr in run_prs if isinstance(pr, dict)):
+            return False
+        run_created = _parse_iso_time(run.get("created_at"))
+        if run_created is None:
             return False
         head_sha = run.get("head_sha")
         if not isinstance(head_sha, str) or not head_sha:
@@ -388,6 +435,21 @@ def is_trusted_source(run, ctx, client, *, trusted_ci_blobs=None, allow_pr_on_ma
             return False
         if ctx.event == "push" and not any(pr.get("merged_at") for pr in matching_pulls):
             return False
+        for pr in matching_pulls:
+            pr_created = _parse_iso_time(pr.get("created_at"))
+            if pr_created is None or run_created < pr_created:
+                return False
+            pr_number = pr.get("number")
+            if not isinstance(pr_number, int) or pr_number <= 0:
+                return False
+            events = client.list_issue_events(pr_number)
+            if events is None:
+                return False
+            for ev in events:
+                if isinstance(ev, dict) and ev.get("event") == "base_ref_changed":
+                    ev_time = _parse_iso_time(ev.get("created_at"))
+                    if ev_time is None or run_created <= ev_time:
+                        return False
         if client.get_tree_blobs(head_sha, trusted_ci_blobs.keys()) != trusted_ci_blobs:
             return False
         for pr in matching_pulls:

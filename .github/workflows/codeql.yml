@@ -178,12 +178,11 @@ jobs:
 
   wait-adopted:
     name: Adopted ${{ matrix.item.language }} CodeQL
-    needs: [changes, analyze]
+    needs: changes
     if: >-
       !cancelled() &&
       needs.changes.result == 'success' &&
-      needs.changes.outputs.adopted-list != '[]' &&
-      (needs.analyze.result == 'success' || needs.analyze.result == 'skipped')
+      needs.changes.outputs.adopted-list != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 70
     permissions:

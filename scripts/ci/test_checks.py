@@ -106,6 +106,19 @@ class ContentKeyTests(unittest.TestCase):
         for job_id, block in JOBS.items():
             self.assertIsNone(re.search(r":\s*\*[\w-]+", block), f"Job {job_id} uses a YAML alias not resolved by parse_workflow")
 
+    def test_editing_workflow_permissions_invalidates_keys_and_refinement(self):
+        entries = checks.ls_tree("HEAD")
+        before = checks.compute_check_keys(entries, WORKFLOW)
+        for replacement in ("permissions: {}\n", "permissions:\n  contents: none\n"):
+            modified = WORKFLOW.replace("permissions:\n  contents: read\n", replacement, 1)
+            after = checks.compute_check_keys(entries, modified)
+            self.assertNotEqual(before["workers"], after["workers"], replacement)
+            self.assertNotEqual(before["app"], after["app"], replacement)
+            with mock.patch.object(checks, "git_show", return_value=WORKFLOW), mock.patch.object(checks, "ls_tree", return_value=entries):
+                refined = checks.refine_machinery_only(checks.select([checks.WORKFLOW_PATH]), [checks.WORKFLOW_PATH], after, "base")
+                self.assertIn("workers", refined, replacement)
+                self.assertIn("app", refined, replacement)
+
     def test_editing_unrelated_job_changes_only_that_jobs_key(self):
         entries = checks.ls_tree("HEAD")
         before = checks.compute_check_keys(entries, WORKFLOW)
