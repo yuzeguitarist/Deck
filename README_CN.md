@@ -109,7 +109,7 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 - 在 `系统设置 → 隐私与安全性 → 设备控制和数据访问`（macOS 27 之前为`辅助功能`）中，选中旧的 Deck，点 **−** 删除，再重新添加并打开开关。
 - 首次启动如果弹出钥匙串访问请求，输入登录密码并选择**始终允许**。
 
-> 源码公开仅供查看参考，请使用 Releases 里的官方编译版 App。
+> 官方发布的 App 是受支持的使用方式。如需从源码编译，请参阅 [DEVELOPMENT.md](DEVELOPMENT.md)。
 
 ## 系统要求
 
@@ -184,9 +184,9 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 <a id="许可证"></a>
 ## 许可证
 
-Deck 是**源码公开（source-available）项目**。你可以阅读代码，也可以为自己的非商业用途编译和修改；但不得分发 Deck 或任何修改版，不得商用，不得用于训练 AI 模型。官方发布的 App 对所有人免费，包括在工作中使用。具体以 [LICENSE.md](LICENSE.md) 和 [EULA.md](EULA.md) 的英文原文为准，EULA 另有[中文译本](EULA_CN.md)供参考。
+Deck 是**源码公开（source-available）项目**。你可以阅读代码，也可以为自己使用而编译和修改；但不得分发 Deck 或任何修改版，不得出售或将其并入其他产品或服务，不得用于训练 AI 模型。官方发布的 App 对所有人免费，包括在工作中使用。源代码适用 [Deck 许可证](LICENSE.md)，官方 App 适用[最终用户许可协议](legal/EULA.md)。中文译本见 [legal/zh-CN](legal/zh-CN)；在适用法律允许的范围内，译本与英文原文不一致的，以英文原文为准。
 
-与 AI 相关的规则（包括 AI 编程助手可以怎样使用这些代码）见 [AI_USAGE.md](AI_USAGE.md)。欢迎贡献代码，提交前需同意[贡献者协议](CLA_CN.md)。
+与 AI 相关的规则（包括 AI 编程助手可以怎样使用这些代码）见 [AI 使用政策](legal/zh-CN/AI_USAGE.md)。欢迎贡献代码，提交前需同意[贡献者许可协议](legal/zh-CN/CLA.md)。全部法律文件见 [legal/](legal/README.md)。
 
 如有疑问或授权需求，请联系：legal@deckclip.app
 

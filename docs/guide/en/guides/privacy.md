@@ -147,7 +147,7 @@ Click **Clear** to remove it.
 - the Deck and macOS versions, your language and time zone
 - your Mac's device name and a random ID
 
-It never contains clipboard content. Turn the setting off to stop uploads.
+It is not designed to contain clipboard content, but log lines are sent as they were written. Turn the setting off to stop uploads.
 
 ## Where your data is stored
 

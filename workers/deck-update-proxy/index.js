@@ -81,14 +81,11 @@ export default {
       const rateTarget = getRateLimitTarget(url.pathname, OWNER, REPO);
       if (request.method === "GET" && rateTarget) {
         const ip = getClientIp(request);
-        const { dayKey, expiresAt } = getBeijingDayKeyAndExpiry();
         const limitResult = await checkRateLimit(
           env,
           ip,
           rateTarget.bucket,
           rateTarget.max,
-          dayKey,
-          expiresAt,
           RATE_LIMIT_TIMEOUT_MS
         );
         if (!limitResult.allowed) {
@@ -489,7 +486,7 @@ export default {
     return raw === "1" || raw === "true" || raw === "yes";
   }
 
-  async function checkRateLimit(env, ip, bucket, max, dayKey, expiresAt, timeoutMs) {
+  async function checkRateLimit(env, ip, bucket, max, timeoutMs) {
     const failClosed = shouldFailClosed(env);
 
     if (!env.RATE_LIMITER) {
@@ -507,7 +504,7 @@ export default {
         resp = await stub.fetch("https://rate-limiter/check", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ip, bucket, max, day: dayKey, expiresAt }),
+          body: JSON.stringify({ ip, bucket, max }),
           signal: controller.signal,
         });
       } finally {
@@ -1323,18 +1320,16 @@ export default {
 
       const ip = typeof payload?.ip === "string" ? payload.ip : "";
       const bucket = typeof payload?.bucket === "string" ? payload.bucket : "";
-      const day = typeof payload?.day === "string" ? payload.day : "";
       const max = Number(payload?.max);
-      const expiresAt = Number(payload?.expiresAt);
 
-      if (!ip || !bucket || !day || !Number.isFinite(max) || max <= 0) {
-        return new Response("Bad Request", { status: 400 });
-      }
-      if (!Number.isFinite(expiresAt) || expiresAt <= 0) {
+      if (!ip || !bucket || !Number.isFinite(max) || max <= 0) {
         return new Response("Bad Request", { status: 400 });
       }
 
-      const key = `d:${day}:${bucket}:${ip}`;
+      // The day is read here, by the clock that the alarm deletes by: a request sent before
+      // midnight and counted after it belongs to the new day and leaves nothing of the old one.
+      const { dayKey, expiresAt } = getBeijingDayKeyAndExpiry();
+      const key = `d:${dayKey}:${bucket}:${ip}`;
       const limit = Math.floor(max);
       const result = await this.state.storage.transaction(async (txn) => {
         const current = (await txn.get(key)) || 0;
@@ -1347,7 +1342,7 @@ export default {
           };
         }
         const next = current + 1;
-        await txn.put(key, next, { expiration: expiresAt });
+        await txn.put(key, next);
         return {
           allowed: true,
           remaining: Math.max(limit - next, 0),
@@ -1356,10 +1351,30 @@ export default {
         };
       });
 
+      // The counts hold IP addresses: an alarm at the day's end deletes them.
+      if ((await this.state.storage.getAlarm()) === null) {
+        await this.state.storage.setAlarm(expiresAt * 1000);
+      }
+
       return new Response(JSON.stringify(result), {
         status: 200,
         headers: { "content-type": "application/json; charset=utf-8" },
       });
+    }
+
+    // Deletes the counts of every day but the current one, and comes back when that day ends
+    // if it has counts of its own.
+    async alarm() {
+      const { dayKey, expiresAt } = getBeijingDayKeyAndExpiry();
+      const current = `d:${dayKey}:`;
+      const keys = [...(await this.state.storage.list({ prefix: "d:" })).keys()];
+      const stale = keys.filter((key) => !key.startsWith(current));
+      for (let i = 0; i < stale.length; i += 128) {
+        await this.state.storage.delete(stale.slice(i, i + 128));
+      }
+      if (stale.length < keys.length) {
+        await this.state.storage.setAlarm(expiresAt * 1000);
+      }
     }
   }
   

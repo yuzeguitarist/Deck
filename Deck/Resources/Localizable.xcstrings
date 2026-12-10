@@ -2578,6 +2578,53 @@
         }
       }
     },
+    "包含过去 24 小时的内存用量、警告和错误日志、版本、语言和时区，以及电脑名称和随机标识符。" : {
+      "comment" : "Footer of the analytics data setting: what the daily report contains.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enthalten sind der Speicherverbrauch der letzten 24 Stunden, Warn- und Fehlerprotokolle, Versionen, Sprache und Zeitzone sowie der Name dieses Mac und eine zufällige Kennung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Includes memory use of the past 24 hours, warning and error logs, versions, language and time zone, the name of this Mac and a random identifier."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprend l’utilisation de la mémoire des dernières 24 heures, les journaux d’avertissements et d’erreurs, les versions, la langue et le fuseau horaire, ainsi que le nom de ce Mac et un identifiant aléatoire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過去 24 時間のメモリ使用量、警告とエラーのログ、バージョン、言語と時間帯、この Mac の名前、ランダムな識別子が含まれます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난 24시간 동안의 메모리 사용량, 경고 및 오류 로그, 버전, 언어 및 시간대, 이 Mac의 이름과 임의 식별자가 포함됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含过去 24 小时的内存用量、警告和错误日志、版本、语言和时区，以及电脑名称和随机标识符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含過去 24 小時的記憶體用量、警告和錯誤記錄、版本、語言和時區，以及電腦名稱和隨機識別碼。"
+          }
+        }
+      }
+    },
     "同步" : {
       "comment" : "Settings tab: Sync",
       "localizations" : {
@@ -27384,53 +27431,6 @@
         }
       }
     },
-    "不包含个人信息。" : {
-      "comment" : "All uploaded data is anonymized and no other personal information is uploaded.",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "keine persönlichen Informationen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "and contains no personal information."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "et ne contiennent aucune information personnelle."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "個人情報は含まれません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "개인정보는 포함되지 않습니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不包含个人信息。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不包含個人資訊。"
-          }
-        }
-      }
-    },
     "不处理超过此长度的文本" : {
       "comment" : "Input/output exceeding limit will be rejected",
       "localizations" : {
@@ -28087,53 +28087,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "僅 UI 示範，不做真實連通性檢查"
-          }
-        }
-      }
-    },
-    "仅包含过去 24 小时的内存用量和错误信息，" : {
-      "comment" : "Only upload the last 24 hours of memory curves and related errors.",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enthalten sind der Speicherverbrauch und Fehler der letzten 24 Stunden, "
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The data covers memory use and errors of the past 24 hours "
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les données portent sur l’utilisation de la mémoire et les erreurs des dernières 24 heures "
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "過去 24 時間の記憶使用量とエラーのみが含まれ、"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지난 24시간 동안의 메모리 사용량과 오류만 포함되며 "
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仅包含过去 24 小时的内存用量和错误信息，"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "僅包含過去 24 小時的記憶體用量和錯誤資訊，"
           }
         }
       }

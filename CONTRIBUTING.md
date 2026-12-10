@@ -1,8 +1,9 @@
 # Contributing to Deck
 
 We welcome bug reports, feature discussions, documentation improvements, and
-pull requests across the Deck repository. Contributions are covered by
-the [Deck License](LICENSE.md) and the [Contributor License Agreement](CLA.md).
+pull requests across the Deck repository. You contribute under the
+[Contributor License Agreement](legal/CLA.md). The repository itself is licensed under the
+[Deck License](LICENSE.md).
 Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all project spaces.
 
 Use [GitHub Issues](https://github.com/yuzeguitarist/Deck/issues) for bugs and
@@ -14,18 +15,19 @@ the problem when applicable. Use the private channel in our
 
 Keep the change focused, explain the problem and the fix, and describe what you
 tested. Link any related issue. For AI-assisted changes, review and test every
-change and name the tools you used in the description. See [AI_USAGE.md](AI_USAGE.md).
+change and name the tools you used in the description. See the
+[AI Usage Policy](legal/AI_USAGE.md).
 
 ### Sign the Contributor License Agreement
 
-Read the [Deck Contributor License Agreement](CLA.md). After you open your PR
+Read the [Deck Contributor License Agreement](legal/CLA.md). After you open your PR
 against `main`, the CLA bot will post signing instructions. Using the account that
 opened the PR, post this exact text as a standalone comment:
 
 > I have read and agree to the Deck Contributor License Agreement.
 
 The bot verifies the comment and updates the `CLA` status. Keep your signature
-comment in the PR conversation as posted. You keep the copyright in your
+comment in the PR conversation as posted: an edited comment does not count. You keep the copyright in your
 contribution and grant the maintainer the licenses described in the agreement.
 
 ### Verify your changes

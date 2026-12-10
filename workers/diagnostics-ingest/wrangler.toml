@@ -10,6 +10,7 @@ enabled = true
 [observability.logs]
 enabled = true
 
+# A lifecycle rule of the bucket deletes each report about 7 days after it was uploaded.
 [[r2_buckets]]
 binding = "REPORTS"
 bucket_name = "deck-app-diagnostics"

@@ -507,7 +507,7 @@ struct ClipItemRowView: View {
     }
 
     private func loadFaviconIfNeeded() async {
-        guard item.itemType == .url, let url = item.url else { return }
+        guard DeckUserDefaults.enableLinkPreview, item.itemType == .url, let url = item.url else { return }
         let metadata = await LinkMetadataService.shared.metadata(for: url, includeImage: false)
         if let favicon = metadata.favicon {
             faviconImage = favicon
