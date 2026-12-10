@@ -798,8 +798,9 @@ public actor NearbyLink: RelayChannel {
     // MARK: Messages
 
     /// Returns when the other device has the message, or one of them when it is for all. Throws when none
-    /// has it, so that the caller can rely on iCloud or try again. A device that is asleep is woken for a message
-    /// to it alone, and stays for a few seconds: try again as soon as it is connected.
+    /// has it, so that the caller can rely on iCloud or try again. For a message to one device all devices that are
+    /// asleep are woken, since none of them says which it is. They stay for a few seconds: try again as soon as the
+    /// one is connected.
     public func send(_ message: RelayMessage) async throws {
         let targets = message.to.isEmpty ? Array(others.keys) : [message.to]
         let arrived = await withTaskGroup(of: Bool.self) { group in

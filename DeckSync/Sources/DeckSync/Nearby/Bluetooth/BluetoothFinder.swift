@@ -350,7 +350,9 @@ actor BluetoothFinder: NearbyFinder {
         let patience = plan.isResting ? timing.restingPatience : timing.patience
         timers[id] = Task {
             try? await Task.sleep(for: patience)
-            guard !Task.isCancelled, contacts[id]?.state == .connecting else { return }
+            guard !Task.isCancelled else { return }
+            timers[id] = nil
+            guard contacts[id]?.state == .connecting else { return }
             logger.info("Bluetooth: a device in reach did not connect")
             forget(id)
             avoid(id)

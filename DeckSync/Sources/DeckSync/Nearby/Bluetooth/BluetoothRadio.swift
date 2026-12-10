@@ -34,7 +34,8 @@ protocol BluetoothRadio: Sendable {
 
     /// An empty list ends the search. Whoever was found is not found again before the next call.
     func scan(for ids: [BluetoothIDs])
-    /// Tells of the devices that the system is connected to already, for whoever, and that offer one of these ids.
+    /// Tells of the devices that the system is connected to already, for whoever: those that it knows to offer one
+    /// of these ids, and every other one too. It does not know of each what it offers before Deck is connected.
     func checkLinks(for ids: [BluetoothIDs])
     /// Connects as soon as the device is in reach, however long that takes, reads its card and listens to
     /// its doorbell.
