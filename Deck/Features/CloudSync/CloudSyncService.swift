@@ -330,6 +330,12 @@ final class CloudSyncService {
     /// Asks iCloud for news. Call it when they are likely or about to be seen.
     func refresh() { refresh(isAskedFor: false) }
 
+    /// The person is about to look at the clips. An iPhone nearby that sleeps is woken, and brings what it has kept.
+    func wakeNearbyDevices() {
+        guard let nearby = connection?.links.nearby else { return }
+        Task { await nearby.wakeOthers() }
+    }
+
     /// - Parameter isAskedFor: The person turned sync on just now, also after it had stopped by itself.
     private func refresh(isAskedFor: Bool) {
         guard let connection else {
@@ -397,10 +403,27 @@ final class CloudSyncService {
     private func take(_ event: NearbyLink.Event) {
         switch event {
         case .peers(let peers):
+            if peers != nearbyDevices {
+                let bluetooth = peers.values.count { $0 == .bluetooth }
+                Task { await log.info("Nearby devices: \(peers.count) connected, \(bluetooth) of them over Bluetooth") }
+            }
             nearbyDevices = peers
             changedDevices.subtract(peers.keys)
             joinNearby()
-        case .bluetooth(let state): bluetooth = state
+        case .bluetooth(let state):
+            if state != bluetooth {
+                // In words: a published build does not keep the names of the cases.
+                let words = switch state {
+                case .idle: "not in use"
+                case .off: "off"
+                case .notAllowed: "not allowed"
+                case .unsupported: "not supported"
+                case .searching: "searching"
+                case .connected: "connected"
+                }
+                Task { await log.info("Bluetooth for nearby devices: \(words)") }
+            }
+            bluetooth = state
         case .joined(let device):
             changedDevices.remove(device)
             hideCode()

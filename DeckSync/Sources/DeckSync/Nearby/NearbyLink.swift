@@ -2,6 +2,7 @@
 
 import CryptoKit
 public import Foundation
+import os
 
 /// Connects the devices of a person directly, over the network and over Bluetooth.
 ///
@@ -86,6 +87,7 @@ public actor NearbyLink: RelayChannel {
     private let profile: CryptoProfile
     private let makeFinder: @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder
     private let run = UInt64.random(in: .min ... .max)
+    private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "nearby")
 
     private var ways: Set<NearbyWay>
     private var finders: [NearbyWay: any NearbyFinder] = [:]
@@ -731,6 +733,7 @@ public actor NearbyLink: RelayChannel {
             let peers = peers
             guard peers != announced else { return }
             announced = peers
+            logger.info("Nearby: \(peers.count) connected, \(peers.values.count { $0 == .bluetooth }) of them over Bluetooth")
             await receive(.peers(peers))
             await replan()
         }
@@ -758,6 +761,10 @@ public actor NearbyLink: RelayChannel {
         for other in others.values { await other.best?.connection.wake() }
         await ring()
     }
+
+    /// Wakes the devices that are asleep although nothing is new here. One of them may have something: the app
+    /// on an iPhone sends nothing while it does not run. Call it when the person is about to look at the clips.
+    public func wakeOthers() async { await ring() }
 
     /// Wakes devices that are asleep.
     private func ring() async {
@@ -791,7 +798,9 @@ public actor NearbyLink: RelayChannel {
     // MARK: Messages
 
     /// Returns when the other device has the message, or one of them when it is for all. Throws when none
-    /// has it, so that the caller can rely on iCloud or try again.
+    /// has it, so that the caller can rely on iCloud or try again. For a message to one device all devices that are
+    /// asleep are woken, since none of them says which it is. They stay for a few seconds: try again as soon as the
+    /// one is connected.
     public func send(_ message: RelayMessage) async throws {
         let targets = message.to.isEmpty ? Array(others.keys) : [message.to]
         let arrived = await withTaskGroup(of: Bool.self) { group in
@@ -801,7 +810,7 @@ public actor NearbyLink: RelayChannel {
             return arrived
         }
         guard !arrived else { return }
-        await ring()
+        if !message.to.isEmpty { await ring() }
         throw ChannelError.closed
     }
 

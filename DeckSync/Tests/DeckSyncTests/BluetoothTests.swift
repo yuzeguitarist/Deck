@@ -10,7 +10,7 @@ import Testing
 struct BluetoothTests {
     private static let timing = BluetoothFinder.Timing(
         search: .milliseconds(60), pause: .milliseconds(60), longestPause: .milliseconds(200), turn: .milliseconds(40), silence: .milliseconds(150),
-        retry: .milliseconds(20))
+        retry: .milliseconds(20), patience: .seconds(3), restingPatience: .seconds(3), avoidance: .seconds(1), longestAvoidance: .seconds(2))
 
     private struct Member {
         let device: Device
@@ -23,12 +23,14 @@ struct BluetoothTests {
         func save(_ ids: [UUID]) { self.ids = ids }
     }
 
-    private func member(_ name: String, _ number: UInt64, _ model: DeviceProfile.Model, _ ether: Ether, _ key: VaultKey?) throws -> Member {
+    private func member(
+        _ name: String, _ number: UInt64, _ model: DeviceProfile.Model, _ ether: Ether, _ key: VaultKey?, timing: BluetoothFinder.Timing = timing
+    ) throws -> Member {
         let radio = ether.radio()
         let memory = Memory()
         let device = try Device(name, number, model: model, ways: [.bluetooth], paired: key) { _, _, link in
             BluetoothFinder(
-                radio, isHost: model == .mac, timing: Self.timing, memory: .init(load: { await memory.ids }, save: { await memory.save($0) })
+                radio, isHost: model == .mac, timing: timing, memory: .init(load: { await memory.ids }, save: { await memory.save($0) })
             ) { [weak link] in await link?.serve($0, as: $1, met: $2) } report: { [weak link] in await link?.report($0) }
         }
         return Member(device: device, radio: radio, memory: memory)
@@ -280,6 +282,215 @@ struct BluetoothTests {
         await phone.device.link.stop()
     }
 
+    /// The Mac of a person is connected to their iPhone already, for the system, and ignores a second connection.
+    /// The iPhone uses the first, under the id that the system has for the Mac, and stops asking for the other.
+    @Test func aPhoneUsesTheConnectionOfTheSystem() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        let link = ether.link(phone.radio, to: mac.radio)
+        try await mac.device.copy(["a"])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        #expect(try await eventually { try await areSame(mac, phone) })
+        #expect(await phone.memory.ids.first == link)
+        #expect(try await eventually { phone.radio.waiting.isEmpty && !phone.radio.isScanning })
+        #expect(phone.radio.attempts(mac.radio.id) <= 1)
+
+        // The doorbell rings over it too.
+        try await phone.device.link.rest()
+        #expect(try await eventually { await mac.device.log.peers.isEmpty })
+        try await mac.device.copy(["in the night"])
+        #expect(try await eventually { try await areSame(mac, phone) })
+        #expect(phone.radio.waiting.isEmpty)
+
+        // The system ends its connection. Now the Mac answers the iPhone.
+        try await phone.device.link.start()
+        ether.unlink(phone.radio, from: mac.radio)
+        try await mac.device.copy(["after it"])
+        #expect(try await eventually { try await areSame(mac, phone) })
+        #expect(try await eventually { phone.radio.waiting.isEmpty })
+        #expect(await phone.memory.ids.first == mac.radio.id)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// Another Mac is away, so the iPhone goes on looking and finds the first again under the id that never
+    /// connects. It gives that one up, and tries it less and less often.
+    @Test func aPhoneGivesUpADeviceThatDoesNotConnect() async throws {
+        var timing = Self.timing
+        (timing.patience, timing.restingPatience) = (.milliseconds(80), .milliseconds(80))
+        (timing.avoidance, timing.longestAvoidance) = (.milliseconds(150), .milliseconds(300))
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key, timing: timing))
+        try await introduce([mac, phone])
+        try await phone.device.replica.edit { try $0.write(DeviceProfile(id: "mac at work", name: "", model: .mac, seen: Date())) }
+        ether.link(phone.radio, to: mac.radio)
+        try await mac.device.copy(["a"])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        #expect(try await eventually { try await areSame(mac, phone) })
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(phone.radio.isScanning && phone.radio.links == 1)
+        let attempts = phone.radio.attempts(mac.radio.id)
+        #expect(attempts >= 2 && attempts <= 8, "it asked \(attempts) times")
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// The system says that a device offers Deck, and the device does not. It is not asked again at once.
+    @Test func aLinkedDeviceWithoutDeckIsLeftAlone() async throws {
+        let (key, other) = (VaultKey(), UUID())
+        let radio = Script()
+        let finder = BluetoothFinder(radio, isHost: false, timing: Self.timing) { _, _, _ in nil } report: { _ in }
+        func connects() -> Int { radio.calls.count { if case .connect = $0 { true } else { false } } }
+        await finder.follow(FinderPlan(keys: [key], sought: nil))
+        radio.send(.power(.on))
+        radio.send(.linked(other))
+        #expect(try await eventually { connects() == 1 })
+        radio.send(.hasNothing(other))
+        radio.send(.linked(other))
+        #expect(try await eventually { radio.calls.contains(.disconnect(other)) })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(connects() == 1)
+
+        // Somebody advertises Deck: it may run on that device now. It is asked once more, and once only.
+        let advertiser = UUID()
+        func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
+        for _ in 0..<2 {
+            radio.send(.found(advertiser))
+            radio.send(.linked(other))
+            #expect(try await eventually { asks() == 2 })
+            radio.send(.hasNothing(other))
+            #expect(try await eventually { radio.calls.count { $0 == .disconnect(other) } >= 2 })
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asks() == 2)
+        await finder.follow(FinderPlan())
+    }
+
+    /// A device of the system without Deck is asked again early, because somebody advertises Deck. This time it
+    /// does not answer at all. It is given up like any other, and not waited for without end.
+    @Test func aDeviceAskedAgainEarlyIsStillGivenUp() async throws {
+        var timing = Self.timing
+        (timing.patience, timing.restingPatience) = (.milliseconds(80), .milliseconds(80))
+        (timing.avoidance, timing.longestAvoidance) = (.seconds(60), .seconds(60))
+        let (key, other) = (VaultKey(), UUID())
+        let radio = Script()
+        let finder = BluetoothFinder(radio, isHost: false, timing: timing) { _, _, _ in nil } report: { _ in }
+        func gaveUp() -> Int { radio.calls.count { $0 == .disconnect(other) } }
+        await finder.follow(FinderPlan(keys: [key], sought: nil))
+        radio.send(.power(.on))
+        radio.send(.linked(other))
+        radio.send(.hasNothing(other))
+        #expect(try await eventually { gaveUp() == 1 })
+        radio.send(.found(UUID()))
+        radio.send(.linked(other))
+        #expect(try await eventually { gaveUp() == 2 })
+        await finder.follow(FinderPlan())
+    }
+
+    /// The radio says at once that it cannot connect to a device in reach. The device is left alone for a while,
+    /// like one that stays silent, and not asked again and again.
+    @Test func aDeviceThatTheRadioCannotConnectToIsLeftAlone() async throws {
+        let (key, other) = (VaultKey(), UUID())
+        let radio = Script()
+        let finder = BluetoothFinder(radio, isHost: false, timing: Self.timing) { _, _, _ in nil } report: { _ in }
+        func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
+        await finder.follow(FinderPlan(keys: [key], sought: nil))
+        radio.send(.power(.on))
+        radio.send(.found(other))
+        #expect(try await eventually { asks() == 1 })
+        radio.send(.disconnected(other))
+        #expect(try await eventually { radio.calls.contains(.disconnect(other)) })
+        radio.send(.found(other))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(asks() == 1)
+        await finder.follow(FinderPlan())
+    }
+
+    /// Deck on the Mac quits and starts again, and the system stays connected to the Mac all the while.
+    @Test func aPhoneComesBackWhenDeckOnTheMacStartsAgain() async throws {
+        var timing = Self.timing
+        (timing.avoidance, timing.longestAvoidance) = (.seconds(60), .seconds(60))
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key, timing: timing))
+        try await introduce([mac, phone])
+        ether.link(phone.radio, to: mac.radio)
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        #expect(try await eventually { await phone.device.log.peers.count == 1 })
+        await mac.device.link.stop()
+        #expect(try await eventually { phone.radio.links == 0 && phone.radio.isScanning })
+        try await mac.device.copy(["while Deck did not run"])
+        try await mac.device.link.start()
+        #expect(try await eventually { try await areSame(mac, phone) })
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    @Test func aDeviceListensForNoMoreIDsThanTheSystemTakes() async throws {
+        let (ether, paired, cloud, former) = (Ether(), VaultKey(), VaultKey(), VaultKey())
+        let phone = try member("phone", 1, .phone, ether, paired)
+        await phone.device.link.setVault(NearbyVault(current: cloud, former: [former]))
+        try await phone.device.link.start()
+        #expect(try await eventually { phone.radio.isScanning })
+        let (ids, today) = (phone.radio.scannedIDs, NearbyName.day(Date()))
+        #expect(ids.count == BluetoothFinder.scanLimit)
+        for key in [paired, cloud, former] {
+            for day in -1...1 { #expect(ids.contains(BluetoothIDs(key: key, day: today + day))) }
+        }
+        await phone.device.link.stop()
+    }
+
+    /// The person opens the clips on the Mac. A phone that rests comes by, and brings what it has kept.
+    @Test func aMacWakesAPhoneThatHasSomething() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        #expect(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        #expect(try await eventually { await mac.device.log.peers.isEmpty })
+
+        // Nothing tells the Mac about it: on the phone the app does not run.
+        try await phone.device.copy(["kept on the phone"])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await mac.device.texts.contains("kept on the phone") == false)
+        await mac.device.link.wakeOthers()
+        #expect(try await eventually { try await mac.device.texts.contains("kept on the phone") })
+        #expect(mac.radio.rings == 1)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// A phone that rests is woken for a message to it, and not for one to all devices.
+    @Test func onlyAMessageToADeviceWakesIt() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        #expect(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        #expect(try await eventually { await mac.device.log.peers.isEmpty })
+
+        let desk = RelayMessage(from: "mac", to: "", body: .desk(RelayDesk(models: [], selected: nil, chats: [])))
+        await #expect(throws: (any Error).self) { try await mac.device.link.send(desk) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mac.radio.rings == 0)
+
+        let stop = RelayMessage(from: "mac", to: "phone", body: .stop(request: ""))
+        await #expect(throws: (any Error).self) { try await mac.device.link.send(stop) }
+        #expect(try await eventually { mac.radio.rings == 1 })
+        // The phone has come. Now the message arrives.
+        #expect(try await eventually { await mac.device.log.peers == ["phone": .bluetooth] })
+        try await mac.device.link.send(stop)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
     @Test func aPhoneJoinsWithACode() async throws {
         let ether = Ether()
         let (mac, phone) = (try member("mac", 1, .mac, ether, nil), try member("phone", 2, .phone, ether, nil))
@@ -425,6 +636,7 @@ struct BluetoothTests {
         func advertise(_ ids: [BluetoothIDs], name: String) {}
         func ring(_ central: UUID) {}
         func scan(for ids: [BluetoothIDs]) {}
+        func checkLinks(for ids: [BluetoothIDs]) {}
         func connect(_ peripheral: UUID, for ids: [BluetoothIDs]) { lock.withLock { made.append(.connect(peripheral, Set(ids.map(\.service)))) } }
         func disconnect(_ peripheral: UUID) { lock.withLock { made.append(.disconnect(peripheral)) } }
         func open(_ peripheral: UUID) { lock.withLock { made.append(.open(peripheral)) } }

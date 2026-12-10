@@ -93,6 +93,10 @@ struct DeckUserDefaults {
     @UserDefault(key: PrefKey.isPaused.rawValue, defaultValue: false)
     static var isPaused: Bool
 
+    /// Seconds since 1970. Until then Deck asks for no clipboard of another device by itself: see `ClipboardService`.
+    @UserDefault(key: PrefKey.universalClipboardPausedUntil.rawValue, defaultValue: 0)
+    static var universalClipboardPausedUntil: Double
+
     @UserDefault(key: PrefKey.smartWindowTitleDetection.rawValue, defaultValue: true)
     static var smartWindowTitleDetection: Bool
 

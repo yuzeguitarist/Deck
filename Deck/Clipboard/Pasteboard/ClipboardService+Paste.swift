@@ -150,6 +150,8 @@ extension ClipboardService {
     }
 
     private func capturePasteboardSnapshotForRestore(_ pasteboard: NSPasteboard) -> [PasteboardRestoreSnapshotItem] {
+        // Content from another device that is not here yet cannot be kept without waiting for that device.
+        guard !isWaitingForUniversalClipboard(pasteboard) else { return [] }
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return [] }
 
         let maxTotalBytes = 32 * 1024 * 1024
