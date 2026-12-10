@@ -1,0 +1,402 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+import Testing
+
+@testable import DeckSync
+
+/// Takes the steps of Spec/Replica.tla in random order on the real code and checks the same
+/// properties. The model checker sees every order of a few steps, this sees long runs.
+struct ReplicaTests {
+    private final class World {
+        let cloud = SimulatedCloud()
+        let sealer = Sealer(key: VaultKey())
+        var replicas: [Replica] = []
+        var flights: [Int: (sent: Replica.Outgoing, result: SimulatedCloud.SaveResult?)] = [:]
+        var cursors: [Int] = []
+        var fetched: [Int] = []
+        var truth: [DocumentKey: Document] = [:]
+        let prunes: Bool
+        /// Ten days pass between two steps.
+        var step = 0
+
+        init(devices: Int, prunes: Bool) async throws {
+            self.prunes = prunes
+            for number in 0..<devices {
+                let replica = try Replica(path: ":memory:", device: UInt64(number + 1))
+                try await replica.adopt(sealer)
+                replicas.append(replica)
+                cursors.append(0)
+                fetched.append(0)
+            }
+        }
+
+        var now: Date { Date(timeIntervalSince1970: Double(step) * 10 * 86_400) }
+        var horizon: Date { now.addingTimeInterval(-Replica.tombstoneLifetime) }
+
+        func tag(_ base: Data?) -> Int? { base.flatMap { Int(String(decoding: $0, as: UTF8.self)) } }
+        func base(_ tag: Int) -> Data { Data(String(tag).utf8) }
+
+        func incoming(_ name: String, _ record: SimulatedCloud.Record) throws -> Replica.Incoming {
+            let (key, document) = try SealedDocument.open(record.body, as: name, with: sealer)
+            return .init(name: name, key: key, document: document, base: base(record.tag))
+        }
+
+        func person(_ device: Int, _ key: DocumentKey, _ action: Int, _ step: Int) async throws {
+            self.step = step
+            let changes = try await replicas[device].edit(at: now) { editor in
+                switch action {
+                case 0: try editor.set(key, Document.content, to: Data(key.id.utf8), again: true)
+                case 1:
+                    guard try editor.document(key).isAlive else { return }
+                    try editor.set(key, 2, to: Data("title \(step)".utf8))
+                default: try editor.delete(key)
+                }
+            }
+            for change in changes {
+                truth[change.key] = (truth[change.key] ?? Document()).joined(with: change.after)
+            }
+        }
+
+        func send(_ device: Int) async throws {
+            guard flights[device] == nil, let name = try await replicas[device].unsentNames().first,
+                let sent = try await replicas[device].outgoing(name)
+            else { return }
+            flights[device] = (sent, nil)
+        }
+
+        func reachServer(_ device: Int) throws {
+            guard let flight = flights[device], flight.result == nil else { return }
+            let body = try SealedDocument.seal(flight.sent.key, flight.sent.document, as: flight.sent.name, with: sealer)
+            flights[device]?.result = cloud.save(flight.sent.name, body, base: tag(flight.sent.base))
+        }
+
+        func answer(_ device: Int) async throws {
+            guard let flight = flights[device], let result = flight.result else { return }
+            flights[device] = nil
+            switch result {
+            case .saved(let tag): try await replicas[device].confirm(flight.sent, base: base(tag))
+            case .conflict(let record?): try await replicas[device].resolve(flight.sent, with: incoming(flight.sent.name, record))
+            case .conflict(nil): try await replicas[device].gone([flight.sent.name], now: now)
+            }
+        }
+
+        func fetch(_ device: Int) async throws {
+            let changes = cloud.changes(since: cursors[device])
+            let token = cloud.lastTag
+            try await replicas[device].merge(changes.modified.map { try incoming($0.0, $0.1) })
+            try await replicas[device].gone(changes.deleted, state: ("cloud.token", base(token)), now: now)
+            cursors[device] = token
+            fetched[device] = step
+        }
+
+        func hand(from: Int, to: Int, _ key: DocumentKey) async throws {
+            // Also the floor of a document whose record is gone.
+            let news = try await replicas[from].news(after: 0, limit: .max, size: .max).entries
+            guard from != to, let document = news.first(where: { $0.key == key })?.document else { return }
+            try await replicas[to].receive([(key, document)], now: now)
+        }
+
+        /// The server deletes by name, also a version that came after the last fetch.
+        func prune(_ device: Int) async throws {
+            guard prunes, flights[device] == nil, step - fetched[device] < 9 else { return }
+            for name in try await replicas[device].expiredTombstones(before: horizon, limit: 1) { cloud.delete(name) }
+        }
+
+        func settle() async throws {
+            for _ in 0..<12 {
+                for device in replicas.indices {
+                    while let name = try await replicas[device].unsentNames().first {
+                        flights[device] = nil
+                        try await send(device)
+                        try reachServer(device)
+                        try await answer(device)
+                        if try await replicas[device].unsentNames().first == name { break }
+                    }
+                    try await fetch(device)
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func devicesAlwaysAgreeInTheEnd(prunes: Bool) async throws {
+        for seed in 0..<150 {
+            var dice = Dice(seed)
+            let devices = 2 + dice.roll(3)
+            let world = try await World(devices: devices, prunes: prunes)
+            let keys = (0..<2).map { DocumentKey(.clip, "clip \($0)") }
+            for step in 1...120 {
+                world.step = step
+                let device = dice.roll(devices)
+                let key = keys[dice.roll(keys.count)]
+                switch dice.roll(20) {
+                case 0...3: try await world.person(device, key, dice.roll(3), step)
+                case 4...7: try await world.send(device)
+                case 8...10: try world.reachServer(device)
+                case 11...13: try await world.answer(device)
+                case 14: world.flights[device] = nil
+                case 15...17: try await world.fetch(device)
+                case 18: try await world.hand(from: device, to: dice.roll(devices), key)
+                default: try await world.prune(device)
+                }
+            }
+            world.flights = [:]
+            try await world.settle()
+
+            for key in keys {
+                var documents: [Document] = []
+                for replica in world.replicas {
+                    #expect(try await replica.unsentNames().isEmpty, "seed \(seed)")
+                    documents.append(try await replica.document(key) ?? Document())
+                }
+                let shown = documents.map { $0.isAlive ? $0 : Document() }
+                #expect(Set(shown).count == 1, "seed \(seed): \(documents)")
+                let truth = world.truth[key] ?? Document()
+                if let stamp = truth.field(Document.content)?.stamp, Double(stamp.milliseconds) > world.horizon.timeIntervalSince1970 * 1000 {
+                    #expect(!shown.contains { !$0.isAlive }, "seed \(seed): a clip that is not old is gone")
+                }
+                if !truth.isAlive { #expect(shown.allSatisfy { !$0.isAlive }, "seed \(seed): a deleted clip is back") }
+                if !prunes {
+                    #expect(documents.allSatisfy { $0 == world.truth[key] ?? Document() }, "seed \(seed)")
+                }
+            }
+        }
+    }
+
+    @Test func anEditDuringASaveIsNotLost() async throws {
+        let world = try await World(devices: 2, prunes: false)
+        let key = DocumentKey(.clip, "a")
+        try await world.person(0, key, 0, 1)
+        try await world.send(0)
+        try world.reachServer(0)
+        try await world.person(0, key, 1, 2)
+        try await world.answer(0)
+        #expect(try await world.replicas[0].unsentNames().count == 1)
+        try await world.settle()
+        #expect(try await world.replicas[1].document(key)?[2] == Data("title 2".utf8))
+    }
+
+    @Test func writingTheSameAgainSendsNothing() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let key = DocumentKey(.clip, "a")
+        let edit: @Sendable (inout Replica.Editor) throws -> Void = { try $0.set(key, 2, to: Data("t".utf8)) }
+        #expect(try await replica.edit(edit).count == 1)
+        #expect(try await replica.edit(edit).isEmpty)
+    }
+
+    @Test func aProjectionThatFailsChangesNothing() async throws {
+        struct Failure: Error {}
+        let replica = try Replica(path: ":memory:", device: 1, projection: { _, _ in throw Failure() })
+        let key = DocumentKey(.clip, "a")
+        await #expect(throws: Failure.self) { try await replica.edit { try $0.set(key, 1, to: Data([1])) } }
+        #expect(try await replica.document(key) == nil)
+    }
+
+    @Test func anotherKeySendsEverythingAgain() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let key = DocumentKey(.clip, "a")
+        try await replica.edit { try $0.set(key, 1, to: Data([1])) }
+        let first = Sealer(key: VaultKey())
+        try await replica.adopt(first)
+        let sent = try #require(try await replica.outgoing(first.name(of: key)))
+        try await replica.confirm(sent, base: Data([1]))
+        #expect(try await replica.unsentNames().isEmpty)
+        let second = Sealer(key: VaultKey())
+        try await replica.adopt(second)
+        #expect(try await replica.unsentNames() == [second.name(of: key)])
+    }
+
+    /// Numbers of rows that are gone are not given again, and nobody who reads changes misses them.
+    @Test func changesTellOfDocumentsThatAreGone() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(sealer)
+        let keys = ["a", "b"].map { DocumentKey(.clip, $0) }
+        for key in keys { try await replica.edit(at: .distantPast) { try $0.set(key, 1, to: Data([1])) } }
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        var place = try #require(try await replica.changes(after: 0, limit: 10).last?.sequence)
+        try await replica.gone([sealer.name(of: keys[1])])
+        var news = try await replica.changes(after: place, limit: 10)
+        #expect(news.map(\.key) == [keys[1]])
+        #expect(news[0].document.isEmpty)
+        #expect(try await replica.goneIDs(.clip) == ["b"])
+        place = news[0].sequence
+        try await replica.edit { try $0.set(keys[1], 1, to: Data([2])) }
+        news = try await replica.changes(after: place, limit: 10)
+        #expect(news.map(\.key) == [keys[1]])
+        #expect(news[0].document.isAlive)
+        #expect(try await replica.goneIDs(.clip).isEmpty)
+    }
+
+    /// The Mac has fetched and removes an old tombstone. Meanwhile the phone copies the clip again.
+    @Test func aClipThatIsCopiedWhileItsTombstoneGoesStays() async throws {
+        let world = try await World(devices: 2, prunes: true)
+        let key = DocumentKey(.clip, "a")
+        try await world.person(0, key, 0, 1)
+        try await world.person(0, key, 2, 2)
+        try await world.settle()
+        world.step = 40
+        try await world.fetch(0)
+        try await world.person(1, key, 0, 41)
+        try await world.send(1)
+        try world.reachServer(1)
+        try await world.answer(1)
+        try await world.prune(0)
+        #expect(world.cloud.records.isEmpty)
+        try await world.settle()
+        for replica in world.replicas { #expect(try await replica.document(key)?.isAlive == true) }
+    }
+
+    /// A phone that only meets the Mac directly was away when the Mac deleted the clip, and the record of
+    /// the delete is gone by now.
+    @Test func aClipThatWasDeletedLongAgoDoesNotComeBack() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let (mac, phone) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await mac.adopt(sealer)
+        let key = DocumentKey(.clip, "a")
+        let day = { (number: Double) in Date(timeIntervalSinceNow: (number - 200) * 86_400) }
+        try await mac.edit(at: day(1)) { try $0.set(key, 1, to: Data([1])) }
+        let old = try #require(try await mac.document(key))
+        try await phone.receive([(key, old)])
+        try await mac.edit(at: day(2)) { try $0.delete(key) }
+        let sent = try #require(try await mac.outgoing(sealer.name(of: key)))
+        try await mac.confirm(sent, base: Data([1]))
+        try await mac.gone([sealer.name(of: key)])
+        #expect(try await mac.document(key) == nil)
+
+        try await mac.receive([(key, old)])
+        #expect(try await mac.document(key)?.isAlive != true, "the clip is back")
+        let news = try #require(try await mac.news(after: 0, limit: 9, size: .max).entries.first)
+        #expect(news.document.floor > old.newest)
+        try await phone.receive([(news.key, news.document)])
+        #expect(try await phone.document(key)?.isAlive == false, "the phone still has it")
+
+        // A third device hears of the delete and has nothing to show or to send.
+        let third = try Replica(path: ":memory:", device: 3)
+        try await third.adopt(sealer)
+        #expect(try await third.receive([(news.key, news.document)]).isEmpty)
+        #expect(try await third.unsentNames().isEmpty)
+        #expect(try await third.goneIDs(.clip) == ["a"])
+        try await third.receive([(key, old)])
+        #expect(try await third.document(key)?.isAlive != true)
+
+        // Copied again it is back everywhere.
+        try await mac.edit { try $0.set(key, 1, to: Data([1]), again: true) }
+        let again = try #require(try await mac.document(key))
+        try await third.receive([(key, again)])
+        #expect(try await third.document(key)?.isAlive == true)
+    }
+
+    /// iCloud tells a device what it has sent itself. Nobody who reads changes hears of it again.
+    @Test func theSameVersionAgainIsNoNews() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(sealer)
+        let key = DocumentKey(.clip, "a")
+        try await replica.edit { try $0.set(key, 1, to: Data([1])) }
+        let sent = try #require(try await replica.outgoing(sealer.name(of: key)))
+        try await replica.confirm(sent, base: Data([1]))
+        let place = try #require(try await replica.changes(after: 0, limit: 9).last?.sequence)
+        try await replica.merge([.init(name: sent.name, key: key, document: sent.document, base: Data([2]))])
+        #expect(try await replica.changes(after: place, limit: 9).isEmpty)
+        #expect(try await replica.unsentNames().isEmpty)
+        try await replica.edit { try $0.set(key, 2, to: Data([2])) }
+        #expect(try await replica.outgoing(sent.name)?.base == Data([2]))
+    }
+
+    @Test func pruningFindsOldTombstonesAmongManyNewOnes() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(Sealer(key: VaultKey()))
+        for (name, count, days) in [("old", 250, 200.0), ("a new", 300, 10.0)] {
+            try await replica.edit(at: Date(timeIntervalSinceNow: -days * 86_400)) { editor in
+                for number in 0..<count {
+                    let key = DocumentKey(.clip, "\(name) \(number)")
+                    try editor.set(key, 1, to: Data([1]))
+                    try editor.delete(key)
+                }
+            }
+        }
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        let horizon = Date(timeIntervalSinceNow: -Replica.tombstoneLifetime)
+        #expect(try await replica.expiredTombstones(before: horizon, limit: 200).count == 200)
+        #expect(try await replica.expiredTombstones(before: horizon, limit: .max).count == 250)
+    }
+
+    /// A clip that was renamed after it was deleted, on a device that had not heard of the delete yet, keeps
+    /// its title. It goes all the same, however long the title is.
+    @Test func aTombstoneWithALongTitleIsPruned() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let (deleted, alive) = (DocumentKey(.clip, "deleted"), DocumentKey(.clip, "alive"))
+        try await replica.edit(at: Date(timeIntervalSinceNow: -200 * 86_400)) { editor in
+            try editor.set(deleted, Document.content, to: Data([1]))
+            try editor.delete(deleted)
+            try editor.set(deleted, Clip.Field.title, to: Data(String(repeating: "a", count: 200).utf8))
+            try editor.set(alive, Document.content, to: Data([1]))
+        }
+        for name in try await replica.unsentNames() { try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1])) }
+        #expect(try await replica.document(deleted)?.isAlive == false)
+        let horizon = Date(timeIntervalSinceNow: -Replica.tombstoneLifetime)
+        #expect(try await replica.expiredTombstones(before: horizon, limit: 9) == [sealer.name(of: deleted)])
+    }
+
+    /// A process without the key writes rows without names.
+    @Test func whatAnExtensionSavedIsSentByTheRunningApp() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+        let sealer = Sealer(key: VaultKey())
+        let app = try Replica(path: path, device: 1)
+        try await app.adopt(sealer)
+        let share = try Replica(path: path, device: 1)
+        let key = DocumentKey(.clip, "a")
+        try await share.edit { try $0.set(key, 1, to: Data([1])) }
+        #expect(try await app.unsentNames() == [sealer.name(of: key)])
+    }
+
+    @Test func aDamagedRecordIsReplaced() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(sealer)
+        let key = DocumentKey(.clip, "a")
+        try await replica.edit { try $0.set(key, 1, to: Data([1])) }
+        let sent = try #require(try await replica.outgoing(sealer.name(of: key)))
+        try await replica.replace(sent, base: Data([7]))
+        #expect(try await replica.outgoing(sent.name)?.base == Data([7]))
+        try await replica.confirm(sent, base: Data([8]))
+        #expect(try await replica.outgoing(sent.name)?.base == Data([7]), "an old answer counted")
+    }
+
+    @Test func twoProcessesNeverGiveTheSameStamp() async throws {
+        let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).path
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+        let app = try Replica(path: path, device: 1)
+        let share = try Replica(path: path, device: 1)
+        var stamps: Set<Stamp> = []
+        for round in 0..<20 {
+            for replica in [app, share] {
+                let key = DocumentKey(.clip, "\(round)")
+                let changes = try await replica.edit(at: .distantPast) { try $0.set(key, 1, to: Data([1]), again: true) }
+                for change in changes { #expect(stamps.insert(change.after.newest).inserted) }
+            }
+        }
+        #expect(stamps.count == 40)
+    }
+
+    /// A clip that came directly, from a device that may have no iCloud. Its data may have to go from here.
+    @Test func dataOfClipsFromNearbyIsNoticed() async throws {
+        let (phone, mac) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await mac.adopt(Sealer(key: VaultKey()))
+        func bring(_ clip: Clip) async throws {
+            try await phone.edit { try $0.write(clip, copied: true) }
+            let key = DocumentKey(.clip, clip.id)
+            try await mac.receive([(key, try #require(try await phone.document(key)))])
+        }
+        try await mac.edit { try $0.write(Clip(id: "own", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()), copied: true) }
+        try await bring(Clip(id: "text", content: .init(kind: .text, type: "", text: "a"), used: Date()))
+        #expect(try await !mac.hasLateBlobs())
+        try await bring(Clip(id: "picture", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()))
+        #expect(try await mac.hasLateBlobs())
+    }
+}

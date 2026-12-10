@@ -68,12 +68,80 @@ extension HistoryListView {
 
             if pasteQueue.isQueueMode {
                 verticalQueueStatusBar
+            } else if !vm.markedItemIDs.isEmpty {
+                verticalSelectionStatusBar
+                    .transition(.opacity)
             } else {
                 verticalActionBar
+                    .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: verticalBottomOverlayHeight)
+        .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
+    }
+
+    var selectedCountText: String {
+        String.localizedStringWithFormat(NSLocalizedString("%lld 项已选", comment: "Queue selected count"), Int64(vm.markedItemIDs.count))
+    }
+
+    /// What can be done with the selected items, where the queue shows its state.
+    var selectionStatusBar: some View {
+        HStack(spacing: Const.space12) {
+            Text(selectedCountText)
+                .fontWeight(.medium)
+                .contentTransition(.numericText(value: Double(vm.markedItemIDs.count)))
+                .animation(.snappy(duration: 0.18, extraBounce: 0), value: vm.markedItemIDs.count)
+                .offset(x: 8)
+
+            Spacer()
+
+            HStack(spacing: Const.space12) {
+                ForEach(selectionHints, id: \.self) { hint in
+                    Text(hint)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .offset(x: -8)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, Const.space12)
+        .frame(height: Const.horizontalQueueBarHeight)
+    }
+
+    var selectionHints: [String] {
+        [
+            NSLocalizedString("↩ 粘贴", comment: "Hint under the list: Return pastes the selected items"),
+            NSLocalizedString("⌘C 复制", comment: "Hint under the list: Command-C copies the selected items"),
+            NSLocalizedString("⌥Q 加入队列", comment: "Hint under the list: Option-Q puts the selected items in the queue"),
+            NSLocalizedString("⌫ 删除", comment: "Hint under the list: Delete removes the selected items"),
+        ]
+    }
+
+    var verticalSelectionStatusBar: some View {
+        HStack(spacing: Const.space8) {
+            Text(selectedCountText)
+                .fontWeight(.medium)
+                .foregroundStyle(.secondary)
+                .padding(.leading, Const.space12)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: Const.space4) {
+                OverlayToolbarTextButton(title: NSLocalizedString("取消", comment: "Cancel")) {
+                    clearMarks()
+                }
+                OverlayToolbarTextButton(title: NSLocalizedString("粘贴", comment: "Paste")) {
+                    if let item = vm.markedItems.first { vm.pasteSelection(around: item) }
+                }
+            }
+            .padding(.trailing, Const.space12)
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, Const.space8)
+        .frame(height: bottomBarHeight)
     }
 
     var verticalBottomToolbarBackground: some View {

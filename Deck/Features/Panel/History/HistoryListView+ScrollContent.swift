@@ -38,7 +38,7 @@ extension HistoryListView {
         for (index, item) in items.enumerated() {
             ids.append(item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item)))
             if let id = item.id, horizontallyCollapsingItemIDs.contains(id) { collapsing.insert(index + offset) }
-            if quickPasteNumbers[item.id] != nil { raised.insert(index + offset) }
+            if quickPasteNumbers[item.id] != nil || selectionNumber(of: item) != nil { raised.insert(index + offset) }
         }
         let configuration = HistoryStripView.Configuration(
             ids: ids, cardSize: vm.horizontalCardSize, collapsing: collapsing, raised: raised
@@ -107,11 +107,12 @@ extension HistoryListView {
         ) {
             ClipItemCardView(
                 item: item,
-                isSelected: selectedId == item.id,
+                isSelected: isItemSelected(item),
                 showPreview: makePreviewBinding(for: item.id),
                 cardSize: vm.horizontalCardSize,
                 isHorizontalLayout: true,
                 quickPasteNumber: quickPasteNumbers[item.id],
+                selectionNumber: selectionNumber(of: item),
                 onDelete: { deleteItem(item) }
             )
             .onTapGesture {
@@ -198,7 +199,7 @@ extension HistoryListView {
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
 
         return ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: Const.verticalRowSpace) {
+            LazyVStack(spacing: vm.usesCompactRows ? Const.verticalCompactRowSpace : Const.verticalRowSpace) {
                 Color.clear
                     .frame(height: verticalListTopInset)
                     .id(verticalTopSpacerID)
@@ -253,7 +254,7 @@ extension HistoryListView {
         quickPasteNumbers: [ClipboardItem.ID: Int],
         trailingSpacing: CGFloat
     ) -> some View {
-        let isItemSelected = selectedId == item.id
+        let isItemSelected = isItemSelected(item)
         let quickPasteNumber = quickPasteNumbers[item.id]
         let itemID = item.id
         let isBlurred = itemID.map { horizontallyBlurringItemIDs.contains($0) } ?? false
@@ -274,6 +275,7 @@ extension HistoryListView {
                 cardSize: vm.horizontalCardSize,
                 isHorizontalLayout: true,
                 quickPasteNumber: quickPasteNumber,
+                selectionNumber: selectionNumber(of: item),
                 onDelete: { deleteItem(item) }
             )
             .onTapGesture {
@@ -292,7 +294,7 @@ extension HistoryListView {
         publication: UInt64,
         quickPasteNumbers: [ClipboardItem.ID: Int]
     ) -> some View {
-        let isItemSelected = selectedId == item.id
+        let isItemSelected = isItemSelected(item)
         let quickPasteNumber = quickPasteNumbers[item.id]
 
         ClipItemRowView(
@@ -300,6 +302,7 @@ extension HistoryListView {
             isSelected: isItemSelected,
             showPreview: makePreviewBinding(for: item.id),
             quickPasteNumber: quickPasteNumber,
+            selectionNumber: selectionNumber(of: item),
             onDelete: { deleteItem(item) }
         )
         .onTapGesture {

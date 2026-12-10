@@ -79,8 +79,7 @@ struct PrivacySettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("分析数据", comment: "Settings section: Analytics data"),
-                footer: NSLocalizedString("仅包含过去 24 小时的内存用量和错误信息，", comment: "Only upload the last 24 hours of memory curves and related errors.")
-                    + NSLocalizedString("不包含个人信息。", comment: "All uploaded data is anonymized and no other personal information is uploaded.")
+                footer: NSLocalizedString("包含过去 24 小时的内存用量、警告和错误日志、版本、语言和时区，以及电脑名称和随机标识符。", comment: "Footer of the analytics data setting: what the daily report contains.")
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("共享分析数据", comment: "Upload analytics data"),

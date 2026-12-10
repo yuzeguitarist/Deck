@@ -8,11 +8,12 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | `Deck/` | The app. Everything in it ships in `Deck.app`. |
 | `DeckTests/` | App tests. `Unit/` is the `DeckTests` target. `Integration/` runs app sources against stand-in providers and agents, and `deckclip` against the app. |
 | `Config/` | Info.plist, build settings and bridging headers |
+| `DeckSync/` | Swift package with the [sync engine](#sync) that all Decks share: documents, replica, encryption, iCloud, the local network and Bluetooth |
 | `deckclip/` | DeckClip, the command line tool (Rust) |
 | `workers/` | Cloudflare Workers, each folder named after its Worker: `deck-update-proxy` proxies update checks and downloads from GitHub Releases, `diagnostics-ingest` stores diagnostics reports uploaded by the app in R2. Deploy each with `wrangler deploy` from its folder. |
 | `benchmarks/` | Performance benchmarks that check their output against known results |
-| `verification/` | Lean proofs and fuzzing |
-| `scripts/` | Repository checks, maintenance scripts and [releasing](#releasing) |
+| `verification/` | Lean proofs, fuzzing and mutation tests |
+| `scripts/` | Repository checks, the choice of CI checks, maintenance scripts and [releasing](#releasing) |
 | `releases/` | Release notes, one folder per version |
 | `docs/`, `photos/` | User guide and README images |
 | `press/` | [Press kit](press/README.md): icons, logos, screenshots and what they are rendered from |
@@ -38,13 +39,12 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `AI/` | AI assistant: accounts, providers, agent sessions, conversations, chat window, tools and memory |
 | `AppIntents/` | Actions for the Shortcuts app |
 | `CLI/` | Local server for the `deckclip` command line tool |
-| `CloudSync/` | iCloud sync, compiled out by `DeckBuildFlags` |
+| `CloudSync/` | Sync of the history and the tags through iCloud and with nearby devices |
 | `ContextAware/` | History order by the app in front |
 | `CursorAssistant/` | Suggestions at the text cursor |
 | `Diagnostics/` | Optional diagnostics upload |
 | `Feedback/` | Feedback dialog and survey card |
 | `HotKeys/` | Global shortcuts, their recorder and settings page |
-| `IOSSync/` | Sync with iPhone through the Shortcuts app |
 | `LANSharing/` | Sharing between Macs over Multipeer Connectivity and direct IP connections |
 | `Links/` | Link metadata, previews and link cards |
 | `Migration/` | Import from other clipboard managers |
@@ -56,6 +56,7 @@ it. `UI/` and `Clipboard/` are on the same level and do not use each other.
 | `Plugins/` | JavaScript plugins: loading, running, checking and publishing |
 | `Preview/` | Item previews: window, text, files, images and Figma |
 | `QRCode/` | QR code of an item |
+| `RemoteAI/` | Questions to the AI of this Mac from the person's other devices |
 | `Settings/` | Settings window and the pages that belong to no feature |
 | `SmartRules/` | Rules that act on new items |
 | `SourceAnchors/` | The file and line an item was copied from |
@@ -90,6 +91,36 @@ enable diagnostics uploads. Without it the app builds and runs with uploads off.
 xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug build
 ```
 
+### Sync
+
+`DECK_ICLOUD=YES` signs the app with `Config/Deck-iCloud.entitlements`: the CloudKit container
+`iCloud.app.deckclip.Deck`, which Deck for iPhone uses as well, notifications and a Keychain group. It
+needs a provisioning profile of the team for these, which Xcode makes with `-allowProvisioningUpdates`:
+
+```sh
+xcodebuild -project Deck.xcodeproj -scheme Deck -configuration Debug DECK_ICLOUD=YES -allowProvisioningUpdates build
+```
+
+A build without the entitlements syncs only with nearby devices. Isolated runs do that over a network in
+memory, `MemoryNetwork` of `DeckSync`, and use neither the network nor Bluetooth nor the Keychain.
+
+| Part | Role |
+|---|---|
+| `SyncOutbox`, `SyncControl`, `SyncWaiting` | Tables of the history database. Triggers record every change in the outbox while sync is on. |
+| `HistoryLink` | Keeps the history and the replica the same, in both directions |
+| `Sync.sqlite` | The replica, beside the history. Encrypted with the key of the history in security mode. |
+| `Received/` | Files of clips from other devices, beside the history in `Received/<clip>/<name>`, and pictures over 256 MB. The history keeps such a clip as the path of its file. The folder goes with its clip and moves with the storage folder. Plain files, also in security mode. |
+| `Partials` | Downloads of originals in the caches of the app, until the history takes them |
+| `CloudLink`, `NearbyLink`, `CloudRelay` | Connect the replica and the AI with other devices, in `DeckSync` |
+| `DeviceSecrets` | The number, the identity and the keys of this Mac, in the login keychain under a name that belongs to the machine |
+
+Only what a person deletes is deleted on other devices. Deletes that are upkeep of this Mac, such
+as the retention period, pass `isUpkeep: true` or run in `DeckSQLManager.keepingToThisMac`.
+
+Files of up to 2 GB that another device copied come to this Mac as files and paste as files, and so do
+pictures over 256 MB. They leave it again for a third device. Files copied in Finder stay on this Mac,
+apart from pictures, which other devices get as pictures.
+
 ## Test
 
 The `DeckTests` target compiles only `Deck/Core/` and `DeckTests/Unit/`; it never launches
@@ -98,6 +129,17 @@ the app or touches user data.
 ```sh
 xcodebuild test -project Deck.xcodeproj -scheme Deck -destination 'platform=macOS'
 ```
+
+`DeckSync` has tests of its own, and `DeckSync/Spec/` has its protocols in TLA+. `check` runs the
+model checker on them and needs Java.
+
+```sh
+swift test --package-path DeckSync
+DeckSync/Spec/check
+```
+
+`DeckSync/Sources/DeckPQ/upstream/check` compares the C code of other projects with its manifest, and with
+`--fetch` also with their repositories.
 
 Database and search behaviour is exercised headlessly by the Debug build's
 memory-benchmark host, which uses an isolated store under the temporary directory
@@ -129,7 +171,9 @@ with that variable in its environment, and memory is measured with it.
 `settings` and `ai-chat` open the settings window and the chat window and fail when a
 page, a menu or a state of the chat is wrong. They save files under the home folder, so
 they need `CFFIXED_USER_HOME` set to an empty folder. With `DECK_MEMOPT_OUTPUT=<dir>` they
-also write pictures. `ai-chat` answers from a script instead of a model, keeps its window
+also write pictures. `CFFIXED_USER_HOME` does not move preferences: a Debug build with the app's bundle
+identifier reads and writes the Mac's own Deck preferences, so a scenario that changes them puts them back
+when it ends. `ai-chat` answers from a script instead of a model, keeps its window
 behind the desktop and never takes the keyboard. `DECK_MEMOPT_PASTEBOARD=<name>` gives a Debug
 build a clipboard of its own instead of the Mac's. `DECK_MEMOPT_RUN` picks a part of `ai-chat`:
 
@@ -148,24 +192,56 @@ animations. It needs `CFFIXED_USER_HOME`.
 `cursor-assistant` finds the insertion point of text fields behind the desktop, on every display, and
 fails when it is not where AppKit draws it or when the list is not beside it.
 
+`panel` selects, pastes, edits and deletes items, recognizes the text of an image and pins the panel, behind
+the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+`DECK_MEMOPT_RUN=dark` does it in the dark appearance. `DECK_MEMOPT_RUN=soak` uses the panel for
+a few minutes instead and fails when it keeps the processor busy or its memory grows.
+
+`cloud-sync` connects the isolated history with a phone and an iCloud in memory, does what people do
+on both sides, and fails when one side does not get it, when upkeep of the Mac reaches
+the phone, or when doing a step twice makes a difference. Then a phone joins with a code and syncs directly,
+without iCloud. On a Mac that has Deck it needs a build with a `PRODUCT_BUNDLE_IDENTIFIER` of its own.
+`DECK_MEMOPT_RUN=measure` prints what a large history costs.
+
+`remote-ai` asks the AI as an iPhone does, and fails when a request runs twice, late or without its
+approval. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+
 `paste-queue` changes and clears the shortcut of a running queue and drags its capsule, behind the
 desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`, and reads what the capsule shows
 through the accessibility interface of its own process.
 
 ## Engineering checks
 
-GitHub Actions runs the headless Xcode build and tests, Rust CI, offline Worker
-contract tests, Lean proofs, bounded fuzzing and mutation testing on changes to
-`main` and pull requests. The dependency advisory scan also runs daily, and
-GitHub Dependency Review compares the dependency changes for each PR and push to
-`main`.
+`.github/workflows/ci.yml` runs the checks below on pull requests and on `main`.
+`scripts/ci/checks.py` lists the inputs of each check, and computes a deterministic content key
+from those inputs and each check's workflow definition. A job checks out the inputs of its check
+and nothing else, so a check that starts to read another file fails until that file is one of its
+inputs. A new file has to be an input of a check or listed in `UNUSED`.
+
+- Checks whose content key already passed in a recent trusted workflow run are reused without
+  re-running.
+- On pull requests, checks whose content key matches an active in-flight job on the same PR are
+  adopted instead of being cancelled and restarted, while obsolete PR runs and replaced jobs are
+  cancelled immediately.
+- `codeql.yml` (`scripts/ci/codeql_plan.py`) analyzes only languages whose inputs changed and
+  reuses or adopts unchanged language analyses on pull requests.
+- The summary of a run lists whether each check ran, was reused, or was adopted in-flight.
+- **Actions › CI › Run workflow** runs every check, or one of them, on any branch. So does
+  `gh workflow run ci.yml --ref <branch> -f check=all`.
+- Every check runs once a day on `main`.
+- `All needed checks passed` fails unless every chosen check passed (locally, reused, or adopted).
+
 First-time fork contributors may need a maintainer to approve the workflow.
 
 | Area | Check |
 |---|---|
-| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`, check settings pages, chat window states, `cloud-sync` and `remote-ai`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
+| Sync engine | `swift test --package-path DeckSync` |
+| Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, in parallel shards on Linux. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
+| Cryptography of other projects | `DeckSync/Sources/DeckPQ/upstream/check --fetch` compares the vendored C code with its manifest and with the named commits of its repositories. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |
-| Source layout | `python3 scripts/check_layout.py` |
+| Choice of checks | `python3 -m unittest discover -s scripts/ci` tries every combination of changed files, verifies content-key reuse and cancellation logic, and compares the jobs with the inputs. |
+| Source layout | `python3 scripts/check_layout.py` checks folders, file names, sizes, layers, and settings source rules on Linux. |
 | Release notes and scripts | `python3 scripts/release/notes.py check` and `python3 -m unittest discover -s scripts/release` |
 | Worker handlers | `node --test workers/*/*.test.mjs` with Node 24.12 or newer uses in-memory upstream, cache and R2 fixtures. |
 | Formal verification | `cd verification && lean Invariants.lean` with Elan and the pinned Lean toolchain. See [the invariant inventory](verification/README.md) for proof assumptions, implementation links and counterexamples. |
@@ -174,14 +250,15 @@ First-time fork contributors may need a maintainer to approve the workflow.
 
 ### Fuzzing and test effectiveness
 
+In CI, `swift-fuzz` runs natively on Linux (`ubuntu-latest`) using `swiftc -sanitize=fuzzer,address`.
 On macOS, install Homebrew `llvm@21` for the libFuzzer runtime. Run
 `verification/swift-fuzz/run.sh /tmp/deck-swift-fuzz-results` to exercise the Swift
 Markdown fence parser, the Markdown stream of the chat and the binary float codec under
 AddressSanitizer. Pass a saved input after the output directory to replay it.
 
 From `deckclip/`, install cargo-fuzz 0.13.2 and Rust nightly-2026-06-17. Use the
-tracked corpus and a fixed seed to reproduce the PR exercise. The daily and
-manual robustness runs also explore with a longer time budget.
+tracked corpus and a fixed seed to reproduce the PR exercise. The nightly and
+manual runs also explore with a longer time budget.
 
 ```sh
 cargo +nightly-2026-06-17 fetch --locked --manifest-path fuzz/Cargo.toml
@@ -194,12 +271,10 @@ cursor and visual-cell mappings under AddressSanitizer. Keep a minimized,
 non-sensitive input in the tracked corpus when a fuzz failure is confirmed.
 
 With cargo-mutants 27.1.0, run the complete mutation campaign for that layout
-module. CI fails if a viable mutation survives or if the baseline test fails.
+module from the root of the repository. CI fails if a viable mutation survives or if the baseline test fails.
 
 ```sh
-cargo mutants --cargo-arg=--locked -p deckclip \
-  -f 'deckclip/src/commands/chat/input_layout.rs' \
-  -- --bin deckclip exhaustive_small_layouts_match_reference
+verification/mutants.sh /tmp/deck-mutants -j 4
 ```
 
 ## Releasing
@@ -219,7 +294,7 @@ points, the same ones in both languages.
 | Check that the version is ready | The notes are complete and in the changelogs, the version is new, and every check of the commit passed. |
 | Build, sign and notarize | `scripts/release/package.sh` makes `Deck.dmg`, with the secrets of the environment `release`. |
 | Publish | Creates the GitHub release from the notes, with the image, checksums and the encrypted debug symbols. |
-| Announce | Waits until updates in the app, Homebrew and the website have the release. `announce-release.yml` can run again for a tag. |
+| Announce | Waits until updates in the app and the website have the release. `announce-release.yml` can run again for a tag. |
 
 With **Publish** switched off, the workflow only makes the image and keeps it with the run.
 `gh attestation verify Deck.dmg --repo yuzeguitarist/Deck` names the run that an image comes from.

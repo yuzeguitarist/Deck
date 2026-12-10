@@ -29,7 +29,8 @@ final class UpdateService {
 
     var includePrereleases: Bool = false
     var autoCheckInterval: TimeInterval = 12 * 60 * 60 // 12h throttling
-    // Product policy: updates only verify SHA-256 + Bundle ID; signature / Team ID is not enforced.
+    // Product policy: an update is verified by its SHA-256, its bundle ID and a valid Developer ID signature
+    // (UpdaterCore.verifyDeveloperIDSignature). The team that signed it is not compared with this app's.
     var enforceCodeSignature: Bool = false
 
     private let owner = "yuzeguitarist"

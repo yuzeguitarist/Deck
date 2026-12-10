@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import DeckSync
 
 extension AppDelegate {
     func handleOpenURL(_ url: URL) {
@@ -20,6 +21,11 @@ extension AppDelegate {
         }
 
         if handleDeckBridgeDeepLink(url) {
+            return
+        }
+
+        if PairingCode.isCode(url.absoluteString) {
+            join(url.absoluteString)
             return
         }
 
@@ -58,6 +64,34 @@ extension AppDelegate {
                 message: String.localizedStringWithFormat(NSLocalizedString("已导入 %d 条规则。", comment: "Smart rules imported"), rules.count),
                 style: .informational
             )
+        }
+    }
+
+    /// Another device shows a code, and the person has opened its link on this Mac. Any page can open such a
+    /// link, so they have to agree first.
+    private func join(_ text: String) {
+        let title = NSLocalizedString("无法添加设备", comment: "Pairing link: failed")
+        let code: PairingCode
+        do {
+            code = try PairingCode(text)
+        } catch {
+            return showAlert(title: title, message: error.advice, style: .warning)
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = NSLocalizedString("与显示此配对码的设备同步？", comment: "Pairing link: title")
+        alert.informativeText = NSLocalizedString(
+            "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。", comment: "Pairing link: what happens")
+        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel button"))
+        alert.addButton(withTitle: NSLocalizedString("同步", comment: "Settings tab: Sync"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        Task {
+            do {
+                try await CloudSyncService.shared.join(code)
+                SettingsWindowController.shared.showWindow(selecting: .cloudSync)
+            } catch {
+                showAlert(title: title, message: (error as? PairingError ?? .notFound).advice, style: .warning)
+            }
         }
     }
 
@@ -178,5 +212,16 @@ extension AppDelegate {
         alert.informativeText = message
         alert.addButton(withTitle: NSLocalizedString("确定", comment: "OK button"))
         alert.runModal()
+    }
+}
+
+extension PairingError {
+    fileprivate var advice: String {
+        switch self {
+        case .malformed: NSLocalizedString("链接格式无效或已损坏。", comment: "Smart rule link is invalid")
+        case .newer: NSLocalizedString("更新此 Mac 上的 Deck，然后重试。", comment: "Pairing: the code is from a newer Deck")
+        case .expired, .used: NSLocalizedString("此配对码已失效。在另一台设备上显示新的配对码，然后重试。", comment: "Pairing: the code was used or is too old")
+        case .notFound: NSLocalizedString("找不到显示配对码的设备。让两台设备彼此靠近，并保持配对码可见，然后重试。", comment: "Pairing: the other device was not found")
+        }
     }
 }

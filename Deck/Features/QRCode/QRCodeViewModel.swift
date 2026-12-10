@@ -37,7 +37,7 @@ final class QRCodeViewModel {
         loadMetadata(for: url)
     }
 
-    private static func generateQRCode(from string: String) -> NSImage? {
+    static func generateQRCode(from string: String) -> NSImage? {
         let data = Data(string.utf8)
         let correctionLevels = ["M", "L"]
         for level in correctionLevels {
@@ -61,7 +61,7 @@ final class QRCodeViewModel {
     private func loadMetadata(for url: URL) {
         metadataTask?.cancel()
         pageTitle = ""
-        guard LinkMetadataService.canFetchPreview(for: url) else {
+        guard DeckUserDefaults.enableLinkPreview, LinkMetadataService.canFetchPreview(for: url) else {
             isLoadingMeta = false
             return
         }

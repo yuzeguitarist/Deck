@@ -57,7 +57,7 @@ extension AIMessageAttachment {
     /// The text of a file, or the picture in it.
     static func file(_ data: Data, name: String) async throws -> AIMessageAttachment {
         if isPicture(data, name: name) { return try await picture(data, name: name) }
-        let text = try await Task.detached(priority: .userInitiated) { try text(in: data, name: name) }.value
+        let text = try await Task.detached(priority: .userInitiated) { try Self.text(in: data, name: name) }.value
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Unreadable(errorDescription: NSLocalizedString("找不到可读取的文字", comment: "AI chat attachment: file without text"))
         }

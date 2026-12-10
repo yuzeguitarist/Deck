@@ -214,7 +214,7 @@ extension AIToolService {
         if let name = self.text("tag", in: call) { item.tagId = smartRuleService.tag(named: name)?.id ?? -1 }
         if call.parameters["copy"] == .bool(true) { ClipboardService.shared.paste(item, asPlainText: true) }
         let saved = await withCheckedContinuation { continuation in
-            DeckDataStore.shared.insertItem(item, completion: { continuation.resume(returning: $0) }, shouldSyncToCloud: true)
+            DeckDataStore.shared.insertItem(item, completion: { continuation.resume(returning: $0) })
         }
         return succeeded(call, ["item_id": .number(Double(saved.id ?? -1))])
     }

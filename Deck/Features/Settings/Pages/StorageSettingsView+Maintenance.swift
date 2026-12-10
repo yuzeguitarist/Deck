@@ -337,6 +337,15 @@ extension StorageSettingsView {
                 DeckSQLManager.updateBlobPaths(inDatabaseAt: newDBPath, oldBlobsPath: oldBlobsPath, newBlobsPath: newBlobsPath)
             }
 
+            // Files from other devices, which clips name by their paths.
+            for folder in ReceivedFiles.folderNames {
+                let (oldFolder, newFolder) = ((oldPath as NSString).appendingPathComponent(folder), (newPath as NSString).appendingPathComponent(folder))
+                guard fm.fileExists(atPath: oldFolder) else { continue }
+                if fm.fileExists(atPath: newFolder) { try? fm.removeItem(atPath: newFolder) }
+                try fm.copyItem(atPath: oldFolder, toPath: newFolder)
+            }
+            DeckSQLManager.moveReceivedPaths(inDatabaseAt: newDBPath, from: oldPath, to: newPath)
+
             if hasBackup {
                 try? fm.removeItem(atPath: backupPath)
                 try? fm.removeItem(atPath: walBackupPath)
@@ -389,7 +398,9 @@ extension StorageSettingsView {
     func performClearAllData() {
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("清除所有数据？", comment: "Clear data confirmation title")
-        alert.informativeText = NSLocalizedString("所有剪贴板历史都将删除。此操作无法撤销。", comment: "Clear data confirmation message")
+        alert.informativeText = CloudSyncService.shared.isOn
+            ? NSLocalizedString("所有剪贴板历史都将从此 Mac 和与其同步的设备中删除。此操作无法撤销。", comment: "Clear data confirmation message with sync")
+            : NSLocalizedString("所有剪贴板历史都将删除。此操作无法撤销。", comment: "Clear data confirmation message")
         alert.alertStyle = .warning
         alert.addButton(withTitle: NSLocalizedString("清除", comment: "Clear"))
         alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel"))

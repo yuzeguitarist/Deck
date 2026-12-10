@@ -27,7 +27,7 @@ actor AutoDeleteScheduler {
         nowProvider: @escaping NowProvider = { Date() },
         sleepHandler: @escaping SleepHandler = { try await Task.sleep(nanoseconds: $0) },
         deleteHandler: @escaping DeleteHandler = { id in
-            await DeckDataStore.shared.deleteItemById(id: id)
+            await DeckDataStore.shared.deleteItemById(id: id, isUpkeep: true)
         }
     ) {
         self.nowProvider = nowProvider

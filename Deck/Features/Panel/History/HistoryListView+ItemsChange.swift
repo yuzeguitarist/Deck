@@ -16,6 +16,11 @@ extension HistoryListView {
         guard dataStore.isPanelVisibleOrPresenting else { return }
 
         pruneHorizontalRemovalState()
+        if !vm.markedItemIDs.isEmpty {
+            let loaded = Set(dataStore.items.compactMap(\.id))
+            let marked = vm.markedItemIDs.filter(loaded.contains)
+            vm.markedItemIDs = marked.count > 1 && !didPublishSearch ? marked : []
+        }
 
         let trimmedQuery = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let isListTail = dataStore.lastChangeType == .listTail
@@ -33,6 +38,9 @@ extension HistoryListView {
             contextSnapshot = nil
         }
         guard !suppressAutomaticSelection else { return }
+        if didPublishSearch || selectsFirstItem {
+            interaction.isSelectionAutomatic = true
+        }
 
         if didPublishSearch {
             interaction.scrollTask?.cancel()
@@ -61,6 +69,10 @@ extension HistoryListView {
                 requestScrollToSelection()
             } else {
                 selectedId = firstId
+            }
+        } else if dataStore.lastChangeType == .update {
+            if let selectedId, !dataStore.items.contains(where: { $0.id == selectedId }) {
+                self.selectedId = displayItems.first?.id
             }
         } else if isListTail {
             if dataStore.items.isEmpty {
@@ -92,6 +104,17 @@ extension HistoryListView {
                     schedulePreviewUpdate(for: id, isRepeating: false)
                 }
             }
+        } else if dataStore.lastChangeType == .synced {
+            repairSelectionAfterSync()
+        }
+    }
+
+    /// Selects the first clip when the selected one was deleted on another device. Deleting here
+    /// chooses the next clip itself, a little later.
+    private func repairSelectionAfterSync() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard let selected = selectedId, !displayItems.contains(where: { $0.id == selected }) else { return }
+            selectedId = displayItems.first?.id
         }
     }
 

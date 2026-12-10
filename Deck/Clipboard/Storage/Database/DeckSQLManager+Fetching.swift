@@ -40,6 +40,25 @@ extension DeckSQLManager {
         return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
     }
 
+    /// Images with a smaller id, the newest first. Nil if the history can't be read.
+    func fetchImages(below id: Int64, limit: Int) async -> [ClipboardItem]? {
+        let rows: [Row]? = await withReadDBAsync { db, table in
+            Array(try db.prepare(
+                self.listModeBaseQuery(table: table)
+                    .filter(Col.itemType == ClipItemType.image.rawValue && Col.id < id)
+                    .order(Col.id.desc).limit(limit)
+            ))
+        }
+        guard let rows else { return nil }
+        return await mapRowsToClipboardItems(rows)
+    }
+
+    func countImages(below id: Int64) async -> Int {
+        await withReadDBAsync { db, table in
+            try db.scalar(table.filter(Col.itemType == ClipItemType.image.rawValue && Col.id < id).count)
+        } ?? 0
+    }
+
     func fetch(id: Int64) async -> Row? {
         return await withReadDBAsync { db, table in
             let query = table.filter(Col.id == id)
@@ -59,23 +78,6 @@ extension DeckSQLManager {
             let query = table.select(Col.tagId).filter(Col.uniqueId == uniqueId).order(Col.ts.desc).limit(1)
             return try db.pluck(query)?.get(Col.tagId)
         } ?? nil
-    }
-
-    /// Ensure a non-empty unique_id for the given item, backfilling legacy rows if needed.
-    func ensureNonEmptyUniqueId(for item: ClipboardItem) async -> String {
-        if !item.uniqueId.isEmpty { return item.uniqueId }
-        guard let id = item.id else { return UUID().uuidString }
-
-        if let row = await fetch(id: id),
-           let existing = try? row.get(Col.uniqueId),
-           !existing.isEmpty {
-            return existing
-        }
-
-        let resolvedUniqueId = stablePendingUniqueId(for: id)
-
-        backfillUniqueIdIfNeeded(id: id, uniqueId: resolvedUniqueId)
-        return resolvedUniqueId
     }
 
     /// Fetch the search text for a single item, including deferred list text.

@@ -26,6 +26,7 @@ extension AIChatStage {
         try await managingHistory()
         try await switching()
         try await summarizing()
+        try await stopping()
         try await startingWithClip()
         try await longChat()
         try await narrow()
@@ -308,7 +309,7 @@ extension AIChatStage {
         let paragraphs = (1...12).map { "第 \($0) 段，说的是同一件事。" }.joined(separator: "\n\n")
         standIn.script = [.text(paragraphs), .hold, .text("\n\n" + paragraphs), .hold, .text("\n\n结束。")]
         write("多写一点")
-        model.submit()
+        let first = try await submitAndWaitForHold()
         try await settle(900)
         guard let scroller = model.scroller, let scrollView = scroller.scrollView, let content = scrollView.documentView else {
             throw AIChatWindowCheck.Failure(description: "the conversation does not scroll")
@@ -317,13 +318,14 @@ extension AIChatStage {
         try expect(abs(distance()) < 1, "the end is \(distance()) points away while it is written")
         scroller.page(-1)
         let position = scrollView.contentView.bounds.minY
-        standIn.goOn()
+        try standIn.goOn(first)
+        let second = try await standIn.waitForHold(after: first)
         try await settle(900)
         try expect(scrollView.contentView.bounds.minY == position, "the conversation moved away under the person's eyes")
         try expect(scroller.isAway, "there is no way back to the end")
         try await pictures("away-from-end")
         scroller.scrollToEnd()
-        standIn.goOn()
+        try standIn.goOn(second)
         try await answered()
         try expect(abs(distance()) < 1, "after coming back the end is \(distance()) points away")
         try expect(!scroller.isAway, "the way back is still offered at the end")
@@ -382,7 +384,7 @@ extension AIChatStage {
 
         standIn.script = [.text("一"), .hold]
         write("再来")
-        model.submit()
+        _ = try await submitAndWaitForHold()
         try await settle()
         try expect(press("."), "⌘. is not taken")
         try await answered()
@@ -856,13 +858,13 @@ extension AIChatStage {
         startOver()
         standIn.script = [.hold, .text("写完了。")]
         write("慢慢写")
-        model.submit()
+        let first = try await submitAndWaitForHold()
         try await settle()
         let thread = model.thread
         controller.hide()
         try await settle(400)
         try expect(!panel.isVisible, "the window is still there")
-        standIn.goOn()
+        try standIn.goOn(first)
         try await answered()
         show()
         try expect(model.thread === thread && thread.lastAnswer?.text == "写完了。", "the answer was lost while the window was hidden")
@@ -874,11 +876,11 @@ extension AIChatStage {
         // A question brings the window back, and leaves the keyboard where it is.
         standIn.script = [.hold, .call(AIToolCall(tool: "write_clipboard", parameters: ["text": .string("hidden")])), .text("好")]
         write("写入")
-        model.submit()
+        let approval = try await submitAndWaitForHold()
         try await settle()
         controller.hide()
         try await settle(400)
-        standIn.goOn()
+        try standIn.goOn(approval)
         try await settle(500)
         try expect(panel.isVisible && !model.thread.approvals.isEmpty, "a question is asked where nobody sees it")
         model.confirm(.allow)
@@ -887,11 +889,11 @@ extension AIChatStage {
         // A new chat does not stop the answer of the one before it.
         standIn.script = [.hold, .text("写完了。")]
         write("慢慢写")
-        model.submit()
+        let newChat = try await submitAndWaitForHold()
         try await settle()
         let left = model.thread
         model.startNew()
-        standIn.goOn()
+        try standIn.goOn(newChat)
         for _ in 0..<200 where left.isAnswering { try await settle(10) }
         try expect(left.lastAnswer?.text == "写完了。", "the answer stopped when another chat was opened")
     }

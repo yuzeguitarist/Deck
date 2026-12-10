@@ -42,6 +42,8 @@ enum SettingsSearchIndex {
             .init(.general, NSLocalizedString("语言", comment: "Language")),
             .init(.general, NSLocalizedString("布局模式", comment: "Layout mode")),
             .init(.general, NSLocalizedString("竖版停靠", comment: "Vertical panel side")),
+            .init(.general, NSLocalizedString("紧凑列表", comment: "Vertical panel: one line per item"),
+                  NSLocalizedString("每条记录只显示一行", comment: "Vertical panel: one line per item, subtitle")),
             .init(.general, NSLocalizedString("行为", comment: "Settings section: Behavior")),
             .init(.general, NSLocalizedString("复制时播放声音", comment: "Play sound on copy")),
             .init(.general, NSLocalizedString("连按以粘贴", comment: "Double click to paste"),
@@ -73,23 +75,27 @@ enum SettingsSearchIndex {
             .init(.general, NSLocalizedString("最大文本长度", comment: "OCR max text length"),
                   NSLocalizedString("每张图片最多保存的字符数", comment: "OCR max text length subtitle")),
             .init(.general, NSLocalizedString("识别语言", comment: "OCR recognition languages")),
+            .init(.general, NSLocalizedString("历史图片", comment: "OCR of images that are already in the history"),
+                  NSLocalizedString("识别导入的图片和此前未识别的图片中的文字", comment: "OCR of images that are already in the history, subtitle")),
 
             // keyboard
+            .init(.keyboard, NSLocalizedString("保持面板打开", comment: "Keep the panel open while other apps are used")),
+            .init(.keyboard, NSLocalizedString("扩大选择", comment: "Shortcuts: extend the selection to more items")),
+            .init(.keyboard, NSLocalizedString("编辑文本", comment: "Shortcuts: edit the text of an item")),
             .init(.keyboard, NSLocalizedString("全局快捷键", comment: "Settings section: Global Shortcuts")),
             .init(.keyboard, NSLocalizedString("显示/隐藏 Deck", comment: "Show/Hide Deck")),
             .init(.keyboard, NSLocalizedString("连按两下 Option 键", comment: "Double tap Option"),
                   AccessibilityPermission.requirement),
             .init(.keyboard, NSLocalizedString("连按两下 Command 键", comment: "Double tap Command"),
                   AccessibilityPermission.requirement),
-            .init(.keyboard, NSLocalizedString("标准快捷键", comment: "Settings section: Standard Shortcuts")),
-            .init(.keyboard, NSLocalizedString("快速粘贴修饰键", comment: "Main panel quick paste modifier title"),
-                  NSLocalizedString("按住此键并按 1 至 9 以粘贴对应的记录", comment: "Main panel quick paste modifier subtitle")),
+            .init(.keyboard, NSLocalizedString("在面板中", comment: "Settings section: keys that work in the panel")),
+            .init(.keyboard, NSLocalizedString("快速粘贴修饰键", comment: "Main panel quick paste modifier title")),
             .init(.keyboard, NSLocalizedString("以键入方式粘贴", comment: "Typing paste setting title")),
             .init(.keyboard, NSLocalizedString("队列模式", comment: "Settings section: Queue Mode")),
             .init(.keyboard, NSLocalizedString("编号起点", comment: "Queue mode quick select anchor title")),
             .init(.keyboard, NSLocalizedString("按顺序粘贴", comment: "Queue paste shortcut title"),
                   NSLocalizedString("若要停用，请清除快捷键", comment: "Queue paste shortcut subtitle")),
-            .init(.keyboard, NSLocalizedString("VIM 模式", comment: "Settings section: VIM Mode")),
+            .init(.keyboard, NSLocalizedString("Vim 模式", comment: "Settings section: Vim Mode")),
             .init(.keyboard, NSLocalizedString("启用 Vim 风格导航", comment: "Enable Vim navigation"),
                   NSLocalizedString("使用 H、J、K 和 L 键浏览面板", comment: "Vim navigation subtitle")),
             .init(.keyboard, NSLocalizedString("默认进入插入模式", comment: "Vim: Start in insert mode"),
@@ -213,21 +219,21 @@ enum SettingsSearchIndex {
             .init(.cliBridge, NSLocalizedString("启用 Deck CLI", comment: "Enable Deck CLI")),
             .init(.cliBridge, NSLocalizedString("常用命令", comment: "Deck CLI quick start title")),
 
+            // cloudSync
+            .init(.cloudSync, NSLocalizedString("与附近的设备同步", comment: "Nearby sync: switch"),
+                  NSLocalizedString("使用局域网和蓝牙，无需互联网", comment: "Nearby sync: how it works")),
+            .init(.cloudSync, NSLocalizedString("添加设备", comment: "Nearby sync: add a device"),
+                  NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device")),
+            .init(.cloudSync, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
+            .init(.cloudSync, NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch")),
+
             // lanSharing
             .init(.lanSharing, NSLocalizedString("共享设置", comment: "Sharing settings")),
             .init(.lanSharing, NSLocalizedString("启用局域网共享", comment: "Enable LAN sharing")),
             .init(.lanSharing, NSLocalizedString("设备名称", comment: "Device name")),
             .init(.lanSharing, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
             .init(.lanSharing, NSLocalizedString("手动添加设备", comment: "Manual add device")),
-            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network")),
-
-            // iosSync
-            .init(.iosSync, NSLocalizedString("服务状态", comment: "")),
-            .init(.iosSync, NSLocalizedString("启用 iOS 同步", comment: ""),
-                  NSLocalizedString("允许 iPhone 上的快捷指令连接此 Mac", comment: "")),
-            .init(.iosSync, NSLocalizedString("配对码", comment: "")),
-            .init(.iosSync, NSLocalizedString("快捷指令", comment: "")),
-            .init(.iosSync, NSLocalizedString("故障排查", comment: ""))
+            .init(.lanSharing, NSLocalizedString("此 Mac", comment: "Local network"))
         ]
     }()
 
@@ -237,7 +243,14 @@ enum SettingsSearchIndex {
         let subtitle: SearchText?
     }
 
-    private static let prepared: [Prepared] = entries.map {
+    /// The row for iCloud is only in builds that may use it.
+    private static let iCloud = SettingsSearchEntry(
+        .cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
+        NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does"))
+
+    private static let shown = entries + (CloudSyncService.usesICloud ? [iCloud] : [])
+
+    private static let prepared: [Prepared] = shown.map {
         Prepared(entry: $0, title: SearchText($0.title), subtitle: $0.subtitle.map(SearchText.init))
     }
 

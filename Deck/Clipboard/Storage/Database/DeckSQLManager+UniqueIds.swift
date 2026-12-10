@@ -28,31 +28,12 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func removePendingUniqueIdIfMatching(id: Int64, uniqueId: String) {
-        removePendingUniqueIdsIfMatching([id: uniqueId])
-    }
-
     nonisolated func removePendingUniqueIdsIfMatching(_ uniqueIdsByRowId: [Int64: String]) {
         guard !uniqueIdsByRowId.isEmpty else { return }
         syncOnDBQueue {
             for (id, uniqueId) in uniqueIdsByRowId {
                 guard pendingUniqueIdBackfill[id] == uniqueId else { continue }
                 pendingUniqueIdBackfill.removeValue(forKey: id)
-            }
-        }
-    }
-
-    func backfillUniqueIdIfNeeded(id: Int64, uniqueId: String) {
-        Task { [weak self] in
-            guard let self else { return }
-            let didUpdate = await self.withDBAsync {
-                guard let db = self.db, let table = self.table else { return false }
-                let query = table.filter(Col.id == id && Col.uniqueId == "")
-                return try db.run(query.update(Col.uniqueId <- uniqueId)) > 0
-            } ?? false
-
-            if didUpdate {
-                self.removePendingUniqueIdIfMatching(id: id, uniqueId: uniqueId)
             }
         }
     }

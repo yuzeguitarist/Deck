@@ -206,14 +206,17 @@ final class TemplateLibraryService {
     func addTextItem(_ text: String, to library: TemplateLibrary) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        addItem(makeTextItem(text), to: library)
+    }
 
+    private func makeTextItem(_ text: String) -> ClipboardItem {
         let attributed = NSAttributedString(string: text)
         let previewAttr = attributed.length > 250
             ? attributed.attributedSubstring(from: NSMakeRange(0, 250))
             : attributed
         let previewData = previewAttr.toData(with: .string)
 
-        let item = ClipboardItem(
+        return ClipboardItem(
             pasteboardType: .string,
             data: text.data(using: .utf8) ?? Data(),
             previewData: previewData,
@@ -224,8 +227,39 @@ final class TemplateLibraryService {
             contentLength: attributed.length,
             tagId: -1
         )
+    }
 
-        addItem(item, to: library)
+    /// Replaces the text of a phrase, which stays where it is.
+    func updateTextItem(_ item: TemplateItem, text: String) {
+        guard let index = items.firstIndex(where: { $0.id == item.id }),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let edited = makeTextItem(text)
+        items[index] = TemplateItem(
+            id: item.id,
+            libraryId: item.libraryId,
+            uniqueId: edited.uniqueId,
+            pasteboardTypeRaw: edited.pasteboardType.rawValue,
+            data: edited.data,
+            previewData: edited.previewData,
+            searchText: edited.searchText,
+            contentLength: edited.contentLength,
+            itemTypeRaw: edited.itemType.rawValue,
+            addedAt: item.addedAt,
+            sortOrder: items[index].sortOrder
+        )
+        persistPayloadAndIndices(for: items[index])
+    }
+
+    /// Moves an item up or down in its library.
+    func moveItem(_ item: TemplateItem, by offset: Int) {
+        var order = items.filter { $0.libraryId == item.libraryId }.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+        guard let index = order.firstIndex(of: item.id), order.indices.contains(index + offset) else { return }
+        order.swapAt(index, index + offset)
+        for (position, id) in order.enumerated() {
+            guard let target = items.firstIndex(where: { $0.id == id }) else { continue }
+            items[target].sortOrder = position
+        }
+        persistItemIndicesOnly()
     }
 
     func removeItem(_ item: TemplateItem) {

@@ -87,7 +87,7 @@
 ### Homebrew
 
 ```bash
-brew install --cask yuzeguitarist/deck/deckclip
+brew install --cask yuzeguitarist-deck
 ```
 
 ### Manual
@@ -105,7 +105,7 @@ Starting with 1.4.6, Deck uses a new signature, so macOS treats it as a new app:
 - In `System Settings → Privacy & Security → Device Control and Data Access` (`Accessibility` before macOS 27), select the old Deck entry, click **−** to remove it, then add Deck again and turn it on.
 - If a keychain prompt appears on first launch, enter your login password and choose **Always Allow**.
 
-> Source code is public for reference only. Please use the official compiled app from Releases.
+> The official app is the supported way to run Deck. To build it from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Requirements
 
@@ -176,15 +176,16 @@ More shortcuts and Vim mode are in Settings.
 
 ## License
 
-Deck is **source-available**. You can read the code, build it and
-change it for your own noncommercial use. You may not distribute Deck or any changed
-version, use it commercially, or use it to train AI models. The official app is free
-for everyone, including at work. See [LICENSE.md](LICENSE.md) and
-[EULA.md](EULA.md).
+Deck is **source-available**. You can read the code, and build and change it for your own use. You may
+not distribute Deck or any changed version, sell it or build it into another product or service, or use
+it to train AI models. The official app is free for everyone, including at work. See the
+[Deck License](LICENSE.md) for the source code and the
+[End User License Agreement](legal/EULA.md) for the official app.
 
-AI rules, including what AI coding assistants may do with the code, are in
-[AI_USAGE.md](AI_USAGE.md). Contributions are welcome under the
-[Contributor License Agreement](CLA.md).
+The rules on AI, including what AI coding assistants may do with the code, are explained in the
+[AI Usage Policy](legal/AI_USAGE.md). Contributions are welcome under the
+[Contributor License Agreement](legal/CLA.md). All legal documents are listed in
+[legal/](legal/README.md).
 
 Licensing questions → legal@deckclip.app
 

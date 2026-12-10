@@ -8,6 +8,11 @@ import os.lock
 final class SecurityService {
     static let shared = SecurityService()
 
+    /// The Keychain could not be read, for example while it is locked. That may go away.
+    nonisolated struct KeychainUnavailable: Error {
+        let status: OSStatus
+    }
+
     private nonisolated enum BackgroundCrypto {
         static let keychainService = "com.deck.encryption"
         static let keychainAccount = "master-key"
@@ -45,6 +50,15 @@ final class SecurityService {
             cache.withLock {
                 $0.entry = nil
                 $0.generation &+= 1
+            }
+        }
+
+        /// Nil only when the Keychain has no key.
+        static func storedKey() throws -> SymmetricKey? {
+            switch loadKeyFromKeychain() {
+            case .success(let keyData): return SymmetricKey(data: keyData)
+            case .notFound: return nil
+            case .failure(let status): throw KeychainUnavailable(status: status)
             }
         }
 
@@ -153,6 +167,15 @@ final class SecurityService {
     
     private init() {}
 
+    /// The key from the Keychain, off the main thread. Nil only when the Keychain has none; throws when it
+    /// cannot be read now.
+    nonisolated static func storedKey() throws -> SymmetricKey? {
+        #if DEBUG
+        if MemOptIsolation.isActive { return try IsolatedKeychain.read("history").map { SymmetricKey(data: $0) } }
+        #endif
+        return try BackgroundCrypto.storedKey()
+    }
+
     nonisolated static func backgroundDecryptSilently(_ encryptedData: Data) -> Data? {
         BackgroundCrypto.decryptSilently(encryptedData)
     }
@@ -215,18 +238,18 @@ final class SecurityService {
         }
     }
     
+    /// Whether the person proved who they are within the timeout. Never when they want to do it every time.
+    var isRecentlyAuthenticated: Bool {
+        guard !DeckUserDefaults.authEveryTime, isAuthenticated, let lastAuthTime else { return false }
+        return Date().timeIntervalSince(lastAuthTime) < authTimeout
+    }
+
     func authenticate(reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history")) async -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive { return false }
         #endif
-        // Check if still authenticated within timeout (unless authEveryTime is enabled)
-        if !DeckUserDefaults.authEveryTime {
-            if isAuthenticated, let lastAuth = lastAuthTime,
-               Date().timeIntervalSince(lastAuth) < authTimeout {
-                return true
-            }
-        }
-        
+        if isRecentlyAuthenticated { return true }
+
         let context = LAContext()
         context.localizedCancelTitle = NSLocalizedString("取消", comment: "Cancel")
         

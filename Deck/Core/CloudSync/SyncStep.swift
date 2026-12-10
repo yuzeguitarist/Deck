@@ -1,0 +1,112 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import Foundation
+
+/// What is known of a clip after the changes of other devices, reduced to what the history keeps.
+nonisolated struct RemoteClip: Sendable, Equatable {
+    enum Tag: Sendable, Equatable {
+        /// No device ever gave the clip a tag.
+        case never
+        case none
+        case local(Int)
+        /// The clip came before its tag.
+        case unknown
+    }
+
+    enum Life: Sendable, Equatable {
+        case alive
+        /// Seconds since 1970, or nil when nothing but the fact is known.
+        case deleted(Int64?)
+    }
+
+    let uniqueId: String
+    let life: Life
+    var used: Int64 = 0
+    /// Nil when no device ever named the clip.
+    var title: String?
+    var tag: Tag = .never
+    var recognized = ""
+    /// Whether this Deck can show what the clip contains.
+    var isKnownKind = true
+}
+
+/// The row that the history has for a clip.
+nonisolated struct HistoryRowState: Sendable, Equatable {
+    let id: Int64
+    let timestamp: Int64
+    let title: String
+    let tagId: Int
+    let isTemporary: Bool
+    let isFile: Bool
+    let isImage: Bool
+    /// The text found in a picture. Empty for other clips.
+    let recognized: String
+    var hasArchive = false
+}
+
+/// New values for a row. Nil leaves a value as it is.
+nonisolated struct SyncRowUpdate: Sendable, Equatable {
+    var timestamp: Int64?
+    var title: String?
+    var tagId: Int?
+    var text: String?
+    /// The archive of other representations, which can come later than the clip.
+    var archive: Data?
+
+    var isEmpty: Bool { self == SyncRowUpdate() }
+}
+
+/// What has to happen to the history for one clip. Applying a step twice gives the same history.
+nonisolated enum SyncStep: Sendable, Equatable {
+    case nothing
+    case insert
+    case update(SyncRowUpdate)
+    case delete
+    /// The clip was used here after it was deleted elsewhere, so other devices get it back.
+    case giveBack
+    /// Something that the clip needs is not here yet.
+    case wait
+
+    /// - Parameter oldest: History that is older and has no tag is not kept on this Mac.
+    init(for clip: RemoteClip, row: HistoryRowState?, oldest: Int64?) {
+        if let row, HistoryRecord.staysHere(isTemporary: row.isTemporary, tagId: row.tagId) {
+            self = .nothing
+            return
+        }
+        switch clip.life {
+        case .deleted(let date):
+            guard let row else { self = .nothing; return }
+            self = date.map { row.timestamp <= $0 } ?? true ? .delete : .giveBack
+        case .alive:
+            guard let row else {
+                self = Self.arrival(of: clip, oldest: oldest)
+                return
+            }
+            guard clip.tag != .unknown else { self = .wait; return }
+            let update = SyncRowUpdate(clip, changing: row)
+            self = update.isEmpty ? .nothing : .update(update)
+        }
+    }
+
+    private static func arrival(of clip: RemoteClip, oldest: Int64?) -> SyncStep {
+        guard clip.isKnownKind else { return .nothing }
+        switch clip.tag {
+        case .unknown: return .wait
+        case .local: return .insert
+        case .never, .none: return clip.used < oldest ?? .min ? .nothing : .insert
+        }
+    }
+}
+
+extension SyncRowUpdate {
+    nonisolated init(_ clip: RemoteClip, changing row: HistoryRowState) {
+        if clip.used > row.timestamp { timestamp = clip.used }
+        if let title = clip.title, title != row.title { self.title = title }
+        switch clip.tag {
+        case .local(let id) where id != row.tagId: tagId = id
+        case .none where row.tagId != -1: tagId = -1
+        default: break
+        }
+        if row.isImage, !row.isFile, !clip.recognized.isEmpty, clip.recognized != row.recognized { text = clip.recognized }
+    }
+}

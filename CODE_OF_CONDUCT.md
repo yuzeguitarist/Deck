@@ -115,7 +115,7 @@ https://www.contributor-covenant.org/version/2/0/code_of_conduct.html.
 如遇辱骂、骚扰或其他不可接受的行为，请通过 [report@deckclip.app](mailto:report@deckclip.app)
 私下向 Deck 维护者报告。请简述发生的情况，并在有条件时附上相关链接或截图。
 
-维护者会及时、公正地处理报告，并保护报告者的隐私。如发现 Deck 的安全漏洞，请参阅[安全政策](SECURITY.md#中文版)。
+维护者会及时、公正地处理报告，并保护报告者的隐私。如发现 Deck 的安全漏洞，请参阅[安全政策](legal/zh-CN/SECURITY.md)。
 
 ## 归属
 

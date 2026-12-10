@@ -50,6 +50,13 @@ enum WelcomeWindowCheck {
                 guard needed.height <= WelcomeView.size.height, content.bounds.size == WelcomeView.size else {
                     throw Failure(description: "\(step): needs \(needed), has \(content.bounds.size)")
                 }
+                if step == .welcome {
+                    // Cut off, it is as wide as the room it has, which is less than it needs when it is as small as it may get.
+                    let line = NSHostingView(rootView: WelcomeLegalNotice.line.fixedSize()).fittingSize.width
+                    guard WelcomeLegalNotice.shownWidth >= line * WelcomeLegalNotice.smallestScale - 1 else {
+                        throw Failure(description: "the line about the agreement needs \(line), has \(WelcomeLegalNotice.shownWidth)")
+                    }
+                }
                 if let folder {
                     try await AIChatWindowCheck.picture(of: window, over: .grey, to: folder.appendingPathComponent("\(name)-\(index)-\(step).png"))
                 }

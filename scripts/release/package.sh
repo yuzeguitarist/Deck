@@ -6,7 +6,7 @@
 #   scripts/release/package.sh                 every step
 #   scripts/release/package.sh build sign …    these steps, in this order
 #
-#   build      archives the universal Release app and adds deckclip and Orbit
+#   build      archives the universal Release app and adds deckclip, Orbit and the third-party notices
 #   sign       signs the app
 #   image      puts the app into a signed disk image
 #   notarize   has Apple notarize the image, and staples the ticket to it
@@ -104,6 +104,10 @@ build() {
   codesign --verify --deep --strict --test-requirement "$DEVELOPER_ID" "$WORK/Orbit/Orbit.app"
   ditto -c -k --norsrc --noextattr --noqtn --keepParent "$WORK/Orbit/Orbit.app" "$APP/Contents/Resources/OrbitApp.zip"
   unmount_image "$WORK/Orbit"
+
+  echo "Adding the third-party notices"
+  python3 -B scripts/check_third_party_notices.py
+  ditto THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 }
 
 sign() {
@@ -155,6 +159,8 @@ verify() {
   [[ "$(lipo -archs "$app/Contents/MacOS/Deck")" == "x86_64 arm64" ]] || fail "Deck is not universal"
   [[ "$(lipo -archs "$app/Contents/Resources/deckclip")" == "x86_64 arm64" ]] || fail "deckclip is not universal"
   clip="$("$app/Contents/Resources/deckclip" --version)"
+  cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
+    fail "the app in the image does not carry the third-party notices"
   [[ "$(readlink "$WORK/image/Applications")" == /Applications ]] || fail "the image has no Applications link"
   if is_test; then
     echo "Signed ad hoc: Gatekeeper's checks are skipped"

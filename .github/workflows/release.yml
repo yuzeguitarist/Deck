@@ -67,14 +67,15 @@ jobs:
             runs="$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --event push --limit 100 --json name,status,conclusion)"
             failed="$(jq -r '[.[] | select(.status == "completed" and (.conclusion | IN("success", "skipped", "neutral") | not)) | .name] | join(", ")' <<<"$runs")"
             running="$(jq -r '[.[] | select(.status != "completed") | .name] | join(", ")' <<<"$runs")"
+            missing="$(jq -r '["CI", "Git hygiene"] - [.[] | select(.status == "completed" and .conclusion == "success") | .name] | join(", ")' <<<"$runs")"
             if [[ -n "$failed" ]]; then
               echo "::error::Failed on this commit: $failed"
               exit 1
             fi
-            if [[ -z "$running" && "$(jq length <<<"$runs")" -gt 0 ]]; then
+            if [[ -z "$running" && -z "$missing" ]]; then
               exit 0
             fi
-            echo "Waiting for ${running:-the checks to start}"
+            echo "Waiting for ${running:-$missing}"
             sleep 30
           done
           echo "::error::The checks of this commit did not finish"
@@ -82,23 +83,26 @@ jobs:
       - name: Check that the tests ran
         if: inputs.publish
         run: |
-          # A commit that only changes texts skips them. The last commit that did not has to have passed.
-          commits="$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&per_page=60" --jq '.[].sha')"
-          for name in "macOS build and headless tests" "Rust tests" "Git hygiene"; do
-            result=""
-            for commit in $commits; do
-              result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" -f check_name="$name" \
-                --jq '[.check_runs[] | .conclusion // .status | select(. != "skipped")] | first // empty')"
-              if [[ -n "$result" ]]; then
-                break
-              fi
-            done
-            if [[ "$result" != success ]]; then
-              echo "::error::$name: ${result:-did not run on the last 60 commits}"
-              exit 1
-            fi
-            echo "$name passed on $commit"
-          done
+          # Verify each required check passed either by content key on a trusted same-repo run
+          # or on the last commit up to HEAD that ran it.
+          python3 scripts/ci/wait_checks.py --verify-release \
+            "Source layout" \
+            "Release notes and scripts" \
+            "App build" \
+            "Storage, search and settings" \
+            "Chat window and sync" \
+            "deckclip with the app" \
+            "Swift unit tests" \
+            "AI providers and agents" \
+            "Sync engine" \
+            "TLA+ models of sync" \
+            "Cryptography of other projects" \
+            "Rust formatting" \
+            "Rust Clippy" \
+            "Rust build" \
+            "Rust tests" \
+            "DeckClip mutation tests" \
+            "Git hygiene"
 
   package:
     name: Build, sign and notarize
@@ -240,5 +244,4 @@ jobs:
       tag: ${{ needs.check.outputs.tag }}
     secrets:
       UPDATE_PROXY_URL: ${{ secrets.UPDATE_PROXY_URL }}
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       WEBSITE_DEPLOY_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}

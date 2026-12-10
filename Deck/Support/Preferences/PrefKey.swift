@@ -13,6 +13,7 @@ enum PrefKey: String {
     case databaseAutoBackupEnabled
     case userTags
     case tagDisplayOrder
+    case tagIdentities
     case appColorCache
     case globalHotKeys
     case appearance
@@ -26,6 +27,7 @@ enum PrefKey: String {
     case showDuringScreenShare
     case hideDockWhenPanelActive
     case keepPanelAboveOtherApps
+    case usesCompactRows
     case deleteConfirmation
     // Smart URL Cleaner
     case cleanTrackingParams
@@ -56,12 +58,18 @@ enum PrefKey: String {
     case ocrUsesLanguageCorrection
     case ocrRecognitionLanguages
     case ocrMaxTextLength
+    case ocrBacklogNextID  // Where the recognition of older images goes on, 0 when it is done
     // LAN Sharing
     case lanSharingEnabled
     case lanSharingDeviceName
     case lanSharingDeviceIdentifier
     case lanSharingRememberedPeers
     case directConnectPortHints
+    // Sync
+    case cloudSyncEnabled
+    case nearbySyncEnabled
+    case remoteAIEnabled
+    case remoteAIWhenLocked
     // Cursor Assistant
     case cursorAssistantEnabled
     case cursorAssistantTriggers
@@ -110,10 +118,6 @@ enum PrefKey: String {
     case queueQuickSelectAnchor
     // Search
     case searchMode  // exact, fuzzy, regex, mixed
-    // iCloud Sync
-    case iCloudSyncEnabled
-    case iCloudEncryptionEnabled
-    case iCloudLastSyncDate
     // Diagnostics Upload
     case diagnosticsUploadEnabled
     case diagnosticsLastUploadAt
@@ -137,12 +141,6 @@ enum PrefKey: String {
     // CLI Bridge
     case cliBridgeEnabled
     case cliBridgePort
-    // iOS Sync (Shortcuts)
-    case iosSyncEnabled
-    case iosSyncPortHints
-    case iosSyncLastSuccessfulPort
-    case iosSyncLastSyncAt
-    case iosSyncOnboardingCompleted
     // Paste Queue HUD
     case pasteQueueHUDPositionX
     case pasteQueueHUDPositionY

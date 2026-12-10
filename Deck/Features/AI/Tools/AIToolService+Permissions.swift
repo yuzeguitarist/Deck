@@ -10,15 +10,16 @@ extension AIToolService {
         guard !Task.isCancelled else { return false }
         let context = currentExecutionContext
         guard (context?.permissions ?? .ask).asks(before: risk) else { return true }
-        if let chat = context?.conversationID, toolsAllowedInChat[chat]?.contains(call.tool + (scope ?? "")) == true { return true }
+        let remembers = risk != .destroys || context?.asksEveryTime != true
+        if remembers, let chat = context?.conversationID, toolsAllowedInChat[chat]?.contains(call.tool + (scope ?? "")) == true { return true }
         var handler = context?.approvalHandler
         #if DEBUG
         if context == nil { handler = approvalHandler }
         #endif
         guard let handler else { return false }
-        let answer = await handler(call)
+        let answer = await handler(call, risk)
         guard answer != .deny, !Task.isCancelled else { return false }
-        if answer == .allowForChat, let chat = context?.conversationID {
+        if answer == .allowForChat, remembers, let chat = context?.conversationID {
             toolsAllowedInChat[chat, default: []].insert(call.tool + (scope ?? ""))
         }
         return true

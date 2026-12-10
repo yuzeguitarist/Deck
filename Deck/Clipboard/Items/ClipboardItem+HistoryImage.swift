@@ -166,14 +166,6 @@ extension ClipboardItem {
         return (size, orientedSize)
     }
 
-    nonisolated private static func downsampledCGImage(from data: Data, maxPixelSize: Int) -> CGImage? {
-        return autoreleasepool {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
-        return downsampledCGImage(from: source, maxPixelSize: maxPixelSize)
-        }
-    }
-
     nonisolated private static func downsampledCGImage(from source: CGImageSource, maxPixelSize: Int) -> CGImage? {
         let thumbnailOptions = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -183,38 +175,5 @@ extension ClipboardItem {
             kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize)
         ] as CFDictionary
         return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions)
-    }
-
-    /// Same strategy as `generateThumbnailFromFile(path:)`: ImageIO only (no AppKit main-thread assumption).
-    /// Order: URL + IfAbsent -> URL + Always (same as `downsampledCGImage(from:)`) -> read mapped into Data and decode (some formats behave differently with URL vs Data sources).
-    nonisolated static func cgImageThumbnailFromFileURL(_ url: URL, maxPixelSize: Int) -> CGImage? {
-        return autoreleasepool {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        let maxPx = max(1, maxPixelSize)
-        let optionsIfAbsent: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceShouldCache: false,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPx
-        ]
-        if let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
-           let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, optionsIfAbsent as CFDictionary) {
-            return cg
-        }
-        let optionsAlways: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceShouldCache: false,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPx
-        ]
-        if let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
-           let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, optionsAlways as CFDictionary) {
-            return cg
-        }
-        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
-        return downsampledCGImage(from: data, maxPixelSize: maxPixelSize)
-        }
     }
 }

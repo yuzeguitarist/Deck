@@ -18,7 +18,7 @@ extension DeckSQLManager {
         incoming || (existing ?? false)
     }
 
-    private struct InsertPayload: Sendable {
+    struct InsertPayload: Sendable {
         let uniqueId: String
         let pasteboardType: String
         let itemType: String
@@ -166,7 +166,7 @@ extension DeckSQLManager {
             == storageDirectory.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    private func prepareInsertPayload(for item: ClipboardItem, lease: BlobStorage.LifecycleLease?) async -> InsertPayload? {
+    func prepareInsertPayload(for item: ClipboardItem, lease: BlobStorage.LifecycleLease?) async -> InsertPayload? {
         let payloadData = item.data
         var dataToStore = payloadData
         var blobPath = item.blobPath
@@ -422,7 +422,7 @@ extension DeckSQLManager {
         throw sqliteError(db, operation: "execute cached clipboard upsert")
     }
 
-    private nonisolated func insertPreparedPayload(
+    nonisolated func insertPreparedPayload(
         _ payload: InsertPayload,
         using db: Connection,
         table: Table

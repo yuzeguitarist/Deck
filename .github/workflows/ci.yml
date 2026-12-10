@@ -1,0 +1,1049 @@
+# The checks of a change. scripts/ci/checks.py chooses them by the files that changed, reuses
+# verified results by content key, adopts unchanged in-flight PR jobs, and cancels obsolete PR runs.
+# "Run workflow" runs every check, or one of them, on any branch.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    - cron: '23 4 * * *' # Every check
+    - cron: '0 17 * * *' # Hours of fuzzing from 01:00 Asia/Taipei (UTC+8)
+  workflow_dispatch:
+    inputs:
+      check:
+        description: What to run
+        type: choice
+        default: all
+        options:
+          - all
+          - choice-of-checks
+          - source-layout
+          - release-notes
+          - workflow-lint
+          - workers
+          - proofs
+          - dependency-advisories
+          - app
+          - storage-and-settings
+          - chat-and-sync
+          - deckclip-with-app
+          - unit-tests
+          - ai-providers
+          - sync-engine
+          - sync-models
+          - sync-upstream
+          - swift-fuzz
+          - rust-formatting
+          - rust-clippy
+          - rust-build
+          - rust-tests
+          - deckclip-fuzz
+          - deckclip-mutants
+
+permissions:
+  contents: read
+
+env:
+  LONG_FUZZ: ${{ github.event.schedule == '0 17 * * *' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Choose the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-changes
+      cancel-in-progress: true
+    outputs:
+      checks: ${{ steps.choose.outputs.checks }}
+      run: ${{ steps.choose.outputs.run }}
+      reused: ${{ steps.choose.outputs.reused }}
+      adopted: ${{ steps.choose.outputs.adopted }}
+      inputs: ${{ steps.choose.outputs.inputs }}
+      app-key: ${{ steps.choose.outputs.app-key }}
+      app-run-id: ${{ steps.choose.outputs.app-run-id }}
+      await-app: ${{ steps.choose.outputs.await-app }}
+      sync-model-shards: ${{ steps.choose.outputs.sync-model-shards }}
+      cancel-runs: ${{ steps.choose.outputs.cancel-runs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /scripts/ci/
+            /.github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Compare changed files and content keys with previous runs
+        id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          REQUEST: ${{ inputs.check || github.event.schedule }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          PLAN_PATH: ${{ runner.temp }}/ci-plan.json
+        run: python3 scripts/ci/checks.py
+      - name: Publish check content keys for reuse
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan.json
+          if-no-files-found: error
+          retention-days: 14
+
+  cancel-obsolete:
+    name: Cancel obsolete PR runs
+    needs: changes
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.changes.outputs.cancel-runs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel superseded runs on this pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_IDS: ${{ needs.changes.outputs.cancel-runs }}
+        run: |
+          for id in $(jq -r '.[] | select(type == "number" and . > 0 and (. == floor))' <<<"$RUN_IDS"); do
+            echo "Cancelling obsolete CI run $id"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" || true
+          done
+
+  await-app:
+    name: Wait for adopted App build
+    needs: changes
+    if: needs.changes.outputs.await-app != '{}'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /scripts/ci/
+            /.github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait until the adopted App build finishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AWAIT_APP: ${{ needs.changes.outputs.await-app }}
+        run: python3 scripts/ci/wait_checks.py --await-app
+
+  choice-of-checks:
+    name: Choice of checks
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'choice-of-checks')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-choice-of-checks
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['choice-of-checks'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Try every combination of changes
+        run: python3 -m unittest discover -s scripts/ci
+
+  source-layout:
+    name: Source layout
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'source-layout')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-source-layout
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['source-layout'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check folders, file names, sizes, layers and settings rules
+        run: |
+          python3 scripts/check_layout.py
+          python3 -m unittest scripts/test_check_layout.py
+
+  release-notes:
+    name: Release notes and scripts
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'release-notes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-release-notes
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['release-notes'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check that the notes agree with each other and with the changelogs
+        run: python3 scripts/release/notes.py check
+      - name: Test the release scripts
+        run: |
+          python3 -m unittest discover -s scripts/release
+          shellcheck scripts/release/*.sh
+
+  workflow-lint:
+    name: Workflow lint
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'workflow-lint')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-workflow-lint
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['workflow-lint'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check workflow and shell syntax
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$RUNNER_TEMP/actionlint.tar.gz"
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  '"$RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  workers:
+    name: Worker contract tests
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'workers')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-workers
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['workers'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test workers/*/*.test.mjs
+
+  proofs:
+    name: Lean invariant proofs
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'proofs')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-proofs
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['proofs'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install pinned Elan
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            --output elan.tar.gz
+          echo '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz' | sha256sum --check
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check proofs and counterexamples
+        working-directory: verification
+        run: lean Invariants.lean
+
+  dependency-review:
+    name: Dependency review
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'dependency-review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-dependency-review
+      cancel-in-progress: true
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          fail-on-severity: low
+          fail-on-scopes: runtime, development, unknown
+          retry-on-snapshot-warnings: true
+          show-patched-versions: true
+
+  dependency-advisories:
+    name: Dependency advisory scan
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'dependency-advisories')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-dependency-advisories
+      cancel-in-progress: true
+    env:
+      OSV_SCANNER_VERSION: v2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['dependency-advisories'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install OSV-Scanner
+        run: |
+          mkdir -p "$RUNNER_TEMP/deck-audit"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
+            --output "$RUNNER_TEMP/deck-audit/osv-scanner"
+          printf '%s  %s\n' "$OSV_SCANNER_SHA256" "$RUNNER_TEMP/deck-audit/osv-scanner" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/deck-audit/osv-scanner"
+          printf '%s\n' "$RUNNER_TEMP/deck-audit" >> "$GITHUB_PATH"
+      - name: Scan tracked dependency locks and vendored sqlite-vec
+        run: bash scripts/dependency_audit.sh
+
+  app:
+    name: App build
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'app')
+    runs-on: xcode-27
+    timeout-minutes: 30
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-app
+      cancel-in-progress: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      # An app that was built from the same files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: built
+        with:
+          path: ${{ runner.temp }}/Deck.app.tar.zst
+          key: app-${{ needs.changes.outputs.app-key }}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['app'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/deck-build/SourcePackages
+          key: spm-${{ hashFiles('Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Build the app
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          xcodebuild build -quiet \
+            -project Deck.xcodeproj -scheme Deck -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+            -derivedDataPath "$RUNNER_TEMP/deck-build" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+          tar --zstd -cf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP/deck-build/Build/Products/Debug" Deck.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/Deck.app.tar.zst
+          archive: false
+          if-no-files-found: error
+          retention-days: 3
+
+  storage-and-settings:
+    name: Storage, search and settings
+    needs: [changes, app, await-app]
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.run), 'storage-and-settings') &&
+      (needs.app.result == 'success' || needs.app.result == 'skipped') &&
+      (needs.await-app.result == 'success' || needs.await-app.result == 'skipped')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-storage-and-settings
+      cancel-in-progress: true
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cached-app
+        if: needs.changes.outputs.app-run-id != ''
+        with:
+          path: ${{ runner.temp }}/Deck.app.tar.zst
+          key: app-${{ needs.changes.outputs.app-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id == ''
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id != '' && steps.cached-app.outputs.cache-hit != 'true'
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.changes.outputs.app-run-id }}
+          github-token: ${{ github.token }}
+      - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
+      - name: Run isolated storage and search integration tests
+        run: |
+          for scenario in paging deferred-text search-quality; do
+            store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+            env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
+              "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
+            grep -qx MEMOPT_OK "$scenario.log"
+          done
+      - name: Check every settings page and menu
+        run: |
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home"
+          env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=settings \
+            "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee settings.log
+          grep -qx MEMOPT_OK settings.log
+
+  chat-and-sync:
+    name: Chat window and sync
+    needs: [changes, app, await-app]
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.run), 'chat-and-sync') &&
+      (needs.app.result == 'success' || needs.app.result == 'skipped') &&
+      (needs.await-app.result == 'success' || needs.await-app.result == 'skipped')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-chat-and-sync
+      cancel-in-progress: true
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cached-app
+        if: needs.changes.outputs.app-run-id != ''
+        with:
+          path: ${{ runner.temp }}/Deck.app.tar.zst
+          key: app-${{ needs.changes.outputs.app-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id == ''
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id != '' && steps.cached-app.outputs.cache-hit != 'true'
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.changes.outputs.app-run-id }}
+          github-token: ${{ github.token }}
+      - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
+      - name: Take the chat window through its states
+        run: |
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home"
+          env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO=ai-chat \
+            "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee ai-chat.log
+          grep -qx MEMOPT_OK ai-chat.log
+      - name: Sync with a stand-in iCloud and with a phone nearby, and answer questions from iPhone
+        run: |
+          for scenario in cloud-sync remote-ai; do
+            store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+            mkdir "$store/home"
+            env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
+              DECK_MEMOPT_PASTEBOARD=deck-ci "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
+            grep -qx MEMOPT_OK "$scenario.log"
+          done
+
+  deckclip-with-app:
+    name: deckclip with the app
+    needs: [changes, app, await-app]
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.run), 'deckclip-with-app') &&
+      (needs.app.result == 'success' || needs.app.result == 'skipped') &&
+      (needs.await-app.result == 'success' || needs.await-app.result == 'skipped')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-deckclip-with-app
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['deckclip-with-app'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: deckclip
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cached-app
+        if: needs.changes.outputs.app-run-id != ''
+        with:
+          path: ${{ runner.temp }}/Deck.app.tar.zst
+          key: app-${{ needs.changes.outputs.app-key }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id == ''
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.changes.outputs.app-run-id != '' && steps.cached-app.outputs.cache-hit != 'true'
+        with:
+          name: Deck.app.tar.zst
+          path: ${{ runner.temp }}
+          run-id: ${{ needs.changes.outputs.app-run-id }}
+          github-token: ${{ github.token }}
+      - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
+      - name: Test deckclip against the app
+        run: sh DeckTests/Integration/CLI/run.sh "$RUNNER_TEMP/Deck.app"
+
+  unit-tests:
+    name: Swift unit tests
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'unit-tests')
+    runs-on: xcode-27
+    timeout-minutes: 20
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-unit-tests
+      cancel-in-progress: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['unit-tests'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/deck-build/SourcePackages
+          key: spm-${{ hashFiles('Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - name: Run the tests
+        run: |
+          mkdir "$RUNNER_TEMP/deck-results"
+          xcodebuild test -quiet \
+            -project Deck.xcodeproj -scheme Deck -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
+            -derivedDataPath "$RUNNER_TEMP/deck-build" -enableCodeCoverage YES \
+            -resultBundlePath "$RUNNER_TEMP/deck-results/Deck.xcresult" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee "$RUNNER_TEMP/deck-results/xcodebuild.log"
+      - name: Report executed line coverage
+        if: always() && !cancelled()
+        run: |
+          result="$RUNNER_TEMP/deck-results/Deck.xcresult"
+          if [[ -d "$result" ]]; then
+            xcrun xccov view --report --json "$result" > "$RUNNER_TEMP/deck-results/coverage.json"
+            {
+              echo '### Xcode line coverage'
+              echo
+              echo 'Only files instrumented and reported by Xcode are included.'
+              echo
+              echo '~~~'
+              xcrun xccov view --report --only-targets "$result"
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: unit-test-results
+          path: ${{ runner.temp }}/deck-results
+          retention-days: 7
+
+  ai-providers:
+    name: AI providers and agents
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'ai-providers')
+    runs-on: xcode-27
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-ai-providers
+      cancel-in-progress: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['ai-providers'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Run offline AI provider integration tests
+        run: sh DeckTests/Integration/AIProviders/run.sh
+      - name: Run agent session tests against stand-in agents
+        run: sh DeckTests/Integration/Agents/run.sh
+
+  sync-engine:
+    name: Sync engine
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'sync-engine')
+    runs-on: xcode-27
+    timeout-minutes: 20
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-sync-engine
+      cancel-in-progress: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-engine'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Test the sync engine
+        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync"
+
+  sync-models-shard:
+    name: TLA+ models (${{ matrix.shard.name }})
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'sync-models')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-sync-models-${{ matrix.shard.name }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.sync-model-shards) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-models'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check TLA+ models in shard
+        env:
+          CONFIGS: ${{ matrix.shard.configs }}
+        run: |
+          read -r -a configs <<<"$CONFIGS"
+          DECK_TOOLS="$RUNNER_TEMP" DeckSync/Spec/check "${configs[@]}"
+
+  sync-models:
+    name: TLA+ models of sync
+    needs: [changes, sync-models-shard]
+    if: >-
+      !cancelled() &&
+      needs.changes.result == 'success' &&
+      contains(fromJSON(needs.changes.outputs.run), 'sync-models') &&
+      needs.sync-models-shard.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm every TLA+ shard passed
+        env:
+          SHARD_RESULT: ${{ needs.sync-models-shard.result }}
+        run: |
+          if [[ "$SHARD_RESULT" != success ]]; then
+            echo "::error::TLA+ model shards finished with $SHARD_RESULT"
+            exit 1
+          fi
+
+  sync-upstream:
+    name: Cryptography of other projects
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'sync-upstream')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-sync-upstream
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['sync-upstream'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check that the code is the one of the named commits
+        run: DeckSync/Sources/DeckPQ/upstream/check --fetch
+
+  swift-fuzz:
+    name: Swift coverage-guided fuzz
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'swift-fuzz')
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event.schedule == '0 17 * * *' && 360 || 20 }}
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-swift-fuzz
+      cancel-in-progress: true
+    outputs:
+      finding: ${{ steps.finding.outputs.finding }}
+    env:
+      FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && '250000' || '25000' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['swift-fuzz'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Fuzz Swift text and byte handling
+        id: fuzz
+        run: |
+          mkdir -p "$RUNNER_TEMP/swift-fuzz"
+          log="$RUNNER_TEMP/swift-fuzz/fuzz.log"
+          if [[ "$LONG_FUZZ" == true ]]; then
+            # Leave time for runner setup and failure detection within the six-hour limit.
+            echo 'Running libFuzzer for up to 20700 seconds.'
+            status=0
+            verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" -seed=0 -runs=-1 -max_total_time=20700 \
+              > "$log" 2>&1 || status=$?
+            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
+            echo "Nightly fuzzer exit status: $status"
+            exit "$status"
+          fi
+          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" 2>&1 | tee "$log"
+      - name: Identify nightly fuzz finding
+        id: finding
+        if: failure() && steps.fuzz.outcome == 'failure' && env.LONG_FUZZ == 'true'
+        run: |
+          finding=$(bash verification/fuzz-finding.sh "$RUNNER_TEMP/swift-fuzz")
+          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && env.LONG_FUZZ != 'true'
+        with:
+          name: swift-fuzz-reproducers
+          path: ${{ runner.temp }}/swift-fuzz
+          retention-days: 7
+
+  rust-formatting:
+    name: Rust formatting
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'rust-formatting')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-rust-formatting
+      cancel-in-progress: true
+    defaults:
+      run:
+        working-directory: deckclip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['rust-formatting'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install Rust toolchain (stable + rustfmt)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  rust-clippy:
+    name: Rust Clippy
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'rust-clippy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-rust-clippy
+      cancel-in-progress: true
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_RETRY: "10"
+      RUSTUP_MAX_RETRIES: "10"
+      RUST_BACKTRACE: short
+      # Treat any rustc warning (e.g. dead_code, unused) as an error in CI.
+      RUSTFLAGS: -D warnings
+    defaults:
+      run:
+        working-directory: deckclip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['rust-clippy'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install Rust toolchain (stable + clippy)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: deckclip
+          shared-key: rust-ci
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  rust-build:
+    name: Rust build
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'rust-build')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-rust-build
+      cancel-in-progress: true
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_RETRY: "10"
+      RUSTUP_MAX_RETRIES: "10"
+      RUST_BACKTRACE: short
+      # Treat any rustc warning (e.g. dead_code, unused) as an error in CI.
+      RUSTFLAGS: -D warnings
+    defaults:
+      run:
+        working-directory: deckclip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['rust-build'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: deckclip
+          shared-key: rust-ci
+      - run: cargo build --workspace --all-targets --locked
+
+  rust-tests:
+    name: Rust tests
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'rust-tests')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-rust-tests
+      cancel-in-progress: true
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_RETRY: "10"
+      RUSTUP_MAX_RETRIES: "10"
+      RUST_BACKTRACE: short
+      # Treat any rustc warning (e.g. dead_code, unused) as an error in CI.
+      RUSTFLAGS: -D warnings
+    defaults:
+      run:
+        working-directory: deckclip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['rust-tests'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: deckclip
+          shared-key: rust-ci
+      - run: cargo test --workspace --locked
+
+  deckclip-fuzz:
+    name: DeckClip coverage-guided fuzz
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'deckclip-fuzz')
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event.schedule == '0 17 * * *' && 360 || 20 }}
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-deckclip-fuzz
+      cancel-in-progress: true
+    outputs:
+      finding: ${{ steps.finding.outputs.finding }}
+    env:
+      FUZZ_TOOLCHAIN: nightly-2026-06-17
+      CARGO_FUZZ_VERSION: 0.13.2
+      CARGO_FUZZ_SHA256: b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c
+    defaults:
+      run:
+        working-directory: deckclip
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['deckclip-fuzz'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Install cargo-fuzz and its compiler
+        run: |
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/rust-fuzz/cargo-fuzz/releases/download/$CARGO_FUZZ_VERSION/cargo-fuzz-$CARGO_FUZZ_VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            --output "$RUNNER_TEMP/cargo-fuzz.tar.gz"
+          echo "$CARGO_FUZZ_SHA256  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$HOME/.cargo/bin" cargo-fuzz
+      - name: Fuzz Unicode input layout
+        id: fuzz
+        env:
+          EXTENDED_FUZZ: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          cargo +"$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
+          export CARGO_NET_OFFLINE=true
+          # The published cargo-fuzz would otherwise build for musl, which has no sanitizers.
+          fuzz=(cargo +"$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu input_layout -- -max_len=512 -timeout=5)
+          if [[ "$LONG_FUZZ" == true ]]; then
+            log="$RUNNER_TEMP/deckclip-fuzz.log"
+            echo 'Running libFuzzer for up to 20700 seconds.'
+            status=0
+            "${fuzz[@]}" -max_total_time=20700 > "$log" 2>&1 || status=$?
+            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
+            echo "Nightly fuzzer exit status: $status"
+            if (( status != 0 )); then
+              exit "$status"
+            fi
+          elif [[ "$EXTENDED_FUZZ" == true ]]; then
+            "${fuzz[@]}" -max_total_time=300
+          else
+            "${fuzz[@]}" -seed=12345 -runs=10000
+          fi
+          git diff --exit-code -- fuzz/Cargo.lock
+      - name: Identify nightly fuzz finding
+        id: finding
+        if: failure() && steps.fuzz.outcome == 'failure' && env.LONG_FUZZ == 'true'
+        working-directory: .
+        run: |
+          finding=$(bash verification/fuzz-finding.sh deckclip/fuzz/artifacts/input_layout)
+          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && env.LONG_FUZZ != 'true'
+        with:
+          name: deckclip-fuzz-reproducers
+          path: deckclip/fuzz/artifacts
+          retention-days: 7
+
+  deckclip-mutants:
+    name: DeckClip mutation tests
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.run), 'deckclip-mutants')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}-deckclip-mutants
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: ${{ fromJSON(needs.changes.outputs.inputs)['deckclip-mutants'] }}
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - name: Verify the composer tests catch viable mutations
+        run: verification/mutants.sh "$RUNNER_TEMP/mutants" -j 4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && !cancelled()
+        with:
+          name: deckclip-mutation-results
+          path: ${{ runner.temp }}/mutants
+          retention-days: 7
+
+  report-swift-fuzz:
+    needs: swift-fuzz
+    if: ${{ !cancelled() && needs.swift-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-fuzz-finding.yml
+    with:
+      target: Swift
+      finding: ${{ needs.swift-fuzz.outputs.finding }}
+
+  report-deckclip-fuzz:
+    needs: deckclip-fuzz
+    if: ${{ !cancelled() && needs.deckclip-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/report-fuzz-finding.yml
+    with:
+      target: DeckClip
+      finding: ${{ needs.deckclip-fuzz.outputs.finding }}
+
+  result:
+    name: All needed checks passed
+    if: always() && !cancelled() && needs.changes.result != 'cancelled'
+    needs:
+      - changes
+      - await-app
+      - choice-of-checks
+      - source-layout
+      - release-notes
+      - workflow-lint
+      - workers
+      - proofs
+      - dependency-review
+      - dependency-advisories
+      - app
+      - storage-and-settings
+      - chat-and-sync
+      - deckclip-with-app
+      - unit-tests
+      - ai-providers
+      - sync-engine
+      - sync-models
+      - sync-upstream
+      - swift-fuzz
+      - rust-formatting
+      - rust-clippy
+      - rust-build
+      - rust-tests
+      - deckclip-fuzz
+      - deckclip-mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /scripts/ci/
+            /.github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify local, reused and adopted checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_CHECKS: ${{ needs.changes.outputs.run }}
+          REUSED_CHECKS: ${{ needs.changes.outputs.reused }}
+          ADOPTED_CHECKS: ${{ needs.changes.outputs.adopted }}
+        run: python3 scripts/ci/wait_checks.py --verify-results

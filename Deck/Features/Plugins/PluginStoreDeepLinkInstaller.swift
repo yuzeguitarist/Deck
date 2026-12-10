@@ -151,6 +151,27 @@ final class PluginStoreDeepLinkInstaller {
             throw PluginStoreInstallError.requiresHTTPS
         }
 
+        // Any page can open such a link. A plugin that is not from the store is fetched only when the person agrees.
+        if !PluginStoreSource.isStore(downloadURL) {
+            let source = downloadURL.host ?? rawUrlString
+            let agreed = await MainActor.run {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(
+                    format: NSLocalizedString("要安装插件「%@」吗？", comment: "Plugin install link from outside the store: title, with the plugin's identifier"),
+                    pluginId
+                )
+                alert.informativeText = String(
+                    format: NSLocalizedString("此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。", comment: "Plugin install link from outside the store: message, with the host it comes from"),
+                    source
+                )
+                alert.addButton(withTitle: NSLocalizedString("安装", comment: "Plugin install link from outside the store: confirm"))
+                alert.addButton(withTitle: NSLocalizedString("取消", comment: "Common: Cancel"))
+                return alert.runModal() == .alertFirstButtonReturn
+            }
+            guard agreed else { return }
+        }
+
         let zipURL = try await downloadZip(from: downloadURL)
         defer { try? FileManager.default.removeItem(at: zipURL) }
 

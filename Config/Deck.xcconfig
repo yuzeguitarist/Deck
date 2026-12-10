@@ -1,5 +1,14 @@
 // Build settings shared by the Deck app target.
 
+// iCloud sync. DECK_ICLOUD=YES signs the app with the iCloud entitlements, which needs a
+// provisioning profile for them. Without them the app has no iCloud sync.
+DECK_ICLOUD = NO
+DECK_ENTITLEMENTS_NO =
+DECK_ENTITLEMENTS_YES = Config/Deck-iCloud.entitlements
+CODE_SIGN_ENTITLEMENTS = $(DECK_ENTITLEMENTS_$(DECK_ICLOUD))
+DECK_APS_ENVIRONMENT = production
+DECK_APS_ENVIRONMENT[config=Debug] = development
+
 // Token for the optional diagnostics upload. Empty disables uploads.
 // Set the real value in Config/Secrets.xcconfig (not in git), see Secrets.example.xcconfig.
 DECK_DIAGNOSTICS_UPLOAD_TOKEN =

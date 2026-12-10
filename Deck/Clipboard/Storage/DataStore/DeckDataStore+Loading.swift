@@ -21,6 +21,7 @@ extension DeckDataStore {
     func reinitializeStorage() {
         cancelInFlightTasksForReset()
         sqlManager.reinitialize()
+        NotificationCenter.default.post(name: .historyStorageChanged, object: nil)
         Task {
             await loadInitialData()
         }
@@ -95,98 +96,6 @@ extension DeckDataStore {
 
         let rows = await sqlManager.fetchListPage(filter: filter, limit: limit, cursor: nil)
         return await mapRowsToItems(rows)
-    }
-
-    /// The most recent history item that iOS sync can pull as plain text (same rules as `IOSSyncService.firstPullableItem`).
-    /// SQL filters only by pullable type; whether an item is pullable also depends on the decrypted `searchText`, so keyset pagination pulls batches until a hit or the history is exhausted, so a single `limit` cannot be mistaken for empty.
-    func fetchLatestIOSSyncPullableItem() async -> ClipboardItem? {
-        await Self.fetchLatestIOSSyncPullableItemFromSQL()
-    }
-
-    /// Background pull entry for iOS sync. DB reads still go through the `DeckSQLManager` serial queue; the Row -> ClipboardItem mapping reuses the existing main-actor logic to avoid passing SQLite.Row across actors.
-    static func fetchLatestIOSSyncPullableItemFromSQL() async -> ClipboardItem? {
-        let types: [ClipItemType] = [.text, .code, .url, .color, .richText]
-        let rawTypes = types.map(\.rawValue)
-        let filter = rawTypes.contains(Col.itemType)
-        let batchSize = 500
-        var cursor: DeckSQLManager.RowCursor?
-        let sql = DeckSQLManager.shared
-
-        while !Task.isCancelled {
-            let rows = await sql.fetchListPage(filter: filter, limit: batchSize, cursor: cursor)
-            if rows.isEmpty { break }
-
-            for row in rows {
-                guard !Task.isCancelled else { return nil }
-                guard let item = sql.rowToClipboardItem(row, loadFullData: false) else { continue }
-                if IOSSyncService.isPullableItem(item) {
-                    return item
-                }
-            }
-
-            if rows.count < batchSize { break }
-
-            cursor = sql.cursor(from: rows.last)
-            await Task.yield()
-        }
-
-        return nil
-    }
-
-    /// The most recent history item the unified iOS download entry can pull: text, a single image (restorable bytes), or a single file still on disk.
-    static func fetchLatestIOSSyncUnifiedPullableItemFromSQL() async -> ClipboardItem? {
-        let types: [ClipItemType] = [.text, .code, .url, .color, .richText, .image, .file]
-        let rawTypes = types.map(\.rawValue)
-        let filter = rawTypes.contains(Col.itemType)
-        let batchSize = 500
-        var cursor: DeckSQLManager.RowCursor?
-        let sql = DeckSQLManager.shared
-
-        while !Task.isCancelled {
-            let rows = await sql.fetchListPage(filter: filter, limit: batchSize, cursor: cursor)
-            if rows.isEmpty { break }
-
-            for row in rows {
-                guard !Task.isCancelled else { return nil }
-                guard let item = sql.rowToClipboardItem(row, loadFullData: false) else { continue }
-                if IOSSyncService.isUnifiedPullableItem(item) {
-                    return item
-                }
-            }
-
-            if rows.count < batchSize { break }
-
-            cursor = sql.cursor(from: rows.last)
-            await Task.yield()
-        }
-
-        return nil
-    }
-
-    /// iOS sync push: after the SQL insert finished off the main thread, refresh observable state (does not write to the pasteboard); branch semantics match `insertItem`.
-    func applyIOSSyncInsertAfterSave(savedItem: ClipboardItem, shouldSyncToCloud: Bool) async {
-        applyHistoryCount(await readHistoryCount())
-
-        if DeckViewModel.shared.isSearching {
-            updateRecentItemsCache(with: savedItem)
-            recordPresentationLiveInsert(savedItem)
-            return
-        }
-
-        if !isPanelVisibleOrPresenting {
-            updateRecentItemsCache(with: savedItem)
-            return
-        }
-
-        applyLiveInsert(savedItem)
-
-        if DeckBuildFlags.isCloudSyncCompiledIn,
-           DeckUserDefaults.iCloudSyncEnabled && shouldSyncToCloud,
-           let itemId = savedItem.id, itemId > 0 {
-            Task.detached(priority: .utility) {
-                await CloudSyncService.shared.syncItem(id: itemId)
-            }
-        }
     }
 
     func fetchItem(uniqueId: String, loadFullData: Bool = true) async -> ClipboardItem? {

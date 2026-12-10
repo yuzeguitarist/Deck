@@ -177,6 +177,7 @@ extension DeckSQLManager {
             Task.detached(priority: .utility) {
                 LANReceivedCleanup.cleanupStaleStagingDirectories(storagePath: storageDirForCleanup)
                 LANReceivedCleanup.cleanupExpiredDirectories(storagePath: storageDirForCleanup)
+                await DeckSQLManager.shared.sweepReceivedFiles()
             }
             Task { @MainActor in
                 DeckSQLManager.shared.ensureFTSTrigramIfAvailable()

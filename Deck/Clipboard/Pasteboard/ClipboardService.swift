@@ -42,6 +42,8 @@ final class ClipboardService: @unchecked Sendable {
     let deckPasteboardType = NSPasteboard.PasteboardType("com.deck.source")
     var changeCount: Int
     var lastPastedItem: ClipboardItem?
+    /// Whether the last paste wrote the text of an image instead of the image.
+    var lastPastedAsText = false
     var lastPastedChangeCount: Int?
     var audioPlayer: AVAudioPlayer?
     var pollTimer: DispatchSourceTimer?

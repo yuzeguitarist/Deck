@@ -41,6 +41,8 @@ actor StorageMaintenanceService {
         let blobs: [SnapshotBlob]
         let affectedItemCount: Int
         let snapshotBytes: Int64
+        /// File clips among the deleted rows, whose files from other devices go when the snapshot goes.
+        var receivedClipIDs: [String]?
     }
 
     struct Report: Identifiable, Sendable {

@@ -56,6 +56,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private let dockHideDelay: TimeInterval = -1
     private let dockShowDelay: TimeInterval = 0.10
     private var isClipItemDragLevelRelaxed = false
+    private var pinnedObservers: [NSObjectProtocol] = []
 
     // MARK: - Panel Resize (horizontal mode top-edge drag)
     private var isResizing = false
@@ -103,9 +104,11 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     private func resolvedWindowLevel() -> NSWindow.Level {
         #if DEBUG
-        if Self.isStaged { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
+        if Self.isStaged || MemOptIsolation.isActive { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
         #endif
-        guard DeckUserDefaults.keepPanelAboveOtherApps else { return .normal }
+        guard DeckUserDefaults.keepPanelAboveOtherApps else { return vm.isPanelPinned ? .floating : .normal }
+        // A panel that stays open leaves the menus and drags of other apps above it.
+        if vm.isPanelPinned { return .statusBar }
         return isClipItemDragLevelRelaxed ? .statusBar : .screenSaver
     }
 
@@ -282,7 +285,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
         #endif
         // Keep desktop and full-screen paths consistent to reduce compositor work.
-        win.collectionBehavior = [.fullScreenAuxiliary, .stationary, .moveToActiveSpace]
+        win.collectionBehavior = [.fullScreenAuxiliary, .stationary, vm.isPanelPinned ? .canJoinAllSpaces : .moveToActiveSpace]
     }
 
     private func setDockSuppressed(_ suppressed: Bool) {
@@ -484,6 +487,14 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             return
         }
 
+        // The shortcut brings a panel that stays open back to the keyboard, and closes it from there.
+        if vm.isPanelPinned, let win = window, !win.isKeyWindow || !win.isOnActiveSpace {
+            activateApp()
+            win.makeKeyAndOrderFront(nil)
+            completionHandler?()
+            return
+        }
+
         let shouldPresent = !viewController.isPresented
         if shouldPresent {
             setPresented(true, animated: true, completionHandler)
@@ -515,6 +526,60 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
     
+    /// Closes the panel, or leaves it open if it is pinned, and goes back to the app that a paste is for.
+    func returnToPreviousApp(_ completionHandler: (() -> Void)? = nil) {
+        guard vm.isPanelPinned else {
+            dismissPanelAndRestoreFocus(completionHandler)
+            return
+        }
+        _ = preApp?.activate(options: [.activateAllWindows])
+        completionHandler?()
+    }
+
+    /// The panel stays open while other apps are used, on every Space, until it is closed, unpinned or the Mac is
+    /// locked with Touch ID protection on.
+    func setPinned(_ pinned: Bool) {
+        guard pinned != vm.isPanelPinned else { return }
+        vm.isPanelPinned = pinned
+        applyWindowLevelPreference()
+        PreviewWindowController.shared.applyWindowLevelPreference()
+        updateCollectionBehavior()
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        pinnedObservers.forEach { workspace.removeObserver($0); DistributedNotificationCenter.default().removeObserver($0) }
+        pinnedObservers = []
+        guard pinned else { return }
+        pinnedObservers.append(workspace.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated {
+                guard let app, app != .current else { return }
+                self?.preApp = app
+            }
+        })
+        let close: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard DeckUserDefaults.securityModeEnabled else { return }
+                self?.setPresented(false, animated: false)
+            }
+        }
+        pinnedObservers.append(workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: close))
+        pinnedObservers.append(workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: close))
+        pinnedObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: close
+        ))
+    }
+
+    /// Closes the panel unless it stays open, then goes on.
+    func closeUnlessPinned(_ completionHandler: @escaping () -> Void) {
+        if vm.isPanelPinned {
+            completionHandler()
+        } else {
+            setPresented(false, animated: true, completionHandler)
+        }
+    }
+
     func setProcessingMode(_ processing: Bool) {
         isProcessingData = processing
     }
@@ -564,6 +629,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 showPanel(win: win, animated: animated, completionHandler: completionHandler)
             }
         } else {
+            setPinned(false)
             endClipItemDragWindowLevelRelaxation()
             PreviewWindowController.shared.hide()
             vm.resetTitleEditing()
@@ -671,6 +737,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         vm.suppressSearchFocus(for: 0.15)
         vm.notePanelWillPresent()
         dataStore.notePanelWillPresent()
+        CloudSyncService.shared.refresh()
         discardMarkedTextIfNeeded(in: win)
         win.makeFirstResponder(nil)
 
@@ -756,7 +823,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     private func activateApp() {
         #if DEBUG
-        if Self.isStaged { return }
+        if Self.isStaged || MemOptIsolation.isActive { return }
         #endif
         if #available(macOS 14.0, *) {
             _ = NSRunningApplication.current.activate(options: [.activateAllWindows])
@@ -778,7 +845,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private func startDismissMonitoring() {
         guard globalMouseMonitor == nil else { return }
         #if DEBUG
-        if Self.isStaged { return }
+        if Self.isStaged || MemOptIsolation.isActive { return }
         #endif
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
@@ -832,7 +899,13 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private func handleOutsideClick(at clickPoint: NSPoint) {
         guard let win = window, win.isVisible else { return }
         if isAuthenticating || justAuthenticated { return }
-        if isOverlayActive { return }
+        if TextEditorWindow.shared.isOpen {
+            // A click beside an editor without changes ends the edit and the panel.
+            guard !TextEditorWindow.shared.contains(clickPoint), !visiblePanelFrame(in: win).contains(clickPoint),
+                  !vm.isPanelPinned, TextEditorWindow.shared.closeIfUnchanged() else { return }
+        } else if isOverlayActive || vm.isPanelPinned {
+            return
+        }
         if vm.isShowingDeleteConfirm { return }
 
         guard !visiblePanelFrame(in: win).contains(clickPoint) else { return }
@@ -848,8 +921,12 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
 extension MainWindowController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
+        #if DEBUG
+        // An isolated check runs beside a person who uses the Mac: it decides itself when the panel loses the keyboard.
+        if MemOptIsolation.isActive, notification.object != nil { return }
+        #endif
         if isAuthenticating || justAuthenticated { return }
-        if isOverlayActive { return }
+        if isOverlayActive || vm.isPanelPinned { return }
         if vm.isShowingDeleteConfirm { return }
         // Ignore transient focus switches while opening.
         if isAnimating { return }

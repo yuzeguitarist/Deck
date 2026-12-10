@@ -23,9 +23,8 @@ KNOWN_REFERENCES = {
     "Clipboard/Pasteboard/ClipboardService+SensitiveContent.swift": {"MainWindowController"},
     "Clipboard/Storage/DataStore/DeckDataStore+AppIntents.swift": {"SmartRuleService"},
     "Clipboard/Storage/DataStore/DeckDataStore+GroupSharing.swift": {"DeckViewModel"},
-    "Clipboard/Storage/DataStore/DeckDataStore+Loading.swift": {"CloudSyncService", "DeckViewModel", "IOSSyncService"},
     "Clipboard/Storage/DataStore/DeckDataStore+Mutation.swift": {
-        "CloudSyncService", "DeckViewModel", "OCRService", "RuleAction", "ScriptPluginService", "SmartRuleService",
+        "DeckViewModel", "OCRService", "RuleAction", "ScriptPluginService", "SmartRuleService",
     },
     "Features/Settings/Pages/GeneralSettingsView.swift": {"AppDelegate"},
 }
@@ -47,6 +46,45 @@ NOT_CODE = re.compile(r'(#+)".*?"\1|""".*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*
 DECLARATION = re.compile(
     r"^(?:@\w+(?:\([^)\n]*\))?\s+)*((?:(?!extension\b)[a-z]+(?:\(\w+\))?[ ]+)*?)"
     r"(class|struct|enum|protocol|actor|typealias|extension)\s+([\w.]+)", re.M)
+
+# Settings pages pick values and offer actions through the settings menu rather than system pickers
+# or menus, and every search entry names a row or section on its page.
+SETTINGS_COMPONENTS = re.compile(r"\bSettings(Page|Section|\w*Row|\w*Field)\b")
+SETTINGS_BANNED = (
+    (re.compile(r"\bPicker\s*\("), "Picker"),
+    (re.compile(r"\bMenu\s*[({]"), "Menu"),
+    (re.compile(r"\.contextMenu\b"), "contextMenu"),
+    (re.compile(r"\.pickerStyle\s*\("), "pickerStyle"),
+    (re.compile(r"\.menuStyle\s*\("), "menuStyle"),
+    (re.compile(r"\bNSMenu(Item)?\b"), "NSMenu"),
+    (re.compile(r"\bNSPopUpButton\b"), "NSPopUpButton"),
+    (re.compile(r"\bNSPopover\b"), "NSPopover"),
+)
+SETTINGS_SEARCH_ENTRY = re.compile(
+    r'(?:\.init|SettingsSearchEntry)\(\.(\w+),\s*(?:NSLocalizedString\(|String\(localized:\s*)"((?:\\.|[^"\\])*)"'
+)
+SETTINGS_PAGE_FILES = {
+    "general": ("GeneralSettingsView.swift",),
+    "keyboard": ("KeyboardSettingsView.swift",),
+    "privacy": ("PrivacySettingsView.swift", "SecuritySettingsSections.swift"),
+    "storage": ("StorageSettingsView.swift", "StorageSettingsView+Maintenance.swift"),
+    "about": ("AboutSettingsView.swift",),
+    "aiAssistant": ("AISettingsView.swift",),
+    "smartRules": ("SmartRulesView.swift",),
+    "templateLibrary": ("TemplateLibrarySettingsView.swift",),
+    "cursorAssistant": ("CursorAssistantSettingsView.swift", "CursorAssistantCustomShortcutRecorderView.swift"),
+    "contextAware": ("ContextAwareSettingsView.swift",),
+    "scriptPlugins": ("ScriptPluginsSettingsView.swift",),
+    "cliBridge": ("CLIBridgeSettingsView.swift",),
+    "orbit": ("OrbitSettingsView.swift",),
+    "cloudSync": (
+        "CloudSyncSettingsView.swift",
+        "NearbySyncSettingsSection.swift",
+        "SyncDevicesSettingsSection.swift",
+        "RemoteAISettingsSection.swift",
+    ),
+    "lanSharing": ("LANSharingSettingsView.swift",),
+}
 
 
 def documented(column):
@@ -97,6 +135,48 @@ def check_name(path, declared, problem):
         problem(path, "only extends types; name it Type+Topic.swift")
 
 
+def check_settings(sources_text, problem):
+    """Settings pages avoid system pickers/menus, and every search entry exists on its page."""
+    settings_paths = {}
+    for path, text in sources_text.items():
+        if "Settings" in path.parts or "Settings" in path.name or SETTINGS_COMPONENTS.search(text):
+            settings_paths[path.name] = (path, text)
+
+    if len(settings_paths) <= 30:
+        problem(APP, f"expected more than 30 settings sources, found {len(settings_paths)}")
+        return
+
+    index_entry = settings_paths.get("SettingsSearchIndex.swift")
+    if index_entry is None:
+        problem(APP, "no settings source named SettingsSearchIndex.swift")
+    else:
+        index_path, index_text = index_entry
+        matches = SETTINGS_SEARCH_ENTRY.findall(index_text)
+        if len(matches) <= 50:
+            problem(index_path, f"expected more than 50 settings search entries, found {len(matches)}")
+        for tab, title in matches:
+            files = SETTINGS_PAGE_FILES.get(tab)
+            if not files:
+                problem(index_path, f"no page files for settings tab {tab}")
+                continue
+            missing = [name for name in files if name not in settings_paths]
+            if missing:
+                for name in missing:
+                    problem(index_path, f"no settings source named {name}")
+                continue
+            page = "\n".join(settings_paths[name][1] for name in files)
+            if f'"{title}"' not in page:
+                problem(index_path, f"settings search entry missing on {tab}: {title}")
+
+    for name in sorted(settings_paths):
+        path, text = settings_paths[name]
+        stripped = NOT_CODE.sub(lambda match: "\n" * match.group(0).count("\n"), text)
+        for number, code_part in enumerate(stripped.splitlines(), start=1):
+            for pattern, banned_name in SETTINGS_BANNED:
+                if pattern.search(code_part):
+                    problem(path, f"line {number} uses {banned_name} instead of the settings menu")
+
+
 def main():
     problems = []
 
@@ -109,9 +189,10 @@ def main():
         if count > 1:
             problem(next(path for path in sources if path.name.lower() == name), "shares its name with another file")
 
-    code, home = {}, {}
+    code, home, texts = {}, {}, {}
     for path in sources:
         text = path.read_text(encoding="utf-8")
+        texts[path] = text
         if not text.startswith("// Copyright © "):
             problem(path, "does not start with the copyright line (scripts/add_copyright.py)")
         lines = text.count("\n")
@@ -144,6 +225,8 @@ def main():
                 problem(path, f"uses {name} from Deck/{min(owners)}, a layer {layer} must not depend on")
     for file, name in sorted(unused):
         problem(APP / file, f"no longer uses {name}; remove it from KNOWN_REFERENCES in scripts/check_layout.py")
+
+    check_settings(texts, problem)
 
     for line in problems:
         print(line, file=sys.stderr)

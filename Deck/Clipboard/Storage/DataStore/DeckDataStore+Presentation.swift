@@ -143,7 +143,7 @@ extension DeckDataStore {
         .init(storageGeneration: sqlManager.currentStorageGeneration, encryptedScope: sqlManager.encryptedSearchScope)
     }
 
-    private func retryPreparedPresentation() {
+    func retryPreparedPresentation() {
         let commitWhenReady = preparedCommitWhenReady || preparedCommitArmed
         presentationLiveInserts.removeAll(keepingCapacity: true)
         prepareInitialData(commitWhenReady: commitWhenReady)
@@ -287,12 +287,12 @@ extension DeckDataStore {
     func applyLiveInsert(_ savedItem: ClipboardItem) {
         items.removeAll { $0.uniqueId == savedItem.uniqueId }
         items.insert(savedItem, at: 0)
-        if items.count > Const.pageSize {
+        if items.count > Const.pageSize, !keepsListPosition {
             items = Array(items.prefix(Const.pageSize))
         }
         hasMoreData = hasMoreData || totalCount > items.count || items.count >= Const.pageSize
         hasNewerDataBeforeCurrentWindow = false
-        lastChangeType = .reset
+        lastChangeType = keepsListPosition ? .update : .reset
         updateRecentItemsCache(with: savedItem)
         recordPresentationLiveInsert(savedItem)
     }

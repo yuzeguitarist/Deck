@@ -9,7 +9,7 @@ final class TemporaryFileManager {
 
     private let queue = DispatchQueue(label: "com.deck.tempfiles", qos: .utility)
     private let baseURL: URL
-    private let cleanupDelay: TimeInterval = 60 * 60
+    /// The clipboard may hold the files until then, and an app they were dragged to may still read them.
     private let maxAge: TimeInterval = 24 * 60 * 60
 
     private init() {
@@ -64,7 +64,7 @@ final class TemporaryFileManager {
 
     private func scheduleCleanup(for fileURL: URL) {
         let directoryURL = fileURL.deletingLastPathComponent()
-        queue.asyncAfter(deadline: .now() + cleanupDelay) {
+        queue.asyncAfter(deadline: .now() + maxAge) {
             try? FileManager.default.removeItem(at: directoryURL)
         }
     }

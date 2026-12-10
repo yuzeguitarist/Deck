@@ -1,117 +1,220 @@
-# Security Policy | 安全政策
+# Deck Security Policy
 
-[跳转到中文](#中文版)
+Version 2.0. Effective 10 December 2026.
 
-## Supported Versions
+This policy explains how to report a security vulnerability in Deck, the Deck Services and the Website,
+what rules apply to security research, and how Deck protects data. It is published by Yuze Pan (the
+"**Licensor**").
 
-| Version | Supported |
-| --- | --- |
-| All versions | Yes |
+## 1. Definitions
 
-## Reporting a Vulnerability
+"**Deck**" means the Deck application for macOS and the DeckClip command-line tool and MCP server.
 
-Use [GitHub's Report a vulnerability form](https://github.com/yuzeguitarist/Deck/security/advisories/new)
-to submit a private report to the Deck maintainers. You can also find the form
-under **Security → Advisories → Report a vulnerability**. If you cannot use
-GitHub, email [security@deckclip.app](mailto:security@deckclip.app).
+"**Deck Services**" means the online services that the Licensor operates for Deck and maintains in this
+repository: the update service and the diagnostics service.
 
-### Please do not
+"**Official Build**" means a compiled version of Deck that the Licensor publishes through an Official
+Channel, without any change.
 
-- Open a public GitHub issue for security reports.
-- Disclose the issue publicly before a fix is released.
-- Attempt to exploit the issue.
+"**Official Channel**" means a distribution channel that the Licensor operates or has designated as
+official on <https://deckclip.app>, including the Website, the releases page of
+<https://github.com/yuzeguitarist/Deck>, and Homebrew packages that install an Official Build from one
+of those locations.
 
-### Please do
+"**Website**" means the public pages at <https://deckclip.app> and the forms and the plugin catalog
+offered there.
 
-- Identify the affected Deck version, component, and platform.
-- Describe the issue, the steps needed to reproduce it, and its potential impact.
-  Include a suggested fix if you have one.
-- Remove personal data and secrets from any attachments.
+## 2. Supported versions
 
-### What to expect
+2.1 Security fixes are made in the latest Official Build and released in a new Official Build. Fixes
+are not promised for earlier builds or for builds that anyone else compiled.
 
-1. **Acknowledgment**: We confirm receipt within 48 hours.
-2. **Assessment**: We evaluate impact and severity.
-3. **Fix**: We develop and test a patch.
-4. **Release**: We ship a fixed version.
-5. **Disclosure**: After release, we may publicly acknowledge the report and credit you (if you want).
+2.2 Reports about an earlier build are welcome when the problem may also affect the latest one.
 
-### In Scope
+## 3. Scope
 
-- Deck macOS application and the DeckClip CLI and MCP server
-- Deck-operated diagnostics and update services maintained in this repository
-- Data handling and storage mechanisms
+3.1 This policy covers vulnerabilities in:
 
-### Out of Scope
+(a) Deck, including the software of the Licensor that an Official Build contains;
 
-- Social engineering attacks
-- Physical attacks
-- Denial-of-service attacks
-- Vulnerabilities in third-party dependencies (please report to the dependency maintainer)
+(b) the Deck Services;
 
-## Security Best Practices for Users
+(c) the Website and the services behind it that the Licensor operates; and
 
-1. Download Deck only from official sources (GitHub Releases or our official website).
-2. Verify SHA256 checksums before installation.
-3. Keep Deck updated to the latest version.
-4. Grant only the permissions Deck actually needs.
+(d) the way Deck stores, encrypts, authenticates, syncs, shares, updates and runs plugins.
 
----
+3.2 The following are outside this policy:
 
-# 中文版
+(a) services and platforms that the Licensor does not operate, including GitHub, Cloudflare, Vercel,
+Apple iCloud, AI model providers and web search providers. If a weakness in one of them affects Deck,
+you may report that effect here;
 
-## 支持版本
+(b) plugins, scripts, MCP clients and other extensions that the Licensor did not write;
 
-| 版本 | 支持状态 |
-| --- | --- |
-| 所有版本 | 支持 |
+(c) vulnerabilities in components made by others that have no demonstrated effect on Deck, which
+should go to their maintainers;
 
-## 报告漏洞
+(d) denial of service, flooding and spam;
 
-请使用 [GitHub 的 Report a vulnerability 表单](https://github.com/yuzeguitarist/Deck/security/advisories/new)
-向 Deck 维护者私下报告漏洞。你也可从仓库的 **Security → Advisories → Report a vulnerability**
-打开表单。如果无法使用 GitHub，请发送邮件至 [security@deckclip.app](mailto:security@deckclip.app)。
+(e) social engineering, phishing and physical attacks; and
 
-### 请勿
+(f) output of automated scanners without a demonstrated effect on security.
 
-- 通过公开 GitHub Issue 提交安全漏洞
-- 在修复发布前公开披露漏洞
-- 主动利用漏洞进行测试或攻击
+## 4. Reporting a vulnerability
 
-### 请这样做
+4.1 Report privately, through either of these channels:
 
-- 说明受影响的 Deck 版本、组件和平台。
-- 描述问题、复现条件和潜在影响。如已有修复建议，也可一并提交。
-- 提交附件前请移除个人信息和密钥。
+(a) [GitHub's "Report a vulnerability" form](https://github.com/yuzeguitarist/Deck/security/advisories/new),
+also found in the repository under **Security › Advisories › Report a vulnerability**; or
 
-### 处理流程
+(b) e-mail to <security@deckclip.app>.
 
-1. **确认收件**：48 小时内确认收到报告
-2. **风险评估**：评估影响范围和严重程度
-3. **修复验证**：开发并测试修复方案
-4. **发布修复**：发布包含修复的版本
-5. **公开披露**：在修复发布后，酌情公开说明并感谢报告者（如其愿意）
+4.2 Do not report a vulnerability in a public issue, pull request or discussion, or through the
+Website's feedback form, which creates a public issue.
 
-### 适用范围
+4.3 Please include:
 
-- Deck macOS 应用、DeckClip CLI 和 MCP 服务器
-- 本仓库维护、由 Deck 运营的诊断和更新服务
-- 数据处理和存储机制
+(a) the component, the version of Deck, the version of macOS and the type of processor;
 
-### 不在范围
+(b) what the problem is, how to reproduce it, and what an attacker could do with it;
 
-- 社会工程攻击
-- 物理攻击
-- 拒绝服务（DoS）攻击
-- 第三方依赖项的漏洞（请直接联系对应维护者）
+(c) a proof of concept or a suggested fix, if you have one; and
 
-### 用户安全最佳实践
+(d) whether and how you would like to be credited.
 
-1. 仅从官方渠道（GitHub Releases 或官网）下载 Deck。
-2. 安装前验证 SHA256 校验和。
-3. 保持 Deck 为最新版本。
-4. 只授予 Deck 所需的权限。
+4.4 Remove passwords, keys, tokens, private files and personal information from logs, screenshots and
+attachments before you send them.
 
----
+## 5. What to expect
 
-感谢你帮助我们一起保护 Deck 和用户的安全。
+5.1 The Licensor aims to acknowledge a report within 48 hours, then assesses it, develops and tests a
+fix according to its severity, and releases the fix in a new Official Build or deploys it to the
+service or the Website concerned. These are aims, not commitments.
+
+5.2 Do not disclose a vulnerability publicly before a fix is released or deployed. The Licensor will
+agree a date for disclosure with you.
+
+5.3 After that, the Licensor may describe the vulnerability publicly and, if you agree, credit you.
+
+5.4 Nothing in this policy prevents you or the Licensor from making a report that the law requires or
+protects.
+
+## 6. Rules for research
+
+When you look for vulnerabilities under this policy:
+
+(a) test Deck on devices that you own or are allowed to use, with your own data;
+
+(b) do not test the Deck Services or the Website in any way that goes beyond looking at how they
+respond to your own ordinary requests with your own data, unless the Licensor has agreed in writing;
+
+(c) do not access, change, copy or delete anyone else's data;
+
+(d) do not disrupt, slow down or overload the Deck Services, the Website or anyone else's service;
+
+(e) do not test services that the Licensor does not operate without their operators' permission;
+
+(f) if you come across someone else's data, credentials or access, stop, tell <security@deckclip.app>
+at once, and delete what you obtained unless the law requires you to keep it; and
+
+(g) keep the details confidential as Section 5.2 requires.
+
+## 7. Safe harbor
+
+7.1 If you research and report in good faith and within Section 6, the Licensor treats your research as
+permitted under the [Deck License](LICENSE.md), the
+[Deck End User License Agreement](legal/EULA.md) and the [Website Terms of Use](legal/TERMS.md), to the
+extent that those documents are the Licensor's to enforce, and will not bring a claim against you for
+that research.
+
+7.2 **This safe harbor covers only the Licensor's own rights and systems. The Licensor cannot give
+permission on behalf of anyone else, including GitHub, Cloudflare, Vercel, Apple and AI model
+providers, and cannot bind any authority or change any law. You are responsible for complying with the
+law and with the terms of other people's services. This Section 7 does not limit a report or
+cooperation that the law requires of the Licensor.**
+
+## 8. No bounty
+
+The Licensor offers no reward or other payment for reports.
+
+## 9. How Deck protects data
+
+9.1 **History.** Deck stores your clipboard history on your Mac, by default in
+`~/Library/Application Support/Deck`, or in the storage folder that you choose. It does not encrypt the history unless you turn on Biometric
+Protection, which is off by default. With Biometric Protection on:
+
+(a) Deck encrypts the content of history items, the files in the `Blobs` folder and, in versions of Deck
+that offer sync, the document bodies of the local sync copy with AES-GCM and a 256-bit key kept in the
+macOS Keychain; and
+
+(b) Deck asks macOS to authenticate you with Touch ID, or with your password where biometrics are not
+available, before it opens the panel and before other protected operations. After a successful check it
+does not ask again for five minutes, unless you set it to ask every time.
+
+Deck encrypts the memories and notes of its AI features separately, with another key in the Keychain.
+
+9.2 **What Deck does not encrypt.** Even with Biometric Protection on, Deck does not encrypt:
+
+(a) some details of each history item: its type, its time, its size, an identifier derived from its
+content, its tag, the location of its file and the location of the app that it came from;
+
+(b) files received from other devices, which are kept as they came, as files copied in Finder are: those
+of sync, in versions of Deck that offer it, in the `Received` folder of the storage folder, and those of
+LAN sharing in its `LANReceived` folder, which Deck clears after about 30 days;
+
+(c) AI conversations, the ChatGPT sign-in file, which has owner-only file permissions, logs,
+which Deck clears after about seven days, installed plugins, downloaded updates, settings, exports that
+you make, and backups made before you turned Biometric Protection on.
+
+FileVault protects all of these at rest on a volume where it is turned on.
+
+9.3 **Sharing.**
+
+(a) When you connect over LAN by entering an address, Deck sends items to that address over TCP without
+TLS. It encrypts the content of an item while Biometric Protection is on. Otherwise the content travels
+unencrypted.
+
+(b) macOS encrypts the connection to a device found on the network. After the devices have verified
+each other, Deck can also encrypt the content of items other than files. The search text that
+accompanies an item can contain the whole text that was copied. That text, files and the other details
+that accompany an item rely on the encryption of the connection by macOS.
+
+(c) AI features, link previews, sync (in versions of Deck that offer it), plugins that you allowed to
+use the network, and MCP clients can send data from your Mac, as the [Privacy Policy](legal/PRIVACY.md)
+describes.
+
+9.4 No independent security audit of Deck has been published.
+
+## 10. Advice for users
+
+10.1 Get Deck only from an Official Channel: <https://deckclip.app>, the
+[releases page](https://github.com/yuzeguitarist/Deck/releases) or Homebrew
+(`brew install --cask yuzeguitarist-deck`).
+
+10.2 To check a downloaded disk image, compare its SHA-256 checksum with the `SHA256SUMS` file of the
+same release. With its default settings, macOS checks the Developer ID signature and the notarization
+when you first open a downloaded app.
+
+10.3 Keep Deck up to date.
+
+10.4 Turn on FileVault. Turn on Biometric Protection if your history may contain sensitive data. Add
+password managers and other sensitive apps to Ignored Apps. Do not use Deck as a password manager.
+
+10.5 Give Deck, AI tools, MCP clients and plugins only the permissions that they need, and install only
+plugins that you trust.
+
+## 11. General
+
+11.1 This policy creates no warranty and no obligation to fix a defect or to maintain Deck. It does not
+change the Deck License, the Deck End User License Agreement or the Website Terms of Use. A patch that
+you send for inclusion in the repository is a contribution under the
+[Contributor License Agreement](legal/CLA.md).
+
+11.2 The [Privacy Policy](legal/PRIVACY.md) applies to personal information in a report.
+
+11.3 The Licensor may change this policy by publishing a new version in the repository.
+
+11.4 This policy is written in English. If a translation differs from the English text, the English
+text applies to the extent permitted by applicable law.
+
+11.5 Security reports: <security@deckclip.app>. Legal questions: <legal@deckclip.app>.

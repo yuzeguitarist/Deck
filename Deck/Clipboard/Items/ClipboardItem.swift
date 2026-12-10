@@ -634,6 +634,10 @@ final class ClipboardItem: Identifiable, Equatable {
         timestamp = Int64(Date().timeIntervalSince1970)
     }
 
+    func updateTimestamp(to newTimestamp: Int64) {
+        timestamp = newTimestamp
+    }
+
     func loadHistoryImageThumbnail(fitting pixelBounds: CGSize, prefersOriginal: Bool = false) async -> HistoryImageThumbnail? {
         guard !Task.isCancelled else { return nil }
         // A large original was decoded for this size before.

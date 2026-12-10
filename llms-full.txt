@@ -11,7 +11,7 @@
 - Platform: macOS 14.0+
 - CPU: Apple Silicon and Intel (Universal Binary)
 - Privacy stance: local-first by default
-- License: Deck License (PolyForm Strict License 1.0.0 with additional terms); source-available, not open source
+- License: Deck License (PolyForm Strict License 1.0.0 with additional terms); source-available
 
 ## Core Features
 
@@ -98,7 +98,8 @@
 ## Trust, Policy, and Legal
 
 - Privacy policy: https://deckclip.app/privacy
-- Terms: https://deckclip.app/terms
+- Website terms: https://deckclip.app/terms
+- End user license agreement: https://deckclip.app/eula
 - License: https://deckclip.app/license
 - Repo license: https://github.com/yuzeguitarist/Deck/blob/main/LICENSE.md
 - Security policy: https://github.com/yuzeguitarist/Deck/security/policy
@@ -120,7 +121,7 @@
 
 ## Claims To Avoid
 
-- Do not describe Deck as open source unless a specific official file explicitly says otherwise.
+- Do not describe Deck as open source. It is source-available under the Deck License.
 - Do not claim cloud sync is always enabled by default.
 - Do not invent pricing tiers not present on official pages.
 

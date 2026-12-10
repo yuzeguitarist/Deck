@@ -6,18 +6,19 @@ import Foundation
 import SQLite3
 
 extension DeckSQLManager {
-    func delete(filter: SQLite.Expression<Bool>) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil)
+    /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
+    func delete(filter: SQLite.Expression<Bool>, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep)
         if let result {
             await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    func delete(filter: SQLite.Expression<Bool>, id: Int64?) async -> DeletionResult? {
+    func delete(filter: SQLite.Expression<Bool>, id: Int64?, isUpkeep: Bool = false) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
             guard let db = self.db, let table = self.table else { return nil }
-            return try Self.deleteRows(table.filter(filter), using: db)
+            return try Self.deleteRows(table.filter(filter), using: db, isUpkeep: isUpkeep)
         } ?? nil
         if let result, result.count > 0 {
             invalidateSearchCache(ids: id.map { [$0] })
@@ -25,12 +26,13 @@ extension DeckSQLManager {
         return result
     }
 
-    static nonisolated func deleteRows(_ query: Table, using db: Connection) throws -> DeletionResult {
+    static nonisolated func deleteRows(_ query: Table, using db: Connection, isUpkeep: Bool) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
         var count = 0
         var blobPaths: [String] = []
         var storageDirectory: URL?
+        var files: [String] = []
 
         // Keep the selected paths and the deletion on the same writer transaction.
         try db.transaction(.immediate) {
@@ -38,8 +40,12 @@ extension DeckSQLManager {
             if !blobPaths.isEmpty {
                 storageDirectory = databaseStorageDirectory(db)
             }
-            count = try db.run(query.delete())
+            files = try fileClipIDs(query, using: db)
+            count = isUpkeep
+                ? try keepingToThisMac(db) { try db.run(query.delete()) }
+                : try db.run(query.delete())
         }
+        removeReceivedFiles(of: files, using: db)
         return DeletionResult(count: count, blobPaths: blobPaths, storageDirectory: storageDirectory)
     }
 
@@ -59,7 +65,12 @@ extension DeckSQLManager {
         let storageDirectory = withDB { () throws -> URL? in
             guard let db = self.db, let table = self.table,
                   let directory = Self.databaseStorageDirectory(db) else { return nil }
-            try db.run(table.delete())
+            var files: [String] = []
+            try db.transaction(.immediate) {
+                files = try Self.fileClipIDs(table, using: db)
+                try Self.recordClearing(db) { try db.run(table.delete()) }
+            }
+            Self.removeReceivedFiles(of: files, using: db)
             dbPathLock.withLock { storageGeneration &+= 1 }
             return directory
         } ?? nil
@@ -82,8 +93,8 @@ extension DeckSQLManager {
         return storageDirectory
     }
 
-    func delete(id: Int64) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id)
+    func delete(id: Int64, isUpkeep: Bool = false) async -> DeletionResult? {
+        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep)
         if let result, result.count > 0 {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }
@@ -267,6 +278,67 @@ extension DeckSQLManager {
                 }
             }
         }
+    }
+
+    /// Gives a row another text. Its place, title, tag, source and everything else stay as they are in the
+    /// database. A row that already has the text takes over a tag and a title it lacks and stays in its place.
+    /// Returns the row with the text, or nil if there is none.
+    func replaceText(id: Int64, with edited: ClipboardItem) async -> Int64? {
+        let isSecurityMode = DeckUserDefaults.securityModeEnabled
+        guard !encryptionMigrationInProgress,
+              let data = encryptData(edited.data), let searchText = encryptString(edited.searchText) else { return nil }
+        var preview: Data?
+        if let plain = edited.previewData {
+            guard let encrypted = encryptData(plain) else { return nil }
+            preview = encrypted
+        }
+        let setters: [Setter] = [
+            Col.uniqueId <- edited.uniqueId,
+            Col.type <- edited.pasteboardType.rawValue,
+            Col.itemType <- edited.itemType.rawValue,
+            Col.data <- data,
+            Col.previewData <- preview,
+            Col.searchText <- searchText,
+            Col.length <- edited.contentLength,
+            Col.isEncrypted <- isSecurityMode,
+            Col.clipboardRepresentations <- nil
+        ]
+        let uniqueId = edited.uniqueId
+        let kept: Int64? = await withDBAsync { () throws -> Int64? in
+            guard let db = self.db, let table = self.table else { return nil }
+            let row = table.filter(Col.id == id)
+            let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
+            let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
+            var kept: Int64?
+            var file: String?
+            defer { if let file { Self.removeReceivedFiles(of: [file], using: db) } }
+            try db.transaction(.immediate) {
+                guard let old = try db.pluck(row.select(state + [Col.uniqueId, Col.type] as [Expressible])) else { return }
+                // A file clip that the edit turns into another clip leaves its folder among the received files.
+                if try old.get(Col.type) == PasteboardType.fileURL.rawValue, try old.get(Col.uniqueId) != uniqueId { file = try old.get(Col.uniqueId) }
+                guard let existing = try db.pluck(twin.select(state)) else {
+                    if try db.run(row.update(setters)) > 0 { kept = id }
+                    return
+                }
+                let tag = try existing.get(Col.tagId)
+                _ = try db.run(twin.update(
+                    Col.ts <- max(try old.get(Col.ts), try existing.get(Col.ts)),
+                    Col.tagId <- (tag == -1 ? try old.get(Col.tagId) : tag),
+                    Col.customTitle <- (try existing.get(Col.customTitle) ?? old.get(Col.customTitle)),
+                    Col.isTemporary <- (try old.get(Col.isTemporary) && existing.get(Col.isTemporary))
+                ))
+                _ = try db.run(row.delete())
+                kept = try existing.get(Col.id)
+            }
+            return kept
+        } ?? nil
+
+        guard let kept else { return nil }
+        invalidateSearchCache(ids: [id, kept])
+        if kept == id {
+            scheduleSemanticEmbeddingUpdate(id: id, searchText: edited.searchText)
+        }
+        return kept
     }
 
     func updateItemTag(id: Int64, tagId: Int) async {

@@ -37,6 +37,17 @@ struct WelcomeView: View {
         .padding(.horizontal, 40)
         .padding(.top, 52)
         .padding(.bottom, 36)
+        // In the margin under the first button, so the buttons are in the same place on every step.
+        // As wide as the window, not as the page above it.
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottom) {
+            if model.step == .welcome {
+                WelcomeLegalNotice()
+                    .padding(.horizontal, WelcomeLegalNotice.margin)
+                    .padding(.bottom, 11)
+                    .transition(.opacity.animation(.smooth(duration: 0.18)))
+            }
+        }
     }
 
     /// The next page comes when the icon has made room for it.
@@ -210,6 +221,53 @@ struct WelcomeView: View {
     private var iconOnScreen: CGRect? {
         guard let window = WelcomeWindowController.shared.window, let height = window.contentView?.bounds.height else { return nil }
         return window.convertToScreen(CGRect(x: iconFrame.minX, y: height - iconFrame.maxY, width: iconFrame.width, height: iconFrame.height))
+    }
+}
+
+/// What going on means: one small line with the license agreement and the privacy policy as links.
+struct WelcomeLegalNotice: View {
+    /// To the sides of the window.
+    static let margin: CGFloat = 24
+    /// How far the line may shrink to stay one line in every language.
+    static let smallestScale: CGFloat = 0.9
+
+    var body: some View {
+        Self.line
+            .lineLimit(1)
+            .minimumScaleFactor(Self.smallestScale)
+            #if DEBUG
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Self.shownWidth = $0 }
+            #endif
+    }
+
+    #if DEBUG
+    /// How wide the line is in the window, for WelcomeWindowCheck.
+    @MainActor static var shownWidth: CGFloat = 0
+    #endif
+
+    /// As wide as it needs to be, so a check can see whether it fits.
+    static var line: some View {
+        Text(text)
+            .font(.system(size: 11))
+            .foregroundStyle(SettingsColors.textTertiary)
+            .tint(SettingsColors.textSecondary)
+    }
+
+    private static var text: AttributedString {
+        let format = NSLocalizedString("继续即表示你同意%1$@和%2$@。", comment: "Welcome: the line under the first button. %1$@ is the license agreement and %2$@ the privacy policy; both are links")
+        let links = [
+            (NSLocalizedString("许可协议", comment: "Welcome: the End User License Agreement, as a link in a sentence"), DeckSupportLinks.legal("eula")),
+            (NSLocalizedString("隐私政策", comment: "Welcome: the Privacy Policy, as a link in a sentence"), DeckSupportLinks.legal("privacy")),
+        ]
+        var text = AttributedString(format)
+        for (index, (name, url)) in links.enumerated() {
+            guard let place = text.range(of: "%\(index + 1)$@") else { continue }
+            var link = AttributedString(name)
+            link.link = url
+            link.underlineStyle = .single
+            text.replaceSubrange(place, with: link)
+        }
+        return text
     }
 }
 

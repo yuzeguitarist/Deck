@@ -40,8 +40,9 @@ needed only when the words change.
 
 ## Rights
 
-- Deck's name, icon and logo are covered by the [Deck License](../LICENSE.md). The press may
-  use the files in `icon/`, `logo/` and `screenshots/` unchanged to write about Deck.
+- The [Deck Trademark Policy](../legal/TRADEMARKS.md) sets out how Deck's name, icon and logo may be
+  used. The press may use the files in `icon/`, `logo/` and `screenshots/` to report on Deck, as
+  Section 2(d) of that policy describes.
 - `sources/alaskan-coast-range.jpg` is
   [Alaskan Coast Range](https://americanart.si.edu/artwork/alaskan-coast-range-2058) by Albert
   Bierstadt, about 1889, Smithsonian American Art Museum. It is in the public domain.

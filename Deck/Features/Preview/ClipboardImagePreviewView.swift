@@ -45,6 +45,7 @@ struct ClipboardImagePreviewView: View {
                                 .resizable()
                                 .interpolation(.high)
                                 .antialiased(true)
+                                .overlay { ImageTextSelection(itemID: item.uniqueId, image: cgImage) }
                                 .frame(
                                     width: displayedImageSize(in: geo.size).width,
                                     height: displayedImageSize(in: geo.size).height

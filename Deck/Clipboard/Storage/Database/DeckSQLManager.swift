@@ -289,6 +289,8 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     ///   writer DB queue.
     nonisolated(unsafe) var pendingUniqueIdBackfill: [Int64: String] = [:]
     nonisolated(unsafe) var readPathMetadataBackfillScheduled = false
+    /// Hears of every change that sync has to pass on. Nil while sync is off. Access only on dbQueue.
+    nonisolated(unsafe) var syncRecorder: (@Sendable () -> Void)?
     private var hasConfiguredSensitiveCacheObservation = false
 
     /// Singleton init; sets up queue detection.

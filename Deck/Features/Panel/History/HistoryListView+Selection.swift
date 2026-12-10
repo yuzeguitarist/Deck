@@ -11,6 +11,13 @@ extension HistoryListView {
             vm.focusArea = .history
         }
 
+        let modifiers = (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).intersection([.command, .shift, .option, .control])
+        if modifiers == .command || modifiers == .shift {
+            interaction.lastTapId = nil
+            extendSelection(to: item, asRange: modifiers == .shift)
+            return
+        }
+
         let now = ProcessInfo.processInfo.systemUptime
         let isDoubleTap = interaction.lastTapId == item.id &&
             now - interaction.lastTapTime <= doubleTapInterval
@@ -18,12 +25,19 @@ extension HistoryListView {
         if isDoubleTap {
             interaction.scrollTask?.cancel()
             interaction.pendingSelectionScrollDelay = nil
-            vm.pasteItem(item)
+            // The first of the two clicks has ended the selection.
+            if let id = item.id, interaction.marksBeforeTap.contains(id) {
+                vm.markedItemIDs = interaction.marksBeforeTap
+            }
+            vm.pasteSelection(around: item)
             interaction.lastTapId = nil
             interaction.lastTapTime = 0
             return
         }
 
+        interaction.marksBeforeTap = vm.markedItemIDs
+        clearMarks()
+        interaction.isSelectionAutomatic = false
         interaction.pendingSelectionScrollDelay = doubleTapInterval
         
         if selectedId != item.id {
@@ -40,10 +54,69 @@ extension HistoryListView {
         interaction.lastTapTime = now
     }
 
+    // MARK: - Several items
+
+    /// Adds or removes one item, or selects everything from the last chosen item to this one.
+    func extendSelection(to item: ClipboardItem, asRange: Bool, scrolls: Bool = false) {
+        guard let id = item.id else { return }
+        let current = selectedId.flatMap { $0 }
+        var marked = vm.markedItemIDs
+        if marked.isEmpty, let current, asRange || !interaction.isSelectionAutomatic {
+            marked = [current]
+            interaction.markAnchor = current
+            interaction.marksBeforeAnchor = []
+        }
+
+        if asRange {
+            let ids = displayItems.compactMap(\.id)
+            guard let anchor = interaction.markAnchor, let start = ids.firstIndex(of: anchor), let end = ids.firstIndex(of: id) else { return }
+            let range = start <= end ? Array(ids[start...end]) : ids[end...start].reversed()
+            marked = interaction.marksBeforeAnchor.filter { !range.contains($0) } + range
+        } else {
+            if let index = marked.firstIndex(of: id) {
+                marked.remove(at: index)
+            } else {
+                marked.append(id)
+            }
+            interaction.markAnchor = marked.last ?? id
+            interaction.marksBeforeAnchor = Array(marked.dropLast())
+        }
+
+        interaction.isSelectionAutomatic = false
+        vm.markedItemIDs = marked.count > 1 ? marked : []
+        let target = asRange ? id : marked.last ?? id
+        if selectedId != target {
+            interaction.suppressNextSelectionScroll = !scrolls
+            selectedId = target
+        }
+    }
+
+    func selectAllItems() {
+        let ids = displayItems.compactMap(\.id)
+        guard ids.count > 1 else { return }
+        interaction.markAnchor = ids.first
+        interaction.marksBeforeAnchor = []
+        interaction.isSelectionAutomatic = false
+        vm.markedItemIDs = ids
+    }
+
+    func clearMarks() {
+        interaction.markAnchor = nil
+        interaction.marksBeforeAnchor = []
+        if !vm.markedItemIDs.isEmpty {
+            vm.markedItemIDs = []
+        }
+    }
+
+    func isItemSelected(_ item: ClipboardItem) -> Bool {
+        selectedId == item.id || item.id.map(vm.markedItemIDs.contains) ?? false
+    }
+
     func resetInitialSelection(force: Bool = false) {
         if !force, selectedId != nil {
             return
         }
+        interaction.isSelectionAutomatic = true
 
         if let firstId = displayItems.first?.id {
             if selectedId != firstId {
@@ -123,7 +196,7 @@ extension HistoryListView {
             NSSound.beep()
             return nil
         }
-        vm.copyItem(item)
+        vm.copySelection(around: item)
         dataStore.moveItemToFirst(item)
         selectedId = item.id
         return nil

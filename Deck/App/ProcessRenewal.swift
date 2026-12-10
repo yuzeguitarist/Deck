@@ -111,13 +111,14 @@ final class ProcessRenewal {
         if ClipboardService.shared.isPaused { return "recording is paused" }
         if ClipboardService.shared.isCheckingForChanges { return "a copy is being recorded" }
         if !UnfinishedWork.isEmpty { return "something is still being saved" }
-        if OCRService.shared.isBusy { return "text is being recognized" }
+        if OCRService.shared.isBusy || OCRBacklog.shared.isRunning { return "text is being recognized" }
         if DeckSQLManager.shared.encryptionMigrationInProgress { return "the history is being encrypted or decrypted" }
         if ClipboardMigration.shared.isImporting { return "another clipboard app's history is being imported" }
         if UpdateService.shared.isBusy { return "an update is under way" }
         if MultipeerService.shared.isExchanging { return "something is being shared with another Mac" }
         if DirectConnectService.shared.streamStore.hasActiveStreams { return "something is being received from another Mac" }
-        if IOSSyncService.shared.hasActiveConnections { return "an iPhone is connected" }
+        if CloudSyncService.shared.isBusy { return "sync is under way" }
+        if RemoteAIService.shared.hasActiveTurns { return "answering a question from another device" }
         if DeckClipSocketService.shared.hasConnections { return "deckclip is connected" }
         // A new process would ask for Touch ID or the password again, and may read a locked keychain.
         if DeckUserDefaults.securityModeEnabled { return "security mode is on" }

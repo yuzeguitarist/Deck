@@ -26,6 +26,15 @@ function request(path, headers = {}) {
   return worker.fetch(new Request(origin + path, { headers }), env, {});
 }
 
+test("only reading requests are answered", async (t) => {
+  const fetch = installBindings(t, async () => assert.fail("asked GitHub"));
+  for (const [method, status] of [["GET", 200], ["HEAD", 200], ["POST", 405], ["DELETE", 405]]) {
+    const response = await worker.fetch(new Request(origin + "/healthz", { method }), env, {});
+    assert.equal(response.status, status, method);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("release hash selects the configured asset and preserves its release identity", async (t) => {
   const sha = "0123456789abcdef".repeat(4);
   const fetch = installBindings(t, async (url) => {
@@ -80,4 +89,73 @@ test("conditional latest release refresh retains the ETag and sends no body", as
   const internalHeaders = [...unchanged.headers.keys()].filter((name) => name.startsWith("x-deck-cache-"));
   assert.deepEqual(internalHeaders, []);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+function limiterStorage(initial = {}) {
+  const entries = new Map(Object.entries(initial));
+  let alarm = null;
+  const storage = {
+    async get(key) { return entries.get(key); },
+    async put(key, value, options) {
+      assert.equal(options, undefined);
+      entries.set(key, value);
+    },
+    async transaction(run) { return run(storage); },
+    async list({ prefix }) { return new Map([...entries].filter(([key]) => key.startsWith(prefix))); },
+    async delete(keys) {
+      assert.ok(keys.length <= 128);
+      for (const key of keys) entries.delete(key);
+    },
+    async getAlarm() { return alarm; },
+    async setAlarm(time) { alarm = time; },
+  };
+  return { storage, entries, alarm: () => alarm };
+}
+
+// 16:00 UTC is midnight in Beijing, where the proxy's day ends.
+const midnight = Date.UTC(2026, 0, 1, 16);
+const count = (limiter, ip, more = {}) => limiter.fetch(new Request("https://rate-limiter/check", {
+  method: "POST",
+  body: JSON.stringify({ ip, bucket: "dmg", max: 5, ...more }),
+}));
+
+test("the counts of past days are deleted when a day ends", async (t) => {
+  const { RateLimiter } = await import("./index.js");
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1000 });
+  const stale = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`d:2020-01-01:dmg:198.51.100.${i}`, 1]));
+  const { storage, entries, alarm } = limiterStorage(stale);
+  const limiter = new RateLimiter({ storage }, {});
+
+  const response = await count(limiter, "203.0.113.7");
+  assert.deepEqual(await response.json(), { allowed: true, remaining: 4, limit: 5, reset: midnight / 1000 });
+  assert.equal(alarm(), midnight);
+
+  await limiter.alarm();
+  assert.deepEqual([...entries.keys()], ["d:2026-01-01:dmg:203.0.113.7"]);
+  assert.equal(alarm(), midnight);
+
+  t.mock.timers.setTime(midnight);
+  await storage.setAlarm(null);
+  await limiter.alarm();
+  assert.equal(entries.size, 0);
+  assert.equal(alarm(), null);
+});
+
+test("a download sent before midnight and counted after the clean-up leaves no count of the past day", async (t) => {
+  const { RateLimiter } = await import("./index.js");
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1000 });
+  const { storage, entries, alarm } = limiterStorage();
+  const limiter = new RateLimiter({ storage }, {});
+
+  await count(limiter, "203.0.113.7");
+  t.mock.timers.setTime(midnight + 1000);
+  await count(limiter, "203.0.113.8");
+  await limiter.alarm();
+  assert.deepEqual([...entries.keys()], ["d:2026-01-02:dmg:203.0.113.8"]);
+  assert.equal(alarm(), midnight + 24 * 3600 * 1000);
+
+  // what the Worker of an older deployment sent along: the day and its end as it saw them
+  const late = await count(limiter, "203.0.113.9", { day: "2026-01-01", expiresAt: midnight / 1000 });
+  assert.equal((await late.json()).reset, midnight / 1000 + 24 * 3600);
+  assert.deepEqual([...entries.keys()].sort(), ["d:2026-01-02:dmg:203.0.113.8", "d:2026-01-02:dmg:203.0.113.9"]);
 });

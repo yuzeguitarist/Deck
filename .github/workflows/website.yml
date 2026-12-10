@@ -1,7 +1,6 @@
-# The website (yuzeguitarist/DeckWebsite) shows these files as pages (/eula, /license, /cla,
-# /security and /press, and the Chinese copies once there are any) and reads them at build time, so a change
-# that reaches main asks it to rebuild. The guide (docs.yml) and a release (announce-release.yml) ask
-# the same way.
+# The website (yuzeguitarist/DeckWebsite) shows these files as pages (the legal documents in English
+# and Chinese, /security and /press) and reads them at build time, so a change that reaches main asks
+# it to rebuild. The guide (docs.yml) and a release (announce-release.yml) ask the same way.
 
 name: Website
 
@@ -9,13 +8,9 @@ on:
   push:
     branches: [main]
     paths:
-      - EULA.md
-      - EULA_CN.md
       - LICENSE.md
-      - LICENSE_CN.md
-      - CLA.md
-      - CLA_CN.md
       - SECURITY.md
+      - legal/**
       - press/**
   workflow_dispatch:
 

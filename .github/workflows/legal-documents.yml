@@ -30,9 +30,9 @@ jobs:
             const pr = await getPull();
             if (pr.state !== 'open' || pr.base.ref !== 'main') return;
 
-            const legalPaths = ['AI_USAGE.md', 'CLA.md', 'CLA_CN.md', 'EULA.md', 'EULA_CN.md', 'LICENSE.md', 'LICENSE_CN.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md'];
-            const workflow = 'legal-documents.yml';
-            const workflowPath = `.github/workflows/${workflow}`;
+            // `legal` is a folder: its entry changes when anything inside it does.
+            const legalPaths = ['LICENSE.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'legal'];
+            const workflows = ['legal-documents.yml', 'cla.yml'];
             const getTree = async sha => {
               const { data } = await github.rest.git.getTree({ ...repo, tree_sha: sha });
               if (data.truncated) throw new Error('GitHub returned an incomplete tree');
@@ -56,7 +56,9 @@ jobs:
               const [oldWorkflows, newWorkflows] = await Promise.all([before, after].map(async tree =>
                 getSubtree(await getSubtree(tree, '.github'), 'workflows')
               ));
-              if (entryChanged(oldWorkflows.get(workflow), newWorkflows.get(workflow))) changed.push(workflowPath);
+              for (const workflow of workflows) {
+                if (entryChanged(oldWorkflows.get(workflow), newWorkflows.get(workflow))) changed.push(`.github/workflows/${workflow}`);
+              }
             }
 
             const owner = pr.user.id === pr.base.repo.owner.id;
@@ -95,7 +97,7 @@ jobs:
               marker,
               `@${pr.user.login} Please remove the changes to the protected files below from this pull request. Only the repository owner can change these files. Once you push the correction, GitHub will run the check again.`,
               '',
-              ...changed.map(path => `- \`${path}\``),
+              ...changed.map(path => `- \`${path === 'legal' ? 'legal/' : path}\``),
             ].join('\n');
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
