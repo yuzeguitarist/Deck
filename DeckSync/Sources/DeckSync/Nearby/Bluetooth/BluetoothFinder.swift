@@ -327,6 +327,8 @@ actor BluetoothFinder: NearbyFinder {
     }
 
     private func connect(_ id: UUID, device: String? = nil, isLinked: Bool = false) {
+        // The pause of a device that was given up may still run. `expect` takes any timer for the deadline.
+        timers.removeValue(forKey: id)?.cancel()
         let ids = wantedIDs
         contacts[id] = Contact(services: Set(ids.map(\.service)), device: device, isLinked: isLinked)
         radio.connect(id, for: ids)

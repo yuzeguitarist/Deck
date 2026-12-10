@@ -369,6 +369,27 @@ struct BluetoothTests {
         await finder.follow(FinderPlan())
     }
 
+    /// A device of the system without Deck is asked again early, because somebody advertises Deck. This time it
+    /// does not answer at all. It is given up like any other, and not waited for without end.
+    @Test func aDeviceAskedAgainEarlyIsStillGivenUp() async throws {
+        var timing = Self.timing
+        (timing.patience, timing.restingPatience) = (.milliseconds(80), .milliseconds(80))
+        (timing.avoidance, timing.longestAvoidance) = (.seconds(60), .seconds(60))
+        let (key, other) = (VaultKey(), UUID())
+        let radio = Script()
+        let finder = BluetoothFinder(radio, isHost: false, timing: timing) { _, _, _ in nil } report: { _ in }
+        func gaveUp() -> Int { radio.calls.count { $0 == .disconnect(other) } }
+        await finder.follow(FinderPlan(keys: [key], sought: nil))
+        radio.send(.power(.on))
+        radio.send(.linked(other))
+        radio.send(.hasNothing(other))
+        #expect(try await eventually { gaveUp() == 1 })
+        radio.send(.found(UUID()))
+        radio.send(.linked(other))
+        #expect(try await eventually { gaveUp() == 2 })
+        await finder.follow(FinderPlan())
+    }
+
     /// Deck on the Mac quits and starts again, and the system stays connected to the Mac all the while.
     @Test func aPhoneComesBackWhenDeckOnTheMacStartsAgain() async throws {
         var timing = Self.timing
