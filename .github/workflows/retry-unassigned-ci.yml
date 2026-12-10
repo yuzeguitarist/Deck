@@ -1,0 +1,67 @@
+name: Retry unassigned CI jobs
+
+on:
+  workflow_run:
+    workflows: [CI, CodeQL]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+concurrency:
+  group: retry-unassigned-ci-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retry the original run only when no runner took its failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        shell: bash
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          # A maintainer may already have started a retry since the event was delivered.
+          current="$(gh api "$run" --jq '[.status, .run_attempt] | @tsv')"
+          if [[ "$current" != $'completed\t1' ]]; then
+            exit 0
+          fi
+
+          jobs="$(gh api --paginate --slurp "$run/attempts/1/jobs?per_page=100")"
+          failed="$(jq -c --arg workflow "$WORKFLOW" '
+            [.[] | .jobs[]
+              | select(.conclusion != "success" and .conclusion != "skipped")
+              | select(($workflow == "CI" and .name == "All needed checks passed" and .conclusion == "failure") | not)]
+          ' <<<"$jobs")"
+          if ! jq -e 'length > 0 and all(.[]; .conclusion == "cancelled" and
+              .runner_id == 0 and .runner_name == "" and .steps == [])' <<<"$failed" >/dev/null; then
+            echo 'The run did not fail solely because runners were unavailable.'
+            exit 0
+          fi
+
+          while IFS= read -r job; do
+            annotations="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations?per_page=100")"
+            if ! jq -e 'any(.[][]; .annotation_level == "failure" and .message ==
+                "The job was not acquired by Runner of type hosted even after multiple attempts")' <<<"$annotations" >/dev/null; then
+              echo "GitHub did not report a runner allocation failure for job $job."
+              exit 0
+            fi
+          done <<<"$(jq -r '.[].id' <<<"$failed")"
+
+          # A manual retry could have started while this job was reading annotations.
+          current="$(gh api "$run" --jq '[.status, .run_attempt] | @tsv')"
+          if [[ "$current" != $'completed\t1' ]]; then
+            exit 0
+          fi
+          echo "Retrying unassigned jobs in run $RUN_ID on the original commit."
+          gh api --method POST "$run/rerun-failed-jobs"

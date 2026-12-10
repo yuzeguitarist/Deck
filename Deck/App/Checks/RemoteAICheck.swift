@@ -75,6 +75,10 @@ enum RemoteAICheck {
         }
     }
 
+    static func waitForHold(after previous: Int, line: Int = #line) async throws -> Int {
+        try await model.waitForHold(after: previous, timeout: .seconds(8), line: line)
+    }
+
     static func pause(_ milliseconds: Int) async throws {
         try await Task.sleep(for: .milliseconds(milliseconds))
     }

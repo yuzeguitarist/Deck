@@ -146,10 +146,12 @@ extension RemoteAICheck {
         let phone = Phone()
         phone.service.timing.attention = .milliseconds(200)
         expect(phone.paces == [.watch], "the paces are \(phone.paces)")
+        let before = model.holdCount
         let request = phone.ask("Hello", .text("Wait"), .hold)
+        let hold = try await waitForHold(after: before)
         try await pause(500)
         expect(phone.paces.last == .live, "the Mac does not look for an answer while it waits for one")
-        model.goOn()
+        try model.goOn(hold)
         _ = try await phone.end(of: request)
         try await wait("less attention") { phone.paces.last == .watch }
         phone.service.disconnect()

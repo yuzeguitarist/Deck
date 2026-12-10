@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import JavaScriptCore
 import Testing
@@ -25,12 +26,14 @@ struct StripMarkdownScriptTests {
             .replacingOccurrences(of: "\\\\", with: "\\")
     }
 
-    private static func transform() throws -> (String) -> String {
+    private static func transform() throws -> (String) -> String? {
         let context = try #require(JSContext())
         context.evaluateScript(try scriptText())
         let function = try #require(context.objectForKeyedSubscript("transform"))
+        try #require(!function.isUndefined)
         return { input in
-            function.call(withArguments: [input])?.toString() ?? "<no result>"
+            guard let result = function.call(withArguments: [input]), result.isString else { return nil }
+            return result.toString()
         }
     }
 
@@ -84,9 +87,12 @@ struct StripMarkdownScriptTests {
         ]
         for input in inputs {
             let start = ContinuousClock.now
-            _ = transform(input.text)
+            let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+            let output = transform(input.text)
+            let cpuElapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart
             let elapsed = ContinuousClock.now - start
-            #expect(elapsed < .seconds(1), "\(input.name) took \(elapsed)")
+            #expect(output != nil, "\(input.name) did not return text")
+            #expect(elapsed < .seconds(1), "\(input.name) took \(elapsed) wall time and \(cpuElapsed / 1_000_000) ms thread CPU time")
         }
     }
 }
