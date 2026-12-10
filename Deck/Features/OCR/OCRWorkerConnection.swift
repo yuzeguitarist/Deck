@@ -186,11 +186,12 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     }
 
     private func scheduleIdleShutdownIfNeeded(for session: WorkerSession) {
-        guard activeSession === session, !hasWaitingRequests(for: session.id), session.input != nil else { return }
+        let workerID = session.id
+        guard activeSession === session, !hasWaitingRequests(for: workerID), session.input != nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let current = self.sessions[session.id],
-                  !self.hasWaitingRequests(for: session.id), let input = current.input else { return }
-            self.finish(input, on: session.id)
+            guard let self, let current = self.sessions[workerID],
+                  !self.hasWaitingRequests(for: workerID), let input = current.input else { return }
+            self.finish(input, on: workerID)
         }
         session.ending?.cancel()
         session.ending = work
@@ -205,9 +206,12 @@ nonisolated final class OCRWorkerConnection: @unchecked Sendable {
     private func armDeadlineIfNeeded(for session: WorkerSession) {
         session.deadlineWork?.cancel()
         session.deadlineWork = nil
-        guard let oldest = waiting.filter({ $0.value.worker == session.id }).min(by: { $0.key < $1.key }) else { return }
+        let workerID = session.id
+        guard let oldest = waiting.filter({ $0.value.worker == workerID }).min(by: { $0.key < $1.key }) else { return }
+        // Capture only identifiers so cancelled timers never retain image Data or WorkerSession.
+        let oldestID = oldest.key
         let work = DispatchWorkItem { [weak self] in
-            self?.expire(oldest.key, of: session.id)
+            self?.expire(oldestID, of: workerID)
         }
         session.deadlineWork = work
         queue.asyncAfter(deadline: .now() + Self.deadline, execute: work)

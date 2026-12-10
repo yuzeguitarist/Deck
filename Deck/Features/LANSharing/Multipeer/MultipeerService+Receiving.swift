@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import MultipeerConnectivity
 import CryptoKit
 
@@ -70,8 +71,11 @@ extension MultipeerService: MCSessionDelegate {
             return
         }
 
+        // Reserve a synchronous marker before hopping to MainActor so renewal cannot fire in the gap.
+        inFlightIncomingData.withLock { $0 += 1 }
         // Capture security snapshot on the main actor (fast), then decode/decrypt off-main.
         Task { @MainActor [weak self] in
+            defer { self?.inFlightIncomingData.withLock { $0 = max(0, $0 - 1) } }
             guard let self else { return }
             guard self.session === session else { return }
 

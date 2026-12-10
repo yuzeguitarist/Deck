@@ -142,9 +142,12 @@ nonisolated enum HistoryThumbnailStore {
 
     private static func removeDirectoryContents(at directory: URL) -> Bool {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: directory.path) else { return true }
         do {
             try fm.removeItem(at: directory)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return true
+        } catch let error as POSIXError where error.code == .ENOENT {
             return true
         } catch {
             // Fall back to removing individual files so no plaintext thumbnail survives a directory error.
@@ -164,7 +167,7 @@ nonisolated enum HistoryThumbnailStore {
             if !allRemoved {
                 log.error("HistoryThumbnailStore: failed to remove cached thumbnails: \(error.localizedDescription)")
             }
-            return allRemoved || !fm.fileExists(atPath: directory.path)
+            return allRemoved
         }
     }
 

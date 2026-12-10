@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import MultipeerConnectivity
 import CryptoKit
 
@@ -100,9 +101,12 @@ final class MultipeerService: NSObject {
     var activeVerificationPeerID: MCPeerID?
     var waitingCodePeerID: MCPeerID?
     var activeOutgoingSends = 0
+    /// Counts incoming delegate payloads queued before their MainActor task acquires `UnfinishedWork`.
+    nonisolated let inFlightIncomingData = OSAllocatedUnfairLock(initialState: 0)
     /// A transfer, an invitation or a verification is under way.
     var isExchanging: Bool {
-        activeOutgoingSends > 0 || !pendingReceivedResources.isEmpty || !incomingResourceManifests.isEmpty
+        activeOutgoingSends > 0 || inFlightIncomingData.withLock { $0 > 0 }
+            || !pendingReceivedResources.isEmpty || !incomingResourceManifests.isEmpty
             || pendingInvitation != nil || pendingVerification != nil || activeVerificationPeerID != nil
             || waitingCodePeerID != nil
     }
