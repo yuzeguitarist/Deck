@@ -43,6 +43,8 @@ enum UpdateInstallScript {
           CURRENT_EXEC_NAME="${APP_NAME%.app}"
         fi
         EXEC_NAME=""
+        FAILED_MARK="$WORK_DIR/failed"
+        DONE_MARK="$WORK_DIR/done"
         PINNED_REQ=\(quotedRequirement)
         EXPECTED_VERSION=\(quotedExpectedVersion)
 
@@ -51,13 +53,15 @@ enum UpdateInstallScript {
           resolved_dest="$(cd "$DEST_APP" 2>/dev/null && /bin/pwd -P || printf '%s' "$DEST_APP")"
           local current_exec="$DEST_APP/Contents/MacOS/$CURRENT_EXEC_NAME"
           local resolved_exec="$resolved_dest/Contents/MacOS/$CURRENT_EXEC_NAME"
-          local status
-          status="$(
+          local wait_attempts="${DECK_UPDATE_WAIT_ATTEMPTS:-150}"
+          local status=""
+          if ! status="$(
             OLD_PID="$PID" \\
             CURRENT_EXEC="$current_exec" \\
             RESOLVED_EXEC="$resolved_exec" \\
             CURRENT_NAME="$CURRENT_EXEC_NAME" \\
-            /usr/bin/osascript -l JavaScript <<'JXA' 2>/dev/null || true
+            WAIT_ATTEMPTS="$wait_attempts" \\
+            /usr/bin/osascript -l JavaScript <<'JXA'
         ObjC.import("Foundation");
         ObjC.bindFunction("kill", ["int", ["int", "int"]]);
         ObjC.bindFunction("proc_pidpath", ["int", ["int", "void *", "unsigned int"]]);
@@ -84,10 +88,12 @@ enum UpdateInstallScript {
           var want1 = norm(t1);
           var want2 = norm(t2);
           var wantName = ObjC.unwrap($.NSString.stringWithString(ObjC.unwrap(env.objectForKey("CURRENT_NAME")) || "").decomposedStringWithCanonicalMapping);
+          var attempts = parseInt(ObjC.unwrap(env.objectForKey("WAIT_ATTEMPTS")) || "150", 10);
+          if (attempts < 1) attempts = 1;
           var bufSize = 4096;
           var buf = $.NSMutableData.dataWithLength(bufSize);
 
-          for (var attempt = 0; attempt < 150; attempt++) {
+          for (var attempt = 0; attempt < attempts; attempt++) {
             if ($.kill(oldPid, 0) !== 0) return "exited";
             var len = $.proc_pidpath(oldPid, buf.mutableBytes, bufSize);
             if (len > 0) {
@@ -101,18 +107,33 @@ enum UpdateInstallScript {
                 if (!matches) return "reused";
               }
             }
-            $.NSThread.sleepForTimeInterval(0.2);
+            if (attempt + 1 < attempts) {
+              $.NSThread.sleepForTimeInterval(0.2);
+            }
           }
           return "timeout";
         }
         JXA
-          )"
+          )"; then
+            echo "[DeckUpdate] ERROR: old-process exit probe failed; aborting update"
+            /usr/bin/touch "$FAILED_MARK" || true
+            exit 6
+          fi
           case "$status" in
+            exited)
+              ;;
             reused)
               echo "[DeckUpdate] pid reused, continue"
               ;;
             timeout)
-              echo "[DeckUpdate] WARNING: app still running, continuing anyway"
+              echo "[DeckUpdate] ERROR: old app process ($PID) did not exit within timeout; aborting update"
+              /usr/bin/touch "$FAILED_MARK" || true
+              exit 5
+              ;;
+            *)
+              echo "[DeckUpdate] ERROR: unexpected old-process probe status ($status); aborting update"
+              /usr/bin/touch "$FAILED_MARK" || true
+              exit 6
               ;;
           esac
         }
@@ -125,13 +146,12 @@ enum UpdateInstallScript {
 
         if [[ ! -d "$STAGED_APP" ]]; then
           echo "[DeckUpdate] ERROR: staged app not found"
+          /usr/bin/touch "$FAILED_MARK" || true
           exit 2
         fi
 
         NEW_TMP="$DEST_DIR/.${APP_NAME}.new.$(/usr/bin/uuidgen)"
-        BACKUP="$DEST_DIR/.${APP_NAME}.old.$(/bin/date +%s)"
-        FAILED_MARK="$WORK_DIR/failed"
-        DONE_MARK="$WORK_DIR/done"
+        BACKUP="$DEST_DIR/.${APP_NAME}.old.$(/usr/bin/uuidgen)"
         SWAPPED=0
 
         verify_app_running() {
@@ -140,14 +160,14 @@ enum UpdateInstallScript {
           local target_exec="$DEST_APP/Contents/MacOS/$EXEC_NAME"
           local resolved_exec="$resolved_dest/Contents/MacOS/$EXEC_NAME"
           local attempts="${DECK_UPDATE_VERIFY_ATTEMPTS:-25}"
-          local found
+          local found=""
           found="$(
             OLD_PID="$PID" \\
             TARGET_EXEC="$target_exec" \\
             RESOLVED_EXEC="$resolved_exec" \\
             EXEC_BASE="$EXEC_NAME" \\
             VERIFY_ATTEMPTS="$attempts" \\
-            /usr/bin/osascript -l JavaScript <<'JXA' 2>/dev/null || true
+            /usr/bin/osascript -l JavaScript <<'JXA' || true
         ObjC.import("Foundation");
         ObjC.bindFunction("proc_pidpath", ["int", ["int", "void *", "unsigned int"]]);
 

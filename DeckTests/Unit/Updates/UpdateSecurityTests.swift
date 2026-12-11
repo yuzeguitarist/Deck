@@ -254,12 +254,19 @@ struct UpdateSecurityTests {
         signProc.waitUntilExit()
         #expect(signProc.terminationStatus == 0)
 
-        // Extract `verify_app_running` directly from the generated script so the test exercises the real implementation.
+        // Extract `wait_for_old_app_exit` and `verify_app_running` directly from the generated script.
+        let waitStart = try #require(script.range(of: "wait_for_old_app_exit() {"))
+        let waitEnd = try #require(script.range(of: "\n\n# Wait for the app process to exit", range: waitStart.upperBound..<script.endIndex))
+        let waitFn = String(script[waitStart.lowerBound..<waitEnd.lowerBound])
+
         let startMarker = "verify_app_running() {"
         let endMarker = "\n\nrelaunch_existing_app()"
         let startRange = try #require(script.range(of: startMarker))
         let endRange = try #require(script.range(of: endMarker, range: startRange.upperBound..<script.endIndex))
         let verifyFn = String(script[startRange.lowerBound..<endRange.lowerBound])
+
+        // Backup path must use uuidgen (never second-resolution timestamps).
+        #expect(script.contains(#"BACKUP="$DEST_DIR/.${APP_NAME}.old.$(/usr/bin/uuidgen)""#))
 
         let launched = Process()
         launched.executableURL = execURL
@@ -298,14 +305,48 @@ struct UpdateSecurityTests {
             return p.terminationStatus
         }
 
+        func runWaitForExit(oldPID: Int32, failedMark: URL) throws -> Int32 {
+            let harness = """
+            #!/bin/bash
+            set -euo pipefail
+            PID="\(oldPID)"
+            DEST_APP=\(UpdateInstallScript.shellQuote(appURL.path))
+            CURRENT_EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$DEST_APP/Contents/Info.plist")"
+            FAILED_MARK=\(UpdateInstallScript.shellQuote(failedMark.path))
+            \(waitFn)
+            wait_for_old_app_exit
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = ["-c", harness]
+            p.environment = [
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "DECK_UPDATE_WAIT_ATTEMPTS": "2",
+            ]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus
+        }
+
         // Under LC_ALL=C, a newly started process inside the Unicode renamed bundle must verify cleanly.
         #expect(try runVerify(oldPID: 0) == 0)
         // Excluding the process's own PID must prevent false positives from an unexited previous instance.
         #expect(try runVerify(oldPID: launched.processIdentifier) != 0)
-        // After termination, verification must fail.
+        // When the old process remains alive past the wait timeout, wait_for_old_app_exit must fail closed.
+        let failedMark = workDir.appendingPathComponent("wait-failed")
+        #expect(try runWaitForExit(oldPID: launched.processIdentifier, failedMark: failedMark) == 5)
+        #expect(fm.fileExists(atPath: failedMark.path))
+
+        // After termination, verification fails and wait_for_old_app_exit succeeds cleanly.
         launched.terminate()
         launched.waitUntilExit()
         #expect(try runVerify(oldPID: 0) != 0)
+        let okMark = workDir.appendingPathComponent("wait-ok-failed")
+        #expect(try runWaitForExit(oldPID: launched.processIdentifier, failedMark: okMark) == 0)
+        #expect(!fm.fileExists(atPath: okMark.path))
     }
 }
 
