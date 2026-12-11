@@ -200,6 +200,113 @@ struct UpdateSecurityTests {
             )
         }
     }
+
+    // MARK: - Detached Install Script Verification (Unicode + Renamed Bundle + LC_ALL=C)
+
+    @Test("Update install script passes bash -n and verifies renamed Unicode bundles under LC_ALL=C while excluding old PID")
+    func updateInstallScriptHandlesRenamedUnicodeBundleUnderCLocale() throws {
+        let fm = FileManager.default
+        let workDir = fm.temporaryDirectory.appendingPathComponent("deck-upd-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: workDir) }
+
+        let script = UpdateInstallScript.render(expectedVersion: "1.4.8")
+        let scriptURL = workDir.appendingPathComponent("install.sh")
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        // 1. Validate generated script syntax with bash -n.
+        let syntaxProc = Process()
+        syntaxProc.executableURL = URL(fileURLWithPath: "/bin/bash")
+        syntaxProc.arguments = ["-n", scriptURL.path]
+        try syntaxProc.run()
+        syntaxProc.waitUntilExit()
+        #expect(syntaxProc.terminationStatus == 0)
+
+        // 2. Build a renamed bundle inside a Unicode + special-char directory (`工具 (Beta)/Deck 测试.app`)
+        //    whose internal CFBundleExecutable remains `Deck`.
+        let unicodeParent = workDir.appendingPathComponent("工具 (Beta) café", isDirectory: true)
+        let appURL = unicodeParent.appendingPathComponent("Deck 测试 [1]+.app", isDirectory: true)
+        let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+        let macosURL = contentsURL.appendingPathComponent("MacOS", isDirectory: true)
+        try fm.createDirectory(at: macosURL, withIntermediateDirectories: true)
+
+        let plistXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>Deck</string>
+        <key>CFBundleShortVersionString</key><string>1.4.8</string>
+        </dict></plist>
+        """
+        try plistXML.write(to: contentsURL.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+
+        let execURL = macosURL.appendingPathComponent("Deck")
+        try Data(contentsOf: URL(fileURLWithPath: "/bin/sleep")).write(to: execURL)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execURL.path)
+
+        let signProc = Process()
+        signProc.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        signProc.arguments = ["--force", "--sign", "-", execURL.path]
+        signProc.standardOutput = FileHandle.nullDevice
+        signProc.standardError = FileHandle.nullDevice
+        try signProc.run()
+        signProc.waitUntilExit()
+        #expect(signProc.terminationStatus == 0)
+
+        // Extract `verify_app_running` directly from the generated script so the test exercises the real implementation.
+        let startMarker = "verify_app_running() {"
+        let endMarker = "\n\nrelaunch_existing_app()"
+        let startRange = try #require(script.range(of: startMarker))
+        let endRange = try #require(script.range(of: endMarker, range: startRange.upperBound..<script.endIndex))
+        let verifyFn = String(script[startRange.lowerBound..<endRange.lowerBound])
+
+        let launched = Process()
+        launched.executableURL = execURL
+        launched.arguments = ["15"]
+        try launched.run()
+        defer {
+            if launched.isRunning {
+                launched.terminate()
+                launched.waitUntilExit()
+            }
+        }
+
+        func runVerify(oldPID: Int32) throws -> Int32 {
+            let harness = """
+            #!/bin/bash
+            set -euo pipefail
+            PID="\(oldPID)"
+            DEST_APP=\(UpdateInstallScript.shellQuote(appURL.path))
+            EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$DEST_APP/Contents/Info.plist")"
+            [[ "$EXEC_NAME" == "Deck" ]]
+            \(verifyFn)
+            verify_app_running
+            """
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/bash")
+            p.arguments = ["-c", harness]
+            p.environment = [
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "DECK_UPDATE_VERIFY_ATTEMPTS": "3",
+            ]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            return p.terminationStatus
+        }
+
+        // Under LC_ALL=C, a newly started process inside the Unicode renamed bundle must verify cleanly.
+        #expect(try runVerify(oldPID: 0) == 0)
+        // Excluding the process's own PID must prevent false positives from an unexited previous instance.
+        #expect(try runVerify(oldPID: launched.processIdentifier) != 0)
+        // After termination, verification must fail.
+        launched.terminate()
+        launched.waitUntilExit()
+        #expect(try runVerify(oldPID: 0) != 0)
+    }
 }
 
 private struct UpdateTestPRNG {
