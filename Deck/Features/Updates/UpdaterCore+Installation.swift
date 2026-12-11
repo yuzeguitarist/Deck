@@ -158,8 +158,8 @@ extension UpdaterCore {
         set -euo pipefail
 
         PID="$1"
-        DEST_APP="$2"
-        STAGED_APP="$3"
+        DEST_APP="${2%/}"
+        STAGED_APP="${3%/}"
         WORK_DIR="$4"
 
         LOG_FILE="$WORK_DIR/install.log"
@@ -175,7 +175,14 @@ extension UpdaterCore {
 
         DEST_DIR="$(/usr/bin/dirname "$DEST_APP")"
         APP_NAME="$(/usr/bin/basename "$DEST_APP")"
-        EXEC_NAME="${APP_NAME%.app}"
+        CURRENT_EXEC_NAME=""
+        if [[ -f "$DEST_APP/Contents/Info.plist" ]]; then
+          CURRENT_EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$DEST_APP/Contents/Info.plist" 2>/dev/null || true)"
+        fi
+        if [[ -z "$CURRENT_EXEC_NAME" ]]; then
+          CURRENT_EXEC_NAME="${APP_NAME%.app}"
+        fi
+        EXEC_NAME=""
         PINNED_REQ=\(quotedRequirement)
         EXPECTED_VERSION=\(quotedExpectedVersion)
 
@@ -184,7 +191,8 @@ extension UpdaterCore {
           echo "[DeckUpdate] waiting for app to exit..."
           WAITED=0
           while /bin/kill -0 "$PID" 2>/dev/null; do
-            if /bin/ps -p "$PID" -o comm= 2>/dev/null | /usr/bin/grep -qv "$EXEC_NAME"; then
+            PROC_COMM="$(/bin/ps -ww -p "$PID" -o comm= 2>/dev/null || true)"
+            if [[ -n "$PROC_COMM" && "$PROC_COMM" != *"$CURRENT_EXEC_NAME"* ]]; then
               echo "[DeckUpdate] pid reused, continue"
               break
             fi
@@ -209,9 +217,21 @@ extension UpdaterCore {
         SWAPPED=0
 
         verify_app_running() {
+          local resolved_dest
+          resolved_dest="$(cd "$DEST_APP" 2>/dev/null && /bin/pwd -P || printf '%s' "$DEST_APP")"
           local target_exec="$DEST_APP/Contents/MacOS/$EXEC_NAME"
+          local resolved_exec="$resolved_dest/Contents/MacOS/$EXEC_NAME"
           for _ in {1..25}; do
-            if /usr/bin/pgrep -f "$target_exec" >/dev/null 2>&1; then
+            if /bin/ps -axww -o pid=,comm= 2>/dev/null | \
+              OLD_PID="$PID" TARGET_EXEC="$target_exec" RESOLVED_EXEC="$resolved_exec" /usr/bin/awk '
+                BEGIN { old_pid = ENVIRON["OLD_PID"]; t1 = ENVIRON["TARGET_EXEC"]; t2 = ENVIRON["RESOLVED_EXEC"] }
+                {
+                  pid = $1
+                  sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", $0)
+                  if (pid != old_pid && ($0 == t1 || $0 == t2)) { found = 1 }
+                }
+                END { exit(found ? 0 : 1) }
+              '; then
               return 0
             fi
             /bin/sleep 0.2
@@ -266,6 +286,15 @@ extension UpdaterCore {
         if [[ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
           echo "[DeckUpdate] ERROR: pre-swap version mismatch (expected=$EXPECTED_VERSION actual=$ACTUAL_VERSION)"
           exit 3
+        fi
+        EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$NEW_TMP/Contents/Info.plist")"
+        if [[ -z "$EXEC_NAME" || "$EXEC_NAME" == *"/"* || "$EXEC_NAME" == "." || "$EXEC_NAME" == ".." ]]; then
+          echo "[DeckUpdate] ERROR: invalid CFBundleExecutable in verified bundle: $EXEC_NAME"
+          exit 4
+        fi
+        if [[ ! -x "$NEW_TMP/Contents/MacOS/$EXEC_NAME" ]]; then
+          echo "[DeckUpdate] ERROR: bundle executable not found or not executable: $EXEC_NAME"
+          exit 4
         fi
 
         echo "[DeckUpdate] clear quarantine (temp)"
