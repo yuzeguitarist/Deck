@@ -49,17 +49,17 @@ in the macOS Keychain, the plugins that you install in `~/.deck/scripts`, and do
 `~/Library/Caches/Deck`. We receive none of this, except what you send us as Sections 5 and 6 describe.
 
 3.2 Deck does not encrypt your history unless you turn on Biometric Protection. With Biometric
-Protection on, Deck encrypts the content of history items and saved template payloads with a key kept in
-the macOS Keychain, and clears automatic backups and organization snapshots from the previous mode. Some
+Protection on, Deck encrypts the content of history items with a key kept in the macOS Keychain. Some
 details of each item stay unencrypted, including its type, its time, its size, an identifier derived
 from its content, and the location of the app that it came from. Deck encrypts the memories and notes
 of its AI features separately. Deck does not encrypt files received from other devices, AI
-conversations, logs or exports that you make.
+conversations, logs, exports that you make, or backups made before you turned Biometric Protection on.
 
-3.3 Deck keeps the API keys of your AI accounts and your ChatGPT sign-in tokens in the macOS Keychain,
-and keeps the last four characters of each API key in its settings so that it can show which key is in
-use. If macOS Keychain storage is unavailable for ChatGPT sign-in tokens, Deck falls back to an
-owner-only file in its data folder. DeckClip uses a token file of its own with owner-only permissions.
+3.3 Deck keeps the API keys of your AI accounts in the macOS Keychain, and the last four characters of
+each key in its settings so that it can show which key is in use. If you sign in with ChatGPT, Deck
+keeps the sign-in tokens, and an API key exchanged for them if one was issued, in a file in its data
+folder. The file is not encrypted and has owner-only permissions. DeckClip uses a token file of its own
+with the same permissions.
 
 3.4 When Deck asks for Touch ID or your password, macOS performs the check and tells Deck only whether
 it succeeded. Deck never receives biometric data. Deck uses the Accessibility permission on your Mac to
@@ -115,12 +115,10 @@ and add to your history, and handles what it reads itself.
 4.3 **Sharing, and sync in versions of Deck that offer it (off until you turn them on).**
 
 (a) *LAN sharing.* Deck announces your Mac on the local network with its name, a device identifier,
-the Deck version and protocol version, and sends the items that you share to the devices that you
-choose. Starting in Deck 1.4.8, LAN sharing uses an authenticated, end-to-end encrypted protocol (v3)
-that is incompatible with 1.4.7 and earlier: discovered devices pin Ed25519 identity keys and encrypt
-items, search text and file archives inside an application-layer AES-GCM envelope over macOS's
-encrypted transport, and direct address connections perform mutual pre-shared-key authentication and
-encrypt all payloads with per-session directional AES-GCM keys.
+the Deck version and whether Biometric Protection is on, and sends the items that you share to the
+devices that you choose. macOS encrypts the connection to a device found on the network. **When you
+connect by entering an address, Deck sends items to that address, wherever it is, without transport
+encryption, and encrypts their content only while Biometric Protection is on.**
 
 (b) *Nearby sync, in versions of Deck that offer it.* Deck sends your history to your other devices over
 the local network or Bluetooth, and encrypts it before it is sent.
@@ -162,18 +160,19 @@ logs of requests.
 5.2 **Diagnostics (off by default).** If you turn on Share Analytics Data, Deck uploads a report to
 our diagnostics service once a day. The report contains:
 
-(a) a random identifier that Deck created for your installation (not the name of your Mac);
+(a) the name of your Mac and a random identifier that Deck created for your installation;
 
 (b) the versions of Deck and macOS, your language and your time zone;
 
 (c) Deck's memory use during the last 24 hours; and
 
-(d) up to 200 warning, error and crash lines from each of up to two of Deck's log files whose line
-timestamps fall strictly within the last 24 hours (older log files are not uploaded). Before upload,
-Deck redacts macOS user home paths (`/Users/<name>/` to `~/`) and bearer tokens, and does not log raw
-shell output when installing DeckClip. Retained warning and error lines can still contain technical
-details such as host names or error messages; they are not designed to contain the content of clipboard
-items.
+(d) up to 200 warning, error and crash lines from each of up to two of Deck's log files: the files of
+the days that the report covers or, if there are none, the most recent files, which can be older than 24
+hours. These lines are sent as they were written. They can contain file paths that include your macOS
+user name, the names and IP addresses of devices that you shared with, addresses that plugins requested,
+links that opened Deck, the names of tags, the output of commands that Deck ran to install DeckClip, and
+error messages from plugins, which can include part of the text that a plugin was processing. They are
+not designed to contain the content of clipboard items.
 
 We use the reports to find and fix defects. They are stored on Cloudflare, which deletes each report
 about 7 days after it was uploaded. Our service does not add your IP address to a report; Cloudflare
@@ -314,9 +313,9 @@ you.
 11.2 To exercise a right, write to <privacy@deckclip.app> and say which service and roughly which dates
 are concerned. Diagnostic reports are filed under the identifier of your installation, not under your
 name. To find yours, send us that identifier, which the command
-`defaults read com.yuzeguitar.Deck diagnosticsClientId` shows in Terminal. We ask only for what we need
-to confirm that the request is yours. We answer within the time that the law allows, and in any case
-within 30 days.
+`defaults read com.yuzeguitar.Deck diagnosticsClientId` shows in Terminal, or the name of your Mac and
+the dates. We ask only for what we need to confirm that the request is yours. We answer within the
+time that the law allows, and in any case within 30 days.
 
 11.3 You also have the right to complain to the data-protection authority of the place where you live
 or work, and to go to court.
