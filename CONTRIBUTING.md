@@ -30,6 +30,14 @@ The bot verifies the comment and updates the `CLA` status. Keep your signature
 comment in the PR conversation as posted: an edited comment does not count. You keep the copyright in your
 contribution and grant the maintainer the licenses described in the agreement.
 
+### Changes to legal documents
+
+Pull requests that change protected legal documents require approval from the
+repository owner. The bot posts the exact confirmation sentence for the current
+PR revision. The owner posts it as a new comment on GitHub and can merge manually
+once the `Legal document approval` check passes. AI assistants should relay the
+approval request to the owner.
+
 ### Verify your changes
 
 Install the local Git hygiene hook once per clone. Run the following from the
