@@ -1,7 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
+import AudioToolbox
 import Carbon
 import CoreGraphics
 
@@ -45,7 +45,9 @@ final class ClipboardService: @unchecked Sendable {
     /// Whether the last paste wrote the text of an image instead of the image.
     var lastPastedAsText = false
     var lastPastedChangeCount: Int?
-    var audioPlayer: AVAudioPlayer?
+    var copySoundID: SystemSoundID = 0
+    var copySoundLoaded = false
+    var lastSoundPlayUptime: TimeInterval = 0
     var pollTimer: DispatchSourceTimer?
     let pollQueue = DispatchQueue(label: "deck.clipboard.poll", qos: .utility)
     var pollInterval: TimeInterval = 0.5
@@ -60,6 +62,7 @@ final class ClipboardService: @unchecked Sendable {
     }
 
     var privatePasteboardEventMode: PrivatePasteboardEventMode = .disabled
+    var isSystemOrScreenAsleep = false
     var privatePasteboardEventBridge: DeckPrivatePasteboardEventBridge?
     var privatePasteboardEventDebounceTask: Task<Void, Never>?
     var privatePasteboardRestartTask: Task<Void, Never>?
@@ -149,8 +152,6 @@ final class ClipboardService: @unchecked Sendable {
     var copyKeyMonitor: Any?
     var copyIntentProbeTask: Task<Void, Never>?
     var copyKeyMonitorAutoDisarmTask: Task<Void, Never>?
-    var isPlayingSound = false
-    var audioPlayerReleaseWorkItem: DispatchWorkItem?
     var localCopyFeedbackChangeCount: Int?
     var claudeSessionIDCache: (timestamp: TimeInterval, ids: [String])?
     /// Low Power Mode (macOS). Note: this is not the same as running on battery.

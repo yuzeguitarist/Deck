@@ -448,6 +448,7 @@ private struct ImageThumbnailCell: View {
 
 extension PreviewOverlayView {
     static func clearPanelVisualCaches() {
-        ClipboardImagePreviewCache.cgImage.removeAllObjects()
+        ClipboardImagePreviewCache.removeAll()
+        TransparencyCheckerboardBackground.clearCache()
     }
 }

@@ -331,7 +331,14 @@ extension DeckSQLManager {
         }
 
         var statement: OpaquePointer?
-        let rc = sqlite3_prepare_v2(db.handle, cachedUpsertClipboardHistorySQL, -1, &statement, nil)
+        let rc = sqlite3_prepare_v3(
+            db.handle,
+            cachedUpsertClipboardHistorySQL,
+            -1,
+            UInt32(SQLITE_PREPARE_PERSISTENT),
+            &statement,
+            nil
+        )
         guard rc == SQLITE_OK, let statement else {
             throw sqliteError(db, operation: "prepare cached clipboard upsert")
         }
@@ -344,8 +351,31 @@ extension DeckSQLManager {
             try checkSQLite(sqlite3_bind_null(statement, index), db: db, operation: "bind null text \(index)")
             return
         }
-        let rc = value.withCString { cString in
-            sqlite3_bind_text(statement, index, cString, -1, Self.sqliteTransient)
+        let rc: Int32
+        if let contiguousRC = value.utf8.withContiguousStorageIfAvailable({ buf -> Int32 in
+            guard let base = buf.baseAddress else {
+                return sqlite3_bind_text(statement, index, "", 0, Self.sqliteTransient)
+            }
+            // Match C-string NUL-truncation semantics (`importBlobCleanupID`) without allocating a copy.
+            let len: Int
+            if let nul = memchr(base, 0, buf.count) {
+                len = UnsafeRawPointer(base).distance(to: UnsafeRawPointer(nul))
+            } else {
+                len = buf.count
+            }
+            return sqlite3_bind_text(
+                statement,
+                index,
+                UnsafeRawPointer(base).assumingMemoryBound(to: CChar.self),
+                Int32(len),
+                Self.sqliteTransient
+            )
+        }) {
+            rc = contiguousRC
+        } else {
+            rc = value.withCString { cString in
+                sqlite3_bind_text(statement, index, cString, -1, Self.sqliteTransient)
+            }
         }
         try checkSQLite(rc, db: db, operation: "bind text \(index)")
     }

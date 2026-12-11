@@ -28,65 +28,79 @@ extension NSColor {
         return String(format: "#%02X%02X%02X", r, g, b)
     }
 
-    private static let hexUpperDigits = Array("0123456789ABCDEF")
+    @inline(__always)
+    private static func upperHexASCII(_ nibble: Int) -> UInt8 {
+        UInt8(nibble + (nibble < 10 ? 48 : 55))
+    }
 
     /// `#RRGGBB` for bytes 0...255. Same text as `String(format: "#%02X%02X%02X")`.
     private static func rgbHexByteString(_ r: Int, _ g: Int, _ b: Int) -> String? {
-        guard (0...255).contains(r), (0...255).contains(g), (0...255).contains(b) else { return nil }
-        let digits = hexUpperDigits
-        var chars = [Character](repeating: "#", count: 7)
-        chars[1] = digits[(r >> 4) & 0xF]
-        chars[2] = digits[r & 0xF]
-        chars[3] = digits[(g >> 4) & 0xF]
-        chars[4] = digits[g & 0xF]
-        chars[5] = digits[(b >> 4) & 0xF]
-        chars[6] = digits[b & 0xF]
-        return String(chars)
+        guard (r | g | b) >= 0, (r | g | b) <= 255 else { return nil }
+        return String(unsafeUninitializedCapacity: 7) { buf in
+            buf[0] = 0x23 // '#'
+            buf[1] = upperHexASCII((r >> 4) & 0xF)
+            buf[2] = upperHexASCII(r & 0xF)
+            buf[3] = upperHexASCII((g >> 4) & 0xF)
+            buf[4] = upperHexASCII(g & 0xF)
+            buf[5] = upperHexASCII((b >> 4) & 0xF)
+            buf[6] = upperHexASCII(b & 0xF)
+            return 7
+        }
     }
 }
 
 extension String {
+    @inline(__always)
+    private nonisolated static func isHexDigitByte(_ byte: UInt8) -> Bool {
+        (byte &- 0x30) <= 9 || ((byte | 0x20) &- 0x61) <= 5
+    }
+
+    @inline(__always)
+    private nonisolated static func hexNibbleValue(_ byte: UInt8) -> UInt64? {
+        let d = byte &- 0x30
+        if d <= 9 { return UInt64(d) }
+        let a = (byte | 0x20) &- 0x61
+        if a <= 5 { return UInt64(a &+ 10) }
+        return nil
+    }
+
     nonisolated var isHexColor: Bool {
         // Same matches as `^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{8}|[A-Fa-f0-9]{3})$`.
-        var copy = self
-        var matched = false
-        copy.withUTF8 { raw in
-            guard raw.count == 4 || raw.count == 7 || raw.count == 9 else { return }
-            guard raw[0] == 0x23 else { return }
-            for index in 1..<raw.count {
-                let byte = raw[index]
-                let isDigit = byte >= 0x30 && byte <= 0x39
-                let isUpper = byte >= 0x41 && byte <= 0x46
-                let isLower = byte >= 0x61 && byte <= 0x66
-                if !(isDigit || isUpper || isLower) { return }
+        let check: (UnsafeBufferPointer<UInt8>) -> Bool = { raw in
+            let count = raw.count
+            guard count == 7 || count == 4 || count == 9 else { return false }
+            guard raw[0] == 0x23 else { return false }
+            for index in 1..<count {
+                if !Self.isHexDigitByte(raw[index]) { return false }
             }
-            matched = true
+            return true
         }
-        return matched
+        if let result = utf8.withContiguousStorageIfAvailable(check) {
+            return result
+        }
+        var copy = self
+        return copy.withUTF8(check)
     }
 
     var hexColor: NSColor? {
-        var copy = self
-        var rgb: UInt64 = 0
-        var digits = 0
-        var ok = false
-        copy.withUTF8 { raw in
-            guard raw.count == 4 || raw.count == 7 || raw.count == 9, raw[0] == 0x23 else { return }
+        let parse: (UnsafeBufferPointer<UInt8>) -> (rgb: UInt64, digits: Int)? = { raw in
+            let count = raw.count
+            guard count == 7 || count == 4 || count == 9, raw[0] == 0x23 else { return nil }
             var acc: UInt64 = 0
-            for index in 1..<raw.count {
-                let byte = raw[index]
-                let digit: UInt64
-                if byte >= 0x30 && byte <= 0x39 { digit = UInt64(byte - 0x30) }
-                else if byte >= 0x41 && byte <= 0x46 { digit = UInt64(byte - 0x41 + 10) }
-                else if byte >= 0x61 && byte <= 0x66 { digit = UInt64(byte - 0x61 + 10) }
-                else { return }
+            for index in 1..<count {
+                guard let digit = Self.hexNibbleValue(raw[index]) else { return nil }
                 acc = (acc << 4) | digit
             }
-            rgb = acc
-            digits = raw.count - 1
-            ok = true
+            return (acc, count - 1)
         }
-        guard ok else { return nil }
+        let parsed: (rgb: UInt64, digits: Int)?
+        if let fast = utf8.withContiguousStorageIfAvailable(parse) {
+            parsed = fast
+        } else {
+            var copy = self
+            parsed = copy.withUTF8(parse)
+        }
+        guard let (rgb, digits) = parsed else { return nil }
 
         switch digits {
         case 3:

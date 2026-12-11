@@ -3,9 +3,13 @@
 import SwiftUI
 
 struct ClipItemCardView: View {
+    final class SurfaceIdentity {}
+
     struct AssetTaskID: Equatable {
         let itemID: String
         let imagePixelBounds: CGSize?
+        let dwellGeneration: UInt64
+        let isActive: Bool
     }
 
     @Bindable var item: ClipboardItem
@@ -15,20 +19,29 @@ struct ClipItemCardView: View {
     let isHorizontalLayout: Bool
     let quickPasteNumber: Int?
     let selectionNumber: Int?
+    let dwellGeneration: UInt64
+    let isSlotActive: Bool
+    let useNativeContextMenu: Bool
+    let titleEditTrigger: Int
+    let externalSurfaceID: ObjectIdentifier?
+    let warmSurfaceLease: CardSurfacePool.SurfaceLease?
     var onDelete: (() -> Void)?
     @AppStorage(PrefKey.instantCalculation.rawValue) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     @State var vm = DeckViewModel.shared
     @State var pasteQueue = PasteQueueService.shared
+    @State var minuteClock = PanelMinuteClock.shared
     @State var contextMenuID = UUID()
     @State var isEditingTitle = false
     @State var titleDraft = ""
     @State var titleFieldFocused = false
+    @State var fallbackSurfaceIdentity = SurfaceIdentity()
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.displayScale) var displayScale
 
-    // Thumbnail (decoded and downsampled in the background so scrolling does not stall the main thread)
-    @State var imageThumbnail: (requestSize: CGSize?, image: CGImage)?
+    // Thumbnail (pooled BGRA8 IOSurface rendered on CPU; zero retained CGImage or CA duplicate copy)
+    @State var imageSurfaceLease: CardSurfacePool.SurfaceLease?
+    @State var imageSurfaceRequestSize: CGSize?
     @State var imageThumbnailLoadID: UUID?
     @State var imageDimensionText: String?
     @State var imageStateItemID: String?
@@ -45,6 +58,18 @@ struct ClipItemCardView: View {
 
     // Async smart-analysis state
     @State var smartState = SmartContentState()
+    @State var smartStateItemID: String?
+
+    var effectiveSurfaceCardID: ObjectIdentifier {
+        externalSurfaceID ?? ObjectIdentifier(fallbackSurfaceIdentity)
+    }
+
+    var activeImageSurfaceLease: CardSurfacePool.SurfaceLease? {
+        if imageStateItemID == item.uniqueId, let lease = imageSurfaceLease {
+            return lease
+        }
+        return warmSurfaceLease
+    }
 
     var smartTaskID: SmartAnalysisTaskKey {
         item.smartAnalysisTaskKey(instantCalculationEnabled: instantCalculationEnabled)
@@ -166,6 +191,12 @@ struct ClipItemCardView: View {
         isHorizontalLayout: Bool = false,
         quickPasteNumber: Int? = nil,
         selectionNumber: Int? = nil,
+        dwellGeneration: UInt64 = 0,
+        isSlotActive: Bool = true,
+        useNativeContextMenu: Bool = false,
+        titleEditTrigger: Int = 0,
+        externalSurfaceID: ObjectIdentifier? = nil,
+        warmSurfaceLease: CardSurfacePool.SurfaceLease? = nil,
         onDelete: (() -> Void)? = nil
     ) {
         self.item = item
@@ -175,24 +206,33 @@ struct ClipItemCardView: View {
         self.isHorizontalLayout = isHorizontalLayout
         self.quickPasteNumber = quickPasteNumber
         self.selectionNumber = selectionNumber
+        self.dwellGeneration = dwellGeneration
+        self.isSlotActive = isSlotActive
+        self.useNativeContextMenu = useNativeContextMenu
+        self.titleEditTrigger = titleEditTrigger
+        self.externalSurfaceID = externalSurfaceID
+        self.warmSurfaceLease = warmSurfaceLease
         self.onDelete = onDelete
     }
 
+    @ViewBuilder
     var body: some View {
-        cardBody
-            .contextMenu {
-                if selectionNumber != nil {
-                    ClipItemSelectionMenu(item: item, onDelete: onDelete)
-                } else {
-                    contextMenuContent(hasOCRText: item.hasOCRTextForImage)
-                }
-            }
-            .id(contextMenuID)
+        let interactiveCard = cardBody
             .onDrag {
                 createDragItemProvider()
             }
-            .onChange(of: item.searchTextVersion) { _, _ in
-                contextMenuID = UUID()
+            .onChange(of: item.uniqueId) { _, _ in
+                if isEditingTitle {
+                    titleDraft = item.displayTitle ?? ""
+                    isEditingTitle = false
+                    titleFieldFocused = false
+                    vm.isEditingItemTitle = false
+                }
+            }
+            .onChange(of: titleEditTrigger) { _, _ in
+                if isSlotActive {
+                    startTitleEditing()
+                }
             }
             .onChange(of: vm.titleEditingResetToken) { _, _ in
                 if isEditingTitle {
@@ -203,6 +243,9 @@ struct ClipItemCardView: View {
                 vm.isEditingItemTitle = false
             }
             .onDisappear {
+                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
+                imageSurfaceLease = nil
+                imageSurfaceRequestSize = nil
                 if isEditingTitle {
                     titleDraft = item.displayTitle ?? ""
                     isEditingTitle = false
@@ -210,6 +253,23 @@ struct ClipItemCardView: View {
                     vm.isEditingItemTitle = false
                 }
             }
+
+        if useNativeContextMenu {
+            interactiveCard
+        } else {
+            interactiveCard
+                .contextMenu {
+                    if selectionNumber != nil {
+                        ClipItemSelectionMenu(item: item, onDelete: onDelete)
+                    } else {
+                        contextMenuContent(hasOCRText: item.hasOCRTextForImage)
+                    }
+                }
+                .id(contextMenuID)
+                .onChange(of: item.searchTextVersion) { _, _ in
+                    contextMenuID = UUID()
+                }
+        }
     }
 
     var cardBody: some View {

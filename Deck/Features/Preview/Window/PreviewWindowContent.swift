@@ -161,7 +161,6 @@ struct PreviewWindowContent: View {
         .background {
             RoundedRectangle(cornerRadius: 12)
                 .fill(Color(nsColor: .windowBackgroundColor))
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 12)
@@ -179,11 +178,14 @@ struct PreviewWindowContent: View {
             markdownCopyResetTask = nil
         }
         .task(id: item.uniqueId) {
-            if !item.isMissingFile, item.isFileMissingOnDisk() {
-                await MainActor.run {
-                    DeckDataStore.shared.markMissingFileItem(item)
-                }
-            }
+            guard !item.isMissingFile, item.pasteboardType == .fileURL else { return }
+            let paths = item.normalizedFilePaths
+            guard !paths.isEmpty else { return }
+            let missing = await Task.detached(priority: .utility) {
+                !paths.contains { FileManager.default.fileExists(atPath: $0) }
+            }.value
+            guard !Task.isCancelled, missing else { return }
+            DeckDataStore.shared.markMissingFileItem(item)
         }
         .task(id: smartTaskID) {
             await loadSmartStateIfNeeded()

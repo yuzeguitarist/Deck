@@ -1,6 +1,7 @@
 //! The whole terminal as one page, with what was there before kept for later. Rows that did not
 //! change are not sent again.
 
+use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use super::color::Ink;
@@ -23,6 +24,7 @@ pub struct Window<W: Write> {
     base: Place,
     picture: Option<Picture>,
     shown: Shown,
+    frame: String,
 }
 
 impl<W: Write> Window<W> {
@@ -43,6 +45,7 @@ impl<W: Write> Window<W> {
             },
             picture: None,
             shown: Shown::default(),
+            frame: String::with_capacity(4096),
         }
     }
 
@@ -132,18 +135,15 @@ impl<W: Write> Window<W> {
             return Ok(());
         }
         // The terminal shows the frame at once when it knows this mode, so nothing flickers.
-        let mut frame = String::from("\x1b[?2026h\x1b[?25l");
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.clear();
+        frame.push_str("\x1b[?2026h\x1b[?25l");
         for (index, row) in rows.iter().enumerate() {
             if self.drawn.get(index) == Some(row) {
                 continue;
             }
-            frame.push_str(&format!("\x1b[{};1H", index + 1));
-            let mut row = row.clone().truncated(self.size.0);
-            if self.ink.paints {
-                row = row.filled(self.size.0, None);
-            }
-            let fills_row = row.width() >= self.size.0;
-            row.write(&mut frame, self.ink);
+            let _ = write!(frame, "\x1b[{};1H", index + 1);
+            let fills_row = row.write_truncated(&mut frame, self.size.0, self.ink, self.ink.paints);
             // Clearing to the end of a full row would erase its last cell.
             if !fills_row {
                 frame.push_str("\x1b[K");
@@ -152,10 +152,12 @@ impl<W: Write> Window<W> {
         frame.push_str(&picture);
         if let Some(Cursor { row, column }) = cursor {
             let column = column.min(self.size.0.saturating_sub(1));
-            frame.push_str(&format!("\x1b[{};{}H\x1b[?25h", row + 1, column + 1));
+            let _ = write!(frame, "\x1b[{};{}H\x1b[?25h", row + 1, column + 1);
         }
         frame.push_str("\x1b[?2026l");
-        self.write(&frame)?;
+        let write_result = self.write(&frame);
+        self.frame = frame;
+        write_result?;
         self.drawn = rows;
         self.cursor = cursor;
         Ok(())

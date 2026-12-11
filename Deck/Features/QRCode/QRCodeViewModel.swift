@@ -12,8 +12,11 @@ final class QRCodeViewModel {
 
     static let maxScannableURLByteLength: Int = 600
 
-    private static let qrContext = CIContext(options: nil)
-    private static let titleCache = NSCache<NSString, NSString>()
+    private static let titleCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 64
+        return cache
+    }()
     private static let previewSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8.0
@@ -40,6 +43,11 @@ final class QRCodeViewModel {
     static func generateQRCode(from string: String) -> NSImage? {
         let data = Data(string.utf8)
         let correctionLevels = ["M", "L"]
+        // Software renderer avoids allocating an in-process Metal/AGX TBDR tiler buffer (+60–100 MB).
+        let softwareContext = CIContext(options: [
+            .useSoftwareRenderer: true,
+            .cacheIntermediates: false
+        ])
         for level in correctionLevels {
             guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
             filter.setValue(data, forKey: "inputMessage")
@@ -47,7 +55,7 @@ final class QRCodeViewModel {
 
             guard let output = filter.outputImage else { continue }
             let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
-            guard let cgImage = qrContext.createCGImage(scaled, from: scaled.extent) else { continue }
+            guard let cgImage = softwareContext.createCGImage(scaled, from: scaled.extent) else { continue }
 
             return NSImage(
                 cgImage: cgImage,

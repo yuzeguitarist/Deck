@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import QuartzCore
 
 @Observable
 final class MainWindowController: NSWindowController, @unchecked Sendable {
@@ -60,6 +61,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     // MARK: - Panel Resize (horizontal mode top-edge drag)
     private var isResizing = false
+    private var isHoveringResizeZone = false
     private var resizeDragStartY: CGFloat = 0
     private var resizeDragStartHeight: CGFloat = 0
     private var localResizeMouseMonitor: Any?
@@ -118,7 +120,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         if !isClipItemDragLevelRelaxed {
             isClipItemDragLevelRelaxed = true
             applyWindowLevelPreference()
-            PreviewWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+            if PreviewWindowController.isInitialized {
+                PreviewWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+            }
         }
 
         startClipItemDragEndMonitoring()
@@ -130,7 +134,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard isClipItemDragLevelRelaxed else { return }
         isClipItemDragLevelRelaxed = false
         applyWindowLevelPreference()
-        PreviewWindowController.shared.endClipItemDragWindowLevelRelaxation()
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.endClipItemDragWindowLevelRelaxation()
+        }
     }
     
     func configureWindowSharing() {
@@ -168,7 +174,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             height: round(windowHeight + verticalOffset)
         )
         window?.setFrame(rect, display: true)
-        PreviewWindowController.shared.syncPosition(relativeTo: window)
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.syncPosition(relativeTo: window)
+        }
     }
 
     func layoutToSide(screen: NSScreen? = nil) {
@@ -195,7 +203,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             height: round(panelHeight)
         )
         window?.setFrame(rect, display: true)
-        PreviewWindowController.shared.syncPosition(relativeTo: window)
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.syncPosition(relativeTo: window)
+        }
     }
 
     private func activeScreen() -> NSScreen? {
@@ -339,8 +349,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             NSEvent.removeMonitor(monitor)
             localResizeMouseMonitor = nil
         }
-        if isResizing {
+        if isResizing || isHoveringResizeZone {
             isResizing = false
+            isHoveringResizeZone = false
             NSCursor.arrow.set()
         }
     }
@@ -363,10 +374,14 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
         switch event.type {
         case .mouseMoved:
-            if isMouseInResizeZone(mouseLocation) {
-                NSCursor.resizeUpDown.set()
-            } else if !isResizing {
-                NSCursor.arrow.set()
+            let inZone = isMouseInResizeZone(mouseLocation)
+            if inZone != isHoveringResizeZone {
+                isHoveringResizeZone = inZone
+                if inZone {
+                    NSCursor.resizeUpDown.set()
+                } else if !isResizing {
+                    NSCursor.arrow.set()
+                }
             }
 
         case .leftMouseDown:
@@ -425,7 +440,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         )
         vm.horizontalPanelHeight = newHeight
         win.setFrame(newFrame, display: true)
-        PreviewWindowController.shared.syncPosition(relativeTo: win)
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.syncPosition(relativeTo: win)
+        }
     }
 
 
@@ -438,12 +455,21 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             try? await Task.sleep(for: .milliseconds(600), tolerance: .milliseconds(75))
             do {
                 guard !Task.isCancelled, let self, self.window?.isVisible == false else { return }
+                if let win = self.window {
+                    ScrollGestureGuard.shared.endAllScrolling(in: win)
+                }
                 self.viewController.releasePanelContentForMemory()
                 ClipItemCardView.clearPanelVisualCaches()
                 PreviewOverlayView.clearPanelVisualCaches()
-                LinkMetadataService.shared.clearArtworkCaches()
+                LinkMetadataService.clearArtworkCachesIfInitialized()
                 self.dataStore.clearTransientVisualCachesForPanelDismiss()
-                PreviewWindowController.shared.releaseResources()
+                PreviewWindowController.releaseResourcesIfInitialized()
+                DeckPanelTooltipController.releaseResourcesIfInitialized()
+                SearchRulePickerPanelController.releaseResourcesIfInitialized()
+                if let win = self.window, !win.isVisible {
+                    win.setFrame(NSRect(origin: win.frame.origin, size: NSSize(width: 1, height: 1)), display: false)
+                }
+                CATransaction.flush()
                 if !self.isAuthenticating {
                     self.dataStore.purgeMissingFileItems()
                     self.dataStore.clearExpiredData()
@@ -542,7 +568,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard pinned != vm.isPanelPinned else { return }
         vm.isPanelPinned = pinned
         applyWindowLevelPreference()
-        PreviewWindowController.shared.applyWindowLevelPreference()
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.applyWindowLevelPreference()
+        }
         updateCollectionBehavior()
 
         let workspace = NSWorkspace.shared.notificationCenter
@@ -629,9 +657,14 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 showPanel(win: win, animated: animated, completionHandler: completionHandler)
             }
         } else {
+            ClipItemThumbnailDecodeGate.shared.beginPanelClose()
+            PanelMinuteClock.shared.stop()
+            ScrollGestureGuard.shared.endAllScrolling(in: win)
             setPinned(false)
             endClipItemDragWindowLevelRelaxation()
-            PreviewWindowController.shared.hide()
+            if PreviewWindowController.isInitialized {
+                PreviewWindowController.shared.hide()
+            }
             vm.resetTitleEditing()
 
             let pendingRestore = vm.consumePendingRestore(maxAge: 5.0)
@@ -658,7 +691,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             dataStore.cancelSupersededSearch()
             viewController.setPresented(false, animated: animated) { [weak self] in
                 guard let self = self else { return }
-                self.window?.orderOut(nil)
+                if let win = self.window {
+                    ScrollGestureGuard.shared.endAllScrolling(in: win)
+                    win.orderOut(nil)
+                }
                 self.scheduleDockSuppression(false, delay: self.dockShowDelay)
                 self.dataStore.setPanelActive(false)
                 self.scheduleDeferredCleanup()
@@ -727,7 +763,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     
     private func showPanel(win: NSWindow, animated: Bool, completionHandler: (() -> Void)?) {
         cancelDeferredCleanup()
-        SystemSharingService.scheduleCachedServicesPrewarm()
+        ClipItemThumbnailDecodeGate.shared.reopenPanel()
+        CardSurfacePool.shared.reopen()
+        PanelMinuteClock.shared.start()
         let startInInsertMode = DeckUserDefaults.vimNavigationEnabled && DeckUserDefaults.vimStartInInsertMode
 
         vm.resetSearchState()
@@ -910,7 +948,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         if vm.isShowingDeleteConfirm { return }
 
         guard !visiblePanelFrame(in: win).contains(clickPoint) else { return }
-        if PreviewWindowController.shared.isPointInside(clickPoint) {
+        if PreviewWindowController.isInitialized, PreviewWindowController.shared.isPointInside(clickPoint) {
             return
         }
 

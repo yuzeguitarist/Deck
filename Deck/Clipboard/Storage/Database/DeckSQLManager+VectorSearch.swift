@@ -10,7 +10,7 @@ extension DeckSQLManager {
     }
 
     var isVecSearchAvailable: Bool {
-        vecSearchAllowed && syncOnDBQueue { vecIndexEnabled }
+        vecSearchAllowed && searchTopologyLock.withLock { $0.dbOpen && $0.vecIndexEnabled }
     }
 
     // Queue work and the nested DB-state lock closures must be formed outside
@@ -47,10 +47,32 @@ extension DeckSQLManager {
         // an obsolete queued search can return before touching either connection.
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         let results: [(id: Int64, distance: Double)] = await withTaskCancellationHandler {
-            let target = try? await asyncOnDBQueue { () -> (name: String, generation: UUID?)? in
-                guard !cancelled.withLock({ $0 }), let db = self.db,
-                      let name = self.prepareVecTableForSearch(dimension: dimension, db: db) else { return nil }
-                return (name, self.dbPathLock.withLock { self.snapshotSearchGeneration })
+            // Fast path: when this dimension's vec0 table is already initialized and healthy,
+            // resolve its active table name and generation directly from lock-protected state
+            // without queuing behind the SQLite writer or scanning sqlite_master.
+            let fastTarget: (name: String, generation: UUID?)? = {
+                guard !cancelled.withLock({ $0 }) else { return nil }
+                let generation = self.dbPathLock.withLock { self.snapshotSearchGeneration }
+                guard let generation else { return nil }
+                return self.searchTopologyLock.withLock { state in
+                    guard state.dbOpen,
+                          state.vecIndexEnabled,
+                          state.vecReadyDimensions.contains(dimension),
+                          !state.vecBrokenDimensions.contains(dimension) else { return nil }
+                    let name = state.vecActiveTableNames[dimension] ?? self.vecDefaultTableName(for: dimension)
+                    return (name, generation)
+                }
+            }()
+
+            let target: (name: String, generation: UUID?)?
+            if let fastTarget {
+                target = fastTarget
+            } else {
+                target = try? await asyncOnDBQueue { () -> (name: String, generation: UUID?)? in
+                    guard !cancelled.withLock({ $0 }), let db = self.db,
+                          let name = self.prepareVecTableForSearch(dimension: dimension, db: db) else { return nil }
+                    return (name, self.dbPathLock.withLock { self.snapshotSearchGeneration })
+                }
             }
             guard let target, !cancelled.withLock({ $0 }) else { return [] }
 
@@ -68,7 +90,7 @@ extension DeckSQLManager {
                 }
                 if let readerResult {
                     guard dbPathLock.withLock({ snapshotSearchGeneration }) == generation else { return [] }
-                    syncOnErrorStateQueue { consecutiveErrorCount = 0 }
+                    clearConsecutiveErrorCount()
                     return readerResult
                 }
             }

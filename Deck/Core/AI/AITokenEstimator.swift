@@ -3,7 +3,32 @@
 /// Estimates how many tokens a model counts, without its tokenizer. Rather a little too many than too
 /// few: a chat shortened early still works, one sent too long does not.
 nonisolated enum AITokenEstimator {
+    /// Scaled by 100 (`0.4 -> 40`, `0.24 -> 24`, `0.1 -> 10`, `0.5 -> 50`, `0.9 -> 90`)
+    /// so the ASCII fast path uses integer lookup + accumulation and avoids FP rounding drift
+    /// while remaining exact for all byte counts.
+    private static let asciiWeight: [UInt8] = (0..<128).map { b in
+        if b >= 0x30 && b <= 0x39 { return 40 }
+        if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) { return 24 }
+        if b < 0x21 { return 10 }
+        return 50
+    }
+
     static func estimateTokenCount(for text: String) -> Int {
+        let fast: Int? = text.utf8.withContiguousStorageIfAvailable { bytes -> Int? in
+            guard let base = bytes.baseAddress else { return 0 }
+            let count = bytes.count
+            // Fast check for pure ASCII + direct table sum; fall back if any non-ASCII byte appears.
+            var totalScaled = 0
+            let weights = asciiWeight
+            for i in 0..<count {
+                let b = base[i]
+                if b >= 0x80 { return nil }
+                totalScaled &+= Int(weights[Int(b)])
+            }
+            return (totalScaled &+ 99) / 100
+        } ?? nil
+        if let fast { return fast }
+
         var tokens = 0.0
         for scalar in text.unicodeScalars {
             switch scalar.value {

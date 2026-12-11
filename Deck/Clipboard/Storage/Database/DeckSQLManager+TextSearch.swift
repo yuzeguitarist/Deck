@@ -48,32 +48,8 @@ extension DeckSQLManager {
     ) async -> [Int64] {
         let safeLimit = max(1, limit)
         return await withReadDBAsync { db, _ in
-            let hasFilters = (typeFilter?.isEmpty == false) || (tagId != nil && tagId != -1)
-            if !hasFilters {
-                let sql = """
-                    SELECT h.id
-                    FROM ClipboardHistory_fts
-                    JOIN ClipboardHistory h ON h.id = ClipboardHistory_fts.rowid
-                    WHERE ClipboardHistory_fts MATCH ?
-                      AND h.is_encrypted = 0
-                    ORDER BY h.timestamp DESC, h.id DESC
-                    LIMIT ?
-                """
-                let stmt = try db.prepare(sql).bind(ftsQuery, safeLimit)
-                var ids: [Int64] = []
-                ids.reserveCapacity(safeLimit)
-                while let row = try stmt.failableNext() {
-                    if let id = self.bindingToInt64(row[0]) {
-                        ids.append(id)
-                    }
-                }
-                return ids
-            }
-
-            var filters = [
-                "h.is_encrypted = 0"
-            ]
-            var bindings: [Binding?] = [ftsQuery, safeLimit]
+            var filters = ["h.is_encrypted = 0"]
+            var bindings: [Binding?] = [ftsQuery]
 
             if let types = typeFilter, !types.isEmpty {
                 let placeholders = Array(repeating: "?", count: types.count).joined(separator: ",")
@@ -90,17 +66,11 @@ extension DeckSQLManager {
 
             bindings.append(safeLimit)
             let sql = """
-                WITH fts_ids(rowid) AS (
-                    SELECT rowid
-                    FROM ClipboardHistory_fts
-                    WHERE ClipboardHistory_fts MATCH ?
-                    ORDER BY rowid DESC
-                    LIMIT ?
-                )
                 SELECT h.id
-                FROM fts_ids
-                JOIN ClipboardHistory h ON h.id = fts_ids.rowid
-                WHERE \(filters.joined(separator: " AND "))
+                FROM ClipboardHistory_fts
+                JOIN ClipboardHistory h ON h.id = ClipboardHistory_fts.rowid
+                WHERE ClipboardHistory_fts MATCH ?
+                  AND \(filters.joined(separator: " AND "))
                 ORDER BY h.timestamp DESC, h.id DESC
                 LIMIT ?
             """
@@ -298,9 +268,8 @@ extension DeckSQLManager {
     }
 
     private nonisolated func ftsTokenizerMode() async -> Bool? {
-        try? await asyncOnDBQueue { () -> Bool? in
-            guard self.db != nil else { return nil }
-            return self.ftsUsesTrigram
+        searchTopologyLock.withLock { state in
+            state.dbOpen ? state.ftsUsesTrigram : nil
         }
     }
 
@@ -384,51 +353,28 @@ extension DeckSQLManager {
         limit: Int = 50
     ) async -> [Row] {
         guard !Task.isCancelled, !keyword.isEmpty else { return [] }
-        let hasFilters = (typeFilter?.isEmpty == false) || (tagId != nil && tagId != -1)
-        let maxLimit = min(max(limit * 20, 2000), 5000)
+        let safeLimit = max(1, limit)
 
-        var previousPlan: FTSSearchPlan?
-        var searchLimit = 0
         var matchingIds: [Int64] = []
         var rows: [Row] = []
         while true {
             guard let plan = await prepareFTSSearch(keyword) else { return [] }
 
-            // Only expand the candidate window for real FTS searches. Fallback paths
-            // (security-mode in-memory search and SQL LIKE) already apply type/tag
-            // filters while scanning, so increasing the limit just repeats expensive
-            // work without discovering a later FTS candidate page.
-            let shouldExpandCandidateWindow: Bool
-            if case .indexed = plan {
-                shouldExpandCandidateWindow = hasFilters
-            } else {
-                shouldExpandCandidateWindow = false
-            }
-            if plan != previousPlan {
-                searchLimit = shouldExpandCandidateWindow ? max(limit * 2, limit) : max(1, limit)
-                previousPlan = plan
-            }
+            // `runFTSQuery` pushes typeFilter and tagId directly into the FTS/ClipboardHistory
+            // JOIN, so a single query returns the exact filtered top-N without candidate doubling.
             matchingIds = await searchFTS(
                 plan,
-                typeFilter: shouldExpandCandidateWindow ? nil : typeFilter,
-                tagId: shouldExpandCandidateWindow ? nil : tagId,
-                limit: searchLimit
+                typeFilter: typeFilter,
+                tagId: tagId,
+                limit: safeLimit
             )
             if let scope = plan.encryptedScope, encryptedSearchCache.scope != scope { return [] }
             rows = await fetchRowsForIds(matchingIds, typeFilter: typeFilter, tagId: tagId)
             if let scope = plan.encryptedScope, encryptedSearchCache.scope != scope { return [] }
             if plan.isEncrypted != DeckUserDefaults.securityModeEnabled {
-                previousPlan = nil
                 continue
             }
-
-            if !shouldExpandCandidateWindow ||
-                rows.count >= limit ||
-                matchingIds.count < searchLimit ||
-                searchLimit >= maxLimit {
-                break
-            }
-            searchLimit = min(searchLimit * 2, maxLimit)
+            break
         }
         guard rows.count > 1 else { return rows }
 
@@ -556,8 +502,7 @@ extension DeckSQLManager {
                     .limit(batchSize)
 
                 if let cursor {
-                    let cursorFilter = (Col.ts < cursor.timestamp) || (Col.ts == cursor.timestamp && Col.id < cursor.id)
-                    query = query.filter(cursorFilter)
+                    query = query.filter(cursor.olderRows)
                 }
 
                 if let types = typeFilter, !types.isEmpty {

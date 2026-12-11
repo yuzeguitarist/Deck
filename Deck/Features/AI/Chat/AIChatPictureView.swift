@@ -12,14 +12,14 @@ struct AIChatPictureView: View {
     let chat: UUID?
     let size: CGSize
     let radius: CGFloat
-    @State private var image: NSImage?
+    @State private var cgImage: CGImage?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
             AIChatColors.block
-            if let image {
-                Image(nsImage: image)
+            if let cgImage {
+                Image(decorative: cgImage, scale: 1.0)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             }
@@ -29,11 +29,16 @@ struct AIChatPictureView: View {
         .overlay(shape.strokeBorder(AIChatColors.hairline, lineWidth: 0.5))
         .contentShape(shape)
         .task(id: picture.id) {
-            guard image == nil else { return }
+            guard cgImage == nil else { return }
             var data = picture.data
             if data == nil, let chat { data = await AIConversationStore.shared.data(of: picture, in: chat) }
-            guard let data else { return }
-            image = await Self.thumbnail(of: data, filling: size)
+            guard let data, !Task.isCancelled else { return }
+            let decoded = await Self.thumbnail(of: data, filling: size)
+            guard !Task.isCancelled else { return }
+            cgImage = decoded
+        }
+        .onDisappear {
+            cgImage = nil
         }
     }
 
@@ -46,16 +51,23 @@ struct AIChatPictureView: View {
 
     /// A picture no larger than it is shown: the original may take a hundred times as much memory.
     @concurrent
-    private nonisolated static func thumbnail(of data: Data, filling size: CGSize) async -> NSImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat, let height = properties[kCGImagePropertyPixelHeight] as? CGFloat else { return nil }
-        let scale = max(size.width * 2 / width, size.height * 2 / height)
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(max(width, height), (max(width, height) * scale).rounded(.up))
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { NSImage(cgImage: $0, size: .zero) }
+    private nonisolated static func thumbnail(of data: Data, filling size: CGSize) async -> CGImage? {
+        autoreleasepool {
+            let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+                  let height = properties[kCGImagePropertyPixelHeight] as? CGFloat else { return nil }
+            let scale = max(size.width * 2 / width, size.height * 2 / height)
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: max(1, min(max(width, height), (max(width, height) * scale).rounded(.up)))
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
     }
 }
 

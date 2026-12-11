@@ -9,8 +9,24 @@ struct ImageTextSelection: NSViewRepresentable {
     let itemID: String
     let image: CGImage
 
-    private static let analyzer = ImageAnalyzer()
+    private static var analyzer: ImageAnalyzer?
     private static weak var current: ImageAnalysisOverlayView?
+
+    /// Releases the shared VisionKit analyzer when the preview window tears down so ML models unload.
+    static func releaseResources() {
+        current?.analysis = nil
+        current = nil
+        analyzer = nil
+    }
+
+    private static func sharedAnalyzer() -> ImageAnalyzer {
+        if let existing = analyzer {
+            return existing
+        }
+        let created = ImageAnalyzer()
+        analyzer = created
+        return created
+    }
 
     /// The text that is selected in the preview.
     static var selectedText: String? {
@@ -65,7 +81,8 @@ struct ImageTextSelection: NSViewRepresentable {
             // The preview follows the selection, which may already be moving on.
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            let analysis = try? await Self.analyzer.analyze(
+            let analyzer = Self.sharedAnalyzer()
+            let analysis = try? await analyzer.analyze(
                 image, orientation: .up, configuration: ImageAnalyzer.Configuration([.text])
             )
             guard !Task.isCancelled else { return }

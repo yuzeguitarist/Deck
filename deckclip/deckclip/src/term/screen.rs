@@ -3,6 +3,7 @@
 //! Finished text is printed once, above the live part, and belongs to the terminal from then on: it
 //! scrolls, is selected, searched and copied like any other output and is still there afterwards.
 
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::{AsFd, AsRawFd};
@@ -26,6 +27,7 @@ pub struct Screen<W: Write> {
     drawn: Vec<Line>,
     cursor_row: usize,
     cursor: Option<Cursor>,
+    frame: String,
 }
 
 impl Screen<File> {
@@ -50,6 +52,7 @@ impl<W: Write> Screen<W> {
             drawn: Vec::new(),
             cursor_row: 0,
             cursor: None,
+            frame: String::with_capacity(4096),
         }
     }
 
@@ -82,7 +85,9 @@ impl<W: Write> Screen<W> {
         }
 
         // The terminal shows the frame at once when it knows this mode, so nothing flickers.
-        let mut frame = String::from("\x1b[?2026h\x1b[?25l");
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.clear();
+        frame.push_str("\x1b[?2026h\x1b[?25l");
         self.go_to_first_row(&mut frame);
         // Rows above the first difference stay as they are.
         let same = if finished.is_empty() {
@@ -95,7 +100,7 @@ impl<W: Write> Screen<W> {
             0
         };
         if same > 0 {
-            frame.push_str(&format!("\x1b[{same}B"));
+            let _ = write!(frame, "\x1b[{same}B");
         }
         for line in &finished {
             self.write_row(&mut frame, line);
@@ -113,18 +118,19 @@ impl<W: Write> Screen<W> {
         let last_row = live.len().saturating_sub(1);
         let target = cursor.map_or(last_row, |cursor| cursor.row.min(last_row));
         if target < last_row {
-            frame.push_str(&format!("\x1b[{}A", last_row - target));
+            let _ = write!(frame, "\x1b[{}A", last_row - target);
         }
         frame.push('\r');
         if let Some(cursor) = cursor {
             if cursor.column > 0 {
-                frame.push_str(&format!("\x1b[{}C", cursor.column));
+                let _ = write!(frame, "\x1b[{}C", cursor.column);
             }
             frame.push_str("\x1b[?25h");
         }
         frame.push_str("\x1b[?2026l");
-        self.out.write_all(frame.as_bytes())?;
-        self.out.flush()?;
+        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        self.frame = frame;
+        write_result?;
         self.drawn = live;
         self.cursor_row = target;
         self.cursor = cursor;
@@ -140,25 +146,29 @@ impl<W: Write> Screen<W> {
             .cursor
             .map_or(0, |cursor| cursor.column.min(self.size.0) / columns);
         self.size = size;
-        let mut frame = String::new();
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.clear();
         self.cursor_row = above + within;
         self.go_to_first_row(&mut frame);
         frame.push_str("\x1b[J");
         self.drawn.clear();
         self.cursor = None;
-        self.out.write_all(frame.as_bytes())?;
-        self.out.flush()
+        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        self.frame = frame;
+        write_result
     }
 
     /// Removes the live part, so something else can use the terminal from here.
     pub fn clear(&mut self) -> io::Result<()> {
-        let mut frame = String::new();
+        let mut frame = std::mem::take(&mut self.frame);
+        frame.clear();
         self.go_to_first_row(&mut frame);
         frame.push_str("\x1b[J\x1b[?25h");
         self.drawn.clear();
         self.cursor = None;
-        self.out.write_all(frame.as_bytes())?;
-        self.out.flush()
+        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        self.frame = frame;
+        write_result
     }
 
     /// Sends something that does not move the cursor of the live part.
@@ -169,7 +179,7 @@ impl<W: Write> Screen<W> {
 
     fn go_to_first_row(&mut self, frame: &mut String) {
         if self.cursor_row > 0 {
-            frame.push_str(&format!("\x1b[{}A", self.cursor_row));
+            let _ = write!(frame, "\x1b[{}A", self.cursor_row);
         }
         frame.push('\r');
         self.cursor_row = 0;
@@ -178,9 +188,7 @@ impl<W: Write> Screen<W> {
     /// A row ends with the rest of the line cleared. One as wide as the terminal has nothing to clear,
     /// and clearing would take its last character.
     fn write_row(&self, frame: &mut String, line: &Line) {
-        let line = line.clone().truncated(self.size.0);
-        let fills_row = line.width() >= self.size.0;
-        line.write(frame, self.ink);
+        let fills_row = line.write_truncated(frame, self.size.0, self.ink, false);
         if !fills_row {
             frame.push_str("\x1b[K");
         }

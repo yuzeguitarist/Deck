@@ -35,7 +35,9 @@ typedef NS_ENUM(NSInteger, DeckPrivatePasteboardEventSource) {
 @property (nonatomic, copy, readonly) NSString *activeTransportName;
 
 - (instancetype)init NS_UNAVAILABLE;
-- (instancetype)initWithCallbackQueue:(dispatch_queue_t)callbackQueue NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithCallbackQueue:(dispatch_queue_t)callbackQueue;
+- (instancetype)initWithCallbackQueue:(dispatch_queue_t)callbackQueue
+                       pasteboardName:(NSString * _Nullable)pasteboardName NS_DESIGNATED_INITIALIZER;
 
 - (BOOL)startWithError:(NSError * _Nullable * _Nullable)error;
 - (void)stop;

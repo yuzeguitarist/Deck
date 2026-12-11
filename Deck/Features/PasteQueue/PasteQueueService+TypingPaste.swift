@@ -5,6 +5,7 @@ import Carbon
 
 extension PasteQueueService {
     func observeTypingPasteLifecycle() {
+        guard typingPasteLifecycleObservers.isEmpty else { return }
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         let workspaceNotifications: [(Notification.Name, TypingPasteStopReason)] = [
             (NSWorkspace.sessionDidResignActiveNotification, .sessionInactive),
@@ -47,6 +48,16 @@ extension PasteQueueService {
             _ = self?.cancelTypingPasteIfActive(reason: .appTerminating)
         }
         typingPasteLifecycleObservers.append(appTerminateToken)
+    }
+
+    func removeTypingPasteLifecycleObservers() {
+        guard !typingPasteLifecycleObservers.isEmpty else { return }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for token in typingPasteLifecycleObservers {
+            workspaceCenter.removeObserver(token)
+            NotificationCenter.default.removeObserver(token)
+        }
+        typingPasteLifecycleObservers.removeAll()
     }
 
     // MARK: - Typing Paste Stop-Loss
@@ -93,6 +104,7 @@ extension PasteQueueService {
         }
 
         isTypingPasteActive = true
+        observeTypingPasteLifecycle()
         installTypingPanicEventTapIfNeeded()
         log.info("Typing paste started: \(totalCharacters) characters")
         return sessionID
@@ -137,9 +149,11 @@ extension PasteQueueService {
         let stillActive = isTypingPasteActiveSnapshot()
         isTypingPasteActive = stillActive
         if stillActive {
+            observeTypingPasteLifecycle()
             installTypingPanicEventTapIfNeeded()
         } else {
             removeTypingPanicEventTap()
+            removeTypingPasteLifecycleObservers()
         }
     }
 

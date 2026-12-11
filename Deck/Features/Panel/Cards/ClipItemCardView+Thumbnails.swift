@@ -17,7 +17,9 @@ extension ClipItemCardView {
     }
 
     func hasImageThumbnail(fitting pixelBounds: CGSize) -> Bool {
-        guard let requestSize = imageThumbnail?.requestSize else { return false }
+        guard imageStateItemID == item.uniqueId,
+              imageSurfaceLease != nil,
+              let requestSize = imageSurfaceRequestSize else { return false }
         return requestSize.width >= pixelBounds.width && requestSize.height >= pixelBounds.height
     }
 
@@ -30,7 +32,13 @@ extension ClipItemCardView {
 
     @MainActor
     func prefetchHeavyAssetsIfNeeded(imagePixelBounds: CGSize?) async {
-        checkMissingFileIfNeeded()
+        // During ballistic scroll, avoid spawning disk stat() or cold decode tasks for fleeting cards;
+        // the strip's dwell timer increments dwellGeneration 60 ms after scroll settles.
+        if ClipItemThumbnailDecodeGate.shared.isScrollingFast || ClipItemThumbnailDecodeGate.shared.isPanelClosing {
+            return
+        }
+        await checkMissingFileIfNeeded()
+        guard !Task.isCancelled else { return }
         if item.isMissingFile {
             return
         }
@@ -53,8 +61,9 @@ extension ClipItemCardView {
     func resetImageStateIfNeeded() {
         guard imageStateItemID != item.uniqueId else { return }
         imageStateItemID = item.uniqueId
-        imageThumbnail = nil
-        imageDimensionText = nil
+        imageSurfaceLease = warmSurfaceLease
+        imageSurfaceRequestSize = warmSurfaceLease.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
+        imageDimensionText = Self.formatPixelSize(warmSurfaceLease?.sourceSize ?? item.cachedHistoryImageDimensions)
         imageThumbnailLoadID = nil
         imageFileSizeText = nil
         isImageFileSizeLoading = false
@@ -147,24 +156,43 @@ extension ClipItemCardView {
     }
 
     @MainActor
-    func checkMissingFileIfNeeded() {
+    func checkMissingFileIfNeeded() async {
         guard item.pasteboardType == .fileURL else { return }
         guard !item.isMissingFile else { return }
-        if item.isFileMissingOnDisk() {
-            DeckDataStore.shared.markMissingFileItem(item)
-        }
+        let currentItem = item
+        let paths = currentItem.normalizedFilePaths
+        guard !paths.isEmpty else { return }
+        let missing = await Task.detached(priority: .utility) {
+            !paths.contains { FileManager.default.fileExists(atPath: $0) }
+        }.value
+        guard !Task.isCancelled, missing else { return }
+        DeckDataStore.shared.markMissingFileItem(currentItem)
     }
 
     @MainActor
     func loadImageThumbnailIfNeeded(fitting pixelBounds: CGSize) async {
         guard !hasImageThumbnail(fitting: pixelBounds) else { return }
 
-        let cacheKey = "img:\(item.uniqueId):\(Int(pixelBounds.width))x\(Int(pixelBounds.height))" as NSString
-        if let cached = ClipItemCardCache.thumbnail(forKey: cacheKey) {
-            imageThumbnail = (pixelBounds, cached)
-            imageDimensionText = Self.formatPixelSize(item.cachedHistoryImageDimensions)
+        let itemID = item.uniqueId
+        let cardID = effectiveSurfaceCardID
+
+        // Fast path: reuse warm IOSurface already in the fixed-capacity pool (O(1), zero decode).
+        if let warm = warmSurfaceLease ?? CardSurfacePool.shared.lookupWarmSurface(
+            for: itemID,
+            cardID: cardID,
+            targetPixelSize: pixelBounds
+        ) {
+            imageSurfaceLease = warm
+            imageSurfaceRequestSize = pixelBounds
+            if let sourceSize = warm.sourceSize ?? item.cachedHistoryImageDimensions {
+                imageDimensionText = Self.formatPixelSize(sourceSize)
+            }
             return
         }
+
+        // Velocity dwell gate: avoid cold 4K/5K PNG disk decodes while ballistic scrolling is active.
+        let gate = ClipItemThumbnailDecodeGate.shared
+        guard !gate.isScrollingFast, !gate.isPanelClosing else { return }
 
         let loadID = UUID()
         imageThumbnailLoadID = loadID
@@ -174,22 +202,32 @@ extension ClipItemCardView {
             }
         }
 
-        let gate = ClipItemThumbnailDecodeGate.shared
         guard await gate.acquire() else { return }
-        defer { Task { await gate.release() } }
-        guard !Task.isCancelled else { return }
+        defer { gate.release() }
+        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID else { return }
 
-        let thumbnail = await item.loadHistoryImageThumbnail(fitting: pixelBounds)
-        guard !Task.isCancelled, imageThumbnailLoadID == loadID, let thumbnail else { return }
-        let image = thumbnail.image
-        if !thumbnail.satisfiesRequest, let current = imageThumbnail?.image,
-           max(current.width, current.height) > max(image.width, image.height) { return }
+        let currentItem = item
+        let thumbnail = await currentItem.loadHistoryImageThumbnail(fitting: pixelBounds)
+        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, let thumbnail else { return }
 
-        if thumbnail.satisfiesRequest {
-            ClipItemCardCache.setThumbnail(image, forKey: cacheKey)
-        }
-        imageThumbnail = (thumbnail.satisfiesRequest ? pixelBounds : nil, image)
-        if let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions {
+        let sourceSize = thumbnail.sourceSize ?? currentItem.cachedHistoryImageDimensions
+        let decodedImage = thumbnail.image
+        let lease = await Task.detached(priority: .utility) {
+            autoreleasepool {
+                CardSurfacePool.shared.commitImage(
+                    decodedImage,
+                    sourceSize: sourceSize,
+                    for: itemID,
+                    cardID: cardID,
+                    targetPixelSize: pixelBounds
+                )
+            }
+        }.value
+
+        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, let lease else { return }
+        imageSurfaceLease = lease
+        imageSurfaceRequestSize = thumbnail.satisfiesRequest ? pixelBounds : nil
+        if let sourceSize {
             imageDimensionText = Self.formatPixelSize(sourceSize)
         }
     }

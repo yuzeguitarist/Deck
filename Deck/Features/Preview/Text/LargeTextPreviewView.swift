@@ -195,7 +195,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         textView.textContainer?.heightTracksTextView = false
         textView.font = font
         textView.textColor = NSColor.textColor
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        // Stay in TextKit 2 (never access `.layoutManager`) to avoid TextKit 1 Whippet AGX GPU promotion.
         // Allow Cmd+F; important because long text is not truncated.
         textView.usesFindBar = true
         Self.disableAutomaticTextChecking(for: textView)
@@ -345,8 +345,8 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator? = nil) {
         guard coordinator?.isApplyingScrollableLayout != true else { return }
         guard let scrollView = textView.enclosingScrollView,
-              let container = textView.textContainer,
-              let layoutManager = textView.layoutManager else { return }
+              let textLayoutManager = textView.textLayoutManager,
+              let contentManager = textLayoutManager.textContentManager else { return }
 
         coordinator?.isApplyingScrollableLayout = true
         defer {
@@ -371,8 +371,8 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
             return
         }
 
-        layoutManager.ensureLayout(for: container)
-        let usedRect = layoutManager.usedRect(for: container)
+        textLayoutManager.ensureLayout(for: contentManager.documentRange)
+        let usedRect = textLayoutManager.usageBoundsForTextContainer
         let inset = textView.textContainerInset
         let targetHeight = max(
             viewportSize.height,

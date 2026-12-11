@@ -108,7 +108,7 @@ private struct CodeTextKitView: NSViewRepresentable {
             container.heightTracksTextView = false
             container.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         }
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        // Stay in TextKit 2 (never access `.layoutManager`) to avoid TextKit 1 Whippet AGX GPU promotion.
 
         scrollView.documentView = textView
         scrollView.verticalScroller?.controlSize = .small
@@ -160,11 +160,9 @@ private struct CodeTextKitView: NSViewRepresentable {
         coordinator.checkpoints = [SmartTextService.SyntaxCheckpoint(offset: 0, state: .init())]
         coordinator.checkpointsComplete = false
 
-        if let storage = textView.textStorage, storage.length > 0 {
-            textView.layoutManager?.removeTemporaryAttribute(
-                .foregroundColor,
-                forCharacterRange: NSRange(location: 0, length: storage.length)
-            )
+        if let textLayoutManager = textView.textLayoutManager,
+           let contentManager = textLayoutManager.textContentManager {
+            textLayoutManager.removeRenderingAttribute(.foregroundColor, for: contentManager.documentRange)
         }
         textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
@@ -233,16 +231,30 @@ private struct CodeTextKitView: NSViewRepresentable {
         }
     }
 
-    /// Character range currently on screen plus a margin, clamped to the document.
+    /// Character range currently on screen plus a margin, clamped to the document (pure TextKit 2).
     private static func visibleCharacterRange(of textView: NSTextView) -> NSRange? {
-        guard let layoutManager = textView.layoutManager,
-              let container = textView.textContainer,
+        guard let textLayoutManager = textView.textLayoutManager,
+              let contentStorage = textView.textContentStorage,
               let length = textView.textStorage?.length, length > 0 else { return nil }
-        let glyphs = layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: container)
-        let characters = layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let docStart = contentStorage.documentRange.location
+        let characters: NSRange
+        if let viewportRange = textLayoutManager.textViewportLayoutController.viewportRange {
+            let loc = contentStorage.offset(from: docStart, to: viewportRange.location)
+            let end = contentStorage.offset(from: docStart, to: viewportRange.endLocation)
+            characters = NSRange(location: max(0, loc), length: max(0, end - loc))
+        } else {
+            characters = NSRange(location: 0, length: min(length, 4_096))
+        }
         let start = max(0, characters.location - viewportMargin)
         let end = min(length, NSMaxRange(characters) + viewportMargin)
         return end > start ? NSRange(location: start, length: end - start) : nil
+    }
+
+    private static func textRange(for nsRange: NSRange, in contentStorage: NSTextContentStorage) -> NSTextRange? {
+        let docStart = contentStorage.documentRange.location
+        guard let start = contentStorage.location(docStart, offsetBy: nsRange.location),
+              let end = contentStorage.location(start, offsetBy: nsRange.length) else { return nil }
+        return NSTextRange(location: start, end: end)
     }
 
     private static func colorVisibleText(coordinator: Coordinator) {
@@ -254,11 +266,15 @@ private struct CodeTextKitView: NSViewRepresentable {
             guard NSMaxRange(range) <= synchronousPassLimit else { return }
         }
         let missing = IndexSet(integersIn: range.location..<NSMaxRange(range)).subtracting(coordinator.colored)
-        guard !missing.isEmpty, let layoutManager = textView.layoutManager else { return }
+        guard !missing.isEmpty,
+              let textLayoutManager = textView.textLayoutManager,
+              let contentStorage = textView.textContentStorage else { return }
         for gap in missing.rangeView {
             let gapRange = NSRange(location: gap.lowerBound, length: gap.count)
             applyColors(in: gapRange, coordinator: coordinator) { range, color in
-                layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
+                if let textRange = Self.textRange(for: range, in: contentStorage) {
+                    textLayoutManager.addRenderingAttribute(.foregroundColor, value: color, for: textRange)
+                }
             }
         }
         coordinator.colored.formUnion(missing)

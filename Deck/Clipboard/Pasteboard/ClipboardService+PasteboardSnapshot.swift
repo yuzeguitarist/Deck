@@ -1,35 +1,67 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 extension ClipboardService {
+    private static func isBinaryPasteboardType(_ type: NSPasteboard.PasteboardType) -> Bool {
+        if type.isImage() || type == .pdf || type == .rtf || type == .rtfd || type == .flatRTFD || type == .deckUnsupported {
+            return true
+        }
+        let raw = type.rawValue
+        return raw.hasPrefix("com.apple.cocoa.pasteboard.")
+            || raw == "com.apple.traditional-mac-plain-text"
+            || raw.hasPrefix("com.apple.pict")
+            || raw.hasPrefix("com.apple.icns")
+    }
+
+    private static func isUTF16PasteboardType(_ type: NSPasteboard.PasteboardType) -> Bool {
+        let raw = type.rawValue
+        return raw == "public.utf16-external-plain-text" || raw == "public.utf16-plain-text"
+    }
+
+    private static func isSmallTextLikeType(_ type: NSPasteboard.PasteboardType) -> Bool {
+        let raw = type.rawValue
+        return raw.contains("text")
+            || raw.contains("html")
+            || raw.contains("xml")
+            || raw.contains("json")
+            || raw.contains("url")
+            || raw.contains("string")
+            || raw.contains("figma")
+            || raw == "org.nspasteboard.source"
+    }
+
     func makePasteboardSnapshot(
         sourceApp: NSRunningApplication?,
-        expectedChangeCount: Int? = nil
+        expectedChangeCount: Int? = nil,
+        prefetchedItems: [NSPasteboardItem]? = nil,
+        prefetchedPlainString: String? = nil
     ) -> ClipboardItem.PasteboardSnapshot? {
-        let initialChangeCount = pasteboard.changeCount
-        if let expectedChangeCount, initialChangeCount != expectedChangeCount {
+        let initialChangeCount = expectedChangeCount ?? pasteboard.changeCount
+        if let expectedChangeCount, pasteboard.changeCount != expectedChangeCount {
             return nil
         }
-        guard let pasteboardItems = pasteboard.pasteboardItems, !pasteboardItems.isEmpty else { return nil }
+        guard let pasteboardItems = prefetchedItems ?? pasteboard.pasteboardItems, !pasteboardItems.isEmpty else { return nil }
 
         let timestamp = Int64(Date().timeIntervalSince1970)
-        let fileURLPaths = (pasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [NSURL])?
-            .compactMap { $0.path }
-            .filter { !$0.isEmpty } ?? []
-
-        let firstPreferredType: PasteboardType?
-        if let firstItem = pasteboardItems.first {
-            let filtered = Set(firstItem.types).filter { !$0.rawValue.hasPrefix("com.microsoft.ole.source.") }
-            firstPreferredType = PasteboardType.supportedTypes.first(where: { filtered.contains($0) })
-        } else {
-            firstPreferredType = nil
+        let hasFileURLType = pasteboardItems.contains { item in
+            item.types.contains { $0 == .fileURL || $0.rawValue == "NSFilenamesPboardType" }
         }
-        let shouldCaptureImageFallback = firstPreferredType == nil || firstPreferredType?.isImage() == true
+        let fileURLPaths: [String]
+        if hasFileURLType {
+            fileURLPaths = (pasteboard.readObjects(
+                forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]
+            ) as? [NSURL])?
+                .compactMap { $0.path }
+                .filter { !$0.isEmpty } ?? []
+        } else {
+            fileURLPaths = []
+        }
 
+        var firstPreferredType: PasteboardType?
         var payloadItems: [ClipboardItem.PasteboardSnapshot.Item] = []
         payloadItems.reserveCapacity(pasteboardItems.count)
 
@@ -37,53 +69,69 @@ extension ClipboardService {
         var remainingUnsupportedBudget = 4 * 1024 * 1024
         let maxUnsupportedPerTypeBytes = 1 * 1024 * 1024
 
-        for item in pasteboardItems {
+        for (itemIndex, item) in pasteboardItems.enumerated() {
             let types = item.types
             let rawTypes = types.map(\.rawValue)
             let filteredTypes = Set(types).filter { !$0.rawValue.hasPrefix("com.microsoft.ole.source.") }
             let preferredType = PasteboardType.supportedTypes.first(where: { filteredTypes.contains($0) })
+            if itemIndex == 0 {
+                firstPreferredType = preferredType
+            }
 
             var dataByType: [String: Data] = [:]
             var stringByType: [String: String] = [:]
             dataByType.reserveCapacity(min(types.count, 8))
-            stringByType.reserveCapacity(min(types.count, 8))
+            stringByType.reserveCapacity(min(types.count, 4))
 
             for type in types {
+                let raw = type.rawValue
                 let isPrimaryParseType = type == preferredType ||
                     type == .string ||
                     type == .publicURL ||
                     type == .fileURL ||
                     type == .html ||
                     type == .tabularText ||
-                    type.rawValue == "public.utf16-external-plain-text" ||
-                    type.rawValue == "public.utf16-plain-text"
-
-                if let string = item.string(forType: type) {
-                    let approxBytes = string.utf8.count
-                    if isPrimaryParseType {
-                        stringByType[type.rawValue] = string
-                    } else if approxBytes <= maxUnsupportedPerTypeBytes,
-                              approxBytes <= remainingUnsupportedBudget {
-                        stringByType[type.rawValue] = string
-                        remainingUnsupportedBudget -= approxBytes
-                    }
-                }
+                    Self.isUTF16PasteboardType(type)
 
                 if isPrimaryParseType {
+                    if type == .string, itemIndex == 0, let prefetchedPlainString {
+                        stringByType[raw] = prefetchedPlainString
+                        dataByType[raw] = Data(prefetchedPlainString.utf8)
+                        continue
+                    }
+
                     if let data = item.data(forType: type) {
-                        dataByType[type.rawValue] = data
+                        dataByType[raw] = data
+                        if !Self.isBinaryPasteboardType(type) {
+                            if Self.isUTF16PasteboardType(type) {
+                                if let decoded = String(data: data, encoding: .utf16) {
+                                    stringByType[raw] = decoded
+                                } else if let fallback = item.string(forType: type) {
+                                    stringByType[raw] = fallback
+                                }
+                            } else if let decoded = String(data: data, encoding: .utf8) {
+                                stringByType[raw] = decoded
+                            } else if let fallback = item.string(forType: type) {
+                                stringByType[raw] = fallback
+                            }
+                        }
+                    } else if !Self.isBinaryPasteboardType(type), let string = item.string(forType: type) {
+                        stringByType[raw] = string
                     }
                     continue
                 }
 
                 // Preserve enough small private/text types for unsupported restore and Figma recovery.
-                guard !type.isImage(), remainingUnsupportedBudget > 0 else { continue }
+                guard !Self.isBinaryPasteboardType(type), remainingUnsupportedBudget > 0 else { continue }
                 guard let data = item.data(forType: type),
                       data.count <= maxUnsupportedPerTypeBytes,
                       data.count <= remainingUnsupportedBudget else {
                     continue
                 }
-                dataByType[type.rawValue] = data
+                dataByType[raw] = data
+                if Self.isSmallTextLikeType(type), let decoded = String(data: data, encoding: .utf8) {
+                    stringByType[raw] = decoded
+                }
                 remainingUnsupportedBudget -= data.count
             }
 
@@ -96,6 +144,7 @@ extension ClipboardService {
             )
         }
 
+        let shouldCaptureImageFallback = firstPreferredType == nil || firstPreferredType?.isImage() == true
         let fallbackImageData: Data?
         if shouldCaptureImageFallback {
             let hasPrimaryImageData: Bool
@@ -127,12 +176,27 @@ extension ClipboardService {
     }
 
     private static func imageDataFromPasteboard(_ pasteboard: NSPasteboard) -> Data? {
+        if let rawPNG = pasteboard.data(forType: .png), !rawPNG.isEmpty {
+            return rawPNG
+        }
         guard let image = NSImage(pasteboard: pasteboard),
-              let tiff = image.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff) else {
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil
         }
-        return bitmap.representation(using: .png, properties: [:])
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination), mutableData.length > 0 else {
+            return nil
+        }
+        return mutableData as Data
     }
 
     private func encodeUnsupportedPasteboardPayload(_ pasteboard: NSPasteboard, timestamp: Int64) -> Data? {

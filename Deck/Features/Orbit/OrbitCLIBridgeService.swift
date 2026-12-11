@@ -14,8 +14,8 @@ import os.lock
 final class OrbitCLIBridgeService {
     static let shared = OrbitCLIBridgeService()
 
-    private static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
-    private static let orbitTeamIdentifier = "9A3Z3BZGG8"
+    private nonisolated static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
+    private nonisolated static let orbitTeamIdentifier = "9A3Z3BZGG8"
     private static let port: NWEndpoint.Port = 53129
     private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 10 * 1024 * 1024
@@ -38,7 +38,9 @@ final class OrbitCLIBridgeService {
     private let ioQueue = DispatchQueue(label: "deck.orbit.bridge", qos: .utility)
 
     @ObservationIgnored
-    private var orbitApplicationsObservation: NSKeyValueObservation?
+    private var orbitWorkspaceObservers: [NSObjectProtocol] = []
+    @ObservationIgnored
+    private var isMonitoringOrbit = false
     @ObservationIgnored
     private var authSettingsObserver: NSObjectProtocol?
     @ObservationIgnored
@@ -52,43 +54,55 @@ final class OrbitCLIBridgeService {
     private init() {}
 
     func startMonitoringOrbit() {
-        guard orbitApplicationsObservation == nil else { return }
-        orbitApplicationsObservation = NSWorkspace.shared.observe(\.runningApplications) { @Sendable [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                self?.updateListenerForOrbit()
-            }
+        guard !isMonitoringOrbit else { return }
+        isMonitoringOrbit = true
+        let center = NSWorkspace.shared.notificationCenter
+        let handler: @Sendable (Notification) -> Void = { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == Self.orbitBundleIdentifier else { return }
+            MainActor.assumeIsolated { self?.updateListenerForOrbit() }
         }
-        authSettingsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                Self.refreshMutationAuthState()
-            }
-        }
+        orbitWorkspaceObservers = [
+            center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: handler),
+            center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: handler)
+        ]
         updateListenerForOrbit()
     }
 
     func stopMonitoringOrbit() {
-        orbitApplicationsObservation?.invalidate()
-        orbitApplicationsObservation = nil
+        isMonitoringOrbit = false
+        let center = NSWorkspace.shared.notificationCenter
+        orbitWorkspaceObservers.forEach(center.removeObserver)
+        orbitWorkspaceObservers.removeAll()
+        removeAuthSettingsObserver()
+        stop()
+    }
+
+    private func installAuthSettingsObserverIfNeeded() {
+        guard authSettingsObserver == nil else { return }
+        authSettingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { _ in MainActor.assumeIsolated { Self.refreshMutationAuthState() } }
+    }
+
+    private func removeAuthSettingsObserver() {
         if let authSettingsObserver {
             NotificationCenter.default.removeObserver(authSettingsObserver)
             self.authSettingsObserver = nil
         }
-        stop()
     }
 
     private func updateListenerForOrbit() {
-        guard orbitApplicationsObservation != nil else { return }
-        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains { app in
-            guard app.bundleIdentifier == Self.orbitBundleIdentifier, !app.isTerminated else { return false }
-            return Self.isTrustedOrbitApplication(app)
-        }
+        guard isMonitoringOrbit else { return }
+        let isOrbitRunning = NSRunningApplication.runningApplications(withBundleIdentifier: Self.orbitBundleIdentifier)
+            .contains { !$0.isTerminated && Self.isTrustedOrbitApplication($0) }
         if isOrbitRunning {
+            installAuthSettingsObserverIfNeeded()
             start()
         } else {
+            removeAuthSettingsObserver()
             stop()
         }
     }

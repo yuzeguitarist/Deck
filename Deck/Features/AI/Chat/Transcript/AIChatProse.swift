@@ -50,10 +50,15 @@ final class AIChatProse {
 final class AIChatProseTextView: AIChatTextView {
     fileprivate var prose: AIChatProse?
     private var isSettingColumn = false
+    private var cachedFitWidth: CGFloat = -1
+    private var cachedFitVersion: UInt64 = .max
+    private var cachedFitLineLimit: Int = -1
+    private var cachedFitSize: CGSize = .zero
     /// Lines shown at most; 0 shows all.
     var lineLimit = 0 {
         didSet {
             guard lineLimit != oldValue else { return }
+            cachedFitLineLimit = -1
             textContainer?.maximumNumberOfLines = lineLimit
             textContainer?.lineBreakMode = lineLimit > 0 ? .byTruncatingTail : .byWordWrapping
             invalidateIntrinsicContentSize()
@@ -61,13 +66,21 @@ final class AIChatProseTextView: AIChatTextView {
     }
 
     func size(fitting width: CGFloat) -> CGSize {
+        if cachedFitWidth == width && cachedFitVersion == textMutationVersion && cachedFitLineLimit == lineLimit {
+            return cachedFitSize
+        }
         guard let layoutManager, let textContainer else { return .zero }
         setColumn(width)
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         // It may have been asked only, and stay as wide as it is.
         if width != frame.width { needsLayout = true }
-        return CGSize(width: ceil(used.width), height: ceil(used.maxY))
+        let result = CGSize(width: ceil(used.width), height: ceil(used.maxY))
+        cachedFitWidth = width
+        cachedFitVersion = textMutationVersion
+        cachedFitLineLimit = lineLimit
+        cachedFitSize = result
+        return result
     }
 
     /// Lines are as long as asked for, which is not how wide the view is until it was told so.

@@ -2,6 +2,7 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 
 extension DeckSQLManager {
     func setup() {
@@ -36,6 +37,7 @@ extension DeckSQLManager {
             vecIndexEnabled = false
             vecLegacyTableCleaned = false
             ftsUsesTrigram = false
+            publishSearchTopologySnapshot()
         }
         initializeDatabase(forceIntegrityCheck: forceIntegrityCheck)
         return Self.initLock.withLock { Self.isInitialized }
@@ -98,14 +100,24 @@ extension DeckSQLManager {
         }
 
         do {
-            let semanticBackfillDB: Connection? = try syncOnDBQueue {
+            let startupResult: (semanticBackfillDB: Connection?, deferredIntegrityDB: Connection?) = try syncOnDBQueue {
                 try openDatabase(at: dbPath)
 
-                var integrityOK = performIntegrityCheckIfNeeded(force: restoredFromBackupAtStartup || forceIntegrityCheck)
+                let runSyncIntegrity = restoredFromBackupAtStartup
+                    || forceIntegrityCheck
+                    || !probeDatabaseHeaderAndSchema()
+                var deferredIntegrityDB: Connection? = nil
+                var integrityOK = true
+                if runSyncIntegrity {
+                    integrityOK = performIntegrityCheckIfNeeded(force: true)
+                } else if shouldRunPeriodicIntegrityCheck() {
+                    deferredIntegrityDB = db
+                }
                 if !integrityOK {
                     log.warn("Database integrity check failed, attempting to restore from backup")
                     closeReadOnlyDatabase()
                     db = nil
+                    publishSearchTopologySnapshot()
                     if backupEnabled {
                         if restoreDatabaseFromBackup(dbPath: dbPath, backupPath: backupPath, preserveDamagedCopy: true) {
                             restoredFromBackupAtStartup = true
@@ -117,6 +129,7 @@ extension DeckSQLManager {
                                 ]))
                                 closeReadOnlyDatabase()
                                 db = nil
+                                publishSearchTopologySnapshot()
                                 throw NSError(domain: "DeckSQL", code: -2, userInfo: [
                                     NSLocalizedDescriptionKey: "Database integrity check failed after restore"
                                 ])
@@ -135,6 +148,7 @@ extension DeckSQLManager {
                         ]))
                         closeReadOnlyDatabase()
                         db = nil
+                        publishSearchTopologySnapshot()
                         throw NSError(domain: "DeckSQL", code: -4, userInfo: [
                             NSLocalizedDescriptionKey: "Database integrity check failed and automatic backups are disabled"
                         ])
@@ -146,6 +160,7 @@ extension DeckSQLManager {
                     closeReadOnlyDatabase()
                     db = nil
                     table = nil
+                    publishSearchTopologySnapshot()
                     throw NSError(domain: "DeckSQL", code: -5, userInfo: [
                         NSLocalizedDescriptionKey: "Failed to register custom SQL functions"
                     ])
@@ -155,6 +170,7 @@ extension DeckSQLManager {
                     closeReadOnlyDatabase()
                     db = nil
                     table = nil
+                    publishSearchTopologySnapshot()
                     throw NSError(domain: "DeckSQL", code: -6, userInfo: [
                         NSLocalizedDescriptionKey: "Failed to create database tables"
                     ])
@@ -165,6 +181,7 @@ extension DeckSQLManager {
                     closeReadOnlyDatabase()
                     db = nil
                     table = nil
+                    publishSearchTopologySnapshot()
                     throw NSError(domain: "DeckSQL", code: -7, userInfo: [
                         NSLocalizedDescriptionKey: "Database migrations did not complete in a healthy state"
                     ])
@@ -172,18 +189,28 @@ extension DeckSQLManager {
 
                 openReadOnlyDatabase(at: dbPath)
                 scheduleVecIndexBackfillIfNeeded()
+                publishSearchTopologySnapshot()
 
                 log.info("Database initialized at: \(dbPath)")
-                // Schema and integrity checks fault the writer map. Drop those
-                // pages once, then put the 128MB ceiling back. Later searches
-                // do not unmap the writer.
-                _ = try? db?.run("PRAGMA mmap_size = 0")
-                _ = try? db?.run("PRAGMA mmap_size = 134217728")
+                if runSyncIntegrity {
+                    // Synchronous integrity checks fault the writer map. Drop those
+                    // pages once, then put the 128MB ceiling back.
+                    _ = try? db?.run("PRAGMA mmap_size = 0")
+                    _ = try? db?.run("PRAGMA mmap_size = 134217728")
+                }
+                if let handle = db?.handle {
+                    _ = sqlite3_db_release_memory(handle)
+                }
                 _ = try? db?.run("PRAGMA shrink_memory")
                 Self.isInitialized = true
                 lastInitFailureAt = nil
-                return migration.startsImageMigration ? nil : db
+                return (migration.startsImageMigration ? nil : db, deferredIntegrityDB)
             }
+
+            if let deferredIntegrityDB = startupResult.deferredIntegrityDB {
+                scheduleDeferredStartupIntegrityCheck(for: deferredIntegrityDB)
+            }
+            let semanticBackfillDB = startupResult.semanticBackfillDB
 
             backfillFileSearchTextIfNeeded()
             scheduleReadPathMetadataBackfillIfNeeded()
@@ -425,6 +452,10 @@ extension DeckSQLManager {
     nonisolated func configureSQLiteConnection(_ connection: Connection, role: String, readOnly: Bool) {
         connection.busyTimeout = 5.0
 
+        // Disable lookaside buffers on read-only connections and keep the writer's lookaside
+        // compact (8 KiB instead of SQLite's ~120 KiB default) to reduce idle dirty heap.
+        _ = deck_sqlite_configure_lookaside(connection.handle, readOnly ? 0 : 128, readOnly ? 0 : 64)
+
         // Use a modest mmap size to reduce read overhead without inflating heap usage.
         do {
             try connection.run("PRAGMA mmap_size = 134217728") // 128MB
@@ -438,9 +469,11 @@ extension DeckSQLManager {
             log.debug("Failed to set temp_store MEMORY for \(role): \(error.localizedDescription)")
         }
 
-        // Readers are served from the mmap; only the writer benefits from a large page cache.
+        // Keep page caches bounded so hot B-tree pages stay warm via mmap without pinning
+        // tens of megabytes of dirty SQLite pager memory while idle.
+        let cacheKB = readOnly ? Self.readerCacheSizeKB : Self.writerCacheSizeKB
         do {
-            try connection.run(readOnly ? "PRAGMA cache_size = -4096" : "PRAGMA cache_size = -20000")
+            try connection.run("PRAGMA cache_size = -\(cacheKB)")
         } catch {
             log.debug("Failed to set cache_size for \(role): \(error.localizedDescription)")
         }
@@ -526,5 +559,6 @@ extension DeckSQLManager {
         initializeSQLiteVecOnConnection()
         loadSQLiteVecExtensionIfAvailable()
         dropVectorTriggersIfModuleMissing()
+        publishSearchTopologySnapshot()
     }
 }

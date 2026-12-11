@@ -35,6 +35,7 @@ extension DeckDataStore {
         SearchRuleFilters.clearLanguageCache()
         SemanticSearchService.shared.clearCache()
         SearchService.shared.clearPreparedTextCache()
+        SmartTextService.shared.clearTransientCaches()
         searchMemoryTrimTask?.cancel()
         searchMemoryTrimTask = nil
         Task(priority: .utility) {
@@ -269,7 +270,9 @@ extension DeckDataStore {
         hasNewerDataBeforeCurrentWindow = false
 
         sqlManager.clearSearchCache(revokingEncryptedSearch: true)
-        scheduleSearchMemoryTrim(includesWriterMap: false, onlyWhileClosed: true)
+        SearchService.shared.clearPreparedTextCache()
+        SmartTextService.shared.clearTransientCaches()
+        scheduleSearchMemoryTrim(includesWriterMap: true, onlyWhileClosed: true)
         SemanticSearchService.shared.clearCache()
         Task {
             await SmartContentCache.shared.clearAll()

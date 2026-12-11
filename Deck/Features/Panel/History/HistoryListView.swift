@@ -200,7 +200,7 @@ struct HistoryListView: View {
         .onChange(of: showPreviewId) { _, newId in
             if let id = newId, let item = dataStore.items.first(where: { $0.id == id }) {
                 PreviewWindowController.shared.show(item: item, relativeTo: MainWindowController.shared.window)
-            } else {
+            } else if PreviewWindowController.isInitialized {
                 PreviewWindowController.shared.hide()
             }
         }

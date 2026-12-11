@@ -46,7 +46,9 @@ static SYNTAXES: &[Syntax] = &[
         names: &["swift"],
         quotes: &["\"\"\"", "\""],
         keywords: &[
+            "Self",
             "actor",
+            "any",
             "as",
             "associatedtype",
             "async",
@@ -89,7 +91,6 @@ static SYNTAXES: &[Syntax] = &[
             "repeat",
             "return",
             "self",
-            "Self",
             "some",
             "static",
             "struct",
@@ -105,7 +106,6 @@ static SYNTAXES: &[Syntax] = &[
             "weak",
             "where",
             "while",
-            "any",
         ],
         ..PLAIN
     },
@@ -113,9 +113,9 @@ static SYNTAXES: &[Syntax] = &[
         names: &["rust", "rs"],
         quotes: &["\""],
         keywords: &[
-            "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
-            "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
-            "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super",
+            "Self", "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
+            "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match",
+            "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct", "super",
             "trait", "true", "type", "unsafe", "use", "where", "while",
         ],
         ..PLAIN
@@ -183,10 +183,10 @@ static SYNTAXES: &[Syntax] = &[
         block_comment: None,
         quotes: &["\"\"\"", "'''", "\"", "'"],
         keywords: &[
-            "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
-            "elif", "else", "except", "False", "finally", "for", "from", "global", "if", "import",
-            "in", "is", "lambda", "match", "None", "nonlocal", "not", "or", "pass", "raise",
-            "return", "self", "True", "try", "while", "with", "yield",
+            "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+            "continue", "def", "del", "elif", "else", "except", "finally", "for", "from",
+            "global", "if", "import", "in", "is", "lambda", "match", "nonlocal", "not", "or",
+            "pass", "raise", "return", "self", "try", "while", "with", "yield",
         ],
         ..PLAIN
     },
@@ -312,7 +312,7 @@ static SYNTAXES: &[Syntax] = &[
     Syntax {
         names: &["json", "jsonc", "json5", "yaml", "yml", "toml"],
         line_comments: &["//", "#"],
-        keywords: &["true", "false", "null"],
+        keywords: &["false", "null", "true"],
         has_keys: true,
         ..PLAIN
     },
@@ -322,8 +322,8 @@ static SYNTAXES: &[Syntax] = &[
         keywords: &[
             "and", "as", "asc", "by", "case", "create", "delete", "desc", "distinct", "drop",
             "else", "end", "exists", "from", "group", "having", "in", "index", "inner", "insert",
-            "into", "is", "join", "left", "like", "limit", "not", "null", "on", "or", "order",
-            "outer", "primary", "key", "right", "select", "set", "table", "then", "union",
+            "into", "is", "join", "key", "left", "like", "limit", "not", "null", "on", "or",
+            "order", "outer", "primary", "right", "select", "set", "table", "then", "union",
             "update", "values", "when", "where", "with",
         ],
         any_case: true,
@@ -406,7 +406,8 @@ impl Highlighter {
         let syntax = self.syntax;
         let mut rest = code;
         let mut previous = ' ';
-        while let Some(first) = rest.chars().next() {
+        while !rest.is_empty() {
+            let b0 = rest.as_bytes()[0];
             let starts_word = !previous.is_alphanumeric() && previous != '_';
             let (length, style) = if let Some(comment) = self.comment(rest, previous) {
                 (comment, Style::DIM)
@@ -415,18 +416,25 @@ impl Highlighter {
                 let length = string_length(rest, quote);
                 let is_key = syntax.has_keys && rest[length..].trim_start().starts_with(':');
                 (length, if is_key { NAME } else { STRING })
-            } else if syntax.has_dollars && first == '$' {
+            } else if syntax.has_dollars && b0 == b'$' {
                 let name = word_length(&rest[1..]);
                 (1 + name, if name > 0 { NAME } else { Style::PLAIN })
-            } else if first.is_ascii_digit() && starts_word {
-                let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '_');
-                (end.unwrap_or(rest.len()), NUMBER)
-            } else if first.is_alphabetic() || first == '_' {
+            } else if b0.is_ascii_digit() && starts_word {
+                let bytes = rest.as_bytes();
+                let mut end = 1;
+                while end < bytes.len() {
+                    let b = bytes[end];
+                    if b.is_ascii_alphanumeric() || b == b'.' || b == b'_' {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                (end, NUMBER)
+            } else if b0.is_ascii_alphabetic() || b0 == b'_' || (b0 >= 0x80 && rest.chars().next().is_some_and(char::is_alphabetic)) {
                 let length = word_length(rest);
                 let word = &rest[..length];
-                let is_keyword = syntax.keywords.iter().any(|keyword| {
-                    *keyword == word || (syntax.any_case && keyword.eq_ignore_ascii_case(word))
-                });
+                let is_keyword = is_keyword(syntax, word);
                 let is_key = syntax.has_keys
                     && rest[length..].starts_with([':', ' ', '='])
                     && rest[length..].trim_start().starts_with([':', '=']);
@@ -441,11 +449,21 @@ impl Highlighter {
                     },
                 )
             } else {
-                (first.len_utf8(), Style::PLAIN)
+                let len = if b0 < 0x80 {
+                    1
+                } else {
+                    rest.chars().next().map_or(1, char::len_utf8)
+                };
+                (len, Style::PLAIN)
             };
             let (piece, after) = rest.split_at(length);
             self.add(piece, style);
-            previous = piece.chars().last().unwrap_or(' ');
+            let last_b = piece.as_bytes()[piece.len() - 1];
+            previous = if last_b < 0x80 {
+                last_b as char
+            } else {
+                piece.chars().last().unwrap_or(' ')
+            };
             rest = after;
         }
         self.lines
@@ -480,25 +498,74 @@ impl Highlighter {
     }
 }
 
+#[inline]
+fn is_keyword(syntax: &Syntax, word: &str) -> bool {
+    if syntax.keywords.is_empty() {
+        return false;
+    }
+    if !syntax.any_case {
+        return syntax.keywords.binary_search(&word).is_ok();
+    }
+    let bytes = word.as_bytes();
+    if bytes.len() <= 16 {
+        let mut lower = [0u8; 16];
+        for (dst, &b) in lower[..bytes.len()].iter_mut().zip(bytes) {
+            *dst = b.to_ascii_lowercase();
+        }
+        if let Ok(lower_str) = std::str::from_utf8(&lower[..bytes.len()]) {
+            return syntax.keywords.binary_search(&lower_str).is_ok();
+        }
+    }
+    syntax
+        .keywords
+        .iter()
+        .any(|keyword| keyword.eq_ignore_ascii_case(word))
+}
+
 fn word_length(text: &str) -> usize {
-    text.find(|c: char| !c.is_alphanumeric() && c != '_')
-        .unwrap_or(text.len())
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            i += 1;
+        } else if b < 0x80 {
+            return i;
+        } else {
+            return i
+                + text[i..]
+                    .find(|c: char| !c.is_alphanumeric() && c != '_')
+                    .unwrap_or(text.len() - i);
+        }
+    }
+    bytes.len()
 }
 
 /// The length of the string `text` starts with. Only strings with a long quote go past a line's end.
 fn string_length(text: &str, quote: &str) -> usize {
     let spans_lines = quote.len() > 1 || quote == "`";
+    let bytes = text.as_bytes();
+    let qbytes = quote.as_bytes();
+    let q0 = qbytes[0];
+    let mut i = qbytes.len();
     let mut escaped = false;
-    for (index, c) in text.char_indices().skip(quote.chars().count()) {
+    while i < bytes.len() {
+        let b = bytes[i];
         if escaped {
             escaped = false;
-        } else if c == '\\' {
+            // Skip entire UTF-8 scalar after backslash so multi-byte chars aren't split.
+            if b >= 0x80 {
+                i += text[i..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            }
+        } else if b == b'\\' {
             escaped = true;
-        } else if c == '\n' && !spans_lines {
-            return index;
-        } else if text[index..].starts_with(quote) {
-            return index + quote.len();
+        } else if b == b'\n' && !spans_lines {
+            return i;
+        } else if b == q0 && bytes[i..].starts_with(qbytes) {
+            return i + qbytes.len();
         }
+        i += 1;
     }
     text.len()
 }
@@ -568,5 +635,20 @@ mod tests {
         let code = "@@ -1 +1 @@\n-old\n+new";
         assert_eq!(style_of("diff", code, "+new"), STRING);
         assert_eq!(style_of("diff", code, "-old"), Style::color(Color::Red));
+    }
+
+    #[test]
+    fn keyword_tables_are_sorted_for_binary_search() {
+        for syntax in SYNTAXES {
+            for pair in syntax.keywords.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "unsorted keywords in {:?}: {:?} >= {:?}",
+                    syntax.names,
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
     }
 }

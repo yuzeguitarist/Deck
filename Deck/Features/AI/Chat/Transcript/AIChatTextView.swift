@@ -9,6 +9,9 @@ class AIChatTextView: NSTextView {
         didSet { if start != oldValue { invalidateTextContainerOrigin() } }
     }
 
+    /// Incremented whenever `replaceText` mutates `textStorage` so layout caches invalidate cleanly.
+    var textMutationVersion: UInt64 = 0
+
     convenience init(layoutManager: NSLayoutManager) {
         self.init(frame: .zero)
         // Asking for the layout manager makes the view use TextKit 1, whose layout manager can be replaced.
@@ -39,6 +42,7 @@ class AIChatTextView: NSTextView {
         textStorage.beginEditing()
         textStorage.replaceCharacters(in: range, with: text.attributedSubstring(from: NSRange(location: common, length: text.length - common)))
         textStorage.endEditing()
+        textMutationVersion &+= 1
         invalidateIntrinsicContentSize()
     }
 

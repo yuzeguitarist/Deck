@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Darwin
 
 /// Shows and hides the chat window and gives it its place. A bar to begin with, it grows into the
 /// conversation; what is said in it goes on while it is hidden.
@@ -27,6 +28,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     private var pulled: CGRect?
     private var settling: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
+    private var isObservingSystemNotifications = false
     private var hiddenAt = Date.distantPast
     /// The app the person used last, apart from this one.
     private var previousApp: NSRunningApplication? {
@@ -50,9 +52,37 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         model.onLayoutChange = { [weak self] in self?.update() }
         model.onClose = { [weak self] in self?.hide(returnsFocus: $0) }
         model.onQuestion = { [weak self] in self?.appear() }
+        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    deinit {
+        settling?.cancel()
+        expiry?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        let ownedPanel = panel
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                ownedPanel.delegate = nil
+                ownedPanel.contentView = nil
+                ownedPanel.close()
+            }
+        }
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    private func installSystemNotificationObservers() {
+        guard !isObservingSystemNotifications else { return }
+        isObservingSystemNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    private func removeSystemNotificationObservers() {
+        guard isObservingSystemNotifications else { return }
+        isObservingSystemNotifications = false
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     /// The window stays while the person works in other apps.
@@ -135,6 +165,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     func prepareToShow(at time: Date = Date()) {
         if previousApp?.isTerminated == true { previousApp = nil }
         remember(NSWorkspace.shared.frontmostApplication)
+        installSystemNotificationObservers()
         expiry?.cancel()
         if time.timeIntervalSince(max(hiddenAt, model.thread.lastActivity)) > Self.chatLifetime { model.startAfresh() }
         isShown = true
@@ -155,13 +186,19 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         guard isShown else { return }
         isShown = false
         finishMoving()
+        settling?.cancel()
+        settling = nil
+        removeSystemNotificationObservers()
         AIChatTips.shared.hide()
         model.history.finishDeleting()
         hiddenAt = Date()
         // A chat nobody comes back to is put down; it is in the history.
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.chatLifetime))
-            if !Task.isCancelled { self?.model.startAfresh() }
+            if !Task.isCancelled {
+                self?.model.startAfresh()
+                malloc_zone_pressure_relief(nil, 0)
+            }
         }
         // The keyboard goes back to the app it was taken from, unless it is somewhere else already.
         if returnsFocus, panel.isKeyWindow, NSApp.isActive, let previousApp, !previousApp.isTerminated {
@@ -174,7 +211,10 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // Not when it was called back in the meantime.
-                if let self, !self.isShown { self.panel.orderOut(nil) }
+                if let self, !self.isShown {
+                    self.panel.orderOut(nil)
+                    malloc_zone_pressure_relief(nil, 0)
+                }
             }
         }
     }

@@ -60,7 +60,11 @@ public actor Replica {
     ) throws {
         let database = try Database(path: path, activity: activity)
         try Self.createTables(database)
-        try database.run("INSERT OR IGNORE INTO sync_state(key, value) VALUES(?, ?)", Self.protectedKey, protection != nil)
+        let hasProtectedRow = try database.first("SELECT 1 FROM sync_state WHERE key = ?", Self.protectedKey) { _ in true } ?? false
+        if !hasProtectedRow {
+            try database.run("INSERT OR IGNORE INTO sync_state(key, value) VALUES(?, ?)", Self.protectedKey, protection != nil)
+        }
+        database.shrinkMemory()
         self.device = device
         self.database = database
         self.projection = projection
@@ -69,7 +73,13 @@ public actor Replica {
         clock = HybridClock(device: device)
     }
 
+    private static let schemaVersion = 1
+
     static func createTables(_ database: Database) throws {
+        let currentVersion = try database.first("PRAGMA user_version") { $0.int(0) } ?? 0
+        if currentVersion >= Self.schemaVersion {
+            return
+        }
         try database.transaction {
             try database.execute(
                 """
@@ -114,6 +124,7 @@ public actor Replica {
             for column in ["parts", "done", "size", "round"] where !columns.contains(column) {
                 try database.execute("ALTER TABLE sync_blobs ADD COLUMN \(column) INTEGER NOT NULL DEFAULT 0")
             }
+            try database.execute("PRAGMA user_version = \(Self.schemaVersion)")
         }
     }
 

@@ -32,11 +32,16 @@ public final class Database {
         handle = connection
         self.activity = activity
         sqlite3_busy_timeout(connection, 3000)
+        try execute("PRAGMA cache_size = -256")
         try execute("PRAGMA foreign_keys = ON")
         if !readOnly {
             try execute("PRAGMA journal_mode = WAL")
             try execute("PRAGMA synchronous = NORMAL")
         }
+    }
+
+    public func shrinkMemory() {
+        sqlite3_db_release_memory(handle)
     }
 
     deinit {

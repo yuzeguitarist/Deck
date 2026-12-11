@@ -40,6 +40,120 @@ final class IDEAnchorService {
         kAXURLAttribute as CFString
     ]
 
+    private static let titleTrimSet = CharacterSet(charactersIn: "\"'()[]{}<>.,;")
+    private nonisolated static let offMainChildrenInNavigationOrderAttributeName = "AXChildrenInNavigationOrder"
+    private nonisolated static let offMainFileHintAttributeNames: [String] = [
+        kAXDocumentAttribute,
+        kAXFilenameAttribute,
+        kAXURLAttribute
+    ]
+    private nonisolated static let offMainTitleTrimSet = CharacterSet(charactersIn: "\"'()[]{}<>.,;")
+
+    static func resolveIDE(
+        sourceBundleId: String?,
+        fallbackAppBundleId: String?
+    ) -> (bundleId: String, ide: IDEKind)? {
+        guard let rawBundleId = sourceBundleId ?? fallbackAppBundleId else { return nil }
+        let bundleId = IDEKind.normalizeBundleId(rawBundleId)
+        guard let ide = IDEKind(bundleId: bundleId) else { return nil }
+        return (bundleId, ide)
+    }
+
+    /// Runs Accessibility (AXUIElement) IDE anchor capture off `@MainActor` so cross-process
+    /// AX Mach IPCs never stall the main thread during clipboard capture.
+    nonisolated static func captureAXAnchorOffMain(
+        pid: pid_t,
+        bundleId: String,
+        ide: IDEKind
+    ) -> SourceAnchor? {
+        guard AXIsProcessTrusted() else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
+        let focusedElement = offMainCopyAXElement(appElement, kAXFocusedUIElementAttribute as CFString)
+        let focusedWindow = offMainCopyAXElement(appElement, kAXFocusedWindowAttribute as CFString)
+
+        // Probe focused element and focused window first before querying mainWindow / all windows.
+        var filePath = offMainExtractFilePath(from: focusedElement)
+            ?? offMainExtractFilePath(from: focusedWindow)
+
+        var mainWindow: AXUIElement?
+        if filePath == nil {
+            mainWindow = offMainCopyAXElement(appElement, kAXMainWindowAttribute as CFString)
+            filePath = offMainExtractFilePath(from: mainWindow)
+        }
+
+        if filePath == nil {
+            let budget = offMainSearchBudget(for: ide)
+            let primaryRoots = [focusedElement, focusedWindow, mainWindow].compactMap { $0 }
+            for root in primaryRoots {
+                if let found = offMainSearchFilePath(in: root, maxDepth: budget.maxDepth, maxNodes: budget.maxNodes) {
+                    filePath = found
+                    break
+                }
+            }
+            if filePath == nil,
+               let windowList = offMainCopyAXElementArray(appElement, kAXWindowsAttribute as CFString),
+               !windowList.isEmpty {
+                for window in windowList.prefix(3) {
+                    if let found = offMainExtractFilePath(from: window) {
+                        filePath = found
+                        break
+                    }
+                }
+            }
+        }
+
+        guard let filePath else { return nil }
+
+        let editorElement = focusedElement ?? focusedWindow ?? mainWindow
+        var line0: Int?
+        var column1: Int?
+        var caretIndex: Int?
+
+        if let editorElement {
+            if let rangeValue = offMainCopyAXValue(editorElement, kAXSelectedTextRangeAttribute as CFString) {
+                var range = CFRange()
+                if AXValueGetType(rangeValue) == .cfRange,
+                   AXValueGetValue(rangeValue, .cfRange, &range) {
+                    caretIndex = sanitizeAXIndex(range.location)
+                }
+            }
+            if let insertionLine = offMainCopyAttribute(editorElement, kAXInsertionPointLineNumberAttribute as CFString) as? NSNumber {
+                line0 = sanitizeAXLine0(insertionLine.intValue)
+            }
+            if line0 == nil, let caretIndex,
+               let lineNumber = offMainCopyParameterizedAttribute(
+                   editorElement,
+                   kAXLineForIndexParameterizedAttribute as CFString,
+                   NSNumber(value: caretIndex)
+               ) as? NSNumber {
+                line0 = sanitizeAXLine0(lineNumber.intValue)
+            }
+            if let line0, let caretIndex,
+               let lineRangeValue = offMainCopyParameterizedAXValue(
+                   editorElement,
+                   kAXRangeForLineParameterizedAttribute as CFString,
+                   NSNumber(value: line0)
+               ) {
+                var lineRange = CFRange()
+                if AXValueGetType(lineRangeValue) == .cfRange,
+                   AXValueGetValue(lineRangeValue, .cfRange, &lineRange) {
+                    column1 = safeColumn1(caretIndex: caretIndex, lineRangeLocation: lineRange.location)
+                }
+            }
+        }
+
+        return SourceAnchor(
+            ide: ide,
+            filePath: filePath,
+            line: safeLine1(from: line0),
+            column: column1,
+            sourceBundleId: bundleId,
+            captureMethod: "ax",
+            capturedAt: Int64(Date().timeIntervalSince1970),
+            openHint: nil
+        )
+    }
+
     private init() {}
 
     func captureAnchor(pasteboard: NSPasteboard, sourceApp: NSRunningApplication?) -> SourceAnchor? {
@@ -85,28 +199,28 @@ final class IDEAnchorService {
 
     // MARK: - AX Sanitizing (internal for tests)
 
-    static func sanitizeAXLine0(_ value: Int?) -> Int? {
+    nonisolated static func sanitizeAXLine0(_ value: Int?) -> Int? {
         guard let value else { return nil }
         if value == NSNotFound { return nil }
         if value < 0 { return nil }
         return value
     }
 
-    static func sanitizeAXIndex(_ value: Int?) -> Int? {
+    nonisolated static func sanitizeAXIndex(_ value: Int?) -> Int? {
         guard let value else { return nil }
         if value == NSNotFound { return nil }
         if value < 0 { return nil }
         return value
     }
 
-    static func safeLine1(from line0: Int?) -> Int? {
+    nonisolated static func safeLine1(from line0: Int?) -> Int? {
         guard let line0 = sanitizeAXLine0(line0) else { return nil }
         let (line1, overflow) = line0.addingReportingOverflow(1)
         guard !overflow, line1 > 0 else { return nil }
         return line1
     }
 
-    static func safeColumn1(caretIndex: Int?, lineRangeLocation: Int?) -> Int? {
+    nonisolated static func safeColumn1(caretIndex: Int?, lineRangeLocation: Int?) -> Int? {
         guard let caretIndex = sanitizeAXIndex(caretIndex),
               let lineRangeLocation = sanitizeAXIndex(lineRangeLocation) else {
             return nil
@@ -144,13 +258,6 @@ final class IDEAnchorService {
         let focusedElement = axCopyAXUIElementAttribute(appElement, kAXFocusedUIElementAttribute as CFString)
         let focusedWindow = axCopyAXUIElementAttribute(appElement, kAXFocusedWindowAttribute as CFString)
         let mainWindow = axCopyAXUIElementAttribute(appElement, kAXMainWindowAttribute as CFString)
-        let windowList = axCopyAXUIElementArrayAttribute(appElement, kAXWindowsAttribute as CFString) ?? []
-
-        var candidateRoots: [AXUIElement] = []
-        if let focusedElement { candidateRoots.append(focusedElement) }
-        if let focusedWindow { candidateRoots.append(focusedWindow) }
-        if let mainWindow { candidateRoots.append(mainWindow) }
-        candidateRoots.append(contentsOf: windowList)
 
         if ide == .sublime,
            let anchor = captureSublimeSessionAnchor(
@@ -161,7 +268,17 @@ final class IDEAnchorService {
             return anchor
         }
 
-        let filePath = findFilePath(from: candidateRoots, ide: ide)
+        var candidateRoots: [AXUIElement] = []
+        if let focusedElement { candidateRoots.append(focusedElement) }
+        if let focusedWindow { candidateRoots.append(focusedWindow) }
+        if let mainWindow { candidateRoots.append(mainWindow) }
+
+        var filePath = findFilePath(from: candidateRoots, ide: ide)
+        if filePath == nil,
+           let windowList = axCopyAXUIElementArrayAttribute(appElement, kAXWindowsAttribute as CFString),
+           !windowList.isEmpty {
+            filePath = findFilePath(from: Array(windowList.prefix(3)), ide: ide)
+        }
         guard let filePath else { return nil }
 
         let editorElement = focusedElement ?? focusedWindow ?? mainWindow ?? candidateRoots.first
@@ -257,15 +374,19 @@ final class IDEAnchorService {
     }
 
     private func searchBudget(for ide: IDEKind) -> (maxDepth: Int, maxNodes: Int) {
+        Self.offMainSearchBudget(for: ide)
+    }
+
+    private nonisolated static func offMainSearchBudget(for ide: IDEKind) -> (maxDepth: Int, maxNodes: Int) {
         switch ide {
         case .vscode:
-            return (maxDepth: 8, maxNodes: 2000)
+            return (maxDepth: 6, maxNodes: 120)
         case .sublime:
-            return (maxDepth: 6, maxNodes: 800)
+            return (maxDepth: 5, maxNodes: 100)
         case .zed:
-            return (maxDepth: 6, maxNodes: 800)
+            return (maxDepth: 5, maxNodes: 100)
         case .xcode, .jetbrains:
-            return (maxDepth: 4, maxNodes: 200)
+            return (maxDepth: 4, maxNodes: 80)
         }
     }
 
@@ -354,10 +475,9 @@ final class IDEAnchorService {
     }
 
     private func extractAbsolutePathFromTitle(_ text: String) -> String? {
-        let trimSet = CharacterSet(charactersIn: "\"'()[]{}<>.,;")
         let tokens = text.components(separatedBy: .whitespacesAndNewlines)
         for token in tokens {
-            let candidate = token.trimmingCharacters(in: trimSet)
+            let candidate = token.trimmingCharacters(in: Self.titleTrimSet)
             guard !candidate.isEmpty else { continue }
             if candidate.hasPrefix("file://") {
                 if let path = filePathIfExists(normalizeDocStringLenient(candidate)) {
@@ -471,6 +591,182 @@ final class IDEAnchorService {
               CFGetTypeID(value) == AXValueGetTypeID() else {
             return nil
         }
+        return unsafeDowncast(value, to: AXValue.self)
+    }
+
+    // MARK: - Off-Main AX Helpers
+
+    private nonisolated static func offMainExtractFilePath(from element: AXUIElement?) -> String? {
+        guard var current = element else { return nil }
+        var depth = 0
+        while depth < 6 {
+            if let path = offMainExtractFilePathCandidate(from: current) {
+                return path
+            }
+            guard let parent = offMainCopyAXElement(current, kAXParentAttribute as CFString) else { break }
+            current = parent
+            depth += 1
+        }
+        return nil
+    }
+
+    private nonisolated static func offMainSearchFilePath(
+        in root: AXUIElement,
+        maxDepth: Int,
+        maxNodes: Int
+    ) -> String? {
+        var queue: [(AXUIElement, Int)] = [(root, 0)]
+        var index = 0
+        var visited = 0
+
+        while index < queue.count && visited < maxNodes {
+            let (element, depth) = queue[index]
+            index += 1
+            visited += 1
+
+            if let path = offMainExtractFilePathCandidate(from: element) {
+                return path
+            }
+
+            guard depth < maxDepth else { continue }
+            let children = offMainCopyChildElements(from: element)
+            if !children.isEmpty {
+                for child in children {
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func offMainExtractFilePathCandidate(from element: AXUIElement) -> String? {
+        for attributeName in offMainFileHintAttributeNames {
+            if let value = offMainCopyAttribute(element, attributeName as CFString),
+               let path = offMainFilePathIfExists(offMainNormalizeDocValue(value)) {
+                return path
+            }
+        }
+
+        if let proxy = offMainCopyAXElement(element, kAXProxyAttribute as CFString) {
+            for attributeName in offMainFileHintAttributeNames {
+                if let value = offMainCopyAttribute(proxy, attributeName as CFString),
+                   let path = offMainFilePathIfExists(offMainNormalizeDocValue(value)) {
+                    return path
+                }
+            }
+        }
+
+        if let title = offMainCopyAttribute(element, kAXTitleAttribute as CFString) as? String,
+           let path = offMainExtractAbsolutePathFromTitle(title) {
+            return path
+        }
+        if let value = offMainCopyAttribute(element, kAXValueAttribute as CFString) as? String,
+           let path = offMainExtractAbsolutePathFromTitle(value) {
+            return path
+        }
+        return nil
+    }
+
+    private nonisolated static func offMainNormalizeDocValue(_ value: Any) -> String? {
+        if let stringValue = value as? String {
+            return offMainNormalizeDocString(stringValue)
+        }
+        if let urlValue = value as? URL {
+            return urlValue.isFileURL ? urlValue.path : offMainNormalizeDocString(urlValue.absoluteString)
+        }
+        if let urlValue = value as? NSURL {
+            return urlValue.isFileURL ? urlValue.path : offMainNormalizeDocString(urlValue.absoluteString ?? "")
+        }
+        return nil
+    }
+
+    private nonisolated static func offMainNormalizeDocString(_ doc: String) -> String? {
+        let trimmed = doc.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("file://") {
+            if let url = URL(string: trimmed) { return url.path }
+            let stripped = trimmed.replacingOccurrences(of: "file://", with: "")
+            return stripped.hasPrefix("/") ? stripped : nil
+        }
+        return trimmed.hasPrefix("/") ? trimmed : nil
+    }
+
+    private nonisolated static func offMainExtractAbsolutePathFromTitle(_ text: String) -> String? {
+        for token in text.components(separatedBy: .whitespacesAndNewlines) {
+            let candidate = token.trimmingCharacters(in: offMainTitleTrimSet)
+            guard !candidate.isEmpty else { continue }
+            if candidate.hasPrefix("file://") {
+                if let path = offMainFilePathIfExists(offMainNormalizeDocString(candidate)) { return path }
+            } else if candidate.hasPrefix("/") {
+                if let path = offMainFilePathIfExists(candidate) { return path }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func offMainFilePathIfExists(_ path: String?) -> String? {
+        guard let path else { return nil }
+        var cleaned = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<2 {
+            guard let colonIndex = cleaned.lastIndex(of: ":") else { break }
+            let suffix = cleaned[cleaned.index(after: colonIndex)...]
+            guard !suffix.isEmpty, suffix.allSatisfy({ $0.isNumber }) else { break }
+            cleaned = String(cleaned[..<colonIndex])
+        }
+        guard !cleaned.isEmpty, cleaned != "/" else { return nil }
+        var isDirectory = ObjCBool(false)
+        guard FileManager.default.fileExists(atPath: cleaned, isDirectory: &isDirectory) else { return nil }
+        return isDirectory.boolValue ? nil : cleaned
+    }
+
+    private nonisolated static func offMainCopyAttribute(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, attribute, &value) == .success ? value : nil
+    }
+
+    private nonisolated static func offMainCopyParameterizedAttribute(_ element: AXUIElement, _ attribute: CFString, _ param: CFTypeRef) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyParameterizedAttributeValue(element, attribute, param, &value) == .success ? value : nil
+    }
+
+    private nonisolated static func offMainCopyAXElement(_ element: AXUIElement, _ attribute: CFString) -> AXUIElement? {
+        guard let value = offMainCopyAttribute(element, attribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+
+    private nonisolated static func offMainCopyAXElementArray(_ element: AXUIElement, _ attribute: CFString) -> [AXUIElement]? {
+        guard let value = offMainCopyAttribute(element, attribute),
+              CFGetTypeID(value) == CFArrayGetTypeID() else { return nil }
+        let array = unsafeDowncast(value, to: CFArray.self)
+        let count = CFArrayGetCount(array)
+        guard count > 0 else { return [] }
+        var results: [AXUIElement] = []
+        results.reserveCapacity(count)
+        for index in 0..<count {
+            let item = CFArrayGetValueAtIndex(array, index)
+            let cfValue = unsafeBitCast(item, to: CFTypeRef.self)
+            guard CFGetTypeID(cfValue) == AXUIElementGetTypeID() else { continue }
+            results.append(unsafeDowncast(cfValue, to: AXUIElement.self))
+        }
+        return results
+    }
+
+    private nonisolated static func offMainCopyChildElements(from element: AXUIElement) -> [AXUIElement] {
+        if let children = offMainCopyAXElementArray(element, offMainChildrenInNavigationOrderAttributeName as CFString) { return children }
+        if let children = offMainCopyAXElementArray(element, kAXChildrenAttribute as CFString) { return children }
+        if let children = offMainCopyAXElementArray(element, kAXContentsAttribute as CFString) { return children }
+        return []
+    }
+
+    private nonisolated static func offMainCopyAXValue(_ element: AXUIElement, _ attribute: CFString) -> AXValue? {
+        guard let value = offMainCopyAttribute(element, attribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXValue.self)
+    }
+
+    private nonisolated static func offMainCopyParameterizedAXValue(_ element: AXUIElement, _ attribute: CFString, _ param: CFTypeRef) -> AXValue? {
+        guard let value = offMainCopyParameterizedAttribute(element, attribute, param),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         return unsafeDowncast(value, to: AXValue.self)
     }
 }

@@ -77,7 +77,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         textView.textContainer?.lineFragmentPadding = 0
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.heightTracksTextView = false
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        // Stay in TextKit 2 (never access `.layoutManager`) to avoid TextKit 1 Whippet AGX GPU promotion.
 
         scrollView.documentView = textView
         scrollView.verticalScroller?.controlSize = .small
@@ -147,8 +147,8 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator) {
         guard !coordinator.isApplyingScrollableLayout else { return }
         guard let scrollView = textView.enclosingScrollView,
-              let container = textView.textContainer,
-              let layoutManager = textView.layoutManager else { return }
+              let textLayoutManager = textView.textLayoutManager,
+              let contentManager = textLayoutManager.textContentManager else { return }
 
         let viewportSize = scrollView.contentView.bounds.size
         // A provisional viewport must not lay out the document at one-point width.
@@ -171,12 +171,11 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         let textLength = textView.textStorage?.length ?? 0
         let didWarmFullLayout = textLength <= 50_000
         if didWarmFullLayout {
-            layoutManager.ensureLayout(for: container)
+            textLayoutManager.ensureLayout(for: contentManager.documentRange)
         } else {
-            // Asking for the total glyph count can generate glyphs for the entire document.
-            layoutManager.ensureLayout(forCharacterRange: NSRange(location: 0, length: 4_096))
+            textLayoutManager.textViewportLayoutController.layoutViewport()
         }
-        let usedRect = layoutManager.usedRect(for: container)
+        let usedRect = textLayoutManager.usageBoundsForTextContainer
         let inset = textView.textContainerInset
         let contentHeight: CGFloat
         if didWarmFullLayout {

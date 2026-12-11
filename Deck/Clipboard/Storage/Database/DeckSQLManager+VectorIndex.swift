@@ -54,6 +54,7 @@ extension DeckSQLManager {
                 log.info("sqlite-vec initialized via sqlite3_vec_init (static)")
                 cleanupLegacyVecTableIfNeeded()
             }
+            publishSearchTopologySnapshot()
         }
     }
 
@@ -99,6 +100,7 @@ extension DeckSQLManager {
 
             if rc == SQLITE_OK {
                 vecIndexEnabled = true
+                publishSearchTopologySnapshot()
                 log.info("Loaded sqlite-vec extension at: \(url.path)")
             } else {
                 let message = error.map { String(cString: $0) } ?? "unknown error"
@@ -186,7 +188,7 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func vecDefaultTableName(for dimension: Int) -> String {
+    nonisolated func vecDefaultTableName(for dimension: Int) -> String {
         "\(vecTableBaseName)_\(dimension)"
     }
 
@@ -205,11 +207,13 @@ extension DeckSQLManager {
         let defaultName = vecDefaultTableName(for: dimension)
         if tableName == defaultName {
             guard vecActiveTableNames.removeValue(forKey: dimension) != nil else { return }
+            publishSearchTopologySnapshot()
             persistVecActiveTables()
             return
         }
         guard vecActiveTableNames[dimension] != tableName else { return }
         vecActiveTableNames[dimension] = tableName
+        publishSearchTopologySnapshot()
         persistVecActiveTables()
     }
 
@@ -427,6 +431,7 @@ extension DeckSQLManager {
         vecCleanupDeferredTables.removeAll()
         vecRecoverySequence = 0
         vecActiveTableNames.removeAll()
+        publishSearchTopologySnapshot()
         persistVecActiveTables()
     }
 
@@ -484,6 +489,7 @@ extension DeckSQLManager {
             vecMissingDimensionLogged.remove(dimension)
             vecBrokenDimensions.insert(dimension)
             vecBrokenDimensionLogged.remove(dimension)
+            publishSearchTopologySnapshot()
             log.warn("Vec recovery started for dim=\(dimension), table=\(recoveryTableName), reason=\(reason)")
             Task(priority: .background) { [weak self] in
                 await self?.performVecRecoveryBackfill(
@@ -494,6 +500,7 @@ extension DeckSQLManager {
             }
         } catch {
             vecBrokenDimensions.insert(dimension)
+            publishSearchTopologySnapshot()
             log.error("Failed to create vec recovery table \(recoveryTableName): \(error.localizedDescription)")
             log.debug("Vec recovery create detail (\(recoveryTableName)): \(String(reflecting: error))")
         }
@@ -536,6 +543,7 @@ extension DeckSQLManager {
             self.vecBrokenDimensionLogged.remove(dimension)
             self.vecMissingDimensionLogged.remove(dimension)
             self.vecRecoveryInProgressDimensions.remove(dimension)
+            self.publishSearchTopologySnapshot()
             self.cleanupObsoleteVecTables(dimension: dimension, activeTableName: recoveryTableName, db: db)
             return indexed
         } ?? nil
@@ -547,6 +555,7 @@ extension DeckSQLManager {
                 vecRecoveryInProgressDimensions.remove(dimension)
                 vecReadyDimensions.remove(dimension)
                 vecBrokenDimensions.insert(dimension)
+                publishSearchTopologySnapshot()
             }
             await log.error("Vec recovery failed for dim=\(dimension), table=\(recoveryTableName)")
         }
@@ -613,6 +622,7 @@ extension DeckSQLManager {
                 """)
                 setVecActiveTableName(dimension: dimension, tableName: tableName)
                 vecReadyDimensions.insert(dimension)
+                publishSearchTopologySnapshot()
             } catch {
                 log.debug("Failed to create vec table: \(error.localizedDescription)")
                 if isVecInternalSQLiteError(error) {

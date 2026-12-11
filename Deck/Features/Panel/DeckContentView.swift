@@ -25,65 +25,17 @@ struct DeckContentView: View {
     private var verticalTopOverlayBackground: some View {
         let toolbarBottom = verticalTopToolbarBottomLocation
 
+        // Single material pass + matching scrim gradient replaces 4 stacked live blur layers.
         return ZStack {
             Rectangle()
-                .fill(.thickMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.92), location: 0.0),
-                            .init(color: .black.opacity(0.72), location: toolbarBottom * 0.34),
-                            .init(color: .black.opacity(0.34), location: toolbarBottom),
-                            .init(color: .black.opacity(0.1), location: min(0.84, toolbarBottom + 0.22)),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
-            Rectangle()
                 .fill(.ultraThickMaterial)
                 .mask {
                     LinearGradient(
                         stops: [
                             .init(color: .black, location: 0.0),
-                            .init(color: .black.opacity(0.8), location: toolbarBottom * 0.24),
-                            .init(color: .black.opacity(0.4), location: toolbarBottom * 0.94),
-                            .init(color: .black.opacity(0.12), location: min(0.86, toolbarBottom + 0.2)),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
-            Rectangle()
-                .fill(.ultraThickMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .black.opacity(0.88), location: toolbarBottom * 0.18),
-                            .init(color: .black.opacity(0.44), location: toolbarBottom * 0.88),
-                            .init(color: .black.opacity(0.14), location: min(0.84, toolbarBottom + 0.18)),
-                            .init(color: .black.opacity(0.03), location: 0.94),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
-            Rectangle()
-                .fill(.ultraThickMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.94), location: 0.0),
-                            .init(color: .black.opacity(0.66), location: toolbarBottom * 0.42),
-                            .init(color: .black.opacity(0.22), location: min(0.82, toolbarBottom + 0.08)),
-                            .init(color: .black.opacity(0.04), location: 0.92),
+                            .init(color: .black.opacity(0.92), location: toolbarBottom * 0.25),
+                            .init(color: .black.opacity(0.55), location: toolbarBottom),
+                            .init(color: .black.opacity(0.16), location: min(0.86, toolbarBottom + 0.2)),
                             .init(color: .clear, location: 1.0)
                         ],
                         startPoint: .top,
@@ -97,9 +49,9 @@ struct DeckContentView: View {
                     LinearGradient(
                         stops: [
                             .init(color: .black, location: 0.0),
-                            .init(color: .black.opacity(0.74), location: toolbarBottom * 0.28),
-                            .init(color: .black.opacity(0.34), location: toolbarBottom),
-                            .init(color: .black.opacity(0.1), location: min(0.86, toolbarBottom + 0.2)),
+                            .init(color: .black.opacity(0.76), location: toolbarBottom * 0.30),
+                            .init(color: .black.opacity(0.38), location: toolbarBottom),
+                            .init(color: .black.opacity(0.10), location: min(0.86, toolbarBottom + 0.2)),
                             .init(color: .clear, location: 1.0)
                         ],
                         startPoint: .top,

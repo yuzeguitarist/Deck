@@ -13,19 +13,38 @@ final class DeckPanelTooltipHostingView<Root: View>: NSHostingView<Root> {
 }
 
 final class DeckPanelTooltipController {
-    static let shared = DeckPanelTooltipController()
+    private(set) static var isInitialized = false
+    static let shared: DeckPanelTooltipController = {
+        isInitialized = true
+        return DeckPanelTooltipController()
+    }()
 
-    private let panel: DeckPanelTooltipPanel
-    private let hostingView: DeckPanelTooltipHostingView<DeckPanelTooltipBubbleView>
+    private var panel: DeckPanelTooltipPanel?
+    private var hostingView: DeckPanelTooltipHostingView<DeckPanelTooltipBubbleView>?
     private weak var parentWindow: NSWindow?
     private var currentOwnerID: UUID?
 
-    private init() {
-        panel = DeckPanelTooltipPanel(
+    private init() {}
+
+    static func hideIfInitialized(ownerID: UUID) {
+        guard isInitialized else { return }
+        shared.hide(ownerID: ownerID)
+    }
+
+    static func releaseResourcesIfInitialized() {
+        guard isInitialized else { return }
+        shared.releaseResources()
+    }
+
+    private func ensurePanel() -> (DeckPanelTooltipPanel, DeckPanelTooltipHostingView<DeckPanelTooltipBubbleView>) {
+        if let panel, let hostingView {
+            return (panel, hostingView)
+        }
+        let panel = DeckPanelTooltipPanel(
             contentRect: .zero,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
-            defer: false
+            defer: true
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -36,18 +55,25 @@ final class DeckPanelTooltipController {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .stationary]
 
-        hostingView = DeckPanelTooltipHostingView(rootView: DeckPanelTooltipBubbleView(text: ""))
+        let hostingView = DeckPanelTooltipHostingView(rootView: DeckPanelTooltipBubbleView(text: ""))
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         hostingView.layer?.masksToBounds = false
+        hostingView.layer?.contentsFormat = .RGBA8Uint
+        hostingView.layer?.drawsAsynchronously = false
         panel.contentView = hostingView
         panel.contentView?.superview?.wantsLayer = true
         panel.contentView?.superview?.layer?.backgroundColor = NSColor.clear.cgColor
+
+        self.panel = panel
+        self.hostingView = hostingView
+        return (panel, hostingView)
     }
 
     func show(text: String, placement: DeckPanelTooltipPlacement, ownerID: UUID, relativeTo anchorView: NSView) {
         guard let anchorWindow = anchorView.window, !text.isEmpty else { return }
 
+        let (panel, hostingView) = ensurePanel()
         hostingView.rootView = DeckPanelTooltipBubbleView(text: text)
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
@@ -74,10 +100,25 @@ final class DeckPanelTooltipController {
         hide()
     }
 
+    func releaseResources() {
+        currentOwnerID = nil
+        if let panel {
+            panel.orderOut(nil)
+            parentWindow?.removeChildWindow(panel)
+            panel.contentView = nil
+            panel.close()
+        }
+        parentWindow = nil
+        hostingView = nil
+        panel = nil
+    }
+
     private func hide() {
         currentOwnerID = nil
-        panel.orderOut(nil)
-        parentWindow?.removeChildWindow(panel)
+        if let panel {
+            panel.orderOut(nil)
+            parentWindow?.removeChildWindow(panel)
+        }
         parentWindow = nil
     }
 

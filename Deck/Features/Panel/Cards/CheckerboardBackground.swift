@@ -4,67 +4,60 @@ import SwiftUI
 
 /// A checkerboard pattern view mimicking PNG transparency indicators.
 ///
-/// The pattern is one picture shared by every card of a size. A drawing of its own in each card cost the
-/// GPU memory of several pictures per card while the history scrolled. The picture covers `size` with
-/// whole squares, so it is placed from the top left corner and clipped by the card.
+/// Uses a single shared 2×2-square repeating tile (`16×16 pt`, `~1–4 KB`) instead of allocating
+/// full-card-sized bitmaps (~512 KB–2 MB). Pixel-identical for all card sizes.
 struct CheckerboardBackground: View {
     /// The area to cover.
     let size: CGSize
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
-    private static let squareSize: CGFloat = 8
-    private static var patterns: [PatternKey: CGImage] = [:]
+    static let squareSize: CGFloat = 8
+    private static var tiles: [TileKey: CGImage] = [:]
 
-    private struct PatternKey: Hashable {
-        let columns: Int
-        let rows: Int
+    private struct TileKey: Hashable {
         let scale: CGFloat
         let isDark: Bool
     }
 
+    static func clearCache() {
+        tiles.removeAll()
+    }
+
+    static func tileImage(scale: CGFloat, isDark: Bool) -> CGImage? {
+        guard scale > 0 else { return nil }
+        let key = TileKey(scale: scale, isDark: isDark)
+        if let cached = tiles[key] { return cached }
+        guard let tile = drawTile(scale: scale, isDark: isDark) else { return nil }
+        if tiles.count >= 4 { tiles.removeAll() }
+        tiles[key] = tile
+        return tile
+    }
+
     var body: some View {
-        if let pattern = Self.pattern(size: size, scale: displayScale, isDark: colorScheme == .dark) {
-            Image(decorative: pattern, scale: displayScale)
+        if let tile = Self.tileImage(scale: displayScale, isDark: colorScheme == .dark) {
+            Image(decorative: tile, scale: displayScale)
+                .resizable(resizingMode: .tile)
                 .interpolation(.none)
+                .frame(width: size.width, height: size.height)
         }
     }
 
-    /// Whole squares that cover `size`, so the card's clip controls the edges.
-    private static func pattern(size: CGSize, scale: CGFloat, isDark: Bool) -> CGImage? {
-        guard size.width > 0, size.height > 0, scale > 0 else { return nil }
-        let key = PatternKey(
-            columns: Int((size.width / squareSize).rounded(.up)),
-            rows: Int((size.height / squareSize).rounded(.up)),
-            scale: scale,
-            isDark: isDark
-        )
-        if let pattern = patterns[key] { return pattern }
-        guard let pattern = draw(key) else { return nil }
-        // Sizes change only when the panel is resized; keep the newest few.
-        if patterns.count >= 4 { patterns.removeAll() }
-        patterns[key] = pattern
-        return pattern
-    }
-
-    private static func draw(_ key: PatternKey) -> CGImage? {
-        let side = Int((squareSize * key.scale).rounded())
+    private static func drawTile(scale: CGFloat, isDark: Bool) -> CGImage? {
+        let side = Int((squareSize * scale).rounded())
         guard side > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
-                  data: nil, width: key.columns * side, height: key.rows * side, bitsPerComponent: 8,
+                  data: nil, width: side * 2, height: side * 2, bitsPerComponent: 8,
                   bytesPerRow: 0, space: space,
                   bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
-        let (first, second): (CGFloat, CGFloat) = key.isDark ? (0.2, 0.15) : (0.96, 0.92)
+        let (first, second): (CGFloat, CGFloat) = isDark ? (0.2, 0.15) : (0.96, 0.92)
         context.setFillColor(CGColor(srgbRed: first, green: first, blue: first, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.fill(CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
         context.setFillColor(CGColor(srgbRed: second, green: second, blue: second, alpha: 1))
-        // The square at the top left has the first color; rows are counted from the top.
-        for row in 0..<key.rows {
-            for column in stride(from: (row + 1) % 2, to: key.columns, by: 2) {
-                context.fill(CGRect(x: column * side, y: context.height - (row + 1) * side, width: side, height: side))
-            }
-        }
+        // Top-left (row 0, col 0) keeps `first`; top-right (row 0, col 1) and bottom-left (row 1, col 0) get `second`.
+        context.fill(CGRect(x: side, y: side, width: side, height: side))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         return context.makeImage()
     }
 }

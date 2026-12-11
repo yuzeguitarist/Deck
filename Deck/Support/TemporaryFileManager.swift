@@ -7,14 +7,80 @@ import Foundation
 final class TemporaryFileManager {
     static let shared = TemporaryFileManager()
 
-    private let queue = DispatchQueue(label: "com.deck.tempfiles", qos: .utility)
+    private nonisolated final class CleanupScheduler: @unchecked Sendable {
+        private let queue = DispatchQueue(label: "com.deck.tempfiles", qos: .utility)
+        private let baseURL: URL
+        private let maxAge: TimeInterval
+        private var cleanupTimer: DispatchSourceTimer?
+
+        init(baseURL: URL, maxAge: TimeInterval) {
+            self.baseURL = baseURL
+            self.maxAge = maxAge
+        }
+
+        func scheduleCleanup() {
+            queue.async { [weak self] in
+                guard let self, self.cleanupTimer == nil else { return }
+                self.armTimer(after: self.maxAge)
+            }
+        }
+
+        func cleanupExpired() {
+            queue.async { [weak self] in
+                self?.performCleanupOnQueue()
+            }
+        }
+
+        private func armTimer(after delay: TimeInterval) {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + delay, repeating: .never, leeway: .seconds(300))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.cleanupTimer?.cancel()
+                self.cleanupTimer = nil
+                self.performCleanupOnQueue()
+            }
+            timer.resume()
+            cleanupTimer = timer
+        }
+
+        private func performCleanupOnQueue() {
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: baseURL.path) else { return }
+            let now = Date()
+            let urls = (try? fm.contentsOfDirectory(
+                at: baseURL,
+                includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            var earliestRemainingExpiry: TimeInterval?
+            for url in urls {
+                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
+                let date = values?.contentModificationDate ?? values?.creationDate ?? now
+                let age = now.timeIntervalSince(date)
+                if age > maxAge {
+                    try? fm.removeItem(at: url)
+                } else {
+                    let remaining = max(60, maxAge - age)
+                    earliestRemainingExpiry = min(earliestRemainingExpiry ?? remaining, remaining)
+                }
+            }
+            if let nextDelay = earliestRemainingExpiry, cleanupTimer == nil {
+                armTimer(after: nextDelay)
+            }
+        }
+    }
+
     private let baseURL: URL
     /// The clipboard may hold the files until then, and an app they were dragged to may still read them.
     private let maxAge: TimeInterval = 24 * 60 * 60
+    private let scheduler: CleanupScheduler
 
     private init() {
-        baseURL = FileManager.default.temporaryDirectory
+        let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("DeckDragExport", isDirectory: true)
+        baseURL = base
+        scheduler = CleanupScheduler(baseURL: base, maxAge: maxAge)
         cleanupExpired()
     }
 
@@ -63,29 +129,11 @@ final class TemporaryFileManager {
     }
 
     private func scheduleCleanup(for fileURL: URL) {
-        let directoryURL = fileURL.deletingLastPathComponent()
-        queue.asyncAfter(deadline: .now() + maxAge) {
-            try? FileManager.default.removeItem(at: directoryURL)
-        }
+        _ = fileURL
+        scheduler.scheduleCleanup()
     }
 
     private func cleanupExpired() {
-        queue.async { [baseURL, maxAge] in
-            let fm = FileManager.default
-            guard fm.fileExists(atPath: baseURL.path) else { return }
-            let now = Date()
-            let urls = (try? fm.contentsOfDirectory(
-                at: baseURL,
-                includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey],
-                options: [.skipsHiddenFiles]
-            )) ?? []
-            for url in urls {
-                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
-                let date = values?.contentModificationDate ?? values?.creationDate ?? now
-                if now.timeIntervalSince(date) > maxAge {
-                    try? fm.removeItem(at: url)
-                }
-            }
-        }
+        scheduler.cleanupExpired()
     }
 }

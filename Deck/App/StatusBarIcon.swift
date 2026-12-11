@@ -22,6 +22,8 @@ final class StatusBarIcon: NSView {
     private let ink = CALayer()
     private let frames = CALayer()
 
+    private static let sharedGrayColorSpace = CGColorSpaceCreateDeviceGray()
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -74,7 +76,7 @@ final class StatusBarIcon: NSView {
     }
 
     func bounce() {
-        guard !isPaused, ink.isHidden else { return }
+        guard !isPaused, ink.isHidden, window != nil else { return }
         let film = Self.film(scale: scale)
         guard let last = film.last else { return }
         var colour: CGColor?
@@ -99,22 +101,51 @@ final class StatusBarIcon: NSView {
         CATransaction.commit()
     }
 
+    static func purgeCachedFilms() {}
+
     /// The film for the screen's scale. A frame is a square of bytes, row by row from the top, each byte the
     /// ink of one pixel; the frames follow each other, 120 a second.
     private static func film(scale: CGFloat) -> [CGImage] {
-        let side = scale > 1 ? 44 : 22
-        guard let url = Bundle.main.url(forResource: scale > 1 ? "StatusBarBounce-2x" : "StatusBarBounce-1x", withExtension: "ink"),
-              let data = try? Data(contentsOf: url, options: .alwaysMapped) else { return [] }
-        let size = side * side
-        return data.withUnsafeBytes { bytes in
-            (0..<bytes.count / size).compactMap { index in
-                CGContext(
-                    data: UnsafeMutableRawPointer(mutating: bytes.baseAddress! + index * size), width: side, height: side,
-                    bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(),
-                    bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
-                )?.makeImage()
+        let isRetina = scale > 1
+        let side = isRetina ? 44 : 22
+        guard let url = Bundle.main.url(forResource: isRetina ? "StatusBarBounce-2x" : "StatusBarBounce-1x", withExtension: "ink"),
+              let mapped = try? NSData(contentsOf: url, options: .alwaysMapped) else { return [] }
+        let frameBytes = side * side
+        let count = mapped.length / frameBytes
+        guard count > 0 else { return [] }
+
+        let base = mapped.bytes
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue)
+        var images: [CGImage] = []
+        images.reserveCapacity(count)
+        for index in 0..<count {
+            let slice = NSData(
+                bytesNoCopy: UnsafeMutableRawPointer(mutating: base.advanced(by: index * frameBytes)),
+                length: frameBytes,
+                deallocator: { _, _ in
+                    // Keep the memory-mapped backing file alive until this frame is released.
+                    withExtendedLifetime(mapped) {}
+                }
+            )
+            guard let provider = CGDataProvider(data: slice as CFData),
+                  let image = CGImage(
+                      width: side,
+                      height: side,
+                      bitsPerComponent: 8,
+                      bitsPerPixel: 8,
+                      bytesPerRow: side,
+                      space: sharedGrayColorSpace,
+                      bitmapInfo: bitmapInfo,
+                      provider: provider,
+                      decode: nil,
+                      shouldInterpolate: false,
+                      intent: .defaultIntent
+                  ) else {
+                continue
             }
+            images.append(image)
         }
+        return images
     }
 
     /// The symbol at rest, as SwiftUI draws it: centred by its exact width on a whole pixel, in the label

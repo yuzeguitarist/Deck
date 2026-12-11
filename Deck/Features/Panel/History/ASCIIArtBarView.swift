@@ -23,8 +23,9 @@ struct ASCIIArtBarView: View {
 
     /// Recovery timer after a temporary newCopy trigger
     @State private var newCopyTimer: Task<Void, Never>?
-    /// Item count at the last check (used to detect new copies)
+    /// Item count and head item identity at the last check (so pagination appends do not trigger newCopy).
     @State private var lastItemCount: Int = 0
+    @State private var lastHeadItemID: String?
     @State private var charColumns: Int = 120
 
     /// Approximate width of one character in an 11pt monospaced font
@@ -58,15 +59,29 @@ struct ASCIIArtBarView: View {
         .frame(height: 28)
         .onAppear {
             lastItemCount = dataStore.items.count
+            lastHeadItemID = dataStore.items.first?.uniqueId
             noteActivity()
             resolveScene()
         }
         .onChange(of: dataStore.items.count) { oldCount, newCount in
+            let changeType = dataStore.lastChangeType
+            let headID = dataStore.items.first?.uniqueId
+            let isPagination = changeType == .loadMore || changeType == .loadPrevious
+            lastItemCount = newCount
+            lastHeadItemID = headID
+
+            // Ignore pagination appends while scrolling so loading more history never restarts the 3s 10Hz animation.
+            if isPagination {
+                if scene != .newCopy && scene != .dataRich {
+                    scheduleSceneResolutionIfNeeded()
+                }
+                return
+            }
+
             noteActivity()
-            if newCount > oldCount {
+            if newCount > oldCount, oldCount > 0, headID != nil {
                 triggerNewCopy()
             }
-            lastItemCount = newCount
             if scene != .newCopy {
                 scheduleSceneResolutionIfNeeded()
             }
@@ -87,6 +102,9 @@ struct ASCIIArtBarView: View {
         .onDisappear {
             restTask?.cancel()
             restTask = nil
+            newCopyTimer?.cancel()
+            newCopyTimer = nil
+            cancelSceneResolutionTask()
         }
     }
 

@@ -10,7 +10,7 @@ license-file = "../LICENSE.md"
 [profile.release]
 strip = true
 lto = true
-opt-level = "z"
+opt-level = 3
 codegen-units = 1
 panic = "abort"
 

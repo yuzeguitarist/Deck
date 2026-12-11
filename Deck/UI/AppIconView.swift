@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import ImageIO
 import SwiftUI
 
 struct AppIconView: View {
@@ -32,25 +33,50 @@ struct AppIconView: View {
         }
     }
 
+    private static var cachedIcon: NSImage?
+
     static func loadImage() -> NSImage? {
+        if let cachedIcon { return cachedIcon }
+
         if let resourcePath = Bundle.main.resourcePath {
             let iconPath = (resourcePath as NSString).appendingPathComponent("AppIconPNG/AppIcon.png")
             if FileManager.default.fileExists(atPath: iconPath),
-               let image = NSImage(contentsOfFile: iconPath) {
+               let image = downsampledIcon(atPath: iconPath, maxPixelSize: 256) {
                 image.isTemplate = false
+                cachedIcon = image
                 return image
             }
         }
 
         if let iconName = Bundle.main.infoDictionary?["CFBundleIconFile"] as? String,
            let iconPath = Bundle.main.path(forResource: iconName, ofType: "icns"),
-           let image = NSImage(contentsOfFile: iconPath) {
+           let image = downsampledIcon(atPath: iconPath, maxPixelSize: 256) {
             image.isTemplate = false
+            cachedIcon = image
             return image
         }
 
         guard let appIcon = NSApp.applicationIconImage else { return nil }
         appIcon.isTemplate = false
+        cachedIcon = appIcon
         return appIcon
+    }
+
+    private static func downsampledIcon(atPath path: String, maxPixelSize: Int) -> NSImage? {
+        let url = URL(fileURLWithPath: path)
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        if let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) {
+            let thumbOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+            ]
+            if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) {
+                return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width / 2, height: cgImage.height / 2))
+            }
+        }
+        return NSImage(contentsOfFile: path)
     }
 }

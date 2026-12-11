@@ -12,6 +12,8 @@ import Network
 @MainActor
 final class DirectConnectService {
     static let shared = DirectConnectService()
+    /// Existing instance once created; checking does not instantiate Network.framework state.
+    private(set) static weak var existing: DirectConnectService?
 
     private let candidatePorts: [NWEndpoint.Port] = [
         NWEndpoint.Port(rawValue: 51234)!,
@@ -95,6 +97,7 @@ final class DirectConnectService {
         streamStore = StreamStore()
         activeConnectionRegistry = ActiveConnectionRegistry()
         lastKnownGoodPortByIP = Self.loadPersistedPortHints()
+        Self.existing = self
         securityModeObserver = NotificationCenter.default.addObserver(
             forName: .deckSecurityModeDidChange,
             object: nil,
@@ -210,7 +213,6 @@ final class DirectConnectService {
             listener.newConnectionHandler = Self.makeNewConnectionHandler(for: self)
 
             listener.start(queue: ioQueue)
-            startIdleStreamSweepTimer()
             isListening = true
             await log.info("DirectConnect: Started listening on port \(boundPort)")
 
@@ -669,6 +671,11 @@ final class DirectConnectService {
                 for messageData in result.messages {
                     self.handleMessageData(messageData, from: capturedIP, connectionId: connectionId)
                 }
+                if self.streamStore.hasActiveStreams {
+                    Task { @MainActor [weak self] in
+                        self?.startIdleStreamSweepTimerIfNeeded()
+                    }
+                }
             }
 
             if let error = error {
@@ -693,9 +700,9 @@ final class DirectConnectService {
         }
     }
 
-    private func startIdleStreamSweepTimer() {
-        stopIdleStreamSweepTimer()
-        idleStreamSweepTimer = Self.makeIdleStreamSweepTimer(streamStore: streamStore, queue: ioQueue)
+    private func startIdleStreamSweepTimerIfNeeded() {
+        guard idleStreamSweepTimer == nil, streamStore.hasActiveStreams else { return }
+        idleStreamSweepTimer = Self.makeIdleStreamSweepTimer(service: self, streamStore: streamStore, queue: ioQueue)
     }
 
     private func stopIdleStreamSweepTimer() {
@@ -704,13 +711,20 @@ final class DirectConnectService {
     }
 
     private nonisolated static func makeIdleStreamSweepTimer(
+        service: DirectConnectService,
         streamStore: StreamStore,
         queue: DispatchQueue
     ) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5))
-        timer.setEventHandler {
+        timer.setEventHandler { [weak service] in
             streamStore.sweepIdleStreams()
+            if !streamStore.hasActiveStreams {
+                Task { @MainActor [weak service] in
+                    guard let service, !service.streamStore.hasActiveStreams else { return }
+                    service.stopIdleStreamSweepTimer()
+                }
+            }
         }
         timer.resume()
         return timer

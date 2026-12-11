@@ -12,7 +12,21 @@ private final class SearchRulePickerPanel: ClearGlassPanel {
 
 @MainActor
 final class SearchRulePickerPanelController {
-    static let shared = SearchRulePickerPanelController()
+    private(set) static var isInitialized = false
+    static let shared: SearchRulePickerPanelController = {
+        isInitialized = true
+        return SearchRulePickerPanelController()
+    }()
+
+    static func hideIfInitialized() {
+        guard isInitialized else { return }
+        shared.hide()
+    }
+
+    static func releaseResourcesIfInitialized() {
+        guard isInitialized else { return }
+        shared.hide()
+    }
 
     private var panel: SearchRulePickerPanel?
     private var hostingView: NSHostingView<SearchRulePickerView>?
@@ -45,7 +59,11 @@ final class SearchRulePickerPanelController {
         if let panel {
             panel.orderOut(nil)
             panel.parent?.removeChildWindow(panel)
+            panel.contentView = nil
+            panel.close()
         }
+        hostingView = nil
+        panel = nil
     }
 
     private func ensurePanel() {
@@ -73,6 +91,9 @@ final class SearchRulePickerPanelController {
             hostingView.rootView = root
         } else {
             let hv = NSHostingView(rootView: root)
+            hv.wantsLayer = true
+            hv.layer?.contentsFormat = .RGBA8Uint
+            hv.layer?.drawsAsynchronously = false
             hostingView = hv
             panel?.contentView = hv
         }

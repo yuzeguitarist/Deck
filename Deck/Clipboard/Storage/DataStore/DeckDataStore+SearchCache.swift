@@ -31,13 +31,6 @@ extension DeckDataStore {
         }
     }
 
-    private func materializedItem(id: Int64) -> ClipboardItem? {
-        if let item = items.first(where: { $0.id == id }) {
-            return item
-        }
-        return searchResultsCache.first(where: { $0.id == id })
-    }
-
     private func applySearchOverrides(_ item: ClipboardItem) {
         guard let id = item.id else { return }
         if let title = searchTitleOverrides[id] {
@@ -71,12 +64,26 @@ extension DeckDataStore {
 
     func materializeSearchItems(_ ids: [Int64]) async -> [ClipboardItem] {
         guard !ids.isEmpty else { return [] }
+        var existingById: [Int64: ClipboardItem] = [:]
+        existingById.reserveCapacity(items.count + searchResultsCache.count)
+        // Populate searchResultsCache first so `items` wins on tie (matches previous lookup order).
+        for item in searchResultsCache {
+            if let id = item.id, existingById[id] == nil {
+                existingById[id] = item
+            }
+        }
+        for item in items {
+            if let id = item.id {
+                existingById[id] = item
+            }
+        }
+
         var ordered: [ClipboardItem] = []
         ordered.reserveCapacity(ids.count)
         var missing: [Int64] = []
         missing.reserveCapacity(ids.count)
         for id in ids {
-            if let existing = materializedItem(id: id) {
+            if let existing = existingById[id] {
                 ordered.append(existing)
             } else {
                 missing.append(id)
@@ -97,7 +104,7 @@ extension DeckDataStore {
         }
         ordered.removeAll(keepingCapacity: true)
         for id in ids {
-            if let existing = materializedItem(id: id) ?? byId[id] {
+            if let existing = existingById[id] ?? byId[id] {
                 ordered.append(existing)
             }
         }

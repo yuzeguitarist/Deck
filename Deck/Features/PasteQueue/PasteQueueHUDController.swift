@@ -1,22 +1,28 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Darwin
 import SwiftUI
 
 @MainActor
-final class PasteQueueHUDController {
+final class PasteQueueHUDController: NSObject {
     static let shared = PasteQueueHUDController()
 
+    private static let windowReleaseDelay: TimeInterval = 5.0
     private(set) var window: NSWindow?
     private var hostingView: NSHostingView<PasteQueueHUDView>?
     private var viewModel = PasteQueueHUDViewModel()
-    private var localCursorMonitor: Any?
-    private var globalCursorMonitor: Any?
+    private var trackingArea: NSTrackingArea?
+    private var windowReleaseWork: DispatchWorkItem?
     private var isMouseOverHUD = false
 
-    private init() {}
+    private override init() {
+        super.init()
+    }
 
     func show() {
+        windowReleaseWork?.cancel()
+        windowReleaseWork = nil
         updateViewModel()
 
         guard viewModel.remainingCount > 0 else {
@@ -40,6 +46,20 @@ final class PasteQueueHUDController {
     func hide() {
         window?.orderOut(nil)
         stopCursorTracking()
+        viewModel.nextItem = nil
+
+        windowReleaseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let window = self.window, !window.isVisible else { return }
+            self.stopCursorTracking()
+            window.contentView = nil
+            window.close()
+            self.hostingView = nil
+            self.window = nil
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        windowReleaseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.windowReleaseDelay, execute: work)
     }
 
     /// Update HUD content (call after pasteNext)
@@ -126,53 +146,44 @@ final class PasteQueueHUDController {
 
     // MARK: - Cursor Tracking
 
-    /// Cursor switching via global/local mouse monitors (does not depend on window key state).
+    /// Uses a window-local NSTrackingArea instead of global `.mouseMoved` event monitors,
+    /// avoiding OS-wide cursor movement wakeups while the HUD is shown.
     private func startCursorTracking() {
         stopCursorTracking()
-
-        localCursorMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited]) { [weak self] event in
-            self?.updateCursorIfNeeded()
-            return event
-        }
-        globalCursorMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
-            self?.updateCursorIfNeeded()
-        }
+        guard let contentView = window?.contentView else { return }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        contentView.addTrackingArea(area)
+        trackingArea = area
     }
 
     private func stopCursorTracking() {
-        if let monitor = localCursorMonitor {
-            NSEvent.removeMonitor(monitor)
-            localCursorMonitor = nil
+        if let trackingArea, let contentView = window?.contentView {
+            contentView.removeTrackingArea(trackingArea)
         }
-        if let monitor = globalCursorMonitor {
-            NSEvent.removeMonitor(monitor)
-            globalCursorMonitor = nil
-        }
+        trackingArea = nil
         if isMouseOverHUD {
             isMouseOverHUD = false
             NSCursor.arrow.set()
         }
     }
 
-    private func updateCursorIfNeeded() {
-        guard let window = window, window.isVisible else {
-            if isMouseOverHUD {
-                isMouseOverHUD = false
-                NSCursor.arrow.set()
-            }
-            return
-        }
+    @objc(mouseEntered:)
+    func mouseEntered(_ event: NSEvent) {
+        guard window?.isVisible == true, !isMouseOverHUD else { return }
+        isMouseOverHUD = true
+        NSCursor.openHand.set()
+    }
 
-        let mouseLocation = NSEvent.mouseLocation
-        let isOver = window.frame.contains(mouseLocation)
-
-        if isOver && !isMouseOverHUD {
-            isMouseOverHUD = true
-            NSCursor.openHand.set()
-        } else if !isOver && isMouseOverHUD {
-            isMouseOverHUD = false
-            NSCursor.arrow.set()
-        }
+    @objc(mouseExited:)
+    func mouseExited(_ event: NSEvent) {
+        guard isMouseOverHUD else { return }
+        isMouseOverHUD = false
+        NSCursor.arrow.set()
     }
 }
 

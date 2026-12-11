@@ -28,7 +28,7 @@ extension DeckSQLManager {
             id = try row.get(Col.id)
             appName = try row.get(Col.appName)
             appPath = try row.get(Col.appPath)
-            preview = try row.get(SQLite.Expression<Blob?>(Col.previewData))
+            preview = try row.get(Col.previewDataBlob)
             searchText = try row.get(Col.searchText)
             length = try row.get(Col.length)
             tagId = try row.get(Col.tagId)
@@ -67,11 +67,22 @@ extension DeckSQLManager {
             let fields = try ClipboardRowFields(row)
             let pasteboardType = PasteboardType(fields.type)
             let rawData: Data
-            do {
-                rawData = try row.get(Col.data)
-            } catch {
-                // List mode selects listModeProjectedDataExpr (CASE ... AS data)
-                rawData = (try? row.get(listModeProjectedDataExpr)) ?? Data()
+            if loadFullData {
+                if let data = try? row.get(Col.data) {
+                    rawData = data
+                } else if let blob = try? row.get(Self.listModeProjectedDataBlobExpr), !blob.bytes.isEmpty {
+                    rawData = Data(blob.bytes)
+                } else {
+                    rawData = Data()
+                }
+            } else {
+                // List mode selects listModeProjectedDataExpr (CASE ... AS data). Read it first
+                // to avoid throwing/catching QueryError.noSuchColumn on every single list row.
+                if let blob = try? row.get(Self.listModeProjectedDataBlobExpr) {
+                    rawData = blob.bytes.isEmpty ? Data() : Data(blob.bytes)
+                } else {
+                    rawData = (try? row.get(Col.data)) ?? Data()
+                }
             }
             let rawCustomTitle = (try? row.get(Col.customTitle)) ?? nil
             let rawSourceAnchor = (try? row.get(Col.sourceAnchor)) ?? nil
@@ -181,14 +192,22 @@ extension DeckSQLManager {
             }
             let listText = textSample.flatMap { inlineData.count == $0.head.utf8.count ? nil : $0.head } ?? searchText
 
-            let representations = ((try? row.get(Col.clipboardRepresentations)) ?? nil).map(decodeData)
+            let representations: Data?
+            let hasRepresentations: Bool
+            if !loadFullData, let hasReps = try? row.get(Col.hasClipboardRepresentations) {
+                representations = nil
+                hasRepresentations = hasReps
+            } else {
+                representations = ((try? row.get(Col.clipboardRepresentations)) ?? nil).map(decodeData)
+                hasRepresentations = representations == nil && (try? row.get(Col.hasClipboardRepresentations)) == true
+            }
             return DecodedClipboardRow(
                 fields: fields, pasteboardType: pasteboardType, itemType: itemType,
                 data: inlineData, dataIsFull: dataIsFull, previewData: previewData,
                 searchText: listText, textSample: textSample, preparedText: preparedText,
                 appName: decodeString(fields.appName), customTitle: rawCustomTitle.map(decodeString),
                 sourceAnchor: rawSourceAnchor.map(decodeString), representations: representations,
-                hasRepresentations: representations == nil && (try? row.get(Col.hasClipboardRepresentations)) == true,
+                hasRepresentations: hasRepresentations,
                 isTemporary: isTemporary, receivedFromLAN: receivedFromLAN,
                 shouldDecrypt: shouldDecrypt, storedIsEncrypted: storedIsEncrypted
             )
@@ -333,8 +352,8 @@ extension DeckSQLManager {
         // Avoid a scheduling hop when the presentation payload is small.
         let inlineLimit = 64 * 1024
         guard (try? row.get(Col.type)) != PasteboardType.fileURL.rawValue,
-              let data = try? row.get(SQLite.Expression<Blob>(listModeProjectedDataExpr)) else { return false }
-        let previewBytes = (try? row.get(SQLite.Expression<Blob?>(Col.previewData)))?.bytes.count ?? 0
+              let data = try? row.get(Self.listModeProjectedDataBlobExpr) else { return false }
+        let previewBytes = (try? row.get(Col.previewDataBlob))?.bytes.count ?? 0
         let archiveBytes = (try? row.get(SQLite.Expression<Blob?>(Col.clipboardRepresentations)))?.bytes.count ?? 0
         let binaryBytes = data.bytes.count + previewBytes + archiveBytes
         guard binaryBytes <= inlineLimit else { return false }

@@ -35,7 +35,7 @@ pub async fn read_token(path: &Path) -> Result<String, DeckError> {
 
 /// What both sides know once the nonces are exchanged.
 pub struct Handshake {
-    token: String,
+    token_mac: HmacSha256,
     nonces: [u8; NONCE_SIZE * 2],
 }
 
@@ -44,76 +44,92 @@ impl Handshake {
         let mut nonces = [0; NONCE_SIZE * 2];
         nonces[..NONCE_SIZE].copy_from_slice(client);
         nonces[NONCE_SIZE..].copy_from_slice(server);
-        Self {
-            token: token.to_string(),
-            nonces,
-        }
+        let token_mac =
+            HmacSha256::new_from_slice(token.as_bytes()).expect("HMAC takes keys of any length");
+        Self { token_mac, nonces }
+    }
+
+    fn keyed_token(&self, label: &[u8]) -> HmacSha256 {
+        let mut mac = self.token_mac.clone();
+        mac.update(label);
+        mac.update(&self.nonces);
+        mac
     }
 
     /// Whether `proof` was made by something that knows the token: Deck.
     pub fn server_is_genuine(&self, proof: &[u8]) -> bool {
-        keyed(self.token.as_bytes(), &[SERVER_PROOF, &self.nonces])
-            .verify_slice(proof)
-            .is_ok()
+        self.keyed_token(SERVER_PROOF).verify_slice(proof).is_ok()
     }
 
     /// What proves deckclip to Deck.
     pub fn client_proof(&self) -> [u8; MAC_SIZE] {
-        digest(self.token.as_bytes(), &[CLIENT_PROOF, &self.nonces])
+        self.keyed_token(CLIENT_PROOF)
+            .finalize()
+            .into_bytes()
+            .into()
     }
 
     /// The keys of the frames deckclip sends and of the ones it receives.
     pub fn frame_keys(&self) -> (FrameKey, FrameKey) {
-        let session = digest(self.token.as_bytes(), &[SESSION, &self.nonces]);
+        let session: [u8; MAC_SIZE] = self.keyed_token(SESSION).finalize().into_bytes().into();
+        let session_mac =
+            HmacSha256::new_from_slice(&session).expect("HMAC takes keys of any length");
+        let derive = |label: &[u8]| -> [u8; MAC_SIZE] {
+            let mut mac = session_mac.clone();
+            mac.update(label);
+            mac.finalize().into_bytes().into()
+        };
         (
-            FrameKey::new(digest(&session, &[CLIENT_FRAMES])),
-            FrameKey::new(digest(&session, &[SERVER_FRAMES])),
+            FrameKey::new(derive(CLIENT_FRAMES)),
+            FrameKey::new(derive(SERVER_FRAMES)),
         )
     }
 
     #[cfg(test)]
     pub fn proof_of_server(&self) -> [u8; MAC_SIZE] {
-        digest(self.token.as_bytes(), &[SERVER_PROOF, &self.nonces])
+        self.keyed_token(SERVER_PROOF)
+            .finalize()
+            .into_bytes()
+            .into()
     }
 }
 
 /// Signs or checks one direction's frames. Each frame counts up, so none can be repeated, dropped
 /// or swapped without the next check failing.
 pub struct FrameKey {
-    key: [u8; MAC_SIZE],
+    mac_template: HmacSha256,
     count: u64,
 }
 
 impl FrameKey {
     fn new(key: [u8; MAC_SIZE]) -> Self {
-        Self { key, count: 0 }
+        let mac_template =
+            HmacSha256::new_from_slice(&key).expect("HMAC takes keys of any length");
+        Self {
+            mac_template,
+            count: 0,
+        }
+    }
+
+    #[inline]
+    fn keyed_frame(&self, body: &[u8]) -> HmacSha256 {
+        let mut mac = self.mac_template.clone();
+        mac.update(&self.count.to_be_bytes());
+        mac.update(body);
+        mac
     }
 
     pub fn sign(&mut self, body: &[u8]) -> [u8; MAC_SIZE] {
-        let mac = digest(&self.key, &[&self.count.to_be_bytes(), body]);
+        let mac = self.keyed_frame(body).finalize().into_bytes().into();
         self.count += 1;
         mac
     }
 
     pub fn check(&mut self, mac: &[u8], body: &[u8]) -> bool {
-        let genuine = keyed(&self.key, &[&self.count.to_be_bytes(), body])
-            .verify_slice(mac)
-            .is_ok();
+        let genuine = self.keyed_frame(body).verify_slice(mac).is_ok();
         self.count += 1;
         genuine
     }
-}
-
-fn keyed(key: &[u8], parts: &[&[u8]]) -> HmacSha256 {
-    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes keys of any length");
-    for part in parts {
-        mac.update(part);
-    }
-    mac
-}
-
-fn digest(key: &[u8], parts: &[&[u8]]) -> [u8; MAC_SIZE] {
-    keyed(key, parts).finalize().into_bytes().into()
 }
 
 #[cfg(test)]

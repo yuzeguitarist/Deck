@@ -1,7 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
+import AudioToolbox
 
 extension ClipboardService {
     struct StegoSnapshot: Sendable {
@@ -117,36 +117,14 @@ extension ClipboardService {
     }
 
     func playSound() {
-        // Prevent overlapping sounds
-        guard !isPlayingSound else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSoundPlayUptime >= 0.3 else { return }
+        lastSoundPlayUptime = now
 
-        audioPlayerReleaseWorkItem?.cancel()
-        audioPlayerReleaseWorkItem = nil
-
-        if audioPlayer == nil {
-            setupAudioPlayer()
+        ensureCopySoundLoaded()
+        if copySoundID != 0 {
+            AudioServicesPlaySystemSound(copySoundID)
         }
-
-        isPlayingSound = true
-        // Play asynchronously to avoid blocking
-        audioPlayer?.currentTime = 0
-        audioPlayer?.play()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.isPlayingSound = false
-        }
-
-        // `AVAudioPlayer` keeps CoreAudio worker threads alive while retained.
-        // Release it shortly after the copy chime so idle/search sessions do not
-        // keep paying the audio-session energy tax.
-        let releaseWorkItem = DispatchWorkItem { [weak self] in
-            guard let self, !self.isPlayingSound else { return }
-            self.audioPlayer?.stop()
-            self.audioPlayer = nil
-            self.audioPlayerReleaseWorkItem = nil
-        }
-        audioPlayerReleaseWorkItem = releaseWorkItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: releaseWorkItem)
     }
 
     private func capturePasteboardSnapshotForRestore(_ pasteboard: NSPasteboard) -> [PasteboardRestoreSnapshotItem] {

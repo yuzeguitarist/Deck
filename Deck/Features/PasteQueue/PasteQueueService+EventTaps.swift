@@ -3,11 +3,24 @@
 import AppKit
 
 extension PasteQueueService {
+    var needsGlobalEventTap: Bool {
+        (cachedTypingPasteEnabled && !cachedTypingPasteShortcut.isEmpty)
+            || !cachedQueuePasteShortcut.isEmpty
+    }
+
     func setupGlobalHotkey() {
         #if DEBUG
         // An isolated run leaves the person's keys alone.
         if MemOptIsolation.isActive { return }
         #endif
+        guard needsGlobalEventTap else {
+            removeEventTap()
+            return
+        }
+        guard eventTap == nil else {
+            reconcileKeyDownTapForCurrentShortcut()
+            return
+        }
 
         // A CGEvent tap is more reliable than NSEvent.addGlobalMonitorForEvents and works in more apps.
         // Only flagsChanged stays resident; specific shortcuts are handled by a temporary keyDown tap.
@@ -39,7 +52,7 @@ extension PasteQueueService {
         }
     }
 
-    private func removeEventTap() {
+    func removeEventTap() {
         removeKeyDownTap(force: true)
         removeTypingPanicEventTap()
 

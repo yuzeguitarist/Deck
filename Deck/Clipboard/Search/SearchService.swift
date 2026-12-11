@@ -39,12 +39,20 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private let fuse = FuseSearch(threshold: 0.6)
 
+    private nonisolated final class PreparedTextBox: NSObject, @unchecked Sendable {
+        let text: String
+        init(_ text: String) {
+            self.text = text
+        }
+    }
+
     /// Cache prepared lowercased texts across keystrokes to avoid repeated work while typing.
-    /// Keep memory bounded with count/cost limits.
+    /// Stores native Swift `String` values inside `PreparedTextBox` so `utf8.withContiguousStorageIfAvailable`
+    /// always hits without bridging back from UTF-16 `NSString`.
     nonisolated(unsafe) private let preparedLowercasedTextCache = SearchService.makePreparedTextCache()
 
-    private nonisolated static func makePreparedTextCache() -> NSCache<NSString, NSString> {
-        let cache = NSCache<NSString, NSString>()
+    private nonisolated static func makePreparedTextCache() -> NSCache<NSString, PreparedTextBox> {
+        let cache = NSCache<NSString, PreparedTextBox>()
         cache.countLimit = 800
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
@@ -170,17 +178,14 @@ nonisolated final class SearchService: @unchecked Sendable {
         results.reserveCapacity(min(snapshots.count, 64))
 
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        let preparedQuery = Self.loweredASCIIBytes(query).flatMap { bytes -> (bytes: [UInt8], table: [Int])? in
-            guard !bytes.isEmpty else { return nil }
-            return (bytes, Self.asciiFailureTable(bytes))
-        }
+        let preparedQuery = Self.prepareExactASCIINeedle(query)
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
             let matches: Bool
             if let preparedQuery {
-                matches = Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.title, query: query, options: options)
-                    || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.appName, query: query, options: options)
-                    || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.text, query: query, options: options)
+                matches = Self.containsExactPrepared(preparedQuery, in: snapshot.title, query: query, options: options)
+                    || Self.containsExactPrepared(preparedQuery, in: snapshot.appName, query: query, options: options)
+                    || Self.containsExactPrepared(preparedQuery, in: snapshot.text, query: query, options: options)
             } else {
                 matches = Self.containsExactQuery(query, in: snapshot.title, options: options)
                     || Self.containsExactQuery(query, in: snapshot.appName, options: options)
@@ -197,61 +202,465 @@ nonisolated final class SearchService: @unchecked Sendable {
         return results.map { $0.uniqueId }
     }
 
-    nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
-        guard let bytes = loweredASCIIBytes(query), !bytes.isEmpty else { return nil }
-        return asciiContains(bytes, table: asciiFailureTable(bytes), in: text)
+    private nonisolated struct ExactASCIINeedle {
+        let bytes: [UInt8]
+        let anchor2Offset: Int
+        let first: UInt8
+        let firstMask: UInt8
+        let anchor2: UInt8
+        let anchor2Mask: UInt8
     }
 
-    nonisolated private static func asciiFailureTable(_ pattern: [UInt8]) -> [Int] {
-        var table = [Int](repeating: 0, count: pattern.count)
-        var matched = 0
-        for index in pattern.indices.dropFirst() {
-            while matched > 0 && pattern[index] != pattern[matched] {
-                matched = table[matched - 1]
+    @inline(__always)
+    private nonisolated static func lowerASCIIScalar(_ byte: UInt8) -> UInt8 {
+        (byte &- 65) <= 25 ? (byte | 0x20) : byte
+    }
+
+    @inline(__always)
+    private nonisolated static func simdIsByteSearch(_ v: SIMD16<UInt8>) -> SIMDMask<SIMD16<Int8>> {
+        ((v &- SIMD16<UInt8>(repeating: 0x20)) .<= SIMD16<UInt8>(repeating: 0x5E))
+            .| ((v &- SIMD16<UInt8>(repeating: 0x09)) .<= SIMD16<UInt8>(repeating: 0x01))
+    }
+
+    @inline(__always)
+    private nonisolated static func validateByteSearchASCII(_ base: UnsafePointer<UInt8>, count: Int) -> Bool {
+        if count == 0 { return true }
+        if count < 16 {
+            var ok = true
+            for i in 0..<count {
+                if !FuseSearch.isByteSearchCharacter(base[i]) { ok = false; break }
             }
-            if pattern[index] == pattern[matched] { matched += 1 }
-            table[index] = matched
+            return ok
         }
-        return table
+        let raw = UnsafeRawPointer(base)
+        var pos = 0
+        var acc0 = SIMDMask<SIMD16<Int8>>(repeating: true)
+        var acc1 = SIMDMask<SIMD16<Int8>>(repeating: true)
+        var acc2 = SIMDMask<SIMD16<Int8>>(repeating: true)
+        var acc3 = SIMDMask<SIMD16<Int8>>(repeating: true)
+        while pos + 64 <= count {
+            let chunkEnd = min(pos + 4096, count & ~63)
+            while pos < chunkEnd {
+                acc0 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self))
+                acc1 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self))
+                acc2 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self))
+                acc3 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self))
+                pos &+= 64
+            }
+            if !all((acc0 .& acc1) .& (acc2 .& acc3)) {
+                return false
+            }
+        }
+        var acc = (acc0 .& acc1) .& (acc2 .& acc3)
+        while pos + 16 <= count {
+            acc .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self))
+            pos &+= 16
+        }
+        if pos < count {
+            acc .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: count &- 16, as: SIMD16<UInt8>.self))
+        }
+        return all(acc)
+    }
+
+    @inline(__always)
+    private nonisolated static func verifyCandidateInterior(
+        hay: UnsafePointer<UInt8>,
+        pos: Int,
+        needle: UnsafePointer<UInt8>,
+        needleLen: Int
+    ) -> Bool {
+        var k = 1
+        while k < needleLen {
+            if lowerASCIIScalar(hay[pos &+ k]) != needle[k] {
+                return false
+            }
+            k &+= 1
+        }
+        return true
+    }
+
+    @inline(__always)
+    private nonisolated static func checkMatchMaskCandidates(
+        hay: UnsafePointer<UInt8>,
+        basePos: Int,
+        matchMask: SIMDMask<SIMD16<Int8>>,
+        needle: UnsafePointer<UInt8>,
+        needleLen: Int
+    ) -> Bool {
+        #if _endian(little)
+        let bits = unsafeBitCast(matchMask, to: SIMD2<UInt64>.self)
+        var lo = bits[0]
+        while lo != 0 {
+            let lane = lo.trailingZeroBitCount >> 3
+            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
+                return true
+            }
+            lo &= lo &- 1
+            // Clear all remaining bits of this matched 0xFF byte.
+            lo &= ~(UInt64(0xFF) << (lane << 3))
+        }
+        var hi = bits[1]
+        while hi != 0 {
+            let lane = 8 &+ (hi.trailingZeroBitCount >> 3)
+            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
+                return true
+            }
+            hi &= ~(UInt64(0xFF) << ((lane &- 8) << 3))
+        }
+        return false
+        #else
+        for lane in 0..<16 where matchMask[lane] {
+            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
+                return true
+            }
+        }
+        return false
+        #endif
+    }
+
+    @inline(__always)
+    private nonisolated static func chooseSecondAnchor(
+        _ needle: UnsafePointer<UInt8>,
+        needleLen: Int,
+        first: UInt8
+    ) -> (offset: Int, byte: UInt8, mask: UInt8) {
+        var offset = needleLen &- 1
+        var byte = needle[offset]
+        if byte == first && needleLen > 2 {
+            var k = needleLen &- 2
+            while k >= 1 {
+                if needle[k] != first {
+                    offset = k
+                    byte = needle[k]
+                    break
+                }
+                k &-= 1
+            }
+        }
+        let mask: UInt8 = (byte &- 97) <= 25 ? 0x20 : 0x00
+        return (offset, byte, mask)
+    }
+
+    private nonisolated static func prepareExactASCIINeedle(_ query: String) -> ExactASCIINeedle? {
+        guard let bytes = loweredASCIIBytes(query), !bytes.isEmpty else { return nil }
+        let first = bytes[0]
+        let firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
+        if bytes.count == 1 {
+            return ExactASCIINeedle(
+                bytes: bytes,
+                anchor2Offset: 0,
+                first: first,
+                firstMask: firstMask,
+                anchor2: first,
+                anchor2Mask: firstMask
+            )
+        }
+        let anchor2 = bytes.withUnsafeBufferPointer { buf in
+            chooseSecondAnchor(buf.baseAddress!, needleLen: buf.count, first: first)
+        }
+        return ExactASCIINeedle(
+            bytes: bytes,
+            anchor2Offset: anchor2.offset,
+            first: first,
+            firstMask: firstMask,
+            anchor2: anchor2.byte,
+            anchor2Mask: anchor2.mask
+        )
+    }
+
+    nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
+        func runWithQueryBytes(_ qBuf: UnsafeBufferPointer<UInt8>) -> Bool? {
+            let qLen = qBuf.count
+            guard qLen > 0, let qBase = qBuf.baseAddress else { return nil }
+            return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: qLen) { needleBuf in
+                guard let nBase = needleBuf.baseAddress else { return nil }
+                for i in 0..<qLen {
+                    let b = qBase[i]
+                    guard FuseSearch.isByteSearchCharacter(b) else { return nil }
+                    nBase[i] = lowerASCIIScalar(b)
+                }
+                let first = nBase[0]
+                let firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
+                let anchor2Offset: Int
+                let anchor2: UInt8
+                let anchor2Mask: UInt8
+                if qLen == 1 {
+                    anchor2Offset = 0
+                    anchor2 = first
+                    anchor2Mask = firstMask
+                } else {
+                    let chosen = chooseSecondAnchor(nBase, needleLen: qLen, first: first)
+                    anchor2Offset = chosen.offset
+                    anchor2 = chosen.byte
+                    anchor2Mask = chosen.mask
+                }
+                let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
+                    guard let hBase = hayBuf.baseAddress else { return false }
+                    return asciiContainsBuffer(
+                        needle: nBase,
+                        needleLen: qLen,
+                        anchor2Offset: anchor2Offset,
+                        first: first,
+                        firstMask: firstMask,
+                        anchor2: anchor2,
+                        anchor2Mask: anchor2Mask,
+                        hay: hBase,
+                        hayLen: hayBuf.count
+                    )
+                }
+                if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) {
+                    return fast
+                }
+                var copy = text
+                return copy.withUTF8(runHay)
+            }
+        }
+        if let fast = query.utf8.withContiguousStorageIfAvailable(runWithQueryBytes) {
+            return fast
+        }
+        var qCopy = query
+        return qCopy.withUTF8(runWithQueryBytes)
     }
 
     nonisolated private static func loweredASCIIBytes(_ text: String) -> [UInt8]? {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(text.utf8.underestimatedCount)
-        for byte in text.utf8 {
-            guard FuseSearch.isByteSearchCharacter(byte) else { return nil }
-            bytes.append(byte >= 65 && byte <= 90 ? byte + 32 : byte)
+        let build: (UnsafeBufferPointer<UInt8>) -> [UInt8]? = { raw in
+            var bytes = [UInt8](repeating: 0, count: raw.count)
+            for i in 0..<raw.count {
+                let b = raw[i]
+                guard FuseSearch.isByteSearchCharacter(b) else { return nil }
+                bytes[i] = lowerASCIIScalar(b)
+            }
+            return bytes
         }
-        return bytes
+        if let fast = text.utf8.withContiguousStorageIfAvailable(build) {
+            return fast
+        }
+        var copy = text
+        return copy.withUTF8(build)
     }
 
-    nonisolated private static func asciiContains(_ query: [UInt8], table: [Int], in text: String) -> Bool? {
-        var text = text
-        return text.withUTF8 { bytes in
-            var matched = 0
-            // Check the suffix as well. It can turn the last byte of a hit into
-            // part of a grapheme or change Foundation's collation.
-            for byte in bytes {
-                guard FuseSearch.isByteSearchCharacter(byte) else { return nil }
-                if matched == query.count { continue }
-                let lower = byte >= 65 && byte <= 90 ? byte + 32 : byte
-                while matched > 0 && lower != query[matched] {
-                    matched = table[matched - 1]
+    private nonisolated static func asciiContainsBuffer(
+        needle: UnsafePointer<UInt8>,
+        needleLen: Int,
+        anchor2Offset: Int,
+        first: UInt8,
+        firstMask: UInt8,
+        anchor2: UInt8,
+        anchor2Mask: UInt8,
+        hay: UnsafePointer<UInt8>,
+        hayLen: Int
+    ) -> Bool? {
+        if hayLen < needleLen {
+            return validateByteSearchASCII(hay, count: hayLen) ? false : nil
+        }
+
+        let v20 = SIMD16<UInt8>(repeating: 0x20)
+        let v5e = SIMD16<UInt8>(repeating: 0x5E)
+        let vf = SIMD16<UInt8>(repeating: first)
+        let vfMask = SIMD16<UInt8>(repeating: firstMask)
+        let rawHay = UnsafeRawPointer(hay)
+
+        if needleLen == 1 {
+            if hayLen < 16 {
+                var ok = true
+                var found = false
+                for i in 0..<hayLen {
+                    let b = hay[i]
+                    if !FuseSearch.isByteSearchCharacter(b) { ok = false }
+                    if (b | firstMask) == first { found = true }
                 }
-                if lower == query[matched] { matched += 1 }
+                return ok ? found : nil
             }
-            return matched == query.count
+
+            var validAcc = SIMDMask<SIMD16<Int8>>(repeating: true)
+            var pos = 0
+            var found = false
+
+            while pos + 64 <= hayLen {
+                let v0 = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
+                let v1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self)
+                let v2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self)
+                let v3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self)
+
+                let ok01 = ((v0 &- v20) .<= v5e) .& ((v1 &- v20) .<= v5e)
+                let ok23 = ((v2 &- v20) .<= v5e) .& ((v3 &- v20) .<= v5e)
+                validAcc .&= ok01 .& ok23
+
+                let m0 = (v0 | vfMask) .== vf
+                let m1 = (v1 | vfMask) .== vf
+                let m2 = (v2 | vfMask) .== vf
+                let m3 = (v3 | vfMask) .== vf
+                pos &+= 64
+                if any((m0 .| m1) .| (m2 .| m3)) {
+                    found = true
+                    break
+                }
+            }
+
+            if !found {
+                while pos + 16 <= hayLen {
+                    let v = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
+                    validAcc .&= (v &- v20) .<= v5e
+                    pos &+= 16
+                    if any((v | vfMask) .== vf) {
+                        found = true
+                        break
+                    }
+                }
+            }
+
+            if !found && pos < hayLen {
+                let v = rawHay.loadUnaligned(fromByteOffset: hayLen &- 16, as: SIMD16<UInt8>.self)
+                validAcc .&= (v &- v20) .<= v5e
+                pos = hayLen
+                if any((v | vfMask) .== vf) {
+                    found = true
+                }
+            }
+
+            if !all(validAcc) {
+                if !validateByteSearchASCII(hay, count: hayLen) { return nil }
+            } else if pos < hayLen && !validateByteSearchASCII(hay + pos, count: hayLen &- pos) {
+                return nil
+            }
+            return found
+        }
+
+        let scanLimit = hayLen &- needleLen &+ 1
+        if scanLimit < 16 {
+            var found = false
+            for pos in 0..<scanLimit {
+                if (hay[pos] | firstMask) == first &&
+                    (hay[pos &+ anchor2Offset] | anchor2Mask) == anchor2 &&
+                    verifyCandidateInterior(hay: hay, pos: pos, needle: needle, needleLen: needleLen) {
+                    found = true
+                    break
+                }
+            }
+            return validateByteSearchASCII(hay, count: hayLen) ? found : nil
+        }
+
+        let va2 = SIMD16<UInt8>(repeating: anchor2)
+        let va2Mask = SIMD16<UInt8>(repeating: anchor2Mask)
+        var validAcc = SIMDMask<SIMD16<Int8>>(repeating: true)
+        var pos = 0
+        var validatedEnd = 0
+        var found = false
+
+        // 4x16B (64B) unrolled fused printable-ASCII validation + 2-byte masked anchor scan.
+        while pos + 64 <= scanLimit {
+            let v0 = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
+            let v1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self)
+            let v2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self)
+            let v3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self)
+
+            let ok01 = ((v0 &- v20) .<= v5e) .& ((v1 &- v20) .<= v5e)
+            let ok23 = ((v2 &- v20) .<= v5e) .& ((v3 &- v20) .<= v5e)
+            validAcc .&= ok01 .& ok23
+
+            let a0 = rawHay.loadUnaligned(fromByteOffset: pos &+ anchor2Offset, as: SIMD16<UInt8>.self)
+            let a1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16 &+ anchor2Offset, as: SIMD16<UInt8>.self)
+            let a2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32 &+ anchor2Offset, as: SIMD16<UInt8>.self)
+            let a3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48 &+ anchor2Offset, as: SIMD16<UInt8>.self)
+
+            let m0 = ((v0 | vfMask) .== vf) .& ((a0 | va2Mask) .== va2)
+            let m1 = ((v1 | vfMask) .== vf) .& ((a1 | va2Mask) .== va2)
+            let m2 = ((v2 | vfMask) .== vf) .& ((a2 | va2Mask) .== va2)
+            let m3 = ((v3 | vfMask) .== vf) .& ((a3 | va2Mask) .== va2)
+            validatedEnd = pos &+ 64
+
+            if any((m0 .| m1) .| (m2 .| m3)) {
+                if any(m0) && checkMatchMaskCandidates(hay: hay, basePos: pos, matchMask: m0, needle: needle, needleLen: needleLen) {
+                    found = true; break
+                }
+                if any(m1) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 16, matchMask: m1, needle: needle, needleLen: needleLen) {
+                    found = true; break
+                }
+                if any(m2) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 32, matchMask: m2, needle: needle, needleLen: needleLen) {
+                    found = true; break
+                }
+                if any(m3) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 48, matchMask: m3, needle: needle, needleLen: needleLen) {
+                    found = true; break
+                }
+            }
+            pos &+= 64
+        }
+
+        if !found {
+            while pos + 16 <= scanLimit {
+                let v = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
+                validAcc .&= (v &- v20) .<= v5e
+                let a = rawHay.loadUnaligned(fromByteOffset: pos &+ anchor2Offset, as: SIMD16<UInt8>.self)
+                let m = ((v | vfMask) .== vf) .& ((a | va2Mask) .== va2)
+                validatedEnd = pos &+ 16
+                if any(m) && checkMatchMaskCandidates(hay: hay, basePos: pos, matchMask: m, needle: needle, needleLen: needleLen) {
+                    found = true
+                    break
+                }
+                pos &+= 16
+            }
+        }
+
+        if !found && pos < scanLimit {
+            let tailPos = scanLimit &- 16
+            let v = rawHay.loadUnaligned(fromByteOffset: tailPos, as: SIMD16<UInt8>.self)
+            validAcc .&= (v &- v20) .<= v5e
+            validatedEnd = scanLimit
+            let a = rawHay.loadUnaligned(fromByteOffset: tailPos &+ anchor2Offset, as: SIMD16<UInt8>.self)
+            let m = ((v | vfMask) .== vf) .& ((a | va2Mask) .== va2)
+            if any(m) && checkMatchMaskCandidates(hay: hay, basePos: tailPos, matchMask: m, needle: needle, needleLen: needleLen) {
+                found = true
+            }
+        }
+
+        // Fast overlapping 16B suffix printable check when remaining unvalidated tail is <= 16B.
+        if validatedEnd < hayLen && (hayLen &- validatedEnd) <= 16 && hayLen >= 16 {
+            let vTail = rawHay.loadUnaligned(fromByteOffset: hayLen &- 16, as: SIMD16<UInt8>.self)
+            validAcc .&= (vTail &- v20) .<= v5e
+            validatedEnd = hayLen
+        }
+
+        // Check full suffix even after an early match (trailing combining marks / CRLF -> nil).
+        if !all(validAcc) {
+            if !validateByteSearchASCII(hay, count: hayLen) { return nil }
+        } else if validatedEnd < hayLen {
+            if !validateByteSearchASCII(hay + validatedEnd, count: hayLen &- validatedEnd) { return nil }
+        }
+        return found
+    }
+
+    nonisolated private static func asciiContains(_ needle: ExactASCIINeedle, in text: String) -> Bool? {
+        needle.bytes.withUnsafeBufferPointer { nBuf in
+            guard let nBase = nBuf.baseAddress else { return nil }
+            let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
+                guard let hBase = hayBuf.baseAddress else { return false }
+                return asciiContainsBuffer(
+                    needle: nBase,
+                    needleLen: nBuf.count,
+                    anchor2Offset: needle.anchor2Offset,
+                    first: needle.first,
+                    firstMask: needle.firstMask,
+                    anchor2: needle.anchor2,
+                    anchor2Mask: needle.anchor2Mask,
+                    hay: hBase,
+                    hayLen: hayBuf.count
+                )
+            }
+            if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) {
+                return fast
+            }
+            var copy = text
+            return copy.withUTF8(runHay)
         }
     }
 
     nonisolated private static func containsExactPrepared(
-        _ bytes: [UInt8],
-        table: [Int],
+        _ needle: ExactASCIINeedle,
         in text: String,
         query: String,
         options: NSString.CompareOptions
     ) -> Bool {
-        asciiContains(bytes, table: table, in: text) ?? containsExactQuery(query, in: text, options: options)
+        asciiContains(needle, in: text) ?? containsExactQuery(query, in: text, options: options)
     }
 
     nonisolated private static func containsExactQuery(
@@ -277,13 +686,13 @@ nonisolated final class SearchService: @unchecked Sendable {
             let nsKey = Self.preparedTextCacheKey(item.uniqueId, namespace: "item")
             let lowercased: String
             if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
-                lowercased = cached as String
+                lowercased = cached.text
             } else {
                 let prepared = fuse.prepareLowercasedText(searchText)
                 preparedLowercasedTextCache.setObject(
-                    prepared as NSString,
+                    PreparedTextBox(prepared),
                     forKey: nsKey,
-                    cost: prepared.utf16.count * 2
+                    cost: prepared.utf8.count
                 )
                 lowercased = prepared
             }
@@ -330,10 +739,7 @@ nonisolated final class SearchService: @unchecked Sendable {
     ) -> [String] {
         var results: [(snapshot: SearchSnapshot, score: Double)] = []
         results.reserveCapacity(min(snapshots.count, 64))
-        let pattern = FuseSearch.Pattern(lowercased: query.lowercased())
-        // A speculative read snapshot can be discarded if another connection changes the store.
-        let temporaryCache = cachePreparedText ? nil : Self.makePreparedTextCache()
-        let writeCache = temporaryCache ?? preparedLowercasedTextCache
+        let pattern = FuseSearch.Pattern(lowercased: fuse.prepareLowercasedText(query))
 
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
@@ -341,7 +747,7 @@ nonisolated final class SearchService: @unchecked Sendable {
             if !snapshot.title.isEmpty,
                let r = fuse.searchLowercased(
                 pattern,
-                in: snapshot.title.lowercased(),
+                in: fuse.prepareLowercasedText(snapshot.title),
                 includeRanges: false
                ) {
                 bestScore = r.score
@@ -350,26 +756,34 @@ nonisolated final class SearchService: @unchecked Sendable {
             if bestScore != 0, !snapshot.appName.isEmpty,
                let r = fuse.searchLowercased(
                 pattern,
-                in: snapshot.appName.lowercased(),
+                in: fuse.prepareLowercasedText(snapshot.appName),
                 includeRanges: false
                ) {
                 bestScore = min(bestScore ?? r.score, r.score)
             }
-            let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
-            let lowerText: String
-            if let cached = temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey) {
-                lowerText = cached as String
-            } else {
-                let prepared = fuse.prepareLowercasedText(snapshot.text)
-                writeCache.setObject(prepared as NSString, forKey: nsKey, cost: prepared.utf16.count * 2)
-                lowerText = prepared
-            }
-            if bestScore != 0, let r = fuse.searchLowercased(
-                pattern,
-                in: lowerText,
-                includeRanges: false
-            ) {
-                bestScore = min(bestScore ?? r.score, r.score)
+            if bestScore != 0, !snapshot.text.isEmpty {
+                let lowerText: String
+                let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
+                if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
+                    lowerText = cached.text
+                } else {
+                    let prepared = fuse.prepareLowercasedText(snapshot.text)
+                    if cachePreparedText {
+                        preparedLowercasedTextCache.setObject(
+                            PreparedTextBox(prepared),
+                            forKey: nsKey,
+                            cost: prepared.utf8.count
+                        )
+                    }
+                    lowerText = prepared
+                }
+                if let r = fuse.searchLowercased(
+                    pattern,
+                    in: lowerText,
+                    includeRanges: false
+                ) {
+                    bestScore = min(bestScore ?? r.score, r.score)
+                }
             }
             guard let score = bestScore else { continue }
             results.append((snapshot, score))

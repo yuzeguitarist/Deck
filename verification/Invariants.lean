@@ -1340,4 +1340,451 @@ theorem symlinkEntryAlwaysRejected : allowArchiveEntryKind 'l' = false := by
   decide
 
 end LANProtocolV3
+
+-- =============================================================================
+-- Performance engineering formal models (Wave 1)
+-- =============================================================================
+
+-- SQLite composite row-value `(timestamp, id) < (?, ?)` / `> (?, ?)` equivalence
+-- to legacy `OR` cursor predicates in `DeckSQLManager+ListPages.swift`,
+-- `DeckSQLManager+Fetching.swift`, and `DeckSQLManager+TextSearch.swift`.
+namespace TupleCursor
+
+/-- SQLite row-value lexicographic comparison `(a.1, a.2) <=> (b.1, b.2)` over non-null INT64 keys. -/
+def rowCompare (a b : Int × Int) : Ordering :=
+  match compare a.1 b.1 with
+  | .eq => compare a.2 b.2
+  | ord => ord
+
+/-- SQLite `(timestamp, id) < (curTs, curId)`. -/
+def rowValueLt (a b : Int × Int) : Prop := rowCompare a b = .lt
+
+/-- SQLite `(timestamp, id) > (curTs, curId)`. -/
+def rowValueGt (a b : Int × Int) : Prop := rowCompare a b = .gt
+
+instance (a b : Int × Int) : Decidable (rowValueLt a b) :=
+  inferInstanceAs (Decidable (rowCompare a b = .lt))
+
+instance (a b : Int × Int) : Decidable (rowValueGt a b) :=
+  inferInstanceAs (Decidable (rowCompare a b = .gt))
+
+/-- Legacy `OR` cursor predicate: `timestamp < curTs OR (timestamp = curTs AND id < curId)`. -/
+def legacyOlder (row cursor : Int × Int) : Prop :=
+  row.1 < cursor.1 ∨ (row.1 = cursor.1 ∧ row.2 < cursor.2)
+
+/-- Legacy `OR` cursor predicate: `timestamp > curTs OR (timestamp = curTs AND id > curId)`. -/
+def legacyNewer (row cursor : Int × Int) : Prop :=
+  row.1 > cursor.1 ∨ (row.1 = cursor.1 ∧ row.2 > cursor.2)
+
+instance (row cursor : Int × Int) : Decidable (legacyOlder row cursor) :=
+  inferInstanceAs (Decidable (_ ∨ (_ ∧ _)))
+
+instance (row cursor : Int × Int) : Decidable (legacyNewer row cursor) :=
+  inferInstanceAs (Decidable (_ ∨ (_ ∧ _)))
+
+private theorem int_compare_lt (x y : Int) : compare x y = .lt ↔ x < y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · simp_all
+  · split <;> (constructor <;> intro h <;> first | cases h | omega)
+
+private theorem int_compare_gt (x y : Int) : compare x y = .gt ↔ x > y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · constructor <;> intro h <;> first | cases h | omega
+  · split
+    · constructor <;> intro h <;> first | cases h | omega
+    · constructor <;> intro _ <;> first | omega | rfl
+
+private theorem int_compare_eq (x y : Int) : compare x y = .eq ↔ x = y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · constructor <;> intro h <;> first | omega | cases h
+  · split
+    · simp_all
+    · constructor <;> intro h <;> first | omega | cases h
+
+/-- SQLite `(ts, id) < (curTs, curId)` is logically equivalent to the legacy `OR` predicate. -/
+theorem rowValueLt_iff_legacyOlder (row cursor : Int × Int) :
+    rowValueLt row cursor ↔ legacyOlder row cursor := by
+  unfold rowValueLt rowCompare legacyOlder
+  cases h1 : compare row.1 cursor.1 with
+  | lt =>
+    have hlt := (int_compare_lt row.1 cursor.1).mp h1
+    simp [hlt]
+  | eq =>
+    have heq := (int_compare_eq row.1 cursor.1).mp h1
+    rw [int_compare_lt]
+    constructor
+    · intro h2; exact Or.inr ⟨heq, h2⟩
+    · intro h; rcases h with hlt | ⟨_, h2⟩
+      · omega
+      · exact h2
+  | gt =>
+    have hgt := (int_compare_gt row.1 cursor.1).mp h1
+    constructor
+    · intro h; cases h
+    · intro h; rcases h with hlt | ⟨heq, _⟩ <;> omega
+
+/-- SQLite `(ts, id) > (curTs, curId)` is logically equivalent to the legacy `OR` predicate. -/
+theorem rowValueGt_iff_legacyNewer (row cursor : Int × Int) :
+    rowValueGt row cursor ↔ legacyNewer row cursor := by
+  unfold rowValueGt rowCompare legacyNewer
+  cases h1 : compare row.1 cursor.1 with
+  | gt =>
+    have hgt := (int_compare_gt row.1 cursor.1).mp h1
+    simp [hgt]
+  | eq =>
+    have heq := (int_compare_eq row.1 cursor.1).mp h1
+    rw [int_compare_gt]
+    constructor
+    · intro h2; exact Or.inr ⟨heq, h2⟩
+    · intro h; rcases h with hgt | ⟨_, h2⟩
+      · omega
+      · exact h2
+  | lt =>
+    have hlt := (int_compare_lt row.1 cursor.1).mp h1
+    constructor
+    · intro h; cases h
+    · intro h; rcases h with hgt | ⟨heq, _⟩ <;> omega
+
+theorem rowValueGt_iff_swap_Lt (row cursor : Int × Int) :
+    rowValueGt row cursor ↔ rowValueLt cursor row := by
+  rw [rowValueGt_iff_legacyNewer, rowValueLt_iff_legacyOlder]
+  unfold legacyNewer legacyOlder
+  omega
+
+theorem rowValueLt_irrefl (a : Int × Int) : ¬ rowValueLt a a := by
+  rw [rowValueLt_iff_legacyOlder]; unfold legacyOlder; omega
+
+theorem rowValueLt_trans {a b c : Int × Int} (hab : rowValueLt a b) (hbc : rowValueLt b c) :
+    rowValueLt a c := by
+  rw [rowValueLt_iff_legacyOlder] at hab hbc ⊢
+  unfold legacyOlder at *
+  omega
+
+theorem rowValueLt_total (a b : Int × Int) : rowValueLt a b ∨ a = b ∨ rowValueLt b a := by
+  obtain ⟨ta, ia⟩ := a
+  obtain ⟨tb, ib⟩ := b
+  simp only [rowValueLt_iff_legacyOlder, legacyOlder, Prod.mk.injEq]
+  omega
+
+/-- Filtering any row list by composite tuple `<` yields the exact same list as the legacy `OR` predicate. -/
+theorem filter_rowValueLt_eq_legacyOlder (rows : List (Int × Int)) (cursor : Int × Int) :
+    rows.filter (fun r => decide (rowValueLt r cursor)) =
+    rows.filter (fun r => decide (legacyOlder r cursor)) := by
+  apply List.filter_congr
+  intro r _
+  simp [rowValueLt_iff_legacyOlder]
+
+/-- Filtering any row list by composite tuple `>` yields the exact same list as the legacy `OR` predicate. -/
+theorem filter_rowValueGt_eq_legacyNewer (rows : List (Int × Int)) (cursor : Int × Int) :
+    rows.filter (fun r => decide (rowValueGt r cursor)) =
+    rows.filter (fun r => decide (legacyNewer r cursor)) := by
+  apply List.filter_congr
+  intro r _
+  simp [rowValueGt_iff_legacyNewer]
+
+end TupleCursor
+
+-- FuseSearch `maxLastIdx` & best-score early-exit pruning soundness
+-- (`Deck/Core/Search/FuseSearch.swift`).
+namespace FusePruning
+
+/-- Exact gap count `last - first + 1 - m` for a matched subsequence of length `m` spanning `[first, last]`. -/
+def gaps (first last m : Int) : Int := last - first + 1 - m
+
+/--
+Exact scaled numerator `10 * denom * score` of `FuseSearch.fuzzyResult`:
+  `score = 1.0 - ((1.0 - gaps/n)*0.5 + (1.0 - first/n)*0.3 + (m/n)*0.2)`.
+Multiplying by `10 * n` (for `n = max(1, textLength) > 0`) gives exact integer arithmetic:
+  `10*n - (5*(n - gaps) + 3*(n - first) + 2*m)`.
+-/
+def scoreNum10Raw (n m first last : Int) : Int :=
+  10 * n - (5 * (n - gaps first last m) + 3 * (n - first) + 2 * m)
+
+/-- Simplified linear form of `10 * n * score`. -/
+def scoreNum10 (n m first last : Int) : Int :=
+  2 * n + 5 * last - 2 * first + 5 - 7 * m
+
+/-- Exact algebraic equivalence between Deck's 3-component bonus formula and `scoreNum10`. -/
+theorem scoreNum10_eq_raw (n m first last : Int) :
+    scoreNum10Raw n m first last = scoreNum10 n m first last := by
+  unfold scoreNum10Raw scoreNum10 gaps
+  omega
+
+/-- For fixed text length `n`, pattern length `m`, and `first`, score strictly increases with `last`. -/
+theorem scoreNum10_strictMono_last (n m first last₁ last₂ : Int) (h : last₁ < last₂) :
+    scoreNum10 n m first last₁ < scoreNum10 n m first last₂ := by
+  unfold scoreNum10
+  omega
+
+/--
+Caution invariant: for a fixed `last`, moving `first` later strictly *decreases* `scoreNum10`
+(tighter gap outweighs later start: `-5 + 3 = -2`). Therefore `maxLastIdx` MUST be computed
+using the actual matched `first`, never an underestimate!
+-/
+theorem scoreNum10_antiMono_first (n m first₁ first₂ last : Int) (h : first₁ < first₂) :
+    scoreNum10 n m first₂ last < scoreNum10 n m first₁ last := by
+  unfold scoreNum10
+  omega
+
+/--
+Maximum `last` index that can still satisfy `score ≤ tNum / tDen` (with `tDen > 0`):
+  `scoreNum10 * tDen ≤ 10 * n * tNum`
+  `<=> 5 * tDen * last ≤ (10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen`.
+Using Euclidean floor division (`Int.ediv`), any `last > maxLastIdxRational` strictly exceeds the threshold.
+-/
+def maxLastIdxRational (n m first tNum tDen : Int) : Int :=
+  ((10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen) / (5 * tDen)
+
+/-- Soundness of rational-threshold `maxLastIdx` pruning: zero false negatives. -/
+theorem pruning_rationalThreshold_sound (n m first last tNum tDen : Int)
+    (hDen : 0 < tDen)
+    (hPruned : maxLastIdxRational n m first tNum tDen < last) :
+    10 * n * tNum < scoreNum10 n m first last * tDen := by
+  unfold maxLastIdxRational at hPruned
+  have h5d : 0 < 5 * tDen := by omega
+  let rhs := (10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen
+  have hPruned' : rhs / (5 * tDen) < last := hPruned
+  have hDiv := Int.mul_ediv_add_emod rhs (5 * tDen)
+  have hModLt := Int.emod_lt_of_pos rhs h5d
+  have hStep : rhs < 5 * tDen * last := by
+    have hMul : 5 * tDen * (rhs / (5 * tDen) + 1) ≤ 5 * tDen * last :=
+      Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
+    have hExpand : 5 * tDen * (rhs / (5 * tDen) + 1) = 5 * tDen * (rhs / (5 * tDen)) + 5 * tDen := by
+      rw [Int.mul_add, Int.mul_one]
+    omega
+  have hAlg : scoreNum10 n m first last * tDen - 10 * n * tNum = 5 * tDen * last - rhs := by
+    unfold scoreNum10
+    simp only [rhs]
+    have e1 : (2 * n + 5 * last - 2 * first + 5 - 7 * m) * tDen =
+        2 * n * tDen + 5 * last * tDen - 2 * first * tDen + 5 * tDen - 7 * m * tDen := by
+      simp [Int.sub_mul, Int.add_mul]
+    have e2 : (10 * tNum - 2 * tDen) * n = 10 * tNum * n - 2 * tDen * n := Int.sub_mul _ _ _
+    have e3 : (2 * first + 7 * m - 5) * tDen = 2 * first * tDen + 7 * m * tDen - 5 * tDen := by
+      simp [Int.sub_mul, Int.add_mul]
+    have c1 : 5 * last * tDen = 5 * tDen * last := by rw [Int.mul_assoc, Int.mul_comm last tDen, ← Int.mul_assoc]
+    have c2 : 2 * n * tDen = 2 * tDen * n := by rw [Int.mul_assoc, Int.mul_comm n tDen, ← Int.mul_assoc]
+    have c3 : 10 * tNum * n = 10 * n * tNum := by rw [Int.mul_assoc, Int.mul_comm tNum n, ← Int.mul_assoc]
+    rw [e1, e2, e3, c1, c2, c3]
+    omega
+  omega
+
+/-- Specialized `maxLastIdx` for Deck's default `threshold = 0.6` (`tNum = 6, tDen = 10`). -/
+def maxLastIdx06 (n m first : Int) : Int :=
+  (4 * n + 2 * first + 7 * m - 5) / 5
+
+/-- Soundness for default `threshold = 0.6`: `last > maxLastIdx06` guarantees `score > 0.6`. -/
+theorem pruning_default06_sound (n m first last : Int)
+    (hPruned : maxLastIdx06 n m first < last) :
+    6 * n < scoreNum10 n m first last := by
+  unfold maxLastIdx06 at hPruned
+  unfold scoreNum10
+  omega
+
+/--
+Mid-search early-exit pruning soundness: if scalar `k` (`0 ≤ k < m`) matches at index `pos`,
+any valid completion of the remaining `rem = m - 1 - k` distinct strictly increasing indices
+must end at `last ≥ pos + rem`. Thus pruning whenever `pos + rem > maxLastIdx06 n m first`
+can NEVER discard a match with `score ≤ 0.6`.
+-/
+theorem pruning_midSearch_default06_sound (n m first pos rem last : Int)
+    (hCompletion : pos + rem ≤ last)
+    (hPruned : maxLastIdx06 n m first < pos + rem) :
+    6 * n < scoreNum10 n m first last := by
+  exact pruning_default06_sound n m first last (by omega)
+
+/--
+Cross-field best-score pruning soundness: if another field (e.g., `title` of length `nBest > 0`)
+already achieved `bestNum10 / (10 * nBest)`, and the current field's lower-bound completion
+`lastLower = pos + rem` already satisfies `scoreNum10 n m first lastLower * nBest ≥ bestNum10 * n`,
+then NO completion `last ≥ lastLower` can strictly beat `bestScore`.
+-/
+theorem pruning_beatsBest_sound (n nBest m first lastLower last bestNum10 : Int)
+    (hBestPos : 0 < nBest)
+    (hCompletion : lastLower ≤ last)
+    (hNoBetter : bestNum10 * n ≤ scoreNum10 n m first lastLower * nBest) :
+    bestNum10 * n ≤ scoreNum10 n m first last * nBest := by
+  have hMono : scoreNum10 n m first lastLower ≤ scoreNum10 n m first last := by
+    unfold scoreNum10; omega
+  have hMul : scoreNum10 n m first lastLower * nBest ≤ scoreNum10 n m first last * nBest :=
+    Int.mul_le_mul_of_nonneg_right hMono (by omega)
+  omega
+
+/--
+Tightness counterexample: at `last = maxLastIdx06 n m first`, a match can achieve `score = 0.6`
+EXACTLY and MUST NOT be pruned (guards against `>=` off-by-one bug).
+-/
+theorem maxLastIdx06_tight_guard :
+    let n : Int := 20
+    let m : Int := 2
+    let first : Int := 3
+    let last : Int := maxLastIdx06 n m first
+    last = 19 ∧ last < n ∧ scoreNum10 n m first last = 6 * n := by
+  decide
+
+end FusePruning
+
+-- Single-pass branchless ASCII casefold & UTF-8 scalar counting equivalence
+-- (`Deck/Clipboard/Search/SearchService.swift`, `Deck/Core/Search/FuseSearch.swift`).
+namespace AsciiAndUtf8
+
+/-- Reference scalar ASCII lowercase matching `SearchService` / `FuseSearch`. -/
+def lowerAsciiScalar (b : UInt8) : UInt8 :=
+  if 65 ≤ b ∧ b ≤ 90 then b + 32 else b
+
+/-- Branchless/NEON-friendly ASCII lowercase: `b | (((b - 65) < 26) ? 0x20 : 0)`. -/
+def lowerAsciiBranchless (b : UInt8) : UInt8 :=
+  b ||| (if b - 65 < 26 then (0x20 : UInt8) else 0)
+
+/-- `FuseSearch.isByteSearchCharacter(_:)`: printable ASCII `0x20..0x7E`, tab `0x09`, LF `0x0A`. -/
+def isByteSearchChar (b : UInt8) : Bool :=
+  (0x20 ≤ b && b ≤ 0x7E) || b == 0x09 || b == 0x0A
+
+/-- Bit-exact equivalence of branchless/SIMD ASCII casefold over all 256 `UInt8` values. -/
+theorem lowerAsciiBranchless_eq_scalar (b : UInt8) :
+    lowerAsciiBranchless b = lowerAsciiScalar b := by
+  revert b
+  decide
+
+/-- ASCII casefold is idempotent over all 256 `UInt8` values. -/
+theorem lowerAscii_idempotent (b : UInt8) :
+    lowerAsciiScalar (lowerAsciiScalar b) = lowerAsciiScalar b := by
+  revert b
+  decide
+
+/-- ASCII casefold preserves `isByteSearchCharacter` membership for all 256 `UInt8` values. -/
+theorem lowerAscii_preserves_byteSearchChar (b : UInt8) :
+    isByteSearchChar b = true → isByteSearchChar (lowerAsciiScalar b) = true := by
+  revert b
+  decide
+
+/-- ASCII casefold never crosses the 7-bit ASCII boundary `< 0x80`. -/
+theorem lowerAscii_preserves_ascii (b : UInt8) :
+    b < 128 → lowerAsciiScalar b < 128 := by
+  revert b
+  decide
+
+/-- Single-pass buffer-wide equivalence between branchless and scalar ASCII casefolding. -/
+theorem lowerAscii_map_eq (bs : List UInt8) :
+    bs.map lowerAsciiBranchless = bs.map lowerAsciiScalar := by
+  apply List.map_congr_left
+  intro b _
+  exact lowerAsciiBranchless_eq_scalar b
+
+/-- NEON / scalar UTF-8 scalar-start byte predicate: `(b & 0xC0) != 0x80`. -/
+def isNonContinuation (b : UInt8) : Bool :=
+  (b &&& 0xC0) != 0x80
+
+/-- RFC 3629 UTF-8 encoding of a Unicode scalar value `cp ≤ 0x10FFFF`. -/
+def encodeUtf8Scalar (cp : Nat) : List UInt8 :=
+  if cp ≤ 0x7F then
+    [UInt8.ofNat cp]
+  else if cp ≤ 0x7FF then
+    [UInt8.ofNat (0xC0 + cp / 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+  else if cp ≤ 0xFFFF then
+    [UInt8.ofNat (0xE0 + cp / 4096),
+     UInt8.ofNat (0x80 + (cp / 64) % 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+  else
+    [UInt8.ofNat (0xF0 + cp / 262144),
+     UInt8.ofNat (0x80 + (cp / 4096) % 64),
+     UInt8.ofNat (0x80 + (cp / 64) % 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+
+/-- Exact characterization of `(b & 0xC0) != 0x80` over all 256 `UInt8` values. -/
+theorem isNonContinuation_iff_range (b : UInt8) :
+    isNonContinuation b = !(0x80 ≤ b && b ≤ 0xBF) := by
+  revert b
+  decide
+
+private theorem nonCont_ofNat_lt_80 (x : Nat) (hx : x < 0x80) :
+    isNonContinuation (UInt8.ofNat x) = true := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h1 : ¬ ((0x80 : UInt8) ≤ UInt8.ofNat x) := by
+    intro hle
+    have := UInt8.le_iff_toNat_le.mp hle
+    have h80 : (0x80 : UInt8).toNat = 0x80 := rfl
+    omega
+  simp [h1]
+
+private theorem nonCont_ofNat_cont (x : Nat) (hx : 0x80 ≤ x ∧ x ≤ 0xBF) :
+    isNonContinuation (UInt8.ofNat x) = false := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h1 : (0x80 : UInt8) ≤ UInt8.ofNat x := UInt8.le_iff_toNat_le.mpr (by rw [hval]; exact hx.1)
+  have h2 : UInt8.ofNat x ≤ (0xBF : UInt8) := UInt8.le_iff_toNat_le.mpr (by rw [hval]; exact hx.2)
+  simp [h1, h2]
+
+private theorem nonCont_ofNat_lead (x : Nat) (hx : 0xC0 ≤ x ∧ x ≤ 0xFF) :
+    isNonContinuation (UInt8.ofNat x) = true := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h2 : ¬ (UInt8.ofNat x ≤ (0xBF : UInt8)) := by
+    intro hle
+    have := UInt8.le_iff_toNat_le.mp hle
+    have hBF : (0xBF : UInt8).toNat = 0xBF := rfl
+    omega
+  simp [h2]
+
+/-- Every valid RFC 3629 UTF-8 encoded scalar contributes exactly `1` non-continuation byte. -/
+theorem encodeUtf8Scalar_nonCont_eq_one (cp : Nat) (hValid : cp ≤ 0x10FFFF) :
+    (encodeUtf8Scalar cp).countP isNonContinuation = 1 := by
+  unfold encodeUtf8Scalar
+  split
+  · rename_i h1
+    rw [List.countP_cons, List.countP_nil, nonCont_ofNat_lt_80 cp (by omega)]
+    rfl
+  · split
+    · rename_i h1 h2
+      rw [List.countP_cons, List.countP_cons, List.countP_nil]
+      rw [nonCont_ofNat_lead (0xC0 + cp / 64) (by omega),
+          nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+      rfl
+    · split
+      · rename_i h1 h2 h3
+        rw [List.countP_cons, List.countP_cons, List.countP_cons, List.countP_nil]
+        rw [nonCont_ofNat_lead (0xE0 + cp / 4096) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 64) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+        rfl
+      · rename_i h1 h2 h3
+        rw [List.countP_cons, List.countP_cons, List.countP_cons, List.countP_cons, List.countP_nil]
+        rw [nonCont_ofNat_lead (0xF0 + cp / 262144) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 4096) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 64) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+        rfl
+
+/-- For ANY valid Unicode scalar sequence, counting non-continuation UTF-8 bytes equals `cs.length`. -/
+theorem utf8_scalarCount_eq_length (cs : List Nat) (hValid : ∀ c ∈ cs, c ≤ 0x10FFFF) :
+    (cs.flatMap encodeUtf8Scalar).countP isNonContinuation = cs.length := by
+  induction cs with
+  | nil => simp
+  | cons c rest ih =>
+    have hc : c ≤ 0x10FFFF := hValid c (by simp)
+    have hrest : ∀ x ∈ rest, x ≤ 0x10FFFF := fun x hx => hValid x (by simp [hx])
+    rw [List.flatMap_cons, List.countP_append, encodeUtf8Scalar_nonCont_eq_one c hc, ih hrest]
+    simp only [List.length_cons]
+    omega
+
+/-- Non-continuation counting is additive across arbitrary buffer splits (16B/64B NEON lanes + scalar tail). -/
+theorem utf8_scalarCount_append (a b : List UInt8) :
+    (a ++ b).countP isNonContinuation =
+      a.countP isNonContinuation + b.countP isNonContinuation := by
+  exact List.countP_append
+
+/-- Chunked SIMD reduction equals full-buffer scalar counting regardless of chunk alignment. -/
+theorem utf8_scalarCount_chunks (chunks : List (List UInt8)) :
+    chunks.flatten.countP isNonContinuation =
+      (chunks.map (fun c => c.countP isNonContinuation)).sum := by
+  induction chunks with
+  | nil => simp
+  | cons c rest ih =>
+    rw [List.flatten_cons, List.countP_append, ih, List.map_cons, List.sum_cons]
+
+end AsciiAndUtf8
 end DeckVerification

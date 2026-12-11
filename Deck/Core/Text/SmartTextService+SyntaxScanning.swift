@@ -96,10 +96,10 @@ extension SmartTextService {
             }
 
             if profile.blockComments,
-               Self.startsWith([47, 42], in: units, at: index) {
+               unit == 47, Self.matches2(47, 42, in: units, at: index) {
                 let end = language == .swift || language == .rust
                     ? Self.scanNestedBlockComment(in: units, from: index + 2)
-                    : Self.scanUntil([42, 47], in: units, from: index + 2)
+                    : Self.scanUntil2(42, 47, in: units, from: index + 2)
                 emit(SyntaxToken(range: NSRange(location: index, length: end - index), kind: .comment))
                 index = end
                 expectingFunctionName = false
@@ -108,7 +108,7 @@ extension SmartTextService {
             }
 
             if profile.slashLineComments,
-               Self.startsWith([47, 47], in: units, at: index) {
+               unit == 47, Self.matches2(47, 47, in: units, at: index) {
                 let end = Self.scanToLineEnd(in: units, from: index + 2)
                 emit(SyntaxToken(range: NSRange(location: index, length: end - index), kind: .comment))
                 index = end
@@ -118,7 +118,7 @@ extension SmartTextService {
             }
 
             if profile.sqlLineComments,
-               Self.startsWith([45, 45], in: units, at: index) {
+               unit == 45, Self.matches2(45, 45, in: units, at: index) {
                 let end = Self.scanToLineEnd(in: units, from: index + 2)
                 emit(SyntaxToken(range: NSRange(location: index, length: end - index), kind: .comment))
                 index = end
@@ -236,8 +236,8 @@ extension SmartTextService {
         var index = start
         while index < units.count, index < limit {
             checkpoint?(index, SyntaxScanState())
-            if Self.startsWith([60, 33, 45, 45], in: units, at: index) {
-                let end = Self.scanUntil([45, 45, 62], in: units, from: index + 4)
+            if units[index] == 60, Self.matches4(60, 33, 45, 45, in: units, at: index) {
+                let end = Self.scanUntil3(45, 45, 62, in: units, from: index + 4)
                 emit(SyntaxToken(range: NSRange(location: index, length: end - index), kind: .comment))
                 index = end
                 continue
@@ -272,7 +272,7 @@ extension SmartTextService {
                     index += 1
                     break
                 }
-                if Self.startsWith([47, 62], in: units, at: index) {
+                if unit == 47, Self.matches2(47, 62, in: units, at: index) {
                     emit(SyntaxToken(range: NSRange(location: index, length: 2), kind: .punctuation))
                     index += 2
                     break
@@ -329,12 +329,12 @@ extension SmartTextService {
 
         let triple = profile.tripleQuotedStrings &&
             (isDouble || isSingle) &&
-            Self.startsWith([quote, quote, quote], in: units, at: start)
+            Self.matches3(quote, quote, quote, in: units, at: start)
         var index = start + (triple ? 3 : 1)
         var escapes: [NSRange] = []
 
         while index < units.count {
-            if triple, Self.startsWith([quote, quote, quote], in: units, at: index) {
+            if triple, units[index] == quote, Self.matches3(quote, quote, quote, in: units, at: index) {
                 return (min(units.count, index + 3), escapes)
             }
 
@@ -359,5 +359,40 @@ extension SmartTextService {
         }
 
         return (units.count, escapes)
+    }
+
+    @inline(__always)
+    private nonisolated static func matches2(_ a: UInt16, _ b: UInt16, in units: [UInt16], at index: Int) -> Bool {
+        index + 1 < units.count && units[index] == a && units[index + 1] == b
+    }
+
+    @inline(__always)
+    private nonisolated static func matches3(_ a: UInt16, _ b: UInt16, _ c: UInt16, in units: [UInt16], at index: Int) -> Bool {
+        index + 2 < units.count && units[index] == a && units[index + 1] == b && units[index + 2] == c
+    }
+
+    @inline(__always)
+    private nonisolated static func matches4(_ a: UInt16, _ b: UInt16, _ c: UInt16, _ d: UInt16, in units: [UInt16], at index: Int) -> Bool {
+        index + 3 < units.count && units[index] == a && units[index + 1] == b && units[index + 2] == c && units[index + 3] == d
+    }
+
+    private nonisolated static func scanUntil2(_ a: UInt16, _ b: UInt16, in units: [UInt16], from start: Int) -> Int {
+        var i = start
+        let limit = units.count - 1
+        while i < limit {
+            if units[i] == a && units[i + 1] == b { return i + 2 }
+            i &+= 1
+        }
+        return units.count
+    }
+
+    private nonisolated static func scanUntil3(_ a: UInt16, _ b: UInt16, _ c: UInt16, in units: [UInt16], from start: Int) -> Int {
+        var i = start
+        let limit = units.count - 2
+        while i < limit {
+            if units[i] == a && units[i + 1] == b && units[i + 2] == c { return i + 3 }
+            i &+= 1
+        }
+        return units.count
     }
 }

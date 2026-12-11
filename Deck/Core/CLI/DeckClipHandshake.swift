@@ -22,7 +22,11 @@ nonisolated struct DeckClipHandshake {
 
     /// Whether `proof` was made by something that knows the token.
     func clientIsGenuine(_ proof: Data) -> Bool {
-        HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: Data("deck client 2".utf8) + nonces, using: token)
+        var hmac = HMAC<SHA256>(key: token)
+        "deck client 2".utf8.withContiguousStorageIfAvailable { hmac.update(data: $0) }
+            ?? hmac.update(data: Data("deck client 2".utf8))
+        hmac.update(data: nonces)
+        return hmac.finalize() == proof
     }
 
     /// The keys of the frames deckclip sends and of the ones it receives.
@@ -35,7 +39,11 @@ nonisolated struct DeckClipHandshake {
     }
 
     private func sign(_ purpose: String) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: Data(purpose.utf8) + nonces, using: token))
+        var hmac = HMAC<SHA256>(key: token)
+        var copy = purpose
+        copy.withUTF8 { hmac.update(data: $0) }
+        hmac.update(data: nonces)
+        return Data(hmac.finalize())
     }
 }
 
@@ -52,21 +60,26 @@ nonisolated struct DeckClipFrameKey {
     }
 
     mutating func sign(_ body: Data) -> Data {
-        defer { count += 1 }
-        return Data(HMAC<SHA256>.authenticationCode(for: counter + body, using: key))
+        let current = count
+        count += 1
+        var hmac = HMAC<SHA256>(key: key)
+        withUnsafeBytes(of: current.bigEndian) { hmac.update(data: $0) }
+        hmac.update(data: body)
+        return Data(hmac.finalize())
     }
 
     /// The body of a signed frame, or nil when its signature is wrong.
     mutating func open(_ frame: Data) -> Data? {
-        defer { count += 1 }
-        let body = Data(frame.dropFirst(Self.macSize))
-        guard frame.count >= Self.macSize,
-              HMAC<SHA256>.isValidAuthenticationCode(frame.prefix(Self.macSize), authenticating: counter + body, using: key)
-        else { return nil }
-        return body
-    }
-
-    private var counter: Data {
-        withUnsafeBytes(of: count.bigEndian) { Data($0) }
+        let current = count
+        count += 1
+        guard frame.count >= Self.macSize else { return nil }
+        let macEnd = frame.index(frame.startIndex, offsetBy: Self.macSize)
+        let macSlice = frame[frame.startIndex..<macEnd]
+        let bodySlice = frame[macEnd..<frame.endIndex]
+        var hmac = HMAC<SHA256>(key: key)
+        withUnsafeBytes(of: current.bigEndian) { hmac.update(data: $0) }
+        hmac.update(data: bodySlice)
+        guard hmac.finalize() == macSlice else { return nil }
+        return Data(bodySlice)
     }
 }

@@ -35,25 +35,31 @@ struct PDFPreviewView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onAppear {
-            loadPDF()
+        .task(id: pdfPath) {
+            await loadPDFAsync(for: pdfPath)
         }
-        .onChange(of: pdfPath) { _, _ in
-            loadPDF(resetScale: true)
+        .onDisappear {
+            pdfDocument = nil
+            loadedPDFPath = nil
         }
     }
 
-    private func loadPDF(resetScale: Bool = false) {
-        if resetScale {
+    @MainActor
+    private func loadPDFAsync(for path: String) async {
+        if loadedPDFPath != path {
             pdfDocument = nil
             loadedPDFPath = nil
             scaleMultiplier = 1.0
         }
 
-        let url = URL(fileURLWithPath: pdfPath)
-        if let document = PDFDocument(url: url) {
+        let box = await Task.detached(priority: .userInitiated) {
+            UncheckedSendable(PDFDocument(url: URL(fileURLWithPath: path)))
+        }.value
+
+        guard !Task.isCancelled, pdfPath == path else { return }
+        if let document = box.value {
             pdfDocument = document
-            loadedPDFPath = pdfPath
+            loadedPDFPath = path
         } else {
             pdfDocument = nil
             loadedPDFPath = nil
@@ -105,6 +111,12 @@ struct PDFKitRepresentable: NSViewRepresentable {
         if abs(pdfView.scaleFactor - targetScale) > 0.001 {
             pdfView.scaleFactor = targetScale
         }
+    }
+
+    static func dismantleNSView(_ pdfView: PDFView, coordinator: Coordinator) {
+        coordinator.documentID = nil
+        coordinator.initialScaleFactor = nil
+        pdfView.document = nil
     }
 
     private func recordInitialScale(for pdfView: PDFView, context: Context) {

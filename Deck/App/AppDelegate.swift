@@ -169,10 +169,14 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        LANSharingAlertController.shared.dismissPendingReceive()
+        if DeckUserDefaults.lanSharingEnabled {
+            LANSharingAlertController.shared.dismissPendingReceive()
+        }
         ClipboardService.shared.shutdown()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
-        DeckClipSocketService.shared.stop()
+        if DeckUserDefaults.cliBridgeEnabled {
+            DeckClipSocketService.shared.stop()
+        }
         RemoteAIService.shared.quit()
         AgentProcess.stopAll()
         if let pauseStateObserver {
@@ -198,8 +202,10 @@ extension AppDelegate: NSApplicationDelegate {
 
         setupMenuBar()
 
-        // Initialize early so it captures the last non-Deck app.
-        _ = ContextAwareService.shared
+        // Initialize ContextAware lazily only when the user actually enabled it.
+        if DeckUserDefaults.contextAwareEnabled {
+            _ = ContextAwareService.shared
+        }
 
         // What was copied while the previous process handed over is recorded now.
         if let state = ProcessRenewal.takePreviousClipboardState() {
@@ -209,7 +215,7 @@ extension AppDelegate: NSApplicationDelegate {
             }
         }
         ClipboardService.shared.startListening()
-        // While the displays sleep the pasteboard is polled without the event bridge, as the previous process did.
+        // While the displays sleep, suspend the event bridge with zero polling until wake.
         if ProcessRenewal.screensWereAsleep, CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
             ClipboardService.shared.suspendPrivatePasteboardBridgeForSystemTransition(reason: "screen sleep before launch")
         }
@@ -223,10 +229,16 @@ extension AppDelegate: NSApplicationDelegate {
         }
         TemplateLibraryService.prepareLegacyStorageIfNeeded()
         DeckDataStore.shared.prefetchLinkMetadata = { url, includeImage in
+            // Avoid spinning up URLSession or fetching HTML/favicons during background copies while panel is closed.
+            guard NSApp.windows.contains(where: { $0 is DeckPanel && $0.isVisible }) else { return }
             LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
         }
         DeckDataStore.shared.setup()
-        CloudSyncService.shared.start()
+        if DeckUserDefaults.cloudSyncEnabled || DeckUserDefaults.nearbySyncEnabled {
+            CloudSyncService.shared.start()
+        } else {
+            DeckSQLManager.shared.stopSyncRecording()
+        }
 
         OrbitCLIBridgeService.shared.startMonitoringOrbit()
 
@@ -238,8 +250,9 @@ extension AppDelegate: NSApplicationDelegate {
 
         removeRetiredSyncData()
 
-        setupMultipeerCallbacks()
-        setupDirectConnectCallbacks()
+        if DeckUserDefaults.lanSharingEnabled {
+            setupLANSharingIfNeeded()
+        }
 
         HotKeyManager.shared.initialize()
         BackgroundActivity.update()
@@ -249,22 +262,31 @@ extension AppDelegate: NSApplicationDelegate {
 
         checkAccessibilityPermission()
 
-        initializeCursorAssistant()
+        if DeckUserDefaults.cursorAssistantEnabled {
+            initializeCursorAssistant()
+        }
+        SettingsWindowController.onPreferencesChangedWhileOpen = { [weak self] in
+            self?.wireEnabledLazyServicesIfNeeded()
+        }
 
         // Schedule update checks (daily at Beijing 8pm)
         UpdateNotificationManager.shared.start()
         UpdateCoordinator.shared.start()
         UpdateService.shared.restoreAvailableUpdateFromPersistedRecord()
         UpdateService.shared.autoCheckIfNeeded()
-        let didRemoveCurrentUpdate = UpdateService.shared.cleanupUpdateArtifactsForCurrentVersion()
-        let removedBackups = UpdateService.shared.cleanupOldAppBackupsInApplications()
-        let didRemovePostUpdateArtifacts = didRemoveCurrentUpdate || removedBackups > 0
-        schedulePostUpdateCongratsIfNeeded(didRemoveCurrentUpdate: didRemovePostUpdateArtifacts)
+        if UpdateService.shared.shouldRunStartupArtifactCleanup() {
+            let didRemoveCurrentUpdate = UpdateService.shared.cleanupUpdateArtifactsForCurrentVersion()
+            let removedBackups = UpdateService.shared.cleanupOldAppBackupsInApplications()
+            UpdateService.shared.markStartupArtifactCleanupCompleted()
+            let didRemovePostUpdateArtifacts = didRemoveCurrentUpdate || removedBackups > 0
+            schedulePostUpdateCongratsIfNeeded(didRemoveCurrentUpdate: didRemovePostUpdateArtifacts)
+        }
 
-        // Schedule diagnostics uploads (daily at local 3pm)
-        DiagnosticsUploadService.shared.start()
+        // Schedule diagnostics uploads only when enabled (avoids eager URLSession/CFNetwork init at launch).
+        if DeckUserDefaults.diagnosticsUploadEnabled {
+            DiagnosticsUploadService.shared.start()
+        }
 
-        scheduleDeferredPerformanceWarmups()
         ProcessRenewal.shared.start()
         OCRBacklog.shared.resume()
 
@@ -313,14 +335,8 @@ extension AppDelegate: NSApplicationDelegate {
 
     private func logInputMonitoringStartupState() {
         log.info(
-            "InputMonitoringStartup: inputMonitoring=energyOptimizedDefault; copyMonitor=flagsChanged -> temporary keyDown while Command is held; deckShortcuts=flagsChanged -> temporary keyDown for Deck shortcut chords"
+            "InputMonitoringStartup: inputMonitoring=zeroWakeupPush; copyMonitor=fallbackOnly; deckShortcuts=flagsChanged -> temporary keyDown for Deck shortcut chords"
         )
-    }
-
-    private func scheduleDeferredPerformanceWarmups() {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.2) {
-            _ = ScriptPluginService.shared
-        }
     }
 
     private func handleDatabaseError(message: String, isCritical: Bool) {
@@ -409,16 +425,30 @@ extension AppDelegate: NSApplicationDelegate {
         }
     }
 
-    private func initializeCursorAssistant() {
+    func initializeCursorAssistant() {
         // Instantiating the controller sets up its callbacks.
         _ = CursorAssistantController.shared
 
         CursorAssistantService.shared.isEnabled = DeckUserDefaults.cursorAssistantEnabled
     }
+
+    /// Called by Settings when the user enables lazily-initialized features during a session.
+    func wireEnabledLazyServicesIfNeeded() {
+        if DeckUserDefaults.contextAwareEnabled {
+            _ = ContextAwareService.shared
+        }
+        if DeckUserDefaults.lanSharingEnabled {
+            setupLANSharingIfNeeded()
+        }
+        if DeckUserDefaults.cursorAssistantEnabled {
+            initializeCursorAssistant()
+        }
+    }
 }
 
 extension AppDelegate {
     func toggleWindow(_ completionHandler: (() -> Void)? = nil) {
+        ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
         mainWindowController.toggleWindow(completionHandler)
     }
 }

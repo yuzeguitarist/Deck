@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import AppKit
 import Foundation
 
 struct DiagnosticsMemorySample: Codable, Sendable {
@@ -15,7 +16,9 @@ nonisolated final class DiagnosticsMemorySampler: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.deck.diagnostics.memory", qos: .utility)
     private let queueKey = DispatchSpecificKey<Void>()
-    private var timer: DispatchSourceTimer?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private var appActivityObservers: [NSObjectProtocol] = []
+    private var isStarted = false
     private var samples: [DiagnosticsMemorySample] = []
     /// Reduce disk IO: persist samples every N ticks instead of every minute.
     private let saveEveryNSamples = 5
@@ -31,23 +34,24 @@ nonisolated final class DiagnosticsMemorySampler: @unchecked Sendable {
 
     func start() {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isStarted else { return }
+            self.isStarted = true
             self.loadSamplesIfNeeded()
             self.recordSampleIfNeeded(force: true)
-            self.scheduleTimer()
+            self.installEventDrivenObservers()
         }
     }
 
     func stop() {
         queue.async { [weak self] in
             guard let self else { return }
-            // Flush pending samples before stopping to avoid writing every minute.
+            self.isStarted = false
+            // Flush pending samples before stopping.
             if self.pendingSaveCount > 0 {
                 self.saveSamples()
                 self.pendingSaveCount = 0
             }
-            self.timer?.cancel()
-            self.timer = nil
+            self.removeEventDrivenObservers()
         }
     }
 
@@ -56,6 +60,7 @@ nonisolated final class DiagnosticsMemorySampler: @unchecked Sendable {
         let rangeEnd = Int64(to.timeIntervalSince1970)
         let readBlock = {
             self.loadSamplesIfNeeded()
+            self.recordSampleIfNeeded(force: false)
             self.pruneSamples(now: Date())
             return self.samples.filter { $0.ts >= rangeStart && $0.ts <= rangeEnd }
         }
@@ -69,30 +74,44 @@ nonisolated final class DiagnosticsMemorySampler: @unchecked Sendable {
         }
     }
 
-    private func scheduleTimer() {
-        timer?.cancel()
-
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        let now = Date()
-        let next = nextMinuteBoundary(after: now)
-        let delay = max(1, next.timeIntervalSince(now))
-
-        timer.schedule(deadline: .now() + delay, repeating: .seconds(60), leeway: .seconds(5))
-        timer.setEventHandler { [weak self] in
-            self?.recordSampleIfNeeded(force: false)
+    /// Event-driven sampling (memory pressure + app activation/deactivation transitions) instead of
+    /// a permanent 60-second background polling timer, ensuring 0 app-initiated idle wakeups/s.
+    private func installEventDrivenObservers() {
+        if memoryPressureSource == nil {
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+            source.setEventHandler { [weak self] in
+                self?.recordSampleIfNeeded(force: true)
+            }
+            source.resume()
+            memoryPressureSource = source
         }
-        timer.resume()
-        self.timer = timer
+
+        guard appActivityObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification
+        ]
+        appActivityObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                guard let strongSelf = self else { return }
+                strongSelf.queue.async {
+                    strongSelf.recordSampleIfNeeded(force: false)
+                }
+            }
+        }
     }
 
-    private func nextMinuteBoundary(after date: Date) -> Date {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        return calendar.nextDate(
-            after: date,
-            matching: DateComponents(second: 0),
-            matchingPolicy: .nextTime
-        ) ?? date.addingTimeInterval(60)
+    private func removeEventDrivenObservers() {
+        memoryPressureSource?.cancel()
+        memoryPressureSource = nil
+        if !appActivityObservers.isEmpty {
+            let center = NotificationCenter.default
+            for token in appActivityObservers {
+                center.removeObserver(token)
+            }
+            appActivityObservers.removeAll()
+        }
     }
 
     // MARK: - Sampling

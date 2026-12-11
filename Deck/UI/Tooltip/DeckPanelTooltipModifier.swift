@@ -70,7 +70,7 @@ struct DeckPanelTooltipModifier: ViewModifier {
 
         guard hovering, !text.isEmpty else {
             isTooltipVisible = false
-            DeckPanelTooltipController.shared.hide(ownerID: tooltipOwnerID)
+            DeckPanelTooltipController.hideIfInitialized(ownerID: tooltipOwnerID)
             return
         }
 
@@ -102,7 +102,7 @@ struct DeckPanelTooltipModifier: ViewModifier {
         hoverRevealTask?.cancel()
         hoverRevealTask = nil
         isTooltipVisible = false
-        DeckPanelTooltipController.shared.hide(ownerID: tooltipOwnerID)
+        DeckPanelTooltipController.hideIfInitialized(ownerID: tooltipOwnerID)
     }
 }
 

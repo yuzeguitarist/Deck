@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import os.lock
 
 @Observable
 final class ClipboardItem: Identifiable, Equatable {
@@ -73,8 +74,40 @@ final class ClipboardItem: Identifiable, Equatable {
     private var storedSearchText: String
     @ObservationIgnored
     private var deferredSearchText: DeferredSearchText?
+    /// Zero-ObjC wrapper around a stable-address `os_unfair_lock` slot.
+    nonisolated struct UnfairLockSlot: @unchecked Sendable {
+        private let pointer: UnsafeMutablePointer<os_unfair_lock>
+        init(_ pointer: UnsafeMutablePointer<os_unfair_lock>) { self.pointer = pointer }
+        @inline(__always) func lock() { os_unfair_lock_lock(pointer) }
+        @inline(__always) func unlock() { os_unfair_lock_unlock(pointer) }
+        @inline(__always) func withLock<T>(_ body: () throws -> T) rethrows -> T {
+            os_unfair_lock_lock(pointer)
+            defer { os_unfair_lock_unlock(pointer) }
+            return try body()
+        }
+    }
+
+    /// Three contiguous `os_unfair_lock` slots (`[0]=searchText`, `[1]=data`, `[2]=analysis`)
+    /// in a single 16-byte allocation instead of three ObjC `NSLock` + `pthread_mutex_t` objects.
+    private nonisolated struct LockTriple: @unchecked Sendable {
+        let base: UnsafeMutablePointer<os_unfair_lock>
+        init() {
+            let ptr = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 3)
+            ptr.initialize(repeating: os_unfair_lock(), count: 3)
+            self.base = ptr
+        }
+        func slot(_ offset: Int) -> UnfairLockSlot { UnfairLockSlot(base + offset) }
+        func deallocate() { base.deallocate() }
+    }
+
     @ObservationIgnored
-    private let searchTextLock = NSLock()
+    private nonisolated let lockTriple = LockTriple()
+
+    deinit {
+        lockTriple.deallocate()
+    }
+
+    private nonisolated var searchTextLock: UnfairLockSlot { lockTriple.slot(0) }
 
     private struct DeferredSearchText {
         /// First and last `listTextLength` characters of the full text.
@@ -291,11 +324,9 @@ final class ClipboardItem: Identifiable, Equatable {
     @ObservationIgnored
     var representationDataLoader: (() -> Data?)?
 
-    @ObservationIgnored
-    let dataLock = NSLock()
+    nonisolated var dataLock: UnfairLockSlot { lockTriple.slot(1) }
 
-    @ObservationIgnored
-    let analysisLock = NSLock()
+    nonisolated var analysisLock: UnfairLockSlot { lockTriple.slot(2) }
     
     @ObservationIgnored
     private(set) var itemType: ClipItemType = .text

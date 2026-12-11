@@ -24,6 +24,11 @@ use output::{Ending, Exit};
 use text::{app, help};
 
 fn main() -> ExitCode {
+    if let Some(as_json) = fast_version_args() {
+        version::run(as_json);
+        return ExitCode::SUCCESS;
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_env("DECKCLIP_LOG").unwrap_or_else(|_| "warn".into()))
         .with_writer(std::io::stderr)
@@ -45,8 +50,28 @@ fn main() -> ExitCode {
         }
     };
     let as_json = cli.json;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+    match cli.command {
+        Some(Command::Version) => {
+            version::run(as_json);
+            return ExitCode::SUCCESS;
+        }
+        Some(Command::Completion { shell }) => {
+            output::put_bytes(&completion(shell));
+            return ExitCode::SUCCESS;
+        }
+        Some(Command::Help { command }) => {
+            return match explain(&command) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    output::report(&error, as_json);
+                    ExitCode::from(output::exit_of(&error) as u8)
+                }
+            };
+        }
+        _ => {}
+    }
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
     let result = match runtime {
@@ -67,6 +92,24 @@ fn main() -> ExitCode {
     }
 }
 
+/// Handles `deckclip -V/--version/version` (with optional `--json`) without building clap or Tokio.
+fn fast_version_args() -> Option<bool> {
+    let mut args = std::env::args_os();
+    let _ = args.next()?;
+    let first = args.next()?;
+    let second = args.next();
+    if args.next().is_some() {
+        return None;
+    }
+    let is_version = |word: &std::ffi::OsStr| word == "-V" || word == "--version" || word == "version";
+    match second {
+        None if is_version(&first) => Some(false),
+        Some(second) if first == "--json" && is_version(&second) => Some(true),
+        Some(second) if is_version(&first) && second == "--json" => Some(true),
+        _ => None,
+    }
+}
+
 fn parse() -> Result<Cli, clap::Error> {
     let mut words: Vec<_> = std::env::args_os().collect();
     // Behind an option clap sees a prompt, not a command, which `deckclip --json list` has all the same.
@@ -74,7 +117,12 @@ fn parse() -> Result<Cli, clap::Error> {
     if begins_with_json {
         words.remove(1);
     }
-    let mut cli = Cli::from_arg_matches(&localized(Cli::command()).try_get_matches_from(words)?)?;
+    let matches = match Cli::command().try_get_matches_from(&words) {
+        Ok(matches) => matches,
+        Err(error) if error.kind() == ErrorKind::DisplayVersion => return Err(error),
+        Err(_) => localized(Cli::command()).try_get_matches_from(words)?,
+    };
+    let mut cli = Cli::from_arg_matches(&matches)?;
     cli.json |= begins_with_json;
     Ok(cli)
 }

@@ -216,6 +216,70 @@ extension DeckSQLManager {
         return (true, NSLocalizedString("数据库运行正常", comment: "Database health: healthy"))
     }
 
+    /// Lightweight startup probe that reads page 1 and `sqlite_schema` root without
+    /// scanning every B-tree page in the database. Any failure falls back to the synchronous
+    /// `PRAGMA quick_check` + backup restore path before initialization completes.
+    nonisolated func probeDatabaseHeaderAndSchema() -> Bool {
+        syncOnDBQueue {
+            guard let db else { return false }
+            do {
+                _ = try db.scalar("SELECT count(*) FROM sqlite_schema")
+                return true
+            } catch {
+                log.warn("Database header/schema probe failed: \(error.localizedDescription)")
+                return false
+            }
+        }
+    }
+
+    nonisolated func shouldRunPeriodicIntegrityCheck() -> Bool {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            return true
+        }
+        #endif
+        if let lastRun = UserDefaults.standard.object(forKey: integrityCheckLastRunKey) as? Date {
+            return Date().timeIntervalSince(lastRun) >= integrityCheckInterval
+        }
+        return true
+    }
+
+    /// Runs the periodic full B-tree `PRAGMA quick_check` on the background maintenance queue
+    /// after cold open completes so startup does not stall behind a full-file scan.
+    nonisolated func scheduleDeferredStartupIntegrityCheck(for connection: Connection) {
+        let expectedConnection = WeakWriterConnection(connection)
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(4), tolerance: .seconds(1))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.dbBackgroundQueue.async(qos: .utility, flags: .enforceQoS) { [weak self] in
+                guard let self, let expected = expectedConnection.value, self.db === expected else { return }
+                let verdict = self.integrityVerdictRepairingVectorIndex()
+                if verdict == .ok {
+                    #if DEBUG
+                    let isolated = MemOptIsolation.isActive
+                    #else
+                    let isolated = false
+                    #endif
+                    if !isolated {
+                        UserDefaults.standard.set(Date(), forKey: self.integrityCheckLastRunKey)
+                    }
+                }
+                if !Self.verdictAllowsUse(verdict) {
+                    self.attemptDBRecovery(reason: "Deferred startup integrity check failed")
+                } else if let db = self.db {
+                    _ = try? db.run("PRAGMA mmap_size = 0")
+                    _ = try? db.run("PRAGMA mmap_size = 134217728")
+                    _ = sqlite3_db_release_memory(db.handle)
+                    _ = try? db.run("PRAGMA shrink_memory")
+                }
+            }
+        }
+    }
+
     func performIntegrityCheckIfNeeded(force: Bool = false) -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive {
@@ -349,6 +413,7 @@ extension DeckSQLManager {
             finalizeCachedStatements()
             db = nil
             table = nil
+            publishSearchTopologySnapshot()
             // Preserve the replaced database in Recovered/ so items written since the last backup
             // are never discarded outright (S11).
             return restoreDatabaseFromBackup(

@@ -23,8 +23,7 @@ extension DeckSQLManager {
         let rows: [Row] = await withReadDBAsync { db, table in
             var query = table
             if let beforeTimestamp, let beforeId {
-                let cursorFilter = (Col.ts < beforeTimestamp) || (Col.ts == beforeTimestamp && Col.id < beforeId)
-                query = query.filter(cursorFilter)
+                query = query.filter(RowCursor(timestamp: beforeTimestamp, id: beforeId).olderRows)
             }
             query = query.order(Col.ts.desc, Col.id.desc).limit(limit)
             return Array(try db.prepare(query))

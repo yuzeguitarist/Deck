@@ -167,6 +167,35 @@ extension SmartTextService {
     }
 
     private nonisolated func looksLikePlainText(_ text: String) -> Bool {
+        // Pure-ASCII fast path avoids Swift Character grapheme segmentation on every byte.
+        let asciiFast: Bool? = text.utf8.withContiguousStorageIfAvailable { bytes -> Bool? in
+            guard let base = bytes.baseAddress else { return false }
+            let count = bytes.count
+            var lineCount = 1, currentLineLength = 0, totalLineLength = 0, longParagraphLines = 0
+            var hasBrace = false, hasSemicolon = false
+            var i = 0
+            while i < count {
+                let b = base[i]
+                if b >= 0x80 || b == 0x0D { return nil }
+                if b == 0x0A {
+                    totalLineLength &+= currentLineLength
+                    if currentLineLength > 100 { longParagraphLines &+= 1 }
+                    currentLineLength = 0
+                    lineCount &+= 1
+                } else {
+                    currentLineLength &+= 1
+                    if b == 0x7B { hasBrace = true }
+                    else if b == 0x3B { hasSemicolon = true }
+                }
+                i &+= 1
+            }
+            totalLineLength &+= currentLineLength
+            if currentLineLength > 100 { longParagraphLines &+= 1 }
+            let avgLineLength = totalLineLength / max(1, lineCount)
+            return avgLineLength > 80 && longParagraphLines > 2 && !hasBrace && !hasSemicolon
+        } ?? nil
+        if let asciiFast { return asciiFast }
+
         var lineCount = 1
         var currentLineLength = 0
         var totalLineLength = 0
@@ -260,6 +289,63 @@ extension SmartTextService {
     }
 
     private nonisolated func detectCodeStructure(_ text: String) -> Int {
+        // Pure-ASCII UTF-8 fast path avoids Swift Character grapheme segmentation.
+        let asciiFast: Int? = text.utf8.withContiguousStorageIfAvailable { bytes -> Int? in
+            guard let base = bytes.baseAddress else { return 0 }
+            let count = bytes.count
+            var braceBalance = 0, parenBalance = 0, bracketBalance = 0
+            var hasBrace = false, hasParen = false, hasBracket = false
+            var lineCount = 1, indentedLines = 0, semicolonLines = 0
+            var atLineStart = true, currentIndent = 0, currentLineHasContent = false
+            var lastNonWhitespace: UInt8 = 0
+            var skipNextLF = false
+            var i = 0
+            while i < count {
+                let b = base[i]
+                if b >= 0x80 { return nil }
+                i &+= 1
+                if skipNextLF {
+                    skipNextLF = false
+                    if b == 0x0A { continue }
+                }
+                if b == 0x0D || b == 0x0A {
+                    lineCount &+= 1
+                    if currentLineHasContent && lastNonWhitespace == 0x3B { semicolonLines &+= 1 }
+                    atLineStart = true; currentIndent = 0; currentLineHasContent = false; lastNonWhitespace = 0
+                    if b == 0x0D { skipNextLF = true }
+                    continue
+                }
+                if atLineStart {
+                    if b == 0x20 { currentIndent &+= 1; continue }
+                    if b == 0x09 { currentIndent &+= 4; continue }
+                    atLineStart = false
+                    if currentIndent >= 4 { indentedLines &+= 1 }
+                }
+                if b == 0x20 || b == 0x09 { continue }
+                currentLineHasContent = true
+                lastNonWhitespace = b
+                switch b {
+                case 0x7B: braceBalance &+= 1; hasBrace = true
+                case 0x7D: braceBalance &-= 1
+                case 0x28: parenBalance &+= 1; hasParen = true
+                case 0x29: parenBalance &-= 1
+                case 0x5B: bracketBalance &+= 1; hasBracket = true
+                case 0x5D: bracketBalance &-= 1
+                default: break
+                }
+            }
+            if currentLineHasContent && lastNonWhitespace == 0x3B { semicolonLines &+= 1 }
+            var score = 0
+            if hasBrace && abs(braceBalance) <= 2 { score &+= 1 }
+            if hasParen && abs(parenBalance) <= 2 { score &+= 1 }
+            if hasBracket && abs(bracketBalance) <= 2 { score &+= 1 }
+            if indentedLines > lineCount / 3 { score &+= 1 }
+            if semicolonLines > lineCount / 4 { score &+= 1 }
+            if lineCount >= 3 { score &+= 1 }
+            return score
+        } ?? nil
+        if let asciiFast { return asciiFast }
+
         var score = 0
 
         var braceBalance = 0

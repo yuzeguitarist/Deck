@@ -99,9 +99,9 @@ enum ClipItemCardCache {
 
     private static let thumbnailCache: NSCache<NSObject, Pixels> = {
         let cache = NSCache<NSObject, Pixels>()
-        cache.countLimit = 128
-        // Rough memory cap (bytes) for thumbnails to avoid unbounded growth.
-        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 24
+        // Keep the fallback CGImage cache tiny; scrolling cards use fixed-slot CardSurfacePool.
+        cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
 
@@ -129,6 +129,12 @@ enum ClipItemCardCache {
 extension ClipItemCardView {
     static func clearPanelVisualCaches() {
         ClipItemCardCache.removeAllThumbnails()
+        ClipItemCardCache.imageFileSizeCache.removeAllObjects()
+        CardSurfacePool.shared.drainAndReleaseAll()
+        CheckerboardBackground.clearCache()
+        VerticalHistoryRowView.clearSymbolCache()
+        IconCache.clearIfInitialized()
+        LinkPreviewDetailView.clearCaches()
         MarkdownCardPreview.clearRenderedCache()
     }
 }

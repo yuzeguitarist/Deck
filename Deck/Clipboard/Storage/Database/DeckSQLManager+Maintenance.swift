@@ -364,10 +364,10 @@ extension DeckSQLManager {
             guard let db = self.db else { return false }
             do {
                 log.info("Running VACUUM (maintenance): \(reason)")
-                // Any exit, including a throw from VACUUM, returns the search
-                // connection to the steady 20MB cache and 128MB map ceiling.
+                // Any exit, including a throw from VACUUM, returns the writer
+                // connection to its steady bounded page cache and 128MB map ceiling.
                 defer {
-                    try? db.execute("PRAGMA cache_size = -20000")
+                    try? db.execute("PRAGMA cache_size = -\(Self.writerCacheSizeKB)")
                     try? db.execute("PRAGMA mmap_size = 134217728")
                 }
                 try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")

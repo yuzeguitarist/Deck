@@ -120,14 +120,39 @@ pub enum Follows {
     Nothing,
 }
 
+#[inline]
+fn is_printable_ascii(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| (0x20..=0x7E).contains(&b))
+}
+
+#[inline]
+fn is_ascii_not_first(b: u8) -> bool {
+    matches!(
+        b,
+        b',' | b'.' | b':' | b';' | b'!' | b'?' | b')' | b']' | b'}' | b'%'
+    )
+}
+
+#[inline]
+fn is_ascii_not_last(b: u8) -> bool {
+    matches!(b, b'(' | b'[' | b'{')
+}
+
 /// How many cells a text takes.
+#[inline]
 pub fn width(text: &str) -> usize {
+    if is_printable_ascii(text.as_bytes()) {
+        return text.len();
+    }
     text.width()
 }
 
 /// The text with everything that could steer the terminal made visible instead. Answers and clips
 /// can carry escape sequences, and those must not be obeyed.
 pub fn harmless(text: &str) -> std::borrow::Cow<'_, str> {
+    if is_printable_ascii(text.as_bytes()) {
+        return text.into();
+    }
     if !text.chars().any(char::is_control) {
         return text.into();
     }
@@ -181,6 +206,43 @@ impl Line {
         }
     }
 
+    pub fn push_spaces(&mut self, count: usize, style: Style) {
+        if count == 0 {
+            return;
+        }
+        match self.spans.last_mut() {
+            Some(last) if last.style == style && last.link.is_none() => {
+                last.text.reserve(count);
+                for _ in 0..count {
+                    last.text.push(' ');
+                }
+            }
+            _ => {
+                let mut text = String::with_capacity(count);
+                for _ in 0..count {
+                    text.push(' ');
+                }
+                self.spans.push(Span {
+                    text,
+                    style,
+                    link: None,
+                });
+            }
+        }
+    }
+
+    fn push_clean_span(&mut self, span: Span) {
+        if span.text.is_empty() {
+            return;
+        }
+        match self.spans.last_mut() {
+            Some(last) if last.style == span.style && last.link == span.link => {
+                last.text.push_str(&span.text);
+            }
+            _ => self.spans.push(span),
+        }
+    }
+
     pub fn append(&mut self, other: Line) {
         for span in other.spans {
             self.push_linked(span.text, span.style, span.link.as_deref());
@@ -205,7 +267,7 @@ impl Line {
             span.style.background = span.style.background.or(background);
         }
         let missing = width.saturating_sub(self.width());
-        self.push(" ".repeat(missing), Style::PLAIN.on(background));
+        self.push_spaces(missing, Style::PLAIN.on(background));
         self
     }
 
@@ -327,7 +389,11 @@ impl Line {
 
     /// The line as rows of at most `width` cells, broken between words where possible. `indent`
     /// starts every row but the first.
-    pub fn wrapped(self, limit: usize, indent: &Line) -> Vec<Line> {
+    pub fn wrapped(mut self, limit: usize, indent: &Line) -> Vec<Line> {
+        if indent.is_empty() && self.width() <= limit.max(2) {
+            self.margin = 0;
+            return vec![self];
+        }
         Wrapper::new(limit, indent).wrap(self)
     }
 
@@ -335,25 +401,212 @@ impl Line {
     pub fn write(&self, out: &mut String, ink: Ink) {
         let mut current = Style::PLAIN;
         for span in &self.spans {
-            if ink.colors && (span.style != current || ink.paints) {
-                span.style.write(out, ink);
-                current = span.style;
-            }
-            match &span.link {
-                // An address that could end the sequence early is not one to click.
-                Some(link)
-                    if ink.colors
-                        && !link.starts_with("deck:")
-                        && !link.chars().any(char::is_control) =>
-                {
-                    let _ = write!(out, "\x1b]8;;{link}\x1b\\{}\x1b]8;;\x1b\\", span.text);
-                }
-                _ => out.push_str(&span.text),
-            }
+            write_styled_span(out, &span.text, span.style, span.link.as_deref(), ink, &mut current);
         }
         if current != Style::PLAIN || ink.paints {
             out.push_str("\x1b[0m");
         }
+    }
+
+    /// Writes the line truncated to `limit` cells (optionally padded with spaces when `fill` is
+    /// true) directly into `out`, returning whether the written cells reach `limit`.
+    pub fn write_truncated(&self, out: &mut String, limit: usize, ink: Ink, fill: bool) -> bool {
+        let total_width = self.width();
+        if total_width <= limit {
+            let missing = if fill { limit - total_width } else { 0 };
+            if missing == 0 {
+                self.write(out, ink);
+                return total_width >= limit;
+            }
+            let mut current = Style::PLAIN;
+            let last_index = self.spans.len().saturating_sub(1);
+            let mut merged_tail = false;
+            for (index, span) in self.spans.iter().enumerate() {
+                if index == last_index && span.style == Style::PLAIN && span.link.is_none() {
+                    if ink.colors && (span.style != current || ink.paints) {
+                        span.style.write(out, ink);
+                        current = span.style;
+                    }
+                    out.push_str(&span.text);
+                    push_n_spaces(out, missing);
+                    merged_tail = true;
+                } else {
+                    write_styled_span(
+                        out,
+                        &span.text,
+                        span.style,
+                        span.link.as_deref(),
+                        ink,
+                        &mut current,
+                    );
+                }
+            }
+            if !merged_tail {
+                if ink.colors && (Style::PLAIN != current || ink.paints) {
+                    Style::PLAIN.write(out, ink);
+                    current = Style::PLAIN;
+                }
+                push_n_spaces(out, missing);
+            }
+            if current != Style::PLAIN || ink.paints {
+                out.push_str("\x1b[0m");
+            }
+            return true;
+        }
+
+        if limit == 0 {
+            if ink.paints {
+                out.push_str("\x1b[0m");
+            }
+            return true;
+        }
+
+        let mut room = limit - 1;
+        let mut written = 0usize;
+        let mut current = Style::PLAIN;
+        let mut last_style = Style::PLAIN;
+        let mut last_unlinked = false;
+        let mut has_emitted_span = false;
+
+        for span in &self.spans {
+            let text = span.text.as_str();
+            let (fit_bytes, fit_cells, full) = if is_printable_ascii(text.as_bytes()) {
+                if text.len() <= room {
+                    (text.len(), text.len(), false)
+                } else {
+                    (room, room, true)
+                }
+            } else {
+                let mut bytes = 0usize;
+                let mut cells_used = 0usize;
+                let mut hit_limit = false;
+                for cluster in text.graphemes(true) {
+                    let cells = width(cluster);
+                    if cells > room - cells_used {
+                        hit_limit = true;
+                        break;
+                    }
+                    cells_used += cells;
+                    bytes += cluster.len();
+                }
+                (bytes, cells_used, hit_limit)
+            };
+
+            let prefix = &text[..fit_bytes];
+            room -= fit_cells;
+            written += fit_cells;
+
+            if full {
+                let missing = if fill { limit.saturating_sub(written + 1) } else { 0 };
+                let merge_ellipsis = !prefix.is_empty() && span.link.is_none();
+                let merge_fill = missing > 0 && span.style == Style::PLAIN;
+                if merge_ellipsis {
+                    if ink.colors && (span.style != current || ink.paints) {
+                        span.style.write(out, ink);
+                        current = span.style;
+                    }
+                    out.push_str(prefix);
+                    out.push('…');
+                    if merge_fill {
+                        push_n_spaces(out, missing);
+                    }
+                } else {
+                    if !prefix.is_empty() {
+                        write_styled_span(
+                            out,
+                            prefix,
+                            span.style,
+                            span.link.as_deref(),
+                            ink,
+                            &mut current,
+                        );
+                    }
+                    if merge_fill {
+                        if ink.colors && (span.style != current || ink.paints) {
+                            span.style.write(out, ink);
+                            current = span.style;
+                        }
+                        out.push('…');
+                        push_n_spaces(out, missing);
+                    } else {
+                        write_styled_span(out, "…", span.style, None, ink, &mut current);
+                    }
+                }
+                if missing > 0 && !merge_fill {
+                    if ink.colors && (Style::PLAIN != current || ink.paints) {
+                        Style::PLAIN.write(out, ink);
+                        current = Style::PLAIN;
+                    }
+                    push_n_spaces(out, missing);
+                }
+                written += 1 + missing;
+                break;
+            } else if !prefix.is_empty() {
+                write_styled_span(
+                    out,
+                    prefix,
+                    span.style,
+                    span.link.as_deref(),
+                    ink,
+                    &mut current,
+                );
+                last_style = span.style;
+                last_unlinked = span.link.is_none();
+                has_emitted_span = true;
+            }
+        }
+
+        if fill && written < limit {
+            let missing = limit - written;
+            if !(has_emitted_span && last_style == Style::PLAIN && last_unlinked)
+                && ink.colors
+                && (Style::PLAIN != current || ink.paints)
+            {
+                Style::PLAIN.write(out, ink);
+                current = Style::PLAIN;
+            }
+            push_n_spaces(out, missing);
+            written = limit;
+        }
+
+        if current != Style::PLAIN || ink.paints {
+            out.push_str("\x1b[0m");
+        }
+        written >= limit
+    }
+}
+
+#[inline]
+fn push_n_spaces(out: &mut String, count: usize) {
+    out.reserve(count);
+    for _ in 0..count {
+        out.push(' ');
+    }
+}
+
+#[inline]
+fn write_styled_span(
+    out: &mut String,
+    text: &str,
+    style: Style,
+    link: Option<&str>,
+    ink: Ink,
+    current: &mut Style,
+) {
+    if ink.colors && (style != *current || ink.paints) {
+        style.write(out, ink);
+        *current = style;
+    }
+    match link {
+        // An address that could end the sequence early is not one to click.
+        Some(link)
+            if ink.colors
+                && !link.starts_with("deck:")
+                && !link.chars().any(char::is_control) =>
+        {
+            let _ = write!(out, "\x1b]8;;{link}\x1b\\{text}\x1b]8;;\x1b\\");
+        }
+        _ => out.push_str(text),
     }
 }
 
@@ -378,6 +631,8 @@ const NOT_LAST: &str = "（「『【〔〈《“‘([{";
 struct Wrapper<'a> {
     limit: usize,
     indent: &'a Line,
+    indent_width: usize,
+    max_word_width: usize,
     rows: Vec<Line>,
     row: Line,
     row_width: usize,
@@ -390,10 +645,14 @@ struct Wrapper<'a> {
 
 impl<'a> Wrapper<'a> {
     fn new(limit: usize, indent: &'a Line) -> Self {
+        let indent_width = indent.width();
+        // Room for the indent and at least one wide character.
+        let limit = limit.max(indent_width + 2);
         Self {
-            // Room for the indent and at least one wide character.
-            limit: limit.max(indent.width() + 2),
+            limit,
             indent,
+            indent_width,
+            max_word_width: limit - indent_width,
             rows: Vec::new(),
             row: Line::new(),
             row_width: 0,
@@ -404,18 +663,64 @@ impl<'a> Wrapper<'a> {
     }
 
     fn wrap(mut self, line: Line) -> Vec<Line> {
-        let mut previous = "";
+        let mut prev_is_space = true;
+        let mut prev_is_ideograph = false;
+        let mut prev_not_last = false;
         self.row.follows = line.follows;
         for span in &line.spans {
+            if is_printable_ascii(span.text.as_bytes()) {
+                let bytes = span.text.as_bytes();
+                let mut i = 0;
+                while i < bytes.len() {
+                    if bytes[i] == b' ' {
+                        self.end_word();
+                        self.push_word_slice(" ", span);
+                        self.word_width += 1;
+                        self.end_space();
+                        prev_is_space = true;
+                        prev_is_ideograph = false;
+                        prev_not_last = false;
+                        i += 1;
+                        continue;
+                    }
+                    let breaks_here = prev_is_space
+                        || (prev_is_ideograph && !prev_not_last && !is_ascii_not_first(bytes[i]));
+                    if breaks_here {
+                        self.end_word();
+                    }
+                    let mut end = i + 1;
+                    while end < bytes.len() && bytes[end] != b' ' {
+                        end += 1;
+                    }
+                    let mut pos = i;
+                    while pos < end {
+                        if self.word_width >= self.max_word_width {
+                            self.end_word();
+                        }
+                        let avail = self.max_word_width - self.word_width;
+                        let take = (end - pos).min(avail);
+                        self.push_word_slice(&span.text[pos..pos + take], span);
+                        self.word_width += take;
+                        pos += take;
+                    }
+                    prev_is_space = false;
+                    prev_is_ideograph = false;
+                    prev_not_last = is_ascii_not_last(bytes[end - 1]);
+                    i = end;
+                }
+                continue;
+            }
+
             for cluster in span.text.graphemes(true) {
                 let is_space = cluster.trim().is_empty();
+                let is_ideo = !is_space && is_ideograph(cluster);
                 // Words break at spaces. Characters of scripts without spaces are words of their own,
                 // except next to punctuation that has to stay with them.
                 let breaks_here = is_space
-                    || previous.trim().is_empty()
-                    || ((is_ideograph(cluster) || is_ideograph(previous))
+                    || prev_is_space
+                    || ((is_ideo || prev_is_ideograph)
                         && !NOT_FIRST.contains(cluster)
-                        && !NOT_LAST.contains(previous));
+                        && !prev_not_last);
                 if breaks_here {
                     self.end_word();
                 }
@@ -423,7 +728,9 @@ impl<'a> Wrapper<'a> {
                 if is_space {
                     self.end_space();
                 }
-                previous = cluster;
+                prev_is_space = is_space;
+                prev_is_ideograph = is_ideo;
+                prev_not_last = !is_space && NOT_LAST.contains(cluster);
             }
         }
         self.end_word();
@@ -431,22 +738,27 @@ impl<'a> Wrapper<'a> {
         self.rows
     }
 
-    fn add(&mut self, cluster: &str, span: &Span) {
-        let cells = width(cluster);
-        // A word longer than a row has to be cut somewhere.
-        if self.word_width + cells > self.limit - self.indent.width() {
-            self.end_word();
-        }
+    #[inline]
+    fn push_word_slice(&mut self, text: &str, span: &Span) {
         match self.word.last_mut() {
             Some(last) if last.style == span.style && last.link == span.link => {
-                last.text.push_str(cluster);
+                last.text.push_str(text);
             }
             _ => self.word.push(Span {
-                text: cluster.to_string(),
+                text: text.to_string(),
                 style: span.style,
                 link: span.link.clone(),
             }),
         }
+    }
+
+    fn add(&mut self, cluster: &str, span: &Span) {
+        let cells = width(cluster);
+        // A word longer than a row has to be cut somewhere.
+        if self.word_width + cells > self.max_word_width {
+            self.end_word();
+        }
+        self.push_word_slice(cluster, span);
         self.word_width += cells;
     }
 
@@ -476,15 +788,14 @@ impl<'a> Wrapper<'a> {
 
     fn place(&mut self) {
         for span in self.word.drain(..) {
-            self.row
-                .push_linked(span.text, span.style, span.link.as_deref());
+            self.row.push_clean_span(span);
         }
         self.row_width += std::mem::take(&mut self.word_width);
     }
 
     fn next_row(&mut self) {
         let row = std::mem::replace(&mut self.row, self.indent.clone());
-        let width = row.width();
+        let width = self.row_width;
         let row = row.without_trailing_space();
         self.row.follows = if self.drops_space || row.width() < width {
             Follows::Space
@@ -492,7 +803,7 @@ impl<'a> Wrapper<'a> {
             Follows::Nothing
         };
         self.rows.push(row);
-        self.row_width = self.indent.width();
+        self.row_width = self.indent_width;
     }
 }
 
@@ -646,5 +957,70 @@ mod tests {
         let mut plain = String::new();
         line.write(&mut plain, Ink::default());
         assert_eq!(plain, "site");
+    }
+
+    #[test]
+    fn write_truncated_matches_clone_truncated_and_filled() {
+        let mut linked = Line::styled("hi ", Style::DIM);
+        linked.push_linked("剪贴板abc", Style::BOLD, Some("https://deckclip.app"));
+        linked.push(" end", Style::PLAIN);
+
+        let mut plain_wide = Line::from("a剪贴b");
+        plain_wide.push("xyz", Style::PLAIN);
+
+        let lines = [
+            Line::new(),
+            Line::from("hello world"),
+            Line::styled("styled only", Style::BOLD),
+            linked,
+            plain_wide,
+        ];
+        let ground = Ground::usual(true, true);
+        let inks = [
+            Ink::default(),
+            Ink::plain(true),
+            Ink {
+                colors: true,
+                ground: Some(ground),
+                paints: false,
+            },
+            Ink {
+                colors: true,
+                ground: Some(ground),
+                paints: true,
+            },
+        ];
+
+        for line in &lines {
+            for &ink in &inks {
+                for fill in [false, true] {
+                    if fill && !ink.paints {
+                        continue;
+                    }
+                    for limit in 0..=16 {
+                        let mut expected_line = line.clone().truncated(limit);
+                        if fill {
+                            expected_line = expected_line.filled(limit, None);
+                        }
+                        let expected_fills = expected_line.width() >= limit;
+                        let mut expected = String::new();
+                        expected_line.write(&mut expected, ink);
+
+                        let mut actual = String::new();
+                        let actual_fills = line.write_truncated(&mut actual, limit, ink, fill);
+                        assert_eq!(
+                            actual_fills, expected_fills,
+                            "fills mismatch for {:?} limit={limit} fill={fill} ink={ink:?}",
+                            line.text()
+                        );
+                        assert_eq!(
+                            actual, expected,
+                            "output mismatch for {:?} limit={limit} fill={fill} ink={ink:?}",
+                            line.text()
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 
 extension DeckSQLManager {
@@ -86,12 +87,19 @@ extension DeckSQLManager {
         }
     }
 
-    /// Runs synchronously on the error-state queue (avoids NSLock complaints in async contexts)
+    /// Runs synchronously under the error-state unfair lock (no GCD barrier on the hot path).
     nonisolated func syncOnErrorStateQueue<T>(_ work: () -> T) -> T {
-        if DispatchQueue.getSpecific(key: errorStateQueueKey) != nil {
-            return work()
+        errorStateLock.lock()
+        defer { errorStateLock.unlock() }
+        return work()
+    }
+
+    nonisolated func clearConsecutiveErrorCount() {
+        errorStateLock.lock()
+        if consecutiveErrorCount != 0 {
+            consecutiveErrorCount = 0
         }
-        return errorStateQueue.sync(execute: work)
+        errorStateLock.unlock()
     }
 
     /// Runs a DB operation on the writer queue with error handling and a file-validity check.
@@ -113,9 +121,7 @@ extension DeckSQLManager {
 
         do {
             let result = try syncOnDBQueue(work)
-            syncOnErrorStateQueue {
-                consecutiveErrorCount = 0
-            }
+            clearConsecutiveErrorCount()
             return result
         } catch {
             handleDBError(error)
@@ -139,20 +145,22 @@ extension DeckSQLManager {
         }
 
         do {
-            let result: T?
-            if syncOnDBReadQueue({ readerDb != nil }) {
-                do {
-                    result = try syncOnDBReadQueue {
-                        guard self.table != nil, let db = self.readerDb else { return nil }
-                        return try work(db, Table("ClipboardHistory"))
-                    }
-                } catch {
-                    log.debug("Read-only DB operation failed; retrying on writer: \(error.localizedDescription)")
-                    result = try syncOnDBQueue {
-                        guard self.table != nil, let db = self.db else { return nil }
-                        return try work(db, Table("ClipboardHistory"))
-                    }
+            var didRead = false
+            var readValue: T?
+            do {
+                (didRead, readValue) = try syncOnDBReadQueue {
+                    guard let db = self.readerDb else { return (false, nil) }
+                    guard self.table != nil else { return (true, nil) }
+                    return (true, try work(db, Table("ClipboardHistory")))
                 }
+            } catch {
+                log.debug("Read-only DB operation failed; retrying on writer: \(error.localizedDescription)")
+                didRead = false
+            }
+
+            let result: T?
+            if didRead {
+                result = readValue
             } else {
                 result = try syncOnDBQueue {
                     guard self.table != nil, let db = self.db else { return nil }
@@ -160,9 +168,7 @@ extension DeckSQLManager {
                 }
             }
             if result != nil {
-                syncOnErrorStateQueue {
-                    consecutiveErrorCount = 0
-                }
+                clearConsecutiveErrorCount()
             }
             return result
         } catch {
@@ -190,9 +196,7 @@ extension DeckSQLManager {
 
         do {
             let result = try await asyncOnDBQueue(work)
-            syncOnErrorStateQueue {
-                consecutiveErrorCount = 0
-            }
+            clearConsecutiveErrorCount()
             return result
         } catch {
             handleDBError(error)
@@ -237,9 +241,7 @@ extension DeckSQLManager {
                 }
             }
             if result != nil {
-                syncOnErrorStateQueue {
-                    consecutiveErrorCount = 0
-                }
+                clearConsecutiveErrorCount()
             }
             return result
         } catch {
@@ -266,9 +268,7 @@ extension DeckSQLManager {
 
         do {
             let result = try await asyncOnDBBackgroundQueue(work)
-            syncOnErrorStateQueue {
-                consecutiveErrorCount = 0
-            }
+            clearConsecutiveErrorCount()
             return result
         } catch {
             handleDBError(error)

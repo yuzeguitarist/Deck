@@ -24,6 +24,8 @@ final class HistoryListInteractionState {
     weak var historyScrollView: NSScrollView?
     /// The AppKit strip of the horizontal layout, which scrolls to a card itself.
     weak var historyStrip: HistoryStripView?
+    /// The AppKit recycled strip of the vertical layout, which scrolls to a row itself.
+    weak var verticalStrip: VerticalHistoryStripView?
     var scrollTask: Task<Void, Never>?
     var pendingSearchScroll: (publication: UInt64, id: Int64, token: Int)?
     var listJumpTask: Task<Void, Never>?

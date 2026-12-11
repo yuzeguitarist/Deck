@@ -66,8 +66,13 @@ final class ProcessRenewal {
         center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.areScreensAsleep = false }
         }
-        // Switching apps is what people do after they used Deck, and it costs nothing to notice.
-        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+        // Only evaluate renewal when Deck itself resigns active (not on every unrelated OS app switch),
+        // and when displays go to sleep. Avoids proc_pid_rusage + Task.sleep churn on every app switch.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
             MainActor.assumeIsolated { self?.schedule(after: Self.idleTime) }
         }
     }
@@ -113,7 +118,10 @@ final class ProcessRenewal {
             return "a window is open"
         }
         if AIChatWindowController.existing?.isInUse == true { return "the chat is in use" }
-        if PasteQueueService.shared.isQueueMode || !PasteQueueService.shared.queue.isEmpty { return "the paste queue is in use" }
+        if let pasteQueue = PasteQueueService.existing,
+           pasteQueue.isQueueMode || !pasteQueue.queue.isEmpty || pasteQueue.isTypingPasteActive {
+            return "the paste queue is in use"
+        }
         // A new process would compare the clipboard with a count from before the pause and record what was
         // copied during it.
         if ClipboardService.shared.isPaused { return "recording is paused" }
@@ -124,12 +132,12 @@ final class ProcessRenewal {
         if OCRService.shared.isBusy || OCRBacklog.shared.isRunning { return "text is being recognized" }
         if DeckSQLManager.shared.encryptionMigrationInProgress { return "the history is being encrypted or decrypted" }
         if ClipboardMigration.shared.isImporting { return "another clipboard app's history is being imported" }
-        if UpdateService.shared.isBusy { return "an update is under way" }
-        if MultipeerService.shared.isExchanging { return "something is being shared with another Mac" }
-        if DirectConnectService.shared.streamStore.hasActiveStreams { return "something is being received from another Mac" }
-        if CloudSyncService.shared.isBusy { return "sync is under way" }
+        if UpdateService.existing?.isBusy == true { return "an update is under way" }
+        if DeckUserDefaults.lanSharingEnabled, MultipeerService.shared.isExchanging { return "something is being shared with another Mac" }
+        if DirectConnectService.existing?.streamStore.hasActiveStreams == true { return "something is being received from another Mac" }
+        if CloudSyncService.existing?.isBusy == true { return "sync is under way" }
         if RemoteAIService.shared.hasActiveTurns { return "answering a question from another device" }
-        if DeckClipSocketService.shared.hasConnections { return "deckclip is connected" }
+        if DeckUserDefaults.cliBridgeEnabled, DeckClipSocketService.shared.hasConnections { return "deckclip is connected" }
         // A new process would ask for Touch ID or the password again, and may read a locked keychain.
         if DeckUserDefaults.securityModeEnabled { return "security mode is on" }
         if !LaunchedExecutable.isUnchanged { return "another version of Deck was put in its place" }

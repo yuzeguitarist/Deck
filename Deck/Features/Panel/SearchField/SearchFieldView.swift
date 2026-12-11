@@ -293,7 +293,7 @@ struct SearchFieldView: View {
 
     func handleDisappear() {
         EventDispatcher.shared.unregisterHandler(rulePickerHandlerKey)
-        SearchRulePickerPanelController.shared.hide()
+        SearchRulePickerPanelController.hideIfInitialized()
         if let monitor = monitorStorage.clickOutsideMonitor {
             NSEvent.removeMonitor(monitor)
             monitorStorage.clickOutsideMonitor = nil
@@ -354,7 +354,7 @@ struct SearchFieldView: View {
                 SearchRulePickerPanelController.shared.show(relativeTo: anchorView, width: expandedWidth)
             }
         } else {
-            SearchRulePickerPanelController.shared.hide()
+            SearchRulePickerPanelController.hideIfInitialized()
         }
     }
 

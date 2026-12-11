@@ -22,14 +22,30 @@ struct LinkPreviewDetailView: View {
     // after we have resolved metadata confirming it is actually Apple streaming content.
     @State private var providerSymbolName: String?
 
-    private static let toneContext = CIContext(options: nil)
-    /// Brightness detection for the same `NSImage` is costly; results are cached by TIFF data.
-    private static let adaptiveToneCache: NSCache<NSData, NSNumber> = {
-        let cache = NSCache<NSData, NSNumber>()
-        cache.countLimit = 80
-        cache.totalCostLimit = 12 * 1024 * 1024
+    /// Cached luminance flag keyed by URL string (never uncompressed TIFF data, zero Metal CIContext).
+    private static let adaptiveToneCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 64
         return cache
     }()
+    private static let durationFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.unitsStyle = .abbreviated
+        formatter.zeroFormattingBehavior = [.dropLeading]
+        return formatter
+    }()
+    private static let publishedDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    static func clearCaches() {
+        adaptiveToneCache.removeAllObjects()
+    }
     private static let maxLinkTitleCharacters = 180
     private static let maxLinkSummaryCharacters = 160
     private static let maxLinkDescriptionCharacters = 900
@@ -52,21 +68,12 @@ struct LinkPreviewDetailView: View {
 
     private static func detailsLine(publishedAt: Date?, duration: TimeInterval?) -> String? {
         var parts: [String] = []
-        if let duration, duration > 0 {
-            let formatter = DateComponentsFormatter()
-            formatter.allowedUnits = [.hour, .minute, .second]
-            formatter.unitsStyle = .abbreviated
-            formatter.zeroFormattingBehavior = [.dropLeading]
-            if let str = formatter.string(from: duration), !str.isEmpty {
-                parts.append(str)
-            }
+        if let duration, duration > 0,
+           let str = durationFormatter.string(from: duration), !str.isEmpty {
+            parts.append(str)
         }
         if let publishedAt {
-            let formatter = DateFormatter()
-            formatter.locale = .current
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            let str = formatter.string(from: publishedAt)
+            let str = publishedDateFormatter.string(from: publishedAt)
             if !str.isEmpty {
                 parts.append(str)
             }
@@ -93,46 +100,50 @@ struct LinkPreviewDetailView: View {
         return appleUseDarkText ? Color.black.opacity(0.68) : Color.white.opacity(0.86)
     }
 
-    private static func prefersDarkText(for image: NSImage) -> Bool {
-        guard let tiff = image.tiffRepresentation else { return false }
-        let key = tiff as NSData
+    /// Computes average luminance on a tiny 16×16 CPU bitmap (zero Metal CIContext / zero TIFF alloc).
+    private static func prefersDarkText(for image: NSImage, cacheKey: String) -> Bool {
+        let key = cacheKey as NSString
         if let cached = adaptiveToneCache.object(forKey: key) {
             return cached.boolValue
         }
-        let value = prefersDarkTextFromTIFF(tiff)
+        let value = computePrefersDarkText(for: image)
         adaptiveToneCache.setObject(NSNumber(value: value), forKey: key)
         return value
     }
 
-    private static func prefersDarkTextFromTIFF(_ tiff: Data) -> Bool {
-        guard let ciImage = CIImage(data: tiff) else {
+    private static func computePrefersDarkText(for image: NSImage) -> Bool {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return false
         }
-
-        let extent = ciImage.extent
-        guard !extent.isEmpty,
-              let filter = CIFilter(name: "CIAreaAverage") else {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels,
+                  width: side,
+                  height: side,
+                  bitsPerComponent: 8,
+                  bytesPerRow: side * 4,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
             return false
         }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
 
-        filter.setValue(ciImage, forKey: kCIInputImageKey)
-        filter.setValue(CIVector(cgRect: extent), forKey: kCIInputExtentKey)
-        guard let output = filter.outputImage else { return false }
-
-        var rgba = [UInt8](repeating: 0, count: 4)
-        Self.toneContext.render(
-            output,
-            toBitmap: &rgba,
-            rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8,
-            colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
-
-        let r = CGFloat(rgba[0]) / 255.0
-        let g = CGFloat(rgba[1]) / 255.0
-        let b = CGFloat(rgba[2]) / 255.0
-        let luminance = (0.2126 * r) + (0.7152 * g) + (0.0722 * b)
+        var sumR = 0
+        var sumG = 0
+        var sumB = 0
+        let count = side * side
+        for idx in 0..<count {
+            let base = idx * 4
+            sumR += Int(pixels[base])
+            sumG += Int(pixels[base + 1])
+            sumB += Int(pixels[base + 2])
+        }
+        let inv = 1.0 / (Double(count) * 255.0)
+        let luminance = (0.2126 * Double(sumR) + 0.7152 * Double(sumG) + 0.0722 * Double(sumB)) * inv
         return luminance > 0.58
     }
 
@@ -141,7 +152,7 @@ struct LinkPreviewDetailView: View {
             appleUseDarkText = false
             return
         }
-        appleUseDarkText = Self.prefersDarkText(for: image)
+        appleUseDarkText = Self.prefersDarkText(for: image, cacheKey: url.absoluteString)
     }
 
     private var displayedURLText: String {
@@ -240,17 +251,35 @@ struct LinkPreviewDetailView: View {
         }
     }
 
+    private static func softBackdropImage(from image: NSImage) -> CGImage? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let side = 32
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: side,
+                  height: side,
+                  bitsPerComponent: 8,
+                  bytesPerRow: side * 4,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return ctx.makeImage()
+    }
+
     @ViewBuilder
     private var appleBlurBackground: some View {
         ZStack {
             Color(nsColor: .controlBackgroundColor).opacity(0.62)
 
-            if let heroImage = heroImage {
-                Image(nsImage: heroImage)
+            if let heroImage = heroImage, let glow = Self.softBackdropImage(from: heroImage) {
+                Image(decorative: glow, scale: 1.0)
                     .resizable()
+                    .interpolation(.high)
                     .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .blur(radius: 48)
                     .scaleEffect(1.45)
                     .saturation(1.2)
                     .overlay(

@@ -44,6 +44,7 @@
 
 import AppKit
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 import SQLite3
 
@@ -134,20 +135,58 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     private nonisolated static let listInlineBytesForFile = 256 * 1024
     private nonisolated static let listInlineBytesForImageWithoutPreview = 256 * 1024
 
-    /// `data` projection in list mode:
+    /// Bounded SQLite page cache budgets (in KiB). Reads lean on mmap; keeping the heap
+    /// page cache compact prevents multi-megabyte idle dirty memory while retaining hot B-tree pages.
+    nonisolated static let writerCacheSizeKB = 1024
+    nonisolated static let readerCacheSizeKB = 512
+
+    /// `data` projection in list mode (allocated once; reused on every list query and row decode):
     /// - large payloads return an empty BLOB (X'') so they are not materialized into Swift Data
     /// - images prefer preview_data only
+    nonisolated static let listModeProjectedDataExpr = Expression<Data>(literal: """
+        CASE
+            WHEN blob_path IS NOT NULL THEN X''
+            WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' AND preview_data IS NOT NULL AND length(preview_data) > 0 THEN X''
+            WHEN item_type = 'file' AND content_length > \(listInlineBytesForFile) THEN X''
+            WHEN item_type != 'file' AND item_type != 'image' AND content_length > \(listInlineBytesForNonImage) THEN X''
+            WHEN item_type = 'image' AND (preview_data IS NULL OR length(preview_data) = 0) AND content_length > \(listInlineBytesForImageWithoutPreview) THEN X''
+            ELSE data
+        END AS data
+        """)
+    nonisolated static let listModeProjectedDataBlobExpr = Expression<Blob>(listModeProjectedDataExpr)
+
     nonisolated var listModeProjectedDataExpr: Expression<Data> {
-        Expression<Data>(literal: """
-            CASE
-                WHEN blob_path IS NOT NULL THEN X''
-                WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' AND preview_data IS NOT NULL AND length(preview_data) > 0 THEN X''
-                WHEN item_type = 'file' AND content_length > \(Self.listInlineBytesForFile) THEN X''
-                WHEN item_type != 'file' AND item_type != 'image' AND content_length > \(Self.listInlineBytesForNonImage) THEN X''
-                WHEN item_type = 'image' AND (preview_data IS NULL OR length(preview_data) = 0) AND content_length > \(Self.listInlineBytesForImageWithoutPreview) THEN X''
-                ELSE data
-            END AS data
-            """)
+        Self.listModeProjectedDataExpr
+    }
+
+    /// Lock-protected read-only snapshot of FTS and sqlite-vec topology published by the writer queue.
+    /// Allows search fast paths to resolve tokenizer mode and ready vec tables in O(1) without stalling behind writer work.
+    nonisolated struct SearchTopologyState {
+        var dbOpen = false
+        var ftsUsesTrigram = false
+        var vecIndexEnabled = false
+        var vecReadyDimensions: Set<Int> = []
+        var vecBrokenDimensions: Set<Int> = []
+        var vecActiveTableNames: [Int: String] = [:]
+    }
+
+    nonisolated let searchTopologyLock = OSAllocatedUnfairLock(initialState: SearchTopologyState())
+
+    nonisolated func publishSearchTopologySnapshot() {
+        let open = (db != nil)
+        let trigram = ftsUsesTrigram
+        let vecEnabled = vecIndexEnabled
+        let ready = vecReadyDimensions
+        let broken = vecBrokenDimensions
+        let active = vecActiveTableNames
+        searchTopologyLock.withLock { state in
+            state.dbOpen = open
+            state.ftsUsesTrigram = trigram
+            state.vecIndexEnabled = vecEnabled
+            state.vecReadyDimensions = ready
+            state.vecBrokenDimensions = broken
+            state.vecActiveTableNames = active
+        }
     }
     
     /// Security-scoped URL of the custom storage path (released in deinit)
@@ -277,9 +316,8 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Whether a database recovery is running (prevents concurrent recovery)
     nonisolated(unsafe) var recoveryInProgress = false
     
-    /// Protects error counters and notification state
-    nonisolated let errorStateQueue = DispatchQueue(label: "com.deck.sqlite.error.state")
-    nonisolated let errorStateQueueKey = DispatchSpecificKey<Void>()
+    /// Protects error counters and notification state without GCD queue dispatch overhead.
+    nonisolated let errorStateLock = OSAllocatedUnfairLock<Void>(initialState: ())
 
     // MARK: - Search Cache (security mode)
     
@@ -319,7 +357,6 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
         dbQueue.setSpecific(key: dbQueueKey, value: ())
         dbBackgroundQueue.setSpecific(key: dbQueueKey, value: ())
         dbReadQueue.setSpecific(key: dbReadQueueKey, value: ())
-        errorStateQueue.setSpecific(key: errorStateQueueKey, value: ())
     }
 
     @MainActor

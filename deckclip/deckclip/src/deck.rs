@@ -122,16 +122,38 @@ pub struct Clip {
 }
 
 impl Clip {
-    /// The title, or the text without its line breaks.
-    pub fn one_line(&self) -> String {
+    /// Appends the title, or the text without its line breaks, directly into `out`.
+    pub fn write_one_line(&self, out: &mut String) {
+        match self.kind.as_str() {
+            "image" => {
+                out.push('[');
+                out.push_str(clips::IMAGE.get());
+                out.push_str("] ");
+            }
+            "file" => {
+                out.push('[');
+                out.push_str(clips::FILE.get());
+                out.push_str("] ");
+            }
+            _ => {}
+        }
         let title = self.custom_title.as_deref().unwrap_or_default().trim();
         let text = if title.is_empty() { &self.text } else { title };
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        match self.kind.as_str() {
-            "image" => format!("[{}] {text}", clips::IMAGE),
-            "file" => format!("[{}] {text}", clips::FILE),
-            _ => text,
+        let mut first = true;
+        for word in text.split_whitespace() {
+            if !first {
+                out.push(' ');
+            }
+            first = false;
+            out.push_str(word);
         }
+    }
+
+    /// The title, or the text without its line breaks.
+    pub fn one_line(&self) -> String {
+        let mut out = String::with_capacity(self.text.len().min(256) + 16);
+        self.write_one_line(&mut out);
+        out
     }
 }
 

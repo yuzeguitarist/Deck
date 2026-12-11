@@ -35,6 +35,8 @@ final class AIChatThread {
     private let service: AIService
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var arriving = ""
+    @ObservationIgnored private var arrivingOffset: Int = 0
+    @ObservationIgnored private var arrivingRemainingChars: Int = 0
     @ObservationIgnored private var showing: Task<Void, Never>?
     @ObservationIgnored private var usageTask: Task<Void, Never>?
 
@@ -154,7 +156,7 @@ final class AIChatThread {
         lastActivity = Date()
         switch event {
         case .textDelta(let delta):
-            arriving += delta
+            enqueueArriving(delta)
             showArriving(in: answer)
         case .toolCall(let call), .toolProgress(let call):
             showAll(in: answer)
@@ -175,7 +177,7 @@ final class AIChatThread {
 
     private func finish(_ answer: AIChatAnswer, with error: Error?) async {
         // Let what has arrived come in before the answer ends, but do not make anyone wait for it.
-        if error == nil, !arriving.isEmpty { try? await Task.sleep(for: .milliseconds(120)) }
+        if error == nil, arrivingRemainingChars > 0 { try? await Task.sleep(for: .milliseconds(120)) }
         showAll(in: answer)
         let saved = conversation?.messages ?? []
         let start = saved.lastIndex { $0.role == .user }.map { $0 + 1 } ?? saved.endIndex
@@ -200,15 +202,42 @@ final class AIChatThread {
 
     // MARK: - Text that arrives
 
+    private func enqueueArriving(_ delta: String) {
+        guard !delta.isEmpty else { return }
+        if arrivingRemainingChars == 0 {
+            arriving = delta
+            arrivingOffset = 0
+            arrivingRemainingChars = delta.count
+        } else {
+            arriving += delta
+            arrivingRemainingChars += delta.count
+        }
+    }
+
     /// Text comes in gulps; showing it at an even pace reads better. The pace follows what is
     /// waiting, so the text is never far behind.
     private func showArriving(in answer: AIChatAnswer) {
         guard showing == nil else { return }
         showing = Task { [weak self] in
-            while let self, !self.arriving.isEmpty, !Task.isCancelled {
-                let count = max(3, Int((Double(self.arriving.count) * 0.3).rounded(.up)))
-                answer.append(String(self.arriving.prefix(count)))
-                self.arriving.removeFirst(min(count, self.arriving.count))
+            while let self, self.arrivingRemainingChars > 0, !Task.isCancelled {
+                let step = max(3, Int((Double(self.arrivingRemainingChars) * 0.3).rounded(.up)))
+                let start = self.arriving.utf8.index(self.arriving.startIndex, offsetBy: self.arrivingOffset)
+                let end = self.arriving.index(start, offsetBy: step, limitedBy: self.arriving.endIndex) ?? self.arriving.endIndex
+                let chunk = String(self.arriving[start..<end])
+                let consumedChars = min(step, self.arrivingRemainingChars)
+                self.arrivingRemainingChars -= consumedChars
+                self.arrivingOffset = self.arriving.utf8.distance(from: self.arriving.startIndex, to: end)
+
+                if self.arrivingRemainingChars == 0 || end == self.arriving.endIndex {
+                    self.arriving = ""
+                    self.arrivingOffset = 0
+                    self.arrivingRemainingChars = 0
+                } else if self.arrivingOffset >= 4096 {
+                    self.arriving = String(self.arriving[end...])
+                    self.arrivingOffset = 0
+                }
+
+                answer.append(chunk)
                 try? await Task.sleep(for: .milliseconds(33))
             }
             self?.showing = nil
@@ -218,9 +247,19 @@ final class AIChatThread {
     private func showAll(in answer: AIChatAnswer) {
         showing?.cancel()
         showing = nil
-        guard !arriving.isEmpty else { return }
-        answer.append(arriving)
+        guard arrivingRemainingChars > 0 else {
+            arriving = ""
+            arrivingOffset = 0
+            return
+        }
+        let start = arriving.utf8.index(arriving.startIndex, offsetBy: arrivingOffset)
+        let tail = String(arriving[start...])
         arriving = ""
+        arrivingOffset = 0
+        arrivingRemainingChars = 0
+        if !tail.isEmpty {
+            answer.append(tail)
+        }
     }
 
     // MARK: - Approvals

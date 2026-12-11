@@ -19,59 +19,72 @@ nonisolated enum LosslessPicture {
 
     static func decode(_ contents: Data) -> (image: CGImage, sourceSize: CGSize)? {
         guard contents.count > headerSize else { return nil }
-        var fields = [UInt32](repeating: 0, count: 12)
-        _ = fields.withUnsafeMutableBytes { contents.copyBytes(to: $0, from: 0..<headerSize) }
-        let values = fields.map { UInt32(littleEndian: $0) }
-        let spaceLength = Int(values[7])
-        guard values[0] == magic, spaceLength <= maximumSpaceLength, contents.count > headerSize + spaceLength else { return nil }
-        let width = Int(values[1]), height = Int(values[2]), bytesPerRow = Int(values[5])
-        let (pixelBytes, overflows) = bytesPerRow.multipliedReportingOverflow(by: height)
-        guard !overflows, width > 0, height > 0, pixelBytes > 0, pixelBytes <= maximumPixelBytes else { return nil }
-        let spaceData = contents.subdata(in: headerSize..<headerSize + spaceLength)
-        guard let space = colorSpace(from: spaceData),
-              let pixels = decompress(contents.subdata(in: headerSize + spaceLength..<contents.count), count: pixelBytes),
-              let provider = CGDataProvider(data: pixels as CFData),
-              let image = CGImage(
-                  width: width, height: height, bitsPerComponent: Int(values[3]), bitsPerPixel: Int(values[4]),
-                  bytesPerRow: bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: values[6]), provider: provider,
-                  decode: nil, shouldInterpolate: true, intent: .defaultIntent
-              ) else { return nil }
-        return (image, CGSize(width: CGFloat(values[10]), height: CGFloat(values[11])))
+        return contents.withUnsafeBytes { raw -> (image: CGImage, sourceSize: CGSize)? in
+            guard let base = raw.baseAddress else { return nil }
+            @inline(__always) func word(_ index: Int) -> UInt32 {
+                UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: index &* 4, as: UInt32.self))
+            }
+            let magicWord = word(0)
+            let spaceLength = Int(word(7))
+            guard magicWord == magic, spaceLength <= maximumSpaceLength, contents.count > headerSize + spaceLength else { return nil }
+            let width = Int(word(1)), height = Int(word(2)), bytesPerRow = Int(word(5))
+            let (pixelBytes, overflows) = bytesPerRow.multipliedReportingOverflow(by: height)
+            guard !overflows, width > 0, height > 0, pixelBytes > 0, pixelBytes <= maximumPixelBytes else { return nil }
+            let spaceBuf = UnsafeRawBufferPointer(start: base + headerSize, count: spaceLength)
+            let compOffset = headerSize + spaceLength
+            let compCount = contents.count - compOffset
+            guard let space = colorSpace(from: spaceBuf),
+                  let pixels = decompress(
+                      source: (base + compOffset).assumingMemoryBound(to: UInt8.self),
+                      sourceCount: compCount,
+                      expectedCount: pixelBytes
+                  ),
+                  let provider = CGDataProvider(data: pixels as CFData),
+                  let image = CGImage(
+                      width: width, height: height, bitsPerComponent: Int(word(3)), bitsPerPixel: Int(word(4)),
+                      bytesPerRow: bytesPerRow, space: space, bitmapInfo: CGBitmapInfo(rawValue: word(6)), provider: provider,
+                      decode: nil, shouldInterpolate: true, intent: .defaultIntent
+                  ) else { return nil }
+            return (image, CGSize(width: CGFloat(word(10)), height: CGFloat(word(11))))
+        }
     }
 
-    /// Unpacks exactly `count` bytes, and gives nothing for data that holds more or fewer.
-    private static func decompress(_ data: Data, count: Int) -> Data? {
-        guard !data.isEmpty else { return nil }
-        var pixels = Data(count: count + 1)
-        let written = pixels.withUnsafeMutableBytes { destination in
-            data.withUnsafeBytes { source in
-                compression_decode_buffer(
-                    destination.baseAddress!.assumingMemoryBound(to: UInt8.self), count + 1,
-                    source.baseAddress!.assumingMemoryBound(to: UInt8.self), source.count, nil, COMPRESSION_LZFSE
-                )
-            }
+    /// Unpacks exactly `expectedCount` bytes into an uninitialized buffer (skipping zero-fill),
+    /// and returns nil when the stream decodes to more or fewer bytes.
+    private static func decompress(source: UnsafePointer<UInt8>, sourceCount: Int, expectedCount: Int) -> Data? {
+        guard sourceCount > 0 else { return nil }
+        let capacity = expectedCount + 1
+        let dst = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 64)
+        let written = compression_decode_buffer(
+            dst.assumingMemoryBound(to: UInt8.self), capacity,
+            source, sourceCount, nil, COMPRESSION_LZFSE
+        )
+        guard written == expectedCount else {
+            dst.deallocate()
+            return nil
         }
-        guard written == count else { return nil }
-        pixels.count = count
-        return pixels
+        return Data(bytesNoCopy: dst, count: expectedCount, deallocator: .custom { ptr, _ in ptr.deallocate() })
     }
 
     /// Gives nothing for a picture that `decode` could not make again exactly: one with a decode array, a
     /// rendering intent of its own or without interpolation.
     static func encode(_ image: CGImage, sourceSize: CGSize) -> Data? {
+        let pixelByteCount = image.bytesPerRow * image.height
         guard image.decode == nil, image.renderingIntent == .defaultIntent, image.shouldInterpolate,
-              image.bytesPerRow * image.height <= maximumPixelBytes,
+              pixelByteCount > 0, pixelByteCount <= maximumPixelBytes,
               let pixels = image.dataProvider?.data as Data?,
-              pixels.count >= image.bytesPerRow * image.height,
+              pixels.count >= pixelByteCount,
               let space = image.colorSpace, let spaceData = description(of: space),
-              let compressed = try? (pixels.prefix(image.bytesPerRow * image.height) as NSData).compressed(using: .lzfse) as Data else { return nil }
-        var fields: [UInt32] = [
-            magic, UInt32(image.width), UInt32(image.height), UInt32(image.bitsPerComponent), UInt32(image.bitsPerPixel),
-            UInt32(image.bytesPerRow), image.bitmapInfo.rawValue, UInt32(spaceData.count), 0, 0,
-            UInt32(max(0, sourceSize.width)), UInt32(max(0, sourceSize.height)),
-        ]
-        fields = fields.map(\.littleEndian)
-        var contents = fields.withUnsafeBytes { Data($0) }
+              let compressed = try? (pixels.prefix(pixelByteCount) as NSData).compressed(using: .lzfse) as Data else { return nil }
+        var contents = Data(capacity: headerSize + spaceData.count + compressed.count)
+        let headerWords: (UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32, UInt32) = (
+            magic.littleEndian, UInt32(image.width).littleEndian, UInt32(image.height).littleEndian,
+            UInt32(image.bitsPerComponent).littleEndian, UInt32(image.bitsPerPixel).littleEndian,
+            UInt32(image.bytesPerRow).littleEndian, image.bitmapInfo.rawValue.littleEndian,
+            UInt32(spaceData.count).littleEndian, 0, 0,
+            UInt32(max(0, sourceSize.width)).littleEndian, UInt32(max(0, sourceSize.height)).littleEndian
+        )
+        withUnsafeBytes(of: headerWords) { contents.append(contentsOf: $0) }
         contents.append(spaceData)
         contents.append(compressed)
         return contents
@@ -83,11 +96,28 @@ nonisolated enum LosslessPicture {
         return space.copyICCData().map { Data("I".utf8) + ($0 as Data) }
     }
 
-    private static func colorSpace(from data: Data) -> CGColorSpace? {
-        guard let kind = data.first else { return nil }
-        let body = data.dropFirst()
-        if kind == UInt8(ascii: "N") { return String(data: body, encoding: .utf8).flatMap { CGColorSpace(name: $0 as CFString) } }
-        if kind == UInt8(ascii: "I") { return CGColorSpace(iccData: Data(body) as CFData) }
+    private static let cachedSRGB = CGColorSpace(name: CGColorSpace.sRGB)
+    private static let cachedDisplayP3 = CGColorSpace(name: CGColorSpace.displayP3)
+    private static let cachedExtendedSRGB = CGColorSpace(name: CGColorSpace.extendedSRGB)
+    private static let cachedGenericGray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)
+
+    private static func colorSpace(from data: UnsafeRawBufferPointer) -> CGColorSpace? {
+        guard data.count >= 2, let base = data.baseAddress else { return nil }
+        let kind = data[0]
+        let bodyPtr = base + 1
+        let bodyCount = data.count - 1
+        if kind == UInt8(ascii: "N") {
+            let bytes = UnsafeBufferPointer(start: bodyPtr.assumingMemoryBound(to: UInt8.self), count: bodyCount)
+            if bodyCount == 17 && memcmp(bodyPtr, "kCGColorSpaceSRGB", 17) == 0 { return cachedSRGB }
+            if bodyCount == 22 && memcmp(bodyPtr, "kCGColorSpaceDisplayP3", 22) == 0 { return cachedDisplayP3 }
+            if bodyCount == 25 && memcmp(bodyPtr, "kCGColorSpaceExtendedSRGB", 25) == 0 { return cachedExtendedSRGB }
+            if bodyCount == 32 && memcmp(bodyPtr, "kCGColorSpaceGenericGrayGamma2_2", 32) == 0 { return cachedGenericGray }
+            let name = String(decoding: bytes, as: UTF8.self)
+            return CGColorSpace(name: name as CFString)
+        }
+        if kind == UInt8(ascii: "I") {
+            return CGColorSpace(iccData: Data(bytes: bodyPtr, count: bodyCount) as CFData)
+        }
         return nil
     }
 }

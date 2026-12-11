@@ -72,14 +72,18 @@ public struct Sealer: Sendable {
     ///   compressing takes three times their size in memory.
     public func seal(_ plain: Data, as name: String, for purpose: Purpose = .records, compressing: Bool = true) throws -> Data {
         guard let suite = profile[suite] else { throw SealError.malformed }
-        var header = Data([Self.version])
-        header.append(suite.id.rawValue)
-        header.append(keyID)
+        let nameUTF8 = name.utf8
+        var aad = Data(capacity: Self.headerLength + nameUTF8.count)
+        aad.append(Self.version)
+        aad.append(suite.id.rawValue)
+        aad.append(keyID)
+        let headerEnd = aad.endIndex
+        aad.append(contentsOf: nameUTF8)
         let nonce = try Data.random(suite.cipher.nonceLength)
         let sealed = try suite.cipher.seal(
-            Padding.pack(plain, compressing: compressing), recordKey(purpose, suite, name), nonce: nonce, authenticating: header + Data(name.utf8))
-        var result = Data(capacity: header.count + nonce.count + sealed.count)
-        result.append(header)
+            Padding.pack(plain, compressing: compressing), recordKey(purpose, suite, name), nonce: nonce, authenticating: aad)
+        var result = Data(capacity: Self.headerLength + nonce.count + sealed.count)
+        result.append(aad[aad.startIndex..<headerEnd])
         result.append(nonce)
         result.append(sealed)
         return result
@@ -89,15 +93,22 @@ public struct Sealer: Sendable {
         let id = try Self.suite(of: sealed)
         guard let suite = profile[id] else { throw .unknownSuite(id) }
         guard profile.storage.allows(id) else { throw .refusedSuite(id) }
-        let header = sealed.prefix(Self.headerLength)
+        let headerEnd = sealed.index(sealed.startIndex, offsetBy: Self.headerLength)
+        let header = sealed[sealed.startIndex..<headerEnd]
+        let keyIDStart = sealed.index(headerEnd, offsetBy: -Self.keyIDLength)
         // Runs for every record, so no text is made of the id.
-        guard header.suffix(Self.keyIDLength) == keyID else { throw .unknownKey(Data(header.suffix(Self.keyIDLength)).hex) }
-        let body = sealed.dropFirst(Self.headerLength)
+        guard sealed[keyIDStart..<headerEnd] == keyID else { throw .unknownKey(Data(sealed[keyIDStart..<headerEnd]).hex) }
+        let body = sealed[headerEnd..<sealed.endIndex]
         let length = suite.cipher.nonceLength
-        guard body.count > length,
-            let packed = try? suite.cipher.open(
-                Data(body.dropFirst(length)), recordKey(purpose, suite, name), nonce: Data(body.prefix(length)), authenticating: header + Data(name.utf8)),
-            let plain = Padding.unpack(packed)
+        guard body.count > length else { throw .rejected }
+        let nonceEnd = body.index(body.startIndex, offsetBy: length)
+        var aad = Data(capacity: Self.headerLength + name.utf8.count)
+        aad.append(header)
+        aad.append(contentsOf: name.utf8)
+        guard let packed = try? suite.cipher.openSlice(
+                body[nonceEnd..<body.endIndex], recordKey(purpose, suite, name),
+                nonce: body[body.startIndex..<nonceEnd], authenticating: aad),
+              let plain = Padding.unpack(packed)
         else { throw .rejected }
         return plain
     }

@@ -8,29 +8,59 @@ struct URLPreviewContent: View {
 
     @State private var favicon: NSImage?
     @State private var heroImage: NSImage?
+    @State private var softBackdropCG: CGImage?
     @State private var pageTitle: String = ""
     @State private var summaryText: String = ""
     @State private var detailsText: String = ""
     @State private var isLoading = false
     @State private var loadingTask: Task<Void, Never>?
 
+    private static let durationFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.unitsStyle = .abbreviated
+        formatter.zeroFormattingBehavior = [.dropLeading]
+        return formatter
+    }()
+
+    private static let publishedDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
+    private static func makeSoftBackdrop(from image: NSImage?) -> CGImage? {
+        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        let dim = 24
+        guard let ctx = CGContext(
+            data: nil,
+            width: dim,
+            height: dim,
+            bitsPerComponent: 8,
+            bytesPerRow: dim * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        return ctx.makeImage()
+    }
+
     private static func detailsLine(publishedAt: Date?, duration: TimeInterval?) -> String? {
         var parts: [String] = []
         if let duration, duration > 0 {
-            let formatter = DateComponentsFormatter()
-            formatter.allowedUnits = [.hour, .minute, .second]
-            formatter.unitsStyle = .abbreviated
-            formatter.zeroFormattingBehavior = [.dropLeading]
-            if let str = formatter.string(from: duration), !str.isEmpty {
+            if let str = durationFormatter.string(from: duration), !str.isEmpty {
                 parts.append(str)
             }
         }
         if let publishedAt {
-            let formatter = DateFormatter()
-            formatter.locale = .current
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            let str = formatter.string(from: publishedAt)
+            let str = publishedDateFormatter.string(from: publishedAt)
             if !str.isEmpty {
                 parts.append(str)
             }
@@ -88,6 +118,9 @@ struct URLPreviewContent: View {
             .onDisappear {
                 loadingTask?.cancel()
                 loadingTask = nil
+                favicon = nil
+                heroImage = nil
+                softBackdropCG = nil
             }
         }
     }
@@ -97,14 +130,16 @@ struct URLPreviewContent: View {
         if AppleStreamingMetadataResolver.isCandidateURL(url) {
             ZStack {
                 if let heroImage = heroImage {
-                    Image(nsImage: heroImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .blur(radius: 22)
-                        .scaleEffect(1.16)
-                        .opacity(0.92)
-                        .clipped()
+                    if let softBackdropCG {
+                        Image(decorative: softBackdropCG, scale: 1.0)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .scaleEffect(1.16)
+                            .opacity(0.92)
+                            .clipped()
+                    }
 
                     GeometryReader { proxy in
                         let side = min(proxy.size.width, proxy.size.height)
@@ -184,6 +219,7 @@ struct URLPreviewContent: View {
         pageTitle = url.host ?? url.absoluteString
         favicon = nil
         heroImage = nil
+        softBackdropCG = nil
         summaryText = ""
         detailsText = ""
         guard DeckUserDefaults.enableLinkPreview else { return }
@@ -200,6 +236,7 @@ struct URLPreviewContent: View {
                 }
                 favicon = metadata.favicon
                 heroImage = metadata.heroImage
+                softBackdropCG = wantsArtwork ? Self.makeSoftBackdrop(from: metadata.heroImage) : nil
                 if let summary = metadata.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
                     summaryText = summary
                 } else if let provider = metadata.providerName, !provider.isEmpty {

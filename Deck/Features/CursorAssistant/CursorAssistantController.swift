@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Darwin
 import SwiftUI
 
 /// The window of the cursor assistant. The service decides when it is there and what is selected.
@@ -43,11 +44,17 @@ final class CursorAssistantController {
     }
 
     private func hide() {
-        window?.orderOut(nil)
         clickMonitors.forEach(NSEvent.removeMonitor)
         clickMonitors = []
         viewModel.items = []
         viewModel.selectedIndex = 0
+        if let window {
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+            self.window = nil
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     private func paste(_ item: ClipboardItem) {

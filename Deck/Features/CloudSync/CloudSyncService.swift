@@ -16,6 +16,8 @@ import SystemConfiguration
 @Observable
 final class CloudSyncService {
     static let shared = CloudSyncService()
+    /// Existing instance once created; checking does not instantiate CloudKit or DeckSync.
+    private(set) static weak var existing: CloudSyncService?
 
     private nonisolated static let container = "iCloud.app.deckclip.Deck"
     private nonisolated static let pullInterval: TimeInterval = 60
@@ -84,7 +86,9 @@ final class CloudSyncService {
     @ObservationIgnored private var offers: Task<Void, Never>?
     @ObservationIgnored private var joining: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        Self.existing = self
+    }
 
     // MARK: Switching
 
@@ -312,8 +316,19 @@ final class CloudSyncService {
                 MainActor.assumeIsolated { if let self { action(self) } }
             }))
         }
+        on(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { service in
+            service.stopPullTimer()
+        }
+        on(NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidSleepNotification) { service in
+            service.stopPullTimer()
+        }
         on(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification) { service in
+            service.startPullTimerIfNeeded()
             Task { await service.connection?.links.nearby?.reconnect() }
+            service.refresh()
+        }
+        on(NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification) { service in
+            service.startPullTimerIfNeeded()
             service.refresh()
         }
         on(.default, NSApplication.didBecomeActiveNotification) { service in
@@ -327,13 +342,23 @@ final class CloudSyncService {
             self?.schedule { await $0.close(); await $0.open() }
             await self?.settle()
         }
-        // A push may not reach an app in the background.
+        // Only run the fallback pull timer when iCloud sync itself is enabled (not Nearby-only).
+        startPullTimerIfNeeded()
+    }
+
+    private func startPullTimerIfNeeded() {
+        guard isCloudOn, timer == nil else { return }
         let timer = Timer(timeInterval: Self.pullInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
-        timer.tolerance = Self.pullInterval / 4
+        timer.tolerance = Self.pullInterval / 2
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    private func stopPullTimer() {
+        timer?.invalidate()
+        timer = nil
     }
 
     /// Asks iCloud for news. Call it when they are likely or about to be seen.

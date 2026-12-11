@@ -254,6 +254,9 @@ extension HistoryListView {
             // Key nil-ID cards by object identity (matching `horizontalStripContent`) so lookup stays at run time.
             let key = item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item))
             scrollStrip = { [weak strip] animated in strip?.scroll(toID: key, anchor: stripAnchor, animated: animated) }
+        } else if vm.layoutMode == .vertical, let strip = interaction.verticalStrip {
+            let vAnchor: VerticalHistoryStripView.Anchor = id == first ? .top : id == last ? .bottom : .center
+            scrollStrip = { [weak strip] animated in strip?.scroll(toID: id, anchor: vAnchor, animated: animated) }
         }
 
         let publication = dataStore.searchPublicationSerial

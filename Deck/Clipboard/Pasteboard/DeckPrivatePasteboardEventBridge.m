@@ -187,6 +187,9 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 @interface DeckPrivatePasteboardEventBridge ()
 
 @property (nonatomic) dispatch_queue_t callbackQueue;
+@property (nonatomic, copy, nullable) NSString *targetPasteboardName;
+@property (nonatomic, copy) NSString *pboardWireName;
+@property (nonatomic, strong, nullable) xpc_object_t pboardWireNameXPC;
 @property (nonatomic) BOOL running;
 @property (nonatomic, copy) NSString *activeTransportName;
 
@@ -213,9 +216,24 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 @implementation DeckPrivatePasteboardEventBridge
 
 - (instancetype)initWithCallbackQueue:(dispatch_queue_t)callbackQueue {
+    return [self initWithCallbackQueue:callbackQueue pasteboardName:nil];
+}
+
+- (instancetype)initWithCallbackQueue:(dispatch_queue_t)callbackQueue
+                       pasteboardName:(NSString *)pasteboardName {
     self = [super init];
     if (self) {
         _callbackQueue = callbackQueue ?: dispatch_get_main_queue();
+        _targetPasteboardName = [pasteboardName copy];
+        if (!pasteboardName ||
+            pasteboardName.length == 0 ||
+            [pasteboardName isEqualToString:NSPasteboardNameGeneral] ||
+            [pasteboardName isEqualToString:@"NSGeneralPboard"]) {
+            _pboardWireName = DeckPboardGeneralName;
+        } else {
+            _pboardWireName = [pasteboardName copy];
+        }
+        _pboardWireNameXPC = DeckPBCreateXPCStringObject(_pboardWireName);
         _activeTransportName = @"disabled";
     }
     return self;
@@ -230,7 +248,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     @try {
         pboardOK = [self startPboardXPCTransportWithError:&pboardError];
         if (!pboardOK) {
-            NSLog(@"[DeckPrivatePasteboardEventBridge] pboard XPC transport unavailable: %@", pboardError.localizedDescription ?: @"unknown");
+            DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard XPC transport unavailable: %@", pboardError.localizedDescription ?: @"unknown");
         }
     } @catch (NSException *exception) {
         pboardOK = NO;
@@ -270,7 +288,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 - (void)refreshPboardSubscriptionWithReason:(NSString *)reason {
     dispatch_queue_t queue = self.pboardQueue;
     if (!queue) {
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped reason=%@ because pboard queue is unavailable", reason ?: @"<nil>");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped reason=%@ because pboard queue is unavailable", reason ?: @"<nil>");
         return;
     }
 
@@ -297,7 +315,8 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 #pragma mark - pboard XPC invalidation transport
 
 - (BOOL)startPboardXPCTransportWithError:(NSError **)error {
-    NSLog(@"[DeckPrivatePasteboardEventBridge] starting pboard/XPC invalidation transport service=%s", DeckPboardXPCServiceName);
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] starting pboard/XPC invalidation transport service=%s pasteboard=%@",
+                   DeckPboardXPCServiceName, self.pboardWireName);
 
     self.pboardQueue = dispatch_queue_create("deck.private-pboard.xpc", DISPATCH_QUEUE_SERIAL);
     xpc_connection_t connection = xpc_connection_create_mach_service(DeckPboardXPCServiceName, self.pboardQueue, 0);
@@ -334,7 +353,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                 @"reply": DeckPBXPCDescription(createReply) ?: @"<nil>"
             });
         }
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard create missing uuid reply=%@", DeckPBXPCDescription(createReply));
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard create missing uuid reply=%@", DeckPBXPCDescription(createReply));
         xpc_connection_cancel(connection);
         [self clearPboardObjects];
         return NO;
@@ -343,11 +362,11 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     self.pboardUUID = uuid;
     self.pboardGeneration = xpc_dictionary_get_uint64(createReply, DeckPboardGenerationKey);
     self.pboardChange = xpc_dictionary_get_uint64(createReply, DeckPboardChangeKey);
-    NSLog(@"[DeckPrivatePasteboardEventBridge] pboard create ok generation=%llu change=%llu uuid=%@ reply=%@",
-          self.pboardGeneration,
-          self.pboardChange,
-          DeckPBXPCDescription(uuid) ?: @"<nil>",
-          DeckPBXPCDescription(createReply) ?: @"<nil>");
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard create ok generation=%llu change=%llu uuid=%@ reply=%@",
+                   self.pboardGeneration,
+                   self.pboardChange,
+                   DeckPBXPCDescription(uuid) ?: @"<nil>",
+                   DeckPBXPCDescription(createReply) ?: @"<nil>");
 
     xpc_object_t countsReply = [self sendPboardMessage:@"com.apple.pboard.get-counts"
                                                   uuid:self.pboardUUID
@@ -359,10 +378,10 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         return NO;
     }
     [self updatePboardStateFromReply:countsReply context:@"initial get-counts"];
-    NSLog(@"[DeckPrivatePasteboardEventBridge] pboard get-counts ok generation=%llu change=%llu reply=%@",
-          self.pboardGeneration,
-          self.pboardChange,
-          DeckPBXPCDescription(countsReply) ?: @"<nil>");
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard get-counts ok generation=%llu change=%llu reply=%@",
+                   self.pboardGeneration,
+                   self.pboardChange,
+                   DeckPBXPCDescription(countsReply) ?: @"<nil>");
 
     NSError *refreshError = nil;
     xpc_object_t refreshReply = [self sendPboardRefreshCacheWithChange:self.pboardChange
@@ -370,15 +389,15 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                                                                  error:&refreshError];
     if (refreshReply) {
         [self updatePboardStateFromReply:refreshReply context:@"initial refresh-cache"];
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache ok generation=%llu change=%llu reply=%@",
-              self.pboardGeneration,
-              self.pboardChange,
-              DeckPBXPCDescription(refreshReply) ?: @"<nil>");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache ok generation=%llu change=%llu reply=%@",
+                       self.pboardGeneration,
+                       self.pboardChange,
+                       DeckPBXPCDescription(refreshReply) ?: @"<nil>");
     } else {
         // get-counts is the key subscription step. refresh-cache is useful but not
         // mandatory for trigger-only mode, so keep the connection alive.
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache failed but get-counts subscription is active: %@",
-              refreshError.localizedDescription ?: @"unknown");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache failed but get-counts subscription is active: %@",
+                       refreshError.localizedDescription ?: @"unknown");
     }
 
     self.pboardTransportRunning = YES;
@@ -386,7 +405,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     self.pboardLastResubscribedGeneration = 0;
     self.pboardPendingResubscribeGeneration = 0;
     [self refreshActiveTransportName];
-    NSLog(@"[DeckPrivatePasteboardEventBridge] pboard/XPC invalidation transport ready");
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard/XPC invalidation transport ready");
     return YES;
 }
 
@@ -402,11 +421,11 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(message, DeckPboardMessageKey, messageName.UTF8String);
 
-    xpc_object_t nameObject = DeckPBCreateXPCStringObject(DeckPboardGeneralName);
+    xpc_object_t nameObject = self.pboardWireNameXPC;
     if (nameObject) {
         xpc_dictionary_set_value(message, DeckPboardNameKey, nameObject);
     } else {
-        xpc_dictionary_set_string(message, DeckPboardNameKey, DeckPboardGeneralName.UTF8String);
+        xpc_dictionary_set_string(message, DeckPboardNameKey, self.pboardWireName.UTF8String);
     }
 
     if (uuid) {
@@ -420,7 +439,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     xpc_object_t reply = xpc_connection_send_message_with_reply_sync(self.pboardConnection, message);
     if (!reply) {
         if (error) { *error = DeckPBMakeError(311, [NSString stringWithFormat:@"pboard %@ returned nil reply", messageName], nil); }
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard reply nil for %@", messageName);
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard reply nil for %@", messageName);
         return nil;
     }
 
@@ -431,7 +450,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                 @"reply": DeckPBXPCDescription(reply) ?: @"<nil>"
             });
         }
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard %@ error %@", messageName, DeckPBXPCDescription(reply) ?: @"<nil>");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard %@ error %@", messageName, DeckPBXPCDescription(reply) ?: @"<nil>");
         return nil;
     }
 
@@ -447,7 +466,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                 DeckPboardProtocolErrorCodeUserInfoKey: @(protocolCode)
             });
         }
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard %@ protocol error reply=%@", messageName, DeckPBXPCDescription(reply) ?: @"<nil>");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard %@ protocol error reply=%@", messageName, DeckPBXPCDescription(reply) ?: @"<nil>");
         return nil;
     }
 
@@ -472,12 +491,12 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         // watchdog resubscribe). Generation is the stable ordering signal; do
         // not roll the bridge state backwards or later coalescing will skip the
         // wrong daemon push.
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard ignored stale %@ generation=%llu change=%llu currentGeneration=%llu currentChange=%llu",
-              context ?: @"reply",
-              (unsigned long long)replyGeneration,
-              (unsigned long long)replyChange,
-              (unsigned long long)self.pboardGeneration,
-              (unsigned long long)self.pboardChange);
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard ignored stale %@ generation=%llu change=%llu currentGeneration=%llu currentChange=%llu",
+                       context ?: @"reply",
+                       (unsigned long long)replyGeneration,
+                       (unsigned long long)replyChange,
+                       (unsigned long long)self.pboardGeneration,
+                       (unsigned long long)self.pboardChange);
         return;
     }
 
@@ -509,9 +528,9 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     // reverse-engineered CoreFoundation path treats `change` as optional, and
     // get-counts has already re-entered the invalidation client set, so retry
     // once without the stale token before considering refresh-cache unavailable.
-    NSLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache returned -22 with change=%llu reason=%@; retrying without change token",
-          (unsigned long long)change,
-          reason ?: @"<nil>");
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard refresh-cache returned -22 with change=%llu reason=%@; retrying without change token",
+                   (unsigned long long)change,
+                   reason ?: @"<nil>");
 
     NSError *retryError = nil;
     refreshReply = [self sendPboardMessage:@"com.apple.pboard.refresh-cache"
@@ -532,7 +551,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     xpc_type_t type = xpc_get_type(event);
     if (type == XPC_TYPE_ERROR) {
         NSString *description = DeckPBStringFromXPCObject(event) ?: DeckPBXPCDescription(event) ?: @"pboard XPC connection error";
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard async error %@", description);
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard async error %@", description);
         if (self.running || self.pboardTransportRunning) {
             NSError *error = DeckPBMakeError(320, description, @{
                 @"transport": @"pboard/XPC invalidation"
@@ -543,7 +562,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     }
 
     if (type != XPC_TYPE_DICTIONARY) {
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard async non-dictionary event=%@", DeckPBXPCDescription(event) ?: @"<nil>");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard async non-dictionary event=%@", DeckPBXPCDescription(event) ?: @"<nil>");
         return;
     }
 
@@ -568,7 +587,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     DeckPrivatePasteboardEvent *bridgeEvent = [[DeckPrivatePasteboardEvent alloc]
         initWithSource:DeckPrivatePasteboardEventSourcePboardXPC
         transportName:@"pboard/XPC invalidation"
-        pasteboardName:nil
+        pasteboardName:self.targetPasteboardName
         messageName:message ?: @"pboard/XPC"
         rawEventClassName:@"OS_xpc_dictionary"
         eventBodyClassName:nil
@@ -576,7 +595,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 
     void (^handler)(DeckPrivatePasteboardEvent *) = self.eventHandler;
     if (!handler) {
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard invalidation dropped because eventHandler is nil");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard invalidation dropped because eventHandler is nil");
         return;
     }
 
@@ -607,11 +626,11 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 
 - (void)resubscribePboardInvalidationOnQueueWithReason:(NSString *)reason force:(BOOL)force {
     if (!self.pboardTransportRunning || !self.pboardConnection || !self.pboardUUID) {
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped reason=%@ transportRunning=%d connection=%@ uuid=%@",
-              reason ?: @"<nil>",
-              self.pboardTransportRunning,
-              self.pboardConnection ? @"yes" : @"no",
-              self.pboardUUID ? @"yes" : @"no");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped reason=%@ transportRunning=%d connection=%@ uuid=%@",
+                       reason ?: @"<nil>",
+                       self.pboardTransportRunning,
+                       self.pboardConnection ? @"yes" : @"no",
+                       self.pboardUUID ? @"yes" : @"no");
         return;
     }
 
@@ -683,9 +702,9 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
               self.pboardChange,
               DeckPBXPCDescription(refreshReply) ?: @"<nil>");
     } else {
-        NSLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe refresh-cache failed but get-counts completed reason=%@ error=%@",
-              reason ?: @"<nil>",
-              refreshError.localizedDescription ?: @"unknown");
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe refresh-cache failed but get-counts completed reason=%@ error=%@",
+                       reason ?: @"<nil>",
+                       refreshError.localizedDescription ?: @"unknown");
     }
 
     if (completedGeneration > self.pboardLastResubscribedGeneration) {
@@ -730,8 +749,8 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 }
 
 - (void)handlePboardTransportFailure:(NSError *)error {
-    NSLog(@"[DeckPrivatePasteboardEventBridge] pboard transport failure; cleaning old uuid/connection before retry. error=%@",
-          error.localizedDescription ?: @"unknown");
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard transport failure; cleaning old uuid/connection before retry. error=%@",
+                   error.localizedDescription ?: @"unknown");
 
     if (self.pboardConnection) {
         xpc_connection_cancel(self.pboardConnection);

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Puts the AppKit history strip into the SwiftUI list.
 struct HistoryStrip: NSViewRepresentable {
-    let configuration: HistoryStripView.Configuration
+    let configuration: HistoryStripView.ClipboardConfiguration
     let onAppear: (Int) -> Void
     let onVisibleChange: (ClosedRange<Int>?) -> Void
     let onResolve: (HistoryStripView) -> Void

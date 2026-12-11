@@ -25,6 +25,8 @@ final class MainViewController: NSViewController {
         v.translatesAutoresizingMaskIntoConstraints = false
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.clear.cgColor
+        v.layer?.contentsFormat = .RGBA8Uint
+        v.layer?.drawsAsynchronously = false
         return v
     }
     

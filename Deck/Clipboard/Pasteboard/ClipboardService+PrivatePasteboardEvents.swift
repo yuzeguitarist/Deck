@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
 import Carbon
 import CoreGraphics
 
@@ -81,7 +80,10 @@ extension ClipboardService {
             return
         }
 
-        let bridge = DeckPrivatePasteboardEventBridge(callbackQueue: DispatchQueue.main)
+        let bridge = DeckPrivatePasteboardEventBridge(
+            callbackQueue: DispatchQueue.main,
+            pasteboardName: pasteboard.name.rawValue
+        )
         log.info(
             "Private pasteboard event bridge bootstrapping; " +
             "currentChangeCount=\(pasteboard.changeCount), trackedChangeCount=\(changeCount), " +
@@ -101,23 +103,31 @@ extension ClipboardService {
         do {
             try bridge.start()
             privatePasteboardEventBridge = bridge
-            privatePasteboardEventMode = .probing
+            privatePasteboardEventMode = .eventDriven
+            privatePasteboardRestartAttempts = 0
             privatePasteboardMissedHealthChecks = 0
             privatePasteboardProbeFallbackChanges = 0
-            privatePasteboardValidatedAtUptime = nil
-            restoreAdaptivePollingForPrivatePasteboardProbe(reason: "private bridge started in probing mode")
+            privatePasteboardValidatedAtUptime = ProcessInfo.processInfo.systemUptime
+            disarmFallbackPollingAndCopyMonitor()
             log.info(
-                "Private pasteboard event bridge started via \(bridge.activeTransportName); " +
+                "Private pasteboard event bridge active via \(bridge.activeTransportName); " +
                 "mode=\(privatePasteboardEventModeDescription), " +
                 "currentChangeCount=\(pasteboard.changeCount), trackedChangeCount=\(changeCount); " +
-                "keeping adaptive polling until the first effective GUI-session event validates delivery"
+                "zero-wakeup push mode enabled"
             )
+            if pasteboard.changeCount != changeCount {
+                Task { @MainActor [weak self] in
+                    await self?.checkForChangesIfPasteboardChanged()
+                }
+            }
         } catch {
             privatePasteboardEventMode = .disabled
             privatePasteboardEventBridge = nil
             privatePasteboardProbeFallbackChanges = 0
             privatePasteboardValidatedAtUptime = nil
-            restoreAdaptivePollingForPrivatePasteboardProbe(reason: "private bridge bootstrap failed")
+            if !isSystemOrScreenAsleep {
+                armFallbackPollingAndCopyMonitor()
+            }
             log.warn(
                 "Private pasteboard event bridge unavailable: \(error.localizedDescription); " +
                 "mode=\(privatePasteboardEventModeDescription), fallbackPollingInterval=\(pollInterval)s"
@@ -254,29 +264,17 @@ extension ClipboardService {
 
     @MainActor
     private func switchToPrivatePasteboardHealthPolling() {
-        let healthInterval = currentPrivatePasteboardHealthInterval
-        pollInterval = healthInterval
-        guard let timer = pollTimer else { return }
-        let leeway = timerLeeway(for: healthInterval)
-        Self.asyncSchedulePollTimer(timer, on: pollQueue, interval: healthInterval, leeway: leeway)
+        // Healthy push mode uses zero periodic polling timers (PasteboardXPCZeroWakeup.tla).
+        disarmFallbackPollingAndCopyMonitor()
     }
 
     @MainActor
     private func restoreAdaptivePollingForPrivatePasteboardProbe(reason: String) {
-        let bounds = effectivePollBounds()
-        let adaptiveInterval = bounds.min
-        let previousInterval = pollInterval
-        pollInterval = adaptiveInterval
-
-        if let timer = pollTimer,
-           abs(previousInterval - adaptiveInterval) > 0.01 {
-            let leeway = timerLeeway(for: adaptiveInterval)
-            Self.asyncSchedulePollTimer(timer, on: pollQueue, interval: adaptiveInterval, leeway: leeway)
-            log.info(
-                "Private pasteboard fallback polling restored to adaptive interval; " +
-                "interval=\(adaptiveInterval)s, reason=\(reason)"
-            )
-        }
+        guard !isSystemOrScreenAsleep, !isPaused else { return }
+        armFallbackPollingAndCopyMonitor()
+        log.info(
+            "Private pasteboard fallback polling armed; interval=\(pollInterval)s, reason=\(reason)"
+        )
     }
 
     @MainActor
@@ -291,12 +289,15 @@ extension ClipboardService {
         privatePasteboardEventDebounceTask?.cancel()
         privatePasteboardEventDebounceTask = nil
 
-        restoreAdaptivePollingForPrivatePasteboardProbe(reason: "private bridge disabled")
-
-        log.warn("Private pasteboard event bridge disabled; restored adaptive polling. reason=\(reason)")
-
-        if allowRestart {
-            schedulePrivatePasteboardBridgeRestart()
+        if !isSystemOrScreenAsleep, !isPaused {
+            armFallbackPollingAndCopyMonitor()
+            log.warn("Private pasteboard event bridge disabled; restored adaptive polling. reason=\(reason)")
+            if allowRestart {
+                schedulePrivatePasteboardBridgeRestart()
+            }
+        } else {
+            disarmFallbackPollingAndCopyMonitor()
+            log.info("Private pasteboard event bridge disabled while inactive. reason=\(reason)")
         }
     }
 
@@ -384,8 +385,11 @@ extension ClipboardService {
 
     @MainActor
     func suspendPrivatePasteboardBridgeForSystemTransition(reason: String) {
+        isSystemOrScreenAsleep = true
         privatePasteboardRestartTask?.cancel()
         privatePasteboardRestartTask = nil
+        privatePasteboardEventDebounceTask?.cancel()
+        privatePasteboardEventDebounceTask = nil
         privatePasteboardEventBridge?.stop()
         privatePasteboardEventBridge = nil
         privatePasteboardEventMode = .disabled
@@ -393,16 +397,24 @@ extension ClipboardService {
         privatePasteboardMissedHealthChecks = 0
         privatePasteboardProbeFallbackChanges = 0
         privatePasteboardValidatedAtUptime = nil
-        restoreAdaptivePollingForPrivatePasteboardProbe(reason: "private bridge suspended for \(reason)")
-        log.info("Private pasteboard event bridge suspended for \(reason)")
+        // NoPollWhileAsleep: disarm all timers and monitors while display/system sleeps.
+        disarmFallbackPollingAndCopyMonitor()
+        log.info("Private pasteboard event bridge suspended (0-wakeup sleep) for \(reason)")
     }
 
     @MainActor
     private func resumePrivatePasteboardBridgeAfterSystemTransition(reason: String) {
+        isSystemOrScreenAsleep = false
         guard !isPaused else { return }
         privatePasteboardRestartAttempts = 0
-        restoreAdaptivePollingForPrivatePasteboardProbe(reason: "private bridge resume after \(reason)")
         startPrivatePasteboardEventBridgeIfPossible()
-        log.info("Private pasteboard event bridge resume attempted after \(reason)")
+        if privatePasteboardEventMode != .eventDriven {
+            armFallbackPollingAndCopyMonitor()
+        }
+        // WakeReconcile (PasteboardXPCZeroWakeup.tla): one-shot check for any change missed during sleep.
+        Task { @MainActor [weak self] in
+            await self?.checkForChangesIfPasteboardChanged()
+        }
+        log.info("Private pasteboard event bridge resumed after \(reason); mode=\(privatePasteboardEventModeDescription)")
     }
 }
