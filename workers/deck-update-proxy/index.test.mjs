@@ -6,8 +6,8 @@ const origin = "https://updates.example.test";
 const releasePath = "/repos/yuzeguitarist/Deck/releases";
 const env = { UPSTREAM_RETRIES: "0", STRICT_LATEST_REVALIDATE: "true" };
 
-function installBindings(t, upstream) {
-  const entries = new Map();
+function installBindings(t, upstream, cached = []) {
+  const entries = new Map(cached);
   globalThis.caches = {
     default: {
       async match(request) {
@@ -59,7 +59,7 @@ test("release hash selects the configured asset and preserves its release identi
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("conditional latest release refresh retains the ETag and sends no body", async (t) => {
+test("latest revalidates the upstream ETag and weakly compares a separate client ETag", async (t) => {
   const assetUrl = "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg";
   const etag = '"release-4.2.0"';
   const fetch = installBindings(t, async (url, options) => {
@@ -77,14 +77,20 @@ test("conditional latest release refresh retains the ETag and sends no body", as
 
   const first = await request(releasePath + "/latest");
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get("etag"), etag);
+  const clientEtag = first.headers.get("etag");
+  assert.match(clientEtag, /^W\/"[\da-f]{64}"$/);
+  assert.notEqual(clientEtag, etag);
+  assert.equal(first.headers.get("x-deck-release-etag"), null);
   const body = await first.json();
   assert.equal(body.assets[0].browser_download_url,
     origin + "/gh/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg");
 
-  const unchanged = await request(releasePath + "/latest", { "If-None-Match": etag });
+  const unchanged = await request(releasePath + "/latest", {
+    "If-None-Match": `"unrelated,tag", ${clientEtag.slice(2)}`,
+  });
   assert.equal(unchanged.status, 304);
-  assert.equal(unchanged.headers.get("etag"), etag);
+  assert.equal(unchanged.headers.get("etag"), clientEtag);
+  assert.equal(unchanged.headers.get("x-deck-release-etag"), null);
   assert.equal(await unchanged.text(), "");
   const internalHeaders = [...unchanged.headers.keys()].filter((name) => name.startsWith("x-deck-cache-"));
   assert.deepEqual(internalHeaders, []);
@@ -160,10 +166,11 @@ test("a download sent before midnight and counted after the clean-up leaves no c
   assert.deepEqual([...entries.keys()].sort(), ["d:2026-01-02:dmg:203.0.113.8", "d:2026-01-02:dmg:203.0.113.9"]);
 });
 
-test("single-flight latest release does not leak a conditional 304 to concurrent unconditional callers", async (t) => {
+test("concurrent conditional and unconditional latest requests revalidate independently", async (t) => {
   const assetUrl = "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg";
-  const etag = '"release-4.2.0-sf"';
+  const etag = '"release-4.2.0"';
   let releaseUpstream;
+  const gate = new Promise((resolve) => { releaseUpstream = resolve; });
   let calls = 0;
 
   installBindings(t, async (_url, options) => {
@@ -175,7 +182,7 @@ test("single-flight latest release does not leak a conditional 304 to concurrent
       }, { headers: { etag } });
     }
     assert.equal(new Headers(options.headers).get("If-None-Match"), etag);
-    await new Promise((resolve) => { releaseUpstream = resolve; });
+    await gate;
     return new Response(null, { status: 304, headers: { etag } });
   });
 
@@ -183,14 +190,16 @@ test("single-flight latest release does not leak a conditional 304 to concurrent
   const prime = await request(releasePath + "/latest");
   assert.equal(prime.status, 200);
 
-  const conditionalPromise = request(releasePath + "/latest", { "If-None-Match": etag });
+  const clientEtag = prime.headers.get("etag");
+  const conditionalPromise = request(releasePath + "/latest", { "If-None-Match": clientEtag });
   const unconditionalPromise = request(releasePath + "/latest");
-  // Wait a microtask for both requests to attach to the single-flight promise.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // Both calls must start revalidation while the other is still waiting for GitHub.
+  await new Promise((resolve) => setImmediate(resolve));
+  const callsWhileWaiting = calls;
   releaseUpstream();
 
   const [conditionalResp, unconditionalResp] = await Promise.all([conditionalPromise, unconditionalPromise]);
-  assert.equal(calls, 2);
+  assert.equal(callsWhileWaiting, 3);
   assert.equal(conditionalResp.status, 304);
   assert.equal(await conditionalResp.text(), "");
   assert.equal(unconditionalResp.status, 200);
@@ -200,8 +209,9 @@ test("single-flight latest release does not leak a conditional 304 to concurrent
     origin + "/gh/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg");
 });
 
-test("releases list filters out draft releases", async (t) => {
-  installBindings(t, async () => Response.json([
+test("a legacy cache entry and validator cannot refresh the old releases representation", async (t) => {
+  const legacyEtag = '"same-upstream-releases"';
+  const releases = [
     { tag_name: "v4.3.0-draft", draft: true, assets: [] },
     {
       tag_name: "v4.2.0",
@@ -211,13 +221,22 @@ test("releases list filters out draft releases", async (t) => {
         browser_download_url: "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg",
       }],
     },
-  ]));
+  ];
+  installBindings(t, async (_url, options) => {
+    assert.equal(new Headers(options.headers).get("If-None-Match"), null);
+    return Response.json(releases, { headers: { etag: legacyEtag } });
+  }, [[origin + releasePath, Response.json(releases, { headers: { etag: legacyEtag } })]]);
 
-  const response = await request(releasePath);
+  const response = await request(releasePath, { "If-None-Match": legacyEtag });
   assert.equal(response.status, 200);
+  assert.notEqual(response.headers.get("etag"), legacyEtag);
   const items = await response.json();
   assert.equal(items.length, 1);
   assert.equal(items[0].tag_name, "v4.2.0");
+
+  const unchanged = await request(releasePath, { "If-None-Match": response.headers.get("etag") });
+  assert.equal(unchanged.status, 304);
+  assert.equal(await unchanged.text(), "");
 });
 
 test("download redirect does not double-count against the dmg rate-limit bucket", async (t) => {

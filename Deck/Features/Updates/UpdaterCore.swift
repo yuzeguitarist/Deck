@@ -30,24 +30,8 @@ enum UpdaterCore {
         let currentVersion = normalizedVersionPrefix(from: raw)
 
         let fm = FileManager.default
-        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? fm.temporaryDirectory
-        let updatesDir = base
-            .appendingPathComponent("Deck", isDirectory: true)
-            .appendingPathComponent("Updates", isDirectory: true)
-
-        guard let contents = try? fm.contentsOfDirectory(
-            at: updatesDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return false
-        }
-
         var removedCurrentVersion = false
-        for url in contents {
-            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            guard isDirectory else { continue }
+        for url in updateArtifactDirectories() where !UpdateInstallScript.isInstallInProgress(in: url) {
             let name = url.lastPathComponent
 
             if name.hasPrefix("unknown-") {
@@ -67,6 +51,10 @@ enum UpdaterCore {
     }
 
     static func cleanupOldAppBackupsInApplications() -> Int {
+        // Startup can reach cleanup before the installer commits the swap. Keep its rollback bundle.
+        guard !updateArtifactDirectories().contains(where: UpdateInstallScript.isInstallInProgress(in:)) else {
+            return 0
+        }
         let fm = FileManager.default
         let appName = currentAppURL().lastPathComponent
         let appsDir = URL(fileURLWithPath: "/Applications", isDirectory: true)
@@ -93,6 +81,18 @@ enum UpdaterCore {
         }
 
         return removed
+    }
+
+    private static func updateArtifactDirectories() -> [URL] {
+        let fm = FileManager.default
+        let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let updatesDir = base
+            .appendingPathComponent("Deck", isDirectory: true)
+            .appendingPathComponent("Updates", isDirectory: true)
+        let contents = (try? fm.contentsOfDirectory(
+            at: updatesDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
+        )) ?? []
+        return contents.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
     }
 
     static func normalizedVersionComponent(from raw: String) -> String {

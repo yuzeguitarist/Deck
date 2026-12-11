@@ -75,6 +75,7 @@ final class DirectConnectService {
     var onConnectionStateChanged: ((ManualPeer, Bool) -> Void)?
     /// In non-secure mode, data was received and needs user confirmation (like AirDrop).
     var onReceiveConfirmationNeeded: ((PendingReceive, @escaping (Bool) -> Void) -> Void)?
+    var onReceiveConfirmationCanceled: (() -> Void)?
 
     // Cached physical interface (avoids blocking the main thread)
     var cachedPhysicalInterface: NWInterface?
@@ -108,6 +109,7 @@ final class DirectConnectService {
     /// Drops every active TCP connection immediately when Security Mode toggles so no pre-existing
     /// plaintext session can survive after Security Mode is enabled (N05).
     private func disconnectAllForSecurityModeChange() {
+        onReceiveConfirmationCanceled?()
         guard !connections.isEmpty || !authenticatedConnections.isEmpty else { return }
         log.info("DirectConnect: Security Mode changed; disconnecting active connections to renegotiate")
         for (_, connection) in connections {
@@ -297,6 +299,7 @@ final class DirectConnectService {
 
 
     func stop() {
+        onReceiveConfirmationCanceled?()
         stopIdleStreamSweepTimer()
         listener?.cancel()
         listener = nil

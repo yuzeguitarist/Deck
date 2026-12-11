@@ -20,6 +20,7 @@ extension MultipeerService {
         }
 
         guard let session = session,
+              let localIdentityPublicKeyRaw,
               let senderNonce = try? LANProtocolV3.randomBytes(32) else {
             return false
         }
@@ -77,6 +78,7 @@ extension MultipeerService {
         }
 
         guard message["pv"] == "\(currentProtocolVersion)",
+              let localIdentityPublicKeyRaw,
               let commitStr = message["commit"],
               let senderCommit = Data(base64Encoded: commitStr),
               senderCommit.count == 32,
@@ -154,7 +156,8 @@ extension MultipeerService {
             return
         }
 
-        guard let derived = try? LANProtocolV3.deriveMultipeerSASKeys(
+        guard let localIdentityPublicKeyRaw,
+              let derived = try? LANProtocolV3.deriveMultipeerSASKeys(
             localEphemeralPrivateKey: state.ephemeralPrivateKey,
             remoteEphemeralPublicKeyRaw: receiverEphPub,
             senderCommit: state.senderCommit,
@@ -206,6 +209,7 @@ extension MultipeerService {
         }
 
         guard let ephPubStr = message["ephPub"],
+              let localIdentityPublicKeyRaw,
               let senderEphPub = Data(base64Encoded: ephPubStr),
               senderEphPub.count == 32,
               let nonceStr = message["nonce"],
@@ -272,7 +276,8 @@ extension MultipeerService {
             return
         }
 
-        guard let idSig = try? localIdentityPrivateKey.signature(for: transcriptHash) else {
+        guard let localIdentityPrivateKey,
+              let idSig = try? localIdentityPrivateKey.signature(for: transcriptHash) else {
             resetVerificationState(result: false)
             onVerificationFailed?()
             return
@@ -310,6 +315,7 @@ extension MultipeerService {
         verificationTimeoutTask = nil
 
         guard let tagStr = message["tag"],
+              let localIdentityPrivateKey,
               let senderTag = Data(base64Encoded: tagStr),
               let sigStr = message["sig"],
               let senderSig = Data(base64Encoded: sigStr),
@@ -411,6 +417,7 @@ extension MultipeerService {
 
     func handleIdentityChallengeV3(_ message: [String: String], from peerID: MCPeerID) {
         guard let nonceStr = message["nonce"],
+              let localIdentityPrivateKey,
               let nonce = Data(base64Encoded: nonceStr),
               nonce.count >= 16,
               let challengerDid = normalizedMetadataValue(message["did"]) else {
@@ -428,7 +435,7 @@ extension MultipeerService {
         let response: [String: String] = [
             "type": "id_response_v3",
             "did": localDid,
-            "pk": localIdentityPublicKeyRaw.base64EncodedString(),
+            "pk": localIdentityPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
             "sig": signature.base64EncodedString()
         ]
         sendControlMessage(response, to: peerID)

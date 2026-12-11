@@ -310,11 +310,14 @@ extension DeckSQLManager {
     }
 
     func restoreDatabaseRecoveryBackupNow() -> Bool {
+        guard !encryptionMigrationInProgress else {
+            log.warn("Recovery backup restore skipped because encryption migration is active")
+            return false
+        }
         guard DeckUserDefaults.databaseAutoBackupEnabled else {
             log.warn("Recovery backup restore skipped because automatic backup is disabled")
             return false
         }
-
         let basePath = getStoragePath()
         let paths = databasePaths(for: basePath)
         guard FileManager.default.fileExists(atPath: paths.backupPath) else {
@@ -491,27 +494,20 @@ extension DeckSQLManager {
         }
     }
 
-    /// Where a database that failed its integrity check is kept after a restore,
-    /// so rows written since the last backup are never deleted outright.
-    private nonisolated func makeDamagedDatabasePreservationDirectory(for dbPath: String) -> URL? {
+    /// Keeps the displaced database and its WAL available after a restore.
+    private nonisolated func makeDatabasePreservationDirectory(for dbPath: String) throws -> URL {
         let fileManager = FileManager.default
         let root = URL(fileURLWithPath: dbPath).deletingLastPathComponent()
             .appendingPathComponent("Recovered", isDirectory: true)
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let directory = root.appendingPathComponent("damaged-\(stamp)", isDirectory: true)
-        do {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        } catch {
-            log.error("Cannot create recovery folder: \(error.localizedDescription)")
-            return nil
-        }
-        // Earlier copies are never removed automatically: each may hold the only
-        // version of items written after the backup it was replaced by.
+        let directory = root.appendingPathComponent("displaced-\(stamp)-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         // The WAL is copied, not moved, so a failed restore leaves it in place.
-        for suffix in ["-wal", "-shm"] where fileManager.fileExists(atPath: dbPath + suffix) {
-            try? fileManager.copyItem(
-                atPath: dbPath + suffix,
-                toPath: directory.appendingPathComponent(URL(fileURLWithPath: dbPath).lastPathComponent + suffix).path
+        let walPath = dbPath + "-wal"
+        if fileManager.fileExists(atPath: walPath) {
+            try fileManager.copyItem(
+                atPath: walPath,
+                toPath: directory.appendingPathComponent(URL(fileURLWithPath: walPath).lastPathComponent).path
             )
         }
         return directory
@@ -544,16 +540,22 @@ extension DeckSQLManager {
         let blobsURL = URL(fileURLWithPath: blobsDirectoryPath(for: dbURL.deletingLastPathComponent().path), isDirectory: true)
         let blobsBackupURL = URL(fileURLWithPath: recoveryBlobsBackupPath(for: backupPath), isDirectory: true)
         let blobsTempURL = URL(fileURLWithPath: blobsURL.path + ".restore", isDirectory: true)
-        var preservationURL: URL?
-
-        do {
-            if fileManager.fileExists(atPath: tempURL.path) {
-                try fileManager.removeItem(at: tempURL)
+        guard !hasIncompleteRecoverySwap(databaseURL: dbURL, blobsURL: blobsURL) else { return false }
+        defer {
+            if !hasIncompleteRecoverySwap(databaseURL: dbURL, blobsURL: blobsURL) {
+                removeRecoveryStaging(databaseURL: tempURL, blobsURL: blobsTempURL)
             }
-            if fileManager.fileExists(atPath: blobsTempURL.path) {
-                try fileManager.removeItem(at: blobsTempURL)
+        }
+        do {
+            guard removeRecoveryStaging(databaseURL: tempURL, blobsURL: blobsTempURL) else { return false }
+            let encrypt = DeckUserDefaults.securityModeEnabled
+            let key = try encrypt ? SecurityService.storedKey() : nil
+            if encrypt && key == nil {
+                log.warn("Encrypted recovery backup restore skipped because the encryption key is unavailable")
+                return false
             }
             try fileManager.copyItem(at: backupURL, to: tempURL)
+            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
             // Validate backup integrity BEFORE touching the live database or creating preservation copies (S10).
             guard SQLiteIntegrity.isValidBackup(at: tempURL, isDerived: isVectorIndexObject) else {
                 throw NSError(domain: "DeckSQL", code: -32, userInfo: [
@@ -561,27 +563,50 @@ extension DeckSQLManager {
                 ])
             }
             let hasBlobBackup = directoryExists(at: blobsBackupURL)
-            if hasBlobBackup {
+            if let key {
+                try prepareEncryptedRecoveryBackup(
+                    at: tempURL,
+                    sourceBlobs: hasBlobBackup ? blobsBackupURL : blobsURL,
+                    stagedBlobs: blobsTempURL,
+                    liveBlobs: blobsURL,
+                    using: key
+                )
+                // The staging connection is closed. Verify the exact standalone file
+                // that will be installed, with no sidecars carried over from staging.
+                guard ["-wal", "-shm", "-journal"].allSatisfy({
+                    !fileManager.fileExists(atPath: tempURL.path + $0)
+                }), SQLiteIntegrity.isValidBackup(at: tempURL, isDerived: isVectorIndexObject) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+            } else if hasBlobBackup {
                 try fileManager.copyItem(at: blobsBackupURL, to: blobsTempURL)
             }
-            preservationURL = preserveDamagedCopy ? makeDamagedDatabasePreservationDirectory(for: dbPath) : nil
+            let replacesBlobs = encrypt || hasBlobBackup
+            let preservationURL = preserveDamagedCopy ? try makeDatabasePreservationDirectory(for: dbPath) : nil
+            if let preservationURL, !replacesBlobs, directoryExists(at: blobsURL) {
+                // Older backups may lack a blob snapshot. Keep the live blobs with the
+                // displaced DB as well, so future cleanup cannot orphan its attachments.
+                try fileManager.copyItem(
+                    at: blobsURL, to: preservationURL.appendingPathComponent(blobsURL.lastPathComponent, isDirectory: true)
+                )
+            }
             try commitStagedDatabaseAndBlobSnapshot(
                 databaseURL: dbURL,
                 stagedDatabaseURL: tempURL,
                 blobsURL: blobsURL,
-                stagedBlobsURL: hasBlobBackup ? blobsTempURL : nil,
+                stagedBlobsURL: replacesBlobs ? blobsTempURL : nil,
                 removeExistingBlobsIfNoStage: false,
                 preserveReplacedIn: preservationURL
             )
             if let preservationURL {
-                log.warn("Damaged database kept at \(preservationURL.path)")
+                log.info("Displaced database kept at \(preservationURL.path)")
             }
-            if hasBlobBackup {
+            if replacesBlobs {
                 // Wait for stale thumbnails to be removed before exposing restored blobs.
                 HistoryThumbnailStore.removeAllSync()
             }
             cleanupSQLiteSidecarFiles(for: dbPath)
-            if hasBlobBackup {
+            if replacesBlobs {
                 log.info("Blob recovery backup restored")
             } else {
                 log.warn("Recovery backup has no blob snapshot; restored database may reference missing external blobs")
@@ -590,17 +615,58 @@ extension DeckSQLManager {
             return true
         } catch {
             log.error("Failed to restore database from backup: \(error.localizedDescription)")
-            if fileManager.fileExists(atPath: tempURL.path) {
-                try? fileManager.removeItem(at: tempURL)
-            }
-            if fileManager.fileExists(atPath: blobsTempURL.path) {
-                try? fileManager.removeItem(at: blobsTempURL)
-            }
-            if let preservationURL, fileManager.fileExists(atPath: preservationURL.path) {
-                try? fileManager.removeItem(at: preservationURL)
-            }
+            // A failed rollback can leave the only surviving copy in Recovered.
             return false
         }
+    }
+
+    nonisolated func prepareRecoveryStorageForStartup(dbPath: String) -> Bool {
+        let databaseURL = URL(fileURLWithPath: dbPath)
+        let directory = databaseURL.deletingLastPathComponent()
+        let blobsURL = URL(fileURLWithPath: blobsDirectoryPath(for: directory.path), isDirectory: true)
+        guard let lease = BlobStorage.LifecycleLease.acquire(in: directory, operation: LOCK_EX | LOCK_NB) else {
+            return !hasIncompleteRecoverySwap(databaseURL: databaseURL, blobsURL: blobsURL)
+        }
+        defer { withExtendedLifetime(lease) {} }
+        guard !hasIncompleteRecoverySwap(databaseURL: databaseURL, blobsURL: blobsURL) else { return false }
+        removeRecoveryStaging(
+            databaseURL: URL(fileURLWithPath: dbPath + ".restore"),
+            blobsURL: URL(fileURLWithPath: blobsURL.path + ".restore", isDirectory: true)
+        )
+        return true
+    }
+
+    /// With a rollback file and an unfinished staged install, neither side of
+    /// the pair can be discarded or repaired as an independently missing file.
+    private nonisolated func hasIncompleteRecoverySwap(databaseURL: URL, blobsURL: URL) -> Bool {
+        let fm = FileManager.default
+        let directory = databaseURL.deletingLastPathComponent()
+        guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return true }
+        let dbPrefix = ".\(databaseURL.lastPathComponent).rollback-"
+        let blobsPrefix = ".\(blobsURL.lastPathComponent).rollback-"
+        let hasDatabaseRollback = names.contains { $0.hasPrefix(dbPrefix) }
+        let hasBlobsRollback = names.contains { $0.hasPrefix(blobsPrefix) }
+        guard hasDatabaseRollback || hasBlobsRollback else { return false }
+        return fm.fileExists(atPath: databaseURL.path + ".restore")
+            || fm.fileExists(atPath: blobsURL.path + ".restore")
+            || (hasDatabaseRollback && !fm.fileExists(atPath: databaseURL.path))
+            || (hasBlobsRollback && !fm.fileExists(atPath: blobsURL.path))
+    }
+
+    @discardableResult
+    private nonisolated func removeRecoveryStaging(databaseURL: URL, blobsURL: URL) -> Bool {
+        let fm = FileManager.default
+        let paths = ["", "-wal", "-shm", "-journal"].map { databaseURL.path + $0 } + [blobsURL.path]
+        var removed = true
+        for path in paths where fm.fileExists(atPath: path) {
+            do {
+                try fm.removeItem(atPath: path)
+            } catch {
+                removed = false
+                log.warn("Could not remove interrupted restore staging: \(error.localizedDescription)")
+            }
+        }
+        return removed
     }
 
     private func cleanupSQLiteSidecarFiles(for dbPath: String) {

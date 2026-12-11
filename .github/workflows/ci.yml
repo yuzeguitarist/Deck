@@ -420,7 +420,7 @@ jobs:
       - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
       - name: Run isolated storage and search integration tests
         run: |
-          for scenario in paging deferred-text search-quality; do
+          for scenario in paging deferred-text search-quality storage-upgrade; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
               "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"

@@ -78,20 +78,26 @@ jobs:
     steps:
       - name: Wait until the update proxy serves the release
         env:
-          # The proxy's other address. At deck-update-proxy.deckclip.app Cloudflare takes GitHub's runners for bots.
+          # An alternate address for runners that Cloudflare blocks on the app's public address.
           PROXY: ${{ secrets.UPDATE_PROXY_URL }}
         run: |
-          for _ in {1..40}; do
-            releases="$PROXY/repos/$GITHUB_REPOSITORY/releases"
-            latest="$(curl --silent --max-time 20 "$releases/latest" | jq -r '.tag_name // empty' || true)"
-            served="$(curl --silent --max-time 20 "$releases/$VERSION/sha256" | jq -r '.sha256 // empty' || true)"
-            if [[ "$latest" == "$TAG" && "$served" == "$SHA256" ]]; then
+          proxy_serves_release() {
+            local releases="${1%/}/repos/$GITHUB_REPOSITORY/releases" latest served
+            latest="$(curl --proto '=https' --fail --silent --max-time 6 "$releases/latest" | jq -er '.tag_name // empty' 2>/dev/null)" || return 1
+            [[ "$latest" == "$TAG" ]] || return 1
+            served="$(curl --proto '=https' --fail --silent --max-time 6 "$releases/$VERSION/sha256" | jq -er '.sha256 // empty' 2>/dev/null)" || return 1
+            [[ "$served" == "$SHA256" ]]
+          }
+
+          for _ in {1..20}; do
+            if proxy_serves_release 'https://deck-update-proxy.deckclip.app' ||
+               { [[ -n "$PROXY" ]] && proxy_serves_release "$PROXY"; }; then
               echo "- Deck offers $VERSION as an update" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 15
           done
-          echo "::error::The update proxy has ${latest:-nothing} as the latest release, and ${served:-nothing} for $VERSION, not $SHA256"
+          echo "::error::Neither update proxy address served $TAG with the published Deck.dmg digest"
           exit 1
 
   website:

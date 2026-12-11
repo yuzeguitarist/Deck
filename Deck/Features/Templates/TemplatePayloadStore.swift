@@ -291,13 +291,6 @@ final class TemplatePayloadStore {
         throw TemplatePayloadStoreError.decryptionFailed
     }
 
-    private func encryptLegacyBytes(_ plain: Data, using key: SymmetricKey) throws -> Data {
-        guard let enc = SecurityService.encryptWithKey(plain, using: key) else {
-            throw TemplatePayloadStoreError.encryptionFailed
-        }
-        return Self.legacyEncryptedMagic + enc
-    }
-
     private func decryptLegacyBytes(_ raw: Data, using key: SymmetricKey) throws -> Data {
         if raw.starts(with: Self.legacyEncryptedMagic) {
             let cipher = Data(raw.dropFirst(Self.legacyEncryptedMagic.count))
@@ -312,48 +305,16 @@ final class TemplatePayloadStore {
         return raw
     }
 
-    func hasMetaFile(for id: UUID) -> Bool {
+    func encryptedUpgradeCandidates(in indices: [TemplateItemIndex]) -> [TemplateItemIndex] {
         ioLock.lock()
         defer { ioLock.unlock() }
-        return fileManager.fileExists(atPath: bundleURL(for: id).path)
-            || fileManager.fileExists(atPath: metaURL(for: id).path)
-    }
-
-    /// Backfills missing `.meta` files for 1.4.7 -> 1.4.8 upgraded templates before
-    /// `UserDefaults.templateItemIndices` redacts `searchText` in Security Mode (D09).
-    func backfillMissingMeta(indices: [TemplateItemIndex], encrypt: Bool, using key: SymmetricKey?) -> Bool {
-        ioLock.lock()
-        defer { ioLock.unlock() }
-
-        guard !indices.isEmpty else { return true }
-        if encrypt && key == nil { return false }
-
-        do {
-            try ensureDirectory()
-        } catch {
-            log.error("TemplatePayloadStore: backfill directory check failed: \(error.localizedDescription)")
-            return false
+        return indices.filter { index in
+            if fileManager.fileExists(atPath: dataURL(for: index.id).path) { return true }
+            guard fileManager.fileExists(atPath: bundleURL(for: index.id).path) else { return false }
+            return !index.searchText.isEmpty
+                || fileManager.fileExists(atPath: previewURL(for: index.id).path)
+                || fileManager.fileExists(atPath: metaURL(for: index.id).path)
         }
-
-        for idx in indices {
-            if fileManager.fileExists(atPath: bundleURL(for: idx.id).path) { continue }
-            let mURL = metaURL(for: idx.id)
-            if fileManager.fileExists(atPath: mURL.path) { continue }
-            guard fileManager.fileExists(atPath: dataURL(for: idx.id).path) else { continue }
-            do {
-                let plain = Data(idx.searchText.utf8)
-                let toWrite: Data = if let key, encrypt {
-                    try encryptLegacyBytes(plain, using: key)
-                } else {
-                    plain
-                }
-                try atomicWrite(toWrite, to: mURL)
-            } catch {
-                log.error("TemplatePayloadStore: failed backfilling meta for \(idx.id): \(error.localizedDescription)")
-                return false
-            }
-        }
-        return true
     }
 
     /// Saves a template item's payload, preview, and search metadata as one atomically replaced file.
@@ -397,6 +358,7 @@ final class TemplatePayloadStore {
         } else {
             nil
         }
+        guard !expectsEncrypted || key != nil else { return nil }
 
         let bURL = bundleURL(for: id)
         if fileManager.fileExists(atPath: bURL.path) {
@@ -407,7 +369,8 @@ final class TemplatePayloadStore {
             return decoded
         }
 
-        // Legacy 1.4.7 split-file fallback (`.data` + optional `.preview` + optional `.meta`).
+        // Compatibility added in 1.4.8 for 1.4.7 split files. Review in 1.5.0.
+        // Retain this reader while direct upgrades from 1.4.7 are supported.
         let dURL = dataURL(for: id)
         guard fileManager.fileExists(atPath: dURL.path),
               let rawData = try? Data(contentsOf: dURL),
@@ -522,7 +485,6 @@ final class TemplatePayloadStore {
                     decoded = (plainData, plainPreview, plainSearchText)
                     existingRaw = nil
                 } else {
-                    resolvedSearchTexts[idx.id] = idx.searchText
                     continue
                 }
 
@@ -552,6 +514,7 @@ final class TemplatePayloadStore {
             }
             return nil
         }
+        guard !staged.isEmpty else { return resolvedSearchTexts }
 
         func rollbackSwapped(_ swappedEntries: [StagedMigration], skipBundleDeletionFor: Set<UUID> = []) -> Bool {
             var allRestored = true

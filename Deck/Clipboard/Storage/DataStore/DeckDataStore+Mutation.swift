@@ -24,7 +24,7 @@ extension DeckDataStore {
         let success = await sqlManager.migrateEncryption(encrypt: encrypt) { [weak self] migrationKey in
             guard let self else { return false }
             cleanedAfterMigrate = await HistoryThumbnailStore.removeAllAndWait()
-
+            guard DeckUserDefaults.securityModeEnabled != encrypt else { return true }
             if let migrateTemplatesEncryption = self.migrateTemplatesEncryption {
                 let templatesMigrated = await migrateTemplatesEncryption(encrypt, migrationKey)
                 guard templatesMigrated else {
@@ -72,7 +72,11 @@ extension DeckDataStore {
         return DeckUserDefaults.securityModeEnabled
     }
 
-    func deleteItemByUniqueId(_ uniqueId: String, isUpkeep: Bool = false) async -> Bool {
+    func deleteItemByUniqueId(
+        _ uniqueId: String,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> Bool {
         let trimmed = uniqueId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
 
@@ -82,7 +86,11 @@ extension DeckDataStore {
                 return false
             }
 
-            guard let deleted = await sqlManager.delete(id: id, isUpkeep: isUpkeep) else { return false }
+            guard let deleted = await sqlManager.delete(
+                id: id,
+                isUpkeep: isUpkeep,
+                canBeginDeletion: canBeginDeletion
+            ) else { return false }
 
             applyHistoryCount(await readHistoryCount())
             removeFromLoadedItems(id: id)
@@ -91,7 +99,11 @@ extension DeckDataStore {
             return true
         }
 
-        guard let deleted = await sqlManager.delete(filter: Col.uniqueId == trimmed, isUpkeep: isUpkeep) else { return false }
+        guard let deleted = await sqlManager.delete(
+            filter: Col.uniqueId == trimmed,
+            isUpkeep: isUpkeep,
+            canBeginDeletion: canBeginDeletion
+        ) else { return false }
         applyHistoryCount(await readHistoryCount())
         items.removeAll { $0.uniqueId == trimmed }
         await removeDeletedAttachments(deleted)
@@ -124,11 +136,13 @@ extension DeckDataStore {
 
     /// Adds an already-parsed item and applies rules (avoids parsing twice)
     func addParsedItemWithRules(_ item: ClipboardItem, shouldScheduleSemanticEmbedding: Bool = true) {
+        let resetSerial = historyResetSerial
         UnfinishedWork.begin()
         Task { [weak self] in
             defer { UnfinishedWork.end() }
             await self?.processParsedItemWithRules(
                 item,
+                resetSerial: resetSerial,
                 shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
             )
         }
@@ -136,8 +150,10 @@ extension DeckDataStore {
 
     private func processParsedItemWithRules(
         _ item: ClipboardItem,
-        shouldScheduleSemanticEmbedding: Bool = true
+        resetSerial: UInt64,
+        shouldScheduleSemanticEmbedding: Bool
     ) async {
+        guard historyResetSerial == resetSerial else { return }
         var workingItem = item
 
         let actions = SmartRuleService.shared.processItem(workingItem)
@@ -200,6 +216,9 @@ extension DeckDataStore {
         if isMarkedSensitive {
             workingItem.tagId = 999
         }
+
+        // An asynchronous transform may finish after the user cleared or replaced the history.
+        guard historyResetSerial == resetSerial else { return }
 
         // Prefetch link metadata ONLY after smart rules confirm the item is not ignored or marked sensitive (CL-08).
         if DeckUserDefaults.enableLinkPreview,

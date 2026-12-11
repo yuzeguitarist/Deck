@@ -88,6 +88,9 @@ extension AppDelegate {
                 }
             )
         }
+        directConnectService.onReceiveConfirmationCanceled = {
+            LANSharingAlertController.shared.dismissPendingReceive()
+        }
 
         directConnectService.onConnectionStateChanged = { peer, isConnected in
             let status = isConnected ? "connected" : "disconnected"

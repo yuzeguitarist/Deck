@@ -73,6 +73,11 @@ extension DeckSQLManager {
             }
         }
 
+        guard prepareRecoveryStorageForStartup(dbPath: dbPath) else {
+            lastInitFailureAt = Date()
+            log.error("Database startup paused to preserve an interrupted recovery")
+            return
+        }
         if !backupEnabled {
             removeRecoveryBackupFiles(at: backupPath)
         }
@@ -81,10 +86,15 @@ extension DeckSQLManager {
         if backupEnabled,
             !FileManager.default.fileExists(atPath: dbPath) &&
             FileManager.default.fileExists(atPath: backupPath) {
-            if restoreDatabaseFromBackup(dbPath: dbPath, backupPath: backupPath) {
-                restoredFromBackupAtStartup = true
-                log.info("Restored database from backup at startup")
+            let currentBlobs = URL(fileURLWithPath: blobsDirectoryPath(for: basePath), isDirectory: true)
+            guard restoreDatabaseFromBackup(
+                dbPath: dbPath, backupPath: backupPath, preserveDamagedCopy: directoryExists(at: currentBlobs)
+            ) else {
+                lastInitFailureAt = Date()
+                return
             }
+            restoredFromBackupAtStartup = true
+            log.info("Restored database from backup at startup")
         }
 
         do {
@@ -98,6 +108,7 @@ extension DeckSQLManager {
                     db = nil
                     if backupEnabled {
                         if restoreDatabaseFromBackup(dbPath: dbPath, backupPath: backupPath, preserveDamagedCopy: true) {
+                            restoredFromBackupAtStartup = true
                             try openDatabase(at: dbPath)
                             integrityOK = performIntegrityCheckIfNeeded(force: true)
                             if !integrityOK {
@@ -186,8 +197,9 @@ extension DeckSQLManager {
                 DeckSQLManager.shared.ensureFTSTrigramIfAvailable()
             }
             if backupEnabled {
+                let refreshProtectedBackup = restoredFromBackupAtStartup && DeckUserDefaults.securityModeEnabled
                 Task {
-                    DeckSQLManager.shared.backupDatabaseIfNeeded(dbPath: dbPath, backupPath: backupPath)
+                    DeckSQLManager.shared.backupDatabaseIfNeeded(dbPath: dbPath, backupPath: backupPath, force: refreshProtectedBackup)
                 }
             }
             if let semanticBackfillDB {

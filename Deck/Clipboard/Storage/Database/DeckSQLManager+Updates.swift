@@ -7,18 +7,36 @@ import SQLite3
 
 extension DeckSQLManager {
     /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
-    func delete(filter: SQLite.Expression<Bool>, isUpkeep: Bool = false) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep)
+    func delete(
+        filter: SQLite.Expression<Bool>,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> DeletionResult? {
+        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
         if let result {
             await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    func delete(filter: SQLite.Expression<Bool>, id: Int64?, isUpkeep: Bool = false) async -> DeletionResult? {
+    private func delete(
+        filter: SQLite.Expression<Bool>,
+        id: Int64?,
+        isUpkeep: Bool,
+        canBeginDeletion: (@Sendable () -> Bool)?
+    ) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
-            guard let db = self.db, let table = self.table else { return nil }
-            return try Self.deleteRows(table.filter(filter), using: db, isUpkeep: isUpkeep)
+            guard canBeginDeletion?() != false, let db = self.db, let table = self.table else { return nil }
+            do {
+                return try Self.deleteRows(
+                    table.filter(filter),
+                    using: db,
+                    isUpkeep: isUpkeep,
+                    canBeginDeletion: canBeginDeletion
+                )
+            } catch is CancellationError {
+                return nil
+            }
         } ?? nil
         if let result, result.count > 0 {
             invalidateSearchCache(ids: id.map { [$0] })
@@ -26,7 +44,12 @@ extension DeckSQLManager {
         return result
     }
 
-    static nonisolated func deleteRows(_ query: Table, using db: Connection, isUpkeep: Bool) throws -> DeletionResult {
+    static nonisolated func deleteRows(
+        _ query: Table,
+        using db: Connection,
+        isUpkeep: Bool,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
         var count = 0
@@ -41,6 +64,8 @@ extension DeckSQLManager {
                 storageDirectory = databaseStorageDirectory(db)
             }
             files = try fileClipIDs(query, using: db)
+            // Acquiring the writer transaction or reading the selected paths may have outlasted the request.
+            guard canBeginDeletion?() != false else { throw CancellationError() }
             count = isUpkeep
                 ? try keepingToThisMac(db) { try db.run(query.delete()) }
                 : try db.run(query.delete())
@@ -93,8 +118,12 @@ extension DeckSQLManager {
         return storageDirectory
     }
 
-    func delete(id: Int64, isUpkeep: Bool = false) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep)
+    func delete(
+        id: Int64,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> DeletionResult? {
+        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
         if let result, result.count > 0 {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }

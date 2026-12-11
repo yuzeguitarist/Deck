@@ -159,15 +159,10 @@ extension StorageSettingsView {
         let restored = DeckSQLManager.shared.restoreDatabaseRecoveryBackupNow()
         Task {
             if restored, DeckUserDefaults.securityModeEnabled {
-                // Restoring an older/plaintext recovery backup while security mode is already
-                // enabled must not leave mixed plaintext rows behind.
-                let encrypted = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true)
-                if !encrypted {
-                    await DeckDataStore.shared.loadInitialData()
-                }
-            } else {
-                await DeckDataStore.shared.loadInitialData()
+                DeckSQLManager.shared.createDatabaseRecoveryBackupNow()
+                await DeckDataStore.shared.encryptionChanged?()
             }
+            await DeckDataStore.shared.loadInitialData()
         }
         refreshRecoveryBackupAvailability()
         refreshStorageInfo(force: true)

@@ -267,7 +267,11 @@ extension DirectConnectService {
                 }
             case .success(let finished):
                 Task { @MainActor [weak self] in
-                    self?.handleFinishedStreamOnMain(finished, from: ipAddress)
+                    guard let self else {
+                        try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
+                        return
+                    }
+                    self.handleFinishedStreamOnMain(finished, from: ipAddress)
                 }
             }
 
@@ -350,7 +354,9 @@ extension DirectConnectService {
         isSecureAuthenticated: Bool,
         from ipAddress: String
     ) {
-        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else { return }
+        guard DeckUserDefaults.lanSharingEnabled,
+              isSecurityModeEnabled == isSecureAuthenticated,
+              let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else { return }
 
         updatePeerProtocolMetadata(
             for: ipAddress,
@@ -395,7 +401,7 @@ extension DirectConnectService {
         if let callback = onReceiveConfirmationNeeded {
             callback(pendingReceive) { [weak self] accepted in
                 guard let self else { return }
-                if accepted {
+                if accepted && !self.isSecurityModeEnabled && DeckUserDefaults.lanSharingEnabled {
                     if let tagName = payload.tagName, !tagName.isEmpty,
                        let tagColor = payload.tagColor, !tagColor.isEmpty {
                         item.tagId = self.ensureTagExistsAndReturnId(name: tagName, colorHex: tagColor)
@@ -431,7 +437,9 @@ extension DirectConnectService {
     }
 
     private func handleFinishedStreamOnMain(_ finished: StreamStore.FinishedStream, from ipAddress: String) {
-        guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
+        guard DeckUserDefaults.lanSharingEnabled,
+              isSecurityModeEnabled == finished.isSecureAuthenticated,
+              let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
             try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
             return
         }
@@ -474,7 +482,7 @@ extension DirectConnectService {
                     try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)
                     return
                 }
-                if accepted {
+                if accepted && !self.isSecurityModeEnabled && DeckUserDefaults.lanSharingEnabled {
                     self.extractAndDeliverStream(finished, from: peer)
                 } else {
                     try? LANFileArchiver.cleanupTempArtifact(at: finished.tempFileURL)

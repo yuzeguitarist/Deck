@@ -200,6 +200,12 @@ final class SecurityService {
         }
     }
     
+    private nonisolated static let authenticationResets = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    nonisolated static var authenticationResetGeneration: UInt64 {
+        authenticationResets.withLock { $0 }
+    }
+
     private let context = LAContext()
     private var isAuthenticated = false
     private var lastAuthTime: Date?
@@ -332,6 +338,7 @@ final class SecurityService {
         #endif
         if allowCached, isRecentlyAuthenticated { return true }
 
+        let generation = Self.authenticationResetGeneration
         let context = LAContext()
         context.localizedCancelTitle = NSLocalizedString("取消", comment: "Cancel")
 
@@ -345,6 +352,7 @@ final class SecurityService {
             await log.warn("Authentication not available: \(error?.localizedDescription ?? "unknown")")
             return false
         }
+        guard generation == Self.authenticationResetGeneration else { return false }
         // When a caller requires fresh authentication (e.g. external deck://paste) while Security Mode is off,
         // avoid priming the shared 5-minute auth window for unrelated future external actions (D14).
         if !allowCached && !DeckUserDefaults.securityModeEnabled {
@@ -355,6 +363,7 @@ final class SecurityService {
     }
     
     func resetAuthentication() {
+        Self.authenticationResets.withLock { $0 &+= 1 }
         isAuthenticated = false
         lastAuthTime = nil
         // Reduce lifetime of key material in memory when user is no longer authenticated.
@@ -362,8 +371,10 @@ final class SecurityService {
     }
 
     private func evaluate(policy: LAPolicy, reason: String, context: LAContext) async -> Bool {
+        let generation = Self.authenticationResetGeneration
         do {
             let success = try await context.evaluatePolicy(policy, localizedReason: reason)
+            guard generation == Self.authenticationResetGeneration else { return false }
 
             if success {
                 isAuthenticated = true

@@ -88,6 +88,9 @@ jobs:
           python3 scripts/ci/wait_checks.py --verify-release \
             "Source layout" \
             "Release notes and scripts" \
+            "Workflow lint" \
+            "Worker contract tests" \
+            "Lean invariant proofs" \
             "App build" \
             "Storage, search and settings" \
             "Chat window and sync" \

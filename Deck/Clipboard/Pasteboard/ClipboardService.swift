@@ -171,12 +171,17 @@ final class ClipboardService: @unchecked Sendable {
 
     // MARK: - Focus Mode / Pause State
     var pauseTimer: Timer?
+    /// Invalidates an in-flight capture even if recording resumes before it commits.
+    @MainActor private(set) var recordingPauseGeneration: UInt64 = 0
 
     var isPaused: Bool {
         get {
             DeckUserDefaults.isPaused
         }
         set {
+            if newValue {
+                recordingPauseGeneration &+= 1
+            }
             DeckUserDefaults.isPaused = newValue
             if !newValue {
                 DeckUserDefaults.pauseEndTime = nil

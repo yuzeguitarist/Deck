@@ -553,6 +553,7 @@ final class UpdateService {
 
         // Upgrade legacy 1.4.7 cached UpdateHashRecord entries that lacked `signatureDownloadURL`
         // by refreshing release metadata for the same verified version/hash before downloading.
+        // Review in 1.5.0. Remove after the oldest supported cache format stores the signature URL.
         if update.signatureDownloadURL == nil {
             let refreshed = try await latestUpdateInfo(synchronizedWith: latestHash, runningVersion: runningVersion)
             try UpdateHashRecordStore.persist(update: refreshed)

@@ -16,9 +16,10 @@ final class MultipeerService: NSObject {
     let currentProtocolVersion = LANProtocolV3.multipeerProtocolVersion
     let minimumSupportedProtocolVersion = LANProtocolV3.multipeerMinimumSupportedVersion
     /// Persistent Ed25519 identity keypair for this Mac (stored in Keychain) (N03 / D05).
-    @ObservationIgnored lazy var localIdentityPrivateKey: Curve25519.Signing.PrivateKey = Self.loadOrCreateIdentityKey()
-    var localIdentityPublicKeyRaw: Data {
-        localIdentityPrivateKey.publicKey.rawRepresentation
+    @ObservationIgnored private(set) var localIdentityPrivateKey: Curve25519.Signing.PrivateKey?
+    @ObservationIgnored private var identityLoadTask: Task<Void, Never>?
+    var localIdentityPublicKeyRaw: Data? {
+        localIdentityPrivateKey?.publicKey.rawRepresentation
     }
     var peerID: MCPeerID?
     /// Keep the Bonjour advertiser/browser lightweight while idle. `MCSession`
@@ -43,6 +44,7 @@ final class MultipeerService: NSObject {
 
     /// Heavy payload encode/decode + crypto should never run on the main actor.
     nonisolated let payloadQueue = DispatchQueue(label: "deck.multipeer.payload", qos: .utility)
+    @ObservationIgnored let incomingSessionEvents = LANSessionEventQueue()
 
     /// Prefer streaming resources for large payloads (MCSession.send is best-effort for small data).
     let inlinePayloadThresholdBytes: Int = 1_048_576  // 1MB
@@ -213,7 +215,7 @@ final class MultipeerService: NSObject {
     /// Per-peer cooldown after failed/timed-out pairing commits to prevent pairing-slot DoS.
     var pairingCommitCooldownUntil: [MCPeerID: Date] = [:]
     var activeOutgoingSends = 0
-    /// Counts incoming delegate payloads queued before their MainActor task acquires `UnfinishedWork`.
+    /// Counts incoming delegate payloads queued or being processed.
     nonisolated let inFlightIncomingData = OSAllocatedUnfairLock(initialState: 0)
     /// A transfer, an invitation or a verification is under way.
     var isExchanging: Bool {
@@ -289,6 +291,10 @@ final class MultipeerService: NSObject {
 
     func start() {
         guard !isRunning else { return }
+        guard localIdentityPrivateKey != nil else {
+            loadIdentityAndStart()
+            return
+        }
 
         // Start discovery unless it is explicitly suspended (e.g. system sleep).
         isRunning = true
@@ -310,7 +316,37 @@ final class MultipeerService: NSObject {
         log.info("MultipeerService started as '\(DeckUserDefaults.lanSharingDeviceName)'")
     }
 
+    private func loadIdentityAndStart() {
+        guard identityLoadTask == nil else { return }
+        identityLoadTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let result = await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        continuation.resume(returning: Self.loadOrCreateIdentityKey())
+                    }
+                }
+                guard !Task.isCancelled, self != nil else { return }
+                switch result {
+                case .loaded(let key):
+                    self?.localIdentityPrivateKey = key
+                    self?.identityLoadTask = nil
+                    self?.start()
+                    return
+                case .temporarilyUnavailable:
+                    // A temporary key would be pinned by other Macs under our persistent device ID.
+                    // Keep discovery off until the actual identity can be read or saved.
+                    try? await Task.sleep(for: .seconds(15))
+                case .failed:
+                    self?.identityLoadTask = nil
+                    return
+                }
+            }
+        }
+    }
+
     func stop() {
+        identityLoadTask?.cancel()
+        identityLoadTask = nil
         wakeRecoveryTask?.cancel()
         wakeRecoveryTask = nil
         idleSuspensionTask?.cancel()
@@ -348,11 +384,13 @@ final class MultipeerService: NSObject {
         // Restart after a short delay so resources are fully released
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
+            guard DeckUserDefaults.lanSharingEnabled else { return }
             self?.start()
         }
     }
 
     func ensureNetworkingStack() {
+        guard let localIdentityPublicKeyRaw else { return }
         if peerID == nil {
             peerID = MCPeerID(displayName: DeckUserDefaults.lanSharingDeviceName)
         }
@@ -362,7 +400,7 @@ final class MultipeerService: NSObject {
         if advertiser == nil {
             let advertiser = MCNearbyServiceAdvertiser(
                 peer: peerID,
-                discoveryInfo: makeDiscoveryInfo(),
+                discoveryInfo: makeDiscoveryInfo(publicKey: localIdentityPublicKeyRaw),
                 serviceType: serviceType
             )
             advertiser.delegate = self

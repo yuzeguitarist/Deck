@@ -203,6 +203,25 @@ struct UpdateSecurityTests {
 
     // MARK: - Detached Install Script Verification (Unicode + Renamed Bundle + LC_ALL=C)
 
+    @Test("Startup preserves the rollback bundle while the installer is still running")
+    func preservesInProgressInstall() throws {
+        let fileManager = FileManager.default
+        let directory = fileManager.temporaryDirectory.appendingPathComponent("deck-update-markers-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? fileManager.removeItem(at: directory) }
+
+        #expect(!UpdateInstallScript.isInstallInProgress(in: directory))
+        try Data().write(to: directory.appendingPathComponent("started"))
+        #expect(UpdateInstallScript.isInstallInProgress(in: directory))
+
+        for result in ["done", "failed"] {
+            let marker = directory.appendingPathComponent(result)
+            try Data().write(to: marker)
+            #expect(!UpdateInstallScript.isInstallInProgress(in: directory))
+            try fileManager.removeItem(at: marker)
+        }
+    }
+
     @Test("Update install script passes bash -n and verifies renamed Unicode bundles under LC_ALL=C while excluding old PID")
     func updateInstallScriptHandlesRenamedUnicodeBundleUnderCLocale() throws {
         let fm = FileManager.default

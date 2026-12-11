@@ -29,14 +29,13 @@ nonisolated enum SensitiveContentDetector {
         return false
     }
 
-    /// Capture commit guard ensuring the pasteboard generation did not drift and recording was not
-    /// paused between privacy inspection and history insertion (CL-07).
+    /// A snapshot may commit after another copy, but never across a recording pause.
     static func canCommitCapture(
-        expectedChangeCount: Int,
-        currentChangeCount: Int,
+        pauseGeneration: UInt64,
+        currentPauseGeneration: UInt64,
         isPaused: Bool
     ) -> Bool {
-        !isPaused && expectedChangeCount == currentChangeCount
+        !isPaused && pauseGeneration == currentPauseGeneration
     }
 
     /// Validates whether `text` represents a payment card number (IIN/BIN + length + Luhn) (CL-03).

@@ -37,11 +37,11 @@ enum ClipboardLinkCleaner {
         }
     }
 
-    @discardableResult
-    static func clean(_ pasteboard: NSPasteboard, changeCount: Int) -> Bool {
+    /// Returns the generation Deck owns after successfully writing the cleaned link.
+    static func cleanedChangeCount(_ pasteboard: NSPasteboard, changeCount: Int) -> Int? {
         guard pasteboard.changeCount == changeCount,
               let items = pasteboard.pasteboardItems, items.count == 1, let item = items.first else {
-            return false
+            return nil
         }
 
         let types = item.types
@@ -49,21 +49,21 @@ enum ClipboardLinkCleaner {
         let rawText = types.contains(.string) ? item.string(forType: .string) : nil
         guard !types.contains(.URL) || url != nil,
               !types.contains(.string) || rawText != nil,
-              let candidate = url ?? rawText else { return false }
+              let candidate = url ?? rawText else { return nil }
         // Reject non-URL clipboard text before materializing native UTF-8 storage for large strings.
-        guard hasHTTPURLPrefix(candidate) else { return false }
+        guard hasHTTPURLPrefix(candidate) else { return nil }
         let text = rawText?.inNativeStorage
         let trimmed = (url ?? text ?? candidate).trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.prefix(8).lowercased()
-        guard prefix.hasPrefix("http://") || prefix.hasPrefix("https://") else { return false }
+        guard prefix.hasPrefix("http://") || prefix.hasPrefix("https://") else { return nil }
 
         let result = SmartTextService.shared.cleanTrackingParams(from: trimmed)
-        guard result.didClean else { return false }
+        guard result.didClean else { return nil }
         let title = types.contains(urlName) ? item.string(forType: urlName) : nil
         let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let text, trimmedText != result.original {
             // A URL and its display title may legitimately differ.
-            guard text == title, URLComponents(string: text)?.scheme == nil else { return false }
+            guard text == title, URLComponents(string: text)?.scheme == nil else { return nil }
         }
 
         let backup = NSPasteboardItem()
@@ -74,26 +74,29 @@ enum ClipboardLinkCleaner {
             let legacy = LegacyURLType(pasteboardType: type)
             guard type == .URL || type == .string || type == urlName || sourceTypes.contains(type) || legacy != nil,
                   let data = item.data(forType: type), data.count <= remainingBytes,
-                  backup.setData(data, forType: type) else { return false }
+                  backup.setData(data, forType: type) else { return nil }
             remainingBytes -= data.count
             if let legacy {
                 guard let value = legacy.cleanedValue(from: data, original: result.original, cleaned: result.cleaned),
-                      replacement.setPropertyList(value, forType: type) else { return false }
+                      replacement.setPropertyList(value, forType: type) else { return nil }
             } else if type == .URL || (type == .string && trimmedText == result.original)
                         || (type == urlName && title == result.original) {
-                guard replacement.setString(result.cleaned, forType: type) else { return false }
+                guard replacement.setString(result.cleaned, forType: type) else { return nil }
             } else {
-                guard replacement.setData(data, forType: type) else { return false }
+                guard replacement.setData(data, forType: type) else { return nil }
             }
         }
 
-        guard pasteboard.changeCount == changeCount else { return false }
+        guard pasteboard.changeCount == changeCount else { return nil }
         let writeCount = pasteboard.clearContents()
-        if pasteboard.writeObjects([replacement]) { return true }
+        guard pasteboard.changeCount == writeCount else { return nil }
+        if pasteboard.writeObjects([replacement]) {
+            return pasteboard.changeCount == writeCount ? writeCount : nil
+        }
         if pasteboard.changeCount == writeCount {
             _ = pasteboard.writeObjects([backup])
         }
-        return false
+        return nil
     }
 
     /// Checks whether `string` starts with `http://` or `https://` after leading whitespace without copying a long string.

@@ -6,19 +6,30 @@ import Foundation
 import Security
 
 extension MultipeerService {
-    private static let identityKeychainService = "com.deck.lanshare.identity"
-    private static let identityKeychainAccount = "ed25519_identity_v3"
+    private nonisolated static let identityKeychainService = "com.deck.lanshare.identity"
+    private nonisolated static let identityKeychainAccount = "ed25519_identity_v3"
 
-    static func loadOrCreateIdentityKey() -> Curve25519.Signing.PrivateKey {
+    nonisolated enum IdentityKeyLoadResult: Sendable {
+        case loaded(Curve25519.Signing.PrivateKey)
+        case temporarilyUnavailable
+        case failed
+    }
+
+    nonisolated static func loadOrCreateIdentityKey() -> IdentityKeyLoadResult {
         #if DEBUG
         if MemOptIsolation.isActive {
-            if let raw = IsolatedKeychain[identityKeychainAccount],
-               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
-                return key
+            do {
+                if let raw = try IsolatedKeychain.read(identityKeychainAccount) {
+                    return .loaded(try Curve25519.Signing.PrivateKey(rawRepresentation: raw))
+                }
+                let generated = Curve25519.Signing.PrivateKey()
+                IsolatedKeychain[identityKeychainAccount] = generated.rawRepresentation
+                return .loaded(generated)
+            } catch is IsolatedKeychain.Locked {
+                return .temporarilyUnavailable
+            } catch {
+                return .failed
             }
-            let generated = Curve25519.Signing.PrivateKey()
-            IsolatedKeychain[identityKeychainAccount] = generated.rawRepresentation
-            return generated
         }
         #endif
 
@@ -31,20 +42,21 @@ extension MultipeerService {
         ]
         var result: AnyObject?
         let copyStatus = SecItemCopyMatching(query as CFDictionary, &result)
-        if copyStatus == errSecSuccess,
-           let raw = result as? Data,
-           let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
-            return key
+        if copyStatus == errSecSuccess {
+            guard let raw = result as? Data,
+                  let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
+                return identityKeyLoadFailure(errSecDecode)
+            }
+            return .loaded(key)
         }
 
-        let generated = Curve25519.Signing.PrivateKey()
         // Only write a newly generated identity key when Keychain explicitly reports errSecItemNotFound
         // so transient Keychain errors (e.g. locked Keychain) never clobber an existing identity.
         guard copyStatus == errSecItemNotFound else {
-            log.error("LAN sharing: Keychain lookup for Ed25519 identity key failed (status=\(copyStatus)); using ephemeral identity without modifying Keychain")
-            return generated
+            return identityKeyLoadFailure(copyStatus)
         }
 
+        let generated = Curve25519.Signing.PrivateKey()
         let addQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: identityKeychainService,
@@ -53,17 +65,26 @@ extension MultipeerService {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let status = SecItemAdd(addQuery as CFDictionary, nil)
+        if status == errSecSuccess { return .loaded(generated) }
         if status == errSecDuplicateItem {
             var existingResult: AnyObject?
-            if SecItemCopyMatching(query as CFDictionary, &existingResult) == errSecSuccess,
-               let raw = existingResult as? Data,
-               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) {
-                return key
+            let existingStatus = SecItemCopyMatching(query as CFDictionary, &existingResult)
+            guard existingStatus == errSecSuccess else { return identityKeyLoadFailure(existingStatus) }
+            guard let raw = existingResult as? Data,
+                  let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: raw) else {
+                return identityKeyLoadFailure(errSecDecode)
             }
-        } else if status != errSecSuccess {
-            log.warn("LAN sharing: unable to persist Ed25519 identity key in Keychain (status=\(status)); using ephemeral session identity")
+            return .loaded(key)
         }
-        return generated
+        return identityKeyLoadFailure(status)
+    }
+
+    private nonisolated static func identityKeyLoadFailure(_ status: OSStatus) -> IdentityKeyLoadResult {
+        if status == errSecInteractionNotAllowed || status == errSecNotAvailable {
+            return .temporarilyUnavailable
+        }
+        log.error("LAN sharing: Cannot load persistent Ed25519 identity (status=\(status)); discovery was not started")
+        return .failed
     }
 
     func normalizedMetadataValue(_ value: String?) -> String? {
@@ -124,11 +145,11 @@ extension MultipeerService {
         )
     }
 
-    func makeDiscoveryInfo() -> [String: String] {
+    func makeDiscoveryInfo(publicKey: Data) -> [String: String] {
         [
             "sm": DeckUserDefaults.securityModeEnabled ? "1" : "0",
             "did": DeckUserDefaults.lanSharingDeviceIdentifier,
-            "pk": localIdentityPublicKeyRaw.base64EncodedString(),
+            "pk": publicKey.base64EncodedString(),
             "pv": "\(currentProtocolVersion)",
             "mpv": "\(minimumSupportedProtocolVersion)",
             "av": currentAppVersionString()
@@ -139,11 +160,12 @@ extension MultipeerService {
     /// Ed25519 signature over `(senderDeviceId, targetDeviceId, timestamp, inviteNonce)` so a
     /// remembered peer can cryptographically authenticate auto-accept without trusting Bonjour names (N03).
     func makeInvitationContext(for targetPeerID: MCPeerID?) -> Data? {
+        guard let localIdentityPrivateKey else { return nil }
         let localDeviceId = DeckUserDefaults.lanSharingDeviceIdentifier
         var payload: [String: String] = [
             "sm": DeckUserDefaults.securityModeEnabled ? "1" : "0",
             "did": localDeviceId,
-            "pk": localIdentityPublicKeyRaw.base64EncodedString(),
+            "pk": localIdentityPrivateKey.publicKey.rawRepresentation.base64EncodedString(),
             "pv": "\(currentProtocolVersion)",
             "mpv": "\(minimumSupportedProtocolVersion)",
             "av": currentAppVersionString()

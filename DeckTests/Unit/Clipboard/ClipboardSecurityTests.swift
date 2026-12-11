@@ -75,10 +75,10 @@ struct ClipboardSecurityTests {
         }
     }
 
-    @Test("Capture commit guard rejects generation drift and paused recording (CL-07)")
-    func captureCommitGuardChecksGenerationAndPause() {
-        #expect(SensitiveContentDetector.canCommitCapture(expectedChangeCount: 10, currentChangeCount: 10, isPaused: false))
-        #expect(!SensitiveContentDetector.canCommitCapture(expectedChangeCount: 10, currentChangeCount: 11, isPaused: false))
-        #expect(!SensitiveContentDetector.canCommitCapture(expectedChangeCount: 10, currentChangeCount: 10, isPaused: true))
+    @Test("A captured snapshot cannot commit after recording pauses, even if it resumes")
+    func captureCommitGuardChecksPauseHistory() {
+        #expect(SensitiveContentDetector.canCommitCapture(pauseGeneration: 10, currentPauseGeneration: 10, isPaused: false))
+        #expect(!SensitiveContentDetector.canCommitCapture(pauseGeneration: 10, currentPauseGeneration: 11, isPaused: false))
+        #expect(!SensitiveContentDetector.canCommitCapture(pauseGeneration: 10, currentPauseGeneration: 10, isPaused: true))
     }
 }

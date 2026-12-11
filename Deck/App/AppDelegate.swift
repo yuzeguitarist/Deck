@@ -169,6 +169,7 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        LANSharingAlertController.shared.dismissPendingReceive()
         ClipboardService.shared.shutdown()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         DeckClipSocketService.shared.stop()
@@ -220,6 +221,7 @@ extension AppDelegate: NSApplicationDelegate {
         DeckDataStore.shared.finalizeTemplatesMigration = {
             TemplatePayloadStore.shared.clearPendingMigrationMarker()
         }
+        TemplateLibraryService.prepareLegacyStorageIfNeeded()
         DeckDataStore.shared.prefetchLinkMetadata = { url, includeImage in
             LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
         }

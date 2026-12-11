@@ -152,13 +152,14 @@ notarize() {
 
 verify() {
   echo "Checking the image"
-  local app="$WORK/image/Deck.app" clip
+  local app="$WORK/image/Deck.app" clip runner
+  runner="$app/Contents/Helpers/DeckPluginRunner"
   mount_image "$DMG" "$WORK/image"
   codesign --verify --deep --strict "$app"
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$VERSION" ]] ||
     fail "the app in the image is not version $VERSION"
   [[ "$(lipo -archs "$app/Contents/MacOS/Deck")" == "x86_64 arm64" ]] || fail "Deck is not universal"
-  [[ "$(lipo -archs "$app/Contents/Helpers/DeckPluginRunner")" == "x86_64 arm64" ]] || fail "DeckPluginRunner is not universal"
+  [[ "$(lipo -archs "$runner")" == "x86_64 arm64" ]] || fail "DeckPluginRunner is not universal"
   [[ "$(lipo -archs "$app/Contents/Resources/deckclip")" == "x86_64 arm64" ]] || fail "deckclip is not universal"
   clip="$("$app/Contents/Resources/deckclip" --version)"
   cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
@@ -168,13 +169,44 @@ verify() {
     echo "Signed ad hoc: Gatekeeper's checks are skipped"
   else
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app"
-    codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Helpers/DeckPluginRunner"
+    codesign --verify --test-requirement "$DEVELOPER_ID" "$runner"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Resources/deckclip"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$DMG"
     xcrun stapler validate "$DMG"
     spctl --assess --type open --context context:primary-signature --verbose "$DMG"
     spctl --assess --type execute --verbose "$app"
   fi
+  codesign -d --entitlements "$WORK/plugin-runner.entitlements" --xml "$runner" 2>/dev/null
+  python3 - "$runner" "$WORK/plugin-runner.entitlements" <<'PY'
+import json
+import plistlib
+import subprocess
+import sys
+
+with open(sys.argv[2], "rb") as file:
+    entitlements = plistlib.load(file)
+if entitlements != {
+    "com.apple.security.app-sandbox": True,
+    "com.apple.security.cs.allow-jit": True,
+}:
+    sys.exit("DeckPluginRunner has unexpected signed entitlements")
+
+request = {
+    "script": "function transform(input) { return input.toUpperCase(); }",
+    "input": "deck smoke test",
+    "allowFetch": False,
+    "timeout": 2,
+    "maxOutputLength": 100,
+}
+result = subprocess.run(
+    [sys.argv[1]], input=json.dumps(request) + "\n", text=True, capture_output=True,
+    check=True, timeout=10, cwd="/", env={},
+)
+reply = json.loads(result.stdout)
+if not (reply.get("done") and reply.get("success") and reply.get("output") == "DECK SMOKE TEST"):
+    sys.exit("DeckPluginRunner did not return the expected transform")
+print("DeckPluginRunner: signed entitlements and transform verified")
+PY
   unmount_image "$WORK/image"
   echo "Deck $VERSION with $clip: $DMG, $(du -h "$DMG" | cut -f1 | tr -d ' ')"
   shasum -a 256 "$DMG"

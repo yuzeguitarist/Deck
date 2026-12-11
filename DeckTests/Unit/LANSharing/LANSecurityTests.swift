@@ -6,6 +6,40 @@ import Testing
 
 @Suite("LAN Sharing v3 Cryptography & Archive Policy")
 struct LANSecurityTests {
+    @Test("Closing a receive prompt completes cancellation once")
+    @MainActor
+    func dismissedReceiveConfirmationCannotAcceptLater() {
+        var decisions: [Bool] = []
+        let confirmation = LANReceiveConfirmation { decisions.append($0) }
+        confirmation.finish(accepted: false)
+        confirmation.finish(accepted: true)
+        confirmation.finish(accepted: false)
+        #expect(decisions == [false])
+    }
+
+    @Test("Multipeer completes a pairing event before processing queued payloads")
+    @MainActor
+    func processesSessionEventsInOrder() async {
+        let queue = LANSessionEventQueue()
+        let (decodeStarted, started) = AsyncStream<Void>.makeStream()
+        let (decodeFinished, finished) = AsyncStream<Void>.makeStream()
+        var applied: [String] = []
+
+        queue.append {
+            started.yield(())
+            var completion = decodeFinished.makeAsyncIterator()
+            _ = await completion.next()
+            applied.append("pairing")
+        }
+        var start = decodeStarted.makeAsyncIterator()
+        _ = await start.next()
+        queue.append { applied.append("first payload") }
+        let last = queue.append { applied.append("second payload") }
+        finished.yield(())
+        await last.value
+        #expect(applied == ["pairing", "first payload", "second payload"])
+    }
+
     // MARK: - Protocol Version Gate (1.4.8+ breaks 1.4.7)
 
     @Test("LAN Sharing v3 rejects legacy 1.4.7 (v1/v2/nil) peers and accepts v3 peers")

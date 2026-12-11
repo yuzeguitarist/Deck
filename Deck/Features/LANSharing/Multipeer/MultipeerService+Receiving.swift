@@ -7,7 +7,9 @@ import os.lock
 
 extension MultipeerService: MCSessionDelegate {
     nonisolated func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
-        Task { @MainActor [weak self] in
+        let event = UncheckedSendable((session, peerID, state))
+        enqueueSessionEvent { [weak self] in
+            let (session, peerID, state) = event.value
             guard let self, self.session === session else { return }
 
             switch state {
@@ -87,30 +89,33 @@ extension MultipeerService: MCSessionDelegate {
         }
 
         inFlightIncomingData.withLock { $0 += 1 }
-        Task { @MainActor [weak self] in
-            defer { self?.inFlightIncomingData.withLock { $0 = max(0, $0 - 1) } }
-            guard let self, self.session === session else { return }
+        let event = UncheckedSendable((session, peerID))
+        enqueueSessionEvent { [weak self] in
+            guard let self else { return }
+            let (session, peerID) = event.value
+            defer { self.inFlightIncomingData.withLock { $0 -= 1 } }
+            guard self.session === session else { return }
 
+            // A preceding pairing event must apply its keys before this snapshot.
             let snapshot = self.makeIncomingSecuritySnapshot(for: peerID)
             UnfinishedWork.begin()
-            Self.decodeIncomingPayloadAsync(data: data, snapshot: snapshot, peerID: peerID, service: self)
+            defer { UnfinishedWork.end() }
+            let replayTracker = self.replayTracker
+            let decoded = await withCheckedContinuation { continuation in
+                self.payloadQueue.async {
+                    continuation.resume(returning: Self.decodeIncomingPayload(data: data, snapshot: snapshot, replayTracker: replayTracker))
+                }
+            }
+            guard self.session === session else { return }
+            self.deliverDecodedIncoming(decoded, snapshot: snapshot, from: peerID)
         }
     }
 
-    private nonisolated static func decodeIncomingPayloadAsync(
-        data: Data,
-        snapshot: IncomingSecuritySnapshot,
-        peerID: MCPeerID,
-        service: MultipeerService
-    ) {
-        let peerBox = UncheckedSendable(peerID)
-        let replayTracker = service.replayTracker
-        service.payloadQueue.async { [weak service, peerBox] in
-            let decoded = Self.decodeIncomingPayload(data: data, snapshot: snapshot, replayTracker: replayTracker)
-            Task { @MainActor [weak service, peerBox] in
-                service?.deliverDecodedIncoming(decoded, snapshot: snapshot, from: peerBox.value)
-                UnfinishedWork.end()
-            }
+    private nonisolated func enqueueSessionEvent(_ handle: @escaping @MainActor @Sendable () async -> Void) {
+        // MCSession calls its delegate on a serial queue. Submit to one main-queue consumer
+        // in that order and finish decoding and applying each event before dequeuing the next.
+        DispatchQueue.main.async { [weak self] in
+            self?.incomingSessionEvents.append(handle)
         }
     }
 
@@ -729,8 +734,15 @@ extension MultipeerService: MCSessionDelegate {
         }
         let claimedURLSnapshot = claimedURL
 
-        Task { @MainActor [weak self] in
-            guard let self, self.session === session else { return }
+        let event = UncheckedSendable((session, peerID))
+        enqueueSessionEvent { [weak self] in
+            let (session, peerID) = event.value
+            guard let self, self.session === session else {
+                if let claimedURLSnapshot {
+                    try? LANFileArchiver.cleanupTempArtifact(at: claimedURLSnapshot)
+                }
+                return
+            }
             let key = self.resourceManifestKey(peerID: peerID, transferId: resourceName)
 
             if let error {

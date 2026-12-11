@@ -24,7 +24,10 @@ extension DeckSQLManager {
             await log.error("Database not initialized for encryption migration")
             return false
         }
-        guard let migrationKey = SecurityService.shared.getOrCreateEncryptionKey() else {
+        let key = DeckUserDefaults.securityModeEnabled
+            ? SecurityService.shared.existingEncryptionKey()
+            : SecurityService.shared.getOrCreateEncryptionKey()
+        guard let migrationKey = key else {
             notifyEncryptionFailureIfNeeded()
             await log.error("Encryption migration failed: encryption key unavailable")
             return false
@@ -666,6 +669,157 @@ extension DeckSQLManager {
         } catch {
             log.error("Embedding encryption migration batch failed: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// Runs on the restore staging file. No read or write uses the live history connection.
+    nonisolated func prepareEncryptedRecoveryBackup(
+        at databaseURL: URL,
+        sourceBlobs: URL,
+        stagedBlobs: URL,
+        liveBlobs: URL,
+        using key: SymmetricKey
+    ) throws {
+        let db = try Connection(databaseURL.path)
+        guard try db.scalar("PRAGMA journal_mode = DELETE") as? String == "delete" else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try db.run("PRAGMA secure_delete = ON")
+        try db.run("PRAGMA temp_store = MEMORY")
+        try SQLiteIntegrity.dropDerivedObjects(db.handle) {
+            $0 == "ClipboardHistory_fts" || $0.hasPrefix("ClipboardHistory_fts_") || $0.hasPrefix(vecTableBaseName)
+        }
+
+        let history = Table("ClipboardHistory")
+        let columns = Set(try SQLiteIntegrity.strings(db.handle, "SELECT name FROM pragma_table_info('ClipboardHistory')"))
+        let hasEncryptionFlag = columns.contains("is_encrypted")
+        // Backups before these columns were introduced get the same defaults as a normal schema upgrade.
+        for (name, type) in [
+            ("source_anchor", "TEXT"), ("custom_title", "TEXT"), ("clipboard_representations", "BLOB"),
+            ("blob_path", "TEXT"), ("is_encrypted", "INTEGER NOT NULL DEFAULT 0")
+        ] where !columns.contains(name) {
+            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN \(name) \(type)")
+        }
+
+        var rewrittenPayloads = false
+        let rowQuery = history.select(
+            Col.id, Col.data, Col.previewData, Col.searchText, Col.appName,
+            Col.customTitle, Col.sourceAnchor, Col.isEncrypted, Col.clipboardRepresentations
+        )
+        var lastId: Int64 = 0
+        while true {
+            let rows = Array(try db.prepare(rowQuery.filter(Col.id > lastId).order(Col.id.asc).limit(100)))
+            guard let lastRow = rows.last else { break }
+            var plaintext: [Row] = []
+            for row in rows {
+                let id = try row.get(Col.id)
+                let marked = try row.get(Col.isEncrypted)
+                if marked || !hasEncryptionFlag {
+                    if try recoveredRowAuthenticates(row, required: marked, using: key) {
+                        if !marked {
+                            try db.run(history.filter(Col.id == id).update(Col.isEncrypted <- true))
+                        }
+                        continue
+                    }
+                }
+                plaintext.append(row)
+            }
+            if !plaintext.isEmpty {
+                guard migrateEncryptionBatch(plaintext, encrypt: true, using: key, db: db) != nil else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                rewrittenPayloads = true
+            }
+            lastId = try lastRow.get(Col.id)
+        }
+
+        if try db.scalar("SELECT 1 FROM sqlite_schema WHERE name = 'ClipboardHistory_embedding'") != nil {
+            let embeddings = Table("ClipboardHistory_embedding")
+            var lastEmbeddingId: Int64 = 0
+            while true {
+                let rows = Array(try db.prepare(
+                    embeddings.select(EmbeddingCol.id, EmbeddingCol.textHash, EmbeddingCol.embedding)
+                        .filter(EmbeddingCol.id > lastEmbeddingId).order(EmbeddingCol.id.asc).limit(200)
+                ))
+                guard let lastRow = rows.last else { break }
+                for row in rows {
+                    let hash = try row.get(EmbeddingCol.textHash)
+                    if hash.hasPrefix(Self.encryptedTextHashPrefix) {
+                        guard Self.decodeStoredTextHash(hash, key: key) != nil,
+                              SecurityService.decryptWithKeySilently(try row.get(EmbeddingCol.embedding), using: key) != nil else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                    }
+                }
+                guard let changed = migrateEmbeddingEncryptionBatch(rows, encrypt: true, using: key, table: embeddings, db: db) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                rewrittenPayloads = rewrittenPayloads || !changed.isEmpty
+                lastEmbeddingId = try lastRow.get(EmbeddingCol.id)
+            }
+        }
+
+        try stageEncryptedRecoveryBlobs(db: db, history: history, from: sourceBlobs, to: stagedBlobs, liveBlobs: liveBlobs, using: key)
+        // Reclaim free pages that may still hold legacy plaintext, after the last rewrite.
+        if rewrittenPayloads {
+            try db.run("VACUUM")
+        }
+    }
+
+    private nonisolated func recoveredRowAuthenticates(_ row: Row, required: Bool, using key: SymmetricKey) throws -> Bool {
+        let binary = try [row.get(Col.data), row.get(Col.previewData), row.get(Col.clipboardRepresentations)]
+        let text = try [
+            row.get(Col.searchText), row.get(Col.appName), row.get(Col.customTitle), row.get(Col.sourceAnchor)
+        ]
+        let binaryChecks = binary.compactMap { $0 }.filter { !$0.isEmpty }.map {
+            SecurityService.decryptWithKeySilently($0, using: key) != nil
+        }
+        let textChecks = text.compactMap { $0 }.filter { !$0.isEmpty }.map {
+            decryptStringForMigration($0, using: key) != nil
+        }
+        let checks = binaryChecks + textChecks
+        if !required && !checks.contains(true) { return false }
+        guard !checks.contains(false) else { throw CocoaError(.fileReadCorruptFile) }
+        return true
+    }
+
+    private nonisolated func stageEncryptedRecoveryBlobs(
+        db: Connection, history: Table, from source: URL, to staging: URL, liveBlobs: URL, using key: SymmetricKey
+    ) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let paths = Array(try db.prepare(history.select(distinct: Col.blobPath).filter(Col.blobPath != nil)))
+        var outputSources: [String: String] = [:]
+        for row in paths {
+            guard let path = try row.get(Col.blobPath), !path.isEmpty else { continue }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            let encrypted = name.hasSuffix(".enc")
+            let outputName = encrypted ? name : name + ".enc"
+            if let previous = outputSources[outputName] {
+                guard previous == name else { throw CocoaError(.fileReadCorruptFile) }
+            } else {
+                let input = source.appendingPathComponent(name)
+                let values = try input.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
+                let bytes = try Data(contentsOf: input, options: .mappedIfSafe)
+                let output = staging.appendingPathComponent(outputName)
+                if encrypted {
+                    guard SecurityService.decryptWithKeySilently(bytes, using: key) != nil else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    try fm.copyItem(at: input, to: output)
+                } else {
+                    guard let ciphertext = SecurityService.encryptWithKey(bytes, using: key) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try ciphertext.write(to: output, options: .atomic)
+                }
+                outputSources[outputName] = name
+            }
+            let livePath = liveBlobs.appendingPathComponent(outputName).path
+            if livePath != path {
+                try db.run(history.filter(Col.blobPath == path).update(Col.blobPath <- livePath))
+            }
         }
     }
 

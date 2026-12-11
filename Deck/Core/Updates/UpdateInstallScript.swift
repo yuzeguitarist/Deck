@@ -9,6 +9,13 @@ enum UpdateInstallScript {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    static func isInstallInProgress(in workDir: URL) -> Bool {
+        let fileManager = FileManager.default
+        return fileManager.fileExists(atPath: workDir.appendingPathComponent("started").path)
+            && !fileManager.fileExists(atPath: workDir.appendingPathComponent("done").path)
+            && !fileManager.fileExists(atPath: workDir.appendingPathComponent("failed").path)
+    }
+
     static func render(expectedVersion: String) -> String {
         let quotedRequirement = shellQuote(UpdateSignature.codesignRequirement)
         let quotedExpectedVersion = shellQuote(expectedVersion)
@@ -144,12 +151,6 @@ enum UpdateInstallScript {
           wait_for_old_app_exit
         fi
 
-        if [[ ! -d "$STAGED_APP" ]]; then
-          echo "[DeckUpdate] ERROR: staged app not found"
-          /usr/bin/touch "$FAILED_MARK" || true
-          exit 2
-        fi
-
         NEW_TMP="$DEST_DIR/.${APP_NAME}.new.$(/usr/bin/uuidgen)"
         BACKUP="$DEST_DIR/.${APP_NAME}.old.$(/usr/bin/uuidgen)"
         SWAPPED=0
@@ -268,7 +269,7 @@ enum UpdateInstallScript {
         }
 
         cleanup_on_error() {
-          EXIT_CODE="$?"
+          EXIT_CODE="$1"
           echo "[DeckUpdate] ERROR: install failed (code=$EXIT_CODE), attempting rollback..."
           if [[ -d "$BACKUP" ]]; then
             if [[ "$SWAPPED" == "1" && -d "$DEST_APP" ]]; then
@@ -287,7 +288,12 @@ enum UpdateInstallScript {
           echo "[DeckUpdate] rollback done"
           exit "$EXIT_CODE"
         }
-        trap cleanup_on_error ERR
+        trap 'cleanup_on_error "$?"' ERR
+
+        if [[ ! -d "$STAGED_APP" ]]; then
+          echo "[DeckUpdate] ERROR: staged app not found"
+          cleanup_on_error 2
+        fi
 
         echo "[DeckUpdate] copying to temp: $NEW_TMP"
         /usr/bin/ditto "$STAGED_APP" "$NEW_TMP"
@@ -297,16 +303,16 @@ enum UpdateInstallScript {
         ACTUAL_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$NEW_TMP/Contents/Info.plist")"
         if [[ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
           echo "[DeckUpdate] ERROR: pre-swap version mismatch (expected=$EXPECTED_VERSION actual=$ACTUAL_VERSION)"
-          exit 3
+          cleanup_on_error 3
         fi
         EXEC_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$NEW_TMP/Contents/Info.plist")"
         if [[ -z "$EXEC_NAME" || "$EXEC_NAME" == *"/"* || "$EXEC_NAME" == "." || "$EXEC_NAME" == ".." ]]; then
           echo "[DeckUpdate] ERROR: invalid CFBundleExecutable in verified bundle: $EXEC_NAME"
-          exit 4
+          cleanup_on_error 4
         fi
         if [[ ! -x "$NEW_TMP/Contents/MacOS/$EXEC_NAME" ]]; then
           echo "[DeckUpdate] ERROR: bundle executable not found or not executable: $EXEC_NAME"
-          exit 4
+          cleanup_on_error 4
         fi
 
         echo "[DeckUpdate] clear quarantine (temp)"
