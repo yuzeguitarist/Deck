@@ -108,11 +108,13 @@ jobs:
               '',
               ...changed.map(path => `- \`${path === 'legal' ? 'legal/' : path}\``),
             ].join('\n');
-            const comments = await github.paginate(github.rest.issues.listComments, {
+            const getComments = () => github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
             });
+            const comments = await getComments();
+            const isBot = comment => comment.user?.login === 'github-actions[bot]';
             const reminders = comments.filter(comment =>
-              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
+              isBot(comment) && comment.body?.startsWith(marker)
             );
             const reminder = protectedChange && reminders.find(comment => comment.body === request);
             const isApproval = comment =>
@@ -121,36 +123,36 @@ jobs:
               comment.created_at > reminder.created_at;
             const approval = reminder && comments.find(isApproval);
 
-            // GitHub can return a cached test merge from before the latest base update.
-            // A status on the PR head could be reused by an unrelated PR or direct push.
-            const getMerge = async candidate => {
-              if (!sameRevision(candidate) || !candidate.mergeable || !candidate.merge_commit_sha ||
-                  candidate.merge_commit_sha === pr.head.sha || candidate.merge_commit_sha === base) return;
-              const { data: commit } = await github.rest.git.getCommit({ ...repo, commit_sha: candidate.merge_commit_sha });
-              if (commit.parents.length === 2 && commit.parents[0].sha === base &&
-                  commit.parents[1].sha === pr.head.sha) return candidate.merge_commit_sha;
-            };
-            const publish = async (sha, state, description, targetUrl) => {
+            const publish = async (state, description, targetUrl) => {
+              const sha = pr.head.sha;
               const statusContext = 'Legal document approval';
-              const { data: combined } = await github.rest.repos.getCombinedStatusForRef({ ...repo, ref: sha });
-              const previous = combined.statuses.find(status => status.context === statusContext);
+              const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ ...repo, ref: sha, per_page: 100 });
+              const previous = statuses.find(status => status.context === statusContext);
               if (previous?.creator?.login === 'github-actions[bot]' && previous.state === state &&
                   previous.description === description && previous.target_url === targetUrl) return;
               const [latest, currentBase] = await Promise.all([getPull(), getBase()]);
-              if (!sameRevision(latest) || latest.merge_commit_sha !== sha || currentBase !== base) return;
+              if (!sameRevision(latest) || currentBase !== base) return;
               await github.rest.repos.createCommitStatus({
                 ...repo, sha, context: statusContext, state, description, target_url: targetUrl,
               });
             };
-            const waiting = protectedChange && !approval;
-            const mergeBeforeUpdate = waiting ? await getMerge(current) : undefined;
-            if (mergeBeforeUpdate) {
-              await publish(mergeBeforeUpdate, 'pending', 'Waiting for the repository owner to approve on the PR',
-                reminder?.html_url ?? current.html_url);
+            const waitingForOwner = 'Waiting for the repository owner to approve on the PR';
+            if (protectedChange && !approval) await publish('pending', waitingForOwner, reminder?.html_url ?? current.html_url);
+
+            const [beforeAnnotation, currentBase] = await Promise.all([getPull(), getBase()]);
+            if (!sameRevision(beforeAnnotation) || currentBase !== base) return;
+            let prompt = reminder;
+            if (protectedChange && !prompt) {
+              ({ data: prompt } = await github.rest.issues.createComment({ ...repo, issue_number: number, body: request }));
+            }
+            for (const oldReminder of reminders) {
+              if (oldReminder.id !== prompt?.id) {
+                await github.rest.issues.deleteComment({ ...repo, comment_id: oldReminder.id });
+              }
             }
 
-            const [latest, currentBase] = await Promise.all([getPull(), getBase()]);
-            if (!sameRevision(latest) || currentBase !== base) return;
+            const latest = await getPull();
+            if (!sameRevision(latest)) return;
             const title = latest.title.replace(/(?: \[LEGAL DOCUMENT CHANGES\])+$/, '');
             const originalBody = latest.body ?? '';
             const prefix = `${banner}\n\n`;
@@ -167,35 +169,28 @@ jobs:
             } else if (!protectedChange && hasLabel) {
               await github.rest.issues.removeLabel({ ...repo, issue_number: number, name: label });
             }
-            let prompt = reminder;
-            if (protectedChange && !prompt) {
-              ({ data: prompt } = await github.rest.issues.createComment({ ...repo, issue_number: number, body: request }));
-            }
-            for (const oldReminder of reminders) {
-              if (oldReminder.id !== prompt?.id) {
-                await github.rest.issues.deleteComment({ ...repo, comment_id: oldReminder.id });
-              }
-            }
-
-            let candidate = await getPull();
-            let merge = await getMerge(candidate);
-            for (let attempt = 0; !merge && candidate.mergeable !== false && attempt < 5; attempt++) {
-              if (!sameRevision(candidate)) return;
-              await new Promise(resolve => setTimeout(resolve, 2000));
-              candidate = await getPull();
-              merge = await getMerge(candidate);
-            }
-            if (!merge) {
-              core.notice('GitHub has no current merge commit for this pull request. The required status stays unavailable.');
+            if (comparison.merge_base_commit.sha !== base) {
+              await publish('pending', 'Update this pull request branch with main', current.html_url);
               return;
             }
-            // Re-read the approval after metadata changes and merge computation.
-            const confirmedApproval = approval && (await github.paginate(github.rest.issues.listComments, {
-              ...repo, issue_number: number, per_page: 100,
-            })).find(isApproval);
-            if (protectedChange && !confirmedApproval) {
-              await publish(merge, 'pending', 'Waiting for the repository owner to approve on the PR', prompt.html_url);
-            } else {
-              await publish(merge, 'success', confirmedApproval ? 'Approved by the repository owner' : 'No protected files changed',
-                confirmedApproval?.html_url ?? current.html_url);
+            if (!protectedChange) {
+              await publish('success', 'No protected files changed', current.html_url);
+              return;
             }
+
+            // GitHub requires the status on the head commit, where it is shared by PRs with that head.
+            if (approval) {
+              const openPulls = await github.paginate(github.rest.pulls.list, { ...repo, state: 'open', base: 'main', per_page: 100 });
+              if (openPulls.some(other => other.number !== number && other.head.sha === pr.head.sha)) {
+                await publish('pending', 'Open PRs share this commit; give each PR a distinct head', current.html_url);
+                return;
+              }
+              const refreshedComments = await getComments();
+              const confirmedApproval = refreshedComments.some(comment => comment.id === reminder.id &&
+                isBot(comment) && comment.body === request) && refreshedComments.find(isApproval);
+              if (confirmedApproval) {
+                await publish('success', 'Approved by the repository owner', confirmedApproval.html_url);
+                return;
+              }
+            }
+            await publish('pending', waitingForOwner, prompt.html_url);
