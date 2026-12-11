@@ -6,9 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION=1.8.0
-SHA256=28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
+SHA256=f2f243b0a8207e164e7291ef14d0c1fae7be9c7ff00f3b613a72fc407ac4e22a
 CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
-JAR="$CACHE/tla2tools-$VERSION.jar"
+JAR="$CACHE/tla2tools-$VERSION-$SHA256.jar"
 
 if [ -n "${CI:-}" ]; then
     WORKERS=auto
