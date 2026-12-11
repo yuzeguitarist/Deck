@@ -6,7 +6,6 @@ synchronized groups: a file added under `Deck/` is part of the app target.
 | Folder | Contents |
 |---|---|
 | `Deck/` | The app. Everything in it ships in `Deck.app`. |
-| `DeckPluginRunner/` | App-Sandboxed JavaScriptCore helper embedded at `Deck.app/Contents/Helpers/DeckPluginRunner` for running script plugins without file or network access. |
 | `DeckTests/` | App tests. `Unit/` is the `DeckTests` target. `Integration/` runs app sources against stand-in providers and agents, and `deckclip` against the app. |
 | `Config/` | Info.plist, build settings and bridging headers |
 | `DeckSync/` | Swift package with the [sync engine](#sync) that all Decks share: documents, replica, encryption, iCloud, the local network and Bluetooth |
