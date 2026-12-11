@@ -50,7 +50,7 @@ import SQLite3
 
 final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated static let shared = DeckSQLManager()
-    static var isInitialized = false
+    nonisolated(unsafe) static var isInitialized = false
     nonisolated static let initLock = NSLock()
 
     // MARK: - Thread Safety
@@ -128,12 +128,13 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     // not on MainActor under Swift 6 default actor isolation.
     nonisolated(unsafe) var supportsUniqueIdUpsert: Bool = true
     nonisolated(unsafe) var upsertClipboardHistoryStatement: OpaquePointer?
+    // Access confined to `dbReadQueue`. Finalized before `readerDb` is closed or replaced.
+    nonisolated(unsafe) var readerReadPreviewDataStatement: OpaquePointer?
     nonisolated static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     /// Inline-data threshold in list mode (keep in sync with `rowToClipboardItem(loadFullData: false)`)
     private nonisolated static let listInlineBytesForNonImage = 32 * 1024
     private nonisolated static let listInlineBytesForFile = 256 * 1024
-    private nonisolated static let listInlineBytesForImageWithoutPreview = 256 * 1024
 
     /// Bounded SQLite page cache budgets (in KiB). Reads lean on mmap; keeping the heap
     /// page cache compact prevents multi-megabyte idle dirty memory while retaining hot B-tree pages.
@@ -141,15 +142,15 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated static let readerCacheSizeKB = 512
 
     /// `data` projection in list mode (allocated once; reused on every list query and row decode):
-    /// - large payloads return an empty BLOB (X'') so they are not materialized into Swift Data
-    /// - images prefer preview_data only
+    /// - large payloads and all non-fileURL image rows return an empty BLOB (X'') so list
+    ///   pagination keeps `DeckDataStore.items` strictly metadata-only and hydrates images
+    ///   on demand for visible cards via `readPreviewData(forItemId:)` / `fetchHistoryImageData`.
     nonisolated static let listModeProjectedDataExpr = Expression<Data>(literal: """
         CASE
             WHEN blob_path IS NOT NULL THEN X''
-            WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' AND preview_data IS NOT NULL AND length(preview_data) > 0 THEN X''
+            WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' THEN X''
             WHEN item_type = 'file' AND content_length > \(listInlineBytesForFile) THEN X''
             WHEN item_type != 'file' AND item_type != 'image' AND content_length > \(listInlineBytesForNonImage) THEN X''
-            WHEN item_type = 'image' AND (preview_data IS NULL OR length(preview_data) = 0) AND content_length > \(listInlineBytesForImageWithoutPreview) THEN X''
             ELSE data
         END AS data
         """)
@@ -202,18 +203,18 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Minimum query length for trigram FTS5 (shorter queries skip FTS5)
     let ftsTrigramMinQueryLength = 3
     
-    let backupFileName = "Deck.sqlite3.bak"
+    nonisolated let backupFileName = "Deck.sqlite3.bak"
     
     nonisolated let backupInterval: TimeInterval = 24 * 60 * 60
     
     /// Time of last init failure, for retry backoff
-    var lastInitFailureAt: Date?
+    nonisolated(unsafe) var lastInitFailureAt: Date?
     /// Init retry backoff in seconds
-    let initRetryBackoff: TimeInterval = 60
+    nonisolated let initRetryBackoff: TimeInterval = 60
 
     /// Startup integrity check interval (default: 24 hours).
-    let integrityCheckInterval: TimeInterval = 24 * 60 * 60
-    let integrityCheckLastRunKey = "com.deck.sqlite.integrityCheck.lastRun"
+    nonisolated let integrityCheckInterval: TimeInterval = 24 * 60 * 60
+    nonisolated let integrityCheckLastRunKey = "com.deck.sqlite.integrityCheck.lastRun"
     // MARK: - Vector Index (sqlite-vec)
     
     /// Base vec table name; the actual name gets a dimension suffix (e.g. _384, _1024)
@@ -256,6 +257,18 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     /// Guards the semantic backfill flag and cursor
     nonisolated let semanticEmbeddingBackfillStateQueue = DispatchQueue(label: "com.deck.semantic.backfill.state")
+
+    /// Pause gate preventing multi-thread `NLEmbedding` (`libBNNS`) backfill from competing with
+    /// interactive UI while the panel is presenting or open.
+    nonisolated struct EmbeddingBackfillPauseState {
+        var paused = false
+        var pendingResume = false
+        var resumeTask: Task<Void, Never>?
+    }
+    nonisolated let embeddingBackfillPauseLock = OSAllocatedUnfairLock(initialState: EmbeddingBackfillPauseState())
+    nonisolated var isEmbeddingBackfillPaused: Bool {
+        embeddingBackfillPauseLock.withLock { $0.paused }
+    }
 
     // Writer queue only. A complete scan applies to one connection and one database version.
     nonisolated(unsafe) var completedSemanticBackfillCheck: (connection: WeakWriterConnection, version: UInt32)?
@@ -376,6 +389,9 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     deinit {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        syncOnDBReadQueue {
+            finalizeReaderCachedStatements()
+        }
         syncOnDBQueue {
             finalizeCachedStatements()
         }

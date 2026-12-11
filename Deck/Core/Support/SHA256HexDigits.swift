@@ -49,6 +49,9 @@ nonisolated enum SHA256HexDigits {
             guard let dst = out.baseAddress else { return 0 }
             digest.withUnsafeBytes { raw in
                 guard let src = raw.baseAddress else { return }
+                #if DECK_NEON_KERNELS
+                deck_sha256_hex_32_neon(src.assumingMemoryBound(to: UInt8.self), dst)
+                #else
                 let maskLo = SIMD16<UInt8>(repeating: 0x0F)
 
                 let v0 = src.loadUnaligned(as: SIMD16<UInt8>.self)
@@ -61,6 +64,7 @@ nonisolated enum SHA256HexDigits {
 
                 writeInterleaved16(hi: hi0, lo: lo0, to: dst)
                 writeInterleaved16(hi: hi1, lo: lo1, to: dst + 32)
+                #endif
             }
             return SHA256.byteCount * 2
         }

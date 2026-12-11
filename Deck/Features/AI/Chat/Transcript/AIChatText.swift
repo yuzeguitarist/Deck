@@ -58,6 +58,26 @@ final class AIChatText {
         let settledBlocks = stream.blocks
         let tailBlocks = stream.tail(isUnfinished: !isFinished)
         let totalBlocks = settledBlocks.count + tailBlocks.count
+
+        // Fast path: only the last existing section mutated in place with identical block bounds.
+        if let lastIndex = sections.indices.last,
+           settled == settledBlocks.count,
+           sections[lastIndex].id <= settled,
+           sections[lastIndex].end == totalBlocks,
+           sections[lastIndex].id < totalBlocks {
+            let old = sections[lastIndex]
+            let updatedLast = section(
+                from: old.id,
+                settledBlocks: settledBlocks,
+                tailBlocks: tailBlocks,
+                totalCount: totalBlocks,
+                reusing: old
+            )
+            if updatedLast.end == old.end && Self.isSame(old.content, updatedLast.content) {
+                return
+            }
+        }
+
         // The section that holds the first block that may have changed, or that new ones may join.
         let first = sections.firstIndex { $0.end > settled } ?? max(0, sections.count - 1)
         var start = first < sections.count ? sections[first].id : 0

@@ -23,6 +23,10 @@ final class ProcessRenewal {
     static let universalUnrecordedArgument = "--universal-unrecorded"
     /// Names the hand-over, for the count it leaves and for the mark of a hand-over that did not happen.
     nonisolated static let tokenArgument = "--renewal"
+    /// Unix domain control socket exposed by pure-C `DeckAgent` daemon (ProcessSplitHandover.tla).
+    nonisolated static let agentSocketArgument = "--agent-socket"
+    /// Requests the main clipboard panel to open immediately after launch (e.g. when spawned by `DeckAgent` hotkey).
+    static let openPanelArgument = "--open-panel"
 
     /// A renewal is worth it above the memory of a fresh start by this much.
     private static let headroom: UInt64 = 24 << 20
@@ -381,5 +385,127 @@ final class ProcessRenewal {
 
     private static func secondsSinceInput() -> TimeInterval {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+
+    // MARK: - Pure-C DeckAgent Handover (ProcessSplitHandover.tla)
+
+    private nonisolated static let agentCommitQueue = DispatchQueue(label: "com.deck.agent.handover", qos: .utility)
+    private static var hasAcquiredAgentLease = false
+    private static var hasReleasedAgentLease = false
+
+    nonisolated static var agentSocketPath: String? {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: agentSocketArgument),
+              index + 1 < arguments.count else { return nil }
+        let path = arguments[index + 1]
+        return path.isEmpty ? nil : path
+    }
+
+    static var shouldOpenPanelOnLaunch: Bool {
+        CommandLine.arguments.contains(openPanelArgument)
+    }
+
+    /// Resolves the embedded pure-C `DeckAgent` helper executable inside `Contents/Helpers/DeckAgent`.
+    static var bundledAgentURL: URL? {
+        let fm = FileManager.default
+        let helpersURL = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Helpers/DeckAgent", isDirectory: false)
+        if fm.isExecutableFile(atPath: helpersURL.path) {
+            return helpersURL
+        }
+        if let executableDir = Bundle.main.executableURL?.deletingLastPathComponent() {
+            let sibling = executableDir.appendingPathComponent("DeckAgent", isDirectory: false)
+            if fm.isExecutableFile(atPath: sibling.path) {
+                return sibling
+            }
+        }
+        return nil
+    }
+
+    /// Acquires exclusive clipboard + hotkey ownership from `DeckAgent` (`HandoverAgentToUI`).
+    /// Returns the agent's exact `handoffGen` watermark so `Deck` reconciles any gap with zero loss or duplicates.
+    static func acquireAgentLease() -> Int? {
+        guard let path = agentSocketPath else { return nil }
+        guard let reply = sendAgentCommand("ACQUIRE_LEASE \(getpid())\n", to: path),
+              reply.hasPrefix("LEASE_GRANTED ") else {
+            return nil
+        }
+        let token = reply.dropFirst("LEASE_GRANTED ".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let handoffGen = Int(token) else { return nil }
+        hasAcquiredAgentLease = true
+        hasReleasedAgentLease = false
+        return handoffGen
+    }
+
+    /// Durably advances `DeckAgentWatermark.committed_gen` in SQLite WAL (`UIFinishCapture`).
+    nonisolated static func notifyAgentCommitted(changeCount: Int) {
+        guard let path = agentSocketPath else { return }
+        agentCommitQueue.async {
+            _ = sendAgentCommand("COMMIT \(changeCount)\n", to: path)
+        }
+    }
+
+    /// Hands exclusive clipboard + hotkey ownership back to `DeckAgent` (`UIStartHandBack` / `AgentCompleteHandBack`).
+    @discardableResult
+    static func releaseAgentLeaseIfNeeded(changeCount: Int) -> Bool {
+        guard hasAcquiredAgentLease, !hasReleasedAgentLease, let path = agentSocketPath else { return false }
+        hasReleasedAgentLease = true
+        guard let reply = sendAgentCommand("RELEASE_LEASE \(changeCount)\n", to: path) else { return false }
+        return reply.hasPrefix("LEASE_RELEASED ")
+    }
+
+    private nonisolated static func sendAgentCommand(_ command: String, to socketPath: String) -> String? {
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+
+        var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
+        withUnsafePointer(to: &timeout) { ptr in
+            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8)
+        let maxPathLen = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count < maxPathLen else { return nil }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.initializeMemory(as: UInt8.self, repeating: 0)
+            for (index, byte) in pathBytes.enumerated() {
+                raw[index] = byte
+            }
+        }
+
+        let connectRC = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard connectRC == 0 else { return nil }
+
+        let sendOK = command.withCString { cstr -> Bool in
+            let total = strlen(cstr)
+            var offset = 0
+            while offset < total {
+                let written = Darwin.write(fd, cstr.advanced(by: offset), total - offset)
+                if written < 0, errno == EINTR { continue }
+                guard written > 0 else { return false }
+                offset += written
+            }
+            return true
+        }
+        guard sendOK else { return nil }
+
+        var buffer = [CChar](repeating: 0, count: 256)
+        let count = buffer.withUnsafeMutableBufferPointer { buf -> Int in
+            guard let base = buf.baseAddress else { return -1 }
+            return Darwin.read(fd, base, buf.count - 1)
+        }
+        guard count > 0 else { return nil }
+        buffer[count] = 0
+        return buffer.withUnsafeBufferPointer { buf in
+            buf.baseAddress.map { String(cString: $0) }
+        }
     }
 }

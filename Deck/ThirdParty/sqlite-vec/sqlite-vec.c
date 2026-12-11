@@ -230,11 +230,43 @@ static f32 l2_sqr_float_neon(const void *pVect1v, const void *pVect2v,
   return sqrt(sum_scalar);
 }
 
-// 4-row-batched ARM64 NEON L2 kernel matching l2_sqr_float_neon's exact per-row
+// Exact O(1) inverse-sqrt boundaries for deferred-sqrt L2^2 pruning.
+// Holds for all non-NaN d2 >= 0:
+//   sqrtf(d2) <= d  <=>  d2 <= l2_sq_max_for_sqrt_le(d)
+//   sqrtf(d2) <  d  <=>  d2 <= l2_sq_max_for_sqrt_lt(d)
+static inline f32 l2_sq_max_for_sqrt_le(f32 d) {
+  if (isnan(d)) return d;
+  if (d < 0.0f) return -INFINITY;
+  if (d == 0.0f) return 0.0f;
+  if (isinf(d)) return INFINITY;
+  double dd = (double)d;
+  double hi = dd * dd;
+  f32 f = (hi >= (double)INFINITY) ? INFINITY : (f32)hi;
+  while (f > 0.0f && sqrtf(f) > d) {
+    f = nextafterf(f, 0.0f);
+  }
+  while (!isinf(f)) {
+    f32 nxt = nextafterf(f, INFINITY);
+    if (sqrtf(nxt) <= d) {
+      f = nxt;
+    } else {
+      break;
+    }
+  }
+  return f;
+}
+
+static inline f32 l2_sq_max_for_sqrt_lt(f32 d) {
+  if (isnan(d)) return d;
+  if (d <= 0.0f) return -INFINITY;
+  return l2_sq_max_for_sqrt_le(nextafterf(d, 0.0f));
+}
+
+// 4-row-batched ARM64 NEON L2^2 kernel matching l2_sqr_float_neon's exact per-row
 // 4-accumulator FMA and pairwise horizontal reduction order (0-ULP float.hex() parity).
-static inline void l2_4x_float_neon(const f32 *r0, const f32 *r1, const f32 *r2,
-                                    const f32 *r3, const f32 *query,
-                                    size_t dims, f32 out_dist[4]) {
+static inline float32x4_t l2_sq_4x_vec_neon(const f32 *r0, const f32 *r1,
+                                            const f32 *r2, const f32 *r3,
+                                            const f32 *query, size_t dims) {
   const size_t n16 = dims & ~(size_t)15u;
 
   float32x4_t s0_0 = vdupq_n_f32(0.0f), s0_1 = vdupq_n_f32(0.0f),
@@ -313,7 +345,13 @@ static inline void l2_4x_float_neon(const f32 *r0, const f32 *r1, const f32 *r2,
     sums = vld1q_f32(tmp);
   }
 
-  vst1q_f32(out_dist, vsqrtq_f32(sums));
+  return sums;
+}
+
+static inline void l2_4x_float_neon(const f32 *r0, const f32 *r1, const f32 *r2,
+                                    const f32 *r3, const f32 *query,
+                                    size_t dims, f32 out_dist[4]) {
+  vst1q_f32(out_dist, vsqrtq_f32(l2_sq_4x_vec_neon(r0, r1, r2, r3, query, dims)));
 }
 
 static inline double vec_norm_f32_neon(const f32 *q, size_t dims) {
@@ -383,57 +421,54 @@ static inline f32 cosine_1x_float_neon(const f32 *a, const f32 *b,
   return (f32)(1.0 - ((double)dot / (sqrt((double)aMag) * sqrt((double)bMag))));
 }
 
-static inline void cosine_4x_float_neon(const f32 *r0, const f32 *r1,
-                                        const f32 *r2, const f32 *r3,
+// 2-row-batched 4-accumulator ARM64 NEON cosine kernel (16 accumulators + 4
+// query regs = 20/32 NEON regs, zero spills) matching cosine_1x_float_neon's
+// exact 4-accumulator FMA and reduction order (0-ULP parity).
+static inline void cosine_2x_float_neon(const f32 *r0, const f32 *r1,
                                         const f32 *query, size_t dims,
-                                        double q_norm, f32 out_dist[4]) {
-  size_t n8 = dims & ~(size_t)7u;
-  float32x4_t d0_a = vdupq_n_f32(0.0f), d0_b = vdupq_n_f32(0.0f),
-              m0_a = vdupq_n_f32(0.0f), m0_b = vdupq_n_f32(0.0f);
-  float32x4_t d1_a = vdupq_n_f32(0.0f), d1_b = vdupq_n_f32(0.0f),
-              m1_a = vdupq_n_f32(0.0f), m1_b = vdupq_n_f32(0.0f);
-  float32x4_t d2_a = vdupq_n_f32(0.0f), d2_b = vdupq_n_f32(0.0f),
-              m2_a = vdupq_n_f32(0.0f), m2_b = vdupq_n_f32(0.0f);
-  float32x4_t d3_a = vdupq_n_f32(0.0f), d3_b = vdupq_n_f32(0.0f),
-              m3_a = vdupq_n_f32(0.0f), m3_b = vdupq_n_f32(0.0f);
+                                        double q_norm, f32 out_dist[2]) {
+  size_t n16 = dims & ~(size_t)15u;
+  float32x4_t d0_0 = vdupq_n_f32(0.0f), d0_1 = vdupq_n_f32(0.0f),
+              d0_2 = vdupq_n_f32(0.0f), d0_3 = vdupq_n_f32(0.0f);
+  float32x4_t m0_0 = vdupq_n_f32(0.0f), m0_1 = vdupq_n_f32(0.0f),
+              m0_2 = vdupq_n_f32(0.0f), m0_3 = vdupq_n_f32(0.0f);
+  float32x4_t d1_0 = vdupq_n_f32(0.0f), d1_1 = vdupq_n_f32(0.0f),
+              d1_2 = vdupq_n_f32(0.0f), d1_3 = vdupq_n_f32(0.0f);
+  float32x4_t m1_0 = vdupq_n_f32(0.0f), m1_1 = vdupq_n_f32(0.0f),
+              m1_2 = vdupq_n_f32(0.0f), m1_3 = vdupq_n_f32(0.0f);
 
-  for (size_t i = 0; i < n8; i += 8) {
+  for (size_t i = 0; i < n16; i += 16) {
     float32x4_t q0 = vld1q_f32(query + i);
     float32x4_t q1 = vld1q_f32(query + i + 4);
+    float32x4_t q2 = vld1q_f32(query + i + 8);
+    float32x4_t q3 = vld1q_f32(query + i + 12);
     float32x4_t v;
 
-    v = vld1q_f32(r0 + i);     d0_a = vfmaq_f32(d0_a, v, q0); m0_a = vfmaq_f32(m0_a, v, v);
-    v = vld1q_f32(r0 + i + 4); d0_b = vfmaq_f32(d0_b, v, q1); m0_b = vfmaq_f32(m0_b, v, v);
-    v = vld1q_f32(r1 + i);     d1_a = vfmaq_f32(d1_a, v, q0); m1_a = vfmaq_f32(m1_a, v, v);
-    v = vld1q_f32(r1 + i + 4); d1_b = vfmaq_f32(d1_b, v, q1); m1_b = vfmaq_f32(m1_b, v, v);
-    v = vld1q_f32(r2 + i);     d2_a = vfmaq_f32(d2_a, v, q0); m2_a = vfmaq_f32(m2_a, v, v);
-    v = vld1q_f32(r2 + i + 4); d2_b = vfmaq_f32(d2_b, v, q1); m2_b = vfmaq_f32(m2_b, v, v);
-    v = vld1q_f32(r3 + i);     d3_a = vfmaq_f32(d3_a, v, q0); m3_a = vfmaq_f32(m3_a, v, v);
-    v = vld1q_f32(r3 + i + 4); d3_b = vfmaq_f32(d3_b, v, q1); m3_b = vfmaq_f32(m3_b, v, v);
+    v = vld1q_f32(r0 + i);      d0_0 = vfmaq_f32(d0_0, v, q0); m0_0 = vfmaq_f32(m0_0, v, v);
+    v = vld1q_f32(r0 + i + 4);  d0_1 = vfmaq_f32(d0_1, v, q1); m0_1 = vfmaq_f32(m0_1, v, v);
+    v = vld1q_f32(r0 + i + 8);  d0_2 = vfmaq_f32(d0_2, v, q2); m0_2 = vfmaq_f32(m0_2, v, v);
+    v = vld1q_f32(r0 + i + 12); d0_3 = vfmaq_f32(d0_3, v, q3); m0_3 = vfmaq_f32(m0_3, v, v);
+
+    v = vld1q_f32(r1 + i);      d1_0 = vfmaq_f32(d1_0, v, q0); m1_0 = vfmaq_f32(m1_0, v, v);
+    v = vld1q_f32(r1 + i + 4);  d1_1 = vfmaq_f32(d1_1, v, q1); m1_1 = vfmaq_f32(m1_1, v, v);
+    v = vld1q_f32(r1 + i + 8);  d1_2 = vfmaq_f32(d1_2, v, q2); m1_2 = vfmaq_f32(m1_2, v, v);
+    v = vld1q_f32(r1 + i + 12); d1_3 = vfmaq_f32(d1_3, v, q3); m1_3 = vfmaq_f32(m1_3, v, v);
   }
 
-  float32x4_t dots = vpaddq_f32(
-      vpaddq_f32(vaddq_f32(d0_a, d0_b), vaddq_f32(d1_a, d1_b)),
-      vpaddq_f32(vaddq_f32(d2_a, d2_b), vaddq_f32(d3_a, d3_b)));
-  float32x4_t mags = vpaddq_f32(
-      vpaddq_f32(vaddq_f32(m0_a, m0_b), vaddq_f32(m1_a, m1_b)),
-      vpaddq_f32(vaddq_f32(m2_a, m2_b), vaddq_f32(m3_a, m3_b)));
+  f32 dot0 = vaddvq_f32(vaddq_f32(vaddq_f32(d0_0, d0_1), vaddq_f32(d0_2, d0_3)));
+  f32 mag0 = vaddvq_f32(vaddq_f32(vaddq_f32(m0_0, m0_1), vaddq_f32(m0_2, m0_3)));
+  f32 dot1 = vaddvq_f32(vaddq_f32(vaddq_f32(d1_0, d1_1), vaddq_f32(d1_2, d1_3)));
+  f32 mag1 = vaddvq_f32(vaddq_f32(vaddq_f32(m1_0, m1_1), vaddq_f32(m1_2, m1_3)));
 
-  f32 d_arr[4], m_arr[4];
-  vst1q_f32(d_arr, dots);
-  vst1q_f32(m_arr, mags);
-
-  for (size_t i = n8; i < dims; ++i) {
+  for (size_t i = n16; i < dims; ++i) {
     f32 qi = query[i];
-    d_arr[0] += r0[i] * qi; m_arr[0] += r0[i] * r0[i];
-    d_arr[1] += r1[i] * qi; m_arr[1] += r1[i] * r1[i];
-    d_arr[2] += r2[i] * qi; m_arr[2] += r2[i] * r2[i];
-    d_arr[3] += r3[i] * qi; m_arr[3] += r3[i] * r3[i];
+    f32 v0 = r0[i], v1 = r1[i];
+    dot0 += v0 * qi; mag0 += v0 * v0;
+    dot1 += v1 * qi; mag1 += v1 * v1;
   }
 
-  for (int j = 0; j < 4; ++j) {
-    out_dist[j] = (f32)(1.0 - ((double)d_arr[j] / (sqrt((double)m_arr[j]) * q_norm)));
-  }
+  out_dist[0] = (f32)(1.0 - ((double)dot0 / (sqrt((double)mag0) * q_norm)));
+  out_dist[1] = (f32)(1.0 - ((double)dot1 / (sqrt((double)mag1) * q_norm)));
 }
 
 static f32 l2_sqr_int8_neon(const void *pVect1v, const void *pVect2v,
@@ -3839,6 +3874,10 @@ struct vec0_vtab {
    * Must be cleaned up with sqlite3_finalize().
    */
   sqlite3_stmt *stmtRowidsGetChunkPosition;
+
+  // Cached persistent statement for unpartitioned KNN chunk scans:
+  // "SELECT chunk_id, validity, rowids FROM _chunks"
+  sqlite3_stmt *stmtChunksAll;
 };
 
 /**
@@ -3857,6 +3896,8 @@ void vec0_free_resources(vec0_vtab *p) {
   p->stmtRowidsUpdatePosition = NULL;
   sqlite3_finalize(p->stmtRowidsGetChunkPosition);
   p->stmtRowidsGetChunkPosition = NULL;
+  sqlite3_finalize(p->stmtChunksAll);
+  p->stmtChunksAll = NULL;
 }
 
 /**
@@ -6040,6 +6081,11 @@ static int vec0BestIndex(sqlite3_vtab *pVTab, sqlite3_index_info *pIdxInfo) {
     pIdxInfo->idxNum = iMatchVectorTerm;
     pIdxInfo->estimatedCost = 30.0;
     pIdxInfo->estimatedRows = 10;
+    if (pIdxInfo->nOrderBy == 1) {
+      // KNN results are emitted in exact SQLite ORDER BY distance ASC order
+      // (NULL/NaN first, then ascending distance preserving tie order).
+      pIdxInfo->orderByConsumed = 1;
+    }
 
   } else if (iRowidTerm >= 0) {
     sqlite3_str_appendchar(idxStr, 1, VEC0_QUERY_PLAN_POINT);
@@ -6338,14 +6384,45 @@ int vec0_get_metadata_text_long_value(
  * @param outStmt - output sqlite3_stmt of chunks with all filters applied
  * @return int SQLITE_OK on success, error code otherwise
  */
-int vec0_chunks_iter(vec0_vtab * p, const char * idxStr, int argc, sqlite3_value ** argv, sqlite3_stmt** outStmt) {
+int vec0_chunks_iter(vec0_vtab * p, const char * idxStr, int argc, sqlite3_value ** argv, sqlite3_stmt** outStmt, bool *outIsCached) {
   // always null terminated, enforced by SQLite
   int idxStrLength = strlen(idxStr);
   // "1" refers to the initial vec0_query_plan char, 4 is the number of chars per "element"
   int numValueEntries = (idxStrLength-1) / 4;
   assert(argc == numValueEntries);
+  *outIsCached = false;
+
+  int hasPartitionConstraint = 0;
+  for(int i = 0; i < numValueEntries; i++) {
+    if(idxStr[1 + (i * 4)] == VEC0_IDXSTR_KIND_KNN_PARTITON_CONSTRAINT) {
+      hasPartitionConstraint = 1;
+      break;
+    }
+  }
 
   int rc;
+  if (!hasPartitionConstraint) {
+    if (!p->stmtChunksAll) {
+      char *zSql = sqlite3_mprintf("SELECT chunk_id, validity, rowids FROM " VEC0_SHADOW_CHUNKS_NAME,
+                                   p->schemaName, p->tableName);
+      if (!zSql) {
+        return SQLITE_NOMEM;
+      }
+      rc = sqlite3_prepare_v3(p->db, zSql, -1, SQLITE_PREPARE_PERSISTENT, &p->stmtChunksAll, NULL);
+      sqlite3_free(zSql);
+      if (rc != SQLITE_OK) {
+        p->stmtChunksAll = NULL;
+        return rc;
+      }
+    }
+    if (!sqlite3_stmt_busy(p->stmtChunksAll)) {
+      sqlite3_reset(p->stmtChunksAll);
+      *outStmt = p->stmtChunksAll;
+      *outIsCached = true;
+      return SQLITE_OK;
+    }
+  }
+
   sqlite3_str * s = sqlite3_str_new(NULL);
   sqlite3_str_appendf(s, "select chunk_id, validity, rowids "
                          " from " VEC0_SHADOW_CHUNKS_NAME,
@@ -6943,8 +7020,8 @@ int vec0Filter_knn_chunks_iter(vec0_vtab *p, sqlite3_stmt *stmtChunks,
   f32 *tmp_topk_distances = NULL;
 
   // Stack scratch avoids per-query malloc/vm_allocate/munmap TLB churn on the
-  // common 1024-row chunk geometry while keeping GCD worker stack usage modest.
-  enum { VEC0_STACK_CHUNK = 1024, VEC0_STACK_TILE_BYTES = 65536 };
+  // common 1024-row chunk geometry while keeping L1D hot and stack modest.
+  enum { VEC0_STACK_CHUNK = 1024, VEC0_STACK_TILE_BYTES = 49152 };
   f32 stack_chunk_distances[VEC0_STACK_CHUNK];
   u8 stack_b[VEC0_STACK_CHUNK / CHAR_BIT];
   u8 stack_bTaken[VEC0_STACK_CHUNK / CHAR_BIT];
@@ -7101,9 +7178,31 @@ int vec0Filter_knn_chunks_iter(vec0_vtab *p, sqlite3_stmt *stmtChunks,
       use_neon_f32_cosine
           ? vec_norm_f32_neon((const f32 *)queryVector, vector_column->dimensions)
           : 0.0;
+  f32 cutoff_d2 = INFINITY;
+  f32 last_cutoff_dist = INFINITY;
+  bool last_cutoff_strict = false;
+  float32x4_t v_cutoff_d2 = vdupq_n_f32(INFINITY);
+#define VEC0_REFRESH_CUTOFF_D2()                                               \
+  do {                                                                         \
+    f32 cur_d = global_heap[0].distance;                                       \
+    bool cur_strict = (global_heap[0].order_key < current_chunk_key);          \
+    if (cur_d != last_cutoff_dist || cur_strict != last_cutoff_strict) {       \
+      last_cutoff_dist = cur_d;                                                \
+      last_cutoff_strict = cur_strict;                                         \
+      cutoff_d2 = cur_strict ? l2_sq_max_for_sqrt_lt(cur_d)                    \
+                             : l2_sq_max_for_sqrt_le(cur_d);                   \
+      v_cutoff_d2 = vdupq_n_f32(cutoff_d2);                                    \
+    }                                                                          \
+  } while (0)
 #endif
 
 restart_scan:
+#ifdef SQLITE_VEC_ENABLE_NEON
+  cutoff_d2 = INFINITY;
+  last_cutoff_dist = INFINITY;
+  last_cutoff_strict = false;
+  v_cutoff_d2 = vdupq_n_f32(INFINITY);
+#endif
   while (true) {
     rc = sqlite3_step(stmtChunks);
     if (rc == SQLITE_DONE) {
@@ -7244,6 +7343,12 @@ restart_scan:
     bool saw_nan = false;
     const size_t dims = vector_column->dimensions;
 
+#ifdef SQLITE_VEC_ENABLE_NEON
+    if (use_neon_f32_l2 && direct_heap && global_heap_size == k) {
+      VEC0_REFRESH_CUTOFF_D2();
+    }
+#endif
+
     for (i32 tile_start = 0; tile_start < chunk_size; tile_start += tile_rows) {
       i32 tile_end = tile_start + tile_rows;
       if (tile_end > chunk_size) {
@@ -7298,14 +7403,24 @@ restart_scan:
         const f32 *tile_f32 = (const f32 *)tile_buf;
         const f32 *q_f32 = (const f32 *)queryVector;
         if (tile_all_active && direct_heap) {
-          // Dense fast path: every row in this tile is valid, so step 4 contiguous
-          // rows per iteration with zero bitmap_get checks or pointer-staging arrays.
+          // Dense fast path with Z3-proved deferred-sqrt L2^2 cutoff pruning:
+          // when heap is full, a single NEON vcgtq_f32 + vminvq_u32 rejects all
+          // 4 rows whose sqrtf(d2) is guaranteed worse than global_heap[0] while
+          // never pruning NaNs (NaN > cutoff_d2 is false in IEEE-754).
           i32 i = first_active;
           const f32 *row_ptr = tile_f32;
           for (; i + 3 <= last_active; i += 4, row_ptr += 4 * dims) {
+            float32x4_t d2 = l2_sq_4x_vec_neon(row_ptr, row_ptr + dims,
+                                               row_ptr + 2 * dims,
+                                               row_ptr + 3 * dims, q_f32, dims);
+            if (__builtin_expect(global_heap_size == k, 1)) {
+              if (__builtin_expect(vminvq_u32(vcgtq_f32(d2, v_cutoff_d2)) != 0, 1)) {
+                continue;
+              }
+            }
             f32 d4[4];
-            l2_4x_float_neon(row_ptr, row_ptr + dims, row_ptr + 2 * dims,
-                             row_ptr + 3 * dims, q_f32, dims, d4);
+            vst1q_f32(d4, vsqrtq_f32(d2));
+            bool heap_changed = false;
             for (int j = 0; j < 4; ++j) {
               f32 dj = d4[j];
               if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; break; }
@@ -7314,20 +7429,21 @@ restart_scan:
                 vec0_global_push(global_heap, &global_heap_size, k, dj,
                                  chunkRowids[idx_j],
                                  current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
+                if (global_heap_size == k) heap_changed = true;
               } else {
                 f32 cutoff = global_heap[0].distance;
-                if (dj < cutoff ||
-                    (dj == cutoff &&
-                     (current_chunk_key | (u32)(0xFFFFFFFFu - (u32)(i + j))) <
-                         global_heap[0].order_key)) {
-                  i32 idx_j = i + j;
+                u64 key_j = current_chunk_key | (u32)(0xFFFFFFFFu - (u32)(i + j));
+                if (dj < cutoff || (dj == cutoff && key_j < global_heap[0].order_key)) {
                   vec0_global_push(global_heap, &global_heap_size, k, dj,
-                                   chunkRowids[idx_j],
-                                   current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
+                                   chunkRowids[i + j], key_j);
+                  heap_changed = true;
                 }
               }
             }
             if (__builtin_expect(saw_nan, 0)) break;
+            if (heap_changed) {
+              VEC0_REFRESH_CUTOFF_D2();
+            }
           }
           if (!saw_nan) {
             for (; i <= last_active; ++i, row_ptr += dims) {
@@ -7337,6 +7453,9 @@ restart_scan:
                 vec0_global_push(global_heap, &global_heap_size, k, dj,
                                  chunkRowids[i],
                                  current_chunk_key | (u32)(0xFFFFFFFFu - (u32)i));
+                if (global_heap_size == k) {
+                  VEC0_REFRESH_CUTOFF_D2();
+                }
               }
             }
           }
@@ -7353,25 +7472,37 @@ restart_scan:
           batch_idx[batch_n] = i;
           batch_ptr[batch_n] = tile_f32 + ((size_t)(i - first_active) * dims);
           if (++batch_n == 4) {
-            f32 d4[4];
-            l2_4x_float_neon(batch_ptr[0], batch_ptr[1], batch_ptr[2],
-                             batch_ptr[3], q_f32, dims, d4);
             if (direct_heap) {
+              float32x4_t d2 = l2_sq_4x_vec_neon(batch_ptr[0], batch_ptr[1],
+                                                 batch_ptr[2], batch_ptr[3],
+                                                 q_f32, dims);
+              if (__builtin_expect(global_heap_size == k, 1) &&
+                  __builtin_expect(vminvq_u32(vcgtq_f32(d2, v_cutoff_d2)) != 0, 1)) {
+                batch_n = 0;
+                continue;
+              }
+              f32 d4[4];
+              vst1q_f32(d4, vsqrtq_f32(d2));
+              bool heap_changed = false;
               for (int j = 0; j < 4; ++j) {
                 f32 dj = d4[j];
                 if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; break; }
+                u64 key_j = current_chunk_key | (u32)(0xFFFFFFFFu - (u32)batch_idx[j]);
                 if (global_heap_size < k || dj < global_heap[0].distance ||
-                    (dj == global_heap[0].distance &&
-                     (current_chunk_key | (u32)(0xFFFFFFFFu - (u32)batch_idx[j])) <
-                         global_heap[0].order_key)) {
-                  i32 idx_j = batch_idx[j];
+                    (dj == global_heap[0].distance && key_j < global_heap[0].order_key)) {
                   vec0_global_push(global_heap, &global_heap_size, k, dj,
-                                   chunkRowids[idx_j],
-                                   current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
+                                   chunkRowids[batch_idx[j]], key_j);
+                  if (global_heap_size == k) heap_changed = true;
                 }
               }
               if (__builtin_expect(saw_nan, 0)) break;
+              if (heap_changed) {
+                VEC0_REFRESH_CUTOFF_D2();
+              }
             } else {
+              f32 d4[4];
+              l2_4x_float_neon(batch_ptr[0], batch_ptr[1], batch_ptr[2],
+                               batch_ptr[3], q_f32, dims, d4);
               chunk_distances[batch_idx[0]] = d4[0];
               chunk_distances[batch_idx[1]] = d4[1];
               chunk_distances[batch_idx[2]] = d4[2];
@@ -7390,6 +7521,9 @@ restart_scan:
                 vec0_global_push(global_heap, &global_heap_size, k, dj,
                                  chunkRowids[idx_j],
                                  current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
+                if (global_heap_size == k) {
+                  VEC0_REFRESH_CUTOFF_D2();
+                }
               }
             } else {
               chunk_distances[batch_idx[j]] = dj;
@@ -7402,8 +7536,39 @@ restart_scan:
       if (use_neon_f32_cosine) {
         const f32 *tile_f32 = (const f32 *)tile_buf;
         const f32 *q_f32 = (const f32 *)queryVector;
-        i32 batch_idx[4];
-        const f32 *batch_ptr[4];
+        if (tile_all_active && direct_heap) {
+          i32 i = first_active;
+          const f32 *row_ptr = tile_f32;
+          for (; i + 1 <= last_active; i += 2, row_ptr += 2 * dims) {
+            f32 d2_out[2];
+            cosine_2x_float_neon(row_ptr, row_ptr + dims, q_f32, dims,
+                                 query_norm_cosine, d2_out);
+            for (int j = 0; j < 2; ++j) {
+              f32 dj = d2_out[j];
+              if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; break; }
+              if (global_heap_size < k || dj <= global_heap[0].distance) {
+                i32 idx_j = i + j;
+                vec0_global_push(global_heap, &global_heap_size, k, dj,
+                                 chunkRowids[idx_j],
+                                 current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
+              }
+            }
+            if (__builtin_expect(saw_nan, 0)) break;
+          }
+          if (!saw_nan && i <= last_active) {
+            f32 dj = distance_cosine_float(row_ptr, q_f32, &vector_column->dimensions);
+            if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; }
+            else if (global_heap_size < k || dj <= global_heap[0].distance) {
+              vec0_global_push(global_heap, &global_heap_size, k, dj,
+                               chunkRowids[i],
+                               current_chunk_key | (u32)(0xFFFFFFFFu - (u32)i));
+            }
+          }
+          if (saw_nan) break;
+          continue;
+        }
+        i32 batch_idx[2];
+        const f32 *batch_ptr[2];
         int batch_n = 0;
         for (i32 i = first_active; i <= last_active; ++i) {
           if (!bitmap_get(b, i)) {
@@ -7411,13 +7576,13 @@ restart_scan:
           }
           batch_idx[batch_n] = i;
           batch_ptr[batch_n] = tile_f32 + ((size_t)(i - first_active) * dims);
-          if (++batch_n == 4) {
-            f32 d4[4];
-            cosine_4x_float_neon(batch_ptr[0], batch_ptr[1], batch_ptr[2],
-                                 batch_ptr[3], q_f32, dims, query_norm_cosine, d4);
+          if (++batch_n == 2) {
+            f32 d2_out[2];
+            cosine_2x_float_neon(batch_ptr[0], batch_ptr[1], q_f32, dims,
+                                 query_norm_cosine, d2_out);
             if (direct_heap) {
-              for (int j = 0; j < 4; ++j) {
-                f32 dj = d4[j];
+              for (int j = 0; j < 2; ++j) {
+                f32 dj = d2_out[j];
                 if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; break; }
                 if (global_heap_size < k || dj <= global_heap[0].distance) {
                   i32 idx_j = batch_idx[j];
@@ -7428,28 +7593,24 @@ restart_scan:
               }
               if (__builtin_expect(saw_nan, 0)) break;
             } else {
-              chunk_distances[batch_idx[0]] = d4[0];
-              chunk_distances[batch_idx[1]] = d4[1];
-              chunk_distances[batch_idx[2]] = d4[2];
-              chunk_distances[batch_idx[3]] = d4[3];
+              chunk_distances[batch_idx[0]] = d2_out[0];
+              chunk_distances[batch_idx[1]] = d2_out[1];
             }
             batch_n = 0;
           }
         }
-        if (!saw_nan) {
-          for (int j = 0; j < batch_n; ++j) {
-            f32 dj = distance_cosine_float(batch_ptr[j], q_f32, &vector_column->dimensions);
-            if (direct_heap) {
-              if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; break; }
-              if (global_heap_size < k || dj <= global_heap[0].distance) {
-                i32 idx_j = batch_idx[j];
-                vec0_global_push(global_heap, &global_heap_size, k, dj,
-                                 chunkRowids[idx_j],
-                                 current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
-              }
-            } else {
-              chunk_distances[batch_idx[j]] = dj;
+        if (!saw_nan && batch_n == 1) {
+          f32 dj = distance_cosine_float(batch_ptr[0], q_f32, &vector_column->dimensions);
+          if (direct_heap) {
+            if (__builtin_expect(isnan(dj), 0)) { saw_nan = true; }
+            else if (global_heap_size < k || dj <= global_heap[0].distance) {
+              i32 idx_j = batch_idx[0];
+              vec0_global_push(global_heap, &global_heap_size, k, dj,
+                               chunkRowids[idx_j],
+                               current_chunk_key | (u32)(0xFFFFFFFFu - (u32)idx_j));
             }
+          } else {
+            chunk_distances[batch_idx[0]] = dj;
           }
         }
         if (saw_nan) break;
@@ -7668,6 +7829,32 @@ restart_scan:
       topk_distances[i] = global_heap[i].distance;
     }
     k_used = global_heap_size;
+  } else if (k_used > 1 && tmp_topk_rowids && tmp_topk_distances) {
+    // Match SQLite's ORDER BY distance ASC NULLS FIRST semantics (NaN maps to
+    // SQL NULL) while preserving relative tie order so orderByConsumed=1 is exact.
+    i64 out_pos = 0;
+    for (i64 i = 0; i < k_used; ++i) {
+      if (isnan(topk_distances[i])) {
+        tmp_topk_rowids[out_pos] = topk_rowids[i];
+        tmp_topk_distances[out_pos] = topk_distances[i];
+        out_pos++;
+      }
+    }
+    if (out_pos > 0 && out_pos < k_used) {
+      for (i64 i = 0; i < k_used; ++i) {
+        if (!isnan(topk_distances[i])) {
+          tmp_topk_rowids[out_pos] = topk_rowids[i];
+          tmp_topk_distances[out_pos] = topk_distances[i];
+          out_pos++;
+        }
+      }
+      i64 *swap_ids = topk_rowids;
+      topk_rowids = tmp_topk_rowids;
+      tmp_topk_rowids = swap_ids;
+      f32 *swap_dist = topk_distances;
+      topk_distances = tmp_topk_distances;
+      tmp_topk_distances = swap_dist;
+    }
   }
 
   *out_topk_rowids = topk_rowids;
@@ -7694,6 +7881,9 @@ cleanup:
     sqlite3_blob_close(metadataBlobs[i]);
   }
   sqlite3_blob_close(blobVectors);
+#ifdef SQLITE_VEC_ENABLE_NEON
+#undef VEC0_REFRESH_CUTOFF_D2
+#endif
   return rc;
 }
 
@@ -7709,6 +7899,7 @@ int vec0Filter_knn(vec0_cursor *pCur, vec0_vtab *p, int idxNum,
 
   struct Array *arrayRowidsIn = NULL;
   sqlite3_stmt *stmtChunks = NULL;
+  bool stmtChunksIsCached = false;
   void *queryVector;
   size_t dimensions;
   enum VectorElementType elementType;
@@ -7929,7 +8120,7 @@ int vec0Filter_knn(vec0_cursor *pCur, vec0_vtab *p, int idxNum,
   }
   #endif
 
-  rc = vec0_chunks_iter(p, idxStr, argc, argv, &stmtChunks);
+  rc = vec0_chunks_iter(p, idxStr, argc, argv, &stmtChunks, &stmtChunksIsCached);
   if (rc != SQLITE_OK) {
     // IMP: V06942_23781
     vtab_set_error(&p->base, "Error preparing stmtChunk: %s",
@@ -7958,7 +8149,11 @@ int vec0Filter_knn(vec0_cursor *pCur, vec0_vtab *p, int idxNum,
   rc = SQLITE_OK;
 
 cleanup:
-  sqlite3_finalize(stmtChunks);
+  if (stmtChunksIsCached) {
+    sqlite3_reset(stmtChunks);
+  } else {
+    sqlite3_finalize(stmtChunks);
+  }
   array_cleanup(arrayRowidsIn);
   sqlite3_free(arrayRowidsIn);
   queryVectorCleanup(queryVector);

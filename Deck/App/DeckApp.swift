@@ -21,6 +21,19 @@ enum DeckApp {
             sleep(25)
         }
         #endif
+        // Overlap thread-safe SQLite initialization with +[NSApplication sharedApplication]'s
+        // ~48-65 ms WindowServer/LaunchServices check-in so DB setup finishes behind the OS stall.
+        let isRenewalSuccessor = CommandLine.arguments.contains(ProcessRenewal.previousProcessArgument)
+        #if DEBUG
+        let shouldPreloadSQLite = !isRenewalSuccessor && (!MemOptIsolation.isRequested || MemOptIsolation.isActive)
+        #else
+        let shouldPreloadSQLite = !isRenewalSuccessor
+        #endif
+        if shouldPreloadSQLite {
+            DispatchQueue.global(qos: .userInteractive).async {
+                DeckSQLManager.shared.setup()
+            }
+        }
         let app = NSApplication.shared
         app.delegate = delegate
         app.run()

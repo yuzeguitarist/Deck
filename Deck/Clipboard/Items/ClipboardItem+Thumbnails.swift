@@ -133,7 +133,7 @@ extension ClipboardItem {
 
         guard pasteboardType.isImage() else { return nil }
 
-        if let previewData, let image = NSImage(data: previewData) {
+        if let previewData = resolvedPreviewData(), let image = NSImage(data: previewData) {
             analysisLock.lock()
             cachedThumbnail = image
             cachedImageSize = image.size

@@ -12,7 +12,16 @@
 #import <xpc/xpc.h>
 
 #if defined(DEBUG) && DEBUG
-#define DeckPBDebugLog(...) NSLog(__VA_ARGS__)
+static BOOL DeckPBTraceEnabled(void) {
+    static BOOL enabled = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const char *flag = getenv("DECK_PASTEBOARD_EVENT_TRACE");
+        enabled = (flag != NULL && flag[0] == '1' && flag[1] == '\0');
+    });
+    return enabled;
+}
+#define DeckPBDebugLog(...) do { if (DeckPBTraceEnabled()) { NSLog(__VA_ARGS__); } } while (0)
 #else
 #define DeckPBDebugLog(...) ((void)0)
 #endif
@@ -573,12 +582,14 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     uint64_t change = xpc_dictionary_get_uint64(event, DeckPboardChangeKey);
     NSString *eventDescription = nil;
 #if defined(DEBUG) && DEBUG
-    eventDescription = DeckPBXPCDescription(event);
-    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard async dictionary message=%@ generation=%llu change=%llu event=%@",
-                   message,
-                   generation,
-                   change,
-                   eventDescription ?: @"<nil>");
+    if (DeckPBTraceEnabled()) {
+        eventDescription = DeckPBXPCDescription(event);
+        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard async dictionary message=%@ generation=%llu change=%llu event=%@",
+                       message,
+                       generation,
+                       change,
+                       eventDescription ?: @"<nil>");
+    }
 #endif
 
     if (generation > 0) { self.pboardGeneration = generation; }

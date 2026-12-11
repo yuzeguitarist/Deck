@@ -122,6 +122,7 @@ sign() {
   [[ -n "$SIGN_IDENTITY" ]] || fail "no Developer ID Application certificate of team $TEAM in the keychain"
   echo "Signing with $SIGN_IDENTITY"
   codesign_code --options runtime "$APP/Contents/Resources/deckclip"
+  codesign_code --options runtime "$APP/Contents/Helpers/DeckAgent"
   codesign_code --options runtime --entitlements Config/DeckPluginRunner.entitlements "$APP/Contents/Helpers/DeckPluginRunner"
   codesign_code --options runtime --entitlements "$WORK/Deck.entitlements" "$APP"
 }
@@ -160,8 +161,9 @@ notarize() {
 
 verify() {
   echo "Checking the image"
-  local app="$WORK/image/Deck.app" clip runner
+  local app="$WORK/image/Deck.app" clip runner agent
   runner="$app/Contents/Helpers/DeckPluginRunner"
+  agent="$app/Contents/Helpers/DeckAgent"
   mount_image "$DMG" "$WORK/image"
   codesign --verify --deep --strict "$app"
   codesign --verify --test-requirement "=identifier \"$RUNNER_BUNDLE_ID\"" "$runner"
@@ -169,7 +171,9 @@ verify() {
     fail "the app in the image is not version $VERSION"
   [[ "$(lipo -archs "$app/Contents/MacOS/Deck")" == "x86_64 arm64" ]] || fail "Deck is not universal"
   [[ "$(lipo -archs "$runner")" == "x86_64 arm64" ]] || fail "DeckPluginRunner is not universal"
+  [[ "$(lipo -archs "$agent")" == "x86_64 arm64" ]] || fail "DeckAgent is not universal"
   [[ "$(lipo -archs "$app/Contents/Resources/deckclip")" == "x86_64 arm64" ]] || fail "deckclip is not universal"
+  "$agent" --self-test >/dev/null || fail "DeckAgent self-test failed"
   clip="$("$app/Contents/Resources/deckclip" --version)"
   cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
     fail "the app in the image does not carry the third-party notices"
@@ -179,6 +183,7 @@ verify() {
   else
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$runner"
+    codesign --verify --test-requirement "$DEVELOPER_ID" "$agent"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Resources/deckclip"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$DMG"
     xcrun stapler validate "$DMG"

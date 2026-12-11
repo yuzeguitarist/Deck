@@ -1,17 +1,25 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 import SQLite3
 
 extension DeckSQLManager {
-    func setup() {
+    nonisolated func setup() {
         initializeDatabase()
     }
     
     @discardableResult
     func reinitialize(forceIntegrityCheck: Bool = false) -> Bool {
         stopSecurityScopedAccess()
+        let pendingResume = embeddingBackfillPauseLock.withLock { state -> Task<Void, Never>? in
+            state.pendingResume = false
+            let task = state.resumeTask
+            state.resumeTask = nil
+            return task
+        }
+        pendingResume?.cancel()
         Self.initLock.lock()
         Self.isInitialized = false
         lastInitFailureAt = nil
@@ -47,7 +55,7 @@ extension DeckSQLManager {
     /// Flow: check `isInitialized`, resolve storage path, create directory, restore from backup if needed, open connection,
     /// integrity check (restore from backup on failure), register REGEXP, create tables, apply schema migrations,
     /// start background tasks (FTS trigram, backup, backfill).
-    private func initializeDatabase(forceIntegrityCheck: Bool = false) {
+    private nonisolated func initializeDatabase(forceIntegrityCheck: Bool = false) {
         Self.initLock.lock()
         defer { Self.initLock.unlock() }
 
@@ -212,7 +220,6 @@ extension DeckSQLManager {
             }
             let semanticBackfillDB = startupResult.semanticBackfillDB
 
-            backfillFileSearchTextIfNeeded()
             scheduleReadPathMetadataBackfillIfNeeded()
             let storageDirForCleanup = basePath
             Task.detached(priority: .utility) {
@@ -221,6 +228,7 @@ extension DeckSQLManager {
                 await DeckSQLManager.shared.sweepReceivedFiles()
             }
             Task { @MainActor in
+                DeckSQLManager.shared.backfillFileSearchTextIfNeeded()
                 DeckSQLManager.shared.ensureFTSTrigramIfAvailable()
             }
             if backupEnabled {
@@ -499,6 +507,7 @@ extension DeckSQLManager {
 
     private nonisolated func openReadOnlyDatabase(at dbPath: String) {
         syncOnDBReadQueue {
+            finalizeReaderCachedStatements()
             readerDb = nil
             completedLiteralSearch = nil
             readerPresentationCount = nil
@@ -524,6 +533,7 @@ extension DeckSQLManager {
         }
         encryptedSearchCache.invalidate(revokingScope: true)
         syncOnDBReadQueue {
+            finalizeReaderCachedStatements()
             readerDb = nil
             completedLiteralSearch = nil
             readerPresentationCount = nil
@@ -533,7 +543,7 @@ extension DeckSQLManager {
         dbQueues.vectorReader.sync { vectorReader = nil }
     }
 
-    private func openDatabase(at dbPath: String) throws {
+    private nonisolated func openDatabase(at dbPath: String) throws {
         closeReadOnlyDatabase()
         pendingUniqueIdBackfill.removeAll(keepingCapacity: true)
         vecIndexEnabled = false

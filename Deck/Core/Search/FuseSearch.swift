@@ -33,6 +33,20 @@ final class FuseSearch {
     /// Uses a 64B ARM64 NEON ASCII fast path (zero allocation when already lowercase ASCII).
     nonisolated func prepareLowercasedText(_ text: String) -> String {
         guard !text.isEmpty else { return text }
+        #if DECK_NEON_KERNELS
+        let fastC: String? = text.utf8.withContiguousStorageIfAvailable { bytes -> String? in
+            guard let base = bytes.baseAddress else { return text }
+            let count = bytes.count
+            var ok: Int32 = 0
+            let lowered = String(unsafeUninitializedCapacity: count) { out in
+                guard let dst = out.baseAddress else { return 0 }
+                ok = deck_ascii_lowercase_neon(base, count, dst)
+                return ok != 0 ? count : 0
+            }
+            return ok != 0 ? lowered : nil
+        } ?? nil
+        return fastC ?? text.lowercased()
+        #else
         let fastResult: String? = text.utf8.withContiguousStorageIfAvailable { bytes -> String? in
             guard let base = bytes.baseAddress else { return text }
             let count = bytes.count
@@ -106,6 +120,7 @@ final class FuseSearch {
             }
         } ?? nil
         return fastResult ?? text.lowercased()
+        #endif
     }
 
     nonisolated struct Pattern: Sendable {
@@ -450,13 +465,26 @@ final class FuseSearch {
     /// byte-search ASCII (including `\t` and `\n`), and the scalar count.
     /// 64 bytes per step on the ASCII path.
     nonisolated static func classifySimpleText(_ bytes: UnsafeBufferPointer<UInt8>) -> (isSimple: Bool, isASCII: Bool, scalarCount: Int) {
+        #if DECK_NEON_KERNELS
+        guard let base = bytes.baseAddress else { return (true, true, 0) }
+        var scalars = 0
+        let kind = deck_fuse_classify_simple_neon(base, bytes.count, &scalars)
+        if kind == 2 { return (true, true, scalars) }
+        if kind == 1 { return (true, false, scalars) }
+        return (false, false, 0)
+        #else
         let res = classifySimpleTextFused(bytes, firstASCII: nil)
         return (res.isSimple, res.isASCII, res.scalarCount)
+        #endif
     }
 
     /// 64B NEON UTF-8 scalar count: `(b & 0xC0) != 0x80 <=> Int8(bitPattern: b) >= -64`.
     /// Batches up to 60 iterations (max lane sum = 240 <= 255) before horizontal sum.
     nonisolated private static func scalarCount(_ base: UnsafePointer<UInt8>, from start: Int, to end: Int) -> Int {
+        #if DECK_NEON_KERNELS
+        guard end > start else { return 0 }
+        return deck_utf8_scalar_count_neon(base + start, end &- start)
+        #else
         var count = 0
         var index = start
         let raw = UnsafeRawPointer(base)
@@ -500,6 +528,7 @@ final class FuseSearch {
             index &+= 1
         }
         return count
+        #endif
     }
 
     /// Computes a provably safe upper bound on the last matched index given the actual matched `first`
@@ -601,6 +630,97 @@ final class FuseSearch {
         #if canImport(Darwin)
         if let simpleScalars = pattern.simpleScalars,
            let result = lowercasedText.utf8.withContiguousStorageIfAvailable({ bytes -> FuseResult? in
+               #if DECK_NEON_KERNELS
+               guard let base = bytes.baseAddress else { return nil }
+               var textScalars = 0
+               var score: Double = 0
+               var exactStart: Int64 = -1
+               if let ascii = pattern.ascii {
+                   return ascii.withUnsafeBufferPointer { needle -> FuseResult? in
+                       guard let needleBase = needle.baseAddress else { return nil }
+                       if !includeRanges {
+                           let rc = deck_fuse_search_ascii_or_classify_neon(
+                               base, bytes.count, needleBase, needle.count, threshold,
+                               0, nil, &score, &textScalars, &exactStart
+                           )
+                           switch rc {
+                           case 4: return FuseResult(score: 0, ranges: [])
+                           case 5: return FuseResult(score: score, ranges: [])
+                           case 3: return nil
+                           case 1: return searchSimpleText(pattern, scalars: simpleScalars, in: bytes, textScalarCount: textScalars, includeRanges: false)
+                           default: return searchCharacters(pattern, in: lowercasedText, includeRanges: false)
+                           }
+                       }
+                       @inline(__always)
+                       func buildRanges(_ idxBase: UnsafePointer<Int32>, count: Int) -> [Range<Int>] {
+                           var ranges: [Range<Int>] = []
+                           ranges.reserveCapacity(min(count, 8))
+                           var rStart = Int(idxBase[0]), rEnd = rStart
+                           for k in 1..<count {
+                               let v = Int(idxBase[k])
+                               if v == rEnd &+ 1 { rEnd = v }
+                               else { ranges.append(rStart..<(rEnd &+ 1)); rStart = v; rEnd = v }
+                           }
+                           ranges.append(rStart..<(rEnd &+ 1))
+                           return ranges
+                       }
+                       if needle.count <= 32 {
+                           var stackIdx = SIMD32<Int32>()
+                           let rc = withUnsafeMutableBytes(of: &stackIdx) { raw in
+                               deck_fuse_search_ascii_or_classify_neon(
+                                   base, bytes.count, needleBase, needle.count, threshold,
+                                   1, raw.baseAddress?.assumingMemoryBound(to: Int32.self),
+                                   &score, &textScalars, &exactStart
+                               )
+                           }
+                           switch rc {
+                           case 4:
+                               let start = Int(exactStart)
+                               return FuseResult(score: 0, ranges: [start..<(start &+ needle.count)])
+                           case 5:
+                               let ranges = withUnsafeBytes(of: &stackIdx) { raw in
+                                   buildRanges(raw.baseAddress!.assumingMemoryBound(to: Int32.self), count: needle.count)
+                               }
+                               return FuseResult(score: score, ranges: ranges)
+                           case 3:
+                               return nil
+                           case 1:
+                               return searchSimpleText(pattern, scalars: simpleScalars, in: bytes, textScalarCount: textScalars, includeRanges: true)
+                           default:
+                               return searchCharacters(pattern, in: lowercasedText, includeRanges: true)
+                           }
+                       }
+                       return withUnsafeTemporaryAllocation(of: Int32.self, capacity: needle.count) { idxBuf -> FuseResult? in
+                           guard let idxBase = idxBuf.baseAddress else { return nil }
+                           let rc = deck_fuse_search_ascii_or_classify_neon(
+                               base, bytes.count, needleBase, needle.count, threshold,
+                               1, idxBase, &score, &textScalars, &exactStart
+                           )
+                           switch rc {
+                           case 4:
+                               let start = Int(exactStart)
+                               return FuseResult(score: 0, ranges: [start..<(start &+ needle.count)])
+                           case 5:
+                               return FuseResult(score: score, ranges: buildRanges(idxBase, count: needle.count))
+                           case 3:
+                               return nil
+                           case 1:
+                               return searchSimpleText(pattern, scalars: simpleScalars, in: bytes, textScalarCount: textScalars, includeRanges: true)
+                           default:
+                               return searchCharacters(pattern, in: lowercasedText, includeRanges: true)
+                           }
+                       }
+                   }
+               }
+               let rc = deck_fuse_search_ascii_or_classify_neon(
+                   base, bytes.count, nil, 0, threshold, 0, nil, &score, &textScalars, &exactStart
+               )
+               if rc == 3 { return nil }
+               if rc == 1 {
+                   return searchSimpleText(pattern, scalars: simpleScalars, in: bytes, textScalarCount: textScalars, includeRanges: includeRanges)
+               }
+               return searchCharacters(pattern, in: lowercasedText, includeRanges: includeRanges)
+               #else
                // A combining mark beyond a byte hit can change its Unicode match, so
                // byte search is only used when every scalar is simple.
                let firstASCII = pattern.ascii?.first
@@ -646,6 +766,7 @@ final class FuseSearch {
                    textScalarCount: shape.scalarCount,
                    includeRanges: includeRanges
                )
+               #endif
            }) {
             return result
         }

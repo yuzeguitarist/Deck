@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 import SQLite3
 import Accelerate
@@ -17,8 +18,59 @@ extension DeckSQLManager {
         scheduleSemanticEmbeddingBackfillIfNeeded()
     }
 
+    /// Pauses or unpauses background semantic embedding backfill.
+    /// While the panel is presenting or active, backfill yields immediately so multi-thread
+    /// `NLEmbedding` (`libBNNS`) work never contends with foreground UI or idle-panel checks.
+    /// After the panel closes, any deferred work resumes gently once the app has rested.
+    nonisolated func setEmbeddingBackfillPaused(_ paused: Bool) {
+        let action: (cancelTask: Task<Void, Never>?, scheduleResume: Bool) =
+            embeddingBackfillPauseLock.withLock { state in
+                state.paused = paused
+                if paused {
+                    let existing = state.resumeTask
+                    state.resumeTask = nil
+                    return (existing, false)
+                }
+                guard state.pendingResume else {
+                    return (nil, false)
+                }
+                state.pendingResume = false
+                let existing = state.resumeTask
+                state.resumeTask = nil
+                return (existing, true)
+            }
+        action.cancelTask?.cancel()
+        if action.scheduleResume {
+            let resumeTask = Task(priority: .background) { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, let self, !self.isEmbeddingBackfillPaused else { return }
+                self.scheduleSemanticEmbeddingBackfillIfNeeded()
+            }
+            let replaced = embeddingBackfillPauseLock.withLock { state -> Task<Void, Never>? in
+                if state.paused {
+                    state.pendingResume = true
+                    return resumeTask
+                }
+                let prev = state.resumeTask
+                state.resumeTask = resumeTask
+                return prev
+            }
+            replaced?.cancel()
+        }
+    }
+
+    private nonisolated func markEmbeddingBackfillPendingIfPaused() -> Bool {
+        embeddingBackfillPauseLock.withLock { state in
+            guard state.paused else { return false }
+            state.pendingResume = true
+            return true
+        }
+    }
+
     nonisolated func scheduleSemanticEmbeddingBackfillIfNeeded() {
+        guard !markEmbeddingBackfillPendingIfPaused() else { return }
         guard shouldScheduleSemanticEmbeddingBackfill(), !encryptionMigrationInProgress else { return }
+        guard !markEmbeddingBackfillPendingIfPaused() else { return }
         let generation = currentStorageGeneration
         let startAfterID: Int64? = semanticEmbeddingBackfillStateQueue.sync {
             guard !semanticEmbeddingBackfillInProgress else { return nil }
@@ -37,11 +89,15 @@ extension DeckSQLManager {
                 expectedStorageGeneration: generation
             )
 
-            let shouldContinue = !Task.isCancelled && self.shouldScheduleSemanticEmbeddingBackfill()
+            let pausedAfterRound = self.markEmbeddingBackfillPendingIfPaused()
+            let shouldContinue = !Task.isCancelled && !pausedAfterRound && self.shouldScheduleSemanticEmbeddingBackfill()
             let canContinueAfterRound: Bool = self.semanticEmbeddingBackfillStateQueue.sync {
                 self.semanticEmbeddingBackfillInProgress = false
                 if self.currentStorageGeneration == generation {
                     self.semanticEmbeddingBackfillCursor = (generation, result.reachedEnd ? 0 : result.lastSeenID)
+                }
+                if pausedAfterRound {
+                    return false
                 }
                 if result.advanced > 0 {
                     self.semanticEmbeddingConsecutiveWriteFailures = 0
@@ -58,6 +114,7 @@ extension DeckSQLManager {
 
             if shouldContinue, canContinueAfterRound {
                 try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
                 self.scheduleSemanticEmbeddingBackfillIfNeeded()
             }
         }
@@ -118,7 +175,8 @@ extension DeckSQLManager {
         var reachedEnd = false
 
         while processed < maxItems, scanned < maxScanned {
-            guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
+            guard !Task.isCancelled, !encryptionMigrationInProgress, !isEmbeddingBackfillPaused,
+                  currentStorageGeneration == generation else { break }
 
             let startAfterID = lastSeenID
             let rows: [(id: Int64, searchText: String, isEncrypted: Bool?)] = await withDBAsyncBackground {
@@ -165,8 +223,13 @@ extension DeckSQLManager {
             var pendingWrites: [(id: Int64, storedTextHash: String, storedData: Data, vector: [Float]?)] = []
             pendingWrites.reserveCapacity(min(rows.count, maxItems - processed))
 
+            var pausedMidBatch = false
             for row in rows {
                 guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
+                if isEmbeddingBackfillPaused {
+                    pausedMidBatch = true
+                    break
+                }
                 lastSeenID = row.id
                 let rawText: String
                 switch decryptStringForBackgroundBackfill(row.searchText, isEncrypted: row.isEncrypted) {
@@ -233,6 +296,7 @@ extension DeckSQLManager {
                 pendingWrites.append(prepared)
                 processed += 1
                 if processed >= maxItems { break }
+                await Task.yield()
             }
 
             if !pendingWrites.isEmpty {
@@ -244,6 +308,10 @@ extension DeckSQLManager {
                 writeFailures += batchOutcome.writeFailures
             }
 
+            if pausedMidBatch {
+                _ = markEmbeddingBackfillPendingIfPaused()
+                break
+            }
             if rows.count < batchSize && processed < maxItems {
                 reachedEnd = true
                 break

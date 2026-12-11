@@ -15,6 +15,7 @@ extension DeckSQLManager {
         let appName: String
         let appPath: String
         let preview: Blob?
+        let previewLength: Int
         let searchText: String
         let length: Int
         let tagId: Int
@@ -28,7 +29,14 @@ extension DeckSQLManager {
             id = try row.get(Col.id)
             appName = try row.get(Col.appName)
             appPath = try row.get(Col.appPath)
-            preview = try row.get(Col.previewDataBlob)
+            if let len = try? row.get(Col.previewDataLength) {
+                preview = nil
+                previewLength = len
+            } else {
+                let rawPreview = try row.get(Col.previewDataBlob)
+                preview = rawPreview
+                previewLength = rawPreview?.bytes.count ?? 0
+            }
             searchText = try row.get(Col.searchText)
             length = try row.get(Col.length)
             tagId = try row.get(Col.tagId)
@@ -122,51 +130,40 @@ extension DeckSQLManager {
             // File URL payloads are typically small (newline-separated paths), but keep a higher
             // ceiling to avoid breaking paste for multi-select file copies.
             let maxInlineBytesForFile: Int = 256 * 1024
-            // If an image has no preview (e.g. very small images), keep a slightly larger inline
-            // budget so the UI can still render a thumbnail without fetching.
-            let maxInlineBytesForImageWithoutPreview: Int = 256 * 1024
 
             let itemType = ClipItemType(rawValue: fields.itemType)
-            // With list-query data projection (large content returns X''), rawData is empty but content_length is still the original length.
-            // Without special handling this would be misread as dataIsFull=true and block lazy loading of the real data.
+            let hasStoredPreview = fields.previewLength > 0
+            // With list-query data projection (large content and non-fileURL images return X''),
+            // rawData is empty while content_length holds the original length.
             let projectedEmptyData = (!loadFullData && blobPath == nil && rawData.isEmpty && length > 0)
 
             if blobPath != nil {
                 dataIsFull = false
-                inlineData = previewData ?? Data()
+                inlineData = Data()
             } else if loadFullData {
                 inlineData = decodeData(rawData)
                 dataIsFull = true
+            } else if itemType == .image && pasteboardType != .fileURL {
+                // Metadata-only sliding window: never retain image bytes or previewData inline on list rows.
+                // Visible cards hydrate on demand via `readPreviewData(forItemId:)` / `fetchHistoryImageData`.
+                inlineData = Data()
+                dataIsFull = false
             } else if projectedEmptyData {
-                // List-mode query projected `data` to an empty blob to avoid loading large payloads.
-                // Keep preview for images; otherwise keep empty and rely on lazy-load when needed.
-                if itemType == .image, let preview = previewData, !preview.isEmpty {
-                    if pasteboardType == .fileURL {
-                        // `public.file-url` data must be the URL string; a thumbnail cannot stand in or filePaths parsing fails (blank panel, cannot paste).
-                        inlineData = decodeData(rawData)
-                        dataIsFull = !rawData.isEmpty
-                    } else {
-                        inlineData = preview
-                        dataIsFull = false
-                    }
+                if itemType == .image && pasteboardType == .fileURL {
+                    inlineData = decodeData(rawData)
+                    dataIsFull = !rawData.isEmpty
                 } else {
                     inlineData = Data()
                     dataIsFull = false
                 }
-            } else if itemType == .image, let preview = previewData, !preview.isEmpty {
-                // Image list mode: keep only the thumbnail inline, but fileURL still uses the path string as data; the thumbnail goes only via previewData.
-                if pasteboardType == .fileURL {
-                    inlineData = decodeData(rawData)
-                    dataIsFull = true
-                } else {
-                    inlineData = preview
-                    dataIsFull = false
-                }
+            } else if itemType == .image && pasteboardType == .fileURL {
+                inlineData = decodeData(rawData)
+                dataIsFull = true
             } else {
-                // Non-image list mode: inline only very small payloads; otherwise lazy-load.
+                // Non-image list mode: inline only small payloads; otherwise lazy-load.
                 let maxInlineBytes = (itemType == .file) ? maxInlineBytesForFile : maxInlineBytesForNonImage
 
-                if rawData.count <= maxInlineBytes || (itemType == .image && rawData.count <= maxInlineBytesForImageWithoutPreview) {
+                if rawData.count <= maxInlineBytes {
                     inlineData = decodeData(rawData)
                     dataIsFull = true
                 } else {
@@ -174,6 +171,7 @@ extension DeckSQLManager {
                     dataIsFull = false
                 }
             }
+            _ = hasStoredPreview
             // A different byte count proves the payload cannot share the full search text.
             // File URLs and rows needing type inference keep the existing item-based preparation.
             let preparedText: Bool
@@ -245,6 +243,7 @@ extension DeckSQLManager {
             pasteboardType: decoded.pasteboardType,
             data: fullBlob ?? decoded.data,
             previewData: decoded.previewData,
+            hasStoredPreviewData: fields.previewLength > 0,
             timestamp: timestamp,
             appPath: fields.appPath,
             appName: decoded.appName,
@@ -262,9 +261,19 @@ extension DeckSQLManager {
             itemType: decoded.itemType,
             representationData: decoded.representations
         )
+        if fields.previewLength > 0 {
+            item.setDeferredPreviewDataLoaders(
+                asyncLoader: { [weak self] in
+                    await self?.readPreviewData(forItemId: id)
+                },
+                syncLoader: { [weak self] in
+                    self?.readPreviewDataSync(forItemId: id, isEncrypted: shouldDecrypt)
+                }
+            )
+        }
         if !loadFullData, item.itemType == .image, item.pasteboardType != .fileURL,
            decoded.storedIsEncrypted == false, !shouldDecrypt,
-           let previewData = decoded.previewData, !previewData.isEmpty, previewData.count <= 256 * 1024 {
+           fields.previewLength > 0, fields.previewLength <= 256 * 1024 {
             item.plaintextPreviewStorageGeneration = currentStorageGeneration
         }
         if decoded.representations == nil, decoded.hasRepresentations {
@@ -353,7 +362,9 @@ extension DeckSQLManager {
         let inlineLimit = 64 * 1024
         guard (try? row.get(Col.type)) != PasteboardType.fileURL.rawValue,
               let data = try? row.get(Self.listModeProjectedDataBlobExpr) else { return false }
-        let previewBytes = (try? row.get(Col.previewDataBlob))?.bytes.count ?? 0
+        let previewBytes = (try? row.get(Col.previewDataLength))
+            ?? (try? row.get(Col.previewDataBlob))?.bytes.count
+            ?? 0
         let archiveBytes = (try? row.get(SQLite.Expression<Blob?>(Col.clipboardRepresentations)))?.bytes.count ?? 0
         let binaryBytes = data.bytes.count + previewBytes + archiveBytes
         guard binaryBytes <= inlineLimit else { return false }

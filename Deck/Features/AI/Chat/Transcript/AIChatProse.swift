@@ -20,7 +20,7 @@ final class AIChatProse {
         guard let view else { return }
         // A line break stands between two pieces.
         let start = pieces[..<kept].reduce(max(0, kept - 1)) { $0 + $1.length }
-        view.replaceText(from: start, with: Self.joined(pieces[kept...], after: kept > 0 ? pieces[kept - 1] : nil))
+        view.replaceProseText(from: start, with: Self.joined(pieces[kept...], after: kept > 0 ? pieces[kept - 1] : nil))
     }
 
     var text: NSAttributedString { Self.joined(pieces[...]) }
@@ -62,6 +62,20 @@ final class AIChatProseTextView: AIChatTextView {
             textContainer?.maximumNumberOfLines = lineLimit
             textContainer?.lineBreakMode = lineLimit > 0 ? .byTruncatingTail : .byWordWrapping
             invalidateIntrinsicContentSize()
+        }
+    }
+
+    /// Replaces prose text and skips SwiftUI intrinsic-size invalidation when wrapped dimensions are unchanged.
+    func replaceProseText(from start: Int, with text: NSAttributedString) {
+        let hadKnownFit = cachedFitWidth > 0 && cachedFitLineLimit == lineLimit
+        let previousSize = cachedFitSize
+        let width = cachedFitWidth
+        guard replaceText(from: start, with: text, invalidateSize: !hadKnownFit) != nil else { return }
+        if hadKnownFit {
+            let nextSize = size(fitting: width)
+            if nextSize != previousSize {
+                invalidateIntrinsicContentSize()
+            }
         }
     }
 

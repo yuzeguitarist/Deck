@@ -71,6 +71,8 @@ final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
         if isPureAppend {
             let suffix = String(text[renderedText.endIndex...])
             guard !suffix.isEmpty else { return }
+            let previousVersion = cachedFitVersion
+            let previousSize = cachedFitSize
             renderedText = text
             utf16Units.append(contentsOf: suffix.utf16)
 
@@ -78,9 +80,17 @@ final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
             textStorage.append(NSAttributedString(string: suffix, attributes: Self.attributes))
             textStorage.endEditing()
             textMutationVersion &+= 1
-            invalidateIntrinsicContentSize()
-
             applyIncrementalSyntaxColors(language: language, previousLength: oldUTF16Length)
+            markTilesDirty(fromCharacterIndex: max(0, oldUTF16Length - 1))
+
+            if previousVersion != .max {
+                let nextSize = size(in: frame.width)
+                if nextSize != previousSize {
+                    invalidateIntrinsicContentSize()
+                }
+            } else {
+                invalidateIntrinsicContentSize()
+            }
         } else {
             renderedText = text
             renderedLanguage = language
@@ -91,6 +101,7 @@ final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
 
             replaceText(from: 0, with: NSAttributedString(string: text, attributes: Self.attributes))
             applyIncrementalSyntaxColors(language: language, previousLength: 0)
+            markAllTilesDirty()
         }
     }
 

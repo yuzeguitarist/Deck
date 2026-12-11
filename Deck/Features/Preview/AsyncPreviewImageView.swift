@@ -60,9 +60,17 @@ struct AsyncPreviewImageView: View {
 
         isLoading = true
         let maxPixel = maxPixelSize
-        let previewData = item.previewData?.isEmpty == false ? item.previewData : nil
-        let blobPath = item.blobPath
-        let inlineData = item.hasFullData && !item.data.isEmpty ? item.data : nil
+        let currentItem = item
+        let previewData: Data?
+        if let existing = currentItem.previewData, !existing.isEmpty {
+            previewData = existing
+        } else if currentItem.hasStoredPreviewData {
+            previewData = await currentItem.loadPreviewData()
+        } else {
+            previewData = nil
+        }
+        let blobPath = currentItem.blobPath
+        let inlineData = currentItem.hasFullData && !currentItem.data.isEmpty ? currentItem.data : nil
         let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
             let data = previewData ?? inlineData ?? blobPath.flatMap { BlobStorage.loadForBackgroundThumbnail(path: $0) }
             guard let data, !data.isEmpty else { return nil }

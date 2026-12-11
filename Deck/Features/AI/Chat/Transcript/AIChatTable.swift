@@ -135,8 +135,17 @@ final class AIChatTableTextView: AIChatTextView, AIChatWideText {
             rowUTF16Lengths = []
         }
         guard shown.available > 0 else { return }
+        let hadFit = cachedFitWidth == shown.available && cachedFitVersion != .max
+        let previousSize = cachedFitSize
         set(for: shown.available)
-        invalidateIntrinsicContentSize()
+        if hadFit {
+            let nextSize = size(in: shown.available)
+            if nextSize != previousSize {
+                invalidateIntrinsicContentSize()
+            }
+        } else {
+            invalidateIntrinsicContentSize()
+        }
     }
 
     private func set(for available: CGFloat) {
@@ -164,6 +173,7 @@ final class AIChatTableTextView: AIChatTextView, AIChatWideText {
                 textStorage.replaceCharacters(in: replaceRange, with: tail)
                 textStorage.endEditing()
                 textMutationVersion &+= 1
+                markTilesDirty(fromCharacterIndex: max(0, prefixUTF16 - 1))
                 return
             }
         }
@@ -179,6 +189,7 @@ final class AIChatTableTextView: AIChatTextView, AIChatWideText {
         activeColumnWidths = widths
         textStorage.setAttributedString(full)
         textMutationVersion &+= 1
+        markAllTilesDirty()
     }
 
     func size(in width: CGFloat) -> CGSize {

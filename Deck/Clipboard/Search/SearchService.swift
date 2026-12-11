@@ -369,6 +369,27 @@ nonisolated final class SearchService: @unchecked Sendable {
     }
 
     nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
+        #if DECK_NEON_KERNELS
+        let runPair: (UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> Bool? = { qBuf, hBuf in
+            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return nil }
+            let dummy: UInt8 = 0
+            let rc: Int32
+            if let hBase = hBuf.baseAddress {
+                rc = deck_exact_ascii_contains_neon(hBase, hBuf.count, qBase, qBuf.count)
+            } else {
+                rc = withUnsafePointer(to: dummy) { deck_exact_ascii_contains_neon($0, 0, qBase, qBuf.count) }
+            }
+            return rc < 0 ? nil : (rc != 0)
+        }
+        let withHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { qBuf in
+            if let fast = text.utf8.withContiguousStorageIfAvailable({ runPair(qBuf, $0) }) { return fast }
+            var tCopy = text
+            return tCopy.withUTF8 { runPair(qBuf, $0) }
+        }
+        if let fast = query.utf8.withContiguousStorageIfAvailable(withHay) { return fast }
+        var qCopy = query
+        return qCopy.withUTF8(withHay)
+        #else
         func runWithQueryBytes(_ qBuf: UnsafeBufferPointer<UInt8>) -> Bool? {
             let qLen = qBuf.count
             guard qLen > 0, let qBase = qBuf.baseAddress else { return nil }
@@ -420,6 +441,7 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
         var qCopy = query
         return qCopy.withUTF8(runWithQueryBytes)
+        #endif
     }
 
     nonisolated private static func loweredASCIIBytes(_ text: String) -> [UInt8]? {
@@ -634,6 +656,10 @@ nonisolated final class SearchService: @unchecked Sendable {
             guard let nBase = nBuf.baseAddress else { return nil }
             let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
                 guard let hBase = hayBuf.baseAddress else { return false }
+                #if DECK_NEON_KERNELS
+                let rc = deck_exact_ascii_contains_prepared_neon(hBase, hayBuf.count, nBase, nBuf.count)
+                return rc < 0 ? nil : (rc != 0)
+                #else
                 return asciiContainsBuffer(
                     needle: nBase,
                     needleLen: nBuf.count,
@@ -645,6 +671,7 @@ nonisolated final class SearchService: @unchecked Sendable {
                     hay: hBase,
                     hayLen: hayBuf.count
                 )
+                #endif
             }
             if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) {
                 return fast

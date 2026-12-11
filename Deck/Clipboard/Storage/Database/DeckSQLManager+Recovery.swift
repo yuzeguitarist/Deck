@@ -280,7 +280,7 @@ extension DeckSQLManager {
         }
     }
 
-    func performIntegrityCheckIfNeeded(force: Bool = false) -> Bool {
+    nonisolated func performIntegrityCheckIfNeeded(force: Bool = false) -> Bool {
         #if DEBUG
         if MemOptIsolation.isActive {
             return performIntegrityCheck()
@@ -433,7 +433,7 @@ extension DeckSQLManager {
         return true
     }
 
-    func removeRecoveryBackupFiles(at backupPath: String) {
+    nonisolated func removeRecoveryBackupFiles(at backupPath: String) {
         let fileManager = FileManager.default
         let tempPath = backupPath + ".tmp"
         let blobsBackupPath = recoveryBlobsBackupPath(for: backupPath)
@@ -578,7 +578,7 @@ extension DeckSQLManager {
         return directory
     }
 
-    func restoreDatabaseFromBackup(
+    nonisolated func restoreDatabaseFromBackup(
         dbPath: String,
         backupPath: String,
         preserveDamagedCopy: Bool = false,
@@ -734,7 +734,7 @@ extension DeckSQLManager {
         return removed
     }
 
-    private func cleanupSQLiteSidecarFiles(for dbPath: String) {
+    private nonisolated func cleanupSQLiteSidecarFiles(for dbPath: String) {
         let fileManager = FileManager.default
         let walPath = dbPath + "-wal"
         let shmPath = dbPath + "-shm"

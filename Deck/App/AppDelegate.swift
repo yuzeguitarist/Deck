@@ -15,6 +15,7 @@ final class AppDelegate: NSObject {
     private var pauseSubmenu: NSMenu?
     private var pauseStateObserver: NSObjectProtocol?
     private var databaseErrorObserver: NSObjectProtocol?
+    private var agentTermSignalSource: DispatchSourceSignal?
     private var hasShownAccessibilityPermissionAlert = false
 
     lazy var statusMenu: NSMenu = {
@@ -173,6 +174,7 @@ extension AppDelegate: NSApplicationDelegate {
             LANSharingAlertController.shared.dismissPendingReceive()
         }
         ClipboardService.shared.shutdown()
+        ProcessRenewal.releaseAgentLeaseIfNeeded(changeCount: ClipboardService.shared.changeCount)
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         if DeckUserDefaults.cliBridgeEnabled {
             DeckClipSocketService.shared.stop()
@@ -185,6 +187,26 @@ extension AppDelegate: NSApplicationDelegate {
         if let databaseErrorObserver {
             NotificationCenter.default.removeObserver(databaseErrorObserver)
         }
+        agentTermSignalSource?.cancel()
+        agentTermSignalSource = nil
+    }
+
+    /// Routes POSIX SIGTERM through clean `DeckAgent` lease handback before termination
+    /// so both interactive Quit and daemon-managed SIGTERM execute `RELEASE_LEASE`.
+    private func installAgentTermHandler() {
+        guard agentTermSignalSource == nil else { return }
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                ClipboardService.shared.shutdown()
+                ProcessRenewal.releaseAgentLeaseIfNeeded(changeCount: ClipboardService.shared.changeCount)
+                NSApp.terminate(nil)
+                Darwin.exit(EXIT_SUCCESS)
+            }
+        }
+        source.resume()
+        agentTermSignalSource = source
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -213,6 +235,12 @@ extension AppDelegate: NSApplicationDelegate {
             if state.isUniversalClipboardUnrecorded {
                 ClipboardService.shared.universalClipboardUnrecorded = state.changeCount
             }
+        } else if let agentHandoff = ProcessRenewal.acquireAgentLease() {
+            ClipboardService.shared.changeCount = agentHandoff
+            ClipboardService.shared.onGenerationAcknowledged = { count in
+                ProcessRenewal.notifyAgentCommitted(changeCount: count)
+            }
+            installAgentTermHandler()
         }
         ClipboardService.shared.startListening()
         // While the displays sleep, suspend the event bridge with zero polling until wake.
@@ -289,6 +317,9 @@ extension AppDelegate: NSApplicationDelegate {
 
         ProcessRenewal.shared.start()
         OCRBacklog.shared.resume()
+        if ProcessRenewal.shouldOpenPanelOnLaunch {
+            showMainWindow()
+        }
 
         pauseStateObserver = NotificationCenter.default.addObserver(
             forName: .clipboardPauseStateChanged,

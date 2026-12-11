@@ -30,6 +30,15 @@ extension HistoryListView {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        var queuePositions: [ClipboardItem.ID: Int] = [:]
+        if !pasteQueue.queue.isEmpty {
+            queuePositions.reserveCapacity(pasteQueue.queue.count)
+            for (idx, queued) in pasteQueue.queue.enumerated() {
+                if let id = queued.id, queuePositions[id] == nil {
+                    queuePositions[id] = idx
+                }
+            }
+        }
         let showsSurvey = shouldShowFeedbackSurveyCard
         let offset = showsSurvey ? 1 : 0
 
@@ -45,6 +54,7 @@ extension HistoryListView {
             selectedID: selectedId,
             markedOrder: vm.markedItemIDs,
             quickPasteNumbers: quickPasteNumbers,
+            queuePositions: queuePositions,
             blurringIDs: horizontallyBlurringItemIDs,
             fadingIDs: horizontallyFadingItemIDs,
             collapsingIDs: horizontallyCollapsingItemIDs,
@@ -127,6 +137,11 @@ extension HistoryListView {
     /// ones in sight load a deferred page.
     func stripVisibilityChanged(_ range: ClosedRange<Int>?, publication: UInt64) {
         guard let range, publication == dataStore.searchPublicationSerial else { return }
+        if !dataStore.items.isEmpty {
+            let clampedLo = max(0, min(range.lowerBound, dataStore.items.count))
+            let clampedHi = max(clampedLo, min(range.upperBound + 1, dataStore.items.count))
+            dataStore.evictOffWindowPayloads(keeping: clampedLo..<clampedHi, padding: 12)
+        }
         if range.contains(0), pagingReadyPublication != publication {
             allowPagingForCurrentPublication()
         }

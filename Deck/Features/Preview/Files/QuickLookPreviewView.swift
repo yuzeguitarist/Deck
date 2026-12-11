@@ -61,6 +61,10 @@ private struct QuickLookPreviewRepresentable: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {
         (nsView as? QuickLookContainerView)?.update(fileURL: fileURL)
     }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
+        (nsView as? QuickLookContainerView)?.teardown()
+    }
 }
 
 private final class QuickLookContainerView: NSView {
@@ -87,6 +91,13 @@ private final class QuickLookContainerView: NSView {
             previewView?.previewItem = fileURL as NSURL
             previewView?.refreshPreviewItem()
         }
+    }
+
+    func teardown() {
+        previewView?.previewItem = nil
+        previewView?.close()
+        previewView?.removeFromSuperview()
+        previewView = nil
     }
 
     private func setup(for fileURL: URL) {

@@ -1787,4 +1787,436 @@ theorem utf8_scalarCount_chunks (chunks : List (List UInt8)) :
     rw [List.flatten_cons, List.countP_append, ih, List.map_cons, List.sum_cons]
 
 end AsciiAndUtf8
+
+-- =============================================================================
+-- Performance engineering formal models (Wave 2)
+-- =============================================================================
+
+-- Metadata-only sliding-window hydration cache for `DeckDataStore.items` and
+-- `ClipboardItem` (`evictOffWindowPayloads`, `readPreviewData`).
+namespace SlidingWindowHydration
+
+/-- One entry in the in-memory history list: immutable identity/metadata + evictable payload cache. -/
+structure Slot (Meta Payload : Type) where
+  id : Nat
+  metadata : Meta
+  hydrated : Option Payload
+  deriving DecidableEq
+
+/-- The observable identity & metadata projection (order, IDs, metadata) independent of cache state. -/
+def Slot.identity {M P : Type} (s : Slot M P) : Nat × M := (s.id, s.metadata)
+
+/-- Whether a slot currently pins its heavy `previewData` / payload in RAM. -/
+def Slot.isHydrated {M P : Type} (s : Slot M P) : Bool := s.hydrated.isSome
+
+/-- Every hydrated cache slot matches the authoritative SQLite/blob backing store. -/
+def CacheCoherent {M P : Type} (store : Nat → Option P) (items : List (Slot M P)) : Prop :=
+  ∀ s ∈ items, ∀ p, s.hydrated = some p → store s.id = some p
+
+/-- Keep-window predicate `[visStart - prefetch, visEnd + prefetch]` (clamped at 0 via Nat sub). -/
+def inWindow (visStart visEnd prefetch idx : Nat) : Bool :=
+  decide (visStart - prefetch ≤ idx ∧ idx ≤ visEnd + prefetch)
+
+/-- Evicts cached payloads strictly outside `[visStart - prefetch, visEnd + prefetch]`. -/
+def evictOutsideWindow {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) : List (Slot M P) :=
+  items.mapIdx fun idx s =>
+    if inWindow visStart visEnd prefetch idx then s else { s with hydrated := none }
+
+/-- Hydrates every visible index `idx ∈ [visStart, visEnd]` from the authoritative backing store. -/
+def hydrateVisible {M P : Type} (store : Nat → Option P) (visStart visEnd : Nat)
+    (items : List (Slot M P)) : List (Slot M P) :=
+  items.mapIdx fun idx s =>
+    if visStart ≤ idx ∧ idx ≤ visEnd then { s with hydrated := store s.id } else s
+
+/-- Invalidates cached payload for `targetId` whenever the backing store mutates that clip. -/
+def invalidateId {M P : Type} (targetId : Nat) (items : List (Slot M P)) : List (Slot M P) :=
+  items.map fun s => if s.id = targetId then { s with hydrated := none } else s
+
+/-- Eviction never changes the number of items in the history list. -/
+theorem evict_preserves_length {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).length = items.length := by
+  simp [evictOutsideWindow]
+
+/-- Eviction never alters item identity, metadata, or visible order. -/
+theorem evict_preserves_identity_and_order {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).map Slot.identity =
+    items.map Slot.identity := by
+  apply List.ext_getElem
+  · simp [evictOutsideWindow]
+  · intro i h1 h2
+    simp only [List.getElem_map, evictOutsideWindow, List.getElem_mapIdx]
+    split <;> rfl
+
+/-- Hydration never alters item identity, metadata, or visible order. -/
+theorem hydrate_preserves_identity_and_order {M P : Type} (store : Nat → Option P)
+    (visStart visEnd : Nat) (items : List (Slot M P)) :
+    (hydrateVisible store visStart visEnd items).map Slot.identity =
+    items.map Slot.identity := by
+  apply List.ext_getElem
+  · simp [hydrateVisible]
+  · intro i h1 h2
+    simp only [List.getElem_map, hydrateVisible, List.getElem_mapIdx]
+    split <;> rfl
+
+/-- Eviction preserves cache coherence with the backing store. -/
+theorem evict_preserves_coherence {M P : Type} (store : Nat → Option P)
+    (visStart visEnd prefetch : Nat) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    CacheCoherent store (evictOutsideWindow visStart visEnd prefetch items) := by
+  intro s hs p hp
+  rw [List.mem_iff_getElem] at hs
+  obtain ⟨i, hi, rfl⟩ := hs
+  simp only [evictOutsideWindow, List.getElem_mapIdx] at hp ⊢
+  split at hp
+  · rename_i hIn
+    simp only [hIn, ↓reduceIte]
+    have hMem : items[i]'(by simpa [evictOutsideWindow] using hi) ∈ items := List.getElem_mem _
+    exact hCoh _ hMem p hp
+  · cases hp
+
+/-- Hydration from the backing store preserves cache coherence. -/
+theorem hydrate_preserves_coherence {M P : Type} (store : Nat → Option P)
+    (visStart visEnd : Nat) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    CacheCoherent store (hydrateVisible store visStart visEnd items) := by
+  intro s hs p hp
+  rw [List.mem_iff_getElem] at hs
+  obtain ⟨i, hi, rfl⟩ := hs
+  simp only [hydrateVisible, List.getElem_mapIdx] at hp ⊢
+  split at hp
+  · rename_i hIn
+    simp only [hIn]
+    exact hp
+  · rename_i hOut
+    simp only [hOut, ↓reduceIte]
+    have hMem : items[i]'(by simpa [hydrateVisible] using hi) ∈ items := List.getElem_mem _
+    exact hCoh _ hMem p hp
+
+/-- After `hydrateVisible`, every visible viewport index holds the exact backing-store payload. -/
+theorem hydrate_visible_exact {M P : Type} (store : Nat → Option P)
+    (visStart visEnd i : Nat) (items : List (Slot M P))
+    (hi : i < items.length) (hVis : visStart ≤ i ∧ i ≤ visEnd) :
+    ((hydrateVisible store visStart visEnd items)[i]'(by simp [hydrateVisible, hi])).hydrated =
+    store (items[i]'hi).id := by
+  simp [hydrateVisible, hVis]
+
+/-- Eviction with any prefetch `≥ 0` never discards a currently visible viewport slot. -/
+theorem evict_preserves_visible_slot {M P : Type} (visStart visEnd prefetch i : Nat)
+    (items : List (Slot M P))
+    (hi : i < items.length) (hVis : visStart ≤ i ∧ i ≤ visEnd) :
+    (evictOutsideWindow visStart visEnd prefetch items)[i]'(by simp [evictOutsideWindow, hi]) =
+    items[i]'hi := by
+  have hWin : inWindow visStart visEnd prefetch i = true := by
+    simp only [inWindow, decide_eq_true_eq]
+    omega
+  simp [evictOutsideWindow, hWin]
+
+private theorem countP_evict_le_window {M P : Type} (lo hi : Nat) :
+    ∀ (xs : List (Slot M P)) (off : Nat),
+      (xs.mapIdx (fun idx s =>
+        if decide (lo ≤ off + idx ∧ off + idx ≤ hi) then s else { s with hydrated := none })).countP
+        Slot.isHydrated ≤
+      (hi + 1) - max lo off := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro off
+    simp
+  | cons x rest ih =>
+    intro off
+    simp only [List.mapIdx_cons, Nat.add_zero, List.countP_cons]
+    have hShift :
+        List.mapIdx (fun i s =>
+          if decide (lo ≤ off + (i + 1) ∧ off + (i + 1) ≤ hi) then s else { s with hydrated := none }) rest =
+        List.mapIdx (fun i s =>
+          if decide (lo ≤ (off + 1) + i ∧ (off + 1) + i ≤ hi) then s else { s with hydrated := none }) rest := by
+      apply List.ext_getElem
+      · simp
+      · intro j hj1 hj2
+        simp only [List.getElem_mapIdx]
+        have hEq : off + (j + 1) = (off + 1) + j := by omega
+        rw [hEq]
+    rw [hShift]
+    have hRest := ih (off + 1)
+    by_cases hIn : lo ≤ off ∧ off ≤ hi
+    · simp only [hIn, and_self, decide_true, ↓reduceIte]
+      cases hHyd : x.isHydrated
+      · simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+        omega
+      · simp only [↓reduceIte]
+        omega
+    · have hDec : decide (lo ≤ off ∧ off ≤ hi) = false := by
+        simp [hIn]
+      simp only [hDec, Bool.false_eq_true, ↓reduceIte, Slot.isHydrated, Option.isSome_none, Nat.add_zero]
+      omega
+
+/-- Bounded resident memory theorem: after evicting outside `[visStart - prefetch, visEnd + prefetch]`,
+the number of slots holding hydrated payloads in RAM is ALWAYS `≤ min items.length windowWidth`. -/
+theorem evict_bounds_resident_count {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).countP Slot.isHydrated ≤
+      min items.length ((visEnd + prefetch + 1) - (visStart - prefetch)) := by
+  apply Nat.le_min.mpr
+  constructor
+  · calc (evictOutsideWindow visStart visEnd prefetch items).countP Slot.isHydrated
+        ≤ (evictOutsideWindow visStart visEnd prefetch items).length := List.countP_le_length
+      _ = items.length := evict_preserves_length visStart visEnd prefetch items
+  · have h := countP_evict_le_window (visStart - prefetch) (visEnd + prefetch) items 0
+    have hMap : evictOutsideWindow visStart visEnd prefetch items =
+        items.mapIdx (fun idx s =>
+          if decide (visStart - prefetch ≤ 0 + idx ∧ 0 + idx ≤ visEnd + prefetch) then s else { s with hydrated := none }) := by
+      unfold evictOutsideWindow inWindow
+      simp only [Nat.zero_add]
+    rw [hMap]
+    have hMax : max (visStart - prefetch) 0 = visStart - prefetch := by omega
+    rw [hMax] at h
+    exact h
+
+/-- Updating a single clip in the backing store preserves coherence once `invalidateId` runs. -/
+theorem updateStore_with_invalidate_coherent {M P : Type} (store : Nat → Option P)
+    (targetId : Nat) (newPayload : Option P) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    let store' := fun id => if id = targetId then newPayload else store id
+    CacheCoherent store' (invalidateId targetId items) := by
+  intro store' s hs p hp
+  simp only [invalidateId, List.mem_map] at hs
+  obtain ⟨orig, hOrig, rfl⟩ := hs
+  by_cases hEq : orig.id = targetId
+  · simp [hEq] at hp
+  · simp only [hEq, ↓reduceIte] at hp ⊢
+    simp only [store', hEq, ↓reduceIte]
+    exact hCoh orig hOrig p hp
+
+/-- Counterexample: mutating the backing store without invalidating cached payloads breaks coherence. -/
+theorem staleCacheWithoutInvalidationCounterexample :
+    let store0 : Nat → Option Nat := fun id => if id = 1 then some 10 else none
+    let store1 : Nat → Option Nat := fun id => if id = 1 then some 20 else none
+    let items : List (Slot Unit Nat) := [{ id := 1, metadata := (), hydrated := some 10 }]
+    CacheCoherent store0 items ∧ ¬ CacheCoherent store1 items := by
+  constructor
+  · intro s hs p hp
+    simp only [List.mem_singleton] at hs
+    subst hs
+    simp only [Option.some.injEq] at hp
+    subst hp
+    rfl
+  · intro hCoh
+    have h := hCoh { id := 1, metadata := (), hydrated := some 10 } (by simp) 10 rfl
+    simp at h
+
+end SlidingWindowHydration
+
+-- Pure-AppKit `CALayer`/`CATextLayer` horizontal card strip coordinate, visibility &
+-- recycled cell-pool bijection (`HorizontalHistoryCardView.swift`, `HistoryStripView.swift`).
+namespace HorizontalStripBijection
+
+structure StripGeometry where
+  inset : Nat
+  cardWidth : Nat
+  spacing : Nat
+  count : Nat
+  cardWidthPos : 0 < cardWidth
+
+def StripGeometry.pitch (g : StripGeometry) : Nat := g.cardWidth + g.spacing
+
+theorem StripGeometry.pitch_pos (g : StripGeometry) : 0 < g.pitch := by
+  unfold pitch
+  have := g.cardWidthPos
+  omega
+
+/-- Left edge (`minX`) of card `i` in strip document coordinates. -/
+def StripGeometry.cardMinX (g : StripGeometry) (i : Nat) : Nat :=
+  g.inset + i * g.pitch
+
+/-- Right edge (`maxX`, exclusive) of card `i` in strip document coordinates. -/
+def StripGeometry.cardMaxX (g : StripGeometry) (i : Nat) : Nat :=
+  g.cardMinX i + g.cardWidth
+
+/-- Hit-test inverse mapping pixel `x` to card index `some i` iff `x` lies inside card `i`'s box. -/
+def StripGeometry.indexAtX (g : StripGeometry) (x : Nat) : Option Nat :=
+  if x < g.inset then
+    none
+  else
+    let rel := x - g.inset
+    let idx := rel / g.pitch
+    let rem := rel % g.pitch
+    if idx < g.count ∧ rem < g.cardWidth then some idx else none
+
+/-- Strictly monotone card starts: `i < j → cardMinX i < cardMinX j`. -/
+theorem cardMinX_strictMono (g : StripGeometry) {i j : Nat} (hij : i < j) :
+    g.cardMinX i < g.cardMinX j := by
+  unfold StripGeometry.cardMinX
+  have hp := g.pitch_pos
+  have hMul : i * g.pitch + g.pitch ≤ j * g.pitch := by
+    have : (i + 1) * g.pitch ≤ j * g.pitch := Nat.mul_le_mul_right g.pitch (by omega)
+    simpa [Nat.add_mul, Nat.one_mul] using this
+  omega
+
+/-- Adjacent and distinct cards never overlap: `i < j → cardMaxX i ≤ cardMinX j`. -/
+theorem cards_disjoint (g : StripGeometry) {i j : Nat} (hij : i < j) :
+    g.cardMaxX i ≤ g.cardMinX j := by
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX StripGeometry.pitch
+  have hMul : (i + 1) * (g.cardWidth + g.spacing) ≤ j * (g.cardWidth + g.spacing) :=
+    Nat.mul_le_mul_right (g.cardWidth + g.spacing) (by omega)
+  have hExpand : (i + 1) * (g.cardWidth + g.spacing) =
+      i * (g.cardWidth + g.spacing) + (g.cardWidth + g.spacing) := by
+    rw [Nat.add_mul, Nat.one_mul]
+  omega
+
+/-- Left-inverse bijection: every pixel `x` inside card `i`'s box `[cardMinX i, cardMaxX i)`
+hit-tests back to `some i`. -/
+theorem indexAtX_left_inverse (g : StripGeometry) (i x : Nat)
+    (hi : i < g.count) (hLo : g.cardMinX i ≤ x) (hHi : x < g.cardMaxX i) :
+    g.indexAtX x = some i := by
+  unfold StripGeometry.indexAtX
+  unfold StripGeometry.cardMinX at hLo
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX at hHi
+  have hNotLt : ¬ (x < g.inset) := by omega
+  simp only [hNotLt, ↓reduceIte]
+  let offset := x - (g.inset + i * g.pitch)
+  have hOffLtW : offset < g.cardWidth := by omega
+  have hOffLtP : offset < g.pitch := by
+    unfold StripGeometry.pitch
+    omega
+  have hRel : x - g.inset = offset + g.pitch * i := by
+    rw [Nat.mul_comm]
+    omega
+  have hDiv : (x - g.inset) / g.pitch = i := by
+    rw [hRel, Nat.add_mul_div_left _ _ g.pitch_pos, Nat.div_eq_of_lt hOffLtP, Nat.zero_add]
+  have hMod : (x - g.inset) % g.pitch = offset := by
+    rw [hRel, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hOffLtP]
+  simp [hDiv, hMod, hi, hOffLtW]
+
+/-- Hit-test soundness: whenever `indexAtX x = some i`, `i < count` and `x ∈ [cardMinX i, cardMaxX i)`. -/
+theorem indexAtX_sound (g : StripGeometry) (x i : Nat) (h : g.indexAtX x = some i) :
+    i < g.count ∧ g.cardMinX i ≤ x ∧ x < g.cardMaxX i := by
+  unfold StripGeometry.indexAtX at h
+  split at h
+  · cases h
+  · rename_i hGe
+    dsimp only at h
+    split at h
+    · rename_i hCond
+      simp only [Option.some.injEq] at h
+      subst h
+      have hDivMod := Nat.div_add_mod (x - g.inset) g.pitch
+      have hComm : g.pitch * ((x - g.inset) / g.pitch) = ((x - g.inset) / g.pitch) * g.pitch :=
+        Nat.mul_comm _ _
+      unfold StripGeometry.cardMaxX StripGeometry.cardMinX
+      refine ⟨hCond.1, ?_, ?_⟩ <;> omega
+    · cases h
+
+/-- Inter-card spacing pixels always hit-test to `none` (never mis-select a neighboring card). -/
+theorem indexAtX_gap_none (g : StripGeometry) (i x : Nat)
+    (hLo : g.cardMaxX i ≤ x) (hHi : x < g.cardMinX (i + 1)) :
+    g.indexAtX x = none := by
+  cases hRes : g.indexAtX x with
+  | none => rfl
+  | some j =>
+    have ⟨_, hMinJ, hMaxJ⟩ := indexAtX_sound g x j hRes
+    by_cases hLt : j < i
+    · have := cards_disjoint g hLt
+      unfold StripGeometry.cardMaxX at hLo
+      have := g.cardWidthPos
+      omega
+    · by_cases hEq : j = i
+      · subst hEq; omega
+      · have hGt : i + 1 ≤ j := by omega
+        by_cases hEqNext : i + 1 = j
+        · subst hEqNext; omega
+        · have := cardMinX_strictMono g (show i + 1 < j by omega)
+          omega
+
+/-- Half-open visible card index window `[lo, hi)` covering viewport `[scrollX, scrollX + viewportW)`
+with `prefetch` extra cards on each side. -/
+def StripGeometry.visibleRange (g : StripGeometry) (scrollX viewportW prefetch : Nat) : Nat × Nat :=
+  let rawLo := if scrollX ≤ g.inset then 0 else (scrollX - g.inset) / g.pitch
+  let lo := rawLo - prefetch
+  let rightX := scrollX + viewportW
+  let rawHi := if rightX ≤ g.inset then 0 else (rightX - g.inset + g.pitch - 1) / g.pitch
+  let hi := min g.count (rawHi + prefetch)
+  (lo, hi)
+
+/-- Visibility completeness: every card `i < count` intersecting `[scrollX, scrollX + viewportW)`
+is strictly included in `visibleRange` (zero missing/clipped cards at any scroll offset). -/
+theorem visibleRange_complete (g : StripGeometry) (scrollX viewportW prefetch i : Nat)
+    (hiCount : i < g.count)
+    (hNotLeft : scrollX < g.cardMaxX i)
+    (hNotRight : g.cardMinX i < scrollX + viewportW) :
+    let (lo, hi) := g.visibleRange scrollX viewportW prefetch
+    lo ≤ i ∧ i < hi := by
+  dsimp only [StripGeometry.visibleRange]
+  have hp := g.pitch_pos
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX at hNotLeft
+  unfold StripGeometry.cardMinX at hNotRight
+  constructor
+  · by_cases hL : scrollX ≤ g.inset
+    · simp [hL]
+    · simp only [hL, ↓reduceIte]
+      have hSubLt : scrollX - g.inset < (i + 1) * g.pitch := by
+        unfold StripGeometry.pitch at *
+        have hExp : (i + 1) * (g.cardWidth + g.spacing) =
+            i * (g.cardWidth + g.spacing) + g.cardWidth + g.spacing := by
+          rw [Nat.add_mul, Nat.one_mul]; omega
+        omega
+      have hDivLe : (scrollX - g.inset) / g.pitch ≤ i := by
+        have hLt : (scrollX - g.inset) / g.pitch < i + 1 :=
+          Nat.div_lt_of_lt_mul (by rwa [Nat.mul_comm])
+        omega
+      omega
+  · apply Nat.lt_min.mpr
+    refine ⟨hiCount, ?_⟩
+    have hGtInset : ¬ (scrollX + viewportW ≤ g.inset) := by omega
+    simp only [hGtInset, ↓reduceIte]
+    have hGe : (i + 1) * g.pitch ≤ (scrollX + viewportW - g.inset) + g.pitch - 1 := by
+      have hExp : (i + 1) * g.pitch = i * g.pitch + g.pitch := by rw [Nat.add_mul, Nat.one_mul]
+      omega
+    have hDivGe : i + 1 ≤ (scrollX + viewportW - g.inset + g.pitch - 1) / g.pitch := by
+      exact (Nat.le_div_iff_mul_le hp).mpr hGe
+    omega
+
+/-- Fixed-size recycled cell-pool non-aliasing: for any contiguous active window `[lo, hi)` of at
+most `poolCap` cards (`hi - lo ≤ poolCap`), modular slot assignment `i ↦ i % poolCap` is strictly
+injective (no two visible/active cards ever alias the same recycled `CALayer` or `IOSurface` slot). -/
+theorem recycling_pool_no_aliasing (lo hi poolCap i j : Nat)
+    (_hCap : 0 < poolCap)
+    (hWindow : hi - lo ≤ poolCap)
+    (hiIn : lo ≤ i ∧ i < hi)
+    (hjIn : lo ≤ j ∧ j < hi)
+    (hSameSlot : i % poolCap = j % poolCap) :
+    i = j := by
+  have hDiffLt : ∀ a b, lo ≤ a → a < hi → lo ≤ b → b < hi → a ≤ b → a % poolCap = b % poolCap → a = b := by
+    intro a b ha1 ha2 hb1 hb2 hab hMod
+    have hDist : b - a < poolCap := by omega
+    have hDa := Nat.div_add_mod a poolCap
+    have hDb := Nat.div_add_mod b poolCap
+    have hDivEq : a / poolCap = b / poolCap := by
+      by_cases hLt : a / poolCap < b / poolCap
+      · have hMul : poolCap * (a / poolCap + 1) ≤ poolCap * (b / poolCap) :=
+          Nat.mul_le_mul_left poolCap (by omega)
+        rw [Nat.mul_add, Nat.mul_one] at hMul
+        omega
+      · have hLe : a / poolCap ≤ b / poolCap := Nat.div_le_div_right hab
+        omega
+    rw [← hDa, ← hDb, hDivEq, hMod]
+  by_cases hLe : i ≤ j
+  · exact hDiffLt i j hiIn.1 hiIn.2 hjIn.1 hjIn.2 hLe hSameSlot
+  · exact (hDiffLt j i hjIn.1 hjIn.2 hiIn.1 hiIn.2 (by omega) hSameSlot.symm).symm
+
+/-- Selection preservation across clamped step navigation and item deletion. -/
+def nextSelectionAfterDelete (sel count : Nat) : Option Nat :=
+  if count ≤ 1 then none else some (min sel (count - 2))
+
+theorem nextSelectionAfterDelete_valid (sel count : Nat) (hNew : 1 < count) :
+    ∃ s', nextSelectionAfterDelete sel count = some s' ∧ s' < count - 1 := by
+  unfold nextSelectionAfterDelete
+  have hNotLe : ¬ (count ≤ 1) := by omega
+  simp only [hNotLe, ↓reduceIte]
+  refine ⟨min sel (count - 2), rfl, ?_⟩
+  omega
+
+end HorizontalStripBijection
 end DeckVerification

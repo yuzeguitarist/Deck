@@ -14,6 +14,7 @@ final class AIChatFrameTimer: NSObject {
         self.onFrame = onFrame
         super.init()
         let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
     }

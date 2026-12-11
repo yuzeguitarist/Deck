@@ -452,10 +452,10 @@ struct ClipItemRowView: View {
            imageThumbnail.maxPixelSize >= maxPixelSize { return }
 
         let cacheKey: ClipItemCardCache.SavedPreviewKey?
-        if let bytes = currentItem.previewData, let generation = currentItem.plaintextPreviewStorageGeneration,
+        if currentItem.hasStoredPreviewData, let generation = currentItem.plaintextPreviewStorageGeneration,
            ClipItemCardCache.canReusePlaintextPreview(storageGeneration: generation) {
             let key = ClipItemCardCache.SavedPreviewKey(uniqueId: currentItem.uniqueId, storageGeneration: generation,
-                                                        maxPixelSize: maxPixelSize, bytes: bytes)
+                                                        maxPixelSize: maxPixelSize)
             if let cached = ClipItemCardCache.thumbnail(forKey: key) {
                 guard !Task.isCancelled else { return }
                 imageThumbnail = (identity, maxPixelSize, cached)
@@ -476,7 +476,7 @@ struct ClipItemRowView: View {
         guard !Task.isCancelled, let thumbnail else { return }
         if let cacheKey, thumbnail.isPreferredSavedPreview,
            ClipItemCardCache.canReusePlaintextPreview(storageGeneration: cacheKey.storageGeneration) {
-            ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey, extraCost: cacheKey.bytes.count)
+            ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey)
         }
         imageThumbnail = (identity, maxPixelSize, thumbnail.image)
     }

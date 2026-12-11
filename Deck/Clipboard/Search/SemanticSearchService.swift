@@ -18,35 +18,20 @@ final class SemanticSearchService: @unchecked Sendable {
     }
 
     private nonisolated final class EmbeddingBox: NSObject, @unchecked Sendable {
-        let vector: [Float]
-        let norm: Float
-        let inferredModelGeneration: UInt64?
+        let vector: [Float]; let norm: Float; let inferredModelGeneration: UInt64?
         init(vector: [Float], norm: Float, inferredModelGeneration: UInt64? = nil) {
             self.vector = vector; self.norm = norm; self.inferredModelGeneration = inferredModelGeneration
         }
     }
-
-    nonisolated struct RankCandidate: Sendable {
-        let id: Int64; let timestamp: Int64; let normalizedText: String
-    }
-
+    nonisolated struct RankCandidate: Sendable { let id: Int64; let timestamp: Int64; let normalizedText: String }
     private nonisolated final class CacheBox: @unchecked Sendable {
         let cache: NSCache<NSString, EmbeddingBox>
         init() { let c = NSCache<NSString, EmbeddingBox>(); c.countLimit = 400; self.cache = c }
     }
-
     private nonisolated let cacheBox = CacheBox()
-    private nonisolated let minQueryLength = 2
-    private nonisolated let minScore = 0.08
-    private nonisolated let minScoreMediumQuery = 0.12
-    private nonisolated let minScoreShortQuery = 0.18
-    private nonisolated let shortQueryLength = 2
-    private nonisolated let mediumQueryLength = 4
-    private nonisolated let matrixBlockSize = 256
-    private nonisolated let maxWordEmbeddingTokens = 32
-    private nonisolated(unsafe) var englishEmbedding: NLEmbedding?
-    private nonisolated(unsafe) var chineseEmbedding: NLEmbedding?
-    private nonisolated(unsafe) var chineseWordEmbedding: NLEmbedding?
+    private nonisolated let minQueryLength = 2, minScore = 0.08, minScoreMediumQuery = 0.12, minScoreShortQuery = 0.18
+    private nonisolated let shortQueryLength = 2, mediumQueryLength = 4, matrixBlockSize = 256, maxWordEmbeddingTokens = 32
+    private nonisolated(unsafe) var englishEmbedding: NLEmbedding?, chineseEmbedding: NLEmbedding?, chineseWordEmbedding: NLEmbedding?
     private nonisolated let embeddingLock = NSRecursiveLock()
     private nonisolated(unsafe) var modelGeneration: UInt64 = 0 // Protected by embeddingLock.
     private nonisolated(unsafe) var loggedEmbeddingKeys = Set<String>()
@@ -441,6 +426,9 @@ final class SemanticSearchService: @unchecked Sendable {
 
     @inline(__always)
     private nonisolated static func isPureASCIINEON(_ buf: UnsafePointer<UInt8>, count: Int) -> Bool {
+        #if DECK_NEON_KERNELS
+        return deck_is_ascii_neon(buf, count) != 0
+        #else
         if count < 16 { var acc: UInt8 = 0; for i in 0..<count { acc |= buf[i] }; return (acc & 0x80) == 0 }
         let raw = UnsafeRawPointer(buf)
         var pos = 0, or0 = SIMD16<UInt8>.zero, or1 = SIMD16<UInt8>.zero, or2 = SIMD16<UInt8>.zero, or3 = SIMD16<UInt8>.zero
@@ -459,6 +447,7 @@ final class SemanticSearchService: @unchecked Sendable {
         while pos + 16 <= count { acc |= raw.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self); pos &+= 16 }
         if pos < count { acc |= raw.loadUnaligned(fromByteOffset: count &- 16, as: SIMD16<UInt8>.self) }
         return (acc.max() & 0x80) == 0
+        #endif
     }
 
     @inline(__always)
@@ -678,17 +667,26 @@ final class SemanticSearchService: @unchecked Sendable {
         guard !text.isEmpty else { return "" }
         let fast: String? = text.utf8.withContiguousStorageIfAvailable { bytes -> String? in
             guard let base = bytes.baseAddress else { return "" }
+            #if DECK_NEON_KERNELS
+            let count = bytes.count
+            var outLen: Int64 = -1
+            let built = String(unsafeUninitializedCapacity: count) { dstBuf in
+                guard let dst = dstBuf.baseAddress else { return 0 }
+                outLen = deck_lexical_key_ascii_neon(base, count, dst, count)
+                return outLen >= 0 ? Int(outLen) : 0
+            }
+            return outLen >= 0 ? built : nil
+            #else
             let (s, e) = trimASCIIAndU3000(base, count: bytes.count)
             let tLen = e &- s
             if tLen == 0 { return "" }
             return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: tLen) { dstBuf -> String? in
-                guard let dst = dstBuf.baseAddress,
-                      let norm = normalizeTrimmedFast(base + s, len: tLen, dst: dst) else { return nil }
+                guard let dst = dstBuf.baseAddress, let norm = normalizeTrimmedFast(base + s, len: tLen, dst: dst) else { return nil }
                 return String(decoding: UnsafeBufferPointer(start: dst, count: norm.outLen), as: UTF8.self)
             }
+            #endif
         } ?? nil
         if let fast { return fast }
-
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let folded = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: posixLocale)
@@ -839,29 +837,43 @@ final class SemanticSearchService: @unchecked Sendable {
             guard let qkBase = qkBuf.baseAddress else { return 0 }
             let qkLen = qkBuf.count
             let qkIsASCII = isPureASCIINEON(qkBase, count: qkLen)
-            let qkNoSpace = qkIsASCII && !containsByteNEON(qkBase, count: qkLen, target: 0x20)
             let qkChars = qkIsASCII ? qkLen : queryKey.count
             return querySource.utf8.withContiguousStorageIfAvailable { rqBuf -> Int? in
                 guard let rqBase = rqBuf.baseAddress else { return nil }
                 return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: max(1, rqBuf.count)) { fqBuf -> Int? in
-                    guard let fqDst = fqBuf.baseAddress,
-                          let fq = foldTier2UTF8(rqBase, len: rqBuf.count, dst: fqDst) else { return nil }
+                    guard let fqDst = fqBuf.baseAddress, let fq = foldTier2UTF8(rqBase, len: rqBuf.count, dst: fqDst) else { return nil }
+                    #if DECK_NEON_KERNELS
+                    return text.utf8.withContiguousStorageIfAvailable { tBuf -> Int? in
+                        title.utf8.withContiguousStorageIfAvailable { tiBuf -> Int? in
+                            appName.utf8.withContiguousStorageIfAvailable { aBuf -> Int? in
+                                withUnsafePointer(to: emptyByte) { ep in
+                                    let rc = deck_lexical_match_strength_neon(
+                                        tBuf.baseAddress ?? ep, tBuf.count, tiBuf.baseAddress ?? ep, tiBuf.count,
+                                        aBuf.baseAddress ?? ep, aBuf.count, qkBase, qkLen, qkChars,
+                                        fqDst, fq.outLen, fq.isPureASCII ? 1 : 0
+                                    )
+                                    return rc < 0 ? nil : Int(rc)
+                                }
+                            } ?? nil
+                        } ?? nil
+                    } ?? nil
+                    #else
+                    let qkNoSpace = qkIsASCII && !containsByteNEON(qkBase, count: qkLen, target: 0x20)
                     let fqEqQK = fq.outLen == qkLen && memcmp(fqDst, qkBase, qkLen) == 0
                     return text.utf8.withContiguousStorageIfAvailable { tBuf -> Int? in
                         title.utf8.withContiguousStorageIfAvailable { tiBuf -> Int? in
                             appName.utf8.withContiguousStorageIfAvailable { aBuf -> Int? in
-                                withUnsafePointer(to: emptyByte) { emptyPtr in
+                                withUnsafePointer(to: emptyByte) { ep in
                                     evaluateLexicalStrengthPointers(
-                                        tPtr: tBuf.baseAddress ?? emptyPtr, tLen: tBuf.count,
-                                        tiPtr: tiBuf.baseAddress ?? emptyPtr, tiLen: tiBuf.count,
-                                        aPtr: aBuf.baseAddress ?? emptyPtr, aLen: aBuf.count,
-                                        qkBase: qkBase, qkLen: qkLen, qkChars: qkChars, qkIsASCII: qkIsASCII, qkNoSpace: qkNoSpace,
-                                        fqDst: fqDst, fqLen: fq.outLen, fqIsASCII: fq.isPureASCII, fqEqualsQKey: fqEqQK
+                                        tPtr: tBuf.baseAddress ?? ep, tLen: tBuf.count, tiPtr: tiBuf.baseAddress ?? ep, tiLen: tiBuf.count,
+                                        aPtr: aBuf.baseAddress ?? ep, aLen: aBuf.count, qkBase: qkBase, qkLen: qkLen, qkChars: qkChars,
+                                        qkIsASCII: qkIsASCII, qkNoSpace: qkNoSpace, fqDst: fqDst, fqLen: fq.outLen, fqIsASCII: fq.isPureASCII, fqEqualsQKey: fqEqQK
                                     )
                                 }
                             } ?? nil
                         } ?? nil
                     } ?? nil
+                    #endif
                 }
             } ?? nil
         } ?? nil
@@ -921,26 +933,21 @@ final class SemanticSearchService: @unchecked Sendable {
             cancelEmbeddingReleaseLocked()
             let generation = embeddingReleaseGeneration
             let workItem = DispatchWorkItem { [weak self] in self?.releaseIdleEmbeddings(generation: generation) }
-            embeddingReleaseWorkItem = workItem
-            return workItem
+            embeddingReleaseWorkItem = workItem; return workItem
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + embeddingReleaseDelay, execute: workItem)
     }
 
     private nonisolated func cancelEmbeddingRelease() { embeddingReleaseLock.withLock { cancelEmbeddingReleaseLocked() } }
-
     private nonisolated func cancelEmbeddingReleaseLocked() {
-        embeddingReleaseGeneration &+= 1
-        embeddingReleaseWorkItem?.cancel()
-        embeddingReleaseWorkItem = nil
+        embeddingReleaseGeneration &+= 1; embeddingReleaseWorkItem?.cancel(); embeddingReleaseWorkItem = nil
     }
 
     private nonisolated func releaseIdleEmbeddings(generation: UInt64) {
         let models = embeddingLock.withLock {
             let shouldRelease = embeddingReleaseLock.withLock {
                 guard embeddingReleaseGeneration == generation else { return false }
-                embeddingReleaseWorkItem = nil
-                return true
+                embeddingReleaseWorkItem = nil; return true
             }
             return shouldRelease ? takeEmbeddingsLocked() : nil
         }
@@ -951,11 +958,9 @@ final class SemanticSearchService: @unchecked Sendable {
         guard !Task.isCancelled, defersItemEmbedding, embeddingLock.try() else { return }
         let models: LoadedEmbeddings? = embeddingReleaseLock.withLock {
             guard !Task.isCancelled, defersItemEmbedding, let models = takeEmbeddingsLocked() else { return nil }
-            cancelEmbeddingReleaseLocked()
-            return models
+            cancelEmbeddingReleaseLocked(); return models
         }
-        embeddingLock.unlock()
-        withExtendedLifetime(models) {}
+        embeddingLock.unlock(); withExtendedLifetime(models) {}
     }
 
     private typealias LoadedEmbeddings = (NLEmbedding?, NLEmbedding?, NLEmbedding?)
@@ -969,21 +974,15 @@ final class SemanticSearchService: @unchecked Sendable {
 
     private nonisolated func vectorNorm(_ v: [Float]) -> Float {
         guard !v.isEmpty else { return 0 }
-        var sumSquares: Float = 0
-        vDSP_svesq(v, 1, &sumSquares, vDSP_Length(v.count))
-        return sqrt(sumSquares)
+        var sumSquares: Float = 0; vDSP_svesq(v, 1, &sumSquares, vDSP_Length(v.count)); return sqrt(sumSquares)
     }
 
     private nonisolated func sgemvRowMajor(matrix: [Float], rows: Int, cols: Int, vector: [Float], result: inout [Float]) {
         guard rows > 0, cols > 0, vector.count == cols else { return }
         if result.count < rows { result = Array(repeating: 0, count: rows) }
-        matrix.withUnsafeBufferPointer { aPtr in
-            vector.withUnsafeBufferPointer { xPtr in
-                result.withUnsafeMutableBufferPointer { yPtr in
-                    guard let A = aPtr.baseAddress, let x = xPtr.baseAddress, let y = yPtr.baseAddress else { return }
-                    vDSP_mmul(A, 1, x, 1, y, 1, vDSP_Length(rows), 1, vDSP_Length(cols))
-                }
-            }
-        }
+        matrix.withUnsafeBufferPointer { a in vector.withUnsafeBufferPointer { x in result.withUnsafeMutableBufferPointer { y in
+            guard let A = a.baseAddress, let xp = x.baseAddress, let yp = y.baseAddress else { return }
+            vDSP_mmul(A, 1, xp, 1, yp, 1, vDSP_Length(rows), 1, vDSP_Length(cols))
+        }}}
     }
 }

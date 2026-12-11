@@ -112,6 +112,8 @@ final class SettingsWindowController: NSWindowController {
     }
 
     private func handleWindowWillClose() {
+        // Trigger immediate one-shot CAContext/IOSurface release on close.
+        window?.orderOut(nil)
         contentReleaseWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, let window = self.window, !window.isVisible else { return }
@@ -126,6 +128,8 @@ final class SettingsWindowController: NSWindowController {
                 NotificationCenter.default.removeObserver(windowCloseObserver)
                 self.windowCloseObserver = nil
             }
+            window.minSize = NSSize(width: 1, height: 1)
+            window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1, height: 1)), display: false)
             window.orderOut(nil)
             self.window = nil
             malloc_zone_pressure_relief(nil, 0)

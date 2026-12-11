@@ -27,7 +27,7 @@ extension DeckSQLManager {
     }
 
     /// - Returns: Whether registration completed on a valid writer; an unavailable reader is allowed to fall back to the writer read path.
-    func registerCustomFunctions() -> Bool {
+    nonisolated func registerCustomFunctions() -> Bool {
         let writerOK = syncOnDBQueue {
             guard let db = db else { return false }
             installRegexpFunction(on: db, role: "writer")
@@ -204,7 +204,7 @@ extension DeckSQLManager {
     }
 
     /// - Returns: Whether the main table was created and the `table` reference assigned.
-    func createTable() -> Bool {
+    nonisolated func createTable() -> Bool {
         do {
             return try syncOnDBQueue {
                 guard let db = db else { return false }
@@ -436,7 +436,7 @@ extension DeckSQLManager {
         log.info("FTS5 table and triggers created successfully (trigram=\(usesTrigram))")
     }
 
-    func createEmbeddingTable() {
+    nonisolated func createEmbeddingTable() {
         do {
             try syncOnDBQueue {
                 guard let db = db else { return }

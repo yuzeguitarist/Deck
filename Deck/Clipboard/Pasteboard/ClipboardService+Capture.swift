@@ -85,6 +85,7 @@ extension ClipboardService {
             // Preserve any explicit acknowledgment by pause/resume or a Deck write.
             if changeCount == trackedChangeCountBeforeCapture || changeCount == currentChangeCount {
                 changeCount = captureChangeCount
+                onGenerationAcknowledged?(captureChangeCount)
             }
             if !isPaused, !isHandedOver, pasteboard.changeCount != changeCount {
                 hasPendingCheckForChanges = true

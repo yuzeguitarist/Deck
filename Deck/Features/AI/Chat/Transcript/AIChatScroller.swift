@@ -129,7 +129,9 @@ final class AIChatScroller {
         guard let scrollView else { return }
         offset = min(max(0, new), end)
         let scale = scrollView.window?.backingScaleFactor ?? 2
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: (offset * scale).rounded() / scale))
+        let targetY = (offset * scale).rounded() / scale
+        guard abs(targetY - scrollView.contentView.bounds.minY) >= 0.25 else { return }
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: targetY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 

@@ -8,7 +8,7 @@ extension ClipboardItem {
         ParsedPayload(
             pasteboardTypeRaw: pasteboardType.rawValue,
             data: data,
-            previewData: previewData,
+            previewData: resolvedPreviewData(),
             timestamp: timestamp,
             appPath: appPath,
             appName: appName,
@@ -58,6 +58,14 @@ extension ClipboardItem {
 
     func setHistoryImageDataLoader(_ loader: @escaping () async -> Data?) {
         historyImageDataLoader = loader
+    }
+
+    func setDeferredPreviewDataLoaders(
+        asyncLoader: @escaping () async -> Data?,
+        syncLoader: @escaping () -> Data?
+    ) {
+        previewDataLoader = asyncLoader
+        syncPreviewDataLoader = syncLoader
     }
 
     var hasRepresentationData: Bool {

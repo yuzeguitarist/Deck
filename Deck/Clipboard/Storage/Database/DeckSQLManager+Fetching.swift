@@ -2,6 +2,7 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 import CryptoKit
 import os.lock
 
@@ -104,6 +105,93 @@ extension DeckSQLManager {
         } ?? nil
         if let expectedItem, expectedItem.generation != currentStorageGeneration { return nil }
         return text
+    }
+
+    nonisolated func finalizeReaderCachedStatements() {
+        if let stmt = readerReadPreviewDataStatement {
+            sqlite3_finalize(stmt)
+            readerReadPreviewDataStatement = nil
+        }
+    }
+
+    private nonisolated static let readPreviewDataSQL =
+        "SELECT preview_data, is_encrypted FROM ClipboardHistory WHERE id = ? LIMIT 1"
+
+    private nonisolated func readRawPreviewData(
+        on db: Connection,
+        forItemId id: Int64,
+        cachedStatement: inout OpaquePointer?
+    ) -> (data: Data, encrypted: Bool)? {
+        let stmt: OpaquePointer
+        if let existing = cachedStatement {
+            stmt = existing
+        } else {
+            var prepared: OpaquePointer?
+            guard sqlite3_prepare_v3(
+                db.handle,
+                Self.readPreviewDataSQL,
+                -1,
+                UInt32(SQLITE_PREPARE_PERSISTENT),
+                &prepared,
+                nil
+            ) == SQLITE_OK, let prepared else { return nil }
+            cachedStatement = prepared
+            stmt = prepared
+        }
+        defer {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        }
+        guard sqlite3_bind_int64(stmt, 1, id) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_ROW,
+              sqlite3_column_type(stmt, 0) != SQLITE_NULL else { return nil }
+        let byteCount = Int(sqlite3_column_bytes(stmt, 0))
+        guard byteCount > 0, let rawBytes = sqlite3_column_blob(stmt, 0) else { return nil }
+        let data = Data(bytes: rawBytes, count: byteCount)
+        let encrypted = sqlite3_column_int(stmt, 1) != 0
+        return (data, encrypted)
+    }
+
+    /// Reads only `preview_data` for a single item on demand (for visible viewport hydration),
+    /// using a persistent prepared statement on the read-only SQLite connection and zero intermediate `[UInt8]` copy.
+    @concurrent nonisolated func readPreviewData(forItemId id: Int64) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        let generation = currentStorageGeneration
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            let raw: (data: Data, encrypted: Bool)? = await withReadDBAsync { db, _ in
+                guard !cancelled.withLock({ $0 }),
+                      self.currentStorageGeneration == generation else { return nil }
+                if DispatchQueue.getSpecific(key: self.dbReadQueueKey) != nil, self.readerDb === db {
+                    return self.readRawPreviewData(on: db, forItemId: id, cachedStatement: &self.readerReadPreviewDataStatement)
+                }
+                var ephemeral: OpaquePointer?
+                defer { if let ephemeral { sqlite3_finalize(ephemeral) } }
+                return self.readRawPreviewData(on: db, forItemId: id, cachedStatement: &ephemeral)
+            } ?? nil
+            guard !Task.isCancelled, let raw, currentStorageGeneration == generation else { return nil }
+            guard raw.encrypted || DeckUserDefaults.securityModeEnabled else { return raw.data }
+            let key = await SecurityService.loadSearchKey()
+            guard !Task.isCancelled, currentStorageGeneration == generation else { return nil }
+            return key.flatMap { SecurityService.decryptWithKeySilently(raw.data, using: $0) } ?? raw.data
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    /// Synchronous single-item `preview_data` read for non-async callers (updates, transfers, legacy sync thumbnail).
+    func readPreviewDataSync(forItemId id: Int64, isEncrypted: Bool? = nil) -> Data? {
+        let raw: (data: Data, encrypted: Bool)? = withReadDB { db, _ in
+            if DispatchQueue.getSpecific(key: self.dbReadQueueKey) != nil, self.readerDb === db {
+                return self.readRawPreviewData(on: db, forItemId: id, cachedStatement: &self.readerReadPreviewDataStatement)
+            }
+            var ephemeral: OpaquePointer?
+            defer { if let ephemeral { sqlite3_finalize(ephemeral) } }
+            return self.readRawPreviewData(on: db, forItemId: id, cachedStatement: &ephemeral)
+        } ?? nil
+        guard let raw else { return nil }
+        let shouldDecrypt = raw.encrypted || isEncrypted == true || DeckUserDefaults.securityModeEnabled
+        return shouldDecrypt ? decryptData(raw.data, force: true) : raw.data
     }
 
     func fetchData(for id: Int64, isEncrypted: Bool? = nil) -> Data? {

@@ -18,9 +18,9 @@ extension ClipboardItem {
     }
 
     func loadSavedHistoryImageThumbnail(maxPixelSize: Int) async -> CGImage? {
-        guard let previewData, !previewData.isEmpty else { return nil }
+        guard let bytes = await loadPreviewData(), !bytes.isEmpty else { return nil }
         let bounds = CGSize(width: maxPixelSize, height: maxPixelSize)
-        return await Self.decodeSavedHistoryImageThumbnail(previewData, fitting: bounds, requiresFullSize: false)?.image
+        return await Self.decodeSavedHistoryImageThumbnail(bytes, fitting: bounds, requiresFullSize: false)?.image
     }
 
     func loadHistoryImageThumbnail(maxPixelSize: Int, prefersOriginal: Bool = false) async -> HistoryImageThumbnail? {

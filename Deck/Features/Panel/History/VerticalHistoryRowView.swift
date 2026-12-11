@@ -587,10 +587,10 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         case .image:
             let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
             let maxPx = Int((iconSize * scale * 2).rounded(.up))
-            if let bytes = item.previewData, let gen = item.plaintextPreviewStorageGeneration,
+            if item.hasStoredPreviewData, let gen = item.plaintextPreviewStorageGeneration,
                ClipItemCardCache.canReusePlaintextPreview(storageGeneration: gen) {
                 let key = ClipItemCardCache.SavedPreviewKey(
-                    uniqueId: item.uniqueId, storageGeneration: gen, maxPixelSize: maxPx, bytes: bytes
+                    uniqueId: item.uniqueId, storageGeneration: gen, maxPixelSize: maxPx
                 )
                 if let cached = ClipItemCardCache.thumbnail(forKey: key) {
                     applyThumbnailCGImage(cached)
@@ -648,10 +648,10 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
             assetTask = Task(priority: .utility) { [weak self] in
                 guard let self else { return }
                 let cacheKey: ClipItemCardCache.SavedPreviewKey?
-                if let bytes = item.previewData, let gen = item.plaintextPreviewStorageGeneration,
+                if item.hasStoredPreviewData, let gen = item.plaintextPreviewStorageGeneration,
                    ClipItemCardCache.canReusePlaintextPreview(storageGeneration: gen) {
                     let key = ClipItemCardCache.SavedPreviewKey(
-                        uniqueId: targetID, storageGeneration: gen, maxPixelSize: maxPx, bytes: bytes
+                        uniqueId: targetID, storageGeneration: gen, maxPixelSize: maxPx
                     )
                     if let cached = ClipItemCardCache.thumbnail(forKey: key) {
                         guard !Task.isCancelled, self.currentItemID == targetID else { return }
@@ -677,7 +677,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
                 guard !Task.isCancelled, self.currentItemID == targetID, let thumbnail else { return }
                 if let cacheKey, thumbnail.isPreferredSavedPreview,
                    ClipItemCardCache.canReusePlaintextPreview(storageGeneration: cacheKey.storageGeneration) {
-                    ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey, extraCost: cacheKey.bytes.count)
+                    ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey)
                 }
                 self.loadedThumbItemID = targetID
                 self.loadedThumbMaxPixel = maxPx

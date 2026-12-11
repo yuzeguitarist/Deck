@@ -58,7 +58,22 @@ final class ClipboardItem: Identifiable, Equatable {
     /// This avoids keeping a second copy of plain-text clipboard bytes.
     @ObservationIgnored
     var inlineDataIsSearchText = false
-    let previewData: Data?
+    /// In-memory preview bytes for freshly captured or full-loaded items.
+    /// List-mode rows keep this `nil` and hydrate on demand via `loadPreviewData()`
+    /// so paginated history holds zero image BLOBs off-screen.
+    @ObservationIgnored
+    private var storedPreviewData: Data?
+    @ObservationIgnored
+    var hasStoredPreviewData: Bool
+    @ObservationIgnored
+    var previewDataLoader: (() async -> Data?)?
+    @ObservationIgnored
+    var syncPreviewDataLoader: (() -> Data?)?
+
+    var previewData: Data? {
+        dataLock.withLock { storedPreviewData }
+    }
+
     @ObservationIgnored
     var plaintextPreviewStorageGeneration: UInt64?
     let blobPath: String?
@@ -416,6 +431,7 @@ final class ClipboardItem: Identifiable, Equatable {
         pasteboardType: PasteboardType,
         data: Data,
         previewData: Data?,
+        hasStoredPreviewData: Bool? = nil,
         timestamp: Int64,
         appPath: String,
         appName: String,
@@ -436,7 +452,8 @@ final class ClipboardItem: Identifiable, Equatable {
     ) {
         self.pasteboardType = pasteboardType
         self.inlineData = Data()
-        self.previewData = previewData
+        self.storedPreviewData = previewData
+        self.hasStoredPreviewData = hasStoredPreviewData ?? (previewData?.isEmpty == false)
         self.inlineRepresentationData = representationData
         self.uniqueId = uniqueId ?? ClipboardRepresentations.uniqueID(primaryData: data, archive: representationData)
         self.timestamp = timestamp
@@ -681,7 +698,15 @@ final class ClipboardItem: Identifiable, Equatable {
         let isFile = pasteboardType == .fileURL
         let filePath = isFile ? await historyImageFilePath() : nil
         let needsDeferredOriginal = !isFile && blobPath == nil && !hasFullData
-        let savedPreview = previewData ?? (!isFile && !hasFullData ? data : nil)
+        let savedPreview: Data?
+        if let existing = previewData, !existing.isEmpty {
+            savedPreview = existing
+        } else if !isFile, hasStoredPreviewData {
+            savedPreview = await loadPreviewData()
+        } else {
+            savedPreview = (!isFile && !hasFullData && !inlineData.isEmpty) ? data : nil
+        }
+        guard !Task.isCancelled else { return nil }
         let original: Data?
         if needsDeferredOriginal {
             if !prefersOriginal, let savedPreview, !savedPreview.isEmpty,
@@ -736,6 +761,52 @@ final class ClipboardItem: Identifiable, Equatable {
         guard !Task.isCancelled else { return nil }
         cachedHistoryImageDimensions = size
         return size
+    }
+
+    /// Fetches `preview_data` on demand without pinning the compressed BLOB on this item.
+    func loadPreviewData() async -> Data? {
+        if let existing = dataLock.withLock({ storedPreviewData }), !existing.isEmpty {
+            return existing
+        }
+        guard hasStoredPreviewData, let loader = previewDataLoader else { return nil }
+        return await loader()
+    }
+
+    /// Synchronous preview resolution for non-async persistence/transfer paths.
+    func resolvedPreviewData() -> Data? {
+        if let existing = dataLock.withLock({ storedPreviewData }), !existing.isEmpty {
+            return existing
+        }
+        guard hasStoredPreviewData, let loader = syncPreviewDataLoader else { return nil }
+        return loader()
+    }
+
+    /// Evicts transient off-window binary payloads and decoded thumbnails while preserving
+    /// identity, metadata, and exact re-hydration via deferred DB/blob loaders.
+    func evictTransientPayloads() {
+        dataLock.withLock {
+            if previewDataLoader != nil || syncPreviewDataLoader != nil {
+                storedPreviewData = nil
+            }
+            if !inlineData.isEmpty {
+                if blobPath != nil || (!dataIsFull && fullDataLoader != nil) {
+                    inlineData = Data()
+                    inlineDataIsSearchText = false
+                } else if itemType == .image, pasteboardType != .fileURL, fullDataLoader != nil {
+                    inlineData = Data()
+                    inlineDataIsSearchText = false
+                    dataIsFull = false
+                }
+            }
+        }
+        analysisLock.withLock {
+            cachedThumbnail = nil
+            cachedBase64Image = nil
+            base64ImageChecked = false
+        }
+        cachedPDFThumbnail = nil
+        cachedPDFThumbnailSize = nil
+        releaseLoadedSearchText()
     }
 
     static func == (lhs: ClipboardItem, rhs: ClipboardItem) -> Bool {

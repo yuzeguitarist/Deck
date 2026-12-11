@@ -17,7 +17,7 @@ extension DeckSQLManager {
             Col.type,
             Col.itemType,
             listModeProjectedDataExpr,
-            Col.previewData,
+            Col.previewDataLength,
             Col.ts,
             Col.appPath,
             Col.appName,

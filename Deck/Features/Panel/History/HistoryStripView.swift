@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// Supports two configurations:
 /// - `Configuration`: generic SwiftUI card closures (used by `HistoryStripCheck`).
-/// - `ClipboardConfiguration`: zero-teardown recycled `HistoryStripCardCell` pool with O(1) visible-cell
+/// - `ClipboardConfiguration`: pure-AppKit recycled `HorizontalHistoryCardView` pool (`CALayer`/`CATextLayer` + `CardSurfacePool`) with O(1) visible-cell
 ///   diffing, lazy AppKit `NSMenu`, pooled `IOSurface` rendering, and a scroll-velocity dwell gate.
 final class HistoryStripView: NSView {
     struct Configuration {
@@ -36,6 +36,7 @@ final class HistoryStripView: NSView {
         var selectedID: ClipboardItem.ID?
         var markedOrder: [Int64]
         var quickPasteNumbers: [ClipboardItem.ID: Int]
+        var queuePositions: [ClipboardItem.ID: Int]
         var blurringIDs: Set<Int64>
         var fadingIDs: Set<Int64>
         var collapsingIDs: Set<Int64>
@@ -73,10 +74,14 @@ final class HistoryStripView: NSView {
     private var cells: [Int: HistoryStripCell] = [:]
     private var spare: [HistoryStripCell] = []
 
-    // Recycled clipboard card pool (zero graph teardown on scroll)
-    private var cardCells: [Int: HistoryStripCardCell] = [:]
-    private var spareCardCells: [HistoryStripCardCell] = []
+    // Recycled pure-AppKit clipboard card pool (zero SwiftUI NSHostingView per card)
+    private var cardCells: [Int: HorizontalHistoryCardView] = [:]
+    private var spareCardCells: [HorizontalHistoryCardView] = []
     private var surveyCell: HistoryStripCell?
+    private var minuteListenerID: UUID?
+    private var pendingVisibilityDelivery = false
+    private var pendingAppearedPlaces: [Int] = []
+    private var pendingVisibleRange: ClosedRange<Int>?
 
     private var mode: Mode = .none
     private var visible: ClosedRange<Int>?
@@ -114,6 +119,12 @@ final class HistoryStripView: NSView {
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView
         )
+        minuteListenerID = PanelMinuteClock.shared.addListener { [weak self] in
+            guard let self else { return }
+            for cell in self.cardCells.values where !cell.isHidden {
+                cell.refreshTimestamp()
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -125,6 +136,10 @@ final class HistoryStripView: NSView {
         MainActor.assumeIsolated {
             dwellTimer?.cancel()
             dwellTimer = nil
+            if let id = minuteListenerID {
+                PanelMinuteClock.shared.removeListener(id)
+                minuteListenerID = nil
+            }
             for cell in cardCells.values { cell.retireToPool() }
             for cell in spareCardCells { cell.retireToPool() }
         }
@@ -301,18 +316,18 @@ final class HistoryStripView: NSView {
         let folds = oldCollapsing != collapsing && transaction.animation != nil && !transaction.disablesAnimations
         let scale = window?.backingScaleFactor ?? 2
 
-        withTransaction(transaction) {
-            if configuration.showsSurvey, let surveyCell, surveyCell.isHidden == false {
+        if configuration.showsSurvey, let surveyCell, surveyCell.isHidden == false {
+            withTransaction(transaction) {
                 updateSurveyCell(surveyCell, configuration: configuration)
-            } else if !configuration.showsSurvey, let surveyCell {
-                surveyCell.isHidden = true
-                surveyCell.retire()
             }
-            for (place, cell) in cardCells {
-                let itemIndex = place - offset
-                guard configuration.items.indices.contains(itemIndex) else { continue }
-                configureCardCell(cell, place: place, itemIndex: itemIndex, configuration: configuration, markedNumbers: markedNumbers, scale: scale)
-            }
+        } else if !configuration.showsSurvey, let surveyCell {
+            surveyCell.isHidden = true
+            surveyCell.retire()
+        }
+        for (place, cell) in cardCells {
+            let itemIndex = place - offset
+            guard configuration.items.indices.contains(itemIndex) else { continue }
+            configureCardCell(cell, place: place, itemIndex: itemIndex, configuration: configuration, markedNumbers: markedNumbers, scale: scale)
         }
 
         applyDocumentWidthAndPlacement(width: width, folds: folds)
@@ -364,7 +379,7 @@ final class HistoryStripView: NSView {
         for (place, id) in newIDs.enumerated() where places[id] == nil {
             places[id] = place
         }
-        var followed: [Int: HistoryStripCardCell] = [:]
+        var followed: [Int: HorizontalHistoryCardView] = [:]
         for (place, cell) in cardCells {
             if place < oldIDs.count, let newPlace = places[oldIDs[place]], followed[newPlace] == nil {
                 followed[newPlace] = cell
@@ -426,7 +441,7 @@ final class HistoryStripView: NSView {
         dwellGeneration &+= 1
         let generation = dwellGeneration
         for cell in cardCells.values where !cell.isHidden {
-            cell.slot.dwellGeneration = generation
+            cell.onDwellSettled(generation)
         }
     }
 
@@ -529,10 +544,23 @@ final class HistoryStripView: NSView {
         let changed = inSight != visible
         visible = inSight
         guard !appeared.isEmpty || changed else { return }
+        if !appeared.isEmpty {
+            pendingAppearedPlaces.append(contentsOf: appeared)
+        }
+        if changed {
+            pendingVisibleRange = inSight
+        }
+        guard !pendingVisibilityDelivery else { return }
+        pendingVisibilityDelivery = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            appeared.forEach { self.onAppear?($0) }
-            if changed { self.onVisibleChange?(inSight) }
+            self.pendingVisibilityDelivery = false
+            let batchAppeared = self.pendingAppearedPlaces
+            let batchVisible = self.pendingVisibleRange
+            self.pendingAppearedPlaces.removeAll(keepingCapacity: true)
+            self.pendingVisibleRange = nil
+            for place in batchAppeared { self.onAppear?(place) }
+            if let batchVisible { self.onVisibleChange?(batchVisible) }
         }
     }
 
@@ -579,7 +607,7 @@ final class HistoryStripView: NSView {
         cell.layer?.zPosition = activeRaised.contains(0) ? 1_000_000 : 0
     }
 
-    private func placeSingleClipboard(_ place: Int, cell: HistoryStripCardCell, animated: Bool) {
+    private func placeSingleClipboard(_ place: Int, cell: HorizontalHistoryCardView, animated: Bool) {
         let target = frame(of: place)
         if animated { cell.animator().frame = target } else if cell.frame != target { cell.frame = target }
         cell.cardRect = NSRect(x: Self.margin, y: Self.margin, width: activeCardSize, height: activeCardSize)
@@ -587,7 +615,7 @@ final class HistoryStripView: NSView {
     }
 
     private func configureCardCell(
-        _ cell: HistoryStripCardCell,
+        _ cell: HorizontalHistoryCardView,
         place: Int,
         itemIndex: Int,
         configuration: ClipboardConfiguration,
@@ -599,6 +627,7 @@ final class HistoryStripView: NSView {
         let selectionNumber = itemID.flatMap { markedNumbers[$0] }
         let isSelected = (configuration.selectedID == itemID && itemID != nil) || selectionNumber != nil
         let quickPaste = itemID.flatMap { configuration.quickPasteNumbers[$0] }
+        let queuePos = itemID.flatMap { configuration.queuePositions[$0] }
         let isBlurred = itemID.map { configuration.blurringIDs.contains($0) } ?? false
         let isFading = itemID.map { configuration.fadingIDs.contains($0) } ?? false
         let isCollapsing = itemID.map { configuration.collapsingIDs.contains($0) } ?? false
@@ -611,6 +640,7 @@ final class HistoryStripView: NSView {
             trailingSpacing: trailingSpacing,
             isSelected: isSelected,
             quickPasteNumber: quickPaste,
+            queuePosition: queuePos,
             selectionNumber: selectionNumber,
             isBlurred: isBlurred,
             isFading: isFading,
@@ -659,8 +689,8 @@ final class HistoryStripView: NSView {
         return cell
     }
 
-    private func makeClipboardCell() -> HistoryStripCardCell {
-        let cell = HistoryStripCardCell()
+    private func makeClipboardCell() -> HorizontalHistoryCardView {
+        let cell = HorizontalHistoryCardView(frame: .zero)
         document.addSubview(cell)
         return cell
     }
@@ -671,7 +701,7 @@ final class HistoryStripView: NSView {
         spare.append(cell)
     }
 
-    private func retireClipboard(_ cell: HistoryStripCardCell) {
+    private func retireClipboard(_ cell: HorizontalHistoryCardView) {
         cell.isHidden = true
         cell.retireToPool()
         spareCardCells.append(cell)

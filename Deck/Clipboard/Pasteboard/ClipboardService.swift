@@ -169,6 +169,8 @@ final class ClipboardService: @unchecked Sendable {
     @MainActor var isHandedOver = false
     @MainActor var hasPendingCheckForChanges = false
     @MainActor var unpopulatedPasteboardChangeCount: Int?
+    /// Optional hook wired by AppDelegate to durably advance the external `DeckAgent` WAL watermark.
+    @MainActor var onGenerationAcknowledged: ((Int) -> Void)?
 
     // MARK: - Focus Mode / Pause State
     var pauseTimer: Timer?

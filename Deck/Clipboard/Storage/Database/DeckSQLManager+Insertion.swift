@@ -170,7 +170,7 @@ extension DeckSQLManager {
         let payloadData = item.data
         var dataToStore = payloadData
         var blobPath = item.blobPath
-        var previewData = item.previewData
+        var previewData = item.resolvedPreviewData()
         let isSecurityMode = DeckUserDefaults.securityModeEnabled
 
         if item.itemType == .image && payloadData.count > Const.largeBlobThreshold {
@@ -224,7 +224,7 @@ extension DeckSQLManager {
         let data = item.data
         var dataToStore = data
         var blobPath = item.blobPath
-        var previewData = item.previewData
+        var previewData = item.resolvedPreviewData()
         let isImage = item.itemType == .image
 
         if (isImage || item.isUnsupported) && data.count > Const.largeBlobThreshold {

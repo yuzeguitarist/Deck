@@ -204,6 +204,7 @@ extension DeckDataStore {
         isPanelPresenting = true
         cancelCloseOnlySearchMemoryTrim()
         sqlManager.cancelIdleWALCheckpoint()
+        sqlManager.setEmbeddingBackfillPaused(true)
         presentationLiveInserts.removeAll(keepingCapacity: true)
     }
 
@@ -220,6 +221,7 @@ extension DeckDataStore {
         if active {
             cancelCloseOnlySearchMemoryTrim()
             sqlManager.cancelIdleWALCheckpoint()
+            sqlManager.setEmbeddingBackfillPaused(true)
             // Arm commit for prepared data; if already available, commit before observers fire.
             preparedCommitArmed = true
             let didCommitPrepared = commitPreparedSnapshotIfAvailable()
@@ -239,7 +241,37 @@ extension DeckDataStore {
             SemanticSearchService.shared.setPanelActive(active)
             cancelPreparedSnapshot()
             trimForInactivePanel()
+            sqlManager.setEmbeddingBackfillPaused(false)
             sqlManager.scheduleIdleWALCheckpoint(reason: "panel inactive")
+        }
+    }
+
+    /// Evicts transient binary payloads (`previewData`, deferred `inlineData`, decoded thumbnails,
+    /// and loaded long deferred text) on all off-window items while preserving item count, order,
+    /// identity, and metadata (implements Lean-4-proved `SlidingWindowHydration`).
+    func evictOffWindowPayloads(keeping visibleIDs: Set<Int64>) {
+        guard !items.isEmpty else { return }
+        for item in items {
+            if let id = item.id, visibleIDs.contains(id) { continue }
+            item.evictTransientPayloads()
+        }
+    }
+
+    /// Range-based sliding-window eviction keeping `[visibleRange.lowerBound - padding ..< visibleRange.upperBound + padding]`.
+    func evictOffWindowPayloads(keeping visibleRange: Range<Int>, padding: Int = 12) {
+        let count = items.count
+        guard count > 0 else { return }
+        let keepLow = max(0, visibleRange.lowerBound - padding)
+        let keepHigh = min(count, visibleRange.upperBound + padding)
+        if keepLow > 0 {
+            for index in 0..<keepLow {
+                items[index].evictTransientPayloads()
+            }
+        }
+        if keepHigh < count {
+            for index in keepHigh..<count {
+                items[index].evictTransientPayloads()
+            }
         }
     }
 

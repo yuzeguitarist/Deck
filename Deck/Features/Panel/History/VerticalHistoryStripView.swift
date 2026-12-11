@@ -46,6 +46,9 @@ final class VerticalHistoryStripView: NSView {
     private var lastScrollTime: CFTimeInterval = 0
     private var lastFastScrollTime: CFTimeInterval = 0
     private var dwellTimer: DispatchSourceTimer?
+    private var pendingVisibilityDelivery = false
+    private var pendingAppearedIndices: [Int] = []
+    private var pendingVisibleRange: ClosedRange<Int>?
 
     var onAppear: ((Int) -> Void)?
     var onVisibleChange: ((ClosedRange<Int>?) -> Void)?
@@ -318,10 +321,23 @@ final class VerticalHistoryStripView: NSView {
         visibleRange = inSight
 
         guard !appeared.isEmpty || changed else { return }
+        if !appeared.isEmpty {
+            pendingAppearedIndices.append(contentsOf: appeared)
+        }
+        if changed {
+            pendingVisibleRange = inSight
+        }
+        guard !pendingVisibilityDelivery else { return }
+        pendingVisibilityDelivery = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            appeared.forEach { self.onAppear?($0) }
-            if changed { self.onVisibleChange?(inSight) }
+            self.pendingVisibilityDelivery = false
+            let batchAppeared = self.pendingAppearedIndices
+            let batchVisible = self.pendingVisibleRange
+            self.pendingAppearedIndices.removeAll(keepingCapacity: true)
+            self.pendingVisibleRange = nil
+            for idx in batchAppeared { self.onAppear?(idx) }
+            if let batchVisible { self.onVisibleChange?(batchVisible) }
         }
     }
 

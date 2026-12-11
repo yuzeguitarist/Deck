@@ -163,7 +163,7 @@ extension DeckSQLManager {
         // Keep update behavior aligned with insert, including blob storage handling.
         let payloadData = item.data
         var dataToStore = payloadData
-        var previewData = item.previewData
+        var previewData = item.resolvedPreviewData()
         var blobPathToStore = item.blobPath
         let isSecurityMode = DeckUserDefaults.securityModeEnabled
         let representationData = item.resolvedRepresentationData()

@@ -22,18 +22,71 @@ struct MarkdownCardPreview: View {
         return cache
     }()
 
+    private nonisolated struct SendableRendered: @unchecked Sendable {
+        let attributed: AttributedString?
+        let nsAttributed: NSAttributedString
+        let fallback: String
+    }
+
     private final class RenderedPreview {
         let attributed: AttributedString?
+        let nsAttributed: NSAttributedString?
         let fallback: String
 
-        init(attributed: AttributedString?, fallback: String) {
+        init(attributed: AttributedString?, nsAttributed: NSAttributedString?, fallback: String) {
             self.attributed = attributed
+            self.nsAttributed = nsAttributed
             self.fallback = fallback
         }
     }
 
     static func clearRenderedCache() {
         renderedCache.removeAllObjects()
+    }
+
+    /// Synchronous cache lookup of rendered `NSAttributedString` for pure-AppKit card layers.
+    static func cachedCardAttributed(sourceText: String, maxLength: Int, isDark: Bool) -> NSAttributedString? {
+        let cacheKey = "\(isDark ? 1 : 0):\(maxLength):\(sourceText)" as NSString
+        return renderedCache.object(forKey: cacheKey)?.nsAttributed
+    }
+
+    /// Off-main Markdown rendering returning `NSAttributedString` for pure-AppKit `CATextLayer` cards.
+    static func renderCardAttributed(
+        sourceText: String?,
+        markdownPath: String?,
+        maxLength: Int,
+        isDark: Bool
+    ) async -> NSAttributedString? {
+        let cacheKey = sourceText.map { "\(isDark ? 1 : 0):\(maxLength):\($0)" as NSString }
+        if let cacheKey, let cached = renderedCache.object(forKey: cacheKey)?.nsAttributed {
+            return cached
+        }
+        let task = Task.detached(priority: .utility) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
+            guard !Task.isCancelled else { return nil }
+            let source = sourceText ?? markdownPath.flatMap {
+                MarkdownPreviewRenderer.readMarkdownFileText(atPath: $0)
+            }
+            guard let source, !source.isEmpty, !Task.isCancelled else { return nil }
+            let result = MarkdownPreviewRenderer.render(source, maxLength: maxLength)
+            guard !Task.isCancelled else { return nil }
+            let rendered = result.attributedContent
+            let attributed = try? AttributedString(rendered, including: \.appKit)
+            let fallback = rendered.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return SendableRendered(attributed: attributed, nsAttributed: rendered, fallback: fallback)
+        }
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        guard !Task.isCancelled, let result else { return nil }
+        if let cacheKey {
+            renderedCache.setObject(
+                RenderedPreview(attributed: result.attributed, nsAttributed: result.nsAttributed, fallback: result.fallback),
+                forKey: cacheKey
+            )
+        }
+        return result.nsAttributed
     }
 
     private var renderID: String {
@@ -135,7 +188,7 @@ struct MarkdownCardPreview: View {
         }
 
         let markdownPath = sourceText == nil ? item.firstMarkdownPath : nil
-        let task = Task.detached(priority: .utility) { [sourceText, markdownPath, maxLength] () -> (AttributedString?, String)? in
+        let task = Task.detached(priority: .utility) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
             guard !Task.isCancelled else { return nil }
             let source = sourceText ?? markdownPath.flatMap {
                 MarkdownPreviewRenderer.readMarkdownFileText(atPath: $0)
@@ -146,7 +199,7 @@ struct MarkdownCardPreview: View {
             let rendered = result.attributedContent
             let attributed = try? AttributedString(rendered, including: \.appKit)
             let fallback = rendered.string.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (attributed, fallback)
+            return SendableRendered(attributed: attributed, nsAttributed: rendered, fallback: fallback)
         }
 
         let result = await withTaskCancellationHandler {
@@ -158,12 +211,12 @@ struct MarkdownCardPreview: View {
         isLoading = false
         guard let result else { return }
         if let cacheKey {
-            Self.renderedCache.setObject(RenderedPreview(attributed: result.0, fallback: result.1), forKey: cacheKey)
+            Self.renderedCache.setObject(RenderedPreview(attributed: result.attributed, nsAttributed: result.nsAttributed, fallback: result.fallback), forKey: cacheKey)
         }
-        renderedPreview = result.0
+        renderedPreview = result.attributed
         renderedPreviewID = targetRenderID
-        if !result.1.isEmpty {
-            fallbackText = result.1
+        if !result.fallback.isEmpty {
+            fallbackText = result.fallback
         }
     }
 }
