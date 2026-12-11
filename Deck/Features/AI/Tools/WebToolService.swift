@@ -11,6 +11,7 @@ enum WebToolError: LocalizedError {
     case timeout
     case noSearchResults
     case blockedPrivateNetwork(String)
+    case blockedUntrustedRedirect(String)
     case networkError(String)
 
     var errorDescription: String? {
@@ -30,6 +31,8 @@ enum WebToolError: LocalizedError {
                 format: "Blocked access to local or private network address: %@",
                 reason
             )
+        case .blockedUntrustedRedirect(let host):
+            return "Blocked redirect to untrusted host: \(host)"
         case .networkError(let message):
             return "Network error: \(message)"
         }
@@ -143,7 +146,11 @@ final class WebToolService: Sendable {
 
     // MARK: - Web Fetch
 
-    func fetch(url urlString: String, format: String = "markdown") async throws -> WebFetchResult {
+    func fetch(
+        url urlString: String,
+        format: String = "markdown",
+        shouldFollowRedirect: (@Sendable (URL, URL) -> Bool)? = nil
+    ) async throws -> WebFetchResult {
         var trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.contains("://") { trimmed = "https://" + trimmed }
         // Upgrades to HTTPS. Behind a system-wide proxy plain HTTP cannot be verified.
@@ -172,7 +179,7 @@ final class WebToolService: Sendable {
             request.setValue(value, forHTTPHeaderField: key)
         }
 
-        let (data, response) = try await performRequest(request)
+        let (data, response) = try await performRequest(request, shouldFollowRedirect: shouldFollowRedirect)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw WebToolError.networkError("Invalid response")
@@ -183,7 +190,7 @@ final class WebToolService: Sendable {
            httpResponse.value(forHTTPHeaderField: "cf-mitigated") == "challenge" {
             var retryRequest = request
             retryRequest.setValue("Deck", forHTTPHeaderField: "User-Agent")
-            let (retryData, retryResponse) = try await performRequest(retryRequest)
+            let (retryData, retryResponse) = try await performRequest(retryRequest, shouldFollowRedirect: shouldFollowRedirect)
             guard let retryHTTP = retryResponse as? HTTPURLResponse, retryHTTP.statusCode == 200 else {
                 throw WebToolError.requestFailed(statusCode: (retryResponse as? HTTPURLResponse)?.statusCode ?? 403)
             }
@@ -220,14 +227,54 @@ final class WebToolService: Sendable {
         }
     }
 
-    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    private nonisolated final class FetchRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let shouldFollowRedirect: (@Sendable (URL, URL) -> Bool)?
+        private let lock = NSLock()
+        private(set) var blockedRedirectHost: String?
+
+        init(shouldFollowRedirect: (@Sendable (URL, URL) -> Bool)?) {
+            self.shouldFollowRedirect = shouldFollowRedirect
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let nextURL = request.url,
+                  DeckOutboundNetworkPolicy.isAllowedPublicHTTPURL(nextURL) else {
+                completionHandler(nil)
+                return
+            }
+            if let sourceURL = task.currentRequest?.url ?? task.originalRequest?.url,
+               let shouldFollowRedirect,
+               !shouldFollowRedirect(sourceURL, nextURL) {
+                lock.withLock { blockedRedirectHost = nextURL.host ?? nextURL.absoluteString }
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
+    private func performRequest(
+        _ request: URLRequest,
+        shouldFollowRedirect: (@Sendable (URL, URL) -> Bool)? = nil
+    ) async throws -> (Data, URLResponse) {
+        let redirectDelegate = shouldFollowRedirect.map { FetchRedirectDelegate(shouldFollowRedirect: $0) }
         do {
             if let url = request.url,
                let rejection = DeckOutboundNetworkPolicy.rejectionReason(for: url) {
                 throw WebToolError.blockedPrivateNetwork(rejection)
             }
 
-            let (asyncBytes, response) = try await Self.networkSession.bytes(for: request)
+            let (asyncBytes, response) = try await Self.networkSession.bytes(for: request, delegate: redirectDelegate)
+
+            if let blockedHost = redirectDelegate?.blockedRedirectHost {
+                throw WebToolError.blockedUntrustedRedirect(blockedHost)
+            }
 
             if let http = response as? HTTPURLResponse,
                http.expectedContentLength > 0,

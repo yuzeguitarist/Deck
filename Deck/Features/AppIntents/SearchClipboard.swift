@@ -17,6 +17,7 @@ struct SearchClipboard: AppIntent {
     }
     
     func perform() async throws -> some ReturnsValue<[ClipboardItemEntity]> {
+        try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.searchItems(keyword: keyword, limit: count)
         let entities = await MainActor.run {
             items.map { ClipboardItemEntity(from: $0) }

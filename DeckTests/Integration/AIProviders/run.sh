@@ -5,7 +5,7 @@ test_dir=$(mktemp -d "${TMPDIR:-/tmp}/deck-ai-tests.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT
 cd "$project_root"
 swiftc -swift-version 5 -parse-as-library \
-    Deck/Core/AI/AIContextBudget.swift Deck/Core/AI/AIModelCatalog.swift Deck/Core/AI/AIPlanUsage.swift \
+    Deck/Core/AI/AIContextBudget.swift Deck/Core/AI/AIHTTPRedirectDelegate.swift Deck/Core/AI/AIModelCatalog.swift Deck/Core/AI/AIPlanUsage.swift \
     Deck/Core/AI/AITokenEstimator.swift Deck/Core/AI/AIToolHistoryTrimmer.swift \
     Deck/Features/AI/Accounts/AIModelCatalogCache.swift Deck/Features/AI/Accounts/AIModelChoice.swift \
     Deck/Features/AI/Accounts/AIProviderConfiguration.swift Deck/Features/AI/Accounts/AIProviderType.swift \

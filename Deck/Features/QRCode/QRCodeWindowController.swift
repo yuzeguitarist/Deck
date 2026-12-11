@@ -12,6 +12,10 @@ final class QRCodeWindowController {
 
     private init() {}
 
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
     func show(url: URL, relativeTo parentWindow: NSWindow?) {
         MainWindowController.shared.setOverlayActive(true)
         viewModel.update(url: url)
@@ -22,6 +26,7 @@ final class QRCodeWindowController {
             window?.setFrame(screenFrame, display: true)
         }
 
+        configureWindowSharing()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startKeyMonitor()
@@ -48,6 +53,7 @@ final class QRCodeWindowController {
             defer: false
         )
         window.level = .screenSaver
+        window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false

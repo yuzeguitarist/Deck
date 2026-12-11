@@ -121,6 +121,16 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func configureWindowSharing() {
+        guard isWindowLoaded else { return }
+        let sharing: NSWindow.SharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+        panel.sharingType = sharing
+        // Propagate to open child windows (AIChatMenuLevel / AIChatTips) so screen-share hiding takes effect immediately.
+        for child in panel.childWindows ?? [] {
+            child.sharingType = sharing
+        }
+    }
+
     /// Everything before the window comes to the front: whose place it takes, which chat it shows and where.
     func prepareToShow(at time: Date = Date()) {
         if previousApp?.isTerminated == true { previousApp = nil }
@@ -130,7 +140,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         isShown = true
         model.readRecentClips()
         if let screen = NSScreen.main ?? NSScreen.screens.first { place(on: screen) }
-        panel.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+        configureWindowSharing()
         panel.alphaValue = 0
     }
 

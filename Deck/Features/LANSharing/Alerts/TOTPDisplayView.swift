@@ -4,7 +4,7 @@ import SwiftUI
 
 struct TOTPDisplayView: View {
     @State private var multipeerService = MultipeerService.shared
-    @State private var remainingTime: Int = 20
+    @State private var remainingTime: Int = 60
     @State private var timer: Timer?
 
     var body: some View {
@@ -29,7 +29,10 @@ struct TOTPDisplayView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "clock")
                         .font(.caption)
-                    Text("\(remainingTime) 秒后刷新")
+                    Text(String.localizedStringWithFormat(
+                        NSLocalizedString("%d 秒后失效", comment: "LAN pairing one-time code expiration countdown"),
+                        remainingTime
+                    ))
                         .font(.caption)
                 }
                 .foregroundStyle(.secondary)
@@ -55,13 +58,11 @@ struct TOTPDisplayView: View {
     }
 
     private func startTimer() {
-        remainingTime = 20
+        remainingTime = 60
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 if remainingTime > 0 {
                     remainingTime -= 1
-                } else {
-                    remainingTime = 20
                 }
             }
         }

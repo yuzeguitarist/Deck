@@ -8,6 +8,12 @@ extension AIToolService {
 
     func executeWebSearch(_ call: AIToolCall) async -> AIToolExecutionResult {
         guard let query = text("query", in: call) else { return failed(call, "query is empty") }
+        if await asks(beforeSearching: query) {
+            // Automated Smart Rules have no human approver and run with `.full` permissions,
+            // so untrusted outbound searches must fail closed instead of bypassing through `mayRun`.
+            guard currentExecutionContext?.mode != .smartRule else { return denied(call) }
+            guard await mayRun(call, risk: .destroys, scope: "search:" + query.lowercased()) else { return denied(call) }
+        }
         do {
             let found = try await webToolService.search(query: query, numResults: call.parameters["num_results"]?.intValue ?? 5)
             let share = isInScript ? .max : Self.passagesLimit / max(found.count, 1)
@@ -27,12 +33,28 @@ extension AIToolService {
     func executeWebFetch(_ call: AIToolCall) async -> AIToolExecutionResult {
         guard let url = text("url", in: call) else { return failed(call, "url is empty") }
         // Checked before any DNS lookup, because a host name can carry data as well.
-        if await asks(beforeOpening: url) {
+        let trustSnapshot = await currentWebTrust()
+        if let trustSnapshot, trustSnapshot.asks(before: url) {
+            guard currentExecutionContext?.mode != .smartRule else { return denied(call) }
             let site = URL(string: url.contains("://") ? url : "https://" + url)?.host ?? url
             guard await mayRun(call, risk: .destroys, scope: site) else { return denied(call) }
         }
+        let redirectValidator: (@Sendable (URL, URL) -> Bool)?
+        if let trustSnapshot {
+            redirectValidator = { @Sendable (sourceURL: URL, destinationURL: URL) -> Bool in
+                guard trustSnapshot.hasSeenPrivate else { return true }
+                if !trustSnapshot.asks(before: destinationURL.absoluteString) { return true }
+                return AIWebTrust.isSameHostCanonicalRedirect(from: sourceURL, to: destinationURL)
+            }
+        } else {
+            redirectValidator = nil
+        }
         do {
-            let page = try await webToolService.fetch(url: url, format: call.parameters["format"]?.stringValue ?? "markdown")
+            let page = try await webToolService.fetch(
+                url: url,
+                format: call.parameters["format"]?.stringValue ?? "markdown",
+                shouldFollowRedirect: redirectValidator
+            )
             return succeeded(call, part(of: page.content, in: call, most: 20_000))
         } catch {
             return failed(call, error.localizedDescription)

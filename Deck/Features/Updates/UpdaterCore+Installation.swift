@@ -103,195 +103,60 @@ extension UpdaterCore {
         }
     }
 
-    // MARK: Signature verification
+    // MARK: Signature & Bundle verification
 
+    /// Verifies both Info.plist and the code-signed identifier match Deck's expected bundle ID (REL-01).
     static func verifyBundleIdMatchesCurrent(newAppURL: URL, currentAppURL: URL) throws {
-        let currentBundleID = Bundle(url: currentAppURL)?.bundleIdentifier
-        let newBundleID = Bundle(url: newAppURL)?.bundleIdentifier
-        if let currentBundleID, let newBundleID, currentBundleID != newBundleID {
-            throw UpdateError.bundleIdMismatch(expected: currentBundleID, got: newBundleID)
+        let expectedBundleID = UpdateSignature.expectedBundleID
+        guard let newPlistBundleID = Bundle(url: newAppURL)?.bundleIdentifier, !newPlistBundleID.isEmpty else {
+            throw UpdateError.bundleIdMismatch(expected: expectedBundleID, got: nil)
+        }
+        guard newPlistBundleID == expectedBundleID else {
+            throw UpdateError.bundleIdMismatch(expected: expectedBundleID, got: newPlistBundleID)
+        }
+        guard let signedID = UpdateSignature.signedBundleIdentifier(ofAppAt: newAppURL),
+              signedID == expectedBundleID else {
+            throw UpdateError.bundleIdMismatch(expected: expectedBundleID, got: UpdateSignature.signedBundleIdentifier(ofAppAt: newAppURL))
+        }
+        if let currentBundleID = Bundle(url: currentAppURL)?.bundleIdentifier,
+           !currentBundleID.isEmpty,
+           currentBundleID != newPlistBundleID {
+            throw UpdateError.bundleIdMismatch(expected: currentBundleID, got: newPlistBundleID)
         }
     }
 
-    static func verifySignatureMatchesCurrent(newAppURL: URL, currentAppURL: URL) throws {
-        // Team ID check (best protection without Sparkle/DSA)
-        guard let currentTeam = signingTeamIdentifier(appURL: currentAppURL), !currentTeam.isEmpty else {
-            throw UpdateError.missingSigningTeamIdentifier(target: NSLocalizedString("当前应用", comment: "Update error: the running app"))
+    /// Verifies the staged bundle's version equals the approved candidate and is strictly newer than the running app (REL-03).
+    static func verifyStagedAppVersion(newAppURL: URL, expectedVersion: SemVer, localVersion: SemVer) throws {
+        let raw = (Bundle(url: newAppURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let raw, let bundleVersion = SemVer.extract(from: raw) else {
+            throw UpdateError.stagedBundleVersionMismatch(expected: expectedVersion.description, got: raw)
         }
-        guard let newTeam = signingTeamIdentifier(appURL: newAppURL), !newTeam.isEmpty else {
-            throw UpdateError.missingSigningTeamIdentifier(target: NSLocalizedString("更新包", comment: "Update error: the downloaded update"))
+        guard bundleVersion == expectedVersion else {
+            throw UpdateError.stagedBundleVersionMismatch(expected: expectedVersion.description, got: bundleVersion.description)
         }
-        if currentTeam != newTeam {
-            throw UpdateError.teamIdMismatch(expected: currentTeam, got: newTeam)
+        guard bundleVersion > localVersion else {
+            throw UpdateError.updateDowngradeBlocked(current: localVersion.description, candidate: bundleVersion.description)
         }
     }
 
-    /// The update has to carry a Developer ID signature that still matches its content (UpdateSignature).
+    /// The update must carry a Developer ID signature issued to Deck's pinned Team ID and Bundle ID (UpdateSignature).
     static func verifyDeveloperIDSignature(appURL: URL) throws {
         let status = UpdateSignature.status(ofAppAt: appURL)
         guard status == errSecSuccess else { throw UpdateError.updateSignatureInvalid(status) }
     }
 
-    static func verifyCodeSignatureStrict(appURL: URL) throws {
-        let result = try runProcess("/usr/bin/codesign", ["--verify", "--deep", "--strict", appURL.path])
-        guard result.exitCode == 0 else {
-            throw UpdateError.processFailed("codesign --verify --deep --strict", result)
-        }
-    }
-
-    static func signingTeamIdentifier(appURL: URL) -> String? {
-        var staticCode: SecStaticCode?
-        let createStatus = SecStaticCodeCreateWithPath(appURL as CFURL, [], &staticCode)
-        guard createStatus == errSecSuccess, let staticCode else { return nil }
-
-        var info: CFDictionary?
-        let copyStatus = SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
-        guard copyStatus == errSecSuccess, let dict = info as? [CFString: Any] else { return nil }
-
-        return dict[kSecCodeInfoTeamIdentifier] as? String
-    }
-
     // MARK: Install script
 
-    static func writeInstallScript(workDir: URL, enforceCodeSign: Bool) throws -> URL {
+    static func writeInstallScript(workDir: URL, expectedVersion: String) throws -> URL {
         let scriptURL = workDir.appendingPathComponent("install.sh", isDirectory: false)
-        let codesignLine = enforceCodeSign
-        ? "        /usr/bin/codesign --verify --deep --strict \"$NEW_TMP\""
-        : "        echo \"[DeckUpdate] codesign verify skipped\""
-
-        let script = """
-        #!/bin/bash
-        set -euo pipefail
-
-        PID="$1"
-        DEST_APP="$2"
-        STAGED_APP="$3"
-        WORK_DIR="$4"
-
-        LOG_FILE="$WORK_DIR/install.log"
-        /bin/mkdir -p "$WORK_DIR"
-        exec >"$LOG_FILE" 2>&1
-
-        echo "[DeckUpdate] start: $(/bin/date)"
-        echo "[DeckUpdate] pid=$PID"
-        echo "[DeckUpdate] dest=$DEST_APP"
-        echo "[DeckUpdate] staged=$STAGED_APP"
-        echo "[DeckUpdate] workdir=$WORK_DIR"
-        /usr/bin/touch "$WORK_DIR/started"
-
-        DEST_DIR="$(/usr/bin/dirname "$DEST_APP")"
-        APP_NAME="$(/usr/bin/basename "$DEST_APP")"
-        EXEC_NAME="${APP_NAME%.app}"
-
-        # Wait for the app process to exit (self-replacement)
-        if [[ "$PID" != "0" ]]; then
-          echo "[DeckUpdate] waiting for app to exit..."
-          WAITED=0
-          while /bin/kill -0 "$PID" 2>/dev/null; do
-            if /bin/ps -p "$PID" -o comm= 2>/dev/null | /usr/bin/grep -qv "$EXEC_NAME"; then
-              echo "[DeckUpdate] pid reused, continue"
-              break
-            fi
-            /bin/sleep 0.2
-            WAITED=$((WAITED+1))
-            if [[ "$WAITED" -ge 150 ]]; then
-              echo "[DeckUpdate] WARNING: app still running, continuing anyway"
-              break
-            fi
-          done
-        fi
-
-        if [[ ! -d "$STAGED_APP" ]]; then
-          echo "[DeckUpdate] ERROR: staged app not found"
-          exit 2
-        fi
-
-        NEW_TMP="$DEST_DIR/.${APP_NAME}.new.$(/usr/bin/uuidgen)"
-        BACKUP="$DEST_DIR/.${APP_NAME}.old.$(/bin/date +%s)"
-        FAILED_MARK="$WORK_DIR/failed"
-        DONE_MARK="$WORK_DIR/done"
-
-        relaunch_existing_app() {
-          if /usr/bin/open -n "$DEST_APP"; then
-            return 0
-          fi
-          APP_EXEC="$DEST_APP/Contents/MacOS/$EXEC_NAME"
-          if [[ -x "$APP_EXEC" ]]; then
-            "$APP_EXEC" >/dev/null 2>&1 &
-            return 0
-          fi
-          return 1
-        }
-
-        cleanup_on_error() {
-          EXIT_CODE="$?"
-          echo "[DeckUpdate] ERROR: install failed, attempting rollback..."
-          if [[ -d "$BACKUP" && ! -d "$DEST_APP" ]]; then
-            /bin/mv "$BACKUP" "$DEST_APP" || true
-          fi
-          /bin/rm -rf "$NEW_TMP" || true
-          /usr/bin/touch "$FAILED_MARK" || true
-          if [[ -d "$DEST_APP" ]]; then
-            echo "[DeckUpdate] relaunch existing app after failure"
-            relaunch_existing_app || true
-          fi
-          echo "[DeckUpdate] rollback done"
-          exit "$EXIT_CODE"
-        }
-        trap cleanup_on_error ERR
-
-        echo "[DeckUpdate] copying to temp: $NEW_TMP"
-        /usr/bin/ditto "$STAGED_APP" "$NEW_TMP"
-
-        echo "[DeckUpdate] codesign verify"
-        \(codesignLine)
-
-        echo "[DeckUpdate] clear quarantine (temp)"
-        /usr/bin/xattr -r -d com.apple.quarantine "$NEW_TMP" || true
-
-        echo "[DeckUpdate] swap"
-        if [[ -d "$DEST_APP" ]]; then
-          /bin/mv "$DEST_APP" "$BACKUP"
-        fi
-        /bin/mv "$NEW_TMP" "$DEST_APP"
-
-        echo "[DeckUpdate] clear quarantine (final)"
-        /usr/bin/xattr -r -d com.apple.quarantine "$DEST_APP" || true
-
-        echo "[DeckUpdate] relaunch"
-        relaunch_existing_app || true
-
-        # Optional: keep backup for rollback. Comment out if you want to auto-delete.
-        # /bin/rm -rf "$BACKUP" || true
-
-        /usr/bin/touch "$DONE_MARK" || true
-        echo "[DeckUpdate] done: $(/bin/date)"
-        exit 0
-        """
-
+        let script = UpdateInstallScript.render(expectedVersion: expectedVersion)
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
         return scriptURL
     }
 
-    static func launchInstallScript(scriptURL: URL, arguments: [String], requiresAdmin: Bool) throws {
-        if requiresAdmin {
-            // Run via AppleScript with admin privileges (will prompt once).
-            // IMPORTANT: background with '&' so osascript returns immediately and the app can quit.
-            let quotedCommand = ([ "/bin/bash", scriptURL.path ] + arguments)
-                .map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-                .joined(separator: " ")
-
-            // Avoid writing to a predictable /tmp path (symlink/race risk). Use mktemp for a unique, root-created log file.
-            let cmd = "umask 077; LOG=$(/usr/bin/mktemp -t deck_update.XXXXXX); "
-                + quotedCommand
-                + " >\"$LOG\" 2>&1 &"
-
-            let appleScript = #"do shell script "\#(escapeForAppleScript(cmd))" with administrator privileges"#
-            _ = try runProcess("/usr/bin/osascript", ["-e", appleScript])
-            return
-        }
-
+    static func launchInstallScript(scriptURL: URL, arguments: [String]) throws {
         let p = Process()
         p.executableURL = scriptURL
         p.arguments = arguments
@@ -403,13 +268,6 @@ extension UpdaterCore {
     }
 
     static func shellQuote(_ s: String) -> String {
-        // Safe single-quote for bash/sh: ' -> '\'' pattern
-        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    static func escapeForAppleScript(_ s: String) -> String {
-        // Escape backslash and double quotes for AppleScript string literal
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-         .replacingOccurrences(of: "\"", with: "\\\"")
+        UpdateInstallScript.shellQuote(s)
     }
 }

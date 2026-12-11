@@ -17,7 +17,7 @@ LAYERS = {"Core": 0, "Support": 1, "Clipboard": 2, "UI": 2, "Features": 3, "App"
 # Existing references to a higher layer. Entries are removed, never added.
 KNOWN_REFERENCES = {
     "Clipboard/Pasteboard/ClipboardService+Capture.swift": {
-        "AppDelegate", "IDEAnchorService", "LinkMetadataService", "SteganographyKeyStore", "SteganographyService",
+        "AppDelegate", "IDEAnchorService", "SteganographyKeyStore", "SteganographyService",
     },
     "Clipboard/Pasteboard/ClipboardService+Paste.swift": {"MainWindowController"},
     "Clipboard/Pasteboard/ClipboardService+SensitiveContent.swift": {"MainWindowController"},

@@ -23,6 +23,22 @@ extension PasteQueueService {
             typingPasteLifecycleObservers.append(token)
         }
 
+        let appActivateToken = workspaceCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            let expectedPID = self.withTypingRuntimeState { $0.activeSessionID != nil ? $0.targetAppPID : nil }
+            if let expectedPID, app.processIdentifier != expectedPID {
+                _ = self.cancelTypingPasteIfActive(reason: .focusChanged)
+            }
+        }
+        typingPasteLifecycleObservers.append(appActivateToken)
+
         let appTerminateToken = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -40,6 +56,7 @@ extension PasteQueueService {
         let didCancel = withTypingRuntimeState { state -> Bool in
             guard state.activeSessionID != nil else { return false }
             state.activeSessionID = nil
+            state.targetAppPID = nil
             state.suppressShortcutStartUntil = ProcessInfo.processInfo.systemUptime
                 + Self.typingPasteShortcutSuppressInterval
             return true
@@ -68,10 +85,11 @@ extension PasteQueueService {
         return body(&typingRuntimeState)
     }
 
-    private func beginTypingPasteSession(totalCharacters: Int) -> UUID {
+    private func beginTypingPasteSession(totalCharacters: Int, targetAppPID: pid_t) -> UUID {
         let sessionID = UUID()
         withTypingRuntimeState { state in
             state.activeSessionID = sessionID
+            state.targetAppPID = targetAppPID
         }
 
         isTypingPasteActive = true
@@ -84,6 +102,7 @@ extension PasteQueueService {
         let didFinish = withTypingRuntimeState { state -> Bool in
             guard state.activeSessionID == sessionID else { return false }
             state.activeSessionID = nil
+            state.targetAppPID = nil
             return true
         }
 
@@ -278,7 +297,13 @@ extension PasteQueueService {
             return
         }
 
-        let sessionID = beginTypingPasteSession(totalCharacters: normalized.count)
+        guard let targetPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              targetPID != ProcessInfo.processInfo.processIdentifier else {
+            suppressTypingPasteShortcutStartBriefly()
+            return
+        }
+
+        let sessionID = beginTypingPasteSession(totalCharacters: normalized.count, targetAppPID: targetPID)
         typeTextByKeystrokes(normalized, sessionID: sessionID)
     }
 
@@ -333,6 +358,9 @@ extension PasteQueueService {
     private nonisolated func typeTextByKeystrokes(_ text: String, sessionID: UUID) {
         typingQueue.async { [weak self] in
             guard let self else { return }
+            // Always tear down the typing session and panic event tap even on early exit (CL-15).
+            defer { self.finishTypingPasteSessionIfCurrent(sessionID) }
+
             let source = CGEventSource(stateID: .privateState)
             source?.localEventsSuppressionInterval = 0.0
 
@@ -358,8 +386,6 @@ extension PasteQueueService {
                     Thread.sleep(forTimeInterval: self.typingInterKeyDelay)
                 }
             }
-
-            self.finishTypingPasteSessionIfCurrent(sessionID)
         }
     }
 

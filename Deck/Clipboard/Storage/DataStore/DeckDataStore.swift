@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import CryptoKit
 @preconcurrency import SQLite
 
 typealias Expression = SQLite.Expression
@@ -127,6 +128,15 @@ final class DeckDataStore {
     /// Follows the history to its new protection, while the old key still exists.
     @ObservationIgnored
     var encryptionChanged: (() async -> Void)?
+    /// Migrates template payloads and metadata alongside database encryption changes (D09).
+    @ObservationIgnored
+    var migrateTemplatesEncryption: ((Bool, SymmetricKey) async -> Bool)?
+    /// Clears any pending template migration recovery marker after the new Security Mode flag is committed.
+    @ObservationIgnored
+    var finalizeTemplatesMigration: (() async -> Void)?
+    /// Prefetches link metadata after Smart Rules confirm an item is neither ignored nor sensitive (CL-08).
+    @ObservationIgnored
+    var prefetchLinkMetadata: ((URL, Bool) -> Void)?
     @ObservationIgnored
     var preparedSnapshot: PreparedSnapshot?
     @ObservationIgnored

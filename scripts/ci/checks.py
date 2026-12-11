@@ -30,7 +30,7 @@ PLAN_FILENAME = "ci-plan.json"
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
 SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", *SYNC_ENGINE]
+APP = ["Config/", "Deck.xcodeproj/", "Deck/", "DeckPluginRunner/", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -65,7 +65,7 @@ CHECKS = {
     "release-notes": ["CHANGELOG*.md", "Deck.xcodeproj/project.pbxproj", "releases/", "scripts/release/"],
     "workflow-lint": [".github/actionlint.yaml", ".github/workflows/"],
     "workers": ["workers/"],
-    "proofs": ["verification/Invariants.lean", "verification/lean-toolchain"],
+    "proofs": ["verification/Invariants.lean", "verification/lean-toolchain", "verification/tla/"],
     "dependency-review": EVERYTHING,
     "dependency-advisories": [
         "**/Cargo.lock", "**/Package.resolved", "**/npm-shrinkwrap.json", "**/package-lock.json", "**/requirements.txt",
@@ -76,7 +76,7 @@ CHECKS = {
     "chat-and-sync": APP,
     "deckclip-with-app": APP + DECKCLIP + ["DeckTests/Integration/CLI/"],
     "unit-tests": [
-        "Config/", "Deck.xcodeproj/", "Deck/Core/",
+        "Config/", "Deck.xcodeproj/", "Deck/Core/", "DeckPluginRunner/",
         "Deck/Features/Plugins/ScriptPluginService+ExampleScripts.swift",
         "DeckTests/Unit/", *SYNC_ENGINE,
     ],

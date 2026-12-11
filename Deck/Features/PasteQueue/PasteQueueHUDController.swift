@@ -32,6 +32,7 @@ final class PasteQueueHUDController {
         if window?.isVisible != true {
             updatePosition()
         }
+        configureWindowSharing()
         window?.orderFront(nil)
         startCursorTracking()
     }
@@ -72,6 +73,10 @@ final class PasteQueueHUDController {
         viewModel.totalCount = service.queue.count
     }
 
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
     func createWindow() {
         let window = DraggableHUDPanel(
             contentRect: NSRect(x: 0, y: 0, width: 280, height: 70),
@@ -81,6 +86,7 @@ final class PasteQueueHUDController {
         )
 
         window.level = .popUpMenu
+        window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true

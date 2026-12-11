@@ -8,7 +8,7 @@ import UserNotifications
 struct DeckClipChatTurn {
     /// Tool calls that wait for the person at the terminal, by a name of Deck's own: the ids of calls come from models,
     /// and two chats can have the same.
-    private static var waiting: [String: (call: String, continuation: CheckedContinuation<AIToolApproval, Never>)] = [:]
+    private static var waiting: [String: (call: String, conversationID: UUID?, continuation: CheckedContinuation<AIToolApproval, Never>)] = [:]
 
     private let request: DeckClipRequest
 
@@ -18,15 +18,19 @@ struct DeckClipChatTurn {
 
     /// Passes on the person's answer; false when the approval no longer waits for one.
     static func answer(_ approval: String, with answer: AIToolApproval, reason: String? = nil) -> Bool {
-        guard let (call, continuation) = waiting.removeValue(forKey: approval) else { return false }
-        if answer == .deny, let reason { AIToolService.shared.refusals[call] = reason }
+        guard let (call, conversationID, continuation) = waiting.removeValue(forKey: approval) else { return false }
+        if answer == .deny, let reason {
+            AIToolService.shared.recordRefusal(reason, for: call, conversationID: conversationID)
+        }
         continuation.resume(returning: answer)
         return true
     }
 
     func run() async throws -> [String: Any] {
+        let requestedPermissions = request.string("permissions").flatMap(AIPermissionMode.init(rawValue:))
         // The model can read the history, so a protected one has to be opened for it as well.
-        try await DeckClipCommands.requireHistoryAccess()
+        // Effective full autonomy (whether requested explicitly or inherited from settings) requires fresh biometric auth.
+        try await DeckClipCommands.requireHistoryAccess(allowCached: (requestedPermissions ?? DeckUserDefaults.aiPermissionMode) != .full)
         var chat = request.string("chat") == nil ? nil : try await DeckClipCommands.load(request)
         if let chat, AIService.shared.isAnswering(chat.id) {
             throw DeckClipRefusal(code: "BUSY", message: NSLocalizedString("正在生成回复。请等待完成，然后重试。", comment: "DeckClip: the chat is being answered"))
@@ -46,7 +50,7 @@ struct DeckClipChatTurn {
         let choice = try DeckClipCommands.choice(request) ?? AIAccountStore.shared.selection
         let options = AITurnOptions(
             choice: choice,
-            permissions: request.string("permissions").flatMap(AIPermissionMode.init(rawValue:)),
+            permissions: requestedPermissions,
             tools: request.strings("tools").map(Set.init),
             instructions: request.text("instructions")
         )
@@ -127,10 +131,11 @@ struct DeckClipChatTurn {
     /// Asks at the terminal. The request ending, or the answer being stopped, counts as no.
     private static func ask(_ call: AIToolCall, _ request: DeckClipRequest) async -> AIToolApproval {
         let approval = UUID().uuidString
+        let conversationID = AIToolExecutionContextScope.current?.conversationID
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { return continuation.resume(returning: .deny) }
-                waiting[approval] = (call.id, continuation)
+                waiting[approval] = (call.id, conversationID, continuation)
                 var fields = DeckClipCommands.describe(call)
                 fields["approval"] = approval
                 fields["preview"] = AIToolApprovalPreview(call).lines.map(DeckClipCommands.describe)

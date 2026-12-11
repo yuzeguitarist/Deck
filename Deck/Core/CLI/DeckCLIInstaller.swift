@@ -4,6 +4,7 @@
 // Creates a symlink in /usr/local/bin or ~/.local/bin as fallback.
 
 import Foundation
+import os.lock
 
 nonisolated enum DeckCLIInstaller {
 
@@ -18,6 +19,8 @@ nonisolated enum DeckCLIInstaller {
     private static let managedPathComment = "# Added by Deck.app"
     private static let zshDotDirStartMarker = "__DECK_ZDOTDIR_START__"
     private static let zshDotDirEndMarker = "__DECK_ZDOTDIR_END__"
+    private static let maxCapturedStdoutBytes = 64 * 1024
+    private static let zshResolutionTimeout: TimeInterval = 5.0
     private static let fallbackDir: String = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return "\(home)/.local/bin"
@@ -216,13 +219,77 @@ nonisolated enum DeckCLIInstaller {
             return nil
         }
 
-        process.waitUntilExit()
+        // Drain stdout and stderr concurrently before waiting for exit so verbose shell startup
+        // scripts cannot fill the 64 KB pipe buffer and deadlock the child process.
+        // Keep only the trailing bytes of stdout (where the markers are emitted) and discard
+        // stderr bytes so shell startup output is never logged into diagnostics.
+        let ioState = OSAllocatedUnfairLock(initialState: (stdoutTail: Data(), stdoutBytes: 0, stderrBytes: 0))
+        let drainGroup = DispatchGroup()
+        let stdoutHandle = stdoutPipe.fileHandleForReading
+        let stderrHandle = stderrPipe.fileHandleForReading
 
-        let stdout = String(decoding: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let stderr = String(decoding: stderrPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        drainGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer {
+                try? stdoutHandle.close()
+                drainGroup.leave()
+            }
+            var tail = Data()
+            var totalBytes = 0
+            while let chunk = try? stdoutHandle.read(upToCount: 8192), !chunk.isEmpty {
+                totalBytes += chunk.count
+                if chunk.count >= maxCapturedStdoutBytes {
+                    tail = Data(chunk.suffix(maxCapturedStdoutBytes))
+                } else {
+                    tail.append(chunk)
+                    if tail.count > maxCapturedStdoutBytes {
+                        tail.removeFirst(tail.count - maxCapturedStdoutBytes)
+                    }
+                }
+            }
+            let finalTail = tail
+            let finalBytes = totalBytes
+            ioState.withLock {
+                $0.stdoutTail = finalTail
+                $0.stdoutBytes = finalBytes
+            }
+        }
+
+        drainGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            defer {
+                try? stderrHandle.close()
+                drainGroup.leave()
+            }
+            var totalBytes = 0
+            while let chunk = try? stderrHandle.read(upToCount: 8192), !chunk.isEmpty {
+                totalBytes += chunk.count
+            }
+            let finalBytes = totalBytes
+            ioState.withLock {
+                $0.stderrBytes = finalBytes
+            }
+        }
+
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            process.waitUntilExit()
+            exitSemaphore.signal()
+        }
+
+        if exitSemaphore.wait(timeout: .now() + zshResolutionTimeout) == .timedOut {
+            process.terminate()
+            _ = exitSemaphore.wait(timeout: .now() + 1.0)
+            log.error("DeckCLIInstaller: timed out resolving ZDOTDIR after \(Int(zshResolutionTimeout))s")
+            return nil
+        }
+
+        _ = drainGroup.wait(timeout: .now() + 2.0)
+        let captured = ioState.withLock { $0 }
+        let stdout = String(decoding: captured.stdoutTail, as: UTF8.self)
 
         guard process.terminationStatus == 0 else {
-            log.error("DeckCLIInstaller: zsh exited with status \(process.terminationStatus) while resolving ZDOTDIR. stderr=\(stderr)")
+            log.error("DeckCLIInstaller: zsh exited with status \(process.terminationStatus) while resolving ZDOTDIR (stdoutBytes=\(captured.stdoutBytes), stderrBytes=\(captured.stderrBytes))")
             return nil
         }
 
@@ -233,7 +300,7 @@ nonisolated enum DeckCLIInstaller {
                 range: startRange.upperBound..<stdout.endIndex
             )
         else {
-            log.error("DeckCLIInstaller: could not parse ZDOTDIR from zsh output. stdout=\(stdout) stderr=\(stderr)")
+            log.error("DeckCLIInstaller: could not parse ZDOTDIR markers from zsh output (stdoutBytes=\(captured.stdoutBytes), stderrBytes=\(captured.stderrBytes))")
             return nil
         }
 

@@ -110,7 +110,13 @@ final class AIKeychainService {
             kSecAttrAccount as String: account
         ]
         #if DEBUG
-        let status = MemOptIsolation.isActive ? errSecItemNotFound : SecItemDelete(query as CFDictionary)
+        let status: OSStatus
+        if MemOptIsolation.isActive {
+            IsolatedKeychain[account] = nil
+            status = errSecItemNotFound
+        } else {
+            status = SecItemDelete(query as CFDictionary)
+        }
         #else
         let status = SecItemDelete(query as CFDictionary)
         #endif

@@ -27,6 +27,8 @@ Deck.xcodeproj/xcshareddata/xcdebugger/Breakpoints_v2.xcbkptlist
 # Local secrets and release signing (see Config/Secrets.example.xcconfig)
 Config/Secrets.xcconfig
 release.sh
+deck-update-signing*
+*.ed25519*
 
 # Generated at release time
 Deck/Resources/Orbit/OrbitApp.zip

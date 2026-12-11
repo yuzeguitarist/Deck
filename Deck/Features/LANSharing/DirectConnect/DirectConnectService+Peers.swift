@@ -88,19 +88,12 @@ extension DirectConnectService {
         }
 
         static func generatePSK() -> String {
-            // 16 random bytes, base64-encoded
-            var data = Data(count: 16)
-            let status: OSStatus = data.withUnsafeMutableBytes { buffer in
-                guard let base = buffer.baseAddress else { return errSecParam }
-                return SecRandomCopyBytes(kSecRandomDefault, buffer.count, base)
+            // 32 random bytes (256-bit PSK), base64-encoded.
+            if let data = try? LANProtocolV3.randomBytes(32) {
+                return data.base64EncodedString()
             }
-            guard status == errSecSuccess else {
-                let fallbackKey = SymmetricKey(size: .bits256)
-                return fallbackKey.withUnsafeBytes { raw in
-                    Data(raw).base64EncodedString()
-                }
-            }
-            return data.base64EncodedString()
+            let fallbackKey = SymmetricKey(size: .bits256)
+            return fallbackKey.withUnsafeBytes { Data($0).base64EncodedString() }
         }
 
         enum CodingKeys: String, CodingKey {
@@ -147,19 +140,28 @@ extension DirectConnectService {
     private struct PSKKeychain {
         private static let service = "com.deck.directconnect.psk"
 
-        static func loadPSK(for peerId: UUID) -> String? {
+        enum LoadResult {
+            case found(String)
+            case notFound
+            case error(OSStatus)
+        }
+
+        static func loadPSK(for peerId: UUID) -> LoadResult {
             var query = baseQuery(for: peerId)
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne
 
             var result: AnyObject?
             let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound {
+                return .notFound
+            }
             guard status == errSecSuccess,
                   let data = result as? Data,
                   let value = String(data: data, encoding: .utf8) else {
-                return nil
+                return .error(status)
             }
-            return value
+            return .found(value)
         }
 
         static func savePSK(_ psk: String, for peerId: UUID) -> Bool {
@@ -205,22 +207,27 @@ extension DirectConnectService {
 
     // MARK: - Manual Peer Operations
 
-    func addManualPeer(ipAddress: String, displayName: String = "") {
+    @discardableResult
+    func addManualPeer(ipAddress: String, displayName: String = "") -> Bool {
         let normalizedIP = normalizedIPv4Address(ipAddress)
 
         guard isValidIPAddress(normalizedIP) else {
             log.warn("DirectConnect: Invalid IP address: \(ipAddress)")
-            return
+            return false
         }
 
         guard !manualPeers.contains(where: { normalizedIPv4Address($0.ipAddress) == normalizedIP }) else {
             log.debug("DirectConnect: Peer already exists: \(normalizedIP)")
-            return
+            return false
         }
 
         let peer = ManualPeer(ipAddress: normalizedIP, displayName: displayName)
+        // Persist PSK to Keychain before adding peer so Keychain failure never silently leaves an unpersisted PSK (N20).
+        guard PSKKeychain.savePSK(peer.psk, for: peer.id) else {
+            log.error("DirectConnect: Aborted adding manual peer \(normalizedIP) because saving PSK to Keychain failed")
+            return false
+        }
         manualPeers.append(peer)
-        _ = PSKKeychain.savePSK(peer.psk, for: peer.id)
         saveManualPeers()
 
         if isListening {
@@ -228,6 +235,7 @@ extension DirectConnectService {
         }
 
         log.info("DirectConnect: Added manual peer: \(normalizedIP) with PSK")
+        return true
     }
 
     func removeManualPeer(_ peer: ManualPeer) {
@@ -240,11 +248,12 @@ extension DirectConnectService {
         activeConnectionRegistry.remove(for: peer.ipAddress)
         connectionIdentifiers.removeValue(forKey: peer.ipAddress)
         connectionOutboundStartedAt.removeValue(forKey: peer.ipAddress)
-        // Remove the entry instead of just bumping the epoch: avoids deleted peers' IPs occupying the dictionary forever; in-flight Tasks still give up because `nil != epoch`.
+        connectionRoles.removeValue(forKey: peer.ipAddress)
         outboundConnectEpoch.removeValue(forKey: peer.ipAddress)
         authenticatedConnections.remove(peer.ipAddress)
-        pendingChallenges.removeValue(forKey: peer.ipAddress)
-        pendingAuthSuccess.remove(peer.ipAddress)
+        sessionKeysByIP.removeValue(forKey: peer.ipAddress)
+        pendingServerHandshakes.removeValue(forKey: peer.ipAddress)
+        pendingClientHandshakes.removeValue(forKey: peer.ipAddress)
 
         manualPeers.removeAll { $0.id == peer.id }
         lastKnownGoodPortByIP.removeValue(forKey: peer.ipAddress)
@@ -261,12 +270,15 @@ extension DirectConnectService {
             connections.removeValue(forKey: peer.ipAddress)
         }
         bufferStore.clear(for: peer.ipAddress)
+        streamStore.clear(ipAddress: peer.ipAddress)
         activeConnectionRegistry.remove(for: peer.ipAddress)
         connectionIdentifiers.removeValue(forKey: peer.ipAddress)
         connectionOutboundStartedAt.removeValue(forKey: peer.ipAddress)
+        connectionRoles.removeValue(forKey: peer.ipAddress)
         authenticatedConnections.remove(peer.ipAddress)
-        pendingChallenges.removeValue(forKey: peer.ipAddress)
-        pendingAuthSuccess.remove(peer.ipAddress)
+        sessionKeysByIP.removeValue(forKey: peer.ipAddress)
+        pendingServerHandshakes.removeValue(forKey: peer.ipAddress)
+        pendingClientHandshakes.removeValue(forKey: peer.ipAddress)
 
         connectToPeer(peer)
     }
@@ -276,24 +288,36 @@ extension DirectConnectService {
         guard let peer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
             return nil
         }
-        return peer.psk.isEmpty ? PSKKeychain.loadPSK(for: peer.id) : peer.psk
+        if !peer.psk.isEmpty {
+            return peer.psk
+        }
+        if case .found(let stored) = PSKKeychain.loadPSK(for: peer.id) {
+            return stored
+        }
+        return nil
     }
 
     /// Updates the PSK (the user enters the peer's PSK manually).
-    func updatePSK(for ipAddress: String, psk: String) {
-        guard let index = manualPeers.firstIndex(where: { $0.ipAddress == ipAddress }) else { return }
+    @discardableResult
+    func updatePSK(for ipAddress: String, psk: String) -> Bool {
+        guard let index = manualPeers.firstIndex(where: { $0.ipAddress == ipAddress }) else { return false }
 
         let trimmed = psk.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let decoded = Data(base64Encoded: trimmed), [16, 24, 32].contains(decoded.count) else {
             log.error("DirectConnect: Rejected invalid PSK for \(ipAddress) (expected base64-encoded 16/24/32 bytes)")
-            return
+            return false
+        }
+
+        // Write Keychain first; do not mutate in-memory state if Keychain write fails (N20).
+        guard PSKKeychain.savePSK(trimmed, for: manualPeers[index].id) else {
+            log.error("DirectConnect: Aborted updating PSK for \(ipAddress) because saving to Keychain failed")
+            return false
         }
 
         manualPeers[index].psk = trimmed
-        _ = PSKKeychain.savePSK(trimmed, for: manualPeers[index].id)
         saveManualPeers()
-        // Disconnect and reconnect to use the new PSK
         reconnectPeer(manualPeers[index])
+        return true
     }
 
     // MARK: - Persistence
@@ -313,16 +337,25 @@ extension DirectConnectService {
                 p.ipAddress = normalizedIPv4Address(p.ipAddress)
                 p.isConnected = false
 
-                if let stored = PSKKeychain.loadPSK(for: p.id) {
+                switch PSKKeychain.loadPSK(for: p.id) {
+                case .found(let stored):
                     p.psk = stored
-                } else if !p.psk.isEmpty {
-                    _ = PSKKeychain.savePSK(p.psk, for: p.id)
-                    didMigrate = true
-                } else {
-                    let generated = ManualPeer.generatePSK()
-                    p.psk = generated
-                    _ = PSKKeychain.savePSK(generated, for: p.id)
-                    didMigrate = true
+                case .notFound:
+                    if !p.psk.isEmpty {
+                        if PSKKeychain.savePSK(p.psk, for: p.id) {
+                            didMigrate = true
+                        }
+                    } else {
+                        let generated = ManualPeer.generatePSK()
+                        p.psk = generated
+                        if PSKKeychain.savePSK(generated, for: p.id) {
+                            didMigrate = true
+                        }
+                    }
+                case .error(let status):
+                    // Preserve any existing Keychain PSK on transient Keychain errors (e.g. locked Keychain).
+                    log.error("DirectConnect: Keychain lookup failed for peer \(p.ipAddress) (status=\(status)); preserving existing Keychain entry")
+                    p.psk = ""
                 }
 
                 if p.lastKnownPort == nil,

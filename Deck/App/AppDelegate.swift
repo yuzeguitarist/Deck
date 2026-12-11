@@ -15,7 +15,6 @@ final class AppDelegate: NSObject {
     private var pauseSubmenu: NSMenu?
     private var pauseStateObserver: NSObjectProtocol?
     private var databaseErrorObserver: NSObjectProtocol?
-    private var orbitBridgeObserver: NSObjectProtocol?
     private var hasShownAccessibilityPermissionAlert = false
 
     lazy var statusMenu: NSMenu = {
@@ -170,8 +169,8 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        LANSharingAlertController.shared.dismissPendingReceive()
         ClipboardService.shared.shutdown()
-        CLIBridgeService.shared.stop()
         OrbitCLIBridgeService.shared.stopMonitoringOrbit()
         DeckClipSocketService.shared.stop()
         RemoteAIService.shared.quit()
@@ -181,9 +180,6 @@ extension AppDelegate: NSApplicationDelegate {
         }
         if let databaseErrorObserver {
             NotificationCenter.default.removeObserver(databaseErrorObserver)
-        }
-        if let orbitBridgeObserver {
-            DistributedNotificationCenter.default().removeObserver(orbitBridgeObserver)
         }
     }
 
@@ -219,6 +215,16 @@ extension AppDelegate: NSApplicationDelegate {
         }
 
         DeckSQLManager.shared.configureSensitiveCacheObservation()
+        DeckDataStore.shared.migrateTemplatesEncryption = { encrypt, key in
+            TemplateLibraryService.shared.migrateEncryption(encrypt: encrypt, using: key)
+        }
+        DeckDataStore.shared.finalizeTemplatesMigration = {
+            TemplatePayloadStore.shared.clearPendingMigrationMarker()
+        }
+        TemplateLibraryService.prepareLegacyStorageIfNeeded()
+        DeckDataStore.shared.prefetchLinkMetadata = { url, includeImage in
+            LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
+        }
         DeckDataStore.shared.setup()
         CloudSyncService.shared.start()
 
@@ -285,19 +291,6 @@ extension AppDelegate: NSApplicationDelegate {
                 self?.handleDatabaseError(message: message, isCritical: isCritical)
             }
         }
-
-        orbitBridgeObserver = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("DeckOrbitBridgeAction"),
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let userInfo = notification.userInfo,
-                  let action = userInfo["action"] as? String else { return }
-            let uniqueIds = userInfo["uniqueIds"] as? [String] ?? []
-            MainActor.assumeIsolated {
-                self?.handleOrbitBridgeNotification(action: action, uniqueIds: uniqueIds)
-            }
-        }
     }
 
     /// Deck 1.4.7 and earlier kept these for sync with iPhone and iCloud.
@@ -327,20 +320,6 @@ extension AppDelegate: NSApplicationDelegate {
     private func scheduleDeferredPerformanceWarmups() {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.2) {
             _ = ScriptPluginService.shared
-        }
-    }
-
-    private func handleOrbitBridgeNotification(action: String, uniqueIds: [String]) {
-        switch action {
-        case "delete":
-            guard !uniqueIds.isEmpty else { return }
-            Task { @MainActor in
-                for id in uniqueIds {
-                    _ = await DeckDataStore.shared.deleteItemByUniqueId(id)
-                }
-            }
-        default:
-            break
         }
     }
 

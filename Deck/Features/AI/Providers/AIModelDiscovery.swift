@@ -29,7 +29,7 @@ enum AIEndpoint {
 struct AIModelDiscovery: Sendable {
     let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = AIHTTPRedirectDelegate.sharedSession) {
         self.session = session
     }
 

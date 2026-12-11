@@ -6,17 +6,19 @@ import CryptoKit
 private nonisolated final class LANProcessCaptureBox: @unchecked Sendable {
     private let lock = NSLock()
     private var value = Data()
+    private var truncated = false
 
-    func store(_ newValue: Data) {
+    func store(_ newValue: Data, truncated: Bool = false) {
         lock.lock()
         value = newValue
+        self.truncated = truncated
         lock.unlock()
     }
 
-    func load() -> Data {
+    func load() -> (data: Data, truncated: Bool) {
         lock.lock()
         defer { lock.unlock() }
-        return value
+        return (value, truncated)
     }
 }
 
@@ -28,12 +30,6 @@ private nonisolated final class LANProcessCaptureBox: @unchecked Sendable {
 /// - Is available on every macOS install.
 nonisolated enum LANFileArchiver {
     nonisolated static let extractionStagingPrefix = ".lan-extracting-"
-
-    private struct ArchiveEntry {
-        let rawPath: String
-        let normalizedPath: String
-        let isSymbolicLink: Bool
-    }
 
     private struct ExtractionDestinationState {
         let existed: Bool
@@ -97,239 +93,108 @@ nonisolated enum LANFileArchiver {
     }
 
     @discardableResult
-    nonisolated private static func validateArchiveEntries(at archiveURL: URL) throws -> [ArchiveEntry] {
-        let entries = try readArchiveEntries(at: archiveURL)
-        let symlinkEntries = entries.filter(\.isSymbolicLink)
-        var seenPaths = Set<String>()
-
-        for entry in entries {
-            guard seenPaths.insert(entry.normalizedPath).inserted else {
-                throw NSError(
-                    domain: "LANFileArchiver",
-                    code: -30,
-                    userInfo: [NSLocalizedDescriptionKey: "Archive contains duplicate entry path: \(entry.rawPath)"]
-                )
-            }
-        }
-
-        for entry in entries {
-            for symlink in symlinkEntries where entry.normalizedPath != symlink.normalizedPath {
-                let prefix = symlink.normalizedPath + "/"
-                guard !entry.normalizedPath.hasPrefix(prefix) else {
-                    throw NSError(
-                        domain: "LANFileArchiver",
-                        code: -27,
-                        userInfo: [NSLocalizedDescriptionKey: "Archive entry would be written through a symlink: \(entry.rawPath)"]
-                    )
-                }
-            }
-        }
-
-        return entries
-    }
-
-    nonisolated private static func readArchiveEntries(at archiveURL: URL) throws -> [ArchiveEntry] {
-        var lastErrorMessage = "No available archive listing tool"
-
-        if FileManager.default.fileExists(atPath: "/usr/bin/zipinfo") {
-            do {
-                let output = try runProcessAndCaptureStdout(
-                    executablePath: "/usr/bin/zipinfo",
-                    arguments: ["-l", archiveURL.path]
-                )
-                let entries = try parseZipInfoLongListing(output)
-                if !entries.isEmpty {
-                    return entries
-                }
-            } catch {
-                lastErrorMessage = String(describing: error)
-            }
-        }
-
-        let candidateTools: [(path: String, args: [String])] = [
-            ("/usr/bin/zipinfo", ["-1", archiveURL.path]),
-            ("/usr/bin/unzip", ["-Z1", archiveURL.path])
-        ]
-
-        for tool in candidateTools where FileManager.default.fileExists(atPath: tool.path) {
-            do {
-                let output = try runProcessAndCaptureStdout(executablePath: tool.path, arguments: tool.args)
-                return try output
-                    .split(whereSeparator: \.isNewline)
-                    .map { raw in
-                        let rawPath = String(raw)
-                        let normalizedPath = try normalizeArchiveEntryPath(rawPath)
-                        return ArchiveEntry(
-                            rawPath: rawPath,
-                            normalizedPath: normalizedPath,
-                            isSymbolicLink: false
-                        )
-                    }
-            } catch {
-                lastErrorMessage = String(describing: error)
-            }
-        }
-
-        if FileManager.default.fileExists(atPath: "/usr/bin/zipinfo") ||
-            FileManager.default.fileExists(atPath: "/usr/bin/unzip") {
+    nonisolated private static func validateArchiveEntries(at archiveURL: URL) throws -> [LANArchivePolicy.Entry] {
+        guard FileManager.default.fileExists(atPath: "/usr/bin/zipinfo") else {
             throw NSError(
                 domain: "LANFileArchiver",
                 code: -21,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to inspect archive entries: \(lastErrorMessage)"]
+                userInfo: [NSLocalizedDescriptionKey: "Failed to inspect archive entries: /usr/bin/zipinfo unavailable"]
             )
         }
-
-        throw NSError(
-            domain: "LANFileArchiver",
-            code: -21,
-            userInfo: [NSLocalizedDescriptionKey: "Failed to inspect archive entries: \(lastErrorMessage)"]
+        let captured = try runProcessAndCaptureStdout(
+            executablePath: "/usr/bin/zipinfo",
+            arguments: ["-l", archiveURL.path],
+            maxCaptureBytes: LANArchivePolicy.maxZipInfoCaptureBytes
+        )
+        return try LANArchivePolicy.parseZipInfoLongListing(
+            captured.stdout,
+            wasTruncated: captured.stdoutTruncated
         )
     }
 
-    nonisolated private static func parseZipInfoLongListing(_ output: String) throws -> [ArchiveEntry] {
-        var entries: [ArchiveEntry] = []
-
-        for line in output.split(whereSeparator: \.isNewline).map(String.init) {
-            let parts = line.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: true)
-            guard parts.count == 10 else { continue }
-
-            let permissions = String(parts[0])
-            guard permissions.count == 10,
-                  let kind = permissions.first,
-                  kind == "-" || kind == "d" || kind == "l" else { continue }
-
-            let rawPath = String(parts[9])
-            let normalizedPath = try normalizeArchiveEntryPath(rawPath)
-            entries.append(
-                ArchiveEntry(
-                    rawPath: rawPath,
-                    normalizedPath: normalizedPath,
-                    isSymbolicLink: kind == "l"
-                )
-            )
-        }
-
-        return entries
-    }
-
-    nonisolated private static func normalizeArchiveEntryPath(_ rawPath: String) throws -> String {
-        let normalized = rawPath
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
-            .replacingOccurrences(of: "\\", with: "/")
-
-        if normalized.isEmpty ||
-            normalized.hasPrefix("/") ||
-            normalized.hasPrefix("~") ||
-            normalized.contains("\0") {
-            throw NSError(
-                domain: "LANFileArchiver",
-                code: -22,
-                userInfo: [NSLocalizedDescriptionKey: "Unsafe archive entry path: \(rawPath)"]
-            )
-        }
-
-        let components = normalized.split(separator: "/", omittingEmptySubsequences: true)
-        if components.isEmpty ||
-            components.contains(".") ||
-            components.contains("..") {
-            throw NSError(
-                domain: "LANFileArchiver",
-                code: -23,
-                userInfo: [NSLocalizedDescriptionKey: "Archive entry contains path traversal: \(rawPath)"]
-            )
-        }
-
-        return components.joined(separator: "/")
-    }
-
-    @discardableResult
-    nonisolated private static func validateSymlinkTarget(
-        _ rawTarget: String,
-        linkArchivePath: String,
-        errorCode: Int,
-        errorDescription: String
-    ) throws -> String {
-        guard !rawTarget.contains("\0"),
-              !rawTarget.contains("\r"),
-              !rawTarget.contains("\n") else {
-            throw NSError(
-                domain: "LANFileArchiver",
-                code: errorCode,
-                userInfo: [NSLocalizedDescriptionKey: errorDescription]
-            )
-        }
-
-        let target = rawTarget.replacingOccurrences(of: "\\", with: "/")
-
-        guard !target.isEmpty,
-              !target.hasPrefix("/"),
-              !target.hasPrefix("~"),
-              !target.contains("\0") else {
-            throw NSError(
-                domain: "LANFileArchiver",
-                code: errorCode,
-                userInfo: [NSLocalizedDescriptionKey: errorDescription]
-            )
-        }
-
-        var normalizedComponents = linkArchivePath
-            .split(separator: "/", omittingEmptySubsequences: true)
-            .dropLast()
-            .map(String.init)
-
-        for component in target.split(separator: "/", omittingEmptySubsequences: false).map(String.init) {
-            if component.isEmpty || component == "." {
-                continue
-            }
-            if component == ".." {
-                guard !normalizedComponents.isEmpty else {
-                    throw NSError(
-                        domain: "LANFileArchiver",
-                        code: errorCode,
-                        userInfo: [NSLocalizedDescriptionKey: errorDescription]
-                    )
-                }
-                normalizedComponents.removeLast()
-                continue
-            }
-            normalizedComponents.append(component)
-        }
-
-        return normalizedComponents.joined(separator: "/")
-    }
-
     nonisolated private static func validateExtractedTree(at destinationDirectory: URL) throws {
-        let base = destinationDirectory.standardizedFileURL
+        let baseReal = destinationDirectory.resolvingSymlinksInPath().standardizedFileURL
         let fm = FileManager.default
-        guard let enumerator = fm.enumerator(
-            at: destinationDirectory,
-            includingPropertiesForKeys: [.isSymbolicLinkKey],
-            options: []
-        ) else { return }
+        var queue: [URL] = [baseReal]
+        var visitedCount = 0
 
-        for case let itemURL as URL in enumerator {
-            let standardized = itemURL.standardizedFileURL
-            guard isSubpath(standardized, of: base) else {
+        // Fail-closed recursive walk: normalize unreadable directories (e.g. mode 0000) so no subtree
+        // can be hidden from inspection, reject every symlink, and verify canonical realpaths stay inside baseReal.
+        while !queue.isEmpty {
+            let currentDir = queue.removeFirst()
+            var dirStat = stat()
+            guard Darwin.lstat(currentDir.path, &dirStat) == 0 else {
                 throw NSError(
                     domain: "LANFileArchiver",
                     code: -24,
-                    userInfo: [NSLocalizedDescriptionKey: "Extracted file escaped destination directory"]
+                    userInfo: [NSLocalizedDescriptionKey: "Unable to inspect extracted directory"]
                 )
             }
-
-            let values = try? standardized.resourceValues(forKeys: [.isSymbolicLinkKey])
-            if values?.isSymbolicLink == true {
-                let basePath = base.path
-                let itemPath = standardized.path
-                let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
-                let relativePath = itemPath.hasPrefix(prefix) ? String(itemPath.dropFirst(prefix.count)) : standardized.lastPathComponent
-                let target = try fm.destinationOfSymbolicLink(atPath: standardized.path)
-                try validateSymlinkTarget(
-                    target,
-                    linkArchivePath: relativePath,
-                    errorCode: -25,
-                    errorDescription: "Unsafe symlink detected in extracted archive"
+            guard (dirStat.st_mode & S_IFMT) == S_IFDIR else {
+                throw NSError(
+                    domain: "LANFileArchiver",
+                    code: -25,
+                    userInfo: [NSLocalizedDescriptionKey: "Unexpected non-directory encountered during archive inspection"]
                 )
+            }
+            // Ensure owner read+execute+write so unreadable extracted directories cannot bypass inspection or cleanup.
+            let desiredDirMode = (dirStat.st_mode & 0o7777) | 0o700
+            if (dirStat.st_mode & 0o700) != 0o700 {
+                guard Darwin.chmod(currentDir.path, desiredDirMode) == 0 else {
+                    throw NSError(
+                        domain: "LANFileArchiver",
+                        code: -24,
+                        userInfo: [NSLocalizedDescriptionKey: "Unable to normalize extracted directory permissions"]
+                    )
+                }
+            }
+
+            let children = try fm.contentsOfDirectory(
+                at: currentDir,
+                includingPropertiesForKeys: nil,
+                options: []
+            )
+            for child in children {
+                visitedCount += 1
+                guard visitedCount <= LANArchivePolicy.maxEntryCount else {
+                    throw LANArchivePolicy.ValidationError.tooManyEntries(visitedCount)
+                }
+
+                var entryStat = stat()
+                guard Darwin.lstat(child.path, &entryStat) == 0 else {
+                    throw NSError(
+                        domain: "LANFileArchiver",
+                        code: -24,
+                        userInfo: [NSLocalizedDescriptionKey: "Unable to inspect extracted entry"]
+                    )
+                }
+                let kind = entryStat.st_mode & S_IFMT
+                if kind == S_IFLNK {
+                    throw NSError(
+                        domain: "LANFileArchiver",
+                        code: -25,
+                        userInfo: [NSLocalizedDescriptionKey: "Symbolic links are not permitted in LAN archives"]
+                    )
+                }
+                guard kind == S_IFREG || kind == S_IFDIR else {
+                    throw NSError(
+                        domain: "LANFileArchiver",
+                        code: -25,
+                        userInfo: [NSLocalizedDescriptionKey: "Unsupported file type in extracted archive"]
+                    )
+                }
+
+                let canonical = child.resolvingSymlinksInPath().standardizedFileURL
+                guard isSubpath(canonical, of: baseReal) else {
+                    throw NSError(
+                        domain: "LANFileArchiver",
+                        code: -24,
+                        userInfo: [NSLocalizedDescriptionKey: "Extracted file escaped destination directory"]
+                    )
+                }
+                if kind == S_IFDIR {
+                    queue.append(canonical)
+                }
             }
         }
     }
@@ -352,12 +217,10 @@ nonisolated enum LANFileArchiver {
     nonisolated static func createArchive(fromPaths paths: [String], transferId: String) throws -> URL {
         try ensureBaseTempDirectory()
 
-        let workDir = baseTempDirectory.appendingPathComponent(safeTransferComponent(transferId), isDirectory: true)
+        // Append a unique local UUID so concurrent or attacker-chosen transferIds never collide (N24).
+        let uniqueFolder = "\(safeTransferComponent(transferId))-\(UUID().uuidString)"
+        let workDir = baseTempDirectory.appendingPathComponent(uniqueFolder, isDirectory: true)
         let payloadDir = workDir.appendingPathComponent("payload", isDirectory: true)
-
-        if FileManager.default.fileExists(atPath: workDir.path) {
-            try? FileManager.default.removeItem(at: workDir)
-        }
 
         try FileManager.default.createDirectory(at: payloadDir, withIntermediateDirectories: true)
 
@@ -405,38 +268,30 @@ nonisolated enum LANFileArchiver {
         }
     }
 
-    /// Writes bytes to a temp file inside a per-transfer working directory.
+    /// Writes bytes to a temp file inside a unique per-transfer working directory (N24).
     nonisolated static func writeTempFile(_ data: Data, transferId: String, fileName: String = "payload.bin") throws -> URL {
         try ensureBaseTempDirectory()
 
-        let workDir = baseTempDirectory.appendingPathComponent(safeTransferComponent(transferId), isDirectory: true)
-        if !FileManager.default.fileExists(atPath: workDir.path) {
-            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-        }
+        let uniqueFolder = "\(safeTransferComponent(transferId))-\(UUID().uuidString)"
+        let workDir = baseTempDirectory.appendingPathComponent(uniqueFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
         let fileURL = workDir.appendingPathComponent(safeFileName(fileName, defaultName: "payload.bin"))
         try data.write(to: fileURL, options: [.atomic])
         return fileURL
     }
 
-    /// Moves MCSession's received temp file to a stable temp folder we control.
+    /// Moves MCSession's received temp file to a unique temp folder we control (N24).
     ///
     /// MCSession may remove `localURL` after the delegate callback returns, so we must claim it.
     nonisolated static func claimReceivedResource(at localURL: URL, transferId: String) throws -> URL {
         try ensureBaseTempDirectory()
 
         let safeTransferId = safeTransferComponent(transferId)
-        let workDir = baseTempDirectory.appendingPathComponent("received-\(safeTransferId)", isDirectory: true)
-        if FileManager.default.fileExists(atPath: workDir.path) {
-            try? FileManager.default.removeItem(at: workDir)
-        }
+        let workDir = baseTempDirectory.appendingPathComponent("received-\(safeTransferId)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
         let destURL = workDir.appendingPathComponent(safeFileName(localURL.lastPathComponent, defaultName: "payload.bin"))
-        if FileManager.default.fileExists(atPath: destURL.path) {
-            try? FileManager.default.removeItem(at: destURL)
-        }
-
         try FileManager.default.moveItem(at: localURL, to: destURL)
         return destURL
     }
@@ -565,29 +420,19 @@ nonisolated enum LANFileArchiver {
     }
 
     nonisolated private static func runDitto(arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = arguments
-
-        let stderr = Pipe()
-        process.standardError = stderr
-        process.standardOutput = Pipe()
-
-        try process.run()
-        process.waitUntilExit()
-
-        if process.terminationStatus != 0 {
-            let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-            let errString = String(data: errData, encoding: .utf8) ?? "Unknown error"
-            throw NSError(
-                domain: "LANFileArchiver",
-                code: Int(process.terminationStatus),
-                userInfo: [NSLocalizedDescriptionKey: "ditto failed (\(process.terminationStatus)): \(errString)"]
-            )
-        }
+        // Drain both stdout and stderr concurrently before waitUntilExit() to prevent pipe deadlock (N27).
+        _ = try runProcessAndCaptureStdout(
+            executablePath: "/usr/bin/ditto",
+            arguments: arguments,
+            maxCaptureBytes: 512 * 1024
+        )
     }
 
-    nonisolated private static func runProcessAndCaptureStdout(executablePath: String, arguments: [String]) throws -> String {
+    nonisolated private static func runProcessAndCaptureStdout(
+        executablePath: String,
+        arguments: [String],
+        maxCaptureBytes: Int = 8 * 1024 * 1024
+    ) throws -> (stdout: String, stdoutTruncated: Bool) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
@@ -599,7 +444,6 @@ nonisolated enum LANFileArchiver {
 
         let stdoutHandle = stdout.fileHandleForReading
         let stderrHandle = stderr.fileHandleForReading
-        let maxCaptureBytes = 8 * 1024 * 1024  // 8 MB
         let outData = LANProcessCaptureBox()
         let errData = LANProcessCaptureBox()
         let group = DispatchGroup()
@@ -607,36 +451,48 @@ nonisolated enum LANFileArchiver {
         group.enter()
         DispatchQueue.global(qos: .utility).async {
             var local = Data()
+            var didTruncate = false
             while true {
                 let chunk = stdoutHandle.availableData
                 if chunk.isEmpty { break }
                 if local.count < maxCaptureBytes {
                     let remaining = maxCaptureBytes - local.count
-                    if remaining > 0 {
+                    if chunk.count > remaining {
                         local.append(chunk.prefix(remaining))
+                        didTruncate = true
+                    } else {
+                        local.append(chunk)
                     }
+                } else {
+                    didTruncate = true
                 }
                 // Drain to EOF even after reaching the capture cap.
             }
-            outData.store(local)
+            outData.store(local, truncated: didTruncate)
             group.leave()
         }
 
         group.enter()
         DispatchQueue.global(qos: .utility).async {
             var local = Data()
+            var didTruncate = false
             while true {
                 let chunk = stderrHandle.availableData
                 if chunk.isEmpty { break }
                 if local.count < maxCaptureBytes {
                     let remaining = maxCaptureBytes - local.count
-                    if remaining > 0 {
+                    if chunk.count > remaining {
                         local.append(chunk.prefix(remaining))
+                        didTruncate = true
+                    } else {
+                        local.append(chunk)
                     }
+                } else {
+                    didTruncate = true
                 }
                 // Drain to EOF even after reaching the capture cap.
             }
-            errData.store(local)
+            errData.store(local, truncated: didTruncate)
             group.leave()
         }
 
@@ -659,13 +515,14 @@ nonisolated enum LANFileArchiver {
         try? stderrHandle.close()
 
         if process.terminationStatus != 0 {
-            let errString = String(data: errData.load(), encoding: .utf8) ?? "Unknown error"
+            let errString = String(data: errData.load().data, encoding: .utf8) ?? "Unknown error"
             throw NSError(
                 domain: "LANFileArchiver",
                 code: Int(process.terminationStatus),
                 userInfo: [NSLocalizedDescriptionKey: "\(executablePath) failed (\(process.terminationStatus)): \(errString)"]
             )
         }
-        return String(data: outData.load(), encoding: .utf8) ?? ""
+        let loaded = outData.load()
+        return (String(data: loaded.data, encoding: .utf8) ?? "", loaded.truncated)
     }
 }

@@ -8,6 +8,7 @@ struct OCRFromClipboard: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.fetchRecent(count: 1, typeFilter: ["image"])
         guard let item = items.first else {
             return .result(value: String(localized: "找不到图片。"))

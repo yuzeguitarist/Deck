@@ -3,12 +3,13 @@
 import SwiftUI
 
 @MainActor
-final class LANSharingAlertController {
+final class LANSharingAlertController: NSObject, NSWindowDelegate {
     static let shared = LANSharingAlertController()
 
     private var window: NSWindow?
+    private var receiveConfirmation: LANReceiveConfirmation?
 
-    private init() {}
+    private override init() {}
 
     func showTOTPDisplay() {
         showAlert(content: TOTPDisplayView())
@@ -63,28 +64,52 @@ final class LANSharingAlertController {
             itemType = NSLocalizedString("代码", comment: "Received item type")
         }
 
+        let confirmation = LANReceiveConfirmation { accepted in
+            if accepted { onAccept() } else { onReject() }
+        }
         showAlert(content: ReceiveConfirmationView(
             fromName: pending.fromName,
             fromIP: pending.fromIP,
             preview: pending.preview,
             itemType: itemType,
-            onAccept: {
-                onAccept()
+            onAccept: { [weak self, weak confirmation] in
+                guard let self, let confirmation, self.receiveConfirmation === confirmation else { return }
+                self.receiveConfirmation = nil
                 self.dismiss()
+                confirmation.finish(accepted: true)
             },
-            onReject: {
-                onReject()
+            onReject: { [weak self, weak confirmation] in
+                guard let self, let confirmation, self.receiveConfirmation === confirmation else { return }
                 self.dismiss()
             }
-        ))
+        ), receiveConfirmation: confirmation)
     }
 
     func dismiss() {
         window?.close()
-        window = nil
     }
 
-    private func showAlert<Content: View>(content: Content) {
+    func dismissPendingReceive() {
+        guard receiveConfirmation != nil else { return }
+        dismiss()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closingWindow = notification.object as? NSWindow, closingWindow === window else { return }
+        let confirmation = receiveConfirmation
+        window = nil
+        receiveConfirmation = nil
+        confirmation?.finish(accepted: false)
+    }
+
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+    }
+
+    private func showAlert<Content: View>(
+        content: Content,
+        receiveConfirmation: LANReceiveConfirmation? = nil
+    ) {
         dismiss()
 
         let hostingView = NSHostingView(rootView: content)
@@ -105,10 +130,13 @@ final class LANSharingAlertController {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.backgroundColor = .windowBackgroundColor
+        window.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
+        window.delegate = self
+
+        self.window = window
+        self.receiveConfirmation = receiveConfirmation
 
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-
-        self.window = window
     }
 }

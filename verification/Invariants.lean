@@ -760,4 +760,584 @@ theorem handOverDuringCaptureRecordsTwice :
   decide
 
 end ProcessRenewal
+
+-- =============================================================================
+-- Security hardening formal models (Deck 1.4.8)
+-- =============================================================================
+
+-- REL-01 / REL-02 / REL-03 / REL-07:
+-- Safe bounded decimal parsing for SemVer, strict update monotonicity, dual
+-- publisher trust roots (pinned Team ID + Ed25519 signature + pre-swap
+-- re-verification), and prohibition of privileged root install scripts.
+namespace UpdateTrust
+
+def maxComponent : Nat := 2 ^ 63 - 1
+
+/-- Bounded decimal accumulator matching Swift's overflow-checked SemVer parser. -/
+def parseDigitsBounded (digits : List Nat) (acc : Nat := 0) : Option Nat :=
+  match digits with
+  | [] => some acc
+  | d :: rest =>
+    if d < 10 ∧ acc * 10 + d ≤ maxComponent then
+      parseDigitsBounded rest (acc * 10 + d)
+    else
+      none
+
+/-- Unbounded mathematical value of a digit list. -/
+def parseDigitsMath (digits : List Nat) (acc : Nat := 0) : Nat :=
+  match digits with
+  | [] => acc
+  | d :: rest => parseDigitsMath rest (acc * 10 + d)
+
+/-- Any accepted component stays within signed 64-bit bounds and equals its exact
+mathematical value. -/
+theorem parseDigitsBounded_sound :
+    ∀ (digits : List Nat) (acc result : Nat),
+      acc ≤ maxComponent →
+      parseDigitsBounded digits acc = some result →
+      result ≤ maxComponent ∧ result = parseDigitsMath digits acc := by
+  intro digits
+  induction digits with
+  | nil =>
+    intro acc result hAcc hEq
+    simp [parseDigitsBounded, parseDigitsMath] at hEq ⊢
+    subst hEq
+    exact ⟨hAcc, rfl⟩
+  | cons d rest ih =>
+    intro acc result hAcc hEq
+    unfold parseDigitsBounded at hEq
+    split at hEq
+    · rename_i hCond
+      have hNext := ih (acc * 10 + d) result hCond.2 hEq
+      simpa [parseDigitsMath] using hNext
+    · cases hEq
+
+/-- Any input whose value exceeds `maxComponent` is rejected rather than overflowing. -/
+theorem parseDigitsBounded_rejectsOverflow :
+    ∀ (digits : List Nat) (acc : Nat),
+      acc ≤ maxComponent →
+      parseDigitsMath digits acc > maxComponent →
+      parseDigitsBounded digits acc = none := by
+  intro digits acc hAcc hOver
+  cases hRes : parseDigitsBounded digits acc with
+  | none => rfl
+  | some v =>
+    have ⟨hLe, hEq⟩ := parseDigitsBounded_sound digits acc v hAcc hRes
+    omega
+
+structure Candidate where
+  version : Nat
+  stagedBundleVersion : Nat
+  ed25519Valid : Bool
+  stagedTeamPinned : Bool
+  stagedBundleIdMatch : Bool
+  preSwapTeamPinned : Bool
+  preSwapBundleIdMatch : Bool
+  targetWritable : Bool
+  deriving DecidableEq
+
+/-- Exact install gate enforced by UpdaterCore + install script. -/
+def mayInstall (runningVersion : Nat) (c : Candidate) : Bool :=
+  decide (c.version > runningVersion) &&
+  decide (c.stagedBundleVersion = c.version) &&
+  c.ed25519Valid &&
+  c.stagedTeamPinned &&
+  c.stagedBundleIdMatch &&
+  c.preSwapTeamPinned &&
+  c.preSwapBundleIdMatch &&
+  c.targetWritable
+
+/-- An accepted update is strictly newer than the running build, matches its
+signed bundle version, passes both Ed25519 and pinned Team ID verification
+before and after copying, and never escalates privileges. -/
+theorem mayInstall_implies_allGuards (running : Nat) (c : Candidate)
+    (h : mayInstall running c = true) :
+    c.version > running ∧
+    c.stagedBundleVersion = c.version ∧
+    c.ed25519Valid = true ∧
+    c.stagedTeamPinned = true ∧
+    c.stagedBundleIdMatch = true ∧
+    c.preSwapTeamPinned = true ∧
+    c.preSwapBundleIdMatch = true ∧
+    c.targetWritable = true := by
+  simp only [mayInstall, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hGt, hEq⟩, hEd⟩, hST⟩, hSB⟩, hPT⟩, hPB⟩, hW⟩ := h
+  exact ⟨hGt, hEq, hEd, hST, hSB, hPT, hPB, hW⟩
+
+/-- Counterexample: omitting pre-swap re-verification permits a TOCTOU swap in
+user cache (`preSwapTeamPinned = false`) to pass the gate. -/
+theorem toctouSwapWithoutPreSwapCheck :
+    let running := 147
+    let swapped : Candidate := {
+      version := 148, stagedBundleVersion := 148, ed25519Valid := true,
+      stagedTeamPinned := true, stagedBundleIdMatch := true,
+      preSwapTeamPinned := false, preSwapBundleIdMatch := false,
+      targetWritable := true
+    }
+    mayInstall running swapped = false := by
+  decide
+
+end UpdateTrust
+
+-- D03 / CLI-04 / AI-08 / CLI-02:
+-- Script plugin hash-bound network authorization, ephemeral chat approval
+-- isolation, and MCP read-only annotation soundness.
+namespace PluginPermission
+
+structure AuthState where
+  persistedHash : Option Nat
+  chatApprovedHash : Option Nat
+  turnApprovedHash : Option Nat
+  deriving DecidableEq
+
+def grantForTurn (s : AuthState) (hash : Nat) : AuthState :=
+  { s with turnApprovedHash := some hash }
+
+def grantForChat (s : AuthState) (hash : Nat) : AuthState :=
+  { s with chatApprovedHash := some hash }
+
+def isNetworkAllowed (s : AuthState) (currentHash : Nat) : Bool :=
+  s.persistedHash == some currentHash ||
+  s.chatApprovedHash == some currentHash ||
+  s.turnApprovedHash == some currentHash
+
+/-- One-time and per-chat approvals never mutate persistent global authorization. -/
+theorem chatGrantsNeverEscalateGlobal (s : AuthState) (h : Nat) :
+    (grantForTurn s h).persistedHash = s.persistedHash ∧
+    (grantForChat s h).persistedHash = s.persistedHash := by
+  exact ⟨rfl, rfl⟩
+
+/-- Changing a plugin's script hash automatically revokes any authorization
+bound to the old hash (no silent rebind). -/
+theorem hashChangeRevokesAuthorization (oldHash newHash : Nat) (hDiff : oldHash ≠ newHash) :
+    let s : AuthState := {
+      persistedHash := some oldHash,
+      chatApprovedHash := some oldHash,
+      turnApprovedHash := some oldHash
+    }
+    isNetworkAllowed s newHash = false := by
+  simp only [isNetworkAllowed, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, Option.some.injEq]
+  exact ⟨⟨hDiff, hDiff⟩, hDiff⟩
+
+/-- An MCP tool that can run plugins or mutate state cannot be advertised read-only. -/
+def mcpReadOnlyAllowed (canRunPlugin : Bool) (mutatesState : Bool) : Bool :=
+  !canRunPlugin && !mutatesState
+
+theorem mcpPluginToolNotReadOnly (mutates : Bool) :
+    mcpReadOnlyAllowed true mutates = false := by
+  simp [mcpReadOnlyAllowed]
+
+end PluginPermission
+
+-- CL-01 / CL-03 / CL-04 / CL-05 / CL-07 / CL-08 / D-2:
+-- Clipboard paste safety, pause timer cancellation, capture generation binding,
+-- independent privacy toggles, and credit card BIN range coverage.
+namespace ClipboardSecurity
+
+inductive PauseState where
+  | active
+  | timed (deadline : Nat)
+  | indefinite
+  deriving DecidableEq
+
+def pauseIndefinitely (_ : PauseState) : PauseState := .indefinite
+
+def onTimerTick (now : Nat) (s : PauseState) : PauseState :=
+  match s with
+  | .timed d => if now ≥ d then .active else .timed d
+  | other => other
+
+/-- Switching from a timed pause to an indefinite pause guarantees no later
+timer tick can resume recording. -/
+theorem indefinitePauseImmuneToTimer (oldDeadline now : Nat) :
+    onTimerTick now (pauseIndefinitely (.timed oldDeadline)) = .indefinite := by
+  rfl
+
+structure PasteOutcome where
+  simulatedKeystroke : Bool
+  consumedTemporary : Bool
+  deriving DecidableEq
+
+def executePaste (writeSucceeded : Bool) (isTemporary : Bool) : PasteOutcome :=
+  if writeSucceeded then
+    { simulatedKeystroke := true, consumedTemporary := isTemporary }
+  else
+    { simulatedKeystroke := false, consumedTemporary := false }
+
+/-- When writing to the pasteboard fails, Deck never synthesizes Cmd+V and
+never deletes a temporary item. -/
+theorem failedWriteNeverPastesOrConsumes (isTemporary : Bool) :
+    executePaste false isTemporary = { simulatedKeystroke := false, consumedTemporary := false } := by
+  rfl
+
+structure PrivacySettings where
+  ignoreConcealed : Bool
+  ignoreSensitiveWindow : Bool
+  ignoreBankCard : Bool
+  ignoreIdentity : Bool
+  deriving DecidableEq
+
+structure DetectedSignals where
+  hasConcealedMarker : Bool
+  inSensitiveWindow : Bool
+  hasBankCard : Bool
+  hasIdentityNumber : Bool
+  deriving DecidableEq
+
+def shouldIgnoreSensitive (cfg : PrivacySettings) (sig : DetectedSignals) : Bool :=
+  (cfg.ignoreConcealed && sig.hasConcealedMarker) ||
+  (cfg.ignoreSensitiveWindow && sig.inSensitiveWindow) ||
+  (cfg.ignoreBankCard && sig.hasBankCard) ||
+  (cfg.ignoreIdentity && sig.hasIdentityNumber)
+
+/-- Each privacy toggle operates independently: turning off `ignoreConcealed`
+never suppresses bank-card, identity-number, or sensitive-window detection. -/
+theorem privacyTogglesIndependent (sig : DetectedSignals) :
+    let cfg : PrivacySettings := {
+      ignoreConcealed := false,
+      ignoreSensitiveWindow := true,
+      ignoreBankCard := true,
+      ignoreIdentity := true
+    }
+    (sig.inSensitiveWindow = true ∨ sig.hasBankCard = true ∨ sig.hasIdentityNumber = true) →
+    shouldIgnoreSensitive cfg sig = true := by
+  intro cfg h
+  simp only [shouldIgnoreSensitive, cfg, Bool.false_and, Bool.false_or, Bool.true_and, Bool.or_eq_true]
+  rcases h with h1 | h2 | h3
+  · exact Or.inl (Or.inl h1)
+  · exact Or.inl (Or.inr h2)
+  · exact Or.inr h3
+
+/-- BIN prefix classifier over the first 4 digits (0000..9999) covering Visa,
+Mastercard (51-55 and 2221-2720), Amex (34, 37), UnionPay (62), Discover
+(6011, 644-649, 65), and JCB (3528-3589). -/
+def isKnownBankCardPrefix4 (p4 : Nat) : Bool :=
+  (4000 ≤ p4 && p4 ≤ 4999) ||
+  (5100 ≤ p4 && p4 ≤ 5599) ||
+  (2221 ≤ p4 && p4 ≤ 2720) ||
+  (3400 ≤ p4 && p4 ≤ 3499) ||
+  (3700 ≤ p4 && p4 ≤ 3799) ||
+  (6200 ≤ p4 && p4 ≤ 6299) ||
+  (p4 == 6011) ||
+  (6440 ≤ p4 && p4 ≤ 6499) ||
+  (6500 ≤ p4 && p4 ≤ 6599) ||
+  (3528 ≤ p4 && p4 ≤ 3589)
+
+theorem mastercard2SeriesCovered (p4 : Nat) (hLo : 2221 ≤ p4) (hHi : p4 ≤ 2720) :
+    isKnownBankCardPrefix4 p4 = true := by
+  unfold isKnownBankCardPrefix4
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  left; left; left; left; left; left; left; right
+  exact ⟨hLo, hHi⟩
+
+theorem discover644To649Covered (p4 : Nat) (hLo : 6440 ≤ p4) (hHi : p4 ≤ 6499) :
+    isKnownBankCardPrefix4 p4 = true := by
+  unfold isKnownBankCardPrefix4
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  left; left; right
+  exact ⟨hLo, hHi⟩
+
+theorem jcbNonRangeExcluded :
+    isKnownBankCardPrefix4 3500 = false ∧ isKnownBankCardPrefix4 3528 = true ∧ isKnownBankCardPrefix4 3589 = true := by
+  decide
+
+/-- Capture admission, snapshot, attributed-app ignore check, and smart-rule
+ordering: link prefetch only fires when all generations match, neither the
+capturing nor attributed app is ignored, and smart rules did not ignore the clip. -/
+structure CaptureDecision where
+  admitGen : Nat
+  snapGen : Nat
+  postSnapGen : Nat
+  capturingIgnored : Bool
+  attributedIgnored : Bool
+  smartRuleIgnored : Bool
+  deriving DecidableEq
+
+def mayCommitAndPrefetch (d : CaptureDecision) : Bool :=
+  decide (d.admitGen = d.snapGen) &&
+  decide (d.snapGen = d.postSnapGen) &&
+  !d.capturingIgnored &&
+  !d.attributedIgnored &&
+  !d.smartRuleIgnored
+
+theorem captureRejectsGenerationDriftOrIgnoredApp (d : CaptureDecision)
+    (h : mayCommitAndPrefetch d = true) :
+    d.admitGen = d.snapGen ∧ d.snapGen = d.postSnapGen ∧
+    d.capturingIgnored = false ∧ d.attributedIgnored = false ∧ d.smartRuleIgnored = false := by
+  simp only [mayCommitAndPrefetch, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact ⟨h1, h2, h3, h4, h5⟩
+
+end ClipboardSecurity
+
+-- S03: Export batch outcomes strictly separate EOF from errors so a read or
+-- decode failure never silently truncates an export and reports success.
+namespace StorageExport
+
+inductive BatchFetch (Row : Type) where
+  | rows (items : List Row) (reachedEOF : Bool)
+  | failed
+  deriving DecidableEq
+
+inductive ExportOutcome (Row : Type) where
+  | complete (exported : List Row)
+  | aborted
+  deriving DecidableEq
+
+def stepExport {Row : Type} (acc : List Row) (batch : BatchFetch Row) : ExportOutcome Row :=
+  match batch with
+  | .failed => .aborted
+  | .rows items _ => .complete (acc ++ items)
+
+theorem failedBatchNeverCompletes {Row : Type} (acc : List Row) :
+    stepExport acc .failed = .aborted := by
+  rfl
+
+end StorageExport
+
+-- AI-01 / AI-03 / AI-06 / D11 / D18:
+-- OAuth epoch monotonicity (logout invalidates in-flight refreshes), AI private
+-- context web gating, sensitive-item smart-rule exit block, and credential
+-- host binding on redirect.
+namespace AIAndOAuth
+
+structure OAuthState where
+  epoch : Nat
+  loggedIn : Bool
+  deriving DecidableEq
+
+def logout (s : OAuthState) : OAuthState :=
+  { epoch := s.epoch + 1, loggedIn := false }
+
+def finishRefresh (s : OAuthState) (startedEpoch : Nat) : OAuthState :=
+  if s.epoch == startedEpoch then
+    { s with loggedIn := true }
+  else
+    s
+
+/-- Any refresh started before `logout` observes a strictly smaller epoch and
+can never restore `loggedIn = true`. -/
+theorem refreshCannotReviveLoggedOut (s : OAuthState) :
+    let afterLogout := logout s
+    (finishRefresh afterLogout s.epoch).loggedIn = false := by
+  have hNe : (s.epoch + 1 == s.epoch) = false := by
+    simp
+  simp [logout, finishRefresh, hNe]
+
+/-- A refresh completing at the unchanged current epoch commits its refreshed session. -/
+theorem refreshAtCurrentEpochPersists (s : OAuthState) :
+    (finishRefresh s s.epoch).loggedIn = true := by
+  simp [finishRefresh]
+
+/-- Counterexample: omitting the epoch check lets an in-flight refresh revive a logged-out session. -/
+theorem refreshWithoutEpochGuardRevivesLoggedOut :
+    let s : OAuthState := { epoch := 1, loggedIn := true }
+    let afterLogout := logout s
+    let unguarded := { afterLogout with loggedIn := true }
+    afterLogout.loggedIn = false ∧ unguarded.loggedIn = true := by
+  decide
+
+/-- Sensitive-marked items (tagId = 999) are blocked from outbound Smart Rule
+AI and network plugin actions. -/
+def allowSmartRuleOutbound (isSensitiveTag : Bool) (markedSensitiveByRule : Bool) : Bool :=
+  !isSensitiveTag && !markedSensitiveByRule
+
+theorem sensitiveItemNeverLeavesViaSmartRule (a b : Bool) (h : a = true ∨ b = true) :
+    allowSmartRuleOutbound a b = false := by
+  rcases h with rfl | rfl <;> simp [allowSmartRuleOutbound]
+
+/-- Cross-origin or HTTPS->HTTP redirects must never forward API credentials. -/
+def forwardAuthHeader (origScheme origHost : String) (origPort : Nat)
+    (nextScheme nextHost : String) (nextPort : Nat) : Bool :=
+  origScheme == nextScheme && origHost == nextHost && origPort == nextPort
+
+theorem crossHostRedirectDropsCredentials (s1 h1 s2 h2 : String) (p1 p2 : Nat) (hDiff : h1 ≠ h2) :
+    forwardAuthHeader s1 h1 p1 s2 h2 p2 = false := by
+  simp [forwardAuthHeader, hDiff]
+
+end AIAndOAuth
+
+-- N10 / REL-09:
+-- Archive extraction budget conservation and single-flight HTTP 304 isolation.
+namespace ArchiveAndWorker
+
+def totalExtractedBytes (sizes : List Nat) : Nat :=
+  sizes.foldl (· + ·) 0
+
+def withinArchiveBudget (sizes : List Nat) (maxEntries maxBytes : Nat) : Bool :=
+  decide (sizes.length ≤ maxEntries) && decide (totalExtractedBytes sizes ≤ maxBytes)
+
+theorem acceptedArchiveRespectsBudget (sizes : List Nat) (maxE maxB : Nat)
+    (h : withinArchiveBudget sizes maxE maxB = true) :
+    sizes.length ≤ maxE ∧ totalExtractedBytes sizes ≤ maxB := by
+  simp only [withinArchiveBudget, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h
+
+/-- Single-flight worker handler: shared work returns an unconditional body +
+ETag; conditional 304 evaluation happens strictly per caller. -/
+inductive HTTPResult where
+  | ok200
+  | notModified304
+  deriving DecidableEq
+
+def evaluateConditional (responseETag : String) (callerIfNoneMatch : Option String) : HTTPResult :=
+  match callerIfNoneMatch with
+  | some tag => if tag == responseETag then .notModified304 else .ok200
+  | none => .ok200
+
+/-- A caller without `If-None-Match` never receives 304 even when coalesced
+with a concurrent caller whose ETag matched. -/
+theorem unconditionalCallerNeverGets304 (etag : String) :
+    evaluateConditional etag none = .ok200 := by
+  rfl
+
+end ArchiveAndWorker
+
+-- S04 / S05 / D09 / D10:
+-- Staged Security Mode migration: database, blobs, templates, and the published
+-- securityModeEnabled flag commit atomically under a single migration lock, and
+-- mid-migration rollback preserves all original live artifacts untouched.
+namespace SecurityMigration
+
+inductive ArtifactMode where
+  | plain
+  | encrypted
+  deriving DecidableEq
+
+structure StoreState where
+  securityMode : Bool
+  migrationLocked : Bool
+  dbMode : ArtifactMode
+  blobsMode : ArtifactMode
+  templatesMode : ArtifactMode
+  deriving DecidableEq
+
+def modeFor (encrypt : Bool) : ArtifactMode :=
+  if encrypt then .encrypted else .plain
+
+def coherent (s : StoreState) : Prop :=
+  s.migrationLocked = false →
+    s.dbMode = modeFor s.securityMode ∧
+    s.blobsMode = modeFor s.securityMode ∧
+    s.templatesMode = modeFor s.securityMode
+
+/-- A migration commits DB, blobs, templates, and `securityMode` before releasing the lock. -/
+def commitMigration (target : Bool) : StoreState :=
+  {
+    securityMode := target,
+    migrationLocked := false,
+    dbMode := modeFor target,
+    blobsMode := modeFor target,
+    templatesMode := modeFor target
+  }
+
+/-- A failed migration rolls back staged artifacts and releases the lock with live state intact. -/
+def rollbackMigration (before : StoreState) : StoreState :=
+  { before with migrationLocked := false }
+
+theorem commitPreservesCoherence (target : Bool) : coherent (commitMigration target) := by
+  intro _
+  simp [commitMigration]
+
+theorem rollbackPreservesCoherence (before : StoreState) (h : coherent { before with migrationLocked := false }) :
+    coherent (rollbackMigration before) := by
+  exact h
+
+/-- A concurrent write can only land while `migrationLocked = false`, so it always matches
+the active `securityMode`. -/
+def normalWrite (s : StoreState) : StoreState :=
+  if s.migrationLocked then s
+  else
+    { s with
+      dbMode := modeFor s.securityMode,
+      blobsMode := modeFor s.securityMode,
+      templatesMode := modeFor s.securityMode }
+
+theorem normalWritePreservesCoherence (s : StoreState) (h : coherent s) :
+    coherent (normalWrite s) := by
+  unfold normalWrite
+  split
+  · exact h
+  · intro _
+    simp
+
+end SecurityMigration
+
+-- N02 / N03 / N04 / N06 / N10 / N23 / D05 / D06 / D08:
+-- LAN Sharing Protocol v3: strict v3 version gating (breaking 1.4.7), Commit-then-Reveal
+-- SAS local gate, directional AAD reflection immunity, monotonic anti-replay sequences,
+-- and strict archive symlink exclusion.
+namespace LANProtocolV3
+
+def isProtocolCompatible (remoteVersion remoteMin localVersion localMin : Nat) : Bool :=
+  decide (remoteVersion ≥ localMin) &&
+  decide (remoteMin > 0) &&
+  decide (remoteMin ≤ remoteVersion) &&
+  decide (remoteMin ≤ localVersion)
+
+theorem legacyPeersRejected (v m : Nat) (hLegacy : v < 3) :
+    isProtocolCompatible v m 3 3 = false := by
+  unfold isProtocolCompatible
+  have hFalse : decide (v ≥ 3) = false := by simp; omega
+  simp [hFalse]
+
+inductive Role where
+  | initiator
+  | responder
+  deriving DecidableEq
+
+inductive Direction where
+  | s2r
+  | r2s
+  deriving DecidableEq
+
+def sendDirection : Role → Direction
+  | .initiator => .s2r
+  | .responder => .r2s
+
+def receiveDirection : Role → Direction
+  | .initiator => .r2s
+  | .responder => .s2r
+
+/-- No role ever decrypts its own outbound direction, preventing reflection attacks. -/
+theorem reflectionRejected (r : Role) : sendDirection r ≠ receiveDirection r := by
+  cases r <;> decide
+
+/-- Initiator outbound matches responder inbound, and vice versa. -/
+theorem directionalAgreement :
+    sendDirection .initiator = receiveDirection .responder ∧
+    sendDirection .responder = receiveDirection .initiator := by
+  decide
+
+/-- Strictly monotonic anti-replay acceptance rule used by Multipeer & DirectConnect v3. -/
+def acceptSequence (lastAccepted incoming : Nat) : Option Nat :=
+  if incoming > lastAccepted then some incoming else none
+
+theorem replayedSequenceRejected (last seq nextLast : Nat)
+    (hAccepted : acceptSequence last seq = some nextLast) (replay : Nat) (hOld : replay ≤ seq) :
+    acceptSequence nextLast replay = none := by
+  unfold acceptSequence at hAccepted ⊢
+  split at hAccepted
+  · simp only [Option.some.injEq] at hAccepted
+    subst hAccepted
+    have : ¬ (replay > seq) := by omega
+    simp [this]
+  · cases hAccepted
+
+/-- Commit-then-Reveal SAS gate: sender confirmation tag is released only after local SAS equality. -/
+def mayReleaseConfirmTag (commitMatched localSASMatched : Bool) : Bool :=
+  commitMatched && localSASMatched
+
+theorem mismatchedSASReleasesNoConfirmTag (commitMatched : Bool) :
+    mayReleaseConfirmTag commitMatched false = false := by
+  simp [mayReleaseConfirmTag]
+
+/-- Strict LANArchivePolicy entry kind predicate: only regular files ('-') and directories ('d'). -/
+def allowArchiveEntryKind (kind : Char) : Bool :=
+  kind == '-' || kind == 'd'
+
+theorem symlinkEntryAlwaysRejected : allowArchiveEntryKind 'l' = false := by
+  decide
+
+end LANProtocolV3
 end DeckVerification

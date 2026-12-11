@@ -88,7 +88,7 @@ struct ShareReceiveSheet: View {
             contentLength: 20,
             tagId: -1
         ),
-        fromPeer: PeerDevice(id: MCPeerID(displayName: "Jerry's Mac")),
+        fromPeer: PeerDevice(id: MCPeerID(displayName: "Alex's Mac")),
         onAccept: {},
         onReject: {}
     )

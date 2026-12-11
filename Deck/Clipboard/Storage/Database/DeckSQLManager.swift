@@ -100,7 +100,19 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated(unsafe) var storageGeneration: UInt64 = 0
     nonisolated var currentStorageGeneration: UInt64 { dbPathLock.withLock { storageGeneration } }
     nonisolated(unsafe) var vecReadsSuspendedForEncryption = false
-    var encryptionMigrationInProgress = false
+    private nonisolated(unsafe) var _encryptionMigrationInProgress = false
+    nonisolated var encryptionMigrationInProgress: Bool {
+        get { dbPathLock.withLock { _encryptionMigrationInProgress } }
+        set { dbPathLock.withLock { _encryptionMigrationInProgress = newValue } }
+    }
+
+    nonisolated func beginEncryptionMigration() -> Bool {
+        dbPathLock.withLock {
+            guard !_encryptionMigrationInProgress else { return false }
+            _encryptionMigrationInProgress = true
+            return true
+        }
+    }
 
     /// Throttle for database file validity checks (avoids fileExists/readable syscalls on every DB operation)
     nonisolated(unsafe) var lastDBFileCheckAt: TimeInterval = 0

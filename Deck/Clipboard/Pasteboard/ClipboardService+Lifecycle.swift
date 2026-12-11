@@ -104,6 +104,10 @@ extension ClipboardService {
     func pauseRecording() {
         // Record the current changeCount so content copied while paused is not recorded as new on resume.
         changeCount = pasteboard.changeCount
+        // Clear any leftover timed-pause timer so indefinite pause is never silently auto-resumed (CL-05).
+        pauseTimer?.invalidate()
+        pauseTimer = nil
+        DeckUserDefaults.pauseEndTime = nil
         isPaused = true
         // No fallback polling or global key monitor is needed while paused; stopping them sharply cuts CPU wakeups.
         stopListening()

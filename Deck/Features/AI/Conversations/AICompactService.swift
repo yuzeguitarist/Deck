@@ -17,11 +17,21 @@ nonisolated struct AICompactService: Sendable {
 
     /// The messages for the model. What Deck added to a message of the person goes with it each time, so
     /// that the chat is the same from turn to turn and a service can reuse what it has already read.
-    static func messages(for conversation: AIConversation, instructions: String) -> [AIMessage] {
+    /// When `activeSavedFacts` is provided, historical `<deck_context>` saved-fact blocks that contain
+    /// deleted or disabled memories/notes are stripped before sending to external providers (AI-02).
+    static func messages(
+        for conversation: AIConversation,
+        instructions: String,
+        activeSavedFacts: String? = nil
+    ) -> [AIMessage] {
         var instructions = instructions
         if let boundary = conversation.latestCompactBoundary { instructions += "\n\n" + earlier(boundary) }
         return [.system(instructions)] + kept(of: conversation).map { message in
-            guard message.role == .user, let context = message.content.context, !context.isEmpty else { return message }
+            guard message.role == .user,
+                  let context = sanitizedContext(message.content.context, activeSavedFacts: activeSavedFacts),
+                  !context.isEmpty else {
+                return message
+            }
             var message = message
             message.content.text = message.serializedTextForProvider() + "\n\n<deck_context>\n\(context)\n</deck_context>"
             message.content.writeOutAttachments()
@@ -31,9 +41,66 @@ nonisolated struct AICompactService: Sendable {
 
     /// The messages for an agent that keeps the chat itself. What was summarized stands in one message
     /// at the beginning, so a session that has seen the chat begins anew from there.
-    static func messages(forAgent conversation: AIConversation, instructions: String) -> [AIMessage] {
-        guard let boundary = conversation.latestCompactBoundary else { return [.system(instructions)] + conversation.messages }
-        return [.system(instructions), .user(text: earlier(boundary))] + conversation.messages.dropFirst(boundary.summarizedMessageCount)
+    static func messages(
+        forAgent conversation: AIConversation,
+        instructions: String,
+        activeSavedFacts: String? = nil
+    ) -> [AIMessage] {
+        let baseMessages: [AIMessage]
+        if let boundary = conversation.latestCompactBoundary {
+            baseMessages = [.user(text: earlier(boundary))] + conversation.messages.dropFirst(boundary.summarizedMessageCount)
+        } else {
+            baseMessages = conversation.messages
+        }
+        guard activeSavedFacts != nil else { return [.system(instructions)] + baseMessages }
+        let sanitized = baseMessages.map { message -> AIMessage in
+            guard message.role == .user, message.content.context != nil else { return message }
+            var updated = message
+            updated.content.context = sanitizedContext(message.content.context, activeSavedFacts: activeSavedFacts)
+            return updated
+        }
+        return [.system(instructions)] + sanitized
+    }
+
+    /// Removes the `Saved:` block from a historical `<deck_context>` snapshot when any line in that
+    /// snapshot is no longer present in `activeSavedFacts` (e.g., after a memory/note was deleted or
+    /// memory/session context was toggled off). Keeps unchanged snapshots intact to preserve prompt caching.
+    static func sanitizedContext(_ context: String?, activeSavedFacts: String?) -> String? {
+        guard let context, !context.isEmpty else { return nil }
+        guard let activeSavedFacts else { return context }
+
+        let factsMarker = "\n\nSaved:\n"
+        let prefix: String
+        let savedBody: String
+        if let range = context.range(of: factsMarker) {
+            prefix = String(context[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            savedBody = String(context[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if context.hasPrefix("Saved:\n") {
+            prefix = ""
+            savedBody = String(context.dropFirst("Saved:\n".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            return context
+        }
+
+        if savedBody.isEmpty || savedBody == "Nothing is saved about the person." {
+            return context
+        }
+
+        let activeLines = Set(
+            activeSavedFacts
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let savedLines = savedBody
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        if !activeLines.isEmpty, savedLines.allSatisfy({ activeLines.contains($0) }) {
+            return context
+        }
+        return prefix.isEmpty ? nil : prefix
     }
 
     private static func earlier(_ boundary: CompactBoundary) -> String {
@@ -121,7 +188,7 @@ nonisolated struct AICompactService: Sendable {
             }
         } catch {
             guard !Task.isCancelled else { throw AIProviderError.cancelled }
-            await log.error("AI chat could not be summarized: \(error)")
+            await log.error("AI chat could not be summarized: \(String(describing: type(of: error)))")
             summary = Self.notes(on: conversation.messages[done..<start], soFar: summary)
         }
         var result = conversation

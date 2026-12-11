@@ -78,21 +78,163 @@ private nonisolated enum PluginStoreInvalidZipHint {
     }
 }
 
+/// Streaming HTTPS downloader enforcing an incremental byte cap and outbound SSRF/redirect policy (CLI-06).
+private nonisolated final class PluginStoreStreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let destinationURL: URL
+    private let maxBytes: Int64
+    private let lock = NSLock()
+    private var fileHandle: FileHandle?
+    private var bytesWritten: Int64 = 0
+    private var httpResponse: HTTPURLResponse?
+    private var failure: Error?
+    private var hasResumed = false
+    var continuation: CheckedContinuation<(URL, HTTPURLResponse), Error>?
+
+    init(destinationURL: URL, maxBytes: Int64) {
+        self.destinationURL = destinationURL
+        self.maxBytes = maxBytes
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              url.scheme?.lowercased() == "https",
+              DeckOutboundNetworkPolicy.rejectionReason(for: url) == nil else {
+            lock.withLock {
+                failure = PluginStoreInstallError.requiresHTTPS
+            }
+            completionHandler(nil)
+            return
+        }
+        var sanitized = request
+        sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+        sanitized.setValue(nil, forHTTPHeaderField: "Cookie")
+        completionHandler(sanitized)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            finish(.failure(PluginStoreInstallError.downloadFailed(
+                NSLocalizedString("无效的响应。", comment: "Plugin store install: bad response")
+            )))
+            return
+        }
+        guard (200...299).contains(http.statusCode) else {
+            completionHandler(.cancel)
+            finish(.failure(PluginStoreInstallError.httpStatus(http.statusCode)))
+            return
+        }
+        if response.expectedContentLength > maxBytes {
+            completionHandler(.cancel)
+            finish(.failure(PluginStoreInstallError.zipEmptyOrTooLarge(limitBytes: Int(maxBytes))))
+            return
+        }
+        if let mime = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+           mime.contains("text/html") {
+            completionHandler(.cancel)
+            finish(.failure(PluginStoreInstallError.downloadNotValidZipArchive(.looksLikeHTML)))
+            return
+        }
+
+        FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
+        do {
+            let handle = try FileHandle(forWritingTo: destinationURL)
+            lock.withLock {
+                httpResponse = http
+                fileHandle = handle
+            }
+            completionHandler(.allow)
+        } catch {
+            completionHandler(.cancel)
+            finish(.failure(PluginStoreInstallError.downloadFailed(error.localizedDescription)))
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let result: Result<Void, Error> = lock.withLock {
+            if bytesWritten + Int64(data.count) > maxBytes {
+                try? fileHandle?.close()
+                fileHandle = nil
+                return .failure(PluginStoreInstallError.zipEmptyOrTooLarge(limitBytes: Int(maxBytes)))
+            }
+            do {
+                try fileHandle?.write(contentsOf: data)
+                bytesWritten += Int64(data.count)
+                return .success(())
+            } catch {
+                try? fileHandle?.close()
+                fileHandle = nil
+                return .failure(PluginStoreInstallError.downloadFailed(error.localizedDescription))
+            }
+        }
+        if case .failure(let err) = result {
+            dataTask.cancel()
+            finish(.failure(err))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let snapshot: (response: HTTPURLResponse?, written: Int64, recordedError: Error?) = lock.withLock {
+            try? fileHandle?.close()
+            fileHandle = nil
+            return (httpResponse, bytesWritten, failure)
+        }
+        if let recordedError = snapshot.recordedError {
+            finish(.failure(recordedError))
+            return
+        }
+        if let error {
+            finish(.failure(PluginStoreInstallError.downloadFailed(error.localizedDescription)))
+            return
+        }
+        guard let http = snapshot.response else {
+            finish(.failure(PluginStoreInstallError.downloadFailed(
+                NSLocalizedString("无效的响应。", comment: "Plugin store install: bad response")
+            )))
+            return
+        }
+        guard snapshot.written > 0, snapshot.written <= maxBytes else {
+            finish(.failure(PluginStoreInstallError.zipEmptyOrTooLarge(limitBytes: Int(maxBytes))))
+            return
+        }
+        finish(.success((destinationURL, http)))
+    }
+
+    private func finish(_ result: Result<(URL, HTTPURLResponse), Error>) {
+        let cont: CheckedContinuation<(URL, HTTPURLResponse), Error>? = lock.withLock {
+            guard !hasResumed else { return nil }
+            hasResumed = true
+            let c = continuation
+            continuation = nil
+            return c
+        }
+        guard let cont else { return }
+        switch result {
+        case .success(let value):
+            cont.resume(returning: value)
+        case .failure(let error):
+            try? FileManager.default.removeItem(at: destinationURL)
+            cont.resume(throwing: error)
+        }
+    }
+}
+
 /// Handles the plugin store "Install in DECK" deep link.
 final class PluginStoreDeepLinkInstaller {
     static let shared = PluginStoreDeepLinkInstaller()
 
     private let maxZipBytes = 8 * 1024 * 1024
-
-    private static let downloadSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        config.httpShouldSetCookies = false
-        config.timeoutIntervalForRequest = 120
-        config.timeoutIntervalForResource = 300
-        return URLSession(configuration: config)
-    }()
 
     private init() {}
 
@@ -150,27 +292,49 @@ final class PluginStoreDeepLinkInstaller {
               downloadURL.host != nil else {
             throw PluginStoreInstallError.requiresHTTPS
         }
+        guard DeckOutboundNetworkPolicy.rejectionReason(for: downloadURL) == nil else {
+            throw PluginStoreInstallError.invalidDownloadURL
+        }
 
-        // Any page can open such a link. A plugin that is not from the store is fetched only when the person agrees.
-        if !PluginStoreSource.isStore(downloadURL) {
-            let source = downloadURL.host ?? rawUrlString
-            let agreed = await MainActor.run {
-                let alert = NSAlert()
-                alert.alertStyle = .warning
+        let scriptsRoot = URL(fileURLWithPath: ScriptPluginService.shared.scriptsPath, isDirectory: true)
+        let pluginDirectory = scriptsRoot.appendingPathComponent(pluginId, isDirectory: true)
+        let exists = FileManager.default.fileExists(atPath: pluginDirectory.path)
+        let isOfficialStore = PluginStoreSource.isStore(downloadURL)
+
+        // Any webpage can invoke deck://install-plugin. Always obtain explicit user confirmation
+        // BEFORE downloading, extracting, or executing plugin diagnostics (D17 / CLI-03).
+        let agreed = await MainActor.run {
+            let alert = NSAlert()
+            alert.alertStyle = isOfficialStore && !exists ? .informational : .warning
+            if exists {
+                alert.messageText = String(
+                    format: NSLocalizedString("要覆盖安装插件「%@」吗？", comment: "Plugin install link overwrite: title"),
+                    pluginId
+                )
+            } else {
                 alert.messageText = String(
                     format: NSLocalizedString("要安装插件「%@」吗？", comment: "Plugin install link from outside the store: title, with the plugin's identifier"),
                     pluginId
                 )
+            }
+            let source = downloadURL.host ?? rawUrlString
+            if isOfficialStore {
+                alert.informativeText = exists
+                    ? String(format: NSLocalizedString("此插件来自 Deck 插件商店（%@）。覆盖后需要重新授予联网权限（如适用）。", comment: "Plugin store overwrite notice"), source)
+                    : String(format: NSLocalizedString("此插件来自 Deck 插件商店（%@）。确认后将下载并安装到本机。", comment: "Plugin store install notice"), source)
+            } else {
                 alert.informativeText = String(
                     format: NSLocalizedString("此插件来自 %@，不在 Deck 插件商店中。请仅安装来源可信的插件。", comment: "Plugin install link from outside the store: message, with the host it comes from"),
                     source
                 )
-                alert.addButton(withTitle: NSLocalizedString("安装", comment: "Plugin install link from outside the store: confirm"))
-                alert.addButton(withTitle: NSLocalizedString("取消", comment: "Common: Cancel"))
-                return alert.runModal() == .alertFirstButtonReturn
             }
-            guard agreed else { return }
+            alert.addButton(withTitle: exists
+                ? NSLocalizedString("覆盖", comment: "Plugin store install: overwrite confirm")
+                : NSLocalizedString("安装", comment: "Plugin install link from outside the store: confirm"))
+            alert.addButton(withTitle: NSLocalizedString("取消", comment: "Common: Cancel"))
+            return alert.runModal() == .alertFirstButtonReturn
         }
+        guard agreed else { return }
 
         let zipURL = try await downloadZip(from: downloadURL)
         defer { try? FileManager.default.removeItem(at: zipURL) }
@@ -190,7 +354,6 @@ final class PluginStoreDeepLinkInstaller {
 
         let pluginRoot = try resolvePluginRoot(afterExtractionAt: extractDir)
 
-        let scriptsRoot = URL(fileURLWithPath: ScriptPluginService.shared.scriptsPath, isDirectory: true)
         try FileManager.default.createDirectory(at: scriptsRoot, withIntermediateDirectories: true)
 
         let stagingDirectory = scriptsRoot.appendingPathComponent(
@@ -214,25 +377,6 @@ final class PluginStoreDeepLinkInstaller {
             throw PluginStoreInstallError.installFailed(reason)
         }
 
-        let pluginDirectory = scriptsRoot.appendingPathComponent(pluginId, isDirectory: true)
-        let exists = FileManager.default.fileExists(atPath: pluginDirectory.path)
-
-        if exists {
-            let shouldReplace = await MainActor.run {
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = NSLocalizedString("覆盖插件？", comment: "Plugin store install: overwrite title")
-                alert.informativeText = String(
-                    format: NSLocalizedString("已存在名为「%@」的脚本插件，是否覆盖安装？", comment: "Plugin store install: overwrite message"),
-                    pluginId
-                )
-                alert.addButton(withTitle: NSLocalizedString("覆盖", comment: "Plugin store install: overwrite confirm"))
-                alert.addButton(withTitle: NSLocalizedString("取消", comment: "Common: Cancel"))
-                return alert.runModal() == .alertFirstButtonReturn
-            }
-            guard shouldReplace else { return }
-        }
-
         let displayName = Self.readPluginDisplayName(at: stagingDirectory) ?? pluginId
 
         try moveStagingToInstalled(
@@ -242,6 +386,9 @@ final class PluginStoreDeepLinkInstaller {
             overwrite: exists,
             shouldCleanupStaging: &shouldCleanupStaging
         )
+
+        // Unconditionally revoke any stale network grant for this plugin ID (even if the folder was deleted manually).
+        ScriptPluginService.shared.revokeNetworkPermission(for: pluginId)
 
         await MainActor.run {
             ScriptPluginService.shared.reloadPlugins()
@@ -264,36 +411,26 @@ final class PluginStoreDeepLinkInstaller {
         request.setValue("Deck/\(appVersion) (macOS; plugin-store)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/zip, application/octet-stream, */*", forHTTPHeaderField: "Accept")
 
-        let localURL: URL
-        let response: URLResponse
-        do {
-            (localURL, response) = try await Self.downloadSession.download(for: request)
-        } catch {
-            throw PluginStoreInstallError.downloadFailed(error.localizedDescription)
-        }
+        let tempZip = FileManager.default.temporaryDirectory
+            .appendingPathComponent("deck-plugin-download-\(UUID().uuidString).zip", isDirectory: false)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForResource = 300
 
-        guard let http = response as? HTTPURLResponse else {
-            try? FileManager.default.removeItem(at: localURL)
-            throw PluginStoreInstallError.downloadFailed(
-                NSLocalizedString("无效的响应。", comment: "Plugin store install: bad response")
-            )
-        }
-        guard (200...299).contains(http.statusCode) else {
-            try? FileManager.default.removeItem(at: localURL)
-            throw PluginStoreInstallError.httpStatus(http.statusCode)
-        }
+        let delegate = PluginStoreStreamingDownloadDelegate(
+            destinationURL: tempZip,
+            maxBytes: Int64(maxZipBytes)
+        )
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
 
-        let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
-        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-        guard size > 0, size <= Int64(maxZipBytes) else {
-            try? FileManager.default.removeItem(at: localURL)
-            throw PluginStoreInstallError.zipEmptyOrTooLarge(limitBytes: maxZipBytes)
-        }
-
-        if let mime = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
-           mime.contains("text/html") {
-            try? FileManager.default.removeItem(at: localURL)
-            throw PluginStoreInstallError.downloadNotValidZipArchive(.looksLikeHTML)
+        let (localURL, _) = try await withCheckedThrowingContinuation { continuation in
+            delegate.continuation = continuation
+            let task = session.dataTask(with: request)
+            task.resume()
         }
 
         do {

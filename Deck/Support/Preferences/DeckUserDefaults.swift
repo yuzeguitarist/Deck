@@ -27,7 +27,7 @@ struct DeckUserDefaults {
     nonisolated static var databaseAutoBackupEnabled: Bool {
         get {
             #if DEBUG
-            if MemOptIsolation.isActive { return false }
+            if MemOptIsolation.isActive { return MemOptIsolation.isRecoveryBackupEnabled }
             #endif
             return UserDefaults.standard.object(forKey: PrefKey.databaseAutoBackupEnabled.rawValue) as? Bool ?? true
         }

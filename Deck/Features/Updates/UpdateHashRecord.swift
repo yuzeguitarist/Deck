@@ -21,6 +21,7 @@ struct UpdateHashRecordStore {
             assetVersionTag: update.assetVersionTag,
             releasePageURL: update.releasePageURL.absoluteString,
             downloadURL: update.downloadURL.absoluteString,
+            signatureDownloadURL: update.signatureDownloadURL?.absoluteString,
             releaseNotes: update.releaseNotes,
             publishedAt: update.publishedAt,
             savedAt: savedAt,
@@ -77,6 +78,11 @@ struct UpdateHashRecordStore {
         return record
     }
 
+    static func clearRecord(recordFileURL: URL? = nil) {
+        let url = resolvedRecordFileURL(recordFileURL)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     private static func resolvedRecordFileURL(_ explicitURL: URL?) -> URL {
         if let explicitURL {
             return explicitURL
@@ -123,6 +129,7 @@ struct UpdateHashRecord: Codable {
     let assetVersionTag: String
     let releasePageURL: String
     let downloadURL: String
+    let signatureDownloadURL: String?
     let releaseNotes: String?
     let publishedAt: Date?
     let savedAt: Date
@@ -139,6 +146,7 @@ struct UpdateHashRecord: Codable {
             tag: tag,
             releasePageURL: releaseURL,
             downloadURL: downloadURL,
+            signatureDownloadURL: signatureDownloadURL.flatMap(URL.init(string:)),
             releaseNotes: releaseNotes,
             publishedAt: publishedAt,
             assetName: assetName,

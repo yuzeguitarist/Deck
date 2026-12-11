@@ -7,6 +7,8 @@ export interface Env {
 }
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB; raise if needed
+const ALLOWED_CONTENT_TYPES = new Set(["application/json", "application/octet-stream"]);
+const ALLOWED_CONTENT_ENCODINGS = new Set(["", "gzip"]);
 
 function cleanId(raw: string): string {
   // Allow only safe characters to prevent key injection
@@ -36,6 +38,28 @@ function safeDecodeURIComponent(raw: string): string | null {
   }
 }
 
+function isValidReportKey(key: string): boolean {
+  if (!key || key.length > 512) return false;
+  if (key.startsWith("/") || key.includes("\\")) return false;
+  for (let i = 0; i < key.length; i++) {
+    const code = key.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  const segments = key.split("/");
+  return segments.every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function normalizeContentType(raw: string | null): string | null {
+  if (!raw || !raw.trim()) return "application/octet-stream";
+  const mediaType = raw.split(";", 1)[0].trim().toLowerCase();
+  return ALLOWED_CONTENT_TYPES.has(mediaType) ? mediaType : null;
+}
+
+function normalizeContentEncoding(raw: string | null): string | null {
+  const normalized = (raw || "").trim().toLowerCase();
+  return ALLOWED_CONTENT_ENCODINGS.has(normalized) ? normalized : null;
+}
+
 function json(data: unknown, status = 200): Response {
   // No pretty printing, to save CPU and response size
   return new Response(JSON.stringify(data), {
@@ -58,11 +82,61 @@ function extractBearerToken(authHeader: string | null): string {
   return match ? match[1].trim() : "";
 }
 
-function isAuthorized(req: Request, expectedToken: string | undefined): boolean {
+async function timingSafeStringEqual(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(a)),
+    crypto.subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  const viewA = new Uint8Array(digestA);
+  const viewB = new Uint8Array(digestB);
+  let diff = 0;
+  for (let i = 0; i < viewA.length; i++) {
+    diff |= viewA[i] ^ viewB[i];
+  }
+  return diff === 0;
+}
+
+async function isAuthorized(req: Request, expectedToken: string | undefined): Promise<boolean> {
   const expected = (expectedToken || "").trim();
   if (!expected) return false;
   const provided = extractBearerToken(req.headers.get("Authorization"));
-  return provided.length > 0 && provided === expected;
+  const matched = await timingSafeStringEqual(provided, expected);
+  return provided.length > 0 && matched;
+}
+
+async function readBodyWithLimit(req: Request, maxBytes: number): Promise<Uint8Array | "too_large"> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore
+        }
+        return "too_large";
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 export default {
@@ -81,25 +155,41 @@ export default {
 
       // Upload
       if (req.method === "POST" && url.pathname === "/v1/report") {
-        if (!isAuthorized(req, uploadToken)) return unauthorized();
+        if (!(await isAuthorized(req, uploadToken))) return unauthorized();
 
-        const cl = req.headers.get("content-length");
-        const clNum = cl ? Number.parseInt(cl, 10) : NaN;
-        if (Number.isFinite(clNum) && clNum > MAX_BYTES) {
-          return new Response("Payload too large", { status: 413 });
+        const contentType = normalizeContentType(req.headers.get("content-type"));
+        if (!contentType) {
+          return new Response("Unsupported Media Type", { status: 415 });
+        }
+        const contentEncoding = normalizeContentEncoding(req.headers.get("content-encoding"));
+        if (contentEncoding === null) {
+          return badRequest("Unsupported Content-Encoding");
         }
 
-        let payload: ArrayBuffer | ReadableStream<Uint8Array>;
-        if (Number.isFinite(clNum)) {
-          // Known length: stream straight into R2 to keep memory low
-          payload = req.body ?? new Uint8Array(0).buffer;
-        } else {
-          // Unknown length: read it all so the size limit can be enforced
-          const body = await req.arrayBuffer();
-          if (body.byteLength > MAX_BYTES) {
+        const clHeader = req.headers.get("content-length");
+        let declaredLength: number | null = null;
+        if (clHeader !== null) {
+          const trimmed = clHeader.trim();
+          if (!/^\d+$/.test(trimmed)) {
+            return badRequest("Invalid Content-Length");
+          }
+          const parsed = Number(trimmed);
+          if (!Number.isSafeInteger(parsed) || parsed < 0) {
+            return badRequest("Invalid Content-Length");
+          }
+          if (parsed > MAX_BYTES) {
             return new Response("Payload too large", { status: 413 });
           }
-          payload = body;
+          declaredLength = parsed;
+        }
+
+        // Always enforce MAX_BYTES on actual streamed bytes, even when Content-Length is omitted or forged.
+        const payload = await readBodyWithLimit(req, MAX_BYTES);
+        if (payload === "too_large") {
+          return new Response("Payload too large", { status: 413 });
+        }
+        if (declaredLength !== null && payload.byteLength !== declaredLength) {
+          return badRequest("Content-Length mismatch");
         }
 
         const clientId = cleanId(req.headers.get("X-Client-Id") || "unknown");
@@ -114,9 +204,6 @@ export default {
         const day = now.toISOString().slice(0, 10);
         const isoSafe = now.toISOString().replace(/[:.]/g, "-");
         const key = `${clientId}/${day}/${isoSafe}-${randomSuffix()}.bin`;
-
-        const contentType = req.headers.get("content-type") || "application/octet-stream";
-        const contentEncoding = req.headers.get("content-encoding") || "";
 
         await env.REPORTS.put(key, payload, {
           httpMetadata: {
@@ -139,7 +226,7 @@ export default {
       // List
       if (req.method === "GET" && url.pathname === "/v1/list") {
         if (!readToken) return new Response("Not Found", { status: 404 });
-        if (!isAuthorized(req, readToken)) return unauthorized();
+        if (!(await isAuthorized(req, readToken))) return unauthorized();
 
         const prefix = url.searchParams.get("prefix") || "";
         if (prefix.length > 512) return badRequest("Bad prefix");
@@ -163,19 +250,24 @@ export default {
       // Download
       if (req.method === "GET" && url.pathname.startsWith("/v1/report/")) {
         if (!readToken) return new Response("Not Found", { status: 404 });
-        if (!isAuthorized(req, readToken)) return unauthorized();
+        if (!(await isAuthorized(req, readToken))) return unauthorized();
 
         const rawKey = url.pathname.slice("/v1/report/".length);
         const key = safeDecodeURIComponent(rawKey);
-        if (!key) return badRequest("Bad key");
+        if (!key || !isValidReportKey(key)) return badRequest("Bad key");
 
         const obj = await env.REPORTS.get(key);
         if (!obj) return new Response("Not found", { status: 404 });
 
         const headers = new Headers();
         obj.writeHttpMetadata(headers);
+        const safeDownloadType = normalizeContentType(headers.get("content-type")) ?? "application/octet-stream";
+        headers.set("content-type", safeDownloadType);
         headers.set("etag", obj.httpEtag);
         headers.set("cache-control", "private, max-age=60");
+        headers.set("content-disposition", "attachment");
+        headers.set("x-content-type-options", "nosniff");
+        headers.set("content-security-policy", "default-src 'none'; sandbox");
 
         return new Response(obj.body, { headers });
       }

@@ -602,7 +602,7 @@ final class DeckViewModel {
             }
         }
         
-        ClipboardService.shared.paste(item, asPlainText: asPlainText)
+        guard ClipboardService.shared.paste(item, asPlainText: asPlainText) else { return }
 
         guard DeckUserDefaults.pasteDirectly else {
             MainWindowController.shared.returnToPreviousApp()
@@ -694,7 +694,7 @@ final class DeckViewModel {
             }
         }
 
-        ClipboardService.shared.paste(item, asPlainText: asPlainText)
+        guard ClipboardService.shared.paste(item, asPlainText: asPlainText) else { return }
 
         if pasteboardOnly {
             consumeTemporaryItemIfNeeded(item)
@@ -759,16 +759,23 @@ final class DeckViewModel {
     
     private func deliverPaste(for item: ClipboardItem?, to app: NSRunningApplication?) async {
         if let app {
+            guard !app.isTerminated else {
+                NSSound.beep()
+                return
+            }
             let activated = app.activate(options: [.activateAllWindows])
             // Wait for app activation before sending keystroke
             try? await Task.sleep(for: .milliseconds(activated ? 50 : 100))
-            if isPanelPinned {
-                // The panel keeps the keyboard until the other app is in front, and would get the paste itself.
-                for _ in 0..<40 where !app.isActive { try? await Task.sleep(for: .milliseconds(20)) }
-                guard app.isActive else {
-                    NSSound.beep()
-                    return
-                }
+            // Enforce target app activation for both pinned and non-pinned panel pastes so Cmd+V
+            // never lands in an unintended foreground window (CL-02).
+            for _ in 0..<40 where !app.isActive && !app.isTerminated {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            guard !app.isTerminated,
+                  app.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
+                NSSound.beep()
+                return
             }
         }
         postPasteShortcut(for: item, targetApplication: app)

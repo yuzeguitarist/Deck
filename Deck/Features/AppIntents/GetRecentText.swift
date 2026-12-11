@@ -14,6 +14,7 @@ struct GetRecentText: AppIntent {
     }
     
     func perform() async throws -> some ReturnsValue<[String]> {
+        try await AppIntentSecurityGate.requireAccess()
         let items = await DeckDataStore.shared.fetchRecent(count: count, typeFilter: ["text", "code"])
         let texts = await MainActor.run {
             items.map { $0.searchText }

@@ -25,11 +25,12 @@ BLOCKED_NAMES = {
     ".ds_store", ".git-credentials", ".netrc", ".npmrc", ".pypirc", ".token",
     ".terraformrc", ".vault-token", ".zsh_history", ".bash_history",
     "credentials.json", "id_dsa", "id_ecdsa", "id_ed25519", "id_rsa",
+    "deck-update-signing-private.pem", "deck-update-signing.key",
     "icon\r", "thumbs.db", "desktop.ini",
 }
 BLOCKED_SUFFIXES = (
     ".7z", ".app", ".bak", ".cer", ".crt", ".db", ".db-shm", ".db-wal",
-    ".dmg", ".dmp", ".dsym",
+    ".dmg", ".dmp", ".dsym", ".ed25519",
     ".gz", ".ipa", ".ips", ".jks", ".key", ".keychain", ".keychain-db", ".keystore",
     ".log", ".mobileprovision", ".p8", ".p12", ".pem", ".pfx", ".pkg",
     ".profdata", ".profraw", ".provisionprofile", ".pyc", ".rar", ".sqlite",
@@ -47,6 +48,8 @@ PERSONAL = (
     ("personal email address", re.compile(
         rb"(?i)[a-z0-9._%+-]+@(?:gmail|googlemail|icloud|me|mac|outlook|hotmail|live|yahoo|proton|protonmail|qq|foxmail|163|126)"
         rb"\.(?:com|me|cn)\b")),
+    ("embedded private key header", re.compile(
+        rb"-----BEGIN (?:ENCRYPTED |OPENSSH |RSA |EC )?PRIVATE KEY-----")),
 )
 # Pictures made for others to publish carry pixels and a color profile, nothing else.
 PUBLISHED_PICTURES = "press/"
@@ -117,6 +120,8 @@ def prohibited(path):
         or parts[0] == "benchmarks" and "results" in parts[1:-1]
         or name.startswith("cursor-") and name.endswith(".md")
         or name.startswith(("orbit-bridge-53129", "orbitbridge-53129"))
+        or name.startswith("deck-update-signing")
+        or ".ed25519" in name
     )
 
 

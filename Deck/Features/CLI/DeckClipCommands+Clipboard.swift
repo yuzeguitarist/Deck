@@ -118,15 +118,15 @@ extension DeckClipCommands {
 
     private static func watch(_ request: DeckClipRequest) async throws -> [String: Any] {
         try await requireHistoryAccess()
-        var isOpened = DeckUserDefaults.securityModeEnabled
         let saved = NotificationCenter.default.notifications(named: .clipboardItemSaved)
         request.event("ready", [:])
         for await notification in saved {
             // The settings may have changed since, and the socket stays open for the agents of AI chats.
             guard DeckUserDefaults.cliBridgeEnabled else { throw DeckClipRefusal.turnedOff }
-            if DeckUserDefaults.securityModeEnabled, !isOpened {
+            // Re-validate authentication expiry on every emitted clip in Security Mode so a long-lived
+            // watch cannot keep streaming protected items after lock or auth timeout (CLI-16).
+            if DeckUserDefaults.securityModeEnabled, !SecurityService.shared.isRecentlyAuthenticated {
                 try await requireHistoryAccess()
-                isOpened = true
             }
             guard let item = notification.object as? ClipboardItem else { continue }
             request.event("clip", payload(item, textLimit: latestLimit))

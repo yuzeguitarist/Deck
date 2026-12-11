@@ -24,6 +24,7 @@ enum DeckCLIBridgeActions {
         pasteboardOnly: Bool,
         targetBundleId: String?,
         requiresAuthentication: Bool? = nil,
+        allowCachedAuthentication: Bool = true,
         authenticationReason: String = NSLocalizedString("验证身份以通过 CLI Bridge 粘贴", comment: "CLI Bridge paste auth")
     ) async -> Result<Void, CLIBridgeActionError> {
         let trimmedTargetBundleId = targetBundleId?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,7 +44,8 @@ enum DeckCLIBridgeActions {
 
         if requiresAuthentication ?? DeckUserDefaults.securityModeEnabled {
             let ok = await SecurityService.shared.authenticate(
-                reason: authenticationReason
+                reason: authenticationReason,
+                allowCached: allowCachedAuthentication
             )
             guard ok else { return .failure(.authenticationRequired) }
         }

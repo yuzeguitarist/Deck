@@ -92,6 +92,35 @@ nonisolated enum SQLiteIntegrity {
 
     // MARK: - Running the check
 
+    /// Runs `check(_:maxErrors:isDerived:)` against an unopened SQLite file on disk (S10).
+    static func check(at url: URL, maxErrors: Int = 100, isDerived: (String) -> Bool) -> Verdict {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(handle) }
+        guard rc == SQLITE_OK, let handle else {
+            return .corrupt(messages: ["cannot open database at \(url.lastPathComponent) (rc=\(rc))"])
+        }
+        return check(handle, maxErrors: maxErrors, isDerived: isDerived)
+    }
+
+    /// Returns true only when the candidate backup file can be opened, contains the primary
+    /// `ClipboardHistory` table, and has intact primary tables.
+    static func isValidBackup(at url: URL, isDerived: (String) -> Bool) -> Bool {
+        var handle: OpaquePointer?
+        let rc = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil)
+        defer { sqlite3_close(handle) }
+        guard rc == SQLITE_OK, let handle else { return false }
+        guard (try? strings(handle, "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'ClipboardHistory'")) == ["1"] else {
+            return false
+        }
+        switch check(handle, isDerived: isDerived) {
+        case .ok, .derivedOnly:
+            return true
+        case .corrupt, .unavailable:
+            return false
+        }
+    }
+
     static func check(_ db: OpaquePointer, maxErrors: Int = 100, isDerived: (String) -> Bool) -> Verdict {
         let messages: [String]
         do {

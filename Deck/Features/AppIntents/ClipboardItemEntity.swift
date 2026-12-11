@@ -36,6 +36,7 @@ struct ClipboardItemEntity: AppEntity {
 
 struct ClipboardItemQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [ClipboardItemEntity] {
+        try await AppIntentSecurityGate.requireAccess()
         let ids = identifiers.compactMap { Int64($0) }
         let items = await DeckDataStore.shared.fetchItems(ids: ids)
         return await MainActor.run {
@@ -44,9 +45,14 @@ struct ClipboardItemQuery: EntityQuery {
     }
     
     func suggestedEntities() async throws -> [ClipboardItemEntity] {
+        let canExpose = await MainActor.run { AppIntentSecurityGate.canExposeSuggestions }
+        guard canExpose else { return [] }
         let items = await DeckDataStore.shared.fetchRecent(count: 10)
         return await MainActor.run {
-            items.map { ClipboardItemEntity(from: $0) }
+            // Revalidate immediately before returning so an auth expiry or Security Mode toggle
+            // during the async fetch can never expose protected clipboard suggestions.
+            guard AppIntentSecurityGate.canExposeSuggestions else { return [] }
+            return items.map { ClipboardItemEntity(from: $0) }
         }
     }
 }

@@ -7,6 +7,7 @@ struct GetClipboardStats: AppIntent {
     nonisolated static let description = IntentDescription("获取剪贴板使用统计信息")
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        try await AppIntentSecurityGate.requireAccess()
         let total = await DeckDataStore.shared.getCount(typeFilter: nil)
         let textCount = await DeckDataStore.shared.getCount(typeFilter: ["text", "code"])
         let imageCount = await DeckDataStore.shared.getCount(typeFilter: ["image"])

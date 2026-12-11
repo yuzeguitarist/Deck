@@ -261,14 +261,14 @@ final class DataExportService {
         var cursorId: Int64?
 
         while true {
-            let batch = await DeckSQLManager.shared.fetchExportRowsBeforeCursor(
+            let batch = try await DeckSQLManager.shared.fetchExportRowsBeforeCursor(
                 limit: batchSize,
                 beforeTimestamp: cursorTimestamp,
                 beforeId: cursorId
             )
-            if batch.isEmpty { break }
+            if batch.rows.isEmpty { break }
 
-            for row in batch {
+            for row in batch.rows {
                 let exportItem = ExportItem(
                     uniqueId: row.uniqueId,
                     type: row.pasteboardType,
@@ -302,9 +302,9 @@ final class DataExportService {
                 exportedCount += 1
             }
 
-            if batch.count < batchSize { break }
+            if batch.rawRowCount < batchSize { break }
 
-            guard let last = batch.last else { break }
+            guard let last = batch.rows.last else { break }
             cursorTimestamp = last.timestamp
             cursorId = last.id
         }

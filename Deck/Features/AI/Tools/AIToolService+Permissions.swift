@@ -11,7 +11,11 @@ extension AIToolService {
         let context = currentExecutionContext
         guard (context?.permissions ?? .ask).asks(before: risk) else { return true }
         let remembers = risk != .destroys || context?.asksEveryTime != true
-        if remembers, let chat = context?.conversationID, toolsAllowedInChat[chat]?.contains(call.tool + (scope ?? "")) == true { return true }
+        let permissionKey = call.tool + (scope ?? "")
+        if remembers, let chat = context?.conversationID {
+            let alreadyAllowed = stateLock.withLock { toolsAllowedInChat[chat]?.contains(permissionKey) == true }
+            if alreadyAllowed { return true }
+        }
         var handler = context?.approvalHandler
         #if DEBUG
         if context == nil { handler = approvalHandler }
@@ -20,7 +24,9 @@ extension AIToolService {
         let answer = await handler(call, risk)
         guard answer != .deny, !Task.isCancelled else { return false }
         if answer == .allowForChat, remembers, let chat = context?.conversationID {
-            toolsAllowedInChat[chat, default: []].insert(call.tool + (scope ?? ""))
+            stateLock.withLock {
+                _ = toolsAllowedInChat[chat, default: []].insert(permissionKey)
+            }
         }
         return true
     }

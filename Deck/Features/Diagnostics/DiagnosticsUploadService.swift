@@ -26,7 +26,6 @@ struct DiagnosticsReport: Codable, Sendable {
     let osVersion: String
     let locale: String
     let timezone: String
-    let deviceName: String
     let clientId: String
     let trigger: String
     let memorySamples: [DiagnosticsMemorySample]
@@ -48,6 +47,27 @@ final class DiagnosticsUploadService {
     private var dailyTimer: Timer?
     private var hasStarted = false
     private var isUploading = false
+
+    private nonisolated final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            // Never redirect diagnostics report bodies to another origin.
+            completionHandler(nil)
+        }
+    }
+
+    private let uploadSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
+    }()
 
     private init() {}
 
@@ -173,7 +193,7 @@ final class DiagnosticsUploadService {
         request.setValue("0", forHTTPHeaderField: "X-Encrypted")
 
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await uploadSession.data(for: request)
             guard let httpResponse = response as? HTTPURLResponse else {
                 await log.warn("Diagnostics upload failed: invalid response")
                 return
@@ -258,7 +278,6 @@ private enum DiagnosticsReportBuilder {
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             locale: Locale.current.identifier,
             timezone: TimeZone.current.identifier,
-            deviceName: Host.current().localizedName ?? "Mac",
             clientId: clientId,
             trigger: trigger.rawValue,
             memorySamples: memorySamples,
@@ -289,10 +308,9 @@ private enum DiagnosticsReportBuilder {
             return logDate >= startDay && logDate <= endDay
         }
 
-        let selected = (matching.isEmpty ? allLogs : matching)
-            .prefix(min(maxLogFiles, maxReportLogCount))
+        let selected = matching.prefix(min(maxLogFiles, maxReportLogCount))
 
-        return selected.compactMap { readLogFile($0, maxBytes: maxLogBytesPerFile) }
+        return selected.compactMap { readLogFile($0, from: from, to: to, maxBytes: maxLogBytesPerFile) }
     }
 
     private static func logFileDate(from url: URL) -> Date? {
@@ -318,7 +336,12 @@ private enum DiagnosticsReportBuilder {
         return calendar.date(from: comps)
     }
 
-    private static func readLogFile(_ url: URL, maxBytes: Int) -> DiagnosticsLogFile? {
+    private static func readLogFile(
+        _ url: URL,
+        from: Date,
+        to: Date,
+        maxBytes: Int
+    ) -> DiagnosticsLogFile? {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let fileSize = attributes?[.size] as? Int ?? 0
         let modifiedAt = (attributes?[.modificationDate] as? Date).map { isoString($0) }
@@ -337,12 +360,11 @@ private enum DiagnosticsReportBuilder {
 
             let data = try handle.readToEnd() ?? Data()
             let content = String(decoding: data, as: UTF8.self)
-            let filteredLines = filterImportantLogLines(content)
-            if filteredLines.isEmpty { return nil }
+            let filtered = DiagnosticsLogSanitizer.filterAndSanitizeLines(content, from: from, to: to)
+            if filtered.lines.isEmpty { return nil }
 
-            let limitedLines = filteredLines.suffix(200)
-            let filteredContent = limitedLines.joined(separator: "\n")
-            let truncated = fileLength > UInt64(maxBytes) || filteredLines.count > limitedLines.count
+            let filteredContent = filtered.lines.joined(separator: "\n")
+            let truncated = fileLength > UInt64(maxBytes) || filtered.truncatedByCount
 
             return DiagnosticsLogFile(
                 name: url.lastPathComponent,
@@ -353,22 +375,6 @@ private enum DiagnosticsReportBuilder {
             )
         } catch {
             return nil
-        }
-    }
-
-    private static func filterImportantLogLines(_ content: String) -> [String] {
-        let lines = content.split(whereSeparator: \.isNewline)
-        return lines.compactMap { line in
-            // Avoid allocating `uppercased()` copies for every line.
-            let hasLevel =
-                line.range(of: "[WARNING]", options: .caseInsensitive) != nil ||
-                line.range(of: "[ERROR]", options: .caseInsensitive) != nil
-            let hasCrashHint =
-                line.range(of: "CRASH", options: .caseInsensitive) != nil ||
-                line.range(of: "FATAL", options: .caseInsensitive) != nil ||
-                line.range(of: "EXCEPTION", options: .caseInsensitive) != nil
-
-            return (hasLevel || hasCrashHint) ? String(line) : nil
         }
     }
 

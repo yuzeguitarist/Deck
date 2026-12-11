@@ -99,7 +99,7 @@ struct LinkCleanerTests {
             let types = Set(item.types)
             write([item], to: board)
 
-            #expect(ClipboardLinkCleaner.clean(board, changeCount: board.changeCount))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: board.changeCount) != nil)
 
             let result = try #require(board.pasteboardItems?.first)
             #expect(Set(result.types) == types)
@@ -112,7 +112,7 @@ struct LinkCleanerTests {
             #expect(urls?.map(\.absoluteString) == [Self.clean])
 
             let generation = board.changeCount
-            #expect(!ClipboardLinkCleaner.clean(board, changeCount: generation))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: generation) == nil)
             #expect(board.changeCount == generation)
         }
     }
@@ -124,7 +124,7 @@ struct LinkCleanerTests {
             item.setString(Self.title, forType: Self.titleType)
             write([item], to: board)
 
-            #expect(ClipboardLinkCleaner.clean(board, changeCount: board.changeCount))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: board.changeCount) != nil)
             #expect(board.string(forType: .string) == Self.title)
             #expect(board.string(forType: .URL) == Self.clean)
         }
@@ -138,7 +138,7 @@ struct LinkCleanerTests {
             item.setString("https://example.org/publishing-page", forType: sourceType)
             write([item], to: board)
 
-            #expect(ClipboardLinkCleaner.clean(board, changeCount: board.changeCount))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: board.changeCount) != nil)
             #expect(board.string(forType: sourceType) == "https://example.org/publishing-page")
             #expect(board.string(forType: .string) == Self.clean)
         }
@@ -153,7 +153,7 @@ struct LinkCleanerTests {
             item.setString(Self.dirty, forType: type)
             write([item], to: board)
 
-            #expect(ClipboardLinkCleaner.clean(board, changeCount: board.changeCount))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: board.changeCount) != nil)
             #expect(board.pasteboardItems?.first?.types == [type])
             #expect(board.string(forType: type) == Self.clean)
         }
@@ -188,9 +188,30 @@ struct LinkCleanerTests {
             for (name, items) in candidates {
                 write(items, to: board)
                 let generation = board.changeCount
-                #expect(!ClipboardLinkCleaner.clean(board, changeCount: generation), Comment(rawValue: name))
+                #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: generation) == nil, Comment(rawValue: name))
                 #expect(board.changeCount == generation, Comment(rawValue: name))
             }
+        }
+    }
+
+    @Test("A cleaned link reports its owned generation and a no-op leaves the next copy alone")
+    func reportsOnlyAnOwnedRewrite() throws {
+        try withBoard { board in
+            write([linkItem()], to: board)
+            let original = board.changeCount
+            let rewritten = try #require(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: original))
+            #expect(rewritten != original)
+            #expect(rewritten == board.changeCount)
+            #expect(board.string(forType: .URL) == Self.clean)
+
+            let newer = linkItem(url: "https://example.com/next-page")
+            write([newer], to: board)
+            let latest = board.changeCount
+            #expect(latest != rewritten)
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: rewritten) == nil)
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: latest) == nil)
+            #expect(board.changeCount == latest)
+            #expect(board.string(forType: .URL) == newer.string(forType: .URL))
         }
     }
 
@@ -203,7 +224,7 @@ struct LinkCleanerTests {
             write([newer], to: board)
             let latest = board.changeCount
 
-            #expect(!ClipboardLinkCleaner.clean(board, changeCount: stale))
+            #expect(ClipboardLinkCleaner.cleanedChangeCount(board, changeCount: stale) == nil)
             #expect(board.changeCount == latest)
             #expect(board.string(forType: .URL) == newer.string(forType: .URL))
         }

@@ -83268,6 +83268,1557 @@
           }
         }
       }
+    },
+    "%d 秒后失效" : {
+      "comment" : "LAN pairing one-time code expiration countdown",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft in %d Sek. ab"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expires in %d s"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expire dans %d s"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 秒後に期限切れ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d초 후 만료"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 秒后失效"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d 秒後失效"
+          }
+        }
+      }
+    },
+    "不允许重定向到本机或内网地址" : {
+      "comment" : "Script plugin fetch error: blocked redirect",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weiterleitungen an lokale oder private Netzwerkadressen sind nicht erlaubt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t redirect to local or private network URLs"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les redirections vers des URL locales ou de réseau privé ne sont pas autorisées"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルまたはプライベートネットワーク URL へのリダイレクトは許可されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬/사설 네트워크 URL로의 리디렉션은 허용되지 않습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不允许重定向到本机或内网地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不允許重新導向至本機或區域網路位址"
+          }
+        }
+      }
+    },
+    "为保障安全，导入的规则将默认处于关闭状态。你可以在“智能规则”设置中检查后再启用。" : {
+      "comment" : "Smart rule import safety note: imported rules start disabled",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus Sicherheitsgründen sind importierte Regeln standardmäßig deaktiviert. Prüfe sie in den Einstellungen unter „Intelligente Regeln“, bevor du sie aktivierst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For your safety, imported rules are turned off by default. Review them in Smart Rules settings before enabling."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour votre sécurité, les règles importées sont désactivées par défaut. Vérifiez-les dans les réglages « Règles intelligentes » avant de les activer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全のため、読み込まれたルールはデフォルトでオフになります。「スマートルール」設定で内容を確認してから有効にしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "안전을 위해 가져온 규칙은 기본적으로 꺼져 있습니다. ‘스마트 규칙’ 설정에서 검토한 후 활성화하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为保障安全，导入的规则将默认处于关闭状态。你可以在“智能规则”设置中检查后再启用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為保障安全，匯入的規則將預設為關閉狀態。你可以在「智慧規則」設定中檢查後再啟用。"
+          }
+        }
+      }
+    },
+    "包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。" : {
+      "comment" : "Footer of the analytics data setting: what the daily report contains.",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enthält Speichernutzung der letzten 24 Stunden, bereinigte Warnungs- und Fehlerprotokolle, Version, Sprache, Zeitzone sowie eine zufällige Kennung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Includes memory use over the past 24 hours, redacted warning and error logs, version, language, time zone, and a random identifier."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inclut l’utilisation mémoire des dernières 24 heures, les journaux d’avertissements et d’erreurs anonymisés, la version, la langue, le fuseau horaire et un identifiant aléatoire."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過去 24 時間のメモリ使用量、個人情報を除去した警告・エラーログ、バージョン、言語、タイムゾーン、およびランダムな識別子が含まれます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지난 24시간 동안의 메모리 사용량, 민감 정보가 제거된 경고 및 오류 로그, 버전, 언어, 시간대 및 무작위 식별자가 포함됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含過去 24 小時的記憶體用量、去識別化的警告與錯誤日誌、版本、語言、時區及隨機識別碼。"
+          }
+        }
+      }
+    },
+    "安全模式状态已更改，旧整理快照已自动失效。" : {
+      "comment" : "Snapshot invalidated by security mode change",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Sicherheitsmodus wurde geändert; der vorherige Bereinigungs-Schnappschuss wurde automatisch ungültig."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Security Mode changed; the previous organization snapshot was automatically cleared."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le mode de sécurité a changé ; l’ancien instantané d’organisation a été automatiquement invalidé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セキュリティモードが変更されたため、以前の整理スナップショットは自動的に無効になりました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보안 모드 상태가 변경되어 이전 정리 스냅샷이 자동으로 무효화되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式状态已更改，旧整理快照已自动失效。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式狀態已變更，舊整理快照已自動失效。"
+          }
+        }
+      }
+    },
+    "安装包内部版本号与发布声明不一致（期望 %@，实际 %@），已阻止安装。" : {
+      "comment" : "Update error: staged bundle version mismatch",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Version des Installationspakets stimmt nicht mit der Release-Angabe überein (erwartet %@, gefunden %@). Die Installation wurde blockiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The installer version does not match the release manifest (expected %@, got %@). Installation was blocked."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La version de l’installeur ne correspond pas à la version annoncée (attendu %@, reçu %@). L’installation a été bloquée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストーラの内部バージョンがリリース情報と一致しません（期待値 %@、実際 %@）。インストールを中止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 패키지의 내부 버전이 릴리스 정보와 일치하지 않아(예상 %@, 실제 %@) 설치를 차단했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装包内部版本号与发布声明不一致（期望 %@，实际 %@），已阻止安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝套件內部版本號與發布聲明不一致（預期 %@，實際 %@），已阻止安裝。"
+          }
+        }
+      }
+    },
+    "导出失败：无法解密记录 #%lld，请检查密钥状态。" : {
+      "comment" : "Export error: decryption failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export fehlgeschlagen: Eintrag #%lld konnte nicht entschlüsselt werden. Bitte prüfe den Schlüsselstatus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export failed: unable to decrypt item #%lld. Please check your encryption key."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de l’exportation : impossible de déchiffrer l’élément #%lld. Vérifiez l’état de votre clé."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しに失敗しました：項目 #%lld を復号できません。キーの状態を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내기 실패: 항목 #%lld을(를) 복호화할 수 없습니다. 키 상태를 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出失败：无法解密记录 #%lld，请检查密钥状态。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出失敗：無法解密記錄 #%lld，請檢查金鑰狀態。"
+          }
+        }
+      }
+    },
+    "导出失败：记录 #%lld 数据损坏，无法读取。" : {
+      "comment" : "Export error: row decode failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export fehlgeschlagen: Eintrag #%lld ist beschädigt und kann nicht gelesen werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export failed: item #%lld is corrupted and cannot be read."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de l’exportation : l’élément #%lld est endommagé et illisible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しに失敗しました：項目 #%lld のデータが破損しているため読み取れません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내기 실패: 항목 #%lld의 데이터가 손상되어 읽을 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出失败：记录 #%lld 数据损坏，无法读取。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出失敗：記錄 #%lld 資料損毀，無法讀取。"
+          }
+        }
+      }
+    },
+    "导出失败：读取数据库出错。" : {
+      "comment" : "Export error: database read failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export fehlgeschlagen: Fehler beim Lesen der Datenbank."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export failed: unable to read the database."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Échec de l’exportation : erreur lors de la lecture de la base de données."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書き出しに失敗しました：データベースの読み取り中にエラーが発生しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내보내기 실패: 데이터베이스를 읽는 중 오류가 발생했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导出失败：读取数据库出错。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出失敗：讀取資料庫時發生錯誤。"
+          }
+        }
+      }
+    },
+    "局域网共享已升级至加密协议 v3" : {
+      "comment" : "LAN sharing v3 breaking upgrade banner title",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN-Freigabe auf verschlüsseltes Protokoll v3 aktualisiert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN Sharing Upgraded to Encrypted Protocol v3"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Partage réseau local mis à niveau vers le protocole chiffré v3"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN 共有が暗号化プロトコル v3 にアップグレードされました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN 공유가 암호화 프로토콜 v3로 업그레이드되었습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "局域网共享已升级至加密协议 v3"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路共享已升級至加密協定 v3"
+          }
+        }
+      }
+    },
+    "已阻止安装非更新版本（当前 %@，目标 %@）。" : {
+      "comment" : "Update error: downgrade blocked",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Installation einer nicht neueren Version wurde blockiert (aktuell %@, Ziel %@)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked installing a non-newer version (current %@, target %@)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation d’une version non plus récente bloquée (actuelle %@, cible %@)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在より新しくないバージョンのインストールをブロックしました（現在 %@、対象 %@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "최신이 아닌 버전의 설치를 차단했습니다(현재 %@, 대상 %@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已阻止安装非更新版本（当前 %@，目标 %@）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已阻止安裝非較新版本（目前 %@，目標 %@）。"
+          }
+        }
+      }
+    },
+    "当前安装目录不可写，Deck 不再请求管理员脚本提权安装。已为你打开校验通过的安装包（%@），请手动拖入「应用程序」或使用 Homebrew 更新。" : {
+      "comment" : "Update error: destination directory not writable, open verified DMG",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Installationsordner ist nicht beschreibbar; Deck fordert keine Administrator-Skripte mehr an. Das geprüfte Installationspaket (%@) wurde geöffnet — ziehe Deck manuell in „Programme“ oder aktualisiere über Homebrew."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The installation folder isn’t writable, and Deck no longer uses administrator scripts to replace the app. The verified installer (%@) has been opened—drag Deck into Applications manually or update with Homebrew."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dossier d’installation n’est pas accessible en écriture et Deck ne demande plus d’élévation par script administrateur. L’installeur vérifié (%@) a été ouvert : glissez Deck dans Applications ou mettez à jour via Homebrew."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール先フォルダに書き込めないため、Deck は管理者スクリプトによる権限昇格を行いません。検証済みのインストーラ（%@）を開きました。「アプリケーション」に手動でドラッグするか、Homebrew で更新してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치 폴더에 쓸 수 없으며 Deck은 더 이상 관리자 스크립트 권한 상승을 요청하지 않습니다. 검증된 설치 패키지(%@)를 열었으니 ‘응용 프로그램’으로 직접 드래그하거나 Homebrew로 업데이트하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前安装目录不可写，Deck 不再请求管理员脚本提权安装。已为你打开校验通过的安装包（%@），请手动拖入「应用程序」或使用 Homebrew 更新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前安裝目錄無法寫入，Deck 不再要求管理員指令碼提權安裝。已為你開啟通過驗證的安裝套件（%@），請手動拖入「應用程式」或使用 Homebrew 更新。"
+          }
+        }
+      }
+    },
+    "插件沙箱运行器不可用，已拒绝执行该插件。" : {
+      "comment" : "Sandboxed plugin runner unavailable",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Sandbox-Plugin-Runner ist nicht verfügbar; die Ausführung dieses Plugins wurde abgelehnt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sandboxed plugin runner is unavailable; plugin execution was refused."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’exécuteur de plug-in en bac à sable est indisponible ; l’exécution du plug-in a été refusée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サンドボックス化されたプラグインランナーが利用できないため、プラグインの実行を拒否しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "샌드박스 플러그인 실행기를 사용할 수 없어 플러그인 실행을 거부했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "插件沙箱运行器不可用，已拒绝执行该插件。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外掛沙盒執行器無法使用，已拒絕執行該外掛。"
+          }
+        }
+      }
+    },
+    "无法读取脚本内容" : {
+      "comment" : "Cannot read script content",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skriptinhalt konnte nicht gelesen werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to read script content"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire le contenu du script"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリプトの内容を読み取れません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크립트 내용을 읽을 수 없습니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取脚本内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取指令碼內容"
+          }
+        }
+      }
+    },
+    "更新包 Ed25519 签名校验失败（%@），已拒绝安装。请从 deckclip.app 下载最新版本。" : {
+      "comment" : "Update error: invalid ed25519 release signature",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Ed25519-Signaturprüfung des Update-Pakets ist fehlgeschlagen (%@); die Installation wurde abgelehnt. Bitte lade die neueste Version von deckclip.app herunter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update package failed Ed25519 signature verification (%@) and was rejected. Please download the latest version from deckclip.app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La vérification de signature Ed25519 du paquet de mise à jour a échoué (%@) ; l’installation a été refusée. Téléchargez la dernière version sur deckclip.app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートパッケージの Ed25519 署名検証に失敗しました（%@）。インストールを中止しました。deckclip.app から最新版をダウンロードしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 패키지의 Ed25519 서명 검증에 실패하여(%@) 설치가 거부되었습니다. deckclip.app에서 최신 버전을 다운로드하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新包 Ed25519 签名校验失败（%@），已拒绝安装。请从 deckclip.app 下载最新版本。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新套件 Ed25519 簽章驗證失敗（%@），已拒絕安裝。請從 deckclip.app 下載最新版本。"
+          }
+        }
+      }
+    },
+    "更新包缺少官方 Ed25519 签名（版本 %@），已拒绝安装。" : {
+      "comment" : "Update error: missing ed25519 release signature",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dem Update-Paket fehlt die offizielle Ed25519-Signatur (Version %@); die Installation wurde abgelehnt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update package is missing its official Ed25519 signature (version %@) and was rejected."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La signature Ed25519 officielle est absente du paquet de mise à jour (version %@) ; l’installation a été refusée."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートパッケージに公式の Ed25519 署名がありません（バージョン %@）。インストールを中止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 패키지에 공식 Ed25519 서명이 없어(버전 %@) 설치가 거부되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新包缺少官方 Ed25519 签名（版本 %@），已拒绝安装。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新套件缺少官方 Ed25519 簽章（版本 %@），已拒絕安裝。"
+          }
+        }
+      }
+    },
+    "更新文件体积超过安全上限（%@ 字节），已中止下载。" : {
+      "comment" : "Update error: download size limit exceeded",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Update-Datei überschreitet das Sicherheitslimit (%@ Bytes); der Download wurde abgebrochen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update file exceeded the safety size limit (%@ bytes) and the download was stopped."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La taille du fichier de mise à jour dépasse la limite de sécurité (%@ octets) ; le téléchargement a été interrompu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートファイルのサイズが安全上限（%@ バイト）を超えたため、ダウンロードを中止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업데이트 파일 크기가 안전 한도(%@바이트)를 초과하여 다운로드를 중단했습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新文件体积超过安全上限（%@ 字节），已中止下载。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新檔案大小超過安全上限（%@ 位元組），已中止下載。"
+          }
+        }
+      }
+    },
+    "此插件来自 Deck 插件商店（%@）。确认后将下载并安装到本机。" : {
+      "comment" : "Plugin store install notice",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Plugin stammt aus dem Deck-Plugin-Store (%@). Nach Bestätigung wird es heruntergeladen und lokal installiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This plugin is from the Deck Plugin Store (%@). Confirm to download and install it locally."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce plug-in provient du Deck Plugin Store (%@). Confirmez pour le télécharger et l’installer localement."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプラグインは Deck プラグインストア（%@）のものです。確認するとダウンロードして本機にインストールします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 플러그인은 Deck 플러그인 스토어(%@)에서 제공됩니다. 확인하면 다운로드하여 이 Mac에 설치합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此插件来自 Deck 插件商店（%@）。确认后将下载并安装到本机。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此外掛來自 Deck 外掛商店（%@）。確認後將下載並安裝至本機。"
+          }
+        }
+      }
+    },
+    "此插件来自 Deck 插件商店（%@）。覆盖后需要重新授予联网权限（如适用）。" : {
+      "comment" : "Plugin store overwrite notice",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Plugin stammt aus dem Deck-Plugin-Store (%@). Nach dem Überschreiben muss die Netzwerkberechtigung ggf. erneut erteilt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This plugin is from the Deck Plugin Store (%@). Network permission must be granted again after overwriting, if applicable."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce plug-in provient du Deck Plugin Store (%@). L’autorisation réseau devra être accordée à nouveau après le remplacement, le cas échéant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプラグインは Deck プラグインストア（%@）のものです。上書き後は必要に応じてネットワーク権限を再付与する必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 플러그인은 Deck 플러그인 스토어(%@)에서 제공됩니다. 덮어쓴 후 필요한 경우 네트워크 권한을 다시 허용해야 합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此插件来自 Deck 插件商店（%@）。覆盖后需要重新授予联网权限（如适用）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此外掛來自 Deck 外掛商店（%@）。覆蓋後需重新授予網路權限（如適用）。"
+          }
+        }
+      }
+    },
+    "此搜索查询包含可能来自私密内容的信息，允许后会发送给外部搜索服务。" : {
+      "comment" : "AI approval: a web search query after the AI has seen private content",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Suchanfrage enthält möglicherweise Informationen aus privaten Inhalten und wird nach Bestätigung an einen externen Suchdienst gesendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This search query may include information from private content and will be sent to an external search service if allowed."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette requête de recherche peut contenir des informations issues de contenus privés et sera envoyée à un service de recherche externe si vous l’autorisez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この検索クエリにはプライベートな内容に由来する情報が含まれている可能性があり、許可すると外部の検索サービスに送信されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 검색어에는 비공개 콘텐츠에서 비롯된 정보가 포함될 수 있으며, 허용 시 외부 검색 서비스로 전송됩니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此搜索查询包含可能来自私密内容的信息，允许后会发送给外部搜索服务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此搜尋查詢可能包含來自私密內容的資訊，允許後將傳送給外部搜尋服務。"
+          }
+        }
+      }
+    },
+    "脚本执行超时（超过 %d 秒）" : {
+      "comment" : "Script execution timeout",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeitüberschreitung bei der Skriptausführung (über %d Sek.)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script execution timed out (over %d seconds)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Délai d’exécution du script dépassé (plus de %d secondes)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スクリプトの実行がタイムアウトしました（%d 秒超過）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스크립트 실행 시간이 초과되었습니다(%d초 초과)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "脚本执行超时（超过 %d 秒）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指令碼執行逾時（超過 %d 秒）"
+          }
+        }
+      }
+    },
+    "自 1.4.8 版本起，局域网共享采用全新端到端加密与身份认证协议，不再兼容 1.4.7 及更早版本。请将所有设备升级至 1.4.8 或更高版本后使用。" : {
+      "comment" : "LAN sharing v3 breaking upgrade banner message",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ab Version 1.4.8 nutzt die LAN-Freigabe ein neues Ende-zu-Ende-verschlüsseltes und authentifiziertes Protokoll und ist nicht mehr mit 1.4.7 oder älter kompatibel. Bitte aktualisiere alle Geräte auf 1.4.8 oder neuer."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting in version 1.4.8, LAN Sharing uses a new end-to-end encrypted and authenticated protocol and is no longer compatible with 1.4.7 or earlier. Please upgrade all devices to 1.4.8 or later."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "À partir de la version 1.4.8, le partage réseau local utilise un nouveau protocole authentifié et chiffré de bout en bout, incompatible avec les versions 1.4.7 et antérieures. Mettez à jour tous vos appareils vers la version 1.4.8 ou ultérieure."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン 1.4.8 以降、LAN 共有は新しいエンドツーエンド暗号化・認証プロトコルを採用しており、1.4.7 以前とは互換性がありません。すべてのデバイスを 1.4.8 以降にアップデートしてご利用ください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1.4.8 버전부터 LAN 공유는 새로운 종단 간 암호화 및 인증 프로토콜을 사용하므로 1.4.7 이하 버전과 호환되지 않습니다. 모든 기기를 1.4.8 이상으로 업그레이드한 후 사용하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自 1.4.8 版本起，局域网共享采用全新端到端加密与身份认证协议，不再兼容 1.4.7 及更早版本。请将所有设备升级至 1.4.8 或更高版本后使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自 1.4.8 版本起，區域網路共享採用全新端對端加密與身分認證協定，不再相容 1.4.7 及更早版本。請將所有裝置升級至 1.4.8 或更高版本後使用。"
+          }
+        }
+      }
+    },
+    "要覆盖安装插件「%@」吗？" : {
+      "comment" : "Plugin install link overwrite: title",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugin „%@“ überschreiben und neu installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overwrite and reinstall plugin “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remplacer et réinstaller le plug-in « %@ » ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグイン「%@」を上書きインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 ‘%@’을(를) 덮어써서 다시 설치할까요?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要覆盖安装插件「%@」吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要覆蓋安裝外掛「%@」嗎？"
+          }
+        }
+      }
+    },
+    "请升级至 1.4.8+" : {
+      "comment" : "LAN sharing: peer version incompatible",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf 1.4.8+ aktualisieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade to 1.4.8+"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettre à jour vers 1.4.8+"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1.4.8+ に更新してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1.4.8+로 업그레이드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请升级至 1.4.8+"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請升級至 1.4.8+"
+          }
+        }
+      }
+    },
+    "验证身份以允许 Orbit 访问剪贴板历史" : {
+      "comment" : "Orbit bridge authentication reason",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit Orbit auf den Zwischenablageverlauf zugreifen kann"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow Orbit to access clipboard history"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser Orbit à accéder à l’historique du presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orbit がクリップボード履歴にアクセスすることを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orbit가 클립보드 기록에 접근할 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许 Orbit 访问剪贴板历史"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許 Orbit 存取剪貼簿歷史"
+          }
+        }
+      }
+    },
+    "验证身份以允许 deck:// 链接粘贴剪贴板内容到 %@" : {
+      "comment" : "deck deep link paste authentication reason with target app",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit ein deck://-Link Inhalte in %@ einfügen darf"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow a deck:// link to paste clipboard content into %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser un lien deck:// à coller le contenu du presse-papiers dans %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "deck:// リンクがクリップボードの内容を %@ にペーストすることを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "deck:// 링크가 클립보드 내용을 %@(으)로 붙여넣을 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许 deck:// 链接粘贴剪贴板内容到 %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許 deck:// 連結貼上剪貼簿內容至 %@"
+          }
+        }
+      }
+    },
+    "验证身份以允许快捷指令删除剪贴板记录" : {
+      "comment" : "App Intent delete auth reason",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit Kurzbefehle Einträge aus der Zwischenablage löschen dürfen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow Shortcuts to delete clipboard items"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser Raccourcis à supprimer des éléments du presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットがクリップボード項目を削除することを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축어가 클립보드 항목을 삭제할 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许快捷指令删除剪贴板记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許捷徑刪除剪貼簿項目"
+          }
+        }
+      }
+    },
+    "验证身份以允许快捷指令清空剪贴板历史" : {
+      "comment" : "App Intent clear auth reason",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit Kurzbefehle den Zwischenablageverlauf leeren dürfen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow Shortcuts to clear clipboard history"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser Raccourcis à effacer l’historique du presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットがクリップボード履歴を消去することを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축어가 클립보드 기록을 지울 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许快捷指令清空剪贴板历史"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許捷徑清空剪貼簿歷史"
+          }
+        }
+      }
+    },
+    "验证身份以允许快捷指令粘贴剪贴板记录" : {
+      "comment" : "App Intent paste auth reason",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit Kurzbefehle Einträge aus der Zwischenablage einfügen dürfen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow Shortcuts to paste clipboard items"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser Raccourcis à coller des éléments du presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットがクリップボード項目をペーストすることを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축어가 클립보드 항목을 붙여넣을 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许快捷指令粘贴剪贴板记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許捷徑貼上剪貼簿項目"
+          }
+        }
+      }
+    },
+    "验证身份以允许快捷指令访问剪贴板历史" : {
+      "comment" : "App Intent auth reason",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiziere dich, damit Kurzbefehle auf den Zwischenablageverlauf zugreifen dürfen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticate to allow Shortcuts to access clipboard history"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentifiez-vous pour autoriser Raccourcis à accéder à l’historique du presse-papiers"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットがクリップボード履歴にアクセスすることを許可するために認証してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축어가 클립보드 기록에 접근할 수 있도록 인증하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "验证身份以允许快捷指令访问剪贴板历史"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證身分以允許捷徑存取剪貼簿歷史"
+          }
+        }
+      }
+    },
+    "安全模式已开启，需要身份验证才能访问剪贴板历史。" : {
+      "comment" : "App Intent error when Security Mode authentication is required or failed",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Sicherheitsmodus ist aktiviert. Zum Zugriff auf den Zwischenablageverlauf ist eine Authentifizierung erforderlich."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Security Mode is enabled. Authentication is required to access clipboard history."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le mode sécurité est activé. Une authentification est requise pour accéder à l'historique du presse-papiers."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セキュリティモードが有効です。クリップボード履歴にアクセスするには認証が必要です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보안 모드가 켜져 있습니다. 클립보드 기록에 접근하려면 인증이 필요합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式已开启，需要身份验证才能访问剪贴板历史。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全模式已開啟，需要身分驗證才能存取剪貼簿歷史記錄。"
+          }
+        }
+      }
+    },
+    "无法复制到剪贴板。" : {
+      "comment" : "App Intent result when writing a clipboard item fails",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konnte nicht in die Zwischenablage kopiert werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not copy to clipboard."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de copier dans le presse-papiers."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードにコピーできませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 복사할 수 없습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法复制到剪贴板。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法複製到剪貼簿。"
+          }
+        }
+      }
+    },
+    "已复制到剪贴板。" : {
+      "comment" : "App Intent result when a clipboard item is copied without leaking sensitive preview",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In die Zwischenablage kopiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied to clipboard."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copié dans le presse-papiers."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボードにコピーしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클립보드에 복사되었습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制到剪贴板。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製到剪貼簿。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

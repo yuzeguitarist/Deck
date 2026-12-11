@@ -20,7 +20,7 @@ extension ClipboardService {
         repeat {
             hasPendingCheckForChanges = false
             await checkForChangesInternal()
-        } while hasPendingCheckForChanges
+        } while hasPendingCheckForChanges && !isHandedOver
     }
 
     @MainActor
@@ -68,6 +68,40 @@ extension ClipboardService {
             return
         }
 
+        let dataStore = DeckDataStore.shared
+        let resetSerial = dataStore.historyResetSerial
+        let pauseGeneration = recordingPauseGeneration
+        var captureChangeCount = currentChangeCount
+
+        func captureStillActive() -> Bool {
+            dataStore.historyResetSerial == resetSerial && !isHandedOver
+                && SensitiveContentDetector.canCommitCapture(
+                    pauseGeneration: pauseGeneration,
+                    currentPauseGeneration: recordingPauseGeneration,
+                    isPaused: isPaused
+                )
+        }
+
+        func acknowledgeCapture() {
+            // Preserve any explicit acknowledgment by pause/resume or a Deck write.
+            if changeCount == trackedChangeCountBeforeCapture || changeCount == currentChangeCount {
+                changeCount = captureChangeCount
+            }
+            if !isPaused, !isHandedOver, pasteboard.changeCount != changeCount {
+                hasPendingCheckForChanges = true
+            }
+        }
+
+        defer {
+            if dataStore.historyResetSerial != resetSerial {
+                // A reset consumes this generation without saving it. A later copy can still be inspected.
+                if unpopulatedPasteboardChangeCount == captureChangeCount {
+                    unpopulatedPasteboardChangeCount = nil
+                }
+                acknowledgeCapture()
+            }
+        }
+
         if shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount) {
             adjustPollInterval(success: true)
             return
@@ -96,7 +130,7 @@ extension ClipboardService {
         }
 
         if pasteboardTypes.contains(deckPasteboardType) {
-            changeCount = pasteboard.changeCount
+            changeCount = currentChangeCount
             lastPastedItem = nil
             lastPastedChangeCount = nil
             adjustPollInterval(success: true)
@@ -104,20 +138,26 @@ extension ClipboardService {
         }
 
         if lastPastedItem != nil {
-            if let lastPastedChangeCount, pasteboard.changeCount <= lastPastedChangeCount {
-                changeCount = pasteboard.changeCount
+            if let lastPastedChangeCount, currentChangeCount <= lastPastedChangeCount {
+                changeCount = currentChangeCount
                 adjustPollInterval(success: true)
                 return
             }
-            changeCount = pasteboard.changeCount
+            changeCount = currentChangeCount
             lastPastedItem = nil
             lastPastedChangeCount = nil
         }
 
         await recordPrivatePasteboardProbeFallbackChangeIfNeeded(
-            currentChangeCount: pasteboard.changeCount,
+            currentChangeCount: currentChangeCount,
             trackedChangeCountBeforeCapture: trackedChangeCountBeforeCapture
         )
+        guard captureStillActive() else { return }
+        guard pasteboard.changeCount == currentChangeCount else {
+            hasPendingCheckForChanges = true
+            adjustPollInterval(success: false)
+            return
+        }
 
         // Match Spotlight's history filter when the private selector exists.
         // Some apps/generations are explicitly marked as "do not keep in history";
@@ -129,68 +169,84 @@ extension ClipboardService {
         // The mark belongs to the Mac's clipboard; a check that records a clipboard of its own ignores it.
         if shouldRespectSystemExclusion, pasteboard.name == .general,
            DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
+            changeCount = currentChangeCount
+            adjustPollInterval(success: true)
             await log.debug("Pasteboard generation is excluded from system history, skipping")
-            changeCount = pasteboard.changeCount
-            adjustPollInterval(success: true)
-            return
-        }
-
-        if DeckUserDefaults.ignoreSensitiveContent && containsSensitiveContent() {
-            await log.debug("Detected sensitive content, skipping")
-            changeCount = pasteboard.changeCount
-            adjustPollInterval(success: true)
             return
         }
 
         let capturingApp = getSourceApplication()
+        if containsSensitiveContent(forApp: capturingApp) {
+            changeCount = currentChangeCount
+            adjustPollInterval(success: true)
+            await log.debug("Detected sensitive content, skipping")
+            return
+        }
 
-        if let sourceApp = capturingApp {
-            let ignoredApps = DeckUserDefaults.ignoredApps
-            let shouldIgnore = ignoredApps.contains { app in
-                if let bundleId = app.bundleIdentifier,
-                   bundleId == sourceApp.bundleIdentifier {
-                    return true
-                }
-                return app.path == sourceApp.bundleURL?.path
-            }
+        if let capturingApp, isIgnoredApplication(capturingApp) {
+            changeCount = currentChangeCount
+            adjustPollInterval(success: true)
+            await log.debug("Content from ignored app: \(capturingApp.localizedName ?? "Unknown")")
+            return
+        }
 
-            if shouldIgnore {
-                await log.debug("Content from ignored app: \(sourceApp.localizedName ?? "Unknown")")
-                changeCount = pasteboard.changeCount
+        let sourceApp = attributedSourceApplication(capturingApp)
+        // Re-check ignored app and sensitive window title after screenshot attribution (D-2).
+        if let sourceApp, sourceApp.processIdentifier != capturingApp?.processIdentifier {
+            if isIgnoredApplication(sourceApp) {
+                changeCount = currentChangeCount
                 adjustPollInterval(success: true)
+                await log.debug("Attributed content from ignored app: \(sourceApp.localizedName ?? "Unknown")")
+                return
+            }
+            if DeckUserDefaults.smartWindowTitleDetection && isSensitiveWindowTitle(for: sourceApp) {
+                changeCount = currentChangeCount
+                adjustPollInterval(success: true)
+                await log.debug("Attributed content from sensitive window title, skipping")
                 return
             }
         }
 
-        let sourceApp = attributedSourceApplication(capturingApp)
-
-        if DeckUserDefaults.cleanTrackingParams {
-            ClipboardLinkCleaner.clean(pasteboard, changeCount: currentChangeCount)
+        let cleanedChangeCount = DeckUserDefaults.cleanTrackingParams
+            ? ClipboardLinkCleaner.cleanedChangeCount(pasteboard, changeCount: currentChangeCount)
+            : nil
+        captureChangeCount = cleanedChangeCount ?? currentChangeCount
+        // The privacy decision applies to the inspected generation and its verified rewrite.
+        guard pasteboard.changeCount == captureChangeCount else {
+            hasPendingCheckForChanges = true
+            adjustPollInterval(success: false)
+            return
         }
 
         guard let item = pasteboard.pasteboardItems?.first, !item.types.isEmpty else {
-            await retryUnpopulatedPasteboard(changeCount: currentChangeCount)
+            await retryUnpopulatedPasteboard(changeCount: captureChangeCount)
             return
         }
 
         let types = item.types.map(\.rawValue)
 
-        // Give immediate accepted-copy feedback before heavier snapshot/parsing/rule/storage work.
-        // All skip cases above have already returned, so this still matches "recorded copy"
-        // semantics while removing the user-visible delay from rich payload processing.
+        guard let snapshot = makePasteboardSnapshot(
+            sourceApp: sourceApp,
+            expectedChangeCount: captureChangeCount
+        ) else {
+            if pasteboard.changeCount != captureChangeCount {
+                hasPendingCheckForChanges = true
+                adjustPollInterval(success: false)
+            } else {
+                changeCount = captureChangeCount
+                adjustPollInterval(success: true)
+            }
+            return
+        }
+
+        // Give immediate accepted-copy feedback after snapshot consistency is verified.
         AppDelegate.shared?.triggerStatusBarPulse()
         if DeckUserDefaults.soundEnabled,
-           localCopyFeedbackChangeCount != pasteboard.changeCount {
+           localCopyFeedbackChangeCount != snapshot.changeCount {
             self.playSound()
         }
         localCopyFeedbackChangeCount = nil
         await log.debug("Available types: \(types)")
-
-        guard let snapshot = makePasteboardSnapshot(sourceApp: sourceApp) else {
-            changeCount = pasteboard.changeCount
-            adjustPollInterval(success: true)
-            return
-        }
 
         // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails off the UI actor.
         let (parsedPayload, representationData) = await Task.detached(priority: .userInitiated) { [snapshot] in
@@ -202,20 +258,16 @@ extension ClipboardService {
             return (payload, representations)
         }.value
 
-        guard pasteboard.changeCount == snapshot.changeCount else {
-            changeCount = snapshot.changeCount
-            hasPendingCheckForChanges = true
-            adjustPollInterval(success: false)
-            return
-        }
-        let trackedChangeCountBeforeProcessing = changeCount
+        guard captureStillActive() else { return }
 
         // Create item once and reuse for rule evaluation and insertion.
         var workingItem = parsedPayload.map { ClipboardItem(parsedPayload: $0, representationData: representationData) }
             ?? makeUnsupportedItem(snapshot: snapshot, fallbackTypes: types)
 
         if workingItem.pasteboardType.isText(),
-           let anchor = IDEAnchorService.shared.captureAnchor(pasteboard: pasteboard, sourceApp: sourceApp) {
+           pasteboard.changeCount == snapshot.changeCount,
+           let anchor = IDEAnchorService.shared.captureAnchor(pasteboard: pasteboard, sourceApp: sourceApp),
+           pasteboard.changeCount == snapshot.changeCount {
             workingItem.sourceAnchor = anchor
         }
 
@@ -270,25 +322,22 @@ extension ClipboardService {
             }
         }
 
-        if DeckUserDefaults.enableLinkPreview, let url = workingItem.url {
-            // Hero images are fetched when a card is shown; while the panel is closed
-            // (or in Low Power Mode) only metadata is prefetched.
-            let includeImage = !ProcessInfo.processInfo.isLowPowerModeEnabled
-                && DeckDataStore.shared.isPanelVisibleOrPresenting
-            LinkMetadataService.shared.prefetch(for: url, includeImage: includeImage)
-        }
+        // Later copies cannot invalidate the immutable snapshot or its privacy check.
+        guard captureStillActive() else { return }
 
-        DeckDataStore.shared.addParsedItemWithRules(workingItem)
-
-        // A newer pasteboard generation may have arrived during async processing.
-        // Preserve any explicit acknowledgment by pause/resume or a Deck write.
-        if changeCount == trackedChangeCountBeforeProcessing {
-            changeCount = snapshot.changeCount
-        }
-        if !isPaused, pasteboard.changeCount != changeCount {
-            hasPendingCheckForChanges = true
-        }
+        dataStore.addParsedItemWithRules(workingItem)
+        acknowledgeCapture()
         adjustPollInterval(success: true)
+    }
+
+    private func isIgnoredApplication(_ app: NSRunningApplication) -> Bool {
+        DeckUserDefaults.ignoredApps.contains { ignored in
+            if let bundleId = ignored.bundleIdentifier,
+               bundleId == app.bundleIdentifier {
+                return true
+            }
+            return ignored.path == app.bundleURL?.path
+        }
     }
 
     private static let lineBreakRemovalBundleIds: Set<String> = [

@@ -155,7 +155,7 @@ final class LinkCardPasteService {
                 await MainActor.run {
                     let pasteboard = NSPasteboard.general
                     guard pasteboard.changeCount == sourceChangeCount else { return }
-                    ClipboardService.shared.paste(item, asPlainText: false)
+                    guard ClipboardService.shared.paste(item, asPlainText: false) else { return }
                     pasteboard.setString(text, forType: urlPasteboardType)
                     let imageChangeCount = pasteboard.changeCount
 

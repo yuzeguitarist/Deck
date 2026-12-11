@@ -1,0 +1,56 @@
+#!/bin/bash
+# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+#
+# Runs the TLA+ model checker (TLC) on every configuration in this folder, or on the named configs.
+# A configuration named *-bug-* enables a deliberate defect and must fail with a property violation.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+VERSION=1.8.0
+SHA256=28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b
+CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
+JAR="$CACHE/tla2tools-$VERSION.jar"
+
+if [ -n "${CI:-}" ]; then
+    WORKERS=auto
+else
+    WORKERS=4
+    renice -n 19 -p $$ > /dev/null
+fi
+
+mkdir -p "$CACHE"
+if [ ! -f "$JAR" ]; then
+    curl -fsSL --retry 3 -o "$JAR.part" \
+        "https://github.com/tlaplus/tlaplus/releases/download/v$VERSION/tla2tools.jar"
+    mv "$JAR.part" "$JAR"
+fi
+echo "$SHA256  $JAR" | shasum -a 256 -c --quiet
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+failed=0
+[ $# -gt 0 ] || set -- *.cfg
+for config in "$@"; do
+    name="$(basename "$config" .cfg)"
+    module="${name%%-*}"
+    log="$WORK/$name.log"
+    started=$SECONDS
+    if java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers "${TLC_WORKERS:-$WORKERS}" -noGenerateSpecTE \
+        -metadir "$WORK/$name" -config "$name.cfg" "$module.tla" > "$log" 2>&1; then
+        verdict=holds
+    elif grep -qE 'is violated|was violated|properties were violated' "$log"; then
+        verdict="violates $(grep -oE '(Invariant|Action property|Temporal property|Property) [A-Za-z0-9_]+|Temporal properties' "$log" | head -1)"
+    else
+        verdict=broken
+    fi
+    expected=holds
+    case "$name" in *-bug-*) expected=violates ;; esac
+    elapsed=$((SECONDS - started))
+    printf '%-46s %s (%ds)\n' "$name" "$verdict" "$elapsed"
+    if [ "$verdict" = broken ] || { [ "$expected" = holds ] && [ "$verdict" != holds ]; } || { [ "$expected" = violates ] && [ "$verdict" = holds ]; }; then
+        echo "--- $name ($module.tla) ---" >&2
+        cat "$log" >&2
+        failed=1
+    fi
+done
+exit "$failed"

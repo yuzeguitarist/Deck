@@ -25,6 +25,13 @@ struct PrivacySettingsView: View {
                 .onChange(of: showDuringScreenShare) { _, newValue in
                     DeckUserDefaults.showDuringScreenShare = newValue
                     MainWindowController.shared.configureWindowSharing()
+                    PreviewWindowController.shared.configureWindowSharing()
+                    PasteQueueHUDController.shared.configureWindowSharing()
+                    CursorAssistantController.shared.configureWindowSharing()
+                    QRCodeWindowController.shared.configureWindowSharing()
+                    OrbitWindowController.shared.configureWindowSharing()
+                    AIChatWindowController.shared.configureWindowSharing()
+                    LANSharingAlertController.shared.configureWindowSharing()
                 }
 
                 SettingsToggleRow(
@@ -79,7 +86,7 @@ struct PrivacySettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("分析数据", comment: "Settings section: Analytics data"),
-                footer: NSLocalizedString("包含过去 24 小时的内存用量、警告和错误日志、版本、语言和时区，以及电脑名称和随机标识符。", comment: "Footer of the analytics data setting: what the daily report contains.")
+                footer: NSLocalizedString("包含过去 24 小时的内存用量、脱敏后的警告和错误日志、版本、语言、时区及随机标识符。", comment: "Footer of the analytics data setting: what the daily report contains.")
             ) {
                 SettingsToggleRow(
                     title: NSLocalizedString("共享分析数据", comment: "Upload analytics data"),

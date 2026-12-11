@@ -1,4 +1,4 @@
-# 
+# Tutela
 
 ### New
 
@@ -19,6 +19,14 @@
 - **Updates behind a VPN**  
   Deck finds updates even when its update server can't be reached, for example from behind some VPNs.
 
+- **Safer updates and plugins**  
+  Deck verifies updates before installing them and runs script plugins in a macOS sandbox.
+
+### Changed
+
+- **LAN Sharing requires Deck 1.4.8 on both Macs**  
+  Update both Macs before sharing. Pair nearby devices again so the new protocol can verify their identities and protect transfers.
+
 ### Fixed
 
 - **Energy use after closing the panel**  
@@ -29,3 +37,12 @@
 
 - **AI memory**  
   Fixes an issue where saved memories and work notes might be lost when Deck couldn’t access the keychain.
+
+- **Templates and backup recovery**  
+  Deck upgrades existing templates for Security Mode and preserves the previous database and attachments when restoring a backup.
+
+- **Clipboard privacy and recording**  
+  Privacy filters apply to the correct copy, and a later copy no longer discards an item that Deck has already captured.
+
+- **Orbit actions in Security Mode**  
+  Orbit requires authentication to access protected history. A request that has expired cannot start a deletion or clipboard write. If an older Orbit version hides a card after a timeout, refresh Orbit or check the item in Deck.

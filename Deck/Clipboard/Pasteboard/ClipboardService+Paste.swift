@@ -238,7 +238,6 @@ extension ClipboardService {
             NSSound.beep()
             return false
         }
-        DeckDataStore.shared.recordPaste(item)
 
         var restoreSnapshot: [PasteboardRestoreSnapshotItem]?
         func beginWrite() {
@@ -370,6 +369,8 @@ extension ClipboardService {
             lastPastedItem = item
             lastPastedAsText = recognizedText != nil
             lastPastedChangeCount = pasteboard.changeCount
+            // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
+            DeckDataStore.shared.recordPaste(item)
             if item.isTemporary && item.tagId != DeckTag.importantTagId {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     DeckDataStore.shared.deleteItem(item)
@@ -527,8 +528,31 @@ extension ClipboardService {
         }
     }
 
+    /// Writes `text` to the configured pasteboard transactionally: captures a size-bounded snapshot
+    /// respecting Universal Clipboard quarantine and restores it if `setString` fails.
+    func writeStringTransactionally(_ text: String) -> Bool {
+        let pasteboard = self.pasteboard
+        let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) {
+            return true
+        }
+        if !restoreSnapshot.isEmpty, !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
+            log.error("Transformed paste failed and pasteboard snapshot restore failed")
+        }
+        return false
+    }
+
     func simulatePaste(item: ClipboardItem? = nil, targetApplication: NSRunningApplication? = nil) {
         guard AXIsProcessTrusted() else { return }
+        if let targetApplication {
+            guard !targetApplication.isTerminated,
+                  targetApplication.isActive,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApplication.processIdentifier else {
+                NSSound.beep()
+                return
+            }
+        }
         
         let shortcut = simulatedPasteShortcut(
             for: item ?? lastPastedItem,
@@ -537,17 +561,36 @@ extension ClipboardService {
         let source = CGEventSource(stateID: .combinedSessionState)
 
         guard let source else {
+            if let targetApplication,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                NSSound.beep()
+                return
+            }
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
+            if let targetApplication,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+                NSSound.beep()
+                return
+            }
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
 
         keyDown.flags = shortcut.eventFlags
         keyUp.flags = shortcut.eventFlags
+
+        // Final focus check immediately before posting Cmd+V to minimize focus-stealing race windows (CL-02).
+        if let targetApplication,
+           targetApplication.isTerminated
+            || !targetApplication.isActive
+            || NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
+            NSSound.beep()
+            return
+        }
 
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)

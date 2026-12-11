@@ -7,23 +7,40 @@
 import AppKit
 import Foundation
 import Network
+import Security
+import os.lock
 
 @Observable
 final class OrbitCLIBridgeService {
     static let shared = OrbitCLIBridgeService()
 
     private static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
+    private static let orbitTeamIdentifier = "9A3Z3BZGG8"
     private static let port: NWEndpoint.Port = 53129
     private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 10 * 1024 * 1024
     private static let maxResponseBytes = 20 * 1024 * 1024
     private static let rateLimiter = OrbitCLIRateLimiter(maxRequests: 60, per: 1.0)
+    private static var inFlightAuthTask: Task<Bool, Never>?
+    private static var mutationRetryGrant: OrbitMutationRetryGrant?
+    private nonisolated static let mutationAuthGeneration = OSAllocatedUnfairLock(initialState: UUID())
+    private static var mutationAuthState = (
+        DeckUserDefaults.securityModeEnabled,
+        DeckUserDefaults.authEveryTime,
+        SecurityService.authenticationResetGeneration
+    )
+
+    private nonisolated static var mutationAuthorization: (orbit: UUID, session: UInt64) {
+        (mutationAuthGeneration.withLock { $0 }, SecurityService.authenticationResetGeneration)
+    }
 
     @ObservationIgnored
     private let ioQueue = DispatchQueue(label: "deck.orbit.bridge", qos: .utility)
 
     @ObservationIgnored
     private var orbitApplicationsObservation: NSKeyValueObservation?
+    @ObservationIgnored
+    private var authSettingsObserver: NSObjectProtocol?
     @ObservationIgnored
     private var listener: NWListener?
     @ObservationIgnored
@@ -41,25 +58,59 @@ final class OrbitCLIBridgeService {
                 self?.updateListenerForOrbit()
             }
         }
+        authSettingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                Self.refreshMutationAuthState()
+            }
+        }
         updateListenerForOrbit()
     }
 
     func stopMonitoringOrbit() {
         orbitApplicationsObservation?.invalidate()
         orbitApplicationsObservation = nil
+        if let authSettingsObserver {
+            NotificationCenter.default.removeObserver(authSettingsObserver)
+            self.authSettingsObserver = nil
+        }
         stop()
     }
 
     private func updateListenerForOrbit() {
         guard orbitApplicationsObservation != nil else { return }
-        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains {
-            $0.bundleIdentifier == Self.orbitBundleIdentifier && !$0.isTerminated
+        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains { app in
+            guard app.bundleIdentifier == Self.orbitBundleIdentifier, !app.isTerminated else { return false }
+            return Self.isTrustedOrbitApplication(app)
         }
         if isOrbitRunning {
             start()
         } else {
             stop()
         }
+    }
+
+    private static func isTrustedOrbitApplication(_ app: NSRunningApplication) -> Bool {
+        #if DEBUG
+        return true
+        #else
+        var code: SecCode?
+        let attrs: [CFString: Any] = [kSecGuestAttributePid: app.processIdentifier]
+        guard SecCodeCopyGuestWithAttributes(nil, attrs as CFDictionary, SecCSFlags(), &code) == errSecSuccess,
+              let code else {
+            return false
+        }
+        var requirement: SecRequirement?
+        let reqString = "anchor apple generic and identifier \"\(orbitBundleIdentifier)\" and certificate leaf[subject.OU] = \"\(orbitTeamIdentifier)\""
+        guard SecRequirementCreateWithString(reqString as CFString, SecCSFlags(), &requirement) == errSecSuccess,
+              let requirement else {
+            return false
+        }
+        return SecCodeCheckValidity(code, SecCSFlags(), requirement) == errSecSuccess
+        #endif
     }
 
     private func start() {
@@ -92,6 +143,23 @@ final class OrbitCLIBridgeService {
             connection.cancel()
         }
         activeConnections.removeAll()
+        Self.resetMutationAuthorization()
+    }
+
+    private static func refreshMutationAuthState() {
+        let state = (
+            DeckUserDefaults.securityModeEnabled,
+            DeckUserDefaults.authEveryTime,
+            SecurityService.authenticationResetGeneration
+        )
+        guard state != mutationAuthState else { return }
+        mutationAuthState = state
+        resetMutationAuthorization()
+    }
+
+    private static func resetMutationAuthorization() {
+        mutationRetryGrant = nil
+        mutationAuthGeneration.withLock { $0 = UUID() }
     }
 
     private nonisolated static func makeNewConnectionHandler(
@@ -99,12 +167,13 @@ final class OrbitCLIBridgeService {
         listener: NWListener
     ) -> @Sendable (NWConnection) -> Void {
         { [weak service, weak listener] connection in
+            let lifetime = OrbitRequestLifetime(acceptedAt: .now)
             Task { @MainActor in
                 guard let service, let listener, service.listener === listener else {
                     connection.cancel()
                     return
                 }
-                service.handleConnection(connection)
+                service.handleConnection(connection, lifetime: lifetime)
             }
         }
     }
@@ -138,7 +207,7 @@ final class OrbitCLIBridgeService {
         }
     }
 
-    private func handleConnection(_ connection: NWConnection) {
+    private func handleConnection(_ connection: NWConnection, lifetime: OrbitRequestLifetime) {
         guard case let .hostPort(host, _) = connection.endpoint,
               Self.isLoopbackHost(host) else {
             connection.cancel()
@@ -149,12 +218,13 @@ final class OrbitCLIBridgeService {
         let handler = OrbitCLIBridgeConnection(
             connection: connection,
             queue: ioQueue,
+            lifetime: lifetime,
             maxHeaderBytes: Self.maxHeaderBytes,
             maxBodyBytes: Self.maxBodyBytes,
             requestHandler: { [weak self] request, respond in
                 Task { @MainActor in
                     guard self?.activeConnections[connectionId] != nil else { return }
-                    Self.handleRequest(request, respond: respond)
+                    Self.handleRequest(request, lifetime: lifetime, respond: respond)
                 }
             },
             onFinish: { [weak self] in
@@ -218,6 +288,22 @@ nonisolated private struct OrbitCLIBridgeResponse: Sendable {
         OrbitCLIBridgeResponse(
             statusCode: 401,
             reason: "Unauthorized",
+            headers: [
+                "Content-Type": "text/plain; charset=utf-8",
+                "WWW-Authenticate": #"OrbitToken realm="Deck""#
+            ],
+            body: Data(message.utf8)
+        )
+    }
+
+    static func expiredMutation() -> OrbitCLIBridgeResponse {
+        forbidden("Orbit's request expired. Retry the action after authenticating in Deck.")
+    }
+
+    static func forbidden(_ message: String) -> OrbitCLIBridgeResponse {
+        OrbitCLIBridgeResponse(
+            statusCode: 403,
+            reason: "Forbidden",
             headers: ["Content-Type": "text/plain; charset=utf-8"],
             body: Data(message.utf8)
         )
@@ -305,6 +391,7 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
 
     private let connection: NWConnection
     private let queue: DispatchQueue
+    private let lifetime: OrbitRequestLifetime
     private let maxHeaderBytes: Int
     private let maxBodyBytes: Int
     private let requestHandler: @Sendable (OrbitCLIBridgeRequest, @escaping @Sendable (OrbitCLIBridgeResponse) -> Void) -> Void
@@ -316,6 +403,7 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
     init(
         connection: NWConnection,
         queue: DispatchQueue,
+        lifetime: OrbitRequestLifetime,
         maxHeaderBytes: Int,
         maxBodyBytes: Int,
         requestHandler: @escaping @Sendable (OrbitCLIBridgeRequest, @escaping @Sendable (OrbitCLIBridgeResponse) -> Void) -> Void,
@@ -323,6 +411,7 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
     ) {
         self.connection = connection
         self.queue = queue
+        self.lifetime = lifetime
         self.maxHeaderBytes = maxHeaderBytes
         self.maxBodyBytes = maxBodyBytes
         self.requestHandler = requestHandler
@@ -330,11 +419,20 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
     }
 
     func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.finish()
+            default:
+                break
+            }
+        }
         connection.start(queue: queue)
         receive()
     }
 
     func cancel() {
+        lifetime.close()
         connection.cancel()
     }
 
@@ -360,6 +458,11 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
                     receive()
                 }
             case .request(let request):
+                if isComplete {
+                    lifetime.close()
+                } else if request.method.uppercased() == "POST" {
+                    observePeerWhileHandlingRequest()
+                }
                 requestHandler(request) { [weak self] response in
                     guard let self else { return }
                     self.queue.async { [weak self] in
@@ -369,6 +472,14 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
             case .invalid(let response):
                 sendResponse(response)
             }
+        }
+    }
+
+    private func observePeerWhileHandlingRequest() {
+        // Keep a receive pending after parsing so an abandoned POST invalidates its write permission.
+        // This bridge handles one HTTP request per connection.
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, _, _ in
+            self?.lifetime.close()
         }
     }
 
@@ -476,11 +587,12 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
     }
 
     private func sendResponse(_ response: OrbitCLIBridgeResponse) {
-        guard !hasResponded else { return }
+        guard !didFinish, !hasResponded else { return }
         hasResponded = true
 
         let headerLines = [
             "HTTP/1.1 \(response.statusCode) \(response.reason)",
+            "Connection: close",
             "Content-Length: \(response.body.count)"
         ] + response.headers.map { "\($0): \($1)" } + ["", ""]
 
@@ -495,6 +607,7 @@ nonisolated private final class OrbitCLIBridgeConnection: @unchecked Sendable {
     private func finish() {
         guard !didFinish else { return }
         didFinish = true
+        lifetime.close()
         connection.cancel()
         onFinish?()
     }
@@ -535,8 +648,81 @@ private struct OrbitCopyRequest: Codable {
 }
 
 private extension OrbitCLIBridgeService {
+    /// Enforces Security Mode authentication for Orbit history/mutation routes (CLI-01).
+    /// Deduplicates concurrent auth prompts while each mutation checks its own request lifetime.
+    private static func requireOrbitAccess() async -> Bool {
+        guard DeckUserDefaults.securityModeEnabled else { return true }
+        if SecurityService.shared.isRecentlyAuthenticated { return true }
+        let generation = SecurityService.authenticationResetGeneration
+        let task: Task<Bool, Never>
+        if let existing = inFlightAuthTask {
+            task = existing
+        } else {
+            task = Task { @MainActor in
+                defer { inFlightAuthTask = nil }
+                guard generation == SecurityService.authenticationResetGeneration else { return false }
+                let approved = await SecurityService.shared.authenticate(
+                    reason: NSLocalizedString(
+                        "验证身份以允许 Orbit 访问剪贴板历史",
+                        comment: "Orbit bridge authentication reason"
+                    )
+                )
+                return approved && generation == SecurityService.authenticationResetGeneration
+            }
+            inFlightAuthTask = task
+        }
+        let approved = await task.value
+        return approved && generation == SecurityService.authenticationResetGeneration
+    }
+
+    private static func authorizeOrbitMutation(
+        _ action: OrbitMutationRetryGrant.Action,
+        lifetime: OrbitRequestLifetime,
+        respond: @escaping @Sendable (OrbitCLIBridgeResponse) -> Void
+    ) async -> (orbit: UUID, session: UInt64)? {
+        guard lifetime.isOpen() else {
+            respond(.expiredMutation())
+            return nil
+        }
+
+        refreshMutationAuthState()
+        let generation = mutationAuthorization
+        let requiresFreshAuth = DeckUserDefaults.securityModeEnabled && DeckUserDefaults.authEveryTime
+        if requiresFreshAuth {
+            if mutationRetryGrant?.consume(for: action, request: lifetime) == true {
+                mutationRetryGrant = nil
+                return generation
+            }
+            // Only the mutation that started a fresh prompt can earn permission to retry.
+            guard inFlightAuthTask == nil else {
+                respond(.forbidden("Complete authentication in Deck, then retry the action in Orbit."))
+                return nil
+            }
+            mutationRetryGrant = nil
+        }
+
+        guard await requireOrbitAccess() else {
+            respond(.unauthorized("Authentication required"))
+            return nil
+        }
+        refreshMutationAuthState()
+        guard generation == mutationAuthorization else {
+            respond(.expiredMutation())
+            return nil
+        }
+        guard lifetime.isOpen() else {
+            if requiresFreshAuth {
+                mutationRetryGrant = OrbitMutationRetryGrant(for: action, expiredRequest: lifetime)
+            }
+            respond(.expiredMutation())
+            return nil
+        }
+        return generation
+    }
+
     static func handleRequest(
         _ request: OrbitCLIBridgeRequest,
+        lifetime: OrbitRequestLifetime,
         respond: @escaping @Sendable (OrbitCLIBridgeResponse) -> Void
     ) {
         guard OrbitBridgeAuth.authorize(headers: request.headers) else {
@@ -560,6 +746,10 @@ private extension OrbitCLIBridgeService {
                 let limit = request.query["limit"].flatMap { Int($0) } ?? 9
                 let clamped = max(1, min(limit, 50))
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     let items = await DeckDataStore.shared.fetchRecentItems(limit: clamped, types: [])
                     let summaries = items.map { summarize(item: $0) }
                     respondJSON(summaries, respond: respond)
@@ -575,6 +765,10 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard await requireOrbitAccess() else {
+                        respond(.unauthorized("Authentication required"))
+                        return
+                    }
                     guard let item = await DeckDataStore.shared.fetchItem(uniqueId: trimmed, loadFullData: true) else {
                         respond(.badRequest("Item not found"))
                         return
@@ -594,8 +788,26 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard let generation = await authorizeOrbitMutation(.delete(ids), lifetime: lifetime, respond: respond) else {
+                        return
+                    }
+                    let canBeginDeletion: @Sendable () -> Bool = {
+                        lifetime.isOpen() && generation == Self.mutationAuthorization
+                    }
                     for id in ids {
-                        _ = await DeckDataStore.shared.deleteItemByUniqueId(id)
+                        refreshMutationAuthState()
+                        guard canBeginDeletion() else {
+                            respond(.expiredMutation())
+                            return
+                        }
+                        let deleted = await DeckDataStore.shared.deleteItemByUniqueId(
+                            id,
+                            canBeginDeletion: canBeginDeletion
+                        )
+                        if !deleted, !canBeginDeletion() {
+                            respond(.expiredMutation())
+                            return
+                        }
                     }
                     respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
                 }
@@ -610,13 +822,19 @@ private extension OrbitCLIBridgeService {
                     return
                 }
                 Task {
+                    guard let generation = await authorizeOrbitMutation(.copy(trimmed), lifetime: lifetime, respond: respond) else {
+                        return
+                    }
                     guard let item = await DeckDataStore.shared.fetchItem(uniqueId: trimmed, loadFullData: true) else {
                         respond(.badRequest("Item not found"))
                         return
                     }
-                    await MainActor.run {
-                        _ = ClipboardService.shared.paste(item, asPlainText: false)
+                    refreshMutationAuthState()
+                    guard lifetime.isOpen(), generation == mutationAuthorization else {
+                        respond(.expiredMutation())
+                        return
                     }
+                    _ = ClipboardService.shared.paste(item, asPlainText: false)
                     respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
                 }
             default:

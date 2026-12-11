@@ -100,14 +100,14 @@ struct TemplateItem: Identifiable, Equatable, Codable {
         )
     }
 
-    /// For the persisted index (excludes data / previewData)
-    func toIndex() -> TemplateItemIndex {
+    /// For the persisted index (excludes data / previewData, and omits plaintext searchText in Security Mode, D09)
+    func toIndex(redactSearchText: Bool = DeckUserDefaults.securityModeEnabled) -> TemplateItemIndex {
         TemplateItemIndex(
             id: id,
             libraryId: libraryId,
             uniqueId: uniqueId,
             pasteboardTypeRaw: pasteboardTypeRaw,
-            searchText: searchText,
+            searchText: redactSearchText ? "" : searchText,
             contentLength: contentLength,
             itemTypeRaw: itemTypeRaw,
             addedAt: addedAt,
@@ -116,14 +116,14 @@ struct TemplateItem: Identifiable, Equatable, Codable {
     }
 
     /// Restores from the disk payload plus the index
-    init(index: TemplateItemIndex, data: Data, previewData: Data?) {
+    init(index: TemplateItemIndex, data: Data, previewData: Data?, searchText: String? = nil) {
         self.id = index.id
         self.libraryId = index.libraryId
         self.uniqueId = index.uniqueId
         self.pasteboardTypeRaw = index.pasteboardTypeRaw
         self.data = data
         self.previewData = previewData
-        self.searchText = index.searchText
+        self.searchText = searchText ?? index.searchText
         self.contentLength = index.contentLength
         self.itemTypeRaw = index.itemTypeRaw
         self.addedAt = index.addedAt

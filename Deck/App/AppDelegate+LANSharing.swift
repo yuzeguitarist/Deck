@@ -18,9 +18,9 @@ extension AppDelegate {
             }
         }
 
-        // Receiver side: show the TOTP code.
-        multipeerService.onCodeRequired = { code in
-            log.info("TOTP code generated: \(code)")
+        // Receiver side: show the one-time pairing verification code (never log plaintext code, N18).
+        multipeerService.onCodeRequired = { _ in
+            log.info("LAN pairing verification code generated")
             LANSharingAlertController.shared.showTOTPDisplay()
         }
 
@@ -87,6 +87,9 @@ extension AppDelegate {
                     completion(false)
                 }
             )
+        }
+        directConnectService.onReceiveConfirmationCanceled = {
+            LANSharingAlertController.shared.dismissPendingReceive()
         }
 
         directConnectService.onConnectionStateChanged = { peer, isConnected in

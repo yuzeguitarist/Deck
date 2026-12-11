@@ -305,8 +305,10 @@ extension ClipItemCardView {
             return
         }
 
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(transformed, forType: .string)
+        guard ClipboardService.shared.writeStringTransactionally(transformed) else {
+            vm.pasteItem(item)
+            return
+        }
 
         MainWindowController.shared.returnToPreviousApp {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -348,8 +350,10 @@ extension ClipItemCardView {
                 return
             }
 
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(output, forType: .string)
+            guard ClipboardService.shared.writeStringTransactionally(output) else {
+                vm.pasteItem(item)
+                return
+            }
 
             MainWindowController.shared.returnToPreviousApp {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {

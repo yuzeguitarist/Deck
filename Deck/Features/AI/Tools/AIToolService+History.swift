@@ -148,11 +148,16 @@ extension AIToolService {
     func executeSaveTemplate(_ call: AIToolCall) async -> AIToolExecutionResult {
         guard let text = await subject(of: call) else { return failed(call, "Give a text, or the item_id of a clip.") }
         guard await mayRun(call, risk: .changes) else { return denied(call) }
+        guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
+            return failed(call, "Security Mode encryption migration is in progress; please try again shortly.")
+        }
         let service = TemplateLibraryService.shared
         let name = self.text("library", in: call)
         let library = name.map { service.getLibrary(byName: $0) ?? service.createLibrary(name: $0) } ?? service.libraries.first
             ?? service.createLibrary(name: NSLocalizedString("模版", comment: "AI tool: name of the template library that is created when there is none"))
-        service.addTextItem(text, to: library)
+        guard service.addTextItem(text, to: library) else {
+            return failed(call, "Template could not be saved right now; please try again.")
+        }
         return succeeded(call, ["library": .string(library.name)])
     }
 }

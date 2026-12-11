@@ -10,6 +10,7 @@ struct GetClipboardCount: AppIntent {
     var itemType: ClipboardTypeOption?
     
     func perform() async throws -> some ReturnsValue<Int> {
+        try await AppIntentSecurityGate.requireAccess()
         let count = await DeckDataStore.shared.getCount(typeFilter: itemType?.toItemTypes())
         return .result(value: count)
     }

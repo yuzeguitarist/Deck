@@ -44,22 +44,38 @@ final class DirectConnectService {
     private let maxBufferSize = 64 * 1024 * 1024   // Per-connection buffer cap 64 MB
     let inlinePayloadThresholdBytes = 512 * 1024  // Switch to streaming above 512 KB
     let streamChunkSizeBytes = 256 * 1024         // chunk 256KB to reduce per-chunk callback overhead during large transfers
-    let directProtocolVersion = 1
-    let minimumSupportedDirectProtocolVersion = 1
+    let directProtocolVersion = LANProtocolV3.directConnectProtocolVersion
+    let minimumSupportedDirectProtocolVersion = LANProtocolV3.directConnectMinimumSupportedVersion
 
     let bufferStore: ReceiveBufferStore
     nonisolated let streamStore: StreamStore
-    let activeConnectionRegistry: ActiveConnectionRegistry
+    nonisolated let activeConnectionRegistry: ActiveConnectionRegistry
+    @ObservationIgnored private var idleStreamSweepTimer: DispatchSourceTimer?
 
-    // Auth state (secure mode only)
+    struct PendingServerHandshake {
+        let sessionId: Data
+        let serverNonce: Data
+    }
+
+    struct PendingClientHandshake {
+        let sessionId: Data
+        let serverNonce: Data
+        let clientNonce: Data
+    }
+
+    // Strict per-connection role and v3 mutual PSK authentication state (N04).
+    var connectionRoles: [String: LANProtocolV3.DirectConnectRole] = [:]
     var authenticatedConnections: Set<String> = []
-    var pendingChallenges: [String: Data] = [:]  // IP -> challenge
-    var pendingAuthSuccess: Set<String> = []
+    var sessionKeysByIP: [String: LANProtocolV3.DirectSessionKeys] = [:]
+    var pendingServerHandshakes: [String: PendingServerHandshake] = [:]
+    var pendingClientHandshakes: [String: PendingClientHandshake] = [:]
+    @ObservationIgnored private var securityModeObserver: NSObjectProtocol?
 
     var onDataReceived: ((ClipboardItem, ManualPeer) -> Void)?
     var onConnectionStateChanged: ((ManualPeer, Bool) -> Void)?
     /// In non-secure mode, data was received and needs user confirmation (like AirDrop).
     var onReceiveConfirmationNeeded: ((PendingReceive, @escaping (Bool) -> Void) -> Void)?
+    var onReceiveConfirmationCanceled: (() -> Void)?
 
     // Cached physical interface (avoids blocking the main thread)
     var cachedPhysicalInterface: NWInterface?
@@ -79,6 +95,52 @@ final class DirectConnectService {
         streamStore = StreamStore()
         activeConnectionRegistry = ActiveConnectionRegistry()
         lastKnownGoodPortByIP = Self.loadPersistedPortHints()
+        securityModeObserver = NotificationCenter.default.addObserver(
+            forName: .deckSecurityModeDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.disconnectAllForSecurityModeChange()
+            }
+        }
+    }
+
+    /// Drops every active TCP connection immediately when Security Mode toggles so no pre-existing
+    /// plaintext session can survive after Security Mode is enabled (N05).
+    private func disconnectAllForSecurityModeChange() {
+        onReceiveConfirmationCanceled?()
+        guard !connections.isEmpty || !authenticatedConnections.isEmpty else { return }
+        log.info("DirectConnect: Security Mode changed; disconnecting active connections to renegotiate")
+        for (_, connection) in connections {
+            connection.cancel()
+        }
+        connections.removeAll()
+        bufferStore.clearAll()
+        streamStore.clearAll()
+        activeConnectionRegistry.clearAll()
+        connectionIdentifiers.removeAll()
+        connectionOutboundStartedAt.removeAll()
+        outboundConnectEpoch = outboundConnectEpoch.mapValues { $0 &+ 1 }
+        connectionRoles.removeAll()
+        authenticatedConnections.removeAll()
+        sessionKeysByIP.removeAll()
+        pendingServerHandshakes.removeAll()
+        pendingClientHandshakes.removeAll()
+
+        for i in manualPeers.indices {
+            if manualPeers[i].isConnected {
+                manualPeers[i].isConnected = false
+                onConnectionStateChanged?(manualPeers[i], false)
+            }
+        }
+        saveManualPeers()
+
+        if isListening {
+            for peer in manualPeers {
+                connectToPeer(peer)
+            }
+        }
     }
 
     func currentAppVersionString() -> String {
@@ -148,6 +210,7 @@ final class DirectConnectService {
             listener.newConnectionHandler = Self.makeNewConnectionHandler(for: self)
 
             listener.start(queue: ioQueue)
+            startIdleStreamSweepTimer()
             isListening = true
             await log.info("DirectConnect: Started listening on port \(boundPort)")
 
@@ -236,6 +299,8 @@ final class DirectConnectService {
 
 
     func stop() {
+        onReceiveConfirmationCanceled?()
+        stopIdleStreamSweepTimer()
         listener?.cancel()
         listener = nil
         listeningPort = nil
@@ -249,10 +314,12 @@ final class DirectConnectService {
         activeConnectionRegistry.clearAll()
         connectionIdentifiers.removeAll()
         connectionOutboundStartedAt.removeAll()
-        outboundConnectEpoch.removeAll()
+        outboundConnectEpoch = outboundConnectEpoch.mapValues { $0 &+ 1 }
+        connectionRoles.removeAll()
         authenticatedConnections.removeAll()
-        pendingChallenges.removeAll()
-        pendingAuthSuccess.removeAll()
+        sessionKeysByIP.removeAll()
+        pendingServerHandshakes.removeAll()
+        pendingClientHandshakes.removeAll()
 
         for i in manualPeers.indices {
             manualPeers[i].isConnected = false
@@ -324,9 +391,11 @@ final class DirectConnectService {
         activeConnectionRegistry.remove(for: ipAddress)
         connectionIdentifiers.removeValue(forKey: ipAddress)
         connectionOutboundStartedAt.removeValue(forKey: ipAddress)
+        connectionRoles.removeValue(forKey: ipAddress)
         authenticatedConnections.remove(ipAddress)
-        pendingChallenges.removeValue(forKey: ipAddress)
-        pendingAuthSuccess.remove(ipAddress)
+        sessionKeysByIP.removeValue(forKey: ipAddress)
+        pendingServerHandshakes.removeValue(forKey: ipAddress)
+        pendingClientHandshakes.removeValue(forKey: ipAddress)
     }
 
     private func attemptConnection(to peer: ManualPeer, ports: [NWEndpoint.Port], index: Int) {
@@ -356,10 +425,21 @@ final class DirectConnectService {
 
         let connectionId = ObjectIdentifier(connection)
         connectionIdentifiers[peer.ipAddress] = connectionId
+        connectionRoles[peer.ipAddress] = .client
         connections[peer.ipAddress] = connection
         connectionOutboundStartedAt[peer.ipAddress] = Date()
 
-        activeConnectionRegistry.set(id: connectionId, for: peer.ipAddress)
+        activeConnectionRegistry.set(
+            ActiveConnectionContext(
+                connectionId: connectionId,
+                role: .client,
+                isSecurityModeEnabled: isSecurityModeEnabled,
+                isAuthenticated: false,
+                sessionKeys: nil,
+                peerDisplayName: peer.displayName
+            ),
+            for: peer.ipAddress
+        )
 
         connection.stateUpdateHandler = Self.makeOutboundConnectionStateHandler(
             for: self,
@@ -399,7 +479,7 @@ final class DirectConnectService {
         let ipAddress = "\(host)"
         log.info("DirectConnect: Incoming connection from \(ipAddress)")
 
-        guard manualPeers.contains(where: { $0.ipAddress == ipAddress }) else {
+        guard let matchedPeer = manualPeers.first(where: { $0.ipAddress == ipAddress }) else {
             log.warn("DirectConnect: Rejected unknown connection from \(ipAddress)")
             connection.cancel()
             return
@@ -408,9 +488,11 @@ final class DirectConnectService {
         if let existing = connections[ipAddress] {
             existing.cancel()
             connections.removeValue(forKey: ipAddress)
+            connectionRoles.removeValue(forKey: ipAddress)
             authenticatedConnections.remove(ipAddress)
-            pendingChallenges.removeValue(forKey: ipAddress)
-            pendingAuthSuccess.remove(ipAddress)
+            sessionKeysByIP.removeValue(forKey: ipAddress)
+            pendingServerHandshakes.removeValue(forKey: ipAddress)
+            pendingClientHandshakes.removeValue(forKey: ipAddress)
         }
         bufferStore.clear(for: ipAddress)
         streamStore.clear(ipAddress: ipAddress)
@@ -428,21 +510,55 @@ final class DirectConnectService {
 
         connections[ipAddress] = connection
         connectionIdentifiers[ipAddress] = connectionId
-        activeConnectionRegistry.set(id: connectionId, for: ipAddress)
+        connectionRoles[ipAddress] = .server
+        activeConnectionRegistry.set(
+            ActiveConnectionContext(
+                connectionId: connectionId,
+                role: .server,
+                isSecurityModeEnabled: isSecurityModeEnabled,
+                isAuthenticated: false,
+                sessionKeys: nil,
+                peerDisplayName: matchedPeer.displayName
+            ),
+            for: ipAddress
+        )
         connection.start(queue: ioQueue)
 
-        // Secure mode: send a challenge to authenticate
-        // Non-secure mode: mark as connected directly
+        // Secure mode: server initiates v3 mutual PSK handshake.
+        // Non-secure mode: mark as connected directly (confirmation still required on every receive).
         if isSecurityModeEnabled {
             sendChallenge(to: connection, ipAddress: ipAddress)
         } else {
-            markAsConnected(ipAddress)
+            markAsConnected(ipAddress, sessionKeys: nil)
         }
     }
 
-    /// Marks the connection as established (called in non-secure mode or after successful authentication).
-    private func markAsConnected(_ ipAddress: String) {
+    /// Marks the connection as established (called in non-secure mode or after successful v3 mutual authentication).
+    func markAsConnected(_ ipAddress: String, sessionKeys: LANProtocolV3.DirectSessionKeys?) {
         authenticatedConnections.insert(ipAddress)
+        if let sessionKeys {
+            sessionKeysByIP[ipAddress] = sessionKeys
+        } else {
+            sessionKeysByIP.removeValue(forKey: ipAddress)
+        }
+        if let connectionId = connectionIdentifiers[ipAddress],
+           let role = connectionRoles[ipAddress] {
+            let peerName = manualPeers.first(where: { $0.ipAddress == ipAddress })?.displayName ?? ipAddress
+            let needsDrain = activeConnectionRegistry.promoteToAuthenticated(
+                ActiveConnectionContext(
+                    connectionId: connectionId,
+                    role: role,
+                    isSecurityModeEnabled: isSecurityModeEnabled,
+                    isAuthenticated: true,
+                    sessionKeys: sessionKeys,
+                    peerDisplayName: peerName
+                ),
+                for: ipAddress
+            )
+            if needsDrain {
+                Self.schedulePreAuthDrain(service: self, ipAddress: ipAddress, connectionId: connectionId)
+            }
+        }
         if let index = manualPeers.firstIndex(where: { $0.ipAddress == ipAddress }) {
             manualPeers[index].isConnected = true
             manualPeers[index].lastSeen = Date()
@@ -478,12 +594,12 @@ final class DirectConnectService {
                 setupReceive(on: connection, from: ipAddress, connectionId: connectionId)
             }
 
-            // Secure mode: wait for the server's challenge
-            // Non-secure mode: mark as connected directly
+            // Secure mode: wait for the server's v3 challenge (client) or response (server).
+            // Non-secure mode: mark as connected directly.
             if isSecurityModeEnabled {
-                log.info("DirectConnect: TCP ready to \(ipAddress), awaiting authentication")
+                log.info("DirectConnect: TCP ready to \(ipAddress), awaiting v3 mutual authentication")
             } else {
-                markAsConnected(ipAddress)
+                markAsConnected(ipAddress, sessionKeys: nil)
             }
 
         case .failed(let error):
@@ -494,9 +610,11 @@ final class DirectConnectService {
             activeConnectionRegistry.remove(for: ipAddress)
             connectionIdentifiers.removeValue(forKey: ipAddress)
             connectionOutboundStartedAt.removeValue(forKey: ipAddress)
+            connectionRoles.removeValue(forKey: ipAddress)
             authenticatedConnections.remove(ipAddress)
-            pendingChallenges.removeValue(forKey: ipAddress)
-            pendingAuthSuccess.remove(ipAddress)
+            sessionKeysByIP.removeValue(forKey: ipAddress)
+            pendingServerHandshakes.removeValue(forKey: ipAddress)
+            pendingClientHandshakes.removeValue(forKey: ipAddress)
             log.warn("DirectConnect: Connection failed to \(ipAddress): \(error)")
 
         case .cancelled:
@@ -507,9 +625,11 @@ final class DirectConnectService {
             activeConnectionRegistry.remove(for: ipAddress)
             connectionIdentifiers.removeValue(forKey: ipAddress)
             connectionOutboundStartedAt.removeValue(forKey: ipAddress)
+            connectionRoles.removeValue(forKey: ipAddress)
             authenticatedConnections.remove(ipAddress)
-            pendingChallenges.removeValue(forKey: ipAddress)
-            pendingAuthSuccess.remove(ipAddress)
+            sessionKeysByIP.removeValue(forKey: ipAddress)
+            pendingServerHandshakes.removeValue(forKey: ipAddress)
+            pendingClientHandshakes.removeValue(forKey: ipAddress)
 
         default:
             break
@@ -569,6 +689,42 @@ final class DirectConnectService {
 
             if !isComplete {
                 self.setupReceive(on: connection, from: capturedIP, connectionId: connectionId)
+            }
+        }
+    }
+
+    private func startIdleStreamSweepTimer() {
+        stopIdleStreamSweepTimer()
+        idleStreamSweepTimer = Self.makeIdleStreamSweepTimer(streamStore: streamStore, queue: ioQueue)
+    }
+
+    private func stopIdleStreamSweepTimer() {
+        idleStreamSweepTimer?.cancel()
+        idleStreamSweepTimer = nil
+    }
+
+    private nonisolated static func makeIdleStreamSweepTimer(
+        streamStore: StreamStore,
+        queue: DispatchQueue
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30), leeway: .seconds(5))
+        timer.setEventHandler {
+            streamStore.sweepIdleStreams()
+        }
+        timer.resume()
+        return timer
+    }
+
+    private nonisolated static func schedulePreAuthDrain(
+        service: DirectConnectService,
+        ipAddress: String,
+        connectionId: ObjectIdentifier
+    ) {
+        service.ioQueue.async { [weak service] in
+            guard let service else { return }
+            while let frame = service.activeConnectionRegistry.popNextDrainedPreAuthFrame(id: connectionId, for: ipAddress) {
+                service.handleMessageData(frame, from: ipAddress, connectionId: connectionId, fromPreAuthDrain: true)
             }
         }
     }

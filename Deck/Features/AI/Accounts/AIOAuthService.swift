@@ -4,7 +4,9 @@
 
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
+import Security
 
 final class AIOAuthService {
     static let shared = AIOAuthService()
@@ -12,11 +14,15 @@ final class AIOAuthService {
     private let issuer = "https://auth.openai.com"
     private let preferredCallbackPort: UInt16 = 1455
     private let clientID: String
+    private let keychainService = "com.deck.ai"
+    private let keychainAccount = "chatgpt_oauth_tokens"
 
     private let fileManager = FileManager.default
     private let session: URLSession
     private let tokenFileURL: URL
     private let lock = NSLock()
+    /// Monotonically incremented on every logout so in-flight token refreshes or logins cannot resurrect credentials (AI-06).
+    private var authEpoch: UInt64 = 0
     private var refreshing: Task<String, Error>?
     private let loginLock = NSLock()
     private var loginInProgress = false
@@ -24,7 +30,7 @@ final class AIOAuthService {
     private var activeLoginTask: Task<AIOAuthTokens, Error>?
     private var completedLoginResult: CompletedBrowserLoginResult?
 
-    private init(session: URLSession = .shared) {
+    private init(session: URLSession = AIHTTPRedirectDelegate.sharedSession) {
         self.session = session
         self.clientID = ProcessInfo.processInfo.environment["DECK_CHATGPT_CLIENT_ID"] ?? "app_EMoamEEZ73f0CkXaXp7hrann"
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -43,9 +49,112 @@ final class AIOAuthService {
         lock.lock()
         defer { lock.unlock() }
 
-        guard fileManager.fileExists(atPath: tokenFileURL.path) else { return nil }
-        guard let data = try? Data(contentsOf: tokenFileURL) else { return nil }
+        if let keychainData = readKeychainDataLocked(),
+           let decoded = decodeTokens(from: keychainData) {
+            // Retry removing any leftover legacy 1.4.7 plaintext auth.json once Keychain holds the tokens (AI-07).
+            if fileManager.fileExists(atPath: tokenFileURL.path) {
+                try? fileManager.removeItem(at: tokenFileURL)
+            }
+            return decoded
+        }
 
+        // Seamless 1.4.7 -> 1.4.8 upgrade & fallback: load legacy auth.json, migrate into Keychain,
+        // preserving any legacy derived OPENAI_API_KEY solely so logout can clean it up without
+        // touching user-entered OpenAI keys, and remove plaintext auth.json once Keychain succeeds (AI-07).
+        guard fileManager.fileExists(atPath: tokenFileURL.path),
+              let fileData = try? Data(contentsOf: tokenFileURL),
+              let decoded = decodeTokens(from: fileData) else {
+            return nil
+        }
+
+        let legacyDerivedKey = extractLegacyDerivedAPIKey(from: fileData)
+        if let migratedData = encodeTokensPayload(decoded, legacyDerivedAPIKey: legacyDerivedKey),
+           writeKeychainDataLocked(migratedData) {
+            try? fileManager.removeItem(at: tokenFileURL)
+        }
+        return decoded
+    }
+
+    @discardableResult
+    func saveTokens(_ tokens: AIOAuthTokens) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return saveTokensLocked(tokens)
+    }
+
+    private func saveTokensIfEpochMatches(_ tokens: AIOAuthTokens, expectedEpoch: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard authEpoch == expectedEpoch else { return false }
+        return saveTokensLocked(tokens)
+    }
+
+    private func saveTokensLocked(_ tokens: AIOAuthTokens) -> Bool {
+        // Preserve any legacy 1.4.7 derived key record across refreshes until logout cleans it up;
+        // new 1.4.8+ logins never create or write an OpenAI API key.
+        let existingLegacyKey = readExistingLegacyDerivedAPIKeyLocked()
+        guard let data = encodeTokensPayload(tokens, legacyDerivedAPIKey: existingLegacyKey) else {
+            AppLogger.shared.error("AIOAuthService: encoding OAuth tokens failed")
+            return false
+        }
+
+        // Prefer macOS Keychain (matching Codex keyring security). If Keychain is unavailable,
+        // remove any stale Keychain item before falling back to an atomic 0600 file so an older
+        // Keychain entry can never shadow the newly written fallback file (AI-05/AI-07).
+        if writeKeychainDataLocked(data) {
+            if fileManager.fileExists(atPath: tokenFileURL.path) {
+                try? fileManager.removeItem(at: tokenFileURL)
+            }
+            return true
+        }
+
+        guard deleteKeychainDataLocked(), readKeychainDataLocked() == nil else {
+            AppLogger.shared.error("AIOAuthService: refusing fallback write because a stale Keychain token record could not be removed")
+            return false
+        }
+        return writeSecureFallbackFileLocked(data)
+    }
+
+    private func extractLegacyDerivedAPIKey(from data: Data) -> String? {
+        guard let auth = try? Self.authDecoder.decode(AuthDotJSON.self, from: data),
+              auth.authMode == "chatgpt",
+              let key = auth.openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else {
+            return nil
+        }
+        return key
+    }
+
+    private func readExistingLegacyDerivedAPIKeyLocked() -> String? {
+        if let keychainData = readKeychainDataLocked(),
+           let key = extractLegacyDerivedAPIKey(from: keychainData) {
+            return key
+        }
+        if let fileData = try? Data(contentsOf: tokenFileURL),
+           let key = extractLegacyDerivedAPIKey(from: fileData) {
+            return key
+        }
+        return nil
+    }
+
+    @discardableResult
+    func clearTokens() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let keychainCleared = deleteKeychainDataLocked()
+        var fileCleared = true
+        if fileManager.fileExists(atPath: tokenFileURL.path) {
+            do {
+                try fileManager.removeItem(at: tokenFileURL)
+            } catch {
+                fileCleared = false
+                AppLogger.shared.error("AIOAuthService: failed removing fallback token file: \(error.localizedDescription)")
+            }
+        }
+        return keychainCleared && fileCleared
+    }
+
+    private func decodeTokens(from data: Data) -> AIOAuthTokens? {
         if let auth = try? Self.authDecoder.decode(AuthDotJSON.self, from: data),
            let stored = auth.tokens {
             let idToken = stored.idToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : stored.idToken
@@ -67,11 +176,101 @@ final class AIOAuthService {
         return nil
     }
 
-    @discardableResult
-    func saveTokens(_ tokens: AIOAuthTokens, apiKey: String? = nil) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+    private func encodeTokensPayload(_ tokens: AIOAuthTokens, legacyDerivedAPIKey: String? = nil) -> Data? {
+        let auth = AuthDotJSON(
+            authMode: "chatgpt",
+            openAIAPIKey: legacyDerivedAPIKey,
+            tokens: AuthTokenSet(
+                idToken: tokens.idToken ?? "",
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken,
+                accountId: tokens.accountId
+            ),
+            lastRefresh: tokens.updatedAt
+        )
+        return try? Self.authEncoder.encode(auth)
+    }
 
+    private func readKeychainDataLocked() -> Data? {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            return IsolatedKeychain[keychainAccount]
+        }
+        #endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecReturnData as String: true
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return data
+    }
+
+    private func writeKeychainDataLocked(_ data: Data) -> Bool {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            IsolatedKeychain[keychainAccount] = data
+            return true
+        }
+        #endif
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus != errSecItemNotFound {
+            AppLogger.shared.error("AIOAuthService: keychain update failed status=\(updateStatus)")
+            return false
+        }
+
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            return true
+        }
+        if addStatus == errSecDuplicateItem {
+            return SecItemUpdate(baseQuery as CFDictionary, updateAttributes as CFDictionary) == errSecSuccess
+        }
+        AppLogger.shared.error("AIOAuthService: keychain add failed status=\(addStatus)")
+        return false
+    }
+
+    @discardableResult
+    private func deleteKeychainDataLocked() -> Bool {
+        #if DEBUG
+        if MemOptIsolation.isActive {
+            IsolatedKeychain[keychainAccount] = nil
+            return true
+        }
+        #endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            return true
+        }
+        AppLogger.shared.error("AIOAuthService: keychain delete failed status=\(status)")
+        return false
+    }
+
+    private func writeSecureFallbackFileLocked(_ data: Data) -> Bool {
         do {
             let parent = tokenFileURL.deletingLastPathComponent()
             if !fileManager.fileExists(atPath: parent.path) {
@@ -84,45 +283,41 @@ final class AIOAuthService {
                 try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
             }
 
-            let existingAPIKey: String? = {
-                guard let data = try? Data(contentsOf: tokenFileURL),
-                      let existing = try? Self.authDecoder.decode(AuthDotJSON.self, from: data) else {
-                    return nil
+            let tempURL = parent.appendingPathComponent(".auth.json.\(UUID().uuidString).tmp")
+            let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600))
+            guard fd >= 0 else {
+                AppLogger.shared.error("AIOAuthService: failed to create secure fallback token file")
+                return false
+            }
+            let wroteAll: Bool = data.withUnsafeBytes { rawBuffer in
+                guard let baseAddress = rawBuffer.baseAddress else { return true }
+                var written = 0
+                while written < rawBuffer.count {
+                    let count = Darwin.write(fd, baseAddress.advanced(by: written), rawBuffer.count - written)
+                    if count <= 0 {
+                        if errno == EINTR { continue }
+                        return false
+                    }
+                    written += count
                 }
-                return existing.openAIAPIKey
-            }()
-
-            let nextAPIKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                ? apiKey
-                : existingAPIKey
-
-            let auth = AuthDotJSON(
-                authMode: "chatgpt",
-                openAIAPIKey: nextAPIKey,
-                tokens: AuthTokenSet(
-                    idToken: tokens.idToken ?? "",
-                    accessToken: tokens.accessToken,
-                    refreshToken: tokens.refreshToken,
-                    accountId: tokens.accountId
-                ),
-                lastRefresh: tokens.updatedAt
-            )
-
-            let data = try Self.authEncoder.encode(auth)
-            try data.write(to: tokenFileURL, options: .atomic)
-            try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)
+                return true
+            }
+            let synced = wroteAll && Darwin.fsync(fd) == 0
+            let closed = Darwin.close(fd) == 0
+            guard synced && closed else {
+                try? fileManager.removeItem(at: tempURL)
+                AppLogger.shared.error("AIOAuthService: failed writing secure fallback token file")
+                return false
+            }
+            guard Darwin.rename(tempURL.path, tokenFileURL.path) == 0 else {
+                try? fileManager.removeItem(at: tempURL)
+                AppLogger.shared.error("AIOAuthService: failed renaming secure fallback token file")
+                return false
+            }
             return true
         } catch {
-            AppLogger.shared.error("AIOAuthService: saving auth.json failed: \(error.localizedDescription)")
+            AppLogger.shared.error("AIOAuthService: saving fallback token file failed: \(error.localizedDescription)")
             return false
-        }
-    }
-
-    func clearTokens() {
-        lock.lock()
-        defer { lock.unlock() }
-        if fileManager.fileExists(atPath: tokenFileURL.path) {
-            try? fileManager.removeItem(at: tokenFileURL)
         }
     }
 
@@ -141,11 +336,25 @@ final class AIOAuthService {
     func forceRefreshAccessToken() async throws -> String {
         let task = lock.withLock {
             if let refreshing { return refreshing }
+            let epoch = authEpoch
             let task = Task {
-                defer { lock.withLock { refreshing = nil } }
+                defer {
+                    lock.withLock {
+                        if authEpoch == epoch {
+                            refreshing = nil
+                        }
+                    }
+                }
+                try Task.checkCancellation()
                 guard let tokens = loadTokens() else { throw AIOAuthError.notLoggedIn }
                 let refreshed = try await refreshTokens(tokens, forceRefresh: true)
-                guard saveTokens(refreshed) else { throw AIOAuthError.refreshFailed("the new tokens cannot be saved") }
+                try Task.checkCancellation()
+                guard saveTokensIfEpochMatches(refreshed, expectedEpoch: epoch) else {
+                    let stillCurrent = lock.withLock { authEpoch == epoch }
+                    throw stillCurrent
+                        ? AIOAuthError.refreshFailed("the new tokens cannot be saved")
+                        : AIOAuthError.notLoggedIn
+                }
                 return refreshed.accessToken
             }
             refreshing = task
@@ -158,23 +367,40 @@ final class AIOAuthService {
         loadTokens()?.accountId
     }
 
-    func logout() {
-        removeDerivedAPIKey()
-        clearTokens()
-    }
-
-    /// Signing in also stores an API key for OpenAI. A key the person entered is another one and stays.
-    private func removeDerivedAPIKey() {
-        let derived = lock.withLock { (try? Data(contentsOf: tokenFileURL)).flatMap { try? Self.authDecoder.decode(AuthDotJSON.self, from: $0) } }
-        guard let key = derived?.openAIAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty, derived?.authMode == "chatgpt",
-              AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == key else { return }
-        AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
+    @discardableResult
+    func logout() -> Bool {
+        let (inFlightRefresh, legacyDerivedKey, keychainCleared, fileCleared): (Task<String, Error>?, String?, Bool, Bool) = lock.withLock {
+            authEpoch &+= 1
+            let active = refreshing
+            refreshing = nil
+            let legacyKey = readExistingLegacyDerivedAPIKeyLocked()
+            let deletedKeychain = deleteKeychainDataLocked() && readKeychainDataLocked() == nil
+            var deletedFile = true
+            if fileManager.fileExists(atPath: tokenFileURL.path) {
+                do {
+                    try fileManager.removeItem(at: tokenFileURL)
+                } catch {
+                    deletedFile = false
+                    AppLogger.shared.error("AIOAuthService: logout failed removing fallback token file: \(error.localizedDescription)")
+                }
+            }
+            return (active, legacyKey, deletedKeychain, deletedFile)
+        }
+        inFlightRefresh?.cancel()
+        cancelCurrentLogin()
+        if let legacyDerivedKey,
+           AIKeychainService.shared.getAPIKey(for: .openaiAPI)?.trimmingCharacters(in: .whitespacesAndNewlines) == legacyDerivedKey {
+            AIKeychainService.shared.deleteAPIKey(for: .openaiAPI)
+        }
+        return keychainCleared && fileCleared
     }
 
     func cancelCurrentLogin() {
         loginLock.lock()
         let callbackServer = activeCallbackServer
+        let loginTask = activeLoginTask
         loginLock.unlock()
+        loginTask?.cancel()
         callbackServer?.cancelFromDeck()
     }
 
@@ -183,6 +409,7 @@ final class AIOAuthService {
         allowManualBrowserFallback: Bool = false
     ) async throws -> AIOAuthBrowserLoginStart {
         try beginLoginGate()
+        let loginEpoch = lock.withLock { authEpoch }
 
         let state = Self.randomURLSafeToken(byteCount: 32)
         let pkce = Self.generatePKCEPair()
@@ -223,7 +450,9 @@ final class AIOAuthService {
                 let finalResult: Result<AIOAuthTokens, AIOAuthError>
 
                 do {
+                    try Task.checkCancellation()
                     let callback = try await callbackServer.waitForCallback(timeout: 300)
+                    try Task.checkCancellation()
                     let authorizationCode: String
                     switch callback {
                     case .code(let code):
@@ -239,6 +468,7 @@ final class AIOAuthService {
                         redirectURI: redirectURI,
                         codeVerifier: pkce.verifier
                     )
+                    try Task.checkCancellation()
 
                     let claims = response.idToken.flatMap { Self.jwtClaims(from: $0) }
                     let accountId = claims?.accountId
@@ -256,16 +486,14 @@ final class AIOAuthService {
                         updatedAt: Date()
                     )
 
-                    let exchangedAPIKey = try? await service.exchangeAPIKey(usingIDToken: response.idToken)
-                    if let exchangedAPIKey {
-                        _ = AIKeychainService.shared.setAPIKey(exchangedAPIKey, for: .openaiAPI)
-                    }
-
-                    guard service.saveTokens(normalized, apiKey: exchangedAPIKey) else {
-                        throw AIOAuthError.invalidTokenFile
+                    guard service.saveTokensIfEpochMatches(normalized, expectedEpoch: loginEpoch) else {
+                        let stillCurrent = service.lock.withLock { service.authEpoch == loginEpoch }
+                        throw stillCurrent ? AIOAuthError.invalidTokenFile : AIOAuthError.loginCancelled
                     }
 
                     finalResult = .success(normalized)
+                } catch is CancellationError {
+                    finalResult = .failure(.loginCancelled)
                 } catch let error as AIOAuthError {
                     finalResult = .failure(error)
                 } catch {
@@ -466,44 +694,6 @@ final class AIOAuthService {
             }
             throw AIOAuthError.authorizationFailed(error.localizedDescription)
         }
-    }
-
-    private func exchangeAPIKey(usingIDToken idToken: String?) async throws -> String {
-        guard let idToken, !idToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIOAuthError.authorizationFailed("no id_token for an API key")
-        }
-        guard let url = URL(string: "\(issuer)/oauth/token") else {
-            throw AIOAuthError.authorizationFailed("invalid token address")
-        }
-
-        let body = [
-            "grant_type=\(Self.percentEncode("urn:ietf:params:oauth:grant-type:token-exchange"))",
-            "client_id=\(Self.percentEncode(clientID))",
-            "requested_token=\(Self.percentEncode("openai-api-key"))",
-            "subject_token=\(Self.percentEncode(idToken))",
-            "subject_token_type=\(Self.percentEncode("urn:ietf:params:oauth:token-type:id_token"))"
-        ].joined(separator: "&")
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.timeoutInterval = 30
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.httpBody = Data(body.utf8)
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw AIOAuthError.authorizationFailed("no response to the request for an API key")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw AIOAuthError.authorizationFailed("the request for an API key was refused")
-        }
-
-        let json = try AIProviderHTTP.decodeJSONDictionary(data)
-        guard let accessToken = json["access_token"] as? String,
-              !accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIOAuthError.authorizationFailed("no API key in the response")
-        }
-        return accessToken
     }
 
     private func beginLoginGate() throws {

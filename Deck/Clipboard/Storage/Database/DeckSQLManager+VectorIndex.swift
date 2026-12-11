@@ -391,10 +391,12 @@ extension DeckSQLManager {
         }
     }
 
-    func dropVecTables() {
+    @discardableResult
+    func dropVecTables() -> Bool {
         syncOnDBQueue {
-            guard let db = db else { return }
+            guard let db = db else { return false }
             let tables = listVecTables()
+            var succeeded = true
             for name in tables {
                 do {
                     if let dimension = vecDimension(from: name) {
@@ -408,10 +410,12 @@ extension DeckSQLManager {
                     }
                     try db.run("DROP TABLE IF EXISTS \(name)")
                 } catch {
-                    log.debug("Failed to drop vec table \(name): \(error.localizedDescription)")
+                    succeeded = false
+                    log.error("Failed to drop vec table \(name): \(error.localizedDescription)")
                 }
             }
             resetVecRuntimeState()
+            return succeeded
         }
     }
 
@@ -624,7 +628,7 @@ extension DeckSQLManager {
             guard vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return false }
             guard let db = db else { return false }
 
-            guard (try? db.scalar("SELECT 1 FROM ClipboardHistory_embedding WHERE text_hash NOT LIKE 'skip:%' LIMIT 1")) != nil else {
+            guard (try? db.scalar("SELECT 1 FROM ClipboardHistory_embedding WHERE text_hash NOT LIKE 'skip:%' AND text_hash NOT LIKE 'enc:%' LIMIT 1")) != nil else {
                 return false
             }
 
@@ -690,6 +694,7 @@ extension DeckSQLManager {
                         FROM ClipboardHistory_embedding e
                         WHERE e.id < ?
                           AND e.text_hash NOT LIKE 'skip:%'
+                          AND e.text_hash NOT LIKE 'enc:%'
                         ORDER BY e.id DESC
                         LIMIT ?
                     """

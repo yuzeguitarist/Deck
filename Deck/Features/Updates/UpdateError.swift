@@ -31,6 +31,12 @@ enum UpdateError: LocalizedError {
     case downloadedFileSizeMismatch(expected: Int64, got: Int64)
     case downloadedFileHashMismatch(expected: String, got: String)
     case downloadedAssetStillPropagating(tag: String)
+    case missingReleaseSignature(String)
+    case invalidReleaseSignature(String)
+    case updateDowngradeBlocked(current: String, candidate: String)
+    case stagedBundleVersionMismatch(expected: String, got: String?)
+    case downloadSizeLimitExceeded(limit: Int64)
+    case installDirectoryNotWritable(dmgPath: String)
 
     var errorDescription: String? {
         switch self {
@@ -157,6 +163,38 @@ enum UpdateError: LocalizedError {
             return String(
                 format: NSLocalizedString("检测到 %@ 的安装包刚更新，下载节点仍在同步。请稍后重新检查更新后再试。", comment: "Update error: asset still propagating"),
                 tag
+            )
+        case .missingReleaseSignature(let version):
+            return String(
+                format: NSLocalizedString("更新包缺少官方 Ed25519 签名（版本 %@），已拒绝安装。", comment: "Update error: missing ed25519 release signature"),
+                version
+            )
+        case .invalidReleaseSignature(let reason):
+            return String(
+                format: NSLocalizedString("更新包 Ed25519 签名校验失败（%@），已拒绝安装。请从 deckclip.app 下载最新版本。", comment: "Update error: invalid ed25519 release signature"),
+                reason
+            )
+        case .updateDowngradeBlocked(let current, let candidate):
+            return String(
+                format: NSLocalizedString("已阻止安装非更新版本（当前 %@，目标 %@）。", comment: "Update error: downgrade blocked"),
+                current,
+                candidate
+            )
+        case .stagedBundleVersionMismatch(let expected, let got):
+            return String(
+                format: NSLocalizedString("安装包内部版本号与发布声明不一致（期望 %@，实际 %@），已阻止安装。", comment: "Update error: staged bundle version mismatch"),
+                expected,
+                got ?? "nil"
+            )
+        case .downloadSizeLimitExceeded(let limit):
+            return String(
+                format: NSLocalizedString("更新文件体积超过安全上限（%@ 字节），已中止下载。", comment: "Update error: download size limit exceeded"),
+                "\(limit)"
+            )
+        case .installDirectoryNotWritable(let dmgPath):
+            return String(
+                format: NSLocalizedString("当前安装目录不可写，Deck 不再请求管理员脚本提权安装。已为你打开校验通过的安装包（%@），请手动拖入「应用程序」或使用 Homebrew 更新。", comment: "Update error: destination directory not writable, open verified DMG"),
+                dmgPath
             )
         }
     }

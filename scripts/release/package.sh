@@ -42,6 +42,13 @@ readonly DEVELOPER_ID="=anchor apple generic and certificate 1[field.1.2.840.113
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($TEAM)\)\".*/\1/p" | head -1)"
 fi
+# macOS binds App Sandbox containers to the signing identity. Reserve a
+# separate identifier for the Developer ID runner so ad-hoc builds never claim its container.
+RUNNER_BUNDLE_ID=com.yuzeguitar.Deck.PluginRunner.distribution
+if [[ "$SIGN_IDENTITY" == - ]]; then
+  RUNNER_BUNDLE_ID=com.yuzeguitar.Deck.PluginRunner
+fi
+readonly RUNNER_BUNDLE_ID
 
 fail() {
   echo "error: $*" >&2
@@ -80,7 +87,8 @@ build() {
     -project Deck.xcodeproj -scheme Deck -configuration Release -destination 'generic/platform=macOS' \
     -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$WORK/DerivedData" -archivePath "$WORK/Deck.xcarchive" \
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+    DECK_PLUGIN_RUNNER_BUNDLE_IDENTIFIER="$RUNNER_BUNDLE_ID"
   ditto "$WORK/Deck.xcarchive/Products/Applications/Deck.app" "$APP"
   ditto "$WORK/Deck.xcarchive/dSYMs/Deck.app.dSYM" "$OUT/Deck.app.dSYM"
   codesign -d --entitlements "$WORK/Deck.entitlements" --xml "$APP" 2>/dev/null
@@ -114,6 +122,7 @@ sign() {
   [[ -n "$SIGN_IDENTITY" ]] || fail "no Developer ID Application certificate of team $TEAM in the keychain"
   echo "Signing with $SIGN_IDENTITY"
   codesign_code --options runtime "$APP/Contents/Resources/deckclip"
+  codesign_code --options runtime --entitlements Config/DeckPluginRunner.entitlements "$APP/Contents/Helpers/DeckPluginRunner"
   codesign_code --options runtime --entitlements "$WORK/Deck.entitlements" "$APP"
 }
 
@@ -151,12 +160,15 @@ notarize() {
 
 verify() {
   echo "Checking the image"
-  local app="$WORK/image/Deck.app" clip
+  local app="$WORK/image/Deck.app" clip runner
+  runner="$app/Contents/Helpers/DeckPluginRunner"
   mount_image "$DMG" "$WORK/image"
   codesign --verify --deep --strict "$app"
+  codesign --verify --test-requirement "=identifier \"$RUNNER_BUNDLE_ID\"" "$runner"
   [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$VERSION" ]] ||
     fail "the app in the image is not version $VERSION"
   [[ "$(lipo -archs "$app/Contents/MacOS/Deck")" == "x86_64 arm64" ]] || fail "Deck is not universal"
+  [[ "$(lipo -archs "$runner")" == "x86_64 arm64" ]] || fail "DeckPluginRunner is not universal"
   [[ "$(lipo -archs "$app/Contents/Resources/deckclip")" == "x86_64 arm64" ]] || fail "deckclip is not universal"
   clip="$("$app/Contents/Resources/deckclip" --version)"
   cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
@@ -166,12 +178,44 @@ verify() {
     echo "Signed ad hoc: Gatekeeper's checks are skipped"
   else
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app"
+    codesign --verify --test-requirement "$DEVELOPER_ID" "$runner"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$app/Contents/Resources/deckclip"
     codesign --verify --test-requirement "$DEVELOPER_ID" "$DMG"
     xcrun stapler validate "$DMG"
     spctl --assess --type open --context context:primary-signature --verbose "$DMG"
     spctl --assess --type execute --verbose "$app"
   fi
+  codesign -d --entitlements "$WORK/plugin-runner.entitlements" --xml "$runner" 2>/dev/null
+  python3 - "$runner" "$WORK/plugin-runner.entitlements" <<'PY'
+import json
+import plistlib
+import subprocess
+import sys
+
+with open(sys.argv[2], "rb") as file:
+    entitlements = plistlib.load(file)
+if entitlements != {
+    "com.apple.security.app-sandbox": True,
+    "com.apple.security.cs.allow-jit": True,
+}:
+    sys.exit("DeckPluginRunner has unexpected signed entitlements")
+
+request = {
+    "script": "function transform(input) { return input.toUpperCase(); }",
+    "input": "deck smoke test",
+    "allowFetch": False,
+    "timeout": 2,
+    "maxOutputLength": 100,
+}
+result = subprocess.run(
+    [sys.argv[1]], input=json.dumps(request) + "\n", text=True, capture_output=True,
+    check=True, timeout=10, cwd="/", env={},
+)
+reply = json.loads(result.stdout)
+if not (reply.get("done") and reply.get("success") and reply.get("output") == "DECK SMOKE TEST"):
+    sys.exit("DeckPluginRunner did not return the expected transform")
+print("DeckPluginRunner: signed entitlements and transform verified")
+PY
   unmount_image "$WORK/image"
   echo "Deck $VERSION with $clip: $DMG, $(du -h "$DMG" | cut -f1 | tr -d ' ')"
   shasum -a 256 "$DMG"

@@ -159,15 +159,10 @@ extension StorageSettingsView {
         let restored = DeckSQLManager.shared.restoreDatabaseRecoveryBackupNow()
         Task {
             if restored, DeckUserDefaults.securityModeEnabled {
-                // Restoring an older/plaintext recovery backup while security mode is already
-                // enabled must not leave mixed plaintext rows behind.
-                let encrypted = await DeckDataStore.shared.resaveWithCurrentEncryption(encrypt: true)
-                if !encrypted {
-                    await DeckDataStore.shared.loadInitialData()
-                }
-            } else {
-                await DeckDataStore.shared.loadInitialData()
+                DeckSQLManager.shared.createDatabaseRecoveryBackupNow()
+                await DeckDataStore.shared.encryptionChanged?()
             }
+            await DeckDataStore.shared.loadInitialData()
         }
         refreshRecoveryBackupAvailability()
         refreshStorageInfo(force: true)
@@ -303,57 +298,89 @@ extension StorageSettingsView {
             }
         }
 
-        // Remember the backup path for restoring on failure
-        let backupPath = newDBPath + ".backup"
-        let walBackupPath = newDBPath + "-wal.backup"
-        let shmBackupPath = newDBPath + "-shm.backup"
-        var hasBackup = false
+        // Remember every moved file/folder immediately so partial move failures restore cleanly without deleting live sidecars (S06).
+        let backupSuffix = ".backup-\(UUID().uuidString)"
+        let backupPath = newDBPath + backupSuffix
+        let walBackupPath = newDBPath + "-wal" + backupSuffix
+        let shmBackupPath = newDBPath + "-shm" + backupSuffix
+        var backedUpFiles: [(original: String, backup: String)] = []
+        var copiedMainDB = false
+        var backedUpFolders: [(original: String, backup: String)] = []
+        var copiedFolders: [String] = []
 
         do {
-            // If the target exists, back it up before deleting
+            // If the target exists, back up the main DB and any sidecars, recording each move immediately.
             if fm.fileExists(atPath: newDBPath) {
                 try? fm.removeItem(atPath: backupPath)
                 try fm.moveItem(atPath: newDBPath, toPath: backupPath)
+                backedUpFiles.append((original: newDBPath, backup: backupPath))
                 try? fm.removeItem(atPath: walBackupPath)
                 try? fm.removeItem(atPath: shmBackupPath)
                 if fm.fileExists(atPath: newDBPath + "-wal") {
-                    try? fm.moveItem(atPath: newDBPath + "-wal", toPath: walBackupPath)
+                    try fm.moveItem(atPath: newDBPath + "-wal", toPath: walBackupPath)
+                    backedUpFiles.append((original: newDBPath + "-wal", backup: walBackupPath))
                 }
                 if fm.fileExists(atPath: newDBPath + "-shm") {
-                    try? fm.moveItem(atPath: newDBPath + "-shm", toPath: shmBackupPath)
+                    try fm.moveItem(atPath: newDBPath + "-shm", toPath: shmBackupPath)
+                    backedUpFiles.append((original: newDBPath + "-shm", backup: shmBackupPath))
                 }
-                hasBackup = true
                 log.info("Existing database backed up")
             }
 
             try fm.copyItem(atPath: oldDBPath, toPath: newDBPath)
+            copiedMainDB = true
             log.info("Database migrated from \(oldDBPath) to \(newDBPath)")
 
             let oldBlobsPath = (oldPath as NSString).appendingPathComponent("Blobs")
             let newBlobsPath = (newPath as NSString).appendingPathComponent("Blobs")
             if fm.fileExists(atPath: oldBlobsPath) {
                 if fm.fileExists(atPath: newBlobsPath) {
-                    try? fm.removeItem(atPath: newBlobsPath)
+                    let blobsBackupPath = newBlobsPath + backupSuffix
+                    try fm.moveItem(atPath: newBlobsPath, toPath: blobsBackupPath)
+                    backedUpFolders.append((original: newBlobsPath, backup: blobsBackupPath))
                 }
                 try fm.copyItem(atPath: oldBlobsPath, toPath: newBlobsPath)
+                copiedFolders.append(newBlobsPath)
                 log.info("Blobs folder migrated")
 
-                DeckSQLManager.updateBlobPaths(inDatabaseAt: newDBPath, oldBlobsPath: oldBlobsPath, newBlobsPath: newBlobsPath)
+                guard DeckSQLManager.updateBlobPaths(
+                    inDatabaseAt: newDBPath,
+                    oldBlobsPath: oldBlobsPath,
+                    newBlobsPath: newBlobsPath
+                ) else {
+                    throw NSError(domain: "DeckStorageMigration", code: -1, userInfo: [
+                        NSLocalizedDescriptionKey: "Failed to update blob paths in migrated database"
+                    ])
+                }
             }
 
             // Files from other devices, which clips name by their paths.
             for folder in ReceivedFiles.folderNames {
-                let (oldFolder, newFolder) = ((oldPath as NSString).appendingPathComponent(folder), (newPath as NSString).appendingPathComponent(folder))
+                let oldFolder = (oldPath as NSString).appendingPathComponent(folder)
+                let newFolder = (newPath as NSString).appendingPathComponent(folder)
                 guard fm.fileExists(atPath: oldFolder) else { continue }
-                if fm.fileExists(atPath: newFolder) { try? fm.removeItem(atPath: newFolder) }
+                if fm.fileExists(atPath: newFolder) {
+                    let folderBackupPath = newFolder + backupSuffix
+                    try fm.moveItem(atPath: newFolder, toPath: folderBackupPath)
+                    backedUpFolders.append((original: newFolder, backup: folderBackupPath))
+                }
                 try fm.copyItem(atPath: oldFolder, toPath: newFolder)
+                copiedFolders.append(newFolder)
             }
-            DeckSQLManager.moveReceivedPaths(inDatabaseAt: newDBPath, from: oldPath, to: newPath)
+            guard DeckSQLManager.moveReceivedPaths(inDatabaseAt: newDBPath, from: oldPath, to: newPath) else {
+                throw NSError(domain: "DeckStorageMigration", code: -2, userInfo: [
+                    NSLocalizedDescriptionKey: "Failed to update received file paths in migrated database"
+                ])
+            }
 
-            if hasBackup {
-                try? fm.removeItem(atPath: backupPath)
-                try? fm.removeItem(atPath: walBackupPath)
-                try? fm.removeItem(atPath: shmBackupPath)
+            for entry in backedUpFiles {
+                try? fm.removeItem(atPath: entry.backup)
+            }
+            for entry in backedUpFolders {
+                try? fm.removeItem(atPath: entry.backup)
+            }
+            Task(priority: .utility) {
+                await StorageMaintenanceService.shared.invalidateActiveSnapshot()
             }
 
             // Note: the original database is not deleted; the user removes it manually after testing
@@ -362,20 +389,39 @@ extension StorageSettingsView {
         } catch {
             log.error("Failed to migrate database: \(error)")
 
-            // Copy failed; restore the backup
-            if hasBackup {
-                log.info("Restoring database from backup...")
+            for copied in copiedFolders {
+                try? fm.removeItem(atPath: copied)
+            }
+            for entry in backedUpFolders.reversed() {
+                if fm.fileExists(atPath: entry.original) {
+                    try? fm.removeItem(atPath: entry.original)
+                }
+                if fm.fileExists(atPath: entry.backup) {
+                    try? fm.moveItem(atPath: entry.backup, toPath: entry.original)
+                }
+            }
+
+            // Remove only newly created DB artifacts before restoring any original files moved to backups.
+            if copiedMainDB {
                 try? fm.removeItem(atPath: newDBPath)
-                try? fm.removeItem(atPath: newDBPath + "-wal")
-                try? fm.removeItem(atPath: newDBPath + "-shm")
-                try? fm.moveItem(atPath: backupPath, toPath: newDBPath)
-                if fm.fileExists(atPath: walBackupPath) {
-                    try? fm.moveItem(atPath: walBackupPath, toPath: newDBPath + "-wal")
+                if backedUpFiles.contains(where: { $0.original == newDBPath + "-wal" }) {
+                    try? fm.removeItem(atPath: newDBPath + "-wal")
                 }
-                if fm.fileExists(atPath: shmBackupPath) {
-                    try? fm.moveItem(atPath: shmBackupPath, toPath: newDBPath + "-shm")
+                if backedUpFiles.contains(where: { $0.original == newDBPath + "-shm" }) {
+                    try? fm.removeItem(atPath: newDBPath + "-shm")
                 }
-                log.info("Database restored from backup")
+            }
+            if !backedUpFiles.isEmpty {
+                log.info("Restoring database files from backup...")
+                for entry in backedUpFiles.reversed() {
+                    if fm.fileExists(atPath: entry.original) {
+                        try? fm.removeItem(atPath: entry.original)
+                    }
+                    if fm.fileExists(atPath: entry.backup) {
+                        try? fm.moveItem(atPath: entry.backup, toPath: entry.original)
+                    }
+                }
+                log.info("Database files restored from backup")
             }
 
             throw StorageMigrationError.migrationFailed(error)

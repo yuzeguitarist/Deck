@@ -4,9 +4,14 @@ import CryptoKit
 import Foundation
 
 extension UpdaterCore {
+    static let maxDMGDownloadBytes: Int64 = 512 * 1024 * 1024
+    static let maxSignatureDownloadBytes: Int64 = UpdateReleaseSignature.maxEnvelopeBytes
+
     static func downloadFile(
         from url: URL,
         to destination: URL,
+        expectedSize: Int64? = nil,
+        maxBytes: Int64 = maxDMGDownloadBytes,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
         let fm = FileManager.default
@@ -16,8 +21,22 @@ extension UpdaterCore {
             try fm.removeItem(at: destination)
         }
 
+        let effectiveMaxBytes: Int64
+        if let expectedSize, expectedSize > 0 {
+            guard expectedSize <= maxBytes else {
+                throw UpdateError.downloadSizeLimitExceeded(limit: maxBytes)
+            }
+            effectiveMaxBytes = expectedSize
+        } else {
+            effectiveMaxBytes = maxBytes
+        }
+
         let partialURL = destination.appendingPathExtension("part")
-        let existingSize = fileSize(at: partialURL)
+        var existingSize = fileSize(at: partialURL)
+        if existingSize > effectiveMaxBytes {
+            try? fm.removeItem(at: partialURL)
+            existingSize = 0
+        }
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 20
@@ -26,6 +45,7 @@ extension UpdaterCore {
         let delegate = DataDownloadDelegate(
             partialURL: partialURL,
             startingOffset: existingSize,
+            maxAllowedBytes: effectiveMaxBytes,
             progress: progress
         )
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
@@ -37,10 +57,17 @@ extension UpdaterCore {
             req.setValue("bytes=\(existingSize)-", forHTTPHeaderField: "Range")
         }
 
-        _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-            delegate.continuation = continuation
-            let task = session.dataTask(with: req)
-            task.resume()
+        do {
+            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                delegate.continuation = continuation
+                let task = session.dataTask(with: req)
+                task.resume()
+            }
+        } catch {
+            if case UpdateError.downloadSizeLimitExceeded = error {
+                try? fm.removeItem(at: partialURL)
+            }
+            throw error
         }
 
         if fm.fileExists(atPath: destination.path) {
@@ -126,6 +153,7 @@ extension UpdaterCore {
     final class DataDownloadDelegate: NSObject, @unchecked Sendable, URLSessionDataDelegate {
         let partialURL: URL
         let startingOffset: Int64
+        let maxAllowedBytes: Int64
         let progress: (@Sendable (Double) -> Void)?
 
         var continuation: CheckedContinuation<URL, Error>?
@@ -137,9 +165,15 @@ extension UpdaterCore {
         private var bytesWritten: Int64 = 0
         private var hasResumed = false
 
-        init(partialURL: URL, startingOffset: Int64, progress: (@Sendable (Double) -> Void)?) {
+        init(
+            partialURL: URL,
+            startingOffset: Int64,
+            maxAllowedBytes: Int64,
+            progress: (@Sendable (Double) -> Void)?
+        ) {
             self.partialURL = partialURL
             self.startingOffset = startingOffset
+            self.maxAllowedBytes = maxAllowedBytes
             self.progress = progress
             self.baseOffset = startingOffset
         }
@@ -198,6 +232,13 @@ extension UpdaterCore {
             }
 
             expectedTotalBytes = Self.totalBytes(from: http, response: response, baseOffset: baseOffset)
+            if let total = expectedTotalBytes, total > maxAllowedBytes {
+                try? fileHandle?.close()
+                fileHandle = nil
+                completionHandler(.cancel)
+                finish(.failure(UpdateError.downloadSizeLimitExceeded(limit: maxAllowedBytes)))
+                return
+            }
             if let total = expectedTotalBytes, total > 0, baseOffset > 0 {
                 progress?(Double(baseOffset) / Double(total))
             }
@@ -205,6 +246,15 @@ extension UpdaterCore {
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            let nextTotal = baseOffset + bytesWritten + Int64(data.count)
+            if nextTotal > maxAllowedBytes {
+                try? fileHandle?.close()
+                fileHandle = nil
+                dataTask.cancel()
+                finish(.failure(UpdateError.downloadSizeLimitExceeded(limit: maxAllowedBytes)))
+                return
+            }
+
             do {
                 try fileHandle?.write(contentsOf: data)
             } catch {

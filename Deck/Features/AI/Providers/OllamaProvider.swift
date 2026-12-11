@@ -14,7 +14,7 @@ final class OllamaProvider: AIProviderProtocol, @unchecked Sendable {
     private let session: URLSession
     private let requests = AIProviderRequests()
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = AIHTTPRedirectDelegate.sharedSession) {
         self.session = session
     }
 

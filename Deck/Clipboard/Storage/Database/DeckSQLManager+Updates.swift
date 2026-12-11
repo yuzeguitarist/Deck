@@ -7,18 +7,36 @@ import SQLite3
 
 extension DeckSQLManager {
     /// - Parameter isUpkeep: Nobody asked for it, so the clip stays on the person's other devices.
-    func delete(filter: SQLite.Expression<Bool>, isUpkeep: Bool = false) async -> DeletionResult? {
-        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep)
+    func delete(
+        filter: SQLite.Expression<Bool>,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> DeletionResult? {
+        let result = await delete(filter: filter, id: nil, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
         if let result {
             await log.debug("Deleted \(result.count) items")
         }
         return result
     }
 
-    func delete(filter: SQLite.Expression<Bool>, id: Int64?, isUpkeep: Bool = false) async -> DeletionResult? {
+    private func delete(
+        filter: SQLite.Expression<Bool>,
+        id: Int64?,
+        isUpkeep: Bool,
+        canBeginDeletion: (@Sendable () -> Bool)?
+    ) async -> DeletionResult? {
         let result = await withDBAsync { () throws -> DeletionResult? in
-            guard let db = self.db, let table = self.table else { return nil }
-            return try Self.deleteRows(table.filter(filter), using: db, isUpkeep: isUpkeep)
+            guard canBeginDeletion?() != false, let db = self.db, let table = self.table else { return nil }
+            do {
+                return try Self.deleteRows(
+                    table.filter(filter),
+                    using: db,
+                    isUpkeep: isUpkeep,
+                    canBeginDeletion: canBeginDeletion
+                )
+            } catch is CancellationError {
+                return nil
+            }
         } ?? nil
         if let result, result.count > 0 {
             invalidateSearchCache(ids: id.map { [$0] })
@@ -26,7 +44,12 @@ extension DeckSQLManager {
         return result
     }
 
-    static nonisolated func deleteRows(_ query: Table, using db: Connection, isUpkeep: Bool) throws -> DeletionResult {
+    static nonisolated func deleteRows(
+        _ query: Table,
+        using db: Connection,
+        isUpkeep: Bool,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) throws -> DeletionResult {
         let paths = query.select(Col.blobPath).filter(Col.blobPath != nil)
             .order(Col.ts.desc, Col.id.desc)
         var count = 0
@@ -41,6 +64,8 @@ extension DeckSQLManager {
                 storageDirectory = databaseStorageDirectory(db)
             }
             files = try fileClipIDs(query, using: db)
+            // Acquiring the writer transaction or reading the selected paths may have outlasted the request.
+            guard canBeginDeletion?() != false else { throw CancellationError() }
             count = isUpkeep
                 ? try keepingToThisMac(db) { try db.run(query.delete()) }
                 : try db.run(query.delete())
@@ -93,8 +118,12 @@ extension DeckSQLManager {
         return storageDirectory
     }
 
-    func delete(id: Int64, isUpkeep: Bool = false) async -> DeletionResult? {
-        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep)
+    func delete(
+        id: Int64,
+        isUpkeep: Bool = false,
+        canBeginDeletion: (@Sendable () -> Bool)? = nil
+    ) async -> DeletionResult? {
+        let result = await delete(filter: Col.id == id, id: id, isUpkeep: isUpkeep, canBeginDeletion: canBeginDeletion)
         if let result, result.count > 0 {
             await log.debug("Deleted item with id \(id): \(result.count) rows")
         }
@@ -119,6 +148,7 @@ extension DeckSQLManager {
     }
 
     func update(id: Int64, item: ClipboardItem) async {
+        guard !encryptionMigrationInProgress else { return }
         // A long text whose full version could not be read back holds only its head;
         // writing it would truncate the stored text.
         guard item.isSearchTextComplete else {
@@ -127,6 +157,7 @@ extension DeckSQLManager {
         }
         let requiresLease = needsBlobLease(for: item, hasFullData: item.hasFullData)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
+        guard !encryptionMigrationInProgress else { return }
         guard item.blobPath == nil || lease != nil else { return }
         defer { withExtendedLifetime(lease) {} }
         // Keep update behavior aligned with insert, including blob storage handling.
@@ -249,7 +280,8 @@ extension DeckSQLManager {
         ]
         let result: (count: Int, obsoleteBlob: (path: String, directory: URL)?)? = await withDBAsync {
             @Sendable [blobPathToStore] in
-            guard let db = self.db, let table = self.table,
+            guard !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return (0, nil) }
             let query = table.filter(Col.id == id)
             let update = query.update(setters)
@@ -305,7 +337,8 @@ extension DeckSQLManager {
         ]
         let uniqueId = edited.uniqueId
         let kept: Int64? = await withDBAsync { () throws -> Int64? in
-            guard let db = self.db, let table = self.table else { return nil }
+            guard !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table else { return nil }
             let row = table.filter(Col.id == id)
             let twin = table.filter(Col.uniqueId == uniqueId && Col.id != id)
             let state = [Col.id, Col.ts] as [Expressible] + [Col.tagId, Col.customTitle, Col.isTemporary] as [Expressible]
@@ -384,6 +417,7 @@ extension DeckSQLManager {
     }
 
     func updateCustomTitle(id: Int64, customTitle: String?) async {
+        guard !encryptionMigrationInProgress else { return }
         let normalized = ClipboardItem.normalizedCustomTitle(customTitle)
         let isSecurityMode = DeckUserDefaults.securityModeEnabled
         let encryptedTitle: String?
@@ -403,7 +437,8 @@ extension DeckSQLManager {
         }
 
         if let count: Int = await withDBAsync({
-            guard let db = self.db, let table = self.table else { return 0 }
+            guard !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table else { return 0 }
             let query = table.filter(Col.id == id)
             let update = query.update(Col.customTitle <- encryptedTitle)
             return try db.run(update)
@@ -428,7 +463,7 @@ extension DeckSQLManager {
             return identity.id == id && identity.storageGeneration == self.currentStorageGeneration &&
                 identity.isEncrypted == DeckUserDefaults.securityModeEnabled
         }
-        guard isCurrent(), identity == nil || !encryptionMigrationInProgress else { return false }
+        guard isCurrent(), !encryptionMigrationInProgress else { return false }
 
         guard let textToStore = encryptString(searchText) else {
             await log.error("OCR DB: Failed to encrypt searchText for item \(id)")
@@ -436,7 +471,8 @@ extension DeckSQLManager {
         }
 
         let update: () throws -> Int = {
-            guard isCurrent(), let db = self.db, let table = self.table else { return 0 }
+            guard isCurrent(), !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table else { return 0 }
             var filter = Col.id == id
             if let identity {
                 filter = filter && (Col.uniqueId == identity.uniqueId) && (Col.isEncrypted == identity.isEncrypted)
@@ -450,7 +486,7 @@ extension DeckSQLManager {
             await log.error("OCR DB: Failed to update searchText for item \(id)")
             return false
         }
-        guard count > 0, isCurrent(), identity == nil || !encryptionMigrationInProgress else { return false }
+        guard count > 0, isCurrent(), !encryptionMigrationInProgress else { return false }
 
         invalidateSearchCache(ids: [id])
         scheduleSemanticEmbeddingUpdate(id: id, searchText: searchText)

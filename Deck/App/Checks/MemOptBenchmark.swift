@@ -69,6 +69,8 @@ enum MemOptBenchmark {
             try await checkSemanticLexicalRanking(manager: manager)
         case "encrypted-search-cache":
             try await checkEncryptedSearchCache()
+        case "storage-upgrade":
+            try await checkStorageUpgrade(manager: manager, storage: storage)
         case "filter-switch":
             await measureFilterSwitch(manager: manager)
         case "ai-chat":

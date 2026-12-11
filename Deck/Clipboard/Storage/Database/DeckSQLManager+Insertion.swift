@@ -483,6 +483,7 @@ extension DeckSQLManager {
 
     func importItemsAtomically(_ items: [ClipboardItem]) async throws -> Int {
         guard !items.isEmpty else { return 0 }
+        guard !encryptionMigrationInProgress else { throw ImportError.databaseUnavailable }
         var createdBlobPaths: [String] = []
         var storageDirectory: URL?
         var attemptedInsert = false
@@ -527,7 +528,8 @@ extension DeckSQLManager {
 
             attemptedInsert = true
             (rowIds, previousBlobPaths) = try await asyncOnDBQueue {
-                guard let db = self.db, let table = self.table,
+                guard !self.encryptionMigrationInProgress,
+                      let db = self.db, let table = self.table,
                       Self.database(db, matches: lease) else {
                     throw ImportError.databaseUnavailable
                 }
@@ -621,15 +623,18 @@ extension DeckSQLManager {
         scheduleSemanticEmbedding: Bool = true,
         expectedStorageGeneration: UInt64? = nil
     ) async -> Int64 {
+        guard !encryptionMigrationInProgress else { return -1 }
         if let expectedStorageGeneration, currentStorageGeneration != expectedStorageGeneration { return -1 }
         let requiresLease = needsBlobLease(for: item)
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
+        guard !encryptionMigrationInProgress else { return -1 }
         guard item.blobPath == nil || lease != nil else { return -1 }
         defer { withExtendedLifetime(lease) {} }
         guard let payload = await prepareInsertPayload(for: item, lease: lease) else { return -1 }
 
         let result: (rowId: Int64, usedUpsert: Bool)? = await withDBAsync {
-            guard let db = self.db, let table = self.table,
+            guard !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return (-1, false) }
             if let expectedStorageGeneration, self.currentStorageGeneration != expectedStorageGeneration { return (-1, false) }
             return try self.insertPreparedPayload(payload, using: db, table: table)
@@ -651,9 +656,10 @@ extension DeckSQLManager {
     }
 
     func insertBatch(_ items: [ClipboardItem]) async -> [Int64] {
-        guard !items.isEmpty else { return [] }
+        guard !items.isEmpty, !encryptionMigrationInProgress else { return [] }
         let requiresLease = items.contains { needsBlobLease(for: $0) }
         let lease = requiresLease ? await BlobStorage.acquireStagingLease() : nil
+        guard !encryptionMigrationInProgress else { return [] }
         defer { withExtendedLifetime(lease) {} }
 
         var payloads: [InsertPayload] = []
@@ -667,7 +673,8 @@ extension DeckSQLManager {
         guard !payloads.isEmpty else { return [] }
 
         let rowIds: [Int64]? = await withDBAsync {
-            guard let db = self.db, let table = self.table,
+            guard !self.encryptionMigrationInProgress,
+                  let db = self.db, let table = self.table,
                   Self.database(db, matches: lease) else { return [] }
             return try self.insertPreparedPayloadsInTransaction(payloads, using: db, table: table).rowIds
         }

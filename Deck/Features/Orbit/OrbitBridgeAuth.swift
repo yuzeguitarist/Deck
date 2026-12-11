@@ -6,7 +6,6 @@ import Foundation
 
 enum OrbitBridgeAuth {
     static let tokenHeader = "x-orbit-token"
-    private static let legacyToken = "orbit-bridge-v1-3c2b9f1a7e0d4a6c8b5e9d2f1a6c7b8e"
     private static let tokenFileName = "orbit_bridge_token"
     private static let tokenDirectoryName = "Deck"
 
@@ -37,20 +36,24 @@ enum OrbitBridgeAuth {
               !provided.isEmpty else {
             return false
         }
+        return constantTimeEqual(Array(provided.utf8), Array(sharedToken.utf8))
+    }
 
-        #if DEBUG
-        if provided == legacyToken {
-            return true
+    private static func constantTimeEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<lhs.count {
+            diff |= lhs[i] ^ rhs[i]
         }
-        #endif
-
-        return provided == sharedToken
+        return diff == 0
     }
 
     private static func loadTokenFromDisk() -> String? {
         do {
             let url = tokenFileURL
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            // Tighten permissions on pre-1.4.8 token files created with default umask (CLI-01).
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             let data = try Data(contentsOf: url)
             return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
@@ -58,12 +61,40 @@ enum OrbitBridgeAuth {
         }
     }
 
+    /// Writes the bridge token with mode 0600 from creation via atomic temp+rename (CLI-01).
     private static func saveTokenToDisk(_ token: String) {
         do {
             let dir = tokenFileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = tokenFileURL
-            try token.data(using: .utf8)?.write(to: url, options: [.atomic])
+            let tmp = dir.appendingPathComponent(".\(tokenFileName).tmp.\(UUID().uuidString)")
+            let fd = Darwin.open(tmp.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { return }
+            var closed = false
+            defer {
+                if !closed { Darwin.close(fd) }
+            }
+            let bytes = Data(token.utf8)
+            var failed = false
+            bytes.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        failed = true
+                        return
+                    }
+                    written += n
+                }
+            }
+            Darwin.close(fd)
+            closed = true
+            guard !failed, Darwin.rename(tmp.path, url.path) == 0 else {
+                try? FileManager.default.removeItem(at: tmp)
+                return
+            }
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         } catch {
             // If we cannot persist, keep the in-memory token for this run.

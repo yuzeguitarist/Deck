@@ -42,19 +42,18 @@ extension ClipboardService {
         return (pasteboard.types ?? []).contains { sensitiveTypes.contains($0.rawValue) }
     }
 
-    func containsSensitiveContent() -> Bool {
-        if pasteboardHasSensitiveMarker() {
+    func containsSensitiveContent(forApp app: NSRunningApplication? = nil) -> Bool {
+        // Evaluate each privacy toggle independently (CL-04).
+        if DeckUserDefaults.ignoreSensitiveContent && pasteboardHasSensitiveMarker() {
             return true
         }
 
-        if DeckUserDefaults.smartWindowTitleDetection {
-            if isSensitiveWindowTitle() {
-                log.debug("Detected sensitive window title")
-                return true
-            }
+        if DeckUserDefaults.smartWindowTitleDetection && isSensitiveWindowTitle(for: app) {
+            log.debug("Detected sensitive window title")
+            return true
         }
 
-        // 3 & 4. String-based checks (avoid pulling or copying megabytes of pasteboard text)
+        // String-based checks (avoid pulling or copying megabytes of pasteboard text)
         if DeckUserDefaults.ignoreBankCardNumbers || DeckUserDefaults.ignoreIdentityNumbers,
            let raw = pasteboard.string(forType: .string) {
             if DeckUserDefaults.ignoreBankCardNumbers, isBankCardNumber(raw) {
@@ -71,89 +70,14 @@ extension ClipboardService {
         return false
     }
 
-    private static let bankCardPrefixes: [String] = [
-        "4", "51", "52", "53", "54", "55", "34", "37", "62", "6011", "65", "35"
-    ]
-
-    /// Whether the string is a bank card number (Luhn check)
+    /// Whether the string is a bank card number (IIN/BIN + Luhn check) (CL-03).
     private func isBankCardNumber(_ text: String) -> Bool {
-        let trimmed: String
-        if text.isContiguousUTF8 {
-            trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        } else {
-            let ns = text as NSString
-            let nonWhitespace = CharacterSet.whitespacesAndNewlines.inverted
-            let first = ns.rangeOfCharacter(from: nonWhitespace)
-            guard first.location != NSNotFound else { return false }
-            let last = ns.rangeOfCharacter(from: nonWhitespace, options: .backwards)
-            let spanLength = (last.location + last.length) - first.location
-            // A valid bank card is <= 64 characters of digits, spaces and hyphens (at most 128 UTF-16 units even with combining marks).
-            guard spanLength <= 256 else { return false }
-            trimmed = ns.substring(with: NSRange(location: first.location, length: spanLength)).inNativeStorage
-        }
-        // No more than 64 characters, without counting those of a long text.
-        guard !trimmed.isEmpty, trimmed.index(trimmed.startIndex, offsetBy: 65, limitedBy: trimmed.endIndex) == nil else {
-            return false
-        }
-
-        // Single-pass extraction to avoid multiple string allocations on every clipboard change.
-        // Only allow digits, spaces, and hyphens; anything else invalidates.
-        var digits = String()
-        digits.reserveCapacity(19)
-        var digitCount = 0
-
-        for ch in trimmed {
-            if ch.isNumber {
-                digitCount += 1
-                if digitCount > 19 { return false }
-                digits.append(ch)
-            } else if ch == " " || ch == "-" {
-                continue
-            } else {
-                return false
-            }
-        }
-
-        // Card length: 13-19 digits
-        guard digitCount >= 13 else { return false }
-
-        // Check card prefix (IIN/BIN)
-        // Visa: 4
-        // Mastercard: 51-55, 2221-2720
-        // AmEx: 34, 37
-        // UnionPay: 62
-        // Discover: 6011, 65, 644-649
-        // JCB: 3528-3589
-        let hasValidPrefix = Self.bankCardPrefixes.contains { digits.hasPrefix($0) }
-
-        guard hasValidPrefix else { return false }
-
-        return passesLuhnCheck(digits)
+        SensitiveContentDetector.isBankCardNumber(text)
     }
 
-    /// Luhn (mod 10) check: lightweight card validation
-    private func passesLuhnCheck(_ digits: String) -> Bool {
-        var sum = 0
-        let reversedDigits = digits.reversed().enumerated()
-
-        for (index, char) in reversedDigits {
-            guard let digit = char.wholeNumberValue else { return false }
-
-            if index % 2 == 1 {
-                // Double every second digit from the right
-                let doubled = digit * 2
-                sum += doubled > 9 ? doubled - 9 : doubled
-            } else {
-                sum += digit
-            }
-        }
-
-        return sum % 10 == 0
-    }
-
-    /// Whether the current window title contains a sensitive keyword
-    private func isSensitiveWindowTitle() -> Bool {
-        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+    /// Whether the given (or current frontmost) app's active window title contains a sensitive keyword.
+    func isSensitiveWindowTitle(for targetApp: NSRunningApplication? = nil) -> Bool {
+        guard let app = targetApp ?? NSWorkspace.shared.frontmostApplication else { return false }
 
         let now = CFAbsoluteTimeGetCurrent()
         if let cached = sensitiveWindowTitleCache,

@@ -188,10 +188,18 @@ final class AIAccountStore: ObservableObject {
     }
 
     /// Saves an API key (and the server it belongs to) and adds the provider.
+    /// Writes the Keychain credential first so an aborted Keychain save never silently redirects
+    /// an existing API key to a newly entered baseURL (AI-03).
     @discardableResult
     func saveKey(_ key: String, baseURL: String?, for provider: AIProviderType) -> Bool {
-        var configuration = AIProviderConfiguration.fromUserDefaults()
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .ollama && trimmed.isEmpty {
+            guard AIKeychainService.shared.deleteAPIKey(for: .ollama) else { return false }
+        } else if !AIKeychainService.shared.setAPIKey(trimmed, for: provider) {
+            return false
+        }
         if let baseURL = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !baseURL.isEmpty {
+            var configuration = AIProviderConfiguration.fromUserDefaults()
             switch provider {
             case .openaiAPI: configuration.openAIBaseURL = baseURL
             case .anthropic: configuration.anthropicBaseURL = baseURL
@@ -203,12 +211,6 @@ final class AIAccountStore: ObservableObject {
             default: break
             }
             configuration.persistToUserDefaults()
-        }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if provider == .ollama && trimmed.isEmpty {
-            AIKeychainService.shared.deleteAPIKey(for: .ollama)
-        } else if !AIKeychainService.shared.setAPIKey(trimmed, for: provider) {
-            return false
         }
         add(provider)
         return true

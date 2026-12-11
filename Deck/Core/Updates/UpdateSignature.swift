@@ -3,13 +3,28 @@
 import Foundation
 import Security
 
-/// Whether an app may replace Deck as an update: it has to carry a Developer ID signature that still matches its
-/// content. Which team signed it is not compared: a release signed by another certificate or team must still be able
-/// to replace an older Deck.
+/// Verifies that a downloaded Deck.app carries a valid Apple Developer ID signature issued to
+/// Deck's pinned Team ID(s) and signed with Deck's official Bundle ID (REL-01 / D01).
 enum UpdateSignature {
-    /// An intermediate and a leaf certificate that Apple issues for Developer ID.
-    static let requirement =
-        "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    static let expectedBundleID = "com.yuzeguitar.Deck"
+    static let allowedTeamIDs = ["9A3Z3BZGG8"]
+
+    /// Designated requirement pinned to Apple Developer ID + Deck's bundle identifier + Deck's Team ID allowlist.
+    static var requirement: String {
+        let teamClauses = allowedTeamIDs
+            .map { "certificate leaf[subject.OU] = \"\($0)\"" }
+            .joined(separator: " or ")
+        return "anchor apple generic and identifier \"\(expectedBundleID)\" "
+            + "and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
+            + "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
+            + "and (\(teamClauses))"
+    }
+
+    /// Requirement string formatted for `codesign --verify --deep --strict -R "<codesignRequirement>"`.
+    /// Note: macOS `codesign -R` requires an inline requirement prefixed with `=` (without `designated =>`).
+    static var codesignRequirement: String {
+        "=\(requirement)"
+    }
 
     /// `errSecSuccess`, or why the app is not accepted.
     static func status(ofAppAt url: URL) -> OSStatus {
@@ -23,5 +38,20 @@ enum UpdateSignature {
 
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
         return SecStaticCodeCheckValidity(code, flags, wanted)
+    }
+
+    /// Reads the signed bundle identifier (`kSecCodeInfoIdentifier`) from the code signature.
+    static func signedBundleIdentifier(ofAppAt url: URL) -> String? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else {
+            return nil
+        }
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(code, flags, &info) == errSecSuccess,
+              let dict = info as? [CFString: Any] else {
+            return nil
+        }
+        return dict[kSecCodeInfoIdentifier] as? String
     }
 }

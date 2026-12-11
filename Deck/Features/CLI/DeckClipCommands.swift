@@ -35,11 +35,11 @@ enum DeckClipCommands {
     ]
 
     /// A protected history opens only to the person at the Mac.
-    static func requireHistoryAccess() async throws {
+    static func requireHistoryAccess(allowCached: Bool = true) async throws {
         guard DeckUserDefaults.securityModeEnabled else { return }
         let reason = NSLocalizedString(
             "读取剪贴板历史", comment: "DeckClip socket authentication reason for reading clipboard history")
-        guard await SecurityService.shared.authenticate(reason: reason) else {
+        guard await SecurityService.shared.authenticate(reason: reason, allowCached: allowCached) else {
             throw DeckClipRefusal(
                 code: "AUTHENTICATION_REQUIRED",
                 message: NSLocalizedString(

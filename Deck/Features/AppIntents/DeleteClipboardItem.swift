@@ -14,6 +14,9 @@ struct DeleteClipboardItem: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        try await AppIntentSecurityGate.requireAccess(
+            reason: NSLocalizedString("验证身份以允许快捷指令删除剪贴板记录", comment: "App Intent delete auth reason")
+        )
         await DeckDataStore.shared.deleteItemById(id: item.itemId)
         return .result(value: String(localized: "已删除记录。"))
     }

@@ -283,6 +283,8 @@ jobs:
       - name: Check proofs and counterexamples
         working-directory: verification
         run: lean Invariants.lean
+      - name: Check security TLA+ models and counterexamples
+        run: DECK_TOOLS="$RUNNER_TEMP" verification/tla/check
 
   dependency-review:
     name: Dependency review
@@ -418,7 +420,7 @@ jobs:
       - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
       - name: Run isolated storage and search integration tests
         run: |
-          for scenario in paging deferred-text search-quality; do
+          for scenario in paging deferred-text search-quality storage-upgrade; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
               "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
@@ -725,7 +727,6 @@ jobs:
             status=0
             verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" -seed=0 -runs=-1 -max_total_time=20700 \
               > "$log" 2>&1 || status=$?
-            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
             echo "Nightly fuzzer exit status: $status"
             exit "$status"
           fi
@@ -923,7 +924,6 @@ jobs:
             echo 'Running libFuzzer for up to 20700 seconds.'
             status=0
             "${fuzz[@]}" -max_total_time=20700 > "$log" 2>&1 || status=$?
-            sed -nE 's/^INFO: Seed: ([0-9]+)$/libFuzzer seed: \1/p' "$log"
             echo "Nightly fuzzer exit status: $status"
             if (( status != 0 )); then
               exit "$status"
@@ -979,22 +979,22 @@ jobs:
   report-swift-fuzz:
     needs: swift-fuzz
     if: ${{ !cancelled() && needs.swift-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
-    permissions:
-      issues: write
     uses: ./.github/workflows/report-fuzz-finding.yml
     with:
       target: Swift
       finding: ${{ needs.swift-fuzz.outputs.finding }}
+    secrets:
+      SECURITY_ADVISORY_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
 
   report-deckclip-fuzz:
     needs: deckclip-fuzz
     if: ${{ !cancelled() && needs.deckclip-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
-    permissions:
-      issues: write
     uses: ./.github/workflows/report-fuzz-finding.yml
     with:
       target: DeckClip
       finding: ${{ needs.deckclip-fuzz.outputs.finding }}
+    secrets:
+      SECURITY_ADVISORY_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
 
   result:
     name: All needed checks passed

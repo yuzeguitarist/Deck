@@ -1,9 +1,9 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import AppKit
+import CryptoKit
 import Foundation
 import Network
-import CryptoKit
-import AppKit
 
 extension DirectConnectService {
     private struct TagMetadata: Sendable {
@@ -31,7 +31,13 @@ extension DirectConnectService {
             return false
         }
 
-        // Snapshot lightweight metadata on the main actor.
+        let useSecurityMode = isSecurityModeEnabled
+        let sessionKeys = sessionKeysByIP[peer.ipAddress]
+        if useSecurityMode && sessionKeys == nil {
+            await log.error("DirectConnect v3: Missing derived session keys for \(peer.ipAddress)")
+            return false
+        }
+
         let pasteboardTypeRaw = item.pasteboardType.rawValue
         let itemTypeRaw = item.itemType.rawValue
         let searchText = item.searchText
@@ -40,9 +46,6 @@ extension DirectConnectService {
         let appName = item.appName
         let appVersion = currentAppVersionString()
         let tagMeta = exportTagMetadata(for: item)
-
-        let useSecurityMode = isSecurityModeEnabled
-
         let inlineThreshold = inlinePayloadThresholdBytes
         let chunkSize = streamChunkSizeBytes
         let isFileURL = (item.pasteboardType == .fileURL)
@@ -50,12 +53,17 @@ extension DirectConnectService {
         let resolvedDataSnapshot = isFileURL ? Data() : (item.resolvedData() ?? item.data)
         let directProtocolVersion = directProtocolVersion
         let minimumSupportedDirectProtocolVersion = minimumSupportedDirectProtocolVersion
+        let connectionId = ObjectIdentifier(connection)
+        let registry = activeConnectionRegistry
 
         return await Self.sendItemOnIOQueue(
             queue: ioQueue,
             connection: connection,
+            connectionId: connectionId,
+            activeConnectionRegistry: registry,
             peer: peer,
             useSecurityMode: useSecurityMode,
+            sessionKeys: sessionKeys,
             pasteboardTypeRaw: pasteboardTypeRaw,
             itemTypeRaw: itemTypeRaw,
             searchText: searchText,
@@ -77,8 +85,11 @@ extension DirectConnectService {
     private nonisolated static func sendItemOnIOQueue(
         queue: DispatchQueue,
         connection: NWConnection,
+        connectionId: ObjectIdentifier,
+        activeConnectionRegistry: ActiveConnectionRegistry,
         peer: ManualPeer,
         useSecurityMode: Bool,
+        sessionKeys: LANProtocolV3.DirectSessionKeys?,
         pasteboardTypeRaw: String,
         itemTypeRaw: String,
         searchText: String,
@@ -100,8 +111,6 @@ extension DirectConnectService {
             let continuationBox = UncheckedSendable(continuation)
 
             queue.async {
-
-                // Local helper: length-prefix framing.
                 func sendFramed(_ payload: Data, completion: @escaping (NWError?) -> Void) {
                     var length = UInt32(payload.count).bigEndian
                     var framed = Data(bytes: &length, count: 4)
@@ -118,20 +127,44 @@ extension DirectConnectService {
                     continuationBox.value.resume(returning: success)
                 }
 
-                do {
-                    // Prepare key if security mode is enabled.
-                    let useSecurity = useSecurityMode
-                    let pskData = Data(base64Encoded: peer.psk) ?? Data()
-                    let key = SymmetricKey(data: pskData)
+                func wrapControlOrInline(
+                    _ plaintext: Data,
+                    kind: LANProtocolV3.DirectEnvelopeKind,
+                    transferId: String
+                ) throws -> DirectMessage {
+                    if useSecurityMode {
+                        guard let sessionKeys else { throw LANProtocolV3.CryptoError.invalidKeyMaterial }
+                        guard let sequence = activeConnectionRegistry.nextSendSequence(id: connectionId, for: peer.ipAddress) else {
+                            throw LANProtocolV3.CryptoError.encryptionFailed
+                        }
+                        let sealed = try LANProtocolV3.sealDirectEnvelope(
+                            plaintext: plaintext,
+                            key: sessionKeys.sendKey,
+                            sessionId: sessionKeys.sessionId,
+                            direction: sessionKeys.sendDirection,
+                            kind: kind,
+                            transferId: transferId,
+                            sequence: sequence
+                        )
+                        return DirectMessage(
+                            type: .data,
+                            payload: sealed,
+                            transferId: transferId,
+                            kind: kind.rawValue,
+                            sequence: sequence
+                        )
+                    } else {
+                        return DirectMessage(type: .plainData, payload: plaintext, transferId: transferId, kind: kind.rawValue)
+                    }
+                }
 
-                    // Resolve payload bytes (for non-file items).
+                do {
                     let resolvedData = resolvedDataSnapshot
                     let shouldStream = isFileURL || resolvedData.count > inlineThreshold
-
                     var didFinish = false
 
-                    // Inline (small) payloads keep old behavior.
                     if !shouldStream {
+                        let transferId = UUID().uuidString
                         let payload = DirectTransferPayload(
                             type: pasteboardTypeRaw,
                             itemType: itemTypeRaw,
@@ -148,62 +181,57 @@ extension DirectConnectService {
                         )
 
                         let payloadData = try JSONEncoder().encode(payload)
-                        let message: DirectMessage
-
-                        if useSecurity {
-                            let sealedBox = try AES.GCM.seal(payloadData, using: key)
-                            guard let encryptedData = sealedBox.combined else {
-                                log.error("DirectConnect: Encryption produced empty payload for inline item")
-                                finishOnce(false, didFinish: &didFinish)
-                                return
-                            }
-                            message = DirectMessage(type: .data, payload: encryptedData)
-                        } else {
-                            message = DirectMessage(type: .plainData, payload: payloadData)
-                        }
-
+                        let message = try wrapControlOrInline(payloadData, kind: .inlineData, transferId: transferId)
                         let messageData = try JSONEncoder().encode(message)
+
                         sendFramed(messageData) { error in
                             if let error {
-                                log.error("DirectConnect: Failed to send item: \(error)")
+                                log.error("DirectConnect v3: Failed to send item: \(error)")
                                 finishOnce(false, didFinish: &didFinish)
                                 return
                             }
-                            log.info("DirectConnect: Sent item to \(peer.ipAddress)")
+                            log.info("DirectConnect v3: Sent item to \(peer.ipAddress)")
                             finishOnce(true, didFinish: &didFinish)
                         }
                         return
                     }
 
-                    // Streaming path (large payloads or file URLs).
+                    // Streaming path (large payloads or file URLs) with per-chunk AEAD AAD & SHA-256 commitment (N06 / D08 / N08).
                     let transferId = UUID().uuidString
                     let role = isFileURL ? "archive" : "data"
                     let totalBytes: Int64
-
-                    // If file URLs: create a zip archive first, then stream the zip file.
                     var archiveURL: URL?
                     var archiveFileHandle: FileHandle?
 
                     if isFileURL {
                         guard !filePaths.isEmpty else {
-                            log.error("DirectConnect: No file paths to send to \(peer.ipAddress)")
+                            log.error("DirectConnect v3: No file paths to send to \(peer.ipAddress)")
                             finishOnce(false, didFinish: &didFinish)
                             return
                         }
-
-                        let tempTransferId = "dc-\(transferId)"
-                        let zipURL = try LANFileArchiver.createArchive(fromPaths: filePaths, transferId: tempTransferId)
+                        let zipURL = try LANFileArchiver.createArchive(fromPaths: filePaths, transferId: "dc-\(transferId)")
                         archiveURL = zipURL
-
                         let attrs = try FileManager.default.attributesOfItem(atPath: zipURL.path)
                         totalBytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-
                         archiveFileHandle = try FileHandle(forReadingFrom: zipURL)
                     } else {
                         totalBytes = Int64(resolvedData.count)
                     }
 
-                    // 1) Send stream_start control message (wrapped in DirectMessage).
+                    func cleanupAndFinish(_ success: Bool) {
+                        try? archiveFileHandle?.close()
+                        if let archiveURL {
+                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
+                        }
+                        finishOnce(success, didFinish: &didFinish)
+                    }
+
+                    guard totalBytes >= 0, totalBytes <= StreamStore.maxStreamBytes else {
+                        log.warn("DirectConnect v3: Rejected oversized transfer (\(totalBytes) bytes > limit \(StreamStore.maxStreamBytes))")
+                        cleanupAndFinish(false)
+                        return
+                    }
+
                     let startPayload = DirectStreamStartPayload(
                         kind: "stream_start",
                         transferId: transferId,
@@ -217,51 +245,28 @@ extension DirectConnectService {
                         tagName: tagMeta?.name,
                         tagColor: tagMeta?.colorHex,
                         totalBytes: totalBytes,
-                        isEncrypted: useSecurity,
                         protocolVersion: directProtocolVersion,
                         minimumSupportedProtocolVersion: minimumSupportedDirectProtocolVersion,
                         appVersion: appVersion
                     )
 
                     let startData = try JSONEncoder().encode(startPayload)
-                    let startMessage: DirectMessage
-                    if useSecurity {
-                        let sealedBox = try AES.GCM.seal(startData, using: key)
-                        guard let encryptedStartData = sealedBox.combined else {
-                            throw NSError(
-                                domain: "DirectConnect",
-                                code: -31,
-                                userInfo: [NSLocalizedDescriptionKey: "Encryption produced empty payload for stream_start"]
-                            )
-                        }
-                        startMessage = DirectMessage(type: .data, payload: encryptedStartData)
-                    } else {
-                        startMessage = DirectMessage(type: .plainData, payload: startData)
-                    }
-
+                    let startMessage = try wrapControlOrInline(startData, kind: .streamStart, transferId: transferId)
                     let startMessageData = try JSONEncoder().encode(startMessage)
-
-                    func cleanupAndFinish(_ success: Bool) {
-                        // Close file handle and remove temp archive if needed.
-                        try? archiveFileHandle?.close()
-                        if let archiveURL {
-                            try? LANFileArchiver.cleanupTempArtifact(at: archiveURL)
-                        }
-                        finishOnce(success, didFinish: &didFinish)
-                    }
 
                     sendFramed(startMessageData) { error in
                         if let error {
-                            log.error("DirectConnect: Failed to send stream_start: \(error)")
+                            log.error("DirectConnect v3: Failed to send stream_start: \(error)")
                             cleanupAndFinish(false)
                             return
                         }
 
                         var seq: UInt32 = 0
-                        var offset: Int = 0
+                        var offset = 0
+                        var sentBytes: Int64 = 0
+                        var hasher = SHA256()
 
                         func nextPlainChunk() -> Data? {
-                            // Stream from file if present, otherwise from memory.
                             if let archiveFileHandle {
                                 let data = archiveFileHandle.readData(ofLength: chunkSize)
                                 return data.isEmpty ? nil : data
@@ -276,73 +281,63 @@ extension DirectConnectService {
 
                         func sendNextChunk() {
                             guard let plainChunk = nextPlainChunk() else {
-                                // 3) All chunks sent -> send stream_end.
                                 do {
-                                    let endPayload = DirectStreamEndPayload(kind: "stream_end", transferId: transferId)
+                                    let endPayload = DirectStreamEndPayload(
+                                        kind: "stream_end",
+                                        transferId: transferId,
+                                        totalChunks: seq,
+                                        totalBytes: sentBytes,
+                                        sha256: Data(hasher.finalize())
+                                    )
                                     let endData = try JSONEncoder().encode(endPayload)
-
-                                    let endMessage: DirectMessage
-                                    if useSecurity {
-                                        let sealedBox = try AES.GCM.seal(endData, using: key)
-                                        guard let encryptedEndData = sealedBox.combined else {
-                                            throw NSError(
-                                                domain: "DirectConnect",
-                                                code: -32,
-                                                userInfo: [NSLocalizedDescriptionKey: "Encryption produced empty payload for stream_end"]
-                                            )
-                                        }
-                                        endMessage = DirectMessage(type: .data, payload: encryptedEndData)
-                                    } else {
-                                        endMessage = DirectMessage(type: .plainData, payload: endData)
-                                    }
-
+                                    let endMessage = try wrapControlOrInline(endData, kind: .streamEnd, transferId: transferId)
                                     let endMessageData = try JSONEncoder().encode(endMessage)
                                     sendFramed(endMessageData) { error in
                                         if let error {
-                                            log.error("DirectConnect: Failed to send stream_end: \(error)")
+                                            log.error("DirectConnect v3: Failed to send stream_end: \(error)")
                                             cleanupAndFinish(false)
                                             return
                                         }
-                                        log.info("DirectConnect: Sent streamed item to \(peer.ipAddress)")
+                                        log.info("DirectConnect v3: Sent streamed item to \(peer.ipAddress)")
                                         cleanupAndFinish(true)
                                     }
                                 } catch {
-                                    log.error("DirectConnect: Failed to encode stream_end: \(error)")
+                                    log.error("DirectConnect v3: Failed to encode stream_end: \(error)")
                                     cleanupAndFinish(false)
                                 }
                                 return
                             }
 
                             do {
-                                let chunkPayload: Data
-                                let encryptedFlag: Bool
+                                hasher.update(data: plainChunk)
+                                sentBytes += Int64(plainChunk.count)
 
-                                if useSecurity {
-                                    let sealedBox = try AES.GCM.seal(plainChunk, using: key)
-                                    guard let encryptedChunk = sealedBox.combined else {
-                                        throw NSError(
-                                            domain: "DirectConnect",
-                                            code: -33,
-                                            userInfo: [NSLocalizedDescriptionKey: "Encryption produced empty payload for stream chunk"]
-                                        )
-                                    }
-                                    chunkPayload = encryptedChunk
-                                    encryptedFlag = true
+                                let chunkPayload: Data
+                                if useSecurityMode {
+                                    guard let sessionKeys else { throw LANProtocolV3.CryptoError.invalidKeyMaterial }
+                                    chunkPayload = try LANProtocolV3.sealDirectEnvelope(
+                                        plaintext: plainChunk,
+                                        key: sessionKeys.sendKey,
+                                        sessionId: sessionKeys.sessionId,
+                                        direction: sessionKeys.sendDirection,
+                                        kind: .streamChunk,
+                                        transferId: transferId,
+                                        sequence: seq
+                                    )
                                 } else {
                                     chunkPayload = plainChunk
-                                    encryptedFlag = false
                                 }
 
                                 let frame = StreamChunkFrame.build(
                                     transferId: transferId,
                                     sequence: seq,
-                                    isEncrypted: encryptedFlag,
+                                    isEncrypted: useSecurityMode,
                                     payload: chunkPayload
                                 )
 
                                 sendFramed(frame) { error in
                                     if let error {
-                                        log.error("DirectConnect: Failed to send stream chunk \(seq): \(error)")
+                                        log.error("DirectConnect v3: Failed to send stream chunk \(seq): \(error)")
                                         cleanupAndFinish(false)
                                         return
                                     }
@@ -350,22 +345,20 @@ extension DirectConnectService {
                                     sendNextChunk()
                                 }
                             } catch {
-                                log.error("DirectConnect: Failed to encrypt/send stream chunk \(seq): \(error)")
+                                log.error("DirectConnect v3: Failed to encrypt/send stream chunk \(seq): \(error)")
                                 cleanupAndFinish(false)
                             }
                         }
 
-                        // 2) Start streaming chunks.
                         sendNextChunk()
                     }
                 } catch {
-                    log.error("DirectConnect: Failed to send item: \(error)")
+                    log.error("DirectConnect v3: Failed to send item: \(error)")
                     continuationBox.value.resume(returning: false)
                 }
             }
         }
     }
-
 
     func sendMessage(_ message: DirectMessage, to connection: NWConnection) {
         guard let messageData = try? JSONEncoder().encode(message) else { return }
@@ -375,7 +368,7 @@ extension DirectConnectService {
         let fullData = lengthData + messageData
 
         connection.send(content: fullData, completion: .contentProcessed { error in
-            if let error = error {
+            if let error {
                 log.error("DirectConnect: Failed to send message: \(error)")
             }
         })

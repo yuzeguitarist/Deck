@@ -203,4 +203,24 @@ struct DeckCLIInstallerTests {
         #expect(install(home: home, shell: shell) == .skipped)
         #expect(try String(contentsOf: zshrc, encoding: .utf8) == "# rc\n")
     }
+
+    @Test("Verbose .zshenv output exceeding the pipe buffer does not deadlock ZDOTDIR resolution")
+    func verboseZshenvDoesNotDeadlock() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let zdotdir = home.appendingPathComponent(".config/zsh-noisy", isDirectory: true)
+        try FileManager.default.createDirectory(at: zdotdir, withIntermediateDirectories: true)
+        // Emit >128 KB to both stdout and stderr before setting ZDOTDIR.
+        let noisyZshenv = """
+        repeat 2000; do printf '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\\n'; done
+        repeat 2000; do printf 'stderr-secret-token-0123456789abcdef0123456789abcdef0123456789abcdef\\n' >&2; done
+        export ZDOTDIR="$HOME/.config/zsh-noisy"
+        """
+        try write(noisyZshenv, to: home.appendingPathComponent(".zshenv"))
+        let zshrc = zdotdir.appendingPathComponent(".zshrc")
+        try write("# noisy\n", to: zshrc)
+
+        #expect(install(home: home) == .appended(zshrc))
+        #expect(try String(contentsOf: zshrc, encoding: .utf8).contains(managedLine))
+    }
 }

@@ -2,6 +2,7 @@
 
 import Compression
 import Foundation
+@preconcurrency import SQLite
 
 extension StorageMaintenanceService {
     // MARK: - Snapshot Management
@@ -101,6 +102,103 @@ extension StorageMaintenanceService {
         cachedSnapshot = nil
         UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
         removeReceivedFiles(of: snapshot)
+    }
+
+    /// Immediately removes any active or leftover maintenance rollback snapshots (S04/S09),
+    /// coordinating safely with any in-flight maintenance or rollback so active files are never yanked mid-restore.
+    func invalidateActiveSnapshot() async {
+        snapshotInvalidationGeneration &+= 1
+        expiryTask?.cancel()
+        expiryTask = nil
+
+        if isRunning {
+            pendingSnapshotInvalidation = true
+            let activeIds = Set([stagedSnapshotId, activeRollbackSnapshotId].compactMap { $0 })
+            if let snapshot = cachedSnapshot, !activeIds.contains(snapshot.id) {
+                clearSnapshotAndDeleteFiles(snapshot)
+            } else {
+                UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+            }
+            let storagePath = await MainActor.run { DeckSQLManager.shared.getStorageDirectory() }
+            let root = URL(fileURLWithPath: storagePath, isDirectory: true)
+                .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
+            let contents = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for entry in contents where !activeIds.contains(entry.lastPathComponent) {
+                try? FileManager.default.removeItem(at: entry)
+            }
+            return
+        }
+
+        await removeAllMaintenanceSnapshots()
+    }
+
+    func flushPendingSnapshotInvalidation() async {
+        guard pendingSnapshotInvalidation, !isRunning else { return }
+        pendingSnapshotInvalidation = false
+        await removeAllMaintenanceSnapshots()
+    }
+
+    private func removeAllMaintenanceSnapshots() async {
+        if let snapshot = cachedSnapshot {
+            clearSnapshotAndDeleteFiles(snapshot)
+        } else {
+            UserDefaults.standard.removeObject(forKey: snapshotDefaultsKey)
+        }
+
+        let storagePath = await MainActor.run { DeckSQLManager.shared.getStorageDirectory() }
+        let root = URL(fileURLWithPath: storagePath, isDirectory: true)
+            .appendingPathComponent("MaintenanceSnapshots", isDirectory: true)
+        if FileManager.default.fileExists(atPath: root.path) {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    /// Inspects a legacy pre-1.4.8 snapshot SQLite file (where `isEncrypted` metadata was absent)
+    /// and verifies both flags AND actual payload/blob encryption before allowing restoration.
+    static func snapshotDatabaseMatchesSecurityMode(
+        atPath path: String,
+        blobs: [SnapshotBlob],
+        expectedEncrypted: Bool
+    ) -> Bool {
+        if expectedEncrypted {
+            guard blobs.allSatisfy({ $0.filename.hasSuffix(".enc") }) else { return false }
+        } else {
+            guard blobs.allSatisfy({ !$0.filename.hasSuffix(".enc") }) else { return false }
+        }
+
+        guard let db = try? Connection(path, readonly: true) else { return false }
+        let expected = expectedEncrypted ? 1 : 0
+        do {
+            let mismatch = try db.scalar(
+                "SELECT EXISTS(SELECT 1 FROM ClipboardHistory WHERE COALESCE(is_encrypted, 0) != ? LIMIT 1)",
+                expected
+            ) as? Int64
+            guard mismatch == 0 else { return false }
+
+            // When Security Mode is enabled, do not trust `is_encrypted = 1` alone on legacy pre-1.4.8 rows
+            // (which could carry plaintext under the encrypted flag); verify payloads actually decrypt with the key.
+            if expectedEncrypted {
+                guard let key = (try? SecurityService.storedKey()) ?? nil else { return false }
+                let stmt = try db.prepare("SELECT data, search_text FROM ClipboardHistory")
+                while let row = try stmt.failableNext() {
+                    if let rawBlob = row[0] as? SQLite.Blob, !rawBlob.bytes.isEmpty {
+                        let data = Data(rawBlob.bytes)
+                        guard SecurityService.decryptWithKeySilently(data, using: key) != nil else {
+                            return false
+                        }
+                    }
+                    if let rawSearch = row[1] as? String, !rawSearch.isEmpty {
+                        guard let cipher = Data(base64Encoded: rawSearch),
+                              SecurityService.decryptWithKeySilently(cipher, using: key) != nil else {
+                            return false
+                        }
+                    }
+                }
+            }
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// Once the deletion can no longer be undone, the files from other devices of the clips that it deleted go,
@@ -220,6 +318,7 @@ extension StorageMaintenanceService {
 
         let snapshotBytes = Self.directorySize(at: snapshotDir)
 
+        let isEncrypted = await MainActor.run { DeckUserDefaults.securityModeEnabled }
         let metadata = SnapshotMetadata(
             id: snapshotDir.lastPathComponent,
             createdAt: createdAt,
@@ -230,7 +329,8 @@ extension StorageMaintenanceService {
             blobs: snapshotBlobs,
             affectedItemCount: deleteIds.count,
             snapshotBytes: snapshotBytes,
-            receivedClipIDs: await DeckSQLManager.shared.fileClipIDs(rows: deleteIds)
+            receivedClipIDs: await DeckSQLManager.shared.fileClipIDs(rows: deleteIds),
+            isEncrypted: isEncrypted
         )
         return (metadata, blobRecords)
     }

@@ -14,6 +14,7 @@ struct RemoveItemTag: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        try await AppIntentSecurityGate.requireAccess()
         await DeckDataStore.shared.updateItemTagById(id: item.itemId, tagId: -1)
         return .result(value: String(localized: "已移除标签。"))
     }

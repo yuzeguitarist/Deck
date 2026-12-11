@@ -27,6 +27,7 @@ final class PreviewWindowController {
         if window == nil {
             createWindow(height: targetHeight)
         }
+        configureWindowSharing()
 
         let needsHeightAnimation = window?.isVisible == true && currentHeight != targetHeight
         let shouldOrderFront = window?.isVisible != true
@@ -72,6 +73,10 @@ final class PreviewWindowController {
         window?.contentView = nil
         hostingView = nil
         window = nil
+    }
+
+    func configureWindowSharing() {
+        window?.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
     }
 
     func applyWindowLevelPreference() {
@@ -137,6 +142,7 @@ final class PreviewWindowController {
         self.hostingView = hosting
         self.window = window
         applyWindowLevelPreference()
+        configureWindowSharing()
         self.currentHeight = height
     }
 
