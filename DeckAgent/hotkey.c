@@ -286,7 +286,7 @@ bool deck_hotkey_start(deck_agent_t *agent) {
         return false;
     }
     ctx->stopping = false;
-    atomic_init(&ctx->enabled, true);
+    atomic_init(&ctx->enabled, agent->owner == DECK_OWNER_AGENT);
     atomic_init(&ctx->running, true);
 
     if (ctx->mode == DECK_HOTKEY_TAP) {

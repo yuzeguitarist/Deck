@@ -22,6 +22,7 @@ static void deck_print_usage(const char *prog) {
             "  --hotkey <mode>       none (default, 1.6 MiB) | tap | carbon\n"
             "  --hotkey-code <u32>   Virtual keycode (default: 9 = V)\n"
             "  --hotkey-mods <u32>   Bitmask: 1=Cmd 2=Shift 4=Opt 8=Ctrl (default: 3 = Cmd+Shift)\n"
+            "  --start-leased-to <pid> <gen>  Start with lease held by live DeckUI PID until RELEASE_LEASE\n"
             "  --self-test           Run built-in SQLite WAL + ProcessSplitHandover self-tests\n"
             "  --verbose             Print diagnostic events to stderr\n",
             prog);
@@ -172,6 +173,9 @@ int main(int argc, char **argv) {
             g_agent.cfg.hotkey_keycode = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--hotkey-mods") == 0 && i + 1 < argc) {
             g_agent.cfg.hotkey_modifiers = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--start-leased-to") == 0 && i + 2 < argc) {
+            g_agent.cfg.initial_ui_pid = (pid_t)strtol(argv[++i], NULL, 10);
+            g_agent.cfg.initial_gen = (uint64_t)strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--self-test") == 0) {
             g_agent.cfg.self_test = true;
         } else if (strcmp(argv[i], "--verbose") == 0) {
@@ -207,14 +211,21 @@ int main(int argc, char **argv) {
     }
 
     dispatch_sync(g_agent.queue, ^{
-        bool pb_ok = deck_pboard_start(&g_agent);
-        // Align initial tracked generation with current pasteboard so pre-launch items are not re-captured.
-        uint64_t db_gen = deck_store_read_committed_gen(g_agent.db);
-        if (g_agent.pb_generation > db_gen) {
-            g_agent.agent_tracked = g_agent.pb_generation;
-            deck_store_advance_committed_gen(g_agent.db, g_agent.pb_generation);
+        bool pb_ok = false;
+        if (g_agent.cfg.initial_ui_pid > 0) {
+            // Start leased to live DeckUI with zero dual-recorder overlap (SingleActiveRecorder).
+            // DeckUI completes handoff by sending RELEASE_LEASE <gen>, or crash-watch reclaims if UI dies.
+            deck_handover_init_leased(&g_agent, g_agent.cfg.initial_ui_pid, g_agent.cfg.initial_gen);
         } else {
-            g_agent.agent_tracked = db_gen;
+            pb_ok = deck_pboard_start(&g_agent);
+            // Align initial tracked generation with current pasteboard so pre-launch items are not re-captured.
+            uint64_t db_gen = deck_store_read_committed_gen(g_agent.db);
+            if (g_agent.pb_generation > db_gen) {
+                g_agent.agent_tracked = g_agent.pb_generation;
+                deck_store_advance_committed_gen(g_agent.db, g_agent.pb_generation);
+            } else {
+                g_agent.agent_tracked = db_gen;
+            }
         }
 
         if (!deck_handover_start_server(&g_agent)) {
@@ -224,15 +235,19 @@ int main(int argc, char **argv) {
         }
 
         bool hk_ok = deck_hotkey_start(&g_agent);
+        if (g_agent.owner != DECK_OWNER_AGENT) {
+            deck_hotkey_set_enabled(&g_agent, false);
+        }
         deck_install_shutdown_signal(SIGTERM);
         deck_install_shutdown_signal(SIGINT);
 
         malloc_zone_pressure_relief(NULL, 0);
-        printf("DECK_AGENT_READY pid=%d pb_xpc=%d hk_ok=%d tracked=%llu\n",
+        printf("DECK_AGENT_READY pid=%d pb_xpc=%d hk_ok=%d tracked=%llu owner=%s\n",
                (int)getpid(),
                pb_ok ? 1 : 0,
                hk_ok ? 1 : 0,
-               (unsigned long long)g_agent.agent_tracked);
+               (unsigned long long)g_agent.agent_tracked,
+               deck_owner_name(g_agent.owner));
         fflush(stdout);
     });
 

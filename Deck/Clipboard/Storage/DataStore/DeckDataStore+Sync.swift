@@ -58,8 +58,9 @@ extension DeckDataStore {
             if item.tagId != new.tagId { item.updateTag(new.tagId) }
             if item.timestamp != new.timestamp { item.updateTimestamp(to: new.timestamp) }
             if item.itemType == .image, item.searchText != new.searchText { item.searchText = new.searchText }
-            if new.hasRepresentationData, !item.hasRepresentationData, let id = item.id {
-                item.setDeferredRepresentationDataLoader { [weak sqlManager] in sqlManager?.fetchRepresentations(for: id) }
+            if new.hasRepresentationData, !item.hasRepresentationData, item.id != nil {
+                item.storageBinding = sqlManager.currentItemStorageBinding()
+                item.mainFlags.insert(.hasDeferredRepresentations)
             }
             SearchService.shared.invalidatePreparedTextCache(for: item.uniqueId)
             if let id = item.id {

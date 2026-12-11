@@ -690,13 +690,25 @@ nonisolated final class SearchService: @unchecked Sendable {
         asciiContains(needle, in: text) ?? containsExactQuery(query, in: text, options: options)
     }
 
+    nonisolated static func containsExactQueryFallback(_ query: String, in text: String) -> Bool {
+        containsExactQuery(query, in: text, options: [.caseInsensitive, .diacriticInsensitive])
+    }
+
     nonisolated private static func containsExactQuery(
-        _ query: String,
-        in text: String,
-        options: NSString.CompareOptions
+        _ query: String, in text: String, options: NSString.CompareOptions
     ) -> Bool {
         guard !text.isEmpty else { return false }
         return (text as NSString).range(of: query, options: options).location != NSNotFound
+    }
+
+    nonisolated var fuzzyThreshold: Double { fuse.threshold }
+
+    nonisolated func prepareFuzzyPattern(_ query: String) -> FuseSearch.Pattern {
+        FuseSearch.Pattern(lowercased: fuse.prepareLowercasedText(query))
+    }
+
+    nonisolated func scoreFuzzyLowercased(_ pattern: FuseSearch.Pattern, in rawText: String) -> Double? {
+        rawText.isEmpty ? nil : fuse.scoreLowercased(pattern, in: fuse.prepareLowercasedText(rawText))
     }
 
     // MARK: - Fuzzy Search
@@ -759,6 +771,35 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
     }
 
+    @inline(__always)
+    nonisolated private func scoreFieldRawOrCached(
+        _ pattern: FuseSearch.Pattern, rawText: String, bestScore: Double?,
+        cacheKey: String?, cachePreparedText: Bool
+    ) -> Double? {
+        guard !rawText.isEmpty else { return nil }
+        switch fuse.scoreRawASCII(pattern, in: rawText, thresholdOverride: bestScore) {
+        case .match(let score): return score
+        case .noMatch: return nil
+        case .needsUnicodeFallback: break
+        }
+        let lowerText: String
+        if let cacheKey {
+            let nsKey = Self.preparedTextCacheKey(cacheKey, namespace: "snapshot")
+            if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
+                lowerText = cached.text
+            } else {
+                let prepared = fuse.prepareLowercasedText(rawText)
+                if cachePreparedText {
+                    preparedLowercasedTextCache.setObject(PreparedTextBox(prepared), forKey: nsKey, cost: prepared.utf8.count)
+                }
+                lowerText = prepared
+            }
+        } else {
+            lowerText = fuse.prepareLowercasedText(rawText)
+        }
+        return fuse.scoreLowercased(pattern, in: lowerText)
+    }
+
     nonisolated private func fuzzySearchIds(
         query: String,
         within snapshots: [SearchSnapshot],
@@ -770,47 +811,22 @@ nonisolated final class SearchService: @unchecked Sendable {
 
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
-            var bestScore: Double?
-            if !snapshot.title.isEmpty,
-               let r = fuse.searchLowercased(
-                pattern,
-                in: fuse.prepareLowercasedText(snapshot.title),
-                includeRanges: false
-               ) {
-                bestScore = r.score
-            }
+            var bestScore = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.title, bestScore: nil, cacheKey: nil, cachePreparedText: false
+            )
             // Score 0 is an exact substring. No other field can sort ahead of it.
-            if bestScore != 0, !snapshot.appName.isEmpty,
-               let r = fuse.searchLowercased(
-                pattern,
-                in: fuse.prepareLowercasedText(snapshot.appName),
-                includeRanges: false
+            if bestScore != 0,
+               let score = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.appName, bestScore: bestScore, cacheKey: nil, cachePreparedText: false
                ) {
-                bestScore = min(bestScore ?? r.score, r.score)
+                bestScore = min(bestScore ?? score, score)
             }
-            if bestScore != 0, !snapshot.text.isEmpty {
-                let lowerText: String
-                let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
-                if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
-                    lowerText = cached.text
-                } else {
-                    let prepared = fuse.prepareLowercasedText(snapshot.text)
-                    if cachePreparedText {
-                        preparedLowercasedTextCache.setObject(
-                            PreparedTextBox(prepared),
-                            forKey: nsKey,
-                            cost: prepared.utf8.count
-                        )
-                    }
-                    lowerText = prepared
-                }
-                if let r = fuse.searchLowercased(
-                    pattern,
-                    in: lowerText,
-                    includeRanges: false
-                ) {
-                    bestScore = min(bestScore ?? r.score, r.score)
-                }
+            if bestScore != 0,
+               let score = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.text, bestScore: bestScore,
+                cacheKey: snapshot.uniqueId, cachePreparedText: cachePreparedText
+               ) {
+                bestScore = min(bestScore ?? score, score)
             }
             guard let score = bestScore else { continue }
             results.append((snapshot, score))
@@ -955,9 +971,13 @@ nonisolated final class SearchService: @unchecked Sendable {
     }
 
     /// Check if query looks like a regex pattern
-    nonisolated private func looksLikeRegex(_ query: String) -> Bool {
+    nonisolated static func looksLikeRegexQuery(_ query: String) -> Bool {
         // Check for common regex metacharacters
         let regexIndicators: [Character] = ["*", "+", "?", "^", "$", "[", "]", "(", ")", "{", "}", "|", "\\", "."]
         return query.contains(where: { regexIndicators.contains($0) })
+    }
+
+    nonisolated private func looksLikeRegex(_ query: String) -> Bool {
+        Self.looksLikeRegexQuery(query)
     }
 }

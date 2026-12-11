@@ -66,8 +66,8 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         var slots: [Slot] = []
     }
 
-    static let maxSlots = 14
-    static let maxTotalBytes = 6 * 1024 * 1024
+    static let maxSlots = 10
+    static let maxTotalBytes = 3_500_000
 
     private static let sRGBColorSpace: CGColorSpace =
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -356,11 +356,17 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
     }
 
     private static func pickEvictionCandidate(in slots: [Slot]) -> Int? {
-        // Prefer LRU unowned warm slots first; fall back to oldest non-writing slot.
+        // Prefer LRU unowned & !IOSurfaceIsInUse slots first to avoid WindowServer lock stalls.
+        var bestUnownedIdle: (index: Int, tick: UInt64)?
         var bestUnowned: (index: Int, tick: UInt64)?
         var bestAny: (index: Int, tick: UInt64)?
         for (idx, slot) in slots.enumerated() where !slot.isWriting {
             if slot.ownerCardID == nil {
+                if !IOSurfaceIsInUse(slot.surface) {
+                    if bestUnownedIdle == nil || slot.lastUsedTick < bestUnownedIdle!.tick {
+                        bestUnownedIdle = (idx, slot.lastUsedTick)
+                    }
+                }
                 if bestUnowned == nil || slot.lastUsedTick < bestUnowned!.tick {
                     bestUnowned = (idx, slot.lastUsedTick)
                 }
@@ -369,7 +375,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
                 bestAny = (idx, slot.lastUsedTick)
             }
         }
-        return bestUnowned?.index ?? bestAny?.index
+        return bestUnownedIdle?.index ?? bestUnowned?.index ?? bestAny?.index
     }
 
     private static func trimExcessSlotsIfNeeded(_ state: inout State, keepingIndex: Int) {

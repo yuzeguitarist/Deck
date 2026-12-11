@@ -3,13 +3,24 @@
 import AppKit
 import QuartzCore
 
-/// Pure AppKit / CALayer / CATextLayer recycled row for vertical history mode.
+/// Pure AppKit / CALayer / pooled `IOSurface` recycled row for vertical history mode.
 ///
-/// Uses zero SwiftUI views, zero `NSView.draw(_:)`, and zero permanent `NSTextField` subviews,
-/// keeping vertical heavy-scrolling completely immune to `AttributeGraph` retention and
-/// CoreAnimation's `CA::CG::AccelRenderer` Whippet promotion.
+/// Uses zero SwiftUI views, zero `CATextLayer`s (zero `CABackingStoreSynchronize` stalls),
+/// zero `NSView.draw(_:)`, and zero permanent `NSTextField` subviews, keeping vertical
+/// heavy-scrolling completely immune to `AttributeGraph` retention and CoreAnimation's
+/// `CA::CG::AccelRenderer` Whippet promotion.
 final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegate {
     private static var symbolCache: [String: CGImage] = [:]
+    private static let disabledActions: [String: CAAction] = [
+        "bounds": NSNull(),
+        "position": NSNull(),
+        "frame": NSNull(),
+        "contents": NSNull(),
+        "hidden": NSNull(),
+        "backgroundColor": NSNull(),
+        "borderColor": NSNull(),
+        "cornerRadius": NSNull(),
+    ]
 
     static func clearSymbolCache() {
         symbolCache.removeAll()
@@ -19,13 +30,13 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
     private let selectionBorderLayer = CALayer()
     private let iconContainerLayer = CALayer()
     private let iconContentLayer = CALayer()
-    private let titleLayer = CATextLayer()
-    private let subtitleLayer = CATextLayer()
-    private let dateLayer = CATextLayer()
-    private let trailingCountLayer = CATextLayer()
+    private let textSurfaceLayer = CALayer()
     private let typeSymbolLayer = CALayer()
-    private let badgeBackgroundLayer = CALayer()
-    private let badgeTextLayer = CATextLayer()
+
+    private var textSurfaceOwnerID: ObjectIdentifier { ObjectIdentifier(textSurfaceLayer) }
+    private var lastTextSurfaceWidth: CGFloat = 0
+    private var lastTextSurfaceHeight: CGFloat = 0
+    private var lastTextCacheKey: String = ""
 
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
@@ -64,6 +75,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         MainActor.assumeIsolated {
             assetTask?.cancel()
             assetTask = nil
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(textSurfaceLayer))
         }
     }
 
@@ -103,32 +115,17 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         iconContentLayer.contentsGravity = .resizeAspect
         iconContainerLayer.addSublayer(iconContentLayer)
 
-        for textLayer in [titleLayer, subtitleLayer, dateLayer, trailingCountLayer, badgeTextLayer] {
-            textLayer.contentsFormat = .RGBA8Uint
-            textLayer.drawsAsynchronously = false
-            textLayer.truncationMode = .end
-            textLayer.isWrapped = false
-            textLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
-        }
-        dateLayer.alignmentMode = .right
-        trailingCountLayer.alignmentMode = .right
-        badgeTextLayer.alignmentMode = .center
-
-        root.addSublayer(titleLayer)
-        root.addSublayer(subtitleLayer)
-        root.addSublayer(dateLayer)
-        root.addSublayer(trailingCountLayer)
+        textSurfaceLayer.contentsFormat = .RGBA8Uint
+        textSurfaceLayer.drawsAsynchronously = false
+        textSurfaceLayer.actions = Self.disabledActions
+        textSurfaceLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        root.addSublayer(textSurfaceLayer)
 
         typeSymbolLayer.contentsFormat = .RGBA8Uint
         typeSymbolLayer.drawsAsynchronously = false
+        typeSymbolLayer.actions = Self.disabledActions
         typeSymbolLayer.contentsGravity = .resizeAspect
         root.addSublayer(typeSymbolLayer)
-
-        badgeBackgroundLayer.contentsFormat = .RGBA8Uint
-        badgeBackgroundLayer.drawsAsynchronously = false
-        badgeBackgroundLayer.isHidden = true
-        badgeBackgroundLayer.addSublayer(badgeTextLayer)
-        root.addSublayer(badgeBackgroundLayer)
     }
 
     override func updateTrackingAreas() {
@@ -170,14 +167,20 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        for textLayer in [titleLayer, subtitleLayer, dateLayer, trailingCountLayer, badgeTextLayer] {
-            textLayer.contentsScale = scale
+        textSurfaceLayer.contentsScale = scale
+        if let item = currentItem {
+            lastTextCacheKey = ""
+            refreshTextLayers(for: item)
         }
     }
 
     override func layout() {
         super.layout()
+        let sizeChanged = abs(bounds.width - lastTextSurfaceWidth) > 0.5 || abs(bounds.height - lastTextSurfaceHeight) > 0.5
         layoutSublayers(disableActions: true)
+        if sizeChanged, let item = currentItem {
+            refreshTextLayers(for: item)
+        }
     }
 
     // MARK: - Configuration & Recycling
@@ -221,10 +224,9 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
 
         if itemChanged || layoutChanged || selectionChanged {
             updateAppearanceColors()
-            refreshTextLayers(for: item)
-            refreshTrailingBadge()
             refreshTypeSymbol(for: item)
             layoutSublayers(disableActions: false)
+            refreshTextLayers(for: item)
         }
 
         if itemChanged || layoutChanged {
@@ -242,7 +244,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         guard let item = currentItem, !isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        applyDateText(for: item)
+        refreshTextLayers(for: item)
         CATransaction.commit()
     }
 
@@ -262,14 +264,12 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         loadedThumbMaxPixel = 0
         loadedDimItemID = nil
         loadedDimText = nil
+        CardTextSurfacePool.shared.unbind(ownerID: textSurfaceOwnerID)
+        lastTextCacheKey = ""
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         iconContentLayer.contents = nil
-        titleLayer.string = nil
-        subtitleLayer.string = nil
-        dateLayer.string = nil
-        trailingCountLayer.string = nil
-        badgeTextLayer.string = nil
+        textSurfaceLayer.contents = nil
         CATransaction.commit()
     }
 
@@ -307,54 +307,20 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         let trailingX = max(hPad + iconSize + Const.space8, w - hPad - trailingWidth)
         let textX = hPad + iconSize + Const.space8
         let textWidth = max(20, trailingX - textX - Const.space8)
+        let surfaceW = max(1, w - hPad - textX)
+
+        textSurfaceLayer.frame = CGRect(x: textX, y: 0, width: surfaceW, height: max(1, h))
+        lastTextSurfaceWidth = w
+        lastTextSurfaceHeight = h
 
         if isCompact {
-            let titleH: CGFloat = 17
-            titleLayer.frame = CGRect(x: textX, y: ((h - titleH) * 0.5).rounded(), width: textWidth, height: titleH)
-            subtitleLayer.isHidden = true
             typeSymbolLayer.isHidden = true
-
-            if currentSelectionNumber != nil {
-                dateLayer.isHidden = true
-                trailingCountLayer.isHidden = true
-                layoutSelectionBadge(trailingX: trailingX, trailingWidth: trailingWidth, centerY: h * 0.5)
-            } else if hasMarks {
-                badgeBackgroundLayer.isHidden = true
-                dateLayer.isHidden = true
-                trailingCountLayer.isHidden = false
-                trailingCountLayer.frame = CGRect(x: trailingX, y: ((h - 15) * 0.5).rounded(), width: trailingWidth, height: 15)
-            } else {
-                badgeBackgroundLayer.isHidden = true
-                trailingCountLayer.isHidden = true
-                dateLayer.isHidden = false
-                dateLayer.frame = CGRect(x: trailingX, y: ((h - 14) * 0.5).rounded(), width: trailingWidth, height: 14)
-            }
         } else {
-            let titleH: CGFloat = 17
-            let subH: CGFloat = 15
-            let stackH = titleH + 2 + subH
-            let topY = ((h - stackH) * 0.5).rounded()
-            titleLayer.frame = CGRect(x: textX, y: topY, width: textWidth, height: titleH)
-            subtitleLayer.isHidden = false
-            subtitleLayer.frame = CGRect(x: textX, y: topY + titleH + 2, width: textWidth, height: subH)
-
-            dateLayer.isHidden = false
             let hasMulti = currentItem.map(Self.hasMultipleImages) ?? false
             let dateY: CGFloat = hasMulti ? 12 : 18
-            dateLayer.frame = CGRect(x: trailingX, y: dateY, width: trailingWidth, height: 14)
-
-            if hasMulti {
-                trailingCountLayer.isHidden = false
-                trailingCountLayer.frame = CGRect(x: trailingX, y: dateY + 15, width: trailingWidth, height: 12)
-            } else {
-                trailingCountLayer.isHidden = true
-            }
-
             if currentSelectionNumber != nil {
                 typeSymbolLayer.isHidden = true
-                layoutSelectionBadge(trailingX: trailingX, trailingWidth: trailingWidth, centerY: h - 22)
             } else {
-                badgeBackgroundLayer.isHidden = true
                 typeSymbolLayer.isHidden = false
                 let symSize: CGFloat = 14
                 typeSymbolLayer.frame = CGRect(
@@ -369,25 +335,6 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         if let editor = inlineEditor {
             editor.frame = CGRect(x: textX, y: ((h - 24) * 0.5).rounded(), width: textWidth, height: 24)
         }
-    }
-
-    private func layoutSelectionBadge(trailingX: CGFloat, trailingWidth: CGFloat, centerY: CGFloat) {
-        guard let number = currentSelectionNumber else {
-            badgeBackgroundLayer.isHidden = true
-            return
-        }
-        badgeBackgroundLayer.isHidden = false
-        let digits = number >= 10 ? 2 : 1
-        let badgeW: CGFloat = digits > 1 ? 24 : 20
-        let badgeH: CGFloat = 20
-        badgeBackgroundLayer.frame = CGRect(
-            x: trailingX + trailingWidth - badgeW,
-            y: (centerY - badgeH * 0.5).rounded(),
-            width: badgeW,
-            height: badgeH
-        )
-        badgeBackgroundLayer.cornerRadius = badgeH * 0.5
-        badgeTextLayer.frame = CGRect(x: 0, y: 3, width: badgeW, height: 14)
     }
 
     private var isDarkAppearance: Bool {
@@ -424,107 +371,244 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
     }
 
     private func refreshTextLayers(for item: ClipboardItem) {
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 1, h > 1 else { return }
+
+        let hPad: CGFloat = isCompact ? Const.space8 : Const.space12
+        let iconSize: CGFloat = isCompact ? Const.verticalCompactRowIconSize : Const.verticalRowIconSize
+        let trailingWidth: CGFloat = isCompact ? 56 : Const.verticalRowTrailingWidth
+        let trailingX = max(hPad + iconSize + Const.space8, w - hPad - trailingWidth)
+        let textX = hPad + iconSize + Const.space8
+        let textWidth = max(20, trailingX - textX - Const.space8)
+        let surfaceW = max(1, w - hPad - textX)
+        let trailingLocalX = trailingX - textX
+
         let dark = isDarkAppearance
-        let primaryColor: NSColor = dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.88)
-        let secondaryColor: NSColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.50)
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let dateStr = CardTextSurfacePool.shared.relativeDateString(for: item.timestamp)
+        let dimTag = loadedDimItemID == item.uniqueId ? (loadedDimText ?? "") : ""
+        let cacheKey = "v|\(item.uniqueId)|\(isCompact ? 1 : 0)|\(dark ? 1 : 0)|\(Int(surfaceW.rounded()))x\(Int(h.rounded()))@\(Int(scale.rounded()))|\(currentSelectionNumber ?? -1)|\(currentQueuePosition ?? -1)|\(currentQuickPasteNumber ?? -1)|\(dimTag)|\(dateStr)|\(item.displayTitle ?? "")"
 
-        let titleFont: NSFont = item.displayTitle != nil
-            ? .systemFont(ofSize: 13, weight: .semibold)
-            : .systemFont(ofSize: 13, weight: .medium)
-        let titleText = item.displayTitle ?? primaryText(for: item)
-        titleLayer.string = NSAttributedString(
-            string: titleText,
-            attributes: [.font: titleFont, .foregroundColor: primaryColor]
-        )
-
-        if !isCompact {
-            let sub = NSMutableAttributedString()
-            let baseAttrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: secondaryColor
-            ]
-            if !item.appName.isEmpty {
-                sub.append(NSAttributedString(string: item.appName, attributes: baseAttrs))
-            }
-            if let q = currentQueuePosition {
-                if sub.length > 0 {
-                    sub.append(NSAttributedString(string: " • ", attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: secondaryColor]))
-                }
-                sub.append(NSAttributedString(
-                    string: "#\(q + 1)",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.systemOrange]
-                ))
-            }
-            if let qp = currentQuickPasteNumber {
-                if sub.length > 0 {
-                    sub.append(NSAttributedString(string: " • ", attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: secondaryColor]))
-                }
-                let qpColor = dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.black.withAlphaComponent(0.52)
-                sub.append(NSAttributedString(
-                    string: "#\(qp)",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: qpColor]
-                ))
-            }
-            if item.isTemporary {
-                sub.append(NSAttributedString(
-                    string: " ⏱",
-                    attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemOrange]
-                ))
-            }
-            subtitleLayer.string = sub
-        } else if hasMarks {
-            let mark = NSMutableAttributedString()
-            if let q = currentQueuePosition {
-                mark.append(NSAttributedString(
-                    string: "#\(q + 1)",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.systemOrange]
-                ))
-            }
-            if let qp = currentQuickPasteNumber {
-                if mark.length > 0 { mark.append(NSAttributedString(string: " ")) }
-                let qpColor = dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.black.withAlphaComponent(0.52)
-                mark.append(NSAttributedString(
-                    string: "#\(qp)",
-                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: qpColor]
-                ))
-            }
-            trailingCountLayer.string = mark
-        }
-
-        if !isCompact, Self.hasMultipleImages(item) {
-            let count = item.normalizedFilePaths.count
-            let countStr = String.localizedStringWithFormat(String(localized: "共 %lld 张"), Int64(count))
-            trailingCountLayer.string = NSAttributedString(
-                string: countStr,
-                attributes: [.font: NSFont.systemFont(ofSize: 9, weight: .medium), .foregroundColor: secondaryColor]
-            )
-        } else if !isCompact || !hasMarks {
-            trailingCountLayer.string = nil
-        }
-
-        applyDateText(for: item)
-    }
-
-    private func applyDateText(for item: ClipboardItem) {
-        let dark = isDarkAppearance
-        let secondaryColor: NSColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.50)
-        dateLayer.string = NSAttributedString(
-            string: item.timestamp.relativeDate(),
-            attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: secondaryColor]
-        )
-    }
-
-    private func refreshTrailingBadge() {
-        guard let number = currentSelectionNumber else {
-            badgeBackgroundLayer.isHidden = true
+        if cacheKey == lastTextCacheKey && textSurfaceLayer.contents != nil {
             return
         }
-        let dark = isDarkAppearance
-        badgeBackgroundLayer.backgroundColor = (dark ? NSColor.white : NSColor.black).cgColor
+
+        let compact = isCompact
+        let selNum = currentSelectionNumber
+        let queuePos = currentQueuePosition
+        let quickNum = currentQuickPasteNumber
+        let showMarks = hasMarks
+        let hasMulti = !compact && Self.hasMultipleImages(item)
+        let titleText = item.displayTitle ?? primaryText(for: item)
+        let hasCustomTitle = item.displayTitle != nil
+
+        let lease = CardTextSurfacePool.shared.acquireOrRender(
+            cacheKey: cacheKey,
+            ownerID: textSurfaceOwnerID,
+            pointSize: CGSize(width: surfaceW, height: h),
+            scale: scale,
+            appearance: effectiveAppearance
+        ) { ctx in
+            let primaryColor: NSColor = dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.88)
+            let secondaryColor: NSColor = dark ? NSColor.white.withAlphaComponent(0.55) : NSColor.black.withAlphaComponent(0.50)
+            let titleFont: NSFont = hasCustomTitle
+                ? .systemFont(ofSize: 13, weight: .semibold)
+                : .systemFont(ofSize: 13, weight: .medium)
+
+            if compact {
+                let titleH: CGFloat = 17
+                CardTextSurfacePool.drawSingleLine(
+                    titleText,
+                    font: titleFont,
+                    color: primaryColor,
+                    in: CGRect(x: 0, y: ((h - titleH) * 0.5).rounded(), width: textWidth, height: titleH),
+                    alignment: .left
+                )
+
+                if let number = selNum {
+                    Self.drawSelectionBadge(
+                        in: ctx,
+                        number: number,
+                        trailingX: trailingLocalX,
+                        trailingWidth: trailingWidth,
+                        centerY: h * 0.5,
+                        dark: dark
+                    )
+                } else if showMarks {
+                    let mark = Self.makeCompactMarksString(queuePosition: queuePos, quickPasteNumber: quickNum, dark: dark)
+                    CardTextSurfacePool.drawSingleLineAttributed(
+                        mark,
+                        in: CGRect(x: trailingLocalX, y: ((h - 15) * 0.5).rounded(), width: trailingWidth, height: 15),
+                        alignment: .right
+                    )
+                } else {
+                    CardTextSurfacePool.drawSingleLine(
+                        dateStr,
+                        font: .systemFont(ofSize: 10),
+                        color: secondaryColor,
+                        in: CGRect(x: trailingLocalX, y: ((h - 14) * 0.5).rounded(), width: trailingWidth, height: 14),
+                        alignment: .right
+                    )
+                }
+            } else {
+                let titleH: CGFloat = 17
+                let subH: CGFloat = 15
+                let stackH = titleH + 2 + subH
+                let topY = ((h - stackH) * 0.5).rounded()
+                CardTextSurfacePool.drawSingleLine(
+                    titleText,
+                    font: titleFont,
+                    color: primaryColor,
+                    in: CGRect(x: 0, y: topY, width: textWidth, height: titleH),
+                    alignment: .left
+                )
+
+                let sub = Self.makeSubtitleString(
+                    for: item,
+                    queuePosition: queuePos,
+                    quickPasteNumber: quickNum,
+                    secondaryColor: secondaryColor,
+                    dark: dark
+                )
+                CardTextSurfacePool.drawSingleLineAttributed(
+                    sub,
+                    in: CGRect(x: 0, y: topY + titleH + 2, width: textWidth, height: subH),
+                    alignment: .left
+                )
+
+                let dateY: CGFloat = hasMulti ? 12 : 18
+                CardTextSurfacePool.drawSingleLine(
+                    dateStr,
+                    font: .systemFont(ofSize: 10),
+                    color: secondaryColor,
+                    in: CGRect(x: trailingLocalX, y: dateY, width: trailingWidth, height: 14),
+                    alignment: .right
+                )
+
+                if hasMulti {
+                    let count = item.normalizedFilePaths.count
+                    let countStr = String.localizedStringWithFormat(String(localized: "共 %lld 张"), Int64(count))
+                    CardTextSurfacePool.drawSingleLine(
+                        countStr,
+                        font: .systemFont(ofSize: 9, weight: .medium),
+                        color: secondaryColor,
+                        in: CGRect(x: trailingLocalX, y: dateY + 15, width: trailingWidth, height: 12),
+                        alignment: .right
+                    )
+                }
+
+                if let number = selNum {
+                    Self.drawSelectionBadge(
+                        in: ctx,
+                        number: number,
+                        trailingX: trailingLocalX,
+                        trailingWidth: trailingWidth,
+                        centerY: h - 22,
+                        dark: dark
+                    )
+                }
+            }
+        }
+
+        textSurfaceLayer.contentsScale = scale
+        textSurfaceLayer.contents = lease?.surface
+        lastTextCacheKey = lease != nil ? cacheKey : ""
+    }
+
+    private static func makeSubtitleString(
+        for item: ClipboardItem,
+        queuePosition: Int?,
+        quickPasteNumber: Int?,
+        secondaryColor: NSColor,
+        dark: Bool
+    ) -> NSAttributedString {
+        let sub = NSMutableAttributedString()
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: secondaryColor
+        ]
+        if !item.appName.isEmpty {
+            sub.append(NSAttributedString(string: item.appName, attributes: baseAttrs))
+        }
+        if let q = queuePosition {
+            if sub.length > 0 {
+                sub.append(NSAttributedString(string: " • ", attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: secondaryColor]))
+            }
+            sub.append(NSAttributedString(
+                string: "#\(q + 1)",
+                attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.systemOrange]
+            ))
+        }
+        if let qp = quickPasteNumber {
+            if sub.length > 0 {
+                sub.append(NSAttributedString(string: " • ", attributes: [.font: NSFont.systemFont(ofSize: 9), .foregroundColor: secondaryColor]))
+            }
+            let qpColor = dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.black.withAlphaComponent(0.52)
+            sub.append(NSAttributedString(
+                string: "#\(qp)",
+                attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: qpColor]
+            ))
+        }
+        if item.isTemporary {
+            sub.append(NSAttributedString(
+                string: " ⏱",
+                attributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.systemOrange]
+            ))
+        }
+        return sub
+    }
+
+    private static func makeCompactMarksString(queuePosition: Int?, quickPasteNumber: Int?, dark: Bool) -> NSAttributedString {
+        let mark = NSMutableAttributedString()
+        if let q = queuePosition {
+            mark.append(NSAttributedString(
+                string: "#\(q + 1)",
+                attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.systemOrange]
+            ))
+        }
+        if let qp = quickPasteNumber {
+            if mark.length > 0 { mark.append(NSAttributedString(string: " ")) }
+            let qpColor = dark ? NSColor.white.withAlphaComponent(0.72) : NSColor.black.withAlphaComponent(0.52)
+            mark.append(NSAttributedString(
+                string: "#\(qp)",
+                attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: qpColor]
+            ))
+        }
+        return mark
+    }
+
+    private static func drawSelectionBadge(
+        in ctx: CGContext,
+        number: Int,
+        trailingX: CGFloat,
+        trailingWidth: CGFloat,
+        centerY: CGFloat,
+        dark: Bool
+    ) {
+        let digits = number >= 10 ? 2 : 1
+        let badgeW: CGFloat = digits > 1 ? 24 : 20
+        let badgeH: CGFloat = 20
+        let badgeRect = CGRect(
+            x: trailingX + trailingWidth - badgeW,
+            y: (centerY - badgeH * 0.5).rounded(),
+            width: badgeW,
+            height: badgeH
+        )
+        let pillPath = CGPath(roundedRect: badgeRect, cornerWidth: badgeH * 0.5, cornerHeight: badgeH * 0.5, transform: nil)
+        ctx.saveGState()
+        ctx.setFillColor((dark ? NSColor.white : NSColor.black).cgColor)
+        ctx.addPath(pillPath)
+        ctx.fillPath()
+        ctx.restoreGState()
+
         let fg: NSColor = dark ? NSColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1) : .white
-        badgeTextLayer.string = NSAttributedString(
-            string: "\(number)",
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold), .foregroundColor: fg]
+        CardTextSurfacePool.drawSingleLine(
+            "\(number)",
+            font: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            color: fg,
+            in: CGRect(x: badgeRect.minX, y: badgeRect.minY + 3, width: badgeW, height: 14),
+            alignment: .center
         )
     }
 
@@ -828,8 +912,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         field.focusRingType = .none
         field.delegate = self
         inlineEditor = field
-        titleLayer.isHidden = true
-        subtitleLayer.isHidden = true
+        textSurfaceLayer.isHidden = true
         addSubview(field)
         layoutSublayers(disableActions: true)
         DeckViewModel.shared.isEditingItemTitle = true
@@ -849,11 +932,11 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
             if let itemId = item.id {
                 DeckDataStore.shared.updateItemCustomTitle(itemId: itemId, customTitle: normalized)
             }
+            lastTextCacheKey = ""
             refreshTextLayers(for: item)
         }
         field.removeFromSuperview()
-        titleLayer.isHidden = false
-        subtitleLayer.isHidden = isCompact
+        textSurfaceLayer.isHidden = false
         DeckViewModel.shared.isEditingItemTitle = false
     }
 

@@ -81,6 +81,21 @@ int32_t deck_fuse_search_ascii_or_classify_neon(const uint8_t *hay,
                                                 size_t *out_scalar_count,
                                                 int64_t *out_exact_start);
 
+// Direct zero-copy case-insensitive score-only ASCII matcher on RAW (un-lowercased)
+// UTF-8 bytes, eliminating prepareLowercasedText copies and range allocations.
+// Precondition: pat_lower[0..pat_len-1] is pre-lowercased valid byte-search ASCII
+// (0x20..0x7E | 0x09 | 0x0A, no 'A'..'Z') with pat_len > 0.
+// Return values:
+//  -2.0 : hay contains any non-byte-search byte -> caller falls back to Unicode path
+//  -1.0 : hay is pure byte-search ASCII and did NOT match within threshold
+// >=0.0 : hay is pure byte-search ASCII and matched with exact IEEE-754 double score
+//         (0.0 indicates an exact case-insensitive substring match)
+double deck_fuse_score_ci_ascii_neon(const uint8_t *hay,
+                                     size_t hay_len,
+                                     const uint8_t *pat_lower,
+                                     size_t pat_len,
+                                     double threshold);
+
 #ifdef __cplusplus
 }
 #endif

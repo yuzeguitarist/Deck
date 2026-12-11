@@ -918,50 +918,60 @@ final class FuseSearch {
     }
 
     nonisolated private func fuzzyResult(
-        patternCount: Int,
-        textLength: Int,
-        firstMatchIndex: Int,
-        totalDistance: Int,
-        matchedIndices: [Int]
+        patternCount: Int, textLength: Int, firstMatchIndex: Int,
+        totalDistance: Int, matchedIndices: [Int]
     ) -> FuseResult? {
-        // Calculate score based on:
-        // 1. How consecutive the matches are
-        // 2. How early in the text the matches start
-        // 3. The ratio of matched characters to total text length
-
         let denom = Double(max(1, textLength))
         let consecutiveBonus = 1.0 - (Double(totalDistance) / denom)
         let startBonus = 1.0 - (Double(firstMatchIndex) / denom)
         let coverageRatio = Double(patternCount) / denom
-
         let score = 1.0 - (consecutiveBonus * 0.5 + startBonus * 0.3 + coverageRatio * 0.2)
-
         guard score <= threshold else { return nil }
-
-        let ranges = convertToRanges(matchedIndices)
-
-        return FuseResult(score: score, ranges: ranges)
+        return FuseResult(score: score, ranges: convertToRanges(matchedIndices))
     }
 
     nonisolated private func convertToRanges(_ indices: [Int]) -> [Range<Int>] {
         guard !indices.isEmpty else { return [] }
-
         var ranges: [Range<Int>] = []
-        var rangeStart = indices[0]
-        var rangeEnd = indices[0]
-
+        var rangeStart = indices[0], rangeEnd = indices[0]
         for i in 1..<indices.count {
-            if indices[i] == rangeEnd + 1 {
-                rangeEnd = indices[i]
-            } else {
-                ranges.append(rangeStart..<(rangeEnd + 1))
-                rangeStart = indices[i]
-                rangeEnd = indices[i]
+            if indices[i] == rangeEnd + 1 { rangeEnd = indices[i] }
+            else { ranges.append(rangeStart..<(rangeEnd + 1)); rangeStart = indices[i]; rangeEnd = indices[i] }
+        }
+        ranges.append(rangeStart..<(rangeEnd + 1))
+        return ranges
+    }
+
+    nonisolated enum RawASCIIScoreResult {
+        case match(Double), noMatch, needsUnicodeFallback
+    }
+
+    /// Zero-allocation case-insensitive score-only ASCII fast path on raw (un-lowercased) text.
+    nonisolated func scoreRawASCII(
+        _ pattern: Pattern, in rawText: String, thresholdOverride: Double? = nil
+    ) -> RawASCIIScoreResult {
+        #if DECK_NEON_KERNELS
+        guard let ascii = pattern.ascii, !ascii.isEmpty, !rawText.isEmpty else {
+            return rawText.isEmpty || pattern.lowercased.isEmpty ? .noMatch : .needsUnicodeFallback
+        }
+        let effThreshold = thresholdOverride.map { min(threshold, $0) } ?? threshold
+        let result: RawASCIIScoreResult? = rawText.utf8.withContiguousStorageIfAvailable { hayBuf in
+            guard let hayBase = hayBuf.baseAddress else { return .noMatch }
+            return ascii.withUnsafeBufferPointer { patBuf in
+                guard let patBase = patBuf.baseAddress else { return .noMatch }
+                let score = deck_fuse_score_ci_ascii_neon(hayBase, hayBuf.count, patBase, patBuf.count, effThreshold)
+                if score >= 0.0 { return .match(score) }
+                return score == -1.0 ? .noMatch : .needsUnicodeFallback
             }
         }
+        return result ?? .needsUnicodeFallback
+        #else
+        return .needsUnicodeFallback
+        #endif
+    }
 
-        ranges.append(rangeStart..<(rangeEnd + 1))
-
-        return ranges
+    /// Score-only match on already-lowercased text (zero `[Range<Int>]` allocations).
+    nonisolated func scoreLowercased(_ pattern: Pattern, in lowercasedText: String) -> Double? {
+        searchLowercased(pattern, in: lowercasedText, includeRanges: false)?.score
     }
 }

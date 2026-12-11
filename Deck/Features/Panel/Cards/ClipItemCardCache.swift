@@ -128,6 +128,7 @@ extension ClipItemCardView {
         ClipItemCardCache.removeAllThumbnails()
         ClipItemCardCache.imageFileSizeCache.removeAllObjects()
         CardSurfacePool.shared.drainAndReleaseAll()
+        CardTextSurfacePool.shared.drainAndReleaseAll()
         CheckerboardBackground.clearCache()
         VerticalHistoryRowView.clearSymbolCache()
         HorizontalHistoryCardView.clearCaches()

@@ -15,6 +15,57 @@ class AIChatTextView: NSTextView {
     private static let bgraPixelFormat: UInt32 = 0x42475241 // 'BGRA'
     private static let displayP3Space = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
 
+    /// Global bounded pool of reusable `IOSurface` tiles shared across all `AIChatTextView`s.
+    /// Prevents per-view spare retention and eliminates `IOSurfaceLock` contention with WindowServer
+    /// by checking `IOSurfaceIsInUse(surface) == false` before recycling.
+    private struct PooledSurface {
+        let surface: IOSurfaceRef
+        let pixelWidth: Int
+        let pixelHeight: Int
+    }
+
+    private static let maxPooledSurfaces = 10
+    private static var pooledSurfaces: [PooledSurface] = []
+    private static var attachedViewCount = 0
+
+    static func purgeTileSurfacePool() {
+        pooledSurfaces.removeAll()
+    }
+
+    private static func acquirePooledSurface(pixelWidth: Int, pixelHeight: Int) -> IOSurfaceRef? {
+        for idx in pooledSurfaces.indices.reversed() {
+            let entry = pooledSurfaces[idx]
+            if entry.pixelWidth == pixelWidth && entry.pixelHeight == pixelHeight && !IOSurfaceIsInUse(entry.surface) {
+                pooledSurfaces.remove(at: idx)
+                return entry.surface
+            }
+        }
+        let bytesPerRow = ((pixelWidth * 4) + 63) & ~63
+        let props: [CFString: Any] = [
+            kIOSurfaceWidth: pixelWidth,
+            kIOSurfaceHeight: pixelHeight,
+            kIOSurfaceBytesPerElement: 4,
+            kIOSurfaceBytesPerRow: bytesPerRow,
+            kIOSurfaceAllocSize: bytesPerRow * pixelHeight,
+            kIOSurfacePixelFormat: bgraPixelFormat,
+        ]
+        guard let created = IOSurfaceCreate(props as CFDictionary) else { return nil }
+        IOSurfaceSetValue(created, kIOSurfaceColorSpace, CGColorSpace.displayP3)
+        return created
+    }
+
+    private static func returnPooledSurface(_ surface: IOSurfaceRef, pixelWidth: Int, pixelHeight: Int) {
+        guard attachedViewCount > 0 else { return }
+        if pooledSurfaces.count >= maxPooledSurfaces {
+            if let idleIdx = pooledSurfaces.firstIndex(where: { !IOSurfaceIsInUse($0.surface) }) {
+                pooledSurfaces.remove(at: idleIdx)
+            } else {
+                pooledSurfaces.removeFirst()
+            }
+        }
+        pooledSurfaces.append(PooledSurface(surface: surface, pixelWidth: pixelWidth, pixelHeight: pixelHeight))
+    }
+
     private final class StripTile {
         let layer: CALayer
         var surface: IOSurfaceRef?
@@ -39,8 +90,11 @@ class AIChatTextView: NSTextView {
             self.layer = l
         }
 
-        func releaseSurface() {
+        func releaseSurface(returnToPool: Bool) {
             layer.contents = nil
+            if returnToPool, let existing = surface, pixelWidth > 0, pixelHeight > 0 {
+                AIChatTextView.returnPooledSurface(existing, pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+            }
             surface = nil
             pixelWidth = 0
             pixelHeight = 0
@@ -63,9 +117,10 @@ class AIChatTextView: NSTextView {
     var textMutationVersion: UInt64 = 0
 
     private var stripTiles: [Int: StripTile] = [:]
-    private var spareTiles: [StripTile] = []
     private var clipObservers: [NSObjectProtocol] = []
     private var lastBoundsSize: NSSize = .zero
+    private var isMutatingTextStorage = false
+    private var isCountedAttached = false
 
     convenience init(layoutManager: NSLayoutManager) {
         self.init(frame: .zero)
@@ -93,7 +148,14 @@ class AIChatTextView: NSTextView {
     deinit {
         MainActor.assumeIsolated {
             removeClipObservers()
-            releaseAllTiles()
+            if isCountedAttached {
+                isCountedAttached = false
+                Self.attachedViewCount = max(0, Self.attachedViewCount - 1)
+                if Self.attachedViewCount == 0 {
+                    Self.purgeTileSurfacePool()
+                }
+            }
+            releaseAllTiles(returnToPool: false)
         }
     }
 
@@ -108,16 +170,57 @@ class AIChatTextView: NSTextView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             removeClipObservers()
-            releaseAllTiles()
+            if isCountedAttached {
+                isCountedAttached = false
+                Self.attachedViewCount = max(0, Self.attachedViewCount - 1)
+            }
+            releaseAllTiles(returnToPool: Self.attachedViewCount > 0)
+            if Self.attachedViewCount == 0 {
+                Self.purgeTileSurfacePool()
+            }
         }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if window != nil {
+            installClipObservers()
+            syncVisibilityAndDisplay()
+        }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
+            if !isCountedAttached {
+                isCountedAttached = true
+                Self.attachedViewCount += 1
+            }
             installClipObservers()
             markAllTilesDirty()
+        }
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        syncVisibilityAndDisplay()
+    }
+
+    override func layout() {
+        super.layout()
+        syncVisibilityAndDisplay()
+    }
+
+    private func syncVisibilityAndDisplay() {
+        let vis = visibleRect
+        if vis.width <= 0.5 || vis.height <= 0.5 {
+            if !stripTiles.isEmpty {
+                releaseAllTiles(returnToPool: true)
+            }
+        } else if bounds.width > 0.5 && bounds.height > 0.5 {
+            needsDisplay = true
+            layer?.setNeedsDisplay()
         }
     }
 
@@ -132,9 +235,20 @@ class AIChatTextView: NSTextView {
         lastBoundsSize = newSize
     }
 
+    func performTextStorageMutation(_ body: () -> Void) {
+        let wasMutating = isMutatingTextStorage
+        isMutatingTextStorage = true
+        defer { isMutatingTextStorage = wasMutating }
+        body()
+    }
+
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting stillSelectingFlag: Bool) {
+        let hadSelection = selectedRanges.contains { $0.rangeValue.length > 0 }
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelectingFlag)
-        markAllTilesDirty()
+        let hasSelection = ranges.contains { $0.rangeValue.length > 0 }
+        if !isMutatingTextStorage && (hadSelection || hasSelection) {
+            markAllTilesDirty()
+        }
     }
 
     func markAllTilesDirty() {
@@ -142,6 +256,7 @@ class AIChatTextView: NSTextView {
             tile.isDirty = true
         }
         needsDisplay = true
+        layer?.setNeedsDisplay()
     }
 
     func markTilesDirty(fromCharacterIndex charIndex: Int) {
@@ -167,19 +282,15 @@ class AIChatTextView: NSTextView {
             tile.isDirty = true
         }
         needsDisplay = true
+        layer?.setNeedsDisplay()
     }
 
-    private func releaseAllTiles() {
+    private func releaseAllTiles(returnToPool: Bool = true) {
         for tile in stripTiles.values {
-            tile.releaseSurface()
+            tile.releaseSurface(returnToPool: returnToPool)
             tile.layer.removeFromSuperlayer()
         }
         stripTiles.removeAll()
-        for tile in spareTiles {
-            tile.releaseSurface()
-            tile.layer.removeFromSuperlayer()
-        }
-        spareTiles.removeAll()
     }
 
     private func installClipObservers() {
@@ -191,10 +302,10 @@ class AIChatTextView: NSTextView {
                 clipObservers.append(NotificationCenter.default.addObserver(
                     forName: NSView.boundsDidChangeNotification,
                     object: clip,
-                    queue: .main
+                    queue: nil
                 ) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        self?.needsDisplay = true
+                        self?.syncVisibilityAndDisplay()
                     }
                 })
             }
@@ -225,14 +336,8 @@ class AIChatTextView: NSTextView {
         let toRetire = stripTiles.keys.filter { !neededRange.contains($0) }
         for band in toRetire {
             if let tile = stripTiles.removeValue(forKey: band) {
-                tile.layer.isHidden = true
-                tile.isDirty = true
-                if spareTiles.count < 2 {
-                    spareTiles.append(tile)
-                } else {
-                    tile.releaseSurface()
-                    tile.layer.removeFromSuperlayer()
-                }
+                tile.releaseSurface(returnToPool: true)
+                tile.layer.removeFromSuperlayer()
             }
         }
 
@@ -268,38 +373,24 @@ class AIChatTextView: NSTextView {
     }
 
     private func dequeueTile(into rootLayer: CALayer) -> StripTile {
-        if let reused = spareTiles.popLast() {
-            if reused.layer.superlayer == nil {
-                rootLayer.addSublayer(reused.layer)
-            }
-            reused.isDirty = true
-            return reused
-        }
         let tile = StripTile()
         rootLayer.addSublayer(tile.layer)
         return tile
     }
 
     private func ensureSurface(for tile: StripTile, pixelWidth: Int, pixelHeight: Int) -> IOSurfaceRef? {
-        if let existing = tile.surface, tile.pixelWidth == pixelWidth, tile.pixelHeight == pixelHeight {
+        if let existing = tile.surface,
+           tile.pixelWidth == pixelWidth,
+           tile.pixelHeight == pixelHeight,
+           !IOSurfaceIsInUse(existing) {
             return existing
         }
-        tile.releaseSurface()
-        let bytesPerRow = ((pixelWidth * 4) + 63) & ~63
-        let props: [CFString: Any] = [
-            kIOSurfaceWidth: pixelWidth,
-            kIOSurfaceHeight: pixelHeight,
-            kIOSurfaceBytesPerElement: 4,
-            kIOSurfaceBytesPerRow: bytesPerRow,
-            kIOSurfaceAllocSize: bytesPerRow * pixelHeight,
-            kIOSurfacePixelFormat: Self.bgraPixelFormat,
-        ]
-        guard let created = IOSurfaceCreate(props as CFDictionary) else { return nil }
-        IOSurfaceSetValue(created, kIOSurfaceColorSpace, CGColorSpace.displayP3)
-        tile.surface = created
+        tile.releaseSurface(returnToPool: true)
+        guard let acquired = Self.acquirePooledSurface(pixelWidth: pixelWidth, pixelHeight: pixelHeight) else { return nil }
+        tile.surface = acquired
         tile.pixelWidth = pixelWidth
         tile.pixelHeight = pixelHeight
-        return created
+        return acquired
     }
 
     private func render(
@@ -396,9 +487,11 @@ class AIChatTextView: NSTextView {
         let editStart = start + common
         let range = NSRange(location: editStart, length: textStorage.length - editStart)
         guard range.length > 0 || common < text.length else { return nil }
-        textStorage.beginEditing()
-        textStorage.replaceCharacters(in: range, with: text.attributedSubstring(from: NSRange(location: common, length: text.length - common)))
-        textStorage.endEditing()
+        performTextStorageMutation {
+            textStorage.beginEditing()
+            textStorage.replaceCharacters(in: range, with: text.attributedSubstring(from: NSRange(location: common, length: text.length - common)))
+            textStorage.endEditing()
+        }
         textMutationVersion &+= 1
         markTilesDirty(fromCharacterIndex: max(0, editStart - 1))
         if invalidateSize {

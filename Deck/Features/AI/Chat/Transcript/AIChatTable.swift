@@ -63,7 +63,7 @@ final class AIChatTable {
         rowLengths: inout [Int]
     ) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        let newline = NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 13)])
+        let newline = NSAttributedString(string: "\n", attributes: [.font: AIChatTypesetter.internFont(.systemFont(ofSize: 13))])
         for row in range {
             let cells = rows[row]
             let rowStart = output.length
@@ -169,9 +169,11 @@ final class AIChatTableTextView: AIChatTextView, AIChatWideText {
                 }
                 let tail = table.buildRows(kept..<table.rowCount, table: existingTable, widths: widths, rowLengths: &rowUTF16Lengths)
                 let replaceRange = NSRange(location: prefixUTF16, length: textStorage.length - prefixUTF16)
-                textStorage.beginEditing()
-                textStorage.replaceCharacters(in: replaceRange, with: tail)
-                textStorage.endEditing()
+                performTextStorageMutation {
+                    textStorage.beginEditing()
+                    textStorage.replaceCharacters(in: replaceRange, with: tail)
+                    textStorage.endEditing()
+                }
                 textMutationVersion &+= 1
                 markTilesDirty(fromCharacterIndex: max(0, prefixUTF16 - 1))
                 return
@@ -187,7 +189,9 @@ final class AIChatTableTextView: AIChatTextView, AIChatWideText {
         let full = table.buildRows(0..<table.rowCount, table: newTextTable, widths: widths, rowLengths: &rowUTF16Lengths)
         activeTextTable = newTextTable
         activeColumnWidths = widths
-        textStorage.setAttributedString(full)
+        performTextStorageMutation {
+            textStorage.setAttributedString(full)
+        }
         textMutationVersion &+= 1
         markAllTilesDirty()
     }

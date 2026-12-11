@@ -5,7 +5,26 @@ import Foundation
 @preconcurrency import SQLite
 import CryptoKit
 
-extension DeckSQLManager {
+extension DeckSQLManager: ClipboardItemStorageHost {
+    nonisolated func currentItemStorageBinding() -> ClipboardStorageBinding {
+        dbPathLock.withLock {
+            if let existing = cachedStorageBinding,
+               existing.dbPath == currentDBPath,
+               existing.snapshotGeneration == snapshotSearchGeneration,
+               existing.storageGeneration == storageGeneration {
+                return existing
+            }
+            let binding = ClipboardStorageBinding(
+                host: self,
+                dbPath: currentDBPath,
+                snapshotGeneration: snapshotSearchGeneration,
+                storageGeneration: storageGeneration
+            )
+            cachedStorageBinding = binding
+            return binding
+        }
+    }
+
     // Validate the same fields before recording search order as when building a list item.
     // Keep the preview as a SQLite blob until the row is actually displayed.
     nonisolated struct ClipboardRowFields: Sendable {
@@ -261,25 +280,24 @@ extension DeckSQLManager {
             itemType: decoded.itemType,
             representationData: decoded.representations
         )
-        if fields.previewLength > 0 {
-            item.setDeferredPreviewDataLoaders(
-                asyncLoader: { [weak self] in
-                    await self?.readPreviewData(forItemId: id)
-                },
-                syncLoader: { [weak self] in
-                    self?.readPreviewDataSync(forItemId: id, isEncrypted: shouldDecrypt)
-                }
+        let hasPlaintextPreviewGen = !loadFullData
+            && item.itemType == .image
+            && item.pasteboardType != .fileURL
+            && decoded.storedIsEncrypted == false
+            && !shouldDecrypt
+            && fields.previewLength > 0
+            && fields.previewLength <= 256 * 1024
+        let hasDeferredReps = decoded.representations == nil && decoded.hasRepresentations
+        let hasDeferredFull = !dataIsFull && blobPath == nil
+        if fields.previewLength > 0 || hasPlaintextPreviewGen || hasDeferredReps || hasDeferredFull {
+            item.attachStorageBinding(
+                currentItemStorageBinding(),
+                hasPreview: fields.previewLength > 0,
+                hasPlaintextPreviewGeneration: hasPlaintextPreviewGen,
+                hasDeferredRepresentations: hasDeferredReps,
+                hasDeferredFullData: hasDeferredFull,
+                isEncrypted: shouldDecrypt
             )
-        }
-        if !loadFullData, item.itemType == .image, item.pasteboardType != .fileURL,
-           decoded.storedIsEncrypted == false, !shouldDecrypt,
-           fields.previewLength > 0, fields.previewLength <= 256 * 1024 {
-            item.plaintextPreviewStorageGeneration = currentStorageGeneration
-        }
-        if decoded.representations == nil, decoded.hasRepresentations {
-            item.setDeferredRepresentationDataLoader { [weak self] in
-                self?.fetchRepresentations(for: id)
-            }
         }
 
         let textInput = loadFullData || decoded.preparedText ? nil : item.deferredTextInput()
@@ -295,19 +313,6 @@ extension DeckSQLManager {
                     prepareListText(item, textInput, loadText)
                 } else if let sample = ClipboardItem.prepareDeferredText(textInput) {
                     item.installDeferredText(sample, loader: loadText)
-                }
-            }
-        }
-
-        if !dataIsFull, blobPath == nil {
-            item.setDeferredDataLoader { [weak self] in
-                self?.fetchData(for: id, isEncrypted: shouldDecrypt)
-            }
-            if decoded.itemType == .image {
-                let storage = dbPathLock.withLock { (path: currentDBPath, generation: snapshotSearchGeneration) }
-                item.setHistoryImageDataLoader { [weak self] in
-                    await self?.fetchHistoryImageData(for: id, uniqueId: resolvedUniqueId, timestamp: timestamp,
-                                                      path: storage.path, generation: storage.generation)
                 }
             }
         }

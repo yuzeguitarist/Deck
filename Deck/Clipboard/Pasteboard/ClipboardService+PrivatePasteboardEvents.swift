@@ -90,12 +90,12 @@ extension ClipboardService {
             "pasteboardName=\(pasteboard.name.rawValue)"
         )
         bridge.eventHandler = { [weak self] event in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.handlePrivatePasteboardEvent(event)
             }
         }
         bridge.failureHandler = { [weak self] error in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.handlePrivatePasteboardBridgeFailure(error)
             }
         }
@@ -178,6 +178,31 @@ extension ClipboardService {
         }
 
         privatePasteboardEventDebounceTask?.cancel()
+        privatePasteboardEventDebounceTask = nil
+        privatePasteboardEventDebounceWorkItem?.cancel()
+        privatePasteboardEventDebounceWorkItem = nil
+
+        if eventAlreadyObservedChange {
+            // Fast path: changeCount already advanced on NSPasteboard. Schedule the 12 ms
+            // multi-flavor settle directly on DispatchQueue.main without waking Swift's
+            // cooperative timer pool.
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.privatePasteboardEventDebounceWorkItem = nil
+                    let debouncedChangeCount = self.pasteboard.changeCount
+                    self.validatePrivatePasteboardEventBridgeIfNeeded(transportName: event.transportName)
+                    guard debouncedChangeCount != self.changeCount else { return }
+                    Task { @MainActor [weak self] in
+                        await self?.checkForChanges()
+                    }
+                }
+            }
+            privatePasteboardEventDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(12), execute: work)
+            return
+        }
+
         privatePasteboardEventDebounceTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var debouncedChangeCount = currentChangeCount
@@ -288,6 +313,8 @@ extension ClipboardService {
         privatePasteboardValidatedAtUptime = nil
         privatePasteboardEventDebounceTask?.cancel()
         privatePasteboardEventDebounceTask = nil
+        privatePasteboardEventDebounceWorkItem?.cancel()
+        privatePasteboardEventDebounceWorkItem = nil
 
         if !isSystemOrScreenAsleep, !isPaused {
             armFallbackPollingAndCopyMonitor()
@@ -390,6 +417,8 @@ extension ClipboardService {
         privatePasteboardRestartTask = nil
         privatePasteboardEventDebounceTask?.cancel()
         privatePasteboardEventDebounceTask = nil
+        privatePasteboardEventDebounceWorkItem?.cancel()
+        privatePasteboardEventDebounceWorkItem = nil
         privatePasteboardEventBridge?.stop()
         privatePasteboardEventBridge = nil
         privatePasteboardEventMode = .disabled

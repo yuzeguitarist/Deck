@@ -97,6 +97,8 @@ extension ClipboardService {
         disarmFallbackPollingAndCopyMonitor()
         privatePasteboardEventDebounceTask?.cancel()
         privatePasteboardEventDebounceTask = nil
+        privatePasteboardEventDebounceWorkItem?.cancel()
+        privatePasteboardEventDebounceWorkItem = nil
         privatePasteboardRestartTask?.cancel()
         privatePasteboardRestartTask = nil
         privatePasteboardEventBridge?.stop()

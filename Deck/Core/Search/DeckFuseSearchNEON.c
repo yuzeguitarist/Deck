@@ -684,3 +684,213 @@ scalar_tail:
     }
     return 3;
 }
+
+static inline uint8_t lower_ascii_scalar(uint8_t b) {
+    return ((uint8_t)(b - (uint8_t)'A') <= 25u) ? (uint8_t)(b | 0x20u) : b;
+}
+
+static inline uint8_t ci_mask_for_lower(uint8_t lower_b) {
+    return ((uint8_t)(lower_b - (uint8_t)'a') <= 25u) ? 0x20u : 0x00u;
+}
+
+static inline int64_t find_byte_ci_neon(const uint8_t *buf, size_t len, uint8_t target_lower) {
+    if (len == 0) return -1;
+    const uint8_t mask = ci_mask_for_lower(target_lower);
+    if (len < 16) {
+        for (size_t i = 0; i < len; ++i) {
+            if ((buf[i] | mask) == target_lower) return (int64_t)i;
+        }
+        return -1;
+    }
+
+    const uint8x16_t vt = vdupq_n_u8(target_lower);
+    const uint8x16_t vm = vdupq_n_u8(mask);
+    size_t pos = 0;
+    while (pos + 64 <= len) {
+        uint8x16_t m0 = vceqq_u8(vorrq_u8(vld1q_u8(buf + pos), vm), vt);
+        uint8x16_t m1 = vceqq_u8(vorrq_u8(vld1q_u8(buf + pos + 16), vm), vt);
+        uint8x16_t m2 = vceqq_u8(vorrq_u8(vld1q_u8(buf + pos + 32), vm), vt);
+        uint8x16_t m3 = vceqq_u8(vorrq_u8(vld1q_u8(buf + pos + 48), vm), vt);
+        if (__builtin_expect(vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3))) != 0, 0)) {
+            if (vmaxvq_u8(m0)) return (int64_t)(pos + first_matched_lane(m0));
+            if (vmaxvq_u8(m1)) return (int64_t)(pos + 16 + first_matched_lane(m1));
+            if (vmaxvq_u8(m2)) return (int64_t)(pos + 32 + first_matched_lane(m2));
+            return (int64_t)(pos + 48 + first_matched_lane(m3));
+        }
+        pos += 64;
+    }
+    while (pos + 16 <= len) {
+        uint8x16_t m = vceqq_u8(vorrq_u8(vld1q_u8(buf + pos), vm), vt);
+        if (__builtin_expect(vmaxvq_u8(m) != 0, 0)) return (int64_t)(pos + first_matched_lane(m));
+        pos += 16;
+    }
+    if (pos < len) {
+        size_t tail = len - 16;
+        uint8x16_t m = vceqq_u8(vorrq_u8(vld1q_u8(buf + tail), vm), vt);
+        if (__builtin_expect(vmaxvq_u8(m) != 0, 0)) return (int64_t)(tail + first_matched_lane(m));
+    }
+    return -1;
+}
+
+static inline int verify_ci_interior(const uint8_t *hay, size_t pos, const uint8_t *pat_lower, size_t pat_len) {
+    for (size_t k = 1; k < pat_len; ++k) {
+        if (lower_ascii_scalar(hay[pos + k]) != pat_lower[k]) return 0;
+    }
+    return 1;
+}
+
+static inline int check_ci_mask(const uint8_t *hay, size_t base_pos, uint8x16_t mask,
+                                const uint8_t *pat_lower, size_t pat_len) {
+    uint64_t bits = neon_movemask16_nibbles(mask);
+    while (bits != 0) {
+        size_t lane = (size_t)(__builtin_ctzll(bits) >> 2);
+        if (pat_len == 2 || verify_ci_interior(hay, base_pos + lane, pat_lower, pat_len)) return 1;
+        bits &= ~(0xFULL << (lane << 2));
+    }
+    return 0;
+}
+
+static inline int find_exact_ci_neon(const uint8_t *hay, size_t hay_len, const uint8_t *pat_lower, size_t pat_len) {
+    if (pat_len == 0 || hay_len < pat_len) return 0;
+    const uint8_t first = pat_lower[0], first_mask = ci_mask_for_lower(first);
+    if (pat_len == 1) return find_byte_ci_neon(hay, hay_len, first) >= 0;
+
+    size_t anchor2_off = pat_len - 1;
+    uint8_t anchor2 = pat_lower[anchor2_off];
+    if (anchor2 == first && pat_len > 2) {
+        for (size_t k = pat_len - 2; k >= 1; --k) {
+            if (pat_lower[k] != first) { anchor2_off = k; anchor2 = pat_lower[k]; break; }
+        }
+    }
+    const uint8_t anchor2_mask = ci_mask_for_lower(anchor2);
+    const size_t scan_limit = hay_len - pat_len + 1;
+    if (scan_limit < 16) {
+        for (size_t pos = 0; pos < scan_limit; ++pos) {
+            if ((hay[pos] | first_mask) == first &&
+                (hay[pos + anchor2_off] | anchor2_mask) == anchor2 &&
+                (pat_len == 2 || verify_ci_interior(hay, pos, pat_lower, pat_len))) {
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    const uint8x16_t vf = vdupq_n_u8(first), vfm = vdupq_n_u8(first_mask);
+    const uint8x16_t va2 = vdupq_n_u8(anchor2), va2m = vdupq_n_u8(anchor2_mask);
+    size_t pos = 0;
+    while (pos + 64 <= scan_limit) {
+        uint8x16_t m0 = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + pos), vfm), vf),
+                                 vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + anchor2_off), va2m), va2));
+        uint8x16_t m1 = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 16), vfm), vf),
+                                 vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 16 + anchor2_off), va2m), va2));
+        uint8x16_t m2 = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 32), vfm), vf),
+                                 vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 32 + anchor2_off), va2m), va2));
+        uint8x16_t m3 = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 48), vfm), vf),
+                                 vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + 48 + anchor2_off), va2m), va2));
+        if (__builtin_expect(vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3))) != 0, 0)) {
+            if (vmaxvq_u8(m0) && check_ci_mask(hay, pos, m0, pat_lower, pat_len)) return 1;
+            if (vmaxvq_u8(m1) && check_ci_mask(hay, pos + 16, m1, pat_lower, pat_len)) return 1;
+            if (vmaxvq_u8(m2) && check_ci_mask(hay, pos + 32, m2, pat_lower, pat_len)) return 1;
+            if (vmaxvq_u8(m3) && check_ci_mask(hay, pos + 48, m3, pat_lower, pat_len)) return 1;
+        }
+        pos += 64;
+    }
+    while (pos + 16 <= scan_limit) {
+        uint8x16_t m = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + pos), vfm), vf),
+                                vceqq_u8(vorrq_u8(vld1q_u8(hay + pos + anchor2_off), va2m), va2));
+        if (__builtin_expect(vmaxvq_u8(m) != 0, 0) && check_ci_mask(hay, pos, m, pat_lower, pat_len)) return 1;
+        pos += 16;
+    }
+    if (pos < scan_limit) {
+        size_t tail = scan_limit - 16;
+        uint8x16_t m = vandq_u8(vceqq_u8(vorrq_u8(vld1q_u8(hay + tail), vfm), vf),
+                                vceqq_u8(vorrq_u8(vld1q_u8(hay + tail + anchor2_off), va2m), va2));
+        if (__builtin_expect(vmaxvq_u8(m) != 0, 0) && check_ci_mask(hay, tail, m, pat_lower, pat_len)) return 1;
+    }
+    return 0;
+}
+
+double deck_fuse_score_ci_ascii_neon(const uint8_t *hay, size_t hay_len,
+                                     const uint8_t *pat_lower, size_t pat_len, double threshold) {
+    if (pat_len == 0 || hay_len == 0) return -1.0;
+
+    const uint8x16_t v20 = vdupq_n_u8(0x20u), v5e = vdupq_n_u8(0x5Eu), tbl = vld1q_u8(kTabLfTbl);
+    const uint8_t first = pat_lower[0], first_mask = ci_mask_for_lower(first);
+    const uint8x16_t vf = vdupq_n_u8(first), vfm = vdupq_n_u8(first_mask);
+    size_t i = 0;
+    int64_t first_pos = -1;
+
+    // Phase 1: Fused 64B NEON ASCII validation + case-insensitive pat[0] locate.
+    while (i + 64 <= hay_len) {
+        uint8x16_t v0 = vld1q_u8(hay + i), v1 = vld1q_u8(hay + i + 16);
+        uint8x16_t v2 = vld1q_u8(hay + i + 32), v3 = vld1q_u8(hay + i + 48);
+        uint8x16_t ok01 = vandq_u8(neon_is_byte_search(v0, v20, v5e, tbl), neon_is_byte_search(v1, v20, v5e, tbl));
+        uint8x16_t ok23 = vandq_u8(neon_is_byte_search(v2, v20, v5e, tbl), neon_is_byte_search(v3, v20, v5e, tbl));
+        if (__builtin_expect(vminvq_u8(vandq_u8(ok01, ok23)) == 0, 0)) return -2.0;
+        uint8x16_t m0 = vceqq_u8(vorrq_u8(v0, vfm), vf), m1 = vceqq_u8(vorrq_u8(v1, vfm), vf);
+        uint8x16_t m2 = vceqq_u8(vorrq_u8(v2, vfm), vf), m3 = vceqq_u8(vorrq_u8(v3, vfm), vf);
+        if (__builtin_expect(vmaxvq_u8(vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3))) != 0, 0)) {
+            if (vmaxvq_u8(m0)) first_pos = (int64_t)(i + first_matched_lane(m0));
+            else if (vmaxvq_u8(m1)) first_pos = (int64_t)(i + 16 + first_matched_lane(m1));
+            else if (vmaxvq_u8(m2)) first_pos = (int64_t)(i + 32 + first_matched_lane(m2));
+            else first_pos = (int64_t)(i + 48 + first_matched_lane(m3));
+            i += 64;
+            break;
+        }
+        i += 64;
+    }
+
+    // Phase 2: Pure 64B NEON validation for the remainder after first_pos is known.
+    while (i + 64 <= hay_len) {
+        uint8x16_t ok01 = vandq_u8(neon_is_byte_search(vld1q_u8(hay + i), v20, v5e, tbl),
+                                   neon_is_byte_search(vld1q_u8(hay + i + 16), v20, v5e, tbl));
+        uint8x16_t ok23 = vandq_u8(neon_is_byte_search(vld1q_u8(hay + i + 32), v20, v5e, tbl),
+                                   neon_is_byte_search(vld1q_u8(hay + i + 48), v20, v5e, tbl));
+        if (__builtin_expect(vminvq_u8(vandq_u8(ok01, ok23)) == 0, 0)) return -2.0;
+        i += 64;
+    }
+
+    while (i + 16 <= hay_len) {
+        uint8x16_t v = vld1q_u8(hay + i);
+        if (__builtin_expect(vminvq_u8(neon_is_byte_search(v, v20, v5e, tbl)) == 0, 0)) return -2.0;
+        if (first_pos < 0) {
+            uint8x16_t m = vceqq_u8(vorrq_u8(v, vfm), vf);
+            if (__builtin_expect(vmaxvq_u8(m) != 0, 0)) first_pos = (int64_t)(i + first_matched_lane(m));
+        }
+        i += 16;
+    }
+
+    while (i < hay_len) {
+        uint8_t b = hay[i];
+        if (__builtin_expect(!is_byte_search_scalar(b), 0)) return -2.0;
+        if (first_pos < 0 && (b | first_mask) == first) first_pos = (int64_t)i;
+        i += 1;
+    }
+
+    if (first_pos < 0) return -1.0;
+    size_t fp = (size_t)first_pos;
+    if (pat_len == 1) return 0.0;
+    if (hay_len - fp < pat_len) return -1.0;
+    if (find_exact_ci_neon(hay + fp, hay_len - fp, pat_lower, pat_len)) return 0.0;
+
+    // Exact Lean-4 maxLastIdx pruned case-insensitive subsequence scan.
+    double denom = (double)hay_len;
+    double max_last_d = floor(((threshold - 0.2) * 2.0 * denom) + 0.4 * (double)fp + 1.4 * (double)pat_len - 1.0) + 1.0;
+    if (!(max_last_d >= (double)(fp + pat_len - 1))) return -1.0;
+    size_t max_last = (max_last_d >= (double)(hay_len - 1)) ? (hay_len - 1) : (size_t)max_last_d;
+
+    size_t offset = fp + 1;
+    for (size_t k = 1; k < pat_len; ++k) {
+        size_t rem_after = pat_len - 1 - k;
+        if (offset + rem_after > max_last) return -1.0;
+        int64_t hit = find_byte_ci_neon(hay + offset, (max_last - rem_after) - offset + 1, pat_lower[k]);
+        if (hit < 0) return -1.0;
+        offset = offset + (size_t)hit + 1;
+    }
+
+    double consecutive_bonus = 1.0 - ((double)(offset - fp - pat_len) / denom);
+    double start_bonus = 1.0 - ((double)fp / denom);
+    double coverage_ratio = (double)pat_len / denom;
+    double score = 1.0 - (consecutive_bonus * 0.5 + start_bonus * 0.3 + coverage_ratio * 0.2);
+    return (score <= threshold) ? score : -1.0;
+}

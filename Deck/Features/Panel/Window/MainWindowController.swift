@@ -765,6 +765,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         cancelDeferredCleanup()
         ClipItemThumbnailDecodeGate.shared.reopenPanel()
         CardSurfacePool.shared.reopen()
+        CardTextSurfacePool.shared.reopen()
         PanelMinuteClock.shared.start()
         let startInInsertMode = DeckUserDefaults.vimNavigationEnabled && DeckUserDefaults.vimStartInInsertMode
 

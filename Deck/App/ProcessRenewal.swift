@@ -82,7 +82,11 @@ final class ProcessRenewal {
     }
 
     private func schedule(after delay: TimeInterval) {
-        guard !isHandingOver, let fresh = freshFootprint, Self.footprint() > fresh + Self.headroom else { return }
+        guard !isHandingOver else { return }
+        let pairedWithAgent = Self.agentSocketPath != nil
+        if !pairedWithAgent {
+            guard let fresh = freshFootprint, Self.footprint() > fresh + Self.headroom else { return }
+        }
         check?.cancel()
         check = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
@@ -92,7 +96,11 @@ final class ProcessRenewal {
     }
 
     private func evaluate() async {
-        guard !isHandingOver, let fresh = freshFootprint, Self.footprint() > fresh + Self.headroom else { return }
+        guard !isHandingOver else { return }
+        let pairedWithAgent = Self.agentSocketPath != nil
+        if !pairedWithAgent {
+            guard let fresh = freshFootprint, Self.footprint() > fresh + Self.headroom else { return }
+        }
         let idle = Self.secondsSinceInput()
         guard areScreensAsleep || idle >= Self.idleTime else {
             schedule(after: Self.idleTime - idle)
@@ -110,7 +118,13 @@ final class ProcessRenewal {
             schedule(after: Self.idleTime)
             return
         }
-        handOver()
+        if pairedWithAgent {
+            handBackToAgent()
+        } else if shouldHandOverToAgent() {
+            await handOverToAgent()
+        } else {
+            handOver()
+        }
     }
 
     /// Whatever would be lost or interrupted with this process, as far as it can be known without waiting.
@@ -452,6 +466,150 @@ final class ProcessRenewal {
         hasReleasedAgentLease = true
         guard let reply = sendAgentCommand("RELEASE_LEASE \(changeCount)\n", to: path) else { return false }
         return reply.hasPrefix("LEASE_RELEASED ")
+    }
+
+    /// Deep-idle ultra-low-memory agent handoff eligibility.
+    /// Enabled when menu bar icon is hidden (so exiting UI causes zero menu-bar churn) or when
+    /// explicitly opted in via `DeckDeepIdleAgentEnabled` / `DECK_DEEP_IDLE_AGENT=1`, while keeping
+    /// network/sync/CLI background services and existing `ProcessRenewal` self-renewal intact.
+    private func shouldHandOverToAgent() -> Bool {
+        guard Self.bundledAgentURL != nil else { return false }
+        guard !DeckUserDefaults.lanSharingEnabled,
+              !DeckUserDefaults.cloudSyncEnabled,
+              !DeckUserDefaults.nearbySyncEnabled,
+              !DeckUserDefaults.cliBridgeEnabled else { return false }
+        let envEnabled = ProcessInfo.processInfo.environment["DECK_DEEP_IDLE_AGENT"] == "1"
+        let prefEnabled = UserDefaults.standard.bool(forKey: "DeckDeepIdleAgentEnabled")
+        return envEnabled || prefEnabled || !DeckUserDefaults.showInMenuBar
+    }
+
+    /// Hands back an existing `DeckAgent` lease on deep idle and exits `DeckUI` so footprint drops to ~1.7-3.5 MiB.
+    private func handBackToAgent() {
+        isHandingOver = true
+        let service = ClipboardService.shared
+        service.stopListening()
+        service.isHandedOver = true
+        log.info("ProcessRenewal: handing back to DeckAgent at \(Self.footprint() >> 20) MB")
+        if Self.releaseAgentLeaseIfNeeded(changeCount: service.changeCount) {
+            NSApp.terminate(nil)
+            Darwin.exit(EXIT_SUCCESS)
+        }
+        // Agent died or socket unavailable: resume recording cleanly rather than dropping copies.
+        log.warn("ProcessRenewal: DeckAgent hand-back failed; resuming local recording")
+        Self.hasAcquiredAgentLease = false
+        Self.hasReleasedAgentLease = false
+        service.isHandedOver = false
+        isHandingOver = false
+        service.startListening()
+    }
+
+    /// Spawns embedded pure-C `DeckAgent` in pre-leased UI state (`--start-leased-to`, zero dual-recorder window),
+    /// verifies liveness, drains any last-moment work, hands over via `RELEASE_LEASE`, and exits `DeckUI`.
+    func handOverToAgent(socketPath customSocketPath: String? = nil) async {
+        guard let agentURL = Self.bundledAgentURL,
+              let dbPath = DeckSQLManager.shared.currentDBPath,
+              let uiExecutable = Bundle.main.executableURL?.path else {
+            handOver()
+            return
+        }
+        isHandingOver = true
+
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let startGen = ClipboardService.shared.changeCount
+        let socketPath = customSocketPath ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("deck-agent-\(getuid())-\(myPID).sock")
+            .path
+
+        let hotkeyMode: String = {
+            if let override = ProcessInfo.processInfo.environment["DECK_DEEP_IDLE_AGENT_HOTKEY"],
+               ["none", "tap", "carbon"].contains(override) {
+                return override
+            }
+            return "carbon"
+        }()
+
+        var keycode: UInt32 = 9 // kVK_ANSI_V
+        var modBits: UInt32 = 3 // Cmd+Shift
+        if let info = HotKeyManager.shared.getHotKey(key: "app_launch"), info.isEnabled {
+            keycode = UInt32(info.shortcut.keyCode)
+            let flags = info.shortcut.modifiers
+            var bits: UInt32 = 0
+            if flags.contains(.command) { bits |= 1 }
+            if flags.contains(.shift) { bits |= 2 }
+            if flags.contains(.option) { bits |= 4 }
+            if flags.contains(.control) { bits |= 8 }
+            modBits = bits
+        }
+
+        var args = [
+            "--db", dbPath,
+            "--socket", socketPath,
+            "--ui-app", uiExecutable,
+            "--hotkey", hotkeyMode,
+            "--hotkey-code", String(keycode),
+            "--hotkey-mods", String(modBits),
+            "--start-leased-to", String(myPID), String(startGen),
+        ]
+        let pbName = ClipboardService.shared.pasteboard.name
+        if pbName != .general {
+            args.append(contentsOf: ["--pasteboard", pbName.rawValue])
+        }
+
+        let agentProcess = Process()
+        agentProcess.executableURL = agentURL
+        agentProcess.arguments = args
+        var agentEnv = ProcessInfo.processInfo.environment
+        agentEnv["MallocSpaceEfficient"] = "1"
+        agentProcess.environment = agentEnv
+        agentProcess.standardOutput = FileHandle.nullDevice
+        agentProcess.standardError = FileHandle.nullDevice
+
+        do {
+            try agentProcess.run()
+        } catch {
+            await log.warn("ProcessRenewal: failed to launch DeckAgent: \(error.localizedDescription)")
+            isHandingOver = false
+            handOver()
+            return
+        }
+
+        // Wait up to 3s for DeckAgent's 0600 Unix control socket to answer PING.
+        let deadline = ContinuousClock.now + .seconds(3)
+        var ready = false
+        while ContinuousClock.now < deadline {
+            if !agentProcess.isRunning { break }
+            if Self.sendAgentCommand("PING\n", to: socketPath)?.hasPrefix("PONG") == true {
+                ready = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+
+        guard ready, reasonToStay(whileSomeoneIsHere: false) == nil else {
+            await log.warn("ProcessRenewal: DeckAgent hand-over aborted (ready=\(ready)); keeping DeckUI alive")
+            if agentProcess.isRunning { agentProcess.terminate() }
+            isHandingOver = false
+            return
+        }
+
+        await log.info("ProcessRenewal: handing over to DeckAgent (pid=\(agentProcess.processIdentifier)) at \(Self.footprint() >> 20) MB")
+        let service = ClipboardService.shared
+        service.stopListening()
+        service.isHandedOver = true
+        let finalGen = service.changeCount
+        let released = Self.sendAgentCommand("RELEASE_LEASE \(finalGen)\n", to: socketPath)?
+            .hasPrefix("LEASE_RELEASED ") == true
+        if released {
+            NSApp.terminate(nil)
+            Darwin.exit(EXIT_SUCCESS)
+        }
+
+        // Safe take-back: agent did not accept RELEASE_LEASE.
+        await log.warn("ProcessRenewal: DeckAgent rejected RELEASE_LEASE; resuming local recording")
+        if agentProcess.isRunning { agentProcess.terminate() }
+        service.isHandedOver = false
+        isHandingOver = false
+        service.startListening()
     }
 
     private nonisolated static func sendAgentCommand(_ command: String, to socketPath: String) -> String? {

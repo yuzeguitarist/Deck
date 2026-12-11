@@ -12,6 +12,50 @@ enum AIChatTypesetter {
     static let markerGap: CGFloat = 7
     nonisolated static let quoteStep: CGFloat = 16
 
+    private struct InternedFontKey: Hashable {
+        let name: String
+        let pointSize: CGFloat
+        let traits: UInt32
+        let m11: CGFloat
+        let m12: CGFloat
+        let m21: CGFloat
+        let m22: CGFloat
+        let tX: CGFloat
+        let tY: CGFloat
+    }
+
+    private static var internedFonts: [InternedFontKey: NSFont] = [:]
+
+    /// Returns a canonical `NSFont` instance for the given font metrics so `UIFoundation`
+    /// shares a single `_glyphAdvancementCache` across every prose run and table cell.
+    static func internFont(_ font: NSFont) -> NSFont {
+        let t = font.textTransform
+        let key = InternedFontKey(
+            name: font.fontName,
+            pointSize: font.pointSize,
+            traits: font.fontDescriptor.symbolicTraits.rawValue,
+            m11: t.m11, m12: t.m12, m21: t.m21, m22: t.m22, tX: t.tX, tY: t.tY
+        )
+        if let cached = internedFonts[key] { return cached }
+        internedFonts[key] = font
+        return font
+    }
+
+    /// Resolves CJK/fallback fonts before any `NSTextTableBlock` attaches and interns each
+    /// resolved `NSFont` (avoids macOS 27's per-cell `.PingFangUITextSC` cache duplication).
+    static func internResolvedFonts(in text: NSMutableAttributedString) {
+        let full = NSRange(location: 0, length: text.length)
+        guard full.length > 0 else { return }
+        text.fixFontAttribute(in: full)
+        text.enumerateAttribute(.font, in: full, options: []) { value, range, _ in
+            guard let font = value as? NSFont else { return }
+            let canonical = internFont(font)
+            if canonical !== font {
+                text.addAttribute(.font, value: canonical, range: range)
+            }
+        }
+    }
+
     private struct Style {
         var size = bodySize
         var weight = NSFont.Weight.regular
@@ -70,6 +114,7 @@ enum AIChatTypesetter {
         let range = NSRange(location: 0, length: output.length)
         output.addAttributes([.paragraphStyle: paragraph, .aiChatBaseline: baseline(of: style.font, line: style.line)], range: range)
         if block.quoteDepth > 0 { output.addAttribute(.aiChatQuote, value: block.quoteDepth, range: range) }
+        internResolvedFonts(in: output)
         return output
     }
 
@@ -102,6 +147,7 @@ enum AIChatTypesetter {
     static func cell(_ text: String, isHeader: Bool, isUnfinished: Bool) -> NSAttributedString {
         let output = NSMutableAttributedString()
         append(text, style: Style(size: 13, weight: isHeader ? .semibold : .regular, line: cellLine), isUnfinished: isUnfinished, to: output)
+        internResolvedFonts(in: output)
         return output
     }
 

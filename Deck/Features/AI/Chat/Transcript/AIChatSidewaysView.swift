@@ -66,6 +66,10 @@ final class AIChatSidewaysView<Text: AIChatWideText>: NSScrollView {
         super.layout()
         let frame = NSRect(x: 0, y: 0, width: max(content.width, contentView.bounds.width), height: content.height)
         if textView.frame != frame { textView.frame = frame }
+        if textView.visibleRect.height > 0.5 {
+            textView.needsDisplay = true
+            textView.layer?.setNeedsDisplay()
+        }
         updateFade()
     }
 

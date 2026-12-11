@@ -279,27 +279,54 @@ extension ClipboardService {
         }
         let canCaptureAnchorOffMain = ideTarget.map { $0.ide != .zed && $0.ide != .sublime } ?? false
 
-        // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails / IDE anchor off the UI actor.
-        let (parsedPayload, representationData, offMainAnchor) = await Task.detached(priority: .userInitiated) { [snapshot, ideTarget, ideTargetPID, canCaptureAnchorOffMain] in
+        // Avoid waking a Swift cooperative worker thread (and its 15s idle reap wakeup) for
+        // tiny single-item plain-text snapshots that parse in ~2 us inline.
+        let isLightweightPlainTextSnapshot: Bool = {
+            let plainTextRaw = NSPasteboard.PasteboardType.string.rawValue
+            guard !canCaptureAnchorOffMain,
+                  snapshot.items.count == 1,
+                  let item = snapshot.firstItem,
+                  item.types.count == 1,
+                  item.types.first == plainTextRaw,
+                  let text = item.stringByType[plainTextRaw] else {
+                return false
+            }
+            return text.utf8.count <= 16_384
+        }()
+
+        let (parsedPayload, representationData, offMainAnchor): (ClipboardItem.ParsedPayload?, Data?, SourceAnchor?)
+        if isLightweightPlainTextSnapshot {
             let payload = ClipboardItem.parseSnapshotPayload(snapshot)
             let representations = payload.flatMap {
                 ClipboardRepresentations(snapshot: snapshot, primaryType: PasteboardType($0.pasteboardTypeRaw),
                                          primaryData: $0.data)?.encode()
             }
-            var anchor: SourceAnchor?
-            if canCaptureAnchorOffMain,
-               let payload,
-               PasteboardType(payload.pasteboardTypeRaw).isText(),
-               let ideTarget,
-               let pid = ideTargetPID {
-                anchor = IDEAnchorService.captureAXAnchorOffMain(
-                    pid: pid,
-                    bundleId: ideTarget.bundleId,
-                    ide: ideTarget.ide
-                )
-            }
-            return (payload, representations, anchor)
-        }.value
+            parsedPayload = payload
+            representationData = representations
+            offMainAnchor = nil
+        } else {
+            // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails / IDE anchor off the UI actor.
+            (parsedPayload, representationData, offMainAnchor) = await Task.detached(priority: .userInitiated) { [snapshot, ideTarget, ideTargetPID, canCaptureAnchorOffMain] in
+                let payload = ClipboardItem.parseSnapshotPayload(snapshot)
+                let representations = payload.flatMap {
+                    ClipboardRepresentations(snapshot: snapshot, primaryType: PasteboardType($0.pasteboardTypeRaw),
+                                             primaryData: $0.data)?.encode()
+                }
+                var anchor: SourceAnchor?
+                if canCaptureAnchorOffMain,
+                   let payload,
+                   PasteboardType(payload.pasteboardTypeRaw).isText(),
+                   let ideTarget,
+                   let pid = ideTargetPID {
+                    anchor = IDEAnchorService.captureAXAnchorOffMain(
+                        pid: pid,
+                        bundleId: ideTarget.bundleId,
+                        ide: ideTarget.ide
+                    )
+                }
+                return (payload, representations, anchor)
+            }.value
+        }
 
         guard captureStillActive() else { return }
 

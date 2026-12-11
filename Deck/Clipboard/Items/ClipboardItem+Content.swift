@@ -69,7 +69,9 @@ extension ClipboardItem {
     }
 
     var hasRepresentationData: Bool {
-        inlineRepresentationData != nil || representationDataLoader != nil
+        inlineRepresentationData != nil
+            || representationDataLoader != nil
+            || (mainFlags.contains(.hasDeferredRepresentations) && storageBinding?.host != nil && id != nil)
     }
 
     func setDeferredRepresentationDataLoader(_ loader: @escaping () -> Data?) {
@@ -77,7 +79,13 @@ extension ClipboardItem {
     }
 
     func resolvedRepresentationData() -> Data? {
-        inlineRepresentationData ?? representationDataLoader?()
+        if let inline = inlineRepresentationData { return inline }
+        if let loader = representationDataLoader { return loader() }
+        if mainFlags.contains(.hasDeferredRepresentations),
+           let host = storageBinding?.host, let itemId = id {
+            return host.fetchRepresentations(for: itemId)
+        }
+        return nil
     }
 
     /// Load and cache full data when needed (for non-blob items).
@@ -94,6 +102,13 @@ extension ClipboardItem {
         }
 
         if let loaded = fullDataLoader?() {
+            adoptPayloadData(loaded)
+            dataIsFull = true
+            return loaded
+        }
+        if mainFlags.contains(.hasDeferredFullData),
+           let host = storageBinding?.host, let itemId = id,
+           let loaded = host.fetchData(for: itemId, isEncrypted: storedRowEncrypted) {
             adoptPayloadData(loaded)
             dataIsFull = true
             return loaded

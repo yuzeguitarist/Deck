@@ -99,6 +99,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated(unsafe) var snapshotSearchGeneration: UUID?
     // Protected by dbPathLock. Also tracks replacement when reads fall back to the writer.
     nonisolated(unsafe) var storageGeneration: UInt64 = 0
+    nonisolated(unsafe) var cachedStorageBinding: ClipboardStorageBinding?
     nonisolated var currentStorageGeneration: UInt64 { dbPathLock.withLock { storageGeneration } }
     nonisolated(unsafe) var vecReadsSuspendedForEncryption = false
     private nonisolated(unsafe) var _encryptionMigrationInProgress = false
@@ -130,6 +131,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated(unsafe) var upsertClipboardHistoryStatement: OpaquePointer?
     // Access confined to `dbReadQueue`. Finalized before `readerDb` is closed or replaced.
     nonisolated(unsafe) var readerReadPreviewDataStatement: OpaquePointer?
+    nonisolated(unsafe) var readerRankedFallbackStatement: OpaquePointer?
     nonisolated static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     /// Inline-data threshold in list mode (keep in sync with `rowToClipboardItem(loadFullData: false)`)

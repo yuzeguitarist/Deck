@@ -65,6 +65,7 @@ final class ClipboardService: @unchecked Sendable {
     var isSystemOrScreenAsleep = false
     var privatePasteboardEventBridge: DeckPrivatePasteboardEventBridge?
     var privatePasteboardEventDebounceTask: Task<Void, Never>?
+    var privatePasteboardEventDebounceWorkItem: DispatchWorkItem?
     var privatePasteboardRestartTask: Task<Void, Never>?
     var privatePasteboardLifecycleObservers: [NSObjectProtocol] = []
     var privatePasteboardLastEventUptime: TimeInterval?

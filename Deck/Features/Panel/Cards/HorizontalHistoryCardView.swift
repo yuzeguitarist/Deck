@@ -4,13 +4,14 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Pure-AppKit recycled horizontal clipboard card view (`CALayer`/`CATextLayer` + `CardSurfacePool`).
+/// Pure-AppKit recycled horizontal clipboard card view (`CALayer` + `CardSurfacePool` + `CardTextSurfacePool`).
 ///
-/// Replaces per-card SwiftUI `NSHostingView<ClipItemCardView>` in the horizontal history strip:
+/// Replaces per-card SwiftUI `NSHostingView<ClipItemCardView>` and per-card `CATextLayer`s:
 /// - Zero SwiftUI `AttributeGraph` / `ObservationRegistrar` per card on ballistic 120 Hz scroll.
+/// - Zero `CATextLayer`s / zero `CABackingStore`s (eliminates `CABackingStoreSynchronize` stalls).
 /// - Zero `NSView.draw(_:)` or `SwiftUI.Canvas` (guarantees `0.02 MB` graphics ledger, zero Whippet AGX).
-/// - Precomputed `shadowPath` analytic shadows, cached SF Symbols, shared checkerboard pattern tile,
-///   pooled BGRA8 `IOSurface` image rendering via `CardSurfacePool`, and lazy native `NSMenu`.
+/// - Precomputed continuous-squircle `shadowPath`, cached SF Symbols, shared checkerboard pattern tile,
+///   pooled BGRA8 `IOSurface` image & text rendering, and lazy native `NSMenu`.
 final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate {
     private static let disabledActions: [String: CAAction] = [
         "bounds": NSNull(),
@@ -130,13 +131,9 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     // Header
     let headerLayer = HorizontalHistoryCardView.makeLayer()
     let appIconLayer = HorizontalHistoryCardView.makeLayer()
-    let appNameLayer = HorizontalHistoryCardView.makeTextLayer()
-    let timestampLayer = HorizontalHistoryCardView.makeTextLayer()
-    let queueLabelLayer = HorizontalHistoryCardView.makeTextLayer()
+    let headerTextSurfaceLayer = HorizontalHistoryCardView.makeLayer()
     let typeIconLayer = HorizontalHistoryCardView.makeLayer()
     let timerIconLayer = HorizontalHistoryCardView.makeLayer()
-    let multiImageLabelLayer = HorizontalHistoryCardView.makeTextLayer()
-    let customTitleLayer = HorizontalHistoryCardView.makeTextLayer()
 
     // Body
     let contentLayer = HorizontalHistoryCardView.makeLayer()
@@ -145,34 +142,28 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     let imagePlaceholderLayer = HorizontalHistoryCardView.makeLayer()
     let imagePlaceholderIconLayer = HorizontalHistoryCardView.makeLayer()
     let base64ImageLayer = HorizontalHistoryCardView.makeLayer()
-    let imageMetaLayer = HorizontalHistoryCardView.makeTextLayer()
-
-    let bodyTextLayer = HorizontalHistoryCardView.makeTextLayer()
-    let calcPillLayer = HorizontalHistoryCardView.makeLayer()
-    let calcTextLayer = HorizontalHistoryCardView.makeTextLayer()
+    let contentTextSurfaceLayer = HorizontalHistoryCardView.makeLayer()
     let footerIconLayer = HorizontalHistoryCardView.makeLayer()
-    let footerTextLayer = HorizontalHistoryCardView.makeTextLayer()
 
     // Color card
     let colorSwatchLayer = HorizontalHistoryCardView.makeLayer()
-    let colorHexLayer = HorizontalHistoryCardView.makeTextLayer()
 
-    // File card (up to 3 rows + overflow footer)
+    // File card icons (up to 3 rows)
     let fileRowIconLayers: [CALayer] = (0..<3).map { _ in HorizontalHistoryCardView.makeLayer() }
-    let fileRowTextLayers: [CATextLayer] = (0..<3).map { _ in HorizontalHistoryCardView.makeTextLayer() }
-    let fileOverflowLayer = HorizontalHistoryCardView.makeTextLayer()
 
     // Missing / Unsupported / URL fallback icon
     let centerIconLayer = HorizontalHistoryCardView.makeLayer()
-    let centerTextLayer = HorizontalHistoryCardView.makeTextLayer()
 
-    // Badges (above card container)
-    let selectionRingLayer = HorizontalHistoryCardView.makeLayer()
-    let selectionFillLayer = HorizontalHistoryCardView.makeLayer()
-    let selectionTextLayer = HorizontalHistoryCardView.makeTextLayer()
-    let quickPasteBgLayer = HorizontalHistoryCardView.makeLayer()
-    let quickPasteIconLayer = HorizontalHistoryCardView.makeLayer()
-    let quickPasteTextLayer = HorizontalHistoryCardView.makeTextLayer()
+    // Selection / quick-paste badge (only leased when badge is visible)
+    let badgeSurfaceLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Text surface cache keys & owners
+    var headerTextOwnerID: ObjectIdentifier { ObjectIdentifier(headerTextSurfaceLayer) }
+    var contentTextOwnerID: ObjectIdentifier { ObjectIdentifier(contentTextSurfaceLayer) }
+    var badgeSurfaceOwnerID: ObjectIdentifier { ObjectIdentifier(badgeSurfaceLayer) }
+    var lastHeaderCacheKey: String = ""
+    var lastContentCacheKey: String = ""
+    var lastBadgeCacheKey: String = ""
 
     // Rare exotic content fallback (rich LinkPreviewCard / PDFThumbnailView / non-calc SmartContentBadge)
     var fallbackHostingView: NSHostingView<AnyView>?
@@ -198,6 +189,9 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         MainActor.assumeIsolated {
             cancelTasks()
             CardSurfacePool.shared.unbind(cardID: ObjectIdentifier(self))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(headerTextSurfaceLayer))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(contentTextSurfaceLayer))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(badgeSurfaceLayer))
         }
     }
 
@@ -347,6 +341,19 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         cancelTasks()
         endTitleEditingIfNeeded(commit: false)
         CardSurfacePool.shared.unbind(cardID: surfaceCardID)
+        CardTextSurfacePool.shared.unbind(ownerID: headerTextOwnerID)
+        CardTextSurfacePool.shared.unbind(ownerID: contentTextOwnerID)
+        CardTextSurfacePool.shared.unbind(ownerID: badgeSurfaceOwnerID)
+        lastHeaderCacheKey = ""
+        lastContentCacheKey = ""
+        lastBadgeCacheKey = ""
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        headerTextSurfaceLayer.contents = nil
+        contentTextSurfaceLayer.contents = nil
+        badgeSurfaceLayer.contents = nil
+        badgeSurfaceLayer.isHidden = true
+        CATransaction.commit()
         imageSurfaceLease = nil
         imageRequestSize = nil
         imageSurfaceView.apply(lease: nil)
@@ -359,7 +366,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         guard isSlotActive, let item, item.displayTitle == nil else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        timestampLayer.string = item.timestamp.relativeDate()
+        renderHeaderTextSurface(for: item)
         CATransaction.commit()
     }
 
@@ -544,7 +551,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         imageFileSizeText = resolvedText
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageMetaLayer.string = formattedImageMetaText()
+        renderContentTextSurface(for: item)
         CATransaction.commit()
     }
 
@@ -564,7 +571,6 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         imagePlaceholderLayer.isHidden = true
         imageSurfaceView.isHidden = false
         imageSurfaceView.apply(lease: lease)
-        imageMetaLayer.string = formattedImageMetaText()
         layoutCardLayers(for: item)
         CATransaction.commit()
     }
@@ -791,17 +797,6 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         l.drawsAsynchronously = false
         l.contentsFormat = .RGBA8Uint
         l.actions = disabledActions
-        return l
-    }
-
-    static func makeTextLayer() -> CATextLayer {
-        let l = CATextLayer()
-        l.drawsAsynchronously = false
-        l.contentsFormat = .RGBA8Uint
-        l.actions = disabledActions
-        l.alignmentMode = .left
-        l.truncationMode = .end
-        l.isWrapped = false
         return l
     }
 

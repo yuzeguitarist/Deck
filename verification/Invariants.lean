@@ -2219,4 +2219,616 @@ theorem nextSelectionAfterDelete_valid (sel count : Nat) (hNew : 1 < count) :
   omega
 
 end HorizontalStripBijection
+
+namespace CardTextSurfacePool
+
+structure RenderKey where
+  itemID : Nat
+  isDark : Bool
+  minuteBucket : Nat
+  deriving DecidableEq
+
+structure SurfaceSlot where
+  surfaceID : Nat
+  owner : Option Nat
+  inUseByWS : Bool
+  key : Option RenderKey
+  deriving DecidableEq
+
+/-- A slot is writable without blocking (`CABackingStoreSynchronize`-free) iff
+WindowServer is not reading it and no active card owns it. -/
+def isWritableFree (s : SurfaceSlot) : Bool :=
+  !s.inUseByWS && s.owner.isNone
+
+/-- Find the first writable free slot index in the pool. -/
+def findWritableFreeIdx : List SurfaceSlot → Option Nat
+  | [] => none
+  | s :: rest =>
+      if isWritableFree s then some 0
+      else (findWritableFreeIdx rest).map (· + 1)
+
+/-- Lookup a clean cached surface matching `k` that is not currently owned by another card. -/
+def findCachedHit (k : RenderKey) : List SurfaceSlot → Option SurfaceSlot
+  | [] => none
+  | s :: rest =>
+      if s.key == some k && s.owner.isNone then some s
+      else findCachedHit k rest
+
+/-- Bind slot `idx` to `cardID` with new render key `k` (caller only calls on writable free slot). -/
+def bindSlot (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey) : List SurfaceSlot :=
+  match slots, idx with
+  | [], _ => []
+  | s :: rest, 0 => { s with owner := some cardID, key := some k } :: rest
+  | s :: rest, n + 1 => s :: bindSlot rest n cardID k
+
+/-- Purge on panel/chat close: release all surfaces not pinned by WindowServer;
+unbind owners on any still-in-use surfaces so they reclaim once WindowServer finishes. -/
+def purge (slots : List SurfaceSlot) : List SurfaceSlot :=
+  slots.filterMap fun s =>
+    if s.inUseByWS then some { s with owner := none } else none
+
+/-- No two distinct slots in the pool are owned by the same active card. -/
+def NoSharedOwner (slots : List SurfaceSlot) : Prop :=
+  slots.Pairwise fun a b =>
+    ∀ c, a.owner = some c → b.owner ≠ some c
+
+private theorem mem_bindSlot (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey)
+    (b : SurfaceSlot) (hb : b ∈ bindSlot slots idx cardID k) :
+    b ∈ slots ∨ b.owner = some cardID := by
+  induction slots generalizing idx with
+  | nil => simp [bindSlot] at hb
+  | cons r rs ihr =>
+      cases idx with
+      | zero =>
+          simp only [bindSlot, List.mem_cons] at hb
+          rcases hb with rfl | hIn
+          · exact Or.inr rfl
+          · exact Or.inl (List.mem_cons_of_mem r hIn)
+      | succ m =>
+          simp only [bindSlot, List.mem_cons] at hb
+          rcases hb with rfl | hIn
+          · exact Or.inl (List.mem_cons_self ..)
+          · rcases ihr m hIn with hOld | hNew
+            · exact Or.inl (List.mem_cons_of_mem r hOld)
+            · exact Or.inr hNew
+
+theorem findWritableFreeIdx_sound (slots : List SurfaceSlot) (idx : Nat)
+    (hFound : findWritableFreeIdx slots = some idx) :
+    ∃ (hLt : idx < slots.length),
+      slots[idx].inUseByWS = false ∧ slots[idx].owner = none := by
+  induction slots generalizing idx with
+  | nil =>
+      simp [findWritableFreeIdx] at hFound
+  | cons s rest ih =>
+      simp only [findWritableFreeIdx] at hFound
+      cases hFree : isWritableFree s with
+      | true =>
+          simp only [hFree, ↓reduceIte, Option.some.injEq] at hFound
+          subst hFound
+          simp only [isWritableFree, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at hFree
+          exact ⟨Nat.zero_lt_succ _, hFree.1, hFree.2⟩
+      | false =>
+          simp only [hFree, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at hFound
+          rcases hFound with ⟨j, hj, rfl⟩
+          rcases ih j hj with ⟨hLt, hWS, hOwn⟩
+          exact ⟨Nat.succ_lt_succ hLt, hWS, hOwn⟩
+
+theorem bindSlot_length (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey) :
+    (bindSlot slots idx cardID k).length = slots.length := by
+  induction slots generalizing idx with
+  | nil => simp [bindSlot]
+  | cons s rest ih =>
+      cases idx with
+      | zero => simp [bindSlot]
+      | succ n => simp [bindSlot, ih]
+
+theorem bindSlot_preserves_bounded (slots : List SurfaceSlot) (cap idx cardID : Nat) (k : RenderKey)
+    (hBound : slots.length ≤ cap) :
+    (bindSlot slots idx cardID k).length ≤ cap := by
+  rw [bindSlot_length]
+  exact hBound
+
+theorem bindSlot_preserves_noSharedOwner (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey)
+    (hNoShare : NoSharedOwner slots)
+    (hFreshOwner : ∀ s ∈ slots, s.owner ≠ some cardID) :
+    NoSharedOwner (bindSlot slots idx cardID k) := by
+  induction slots generalizing idx with
+  | nil =>
+      simp [bindSlot, NoSharedOwner]
+  | cons s rest ih =>
+      cases idx with
+      | zero =>
+          simp only [bindSlot, NoSharedOwner, List.pairwise_cons] at hNoShare ⊢
+          refine ⟨?_, hNoShare.2⟩
+          intro b hb c hc
+          simp only [Option.some.injEq] at hc
+          subst hc
+          exact hFreshOwner b (List.mem_cons_of_mem s hb)
+      | succ n =>
+          simp only [bindSlot, NoSharedOwner, List.pairwise_cons] at hNoShare ⊢
+          have hFreshRest : ∀ r ∈ rest, r.owner ≠ some cardID :=
+            fun r hr => hFreshOwner r (List.mem_cons_of_mem s hr)
+          refine ⟨?_, ih n hNoShare.2 hFreshRest⟩
+          intro b hb
+          rcases mem_bindSlot rest n cardID k b hb with hInRest | hNewCard
+          · exact hNoShare.1 b hInRest
+          · intro c hsOwn hbOwn
+            rw [hNewCard, Option.some.injEq] at hbOwn
+            subst hbOwn
+            exact hFreshOwner s (List.mem_cons_self ..) hsOwn
+
+theorem findCachedHit_exact_key (k : RenderKey) (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit k slots = some s) :
+    s ∈ slots ∧ s.key = some k ∧ s.owner = none := by
+  induction slots with
+  | nil => simp [findCachedHit] at hHit
+  | cons a rest ih =>
+      simp only [findCachedHit] at hHit
+      cases hCond : (a.key == some k && a.owner.isNone) with
+      | true =>
+          simp only [hCond, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hCond
+          exact ⟨List.mem_cons_self .., hCond.1, hCond.2⟩
+      | false =>
+          simp only [hCond, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey, hOwn⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey, hOwn⟩
+
+theorem cacheLookup_misses_on_appearance_change (itemID minuteBucket : Nat) (dark : Bool)
+    (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit { itemID := itemID, isDark := dark, minuteBucket := minuteBucket } slots = some s) :
+    s.key ≠ some { itemID := itemID, isDark := !dark, minuteBucket := minuteBucket } := by
+  have hEq := (findCachedHit_exact_key _ slots s hHit).2.1
+  rw [hEq]
+  intro hContra
+  cases dark <;> simp at hContra
+
+theorem cacheLookup_misses_on_minute_tick (itemID minuteBucket : Nat) (dark : Bool)
+    (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit { itemID := itemID, isDark := dark, minuteBucket := minuteBucket + 1 } slots = some s) :
+    s.key ≠ some { itemID := itemID, isDark := dark, minuteBucket := minuteBucket } := by
+  have hEq := (findCachedHit_exact_key _ slots s hHit).2.1
+  rw [hEq]
+  intro hContra
+  injection hContra with hKeyEq
+  injection hKeyEq with _ _ hMinEq
+  omega
+
+theorem purge_retains_only_ws_pinned_and_unowned (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hMem : s ∈ purge slots) :
+    s.inUseByWS = true ∧ s.owner = none := by
+  unfold purge at hMem
+  rw [List.mem_filterMap] at hMem
+  rcases hMem with ⟨orig, _, hSome⟩
+  cases hWS : orig.inUseByWS with
+  | false =>
+      simp [hWS] at hSome
+  | true =>
+      simp only [hWS, ↓reduceIte, Option.some.injEq] at hSome
+      subst hSome
+      exact ⟨rfl, rfl⟩
+
+theorem purge_all_free_is_empty (slots : List SurfaceSlot)
+    (hAllFree : ∀ s ∈ slots, s.inUseByWS = false) :
+    purge slots = [] := by
+  unfold purge
+  induction slots with
+  | nil => rfl
+  | cons a rest ih =>
+      have hA : a.inUseByWS = false := hAllFree a (List.mem_cons_self ..)
+      have hRest : ∀ s ∈ rest, s.inUseByWS = false :=
+        fun s hs => hAllFree s (List.mem_cons_of_mem a hs)
+      simp [hA, ih hRest]
+
+theorem purge_length_le (slots : List SurfaceSlot) :
+    (purge slots).length ≤ slots.length := by
+  unfold purge
+  induction slots with
+  | nil => simp
+  | cons a rest ih =>
+      cases hWS : a.inUseByWS <;> simp [hWS] <;> omega
+
+end CardTextSurfacePool
+
+namespace NSFontInterning
+
+structure FontKey where
+  fontNameID : Nat
+  pointSizeMilli : Nat
+  symbolicTraits : Nat
+  matrixHash : Nat
+  deriving DecidableEq
+
+structure FontObj where
+  objID : Nat
+  key : FontKey
+  deriving DecidableEq
+
+/-- Canonical interning table invariant: no two cached font objects share the same semantic key. -/
+def ValidTable (tbl : List FontObj) : Prop :=
+  tbl.Pairwise fun a b => a.key ≠ b.key
+
+/-- Lookup an existing canonical font object with matching semantic `FontKey`. -/
+def lookupByKey (k : FontKey) : List FontObj → Option FontObj
+  | [] => none
+  | f :: rest => if f.key == k then some f else lookupByKey k rest
+
+/-- Intern a candidate font object: return existing canonical object if key already present,
+otherwise insert `cand` into the table. -/
+def intern (tbl : List FontObj) (cand : FontObj) : FontObj × List FontObj :=
+  match lookupByKey cand.key tbl with
+  | some existing => (existing, tbl)
+  | none => (cand, cand :: tbl)
+
+theorem lookupByKey_some (k : FontKey) (tbl : List FontObj) (f : FontObj)
+    (hHit : lookupByKey k tbl = some f) :
+    f ∈ tbl ∧ f.key = k := by
+  induction tbl with
+  | nil => simp [lookupByKey] at hHit
+  | cons a rest ih =>
+      simp only [lookupByKey] at hHit
+      cases hEq : (a.key == k) with
+      | true =>
+          simp only [hEq, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          exact ⟨List.mem_cons_self .., beq_iff_eq.mp hEq⟩
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey⟩
+
+theorem lookupByKey_none_not_mem (k : FontKey) (tbl : List FontObj)
+    (hMiss : lookupByKey k tbl = none) :
+    ∀ f ∈ tbl, f.key ≠ k := by
+  induction tbl with
+  | nil => intro f hf; cases hf
+  | cons a rest ih =>
+      simp only [lookupByKey] at hMiss
+      cases hEq : (a.key == k) with
+      | true => simp [hEq] at hMiss
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hMiss
+          intro f hf
+          rcases List.mem_cons.mp hf with rfl | hIn
+          · exact beq_eq_false_iff_ne.mp hEq
+          · exact ih hMiss f hIn
+
+theorem lookupByKey_of_mem_valid (tbl : List FontObj) (f : FontObj)
+    (hValid : ValidTable tbl) (hMem : f ∈ tbl) :
+    lookupByKey f.key tbl = some f := by
+  induction tbl with
+  | nil => cases hMem
+  | cons a rest ih =>
+      simp only [ValidTable, List.pairwise_cons] at hValid
+      simp only [lookupByKey]
+      rcases List.mem_cons.mp hMem with rfl | hIn
+      · simp
+      · have hNe : a.key ≠ f.key := hValid.1 f hIn
+        have hBeq : (a.key == f.key) = false := beq_eq_false_iff_ne.mpr hNe
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte]
+        exact ih hValid.2 hIn
+
+/-- Semantic preservation (`SSIM = 1.0` guarantee): interning NEVER alters
+`(fontName, pointSize, symbolicTraits, matrix)`. -/
+theorem intern_preserves_key (tbl : List FontObj) (cand : FontObj) :
+    (intern tbl cand).1.key = cand.key := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | none => rfl
+  | some existing => exact (lookupByKey_some cand.key tbl existing hHit).2
+
+theorem intern_preserves_valid (tbl : List FontObj) (cand : FontObj)
+    (hValid : ValidTable tbl) :
+    ValidTable (intern tbl cand).2 := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | some _ => exact hValid
+  | none =>
+      simp only [ValidTable, List.pairwise_cons]
+      refine ⟨?_, hValid⟩
+      intro b hb hEq
+      exact lookupByKey_none_not_mem cand.key tbl hHit b hb hEq.symm
+
+theorem intern_result_mem (tbl : List FontObj) (cand : FontObj) :
+    (intern tbl cand).1 ∈ (intern tbl cand).2 := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | none => exact List.mem_cons_self ..
+  | some existing => exact (lookupByKey_some cand.key tbl existing hHit).1
+
+private theorem intern_eq_of_lookup (tbl : List FontObj) (cand existing : FontObj)
+    (hLook : lookupByKey cand.key tbl = some existing) :
+    intern tbl cand = (existing, tbl) := by
+  simp [intern, hLook]
+
+/-- Core deduplication theorem: two distinct `NSFont` allocations (`c1`, `c2`) with the
+same semantic `FontKey` collapse to the exact same canonical object (`objID` identical). -/
+theorem intern_same_key_deduplicates (tbl : List FontObj) (c1 c2 : FontObj)
+    (hValid : ValidTable tbl)
+    (hSameKey : c1.key = c2.key) :
+    let r1 := (intern tbl c1).1
+    let tbl1 := (intern tbl c1).2
+    intern tbl1 c2 = (r1, tbl1) := by
+  have hKey1 : (intern tbl c1).1.key = c1.key := intern_preserves_key tbl c1
+  have hVal1 : ValidTable (intern tbl c1).2 := intern_preserves_valid tbl c1 hValid
+  have hMem1 : (intern tbl c1).1 ∈ (intern tbl c1).2 := intern_result_mem tbl c1
+  have hLook : lookupByKey c2.key (intern tbl c1).2 = some (intern tbl c1).1 := by
+    rw [← hSameKey, ← hKey1]
+    exact lookupByKey_of_mem_valid (intern tbl c1).2 (intern tbl c1).1 hVal1 hMem1
+  exact intern_eq_of_lookup (intern tbl c1).2 c2 (intern tbl c1).1 hLook
+
+theorem intern_idempotent (tbl : List FontObj) (cand : FontObj)
+    (hValid : ValidTable tbl) :
+    let r := (intern tbl cand).1
+    let tbl1 := (intern tbl cand).2
+    intern tbl1 r = (r, tbl1) := by
+  have hVal1 := intern_preserves_valid tbl cand hValid
+  have hMem1 := intern_result_mem tbl cand
+  have hLook := lookupByKey_of_mem_valid (intern tbl cand).2 (intern tbl cand).1 hVal1 hMem1
+  exact intern_eq_of_lookup (intern tbl cand).2 (intern tbl cand).1 (intern tbl cand).1 hLook
+
+/-- Zero allocation growth on cache hit: if a semantic key is already interned,
+table size does not grow regardless of how many table cells request it. -/
+theorem intern_hit_zero_growth (tbl : List FontObj) (cand existing : FontObj)
+    (hValid : ValidTable tbl)
+    (hMem : existing ∈ tbl)
+    (hSameKey : existing.key = cand.key) :
+    (intern tbl cand).2.length = tbl.length := by
+  have hLook : lookupByKey cand.key tbl = some existing := by
+    rw [← hSameKey]
+    exact lookupByKey_of_mem_valid tbl existing hValid hMem
+  rw [intern_eq_of_lookup tbl cand existing hLook]
+
+/-- Batch interning over a stream of `N` table cells. -/
+def internAll (tbl : List FontObj) : List FontObj → List FontObj
+  | [] => tbl
+  | c :: rest => internAll (intern tbl c).2 rest
+
+theorem internAll_preserves_valid (tbl cells : List FontObj) (hValid : ValidTable tbl) :
+    ValidTable (internAll tbl cells) := by
+  induction cells generalizing tbl with
+  | nil => exact hValid
+  | cons c rest ih => exact ih (intern tbl c).2 (intern_preserves_valid tbl c hValid)
+
+/-- Memory cardinality bound: if every cell in a stream of `N` cells uses a key already
+present in a fixed canonical set `palette` of `K` fonts, interning all `N` cells never
+increases table size past `palette.length` (`O(K)` instead of `O(N)`). -/
+theorem internAll_bounded_by_palette (palette cells : List FontObj)
+    (hValid : ValidTable palette)
+    (hCovered : ∀ c ∈ cells, ∃ p ∈ palette, p.key = c.key) :
+    internAll palette cells = palette := by
+  induction cells with
+  | nil => rfl
+  | cons c rest ih =>
+      rcases hCovered c (List.mem_cons_self ..) with ⟨p, hpMem, hpKey⟩
+      have hLook : lookupByKey c.key palette = some p := by
+        rw [← hpKey]
+        exact lookupByKey_of_mem_valid palette p hValid hpMem
+      have hStep : (intern palette c).2 = palette := by
+        rw [intern_eq_of_lookup palette c p hLook]
+      simp only [internAll, hStep]
+      exact ih (fun x hx => hCovered x (List.mem_cons_of_mem c hx))
+
+end NSFontInterning
+
+namespace ClipboardItemBitfield
+
+/-- Exact representation of `ClipboardItem`'s 11 `Bool` flags plus 2-bit tri-state
+`cachedIsMarkdown : Option Bool` (13 bits packed into a single `BitVec 16`). -/
+structure Flags where
+  inlineDataIsSearchText : Bool
+  hasStoredPreviewData : Bool
+  isTemporary : Bool
+  receivedFromLAN : Bool
+  isMissingFile : Bool
+  dataIsFull : Bool
+  base64ImageChecked : Bool
+  urlChecked : Bool
+  contextAwareCodeLanguageChecked : Bool
+  calculationResultChecked : Bool
+  figmaPayloadChecked : Bool
+  cachedIsMarkdown : Option Bool
+  deriving DecidableEq
+
+/-- Generic single-bit getter on a 16-bit flag word. -/
+def getBit (w : BitVec 16) (pos : Fin 16) : Bool :=
+  w.getLsbD pos.val
+
+/-- Generic single-bit setter on a 16-bit flag word. -/
+def setBit (w : BitVec 16) (pos : Fin 16) (v : Bool) : BitVec 16 :=
+  let mask : BitVec 16 := (1#16) <<< pos.val
+  if v then w ||| mask else w &&& (~~~mask)
+
+theorem getBit_zero (pos : Fin 16) : getBit 0#16 pos = false := by
+  simp [getBit]
+
+theorem getBit_setBit_same (w : BitVec 16) (pos : Fin 16) (v : Bool) :
+    getBit (setBit w pos v) pos = v := by
+  cases v <;> simp [getBit, setBit, pos.isLt]
+
+theorem getBit_setBit_other (w : BitVec 16) (i j : Fin 16) (v : Bool) (hNe : i ≠ j) :
+    getBit (setBit w i v) j = getBit w j := by
+  have hValNe : i.val ≠ j.val := fun h => hNe (Fin.ext h)
+  cases v
+  · simp only [getBit, setBit, Bool.false_eq_true, ↓reduceIte, BitVec.getLsbD_and,
+               BitVec.getLsbD_not, j.isLt, BitVec.getLsbD_shiftLeft]
+    by_cases hLt : j.val < i.val
+    · simp [hLt]
+    · have hSubNe : j.val - i.val ≠ 0 := by omega
+      simp [hLt, hSubNe]
+  · simp only [getBit, setBit, ↓reduceIte, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, j.isLt]
+    by_cases hLt : j.val < i.val
+    · simp [hLt]
+    · have hSubNe : j.val - i.val ≠ 0 := by omega
+      simp [hLt, hSubNe]
+
+theorem setBit_overwrite (w : BitVec 16) (pos : Fin 16) (v1 v2 : Bool) :
+    setBit (setBit w pos v1) pos v2 = setBit w pos v2 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  let j : Fin 16 := ⟨k, hk⟩
+  change getBit (setBit (setBit w pos v1) pos v2) j = getBit (setBit w pos v2) j
+  by_cases hEq : pos = j
+  · subst hEq
+    rw [getBit_setBit_same, getBit_setBit_same]
+  · rw [getBit_setBit_other _ pos j v2 hEq, getBit_setBit_other _ pos j v1 hEq,
+        getBit_setBit_other _ pos j v2 hEq]
+
+theorem setBit_idempotent (w : BitVec 16) (pos : Fin 16) (v : Bool) :
+    setBit (setBit w pos v) pos v = setBit w pos v :=
+  setBit_overwrite w pos v v
+
+theorem setBit_comm (w : BitVec 16) (i j : Fin 16) (vi vj : Bool) (hNe : i ≠ j) :
+    setBit (setBit w i vi) j vj = setBit (setBit w j vj) i vi := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  let m : Fin 16 := ⟨k, hk⟩
+  change getBit (setBit (setBit w i vi) j vj) m = getBit (setBit (setBit w j vj) i vi) m
+  by_cases hIm : i = m
+  · rw [← hIm, getBit_setBit_other _ j i vj hNe.symm, getBit_setBit_same, getBit_setBit_same]
+  · by_cases hJm : j = m
+    · rw [← hJm, getBit_setBit_same, getBit_setBit_other _ i j vi hNe, getBit_setBit_same]
+    · rw [getBit_setBit_other _ j m vj hJm, getBit_setBit_other _ i m vi hIm,
+          getBit_setBit_other _ i m vi hIm, getBit_setBit_other _ j m vj hJm]
+
+/-- Encode `Option Bool` into 2 bits `(hasValue, value)`:
+`none -> (false, false)`, `some false -> (true, false)`, `some true -> (true, true)`. -/
+def pack (f : Flags) : BitVec 16 :=
+  let w0 : BitVec 16 := 0#16
+  let w1 := setBit w0 ⟨0, by decide⟩ f.inlineDataIsSearchText
+  let w2 := setBit w1 ⟨1, by decide⟩ f.hasStoredPreviewData
+  let w3 := setBit w2 ⟨2, by decide⟩ f.isTemporary
+  let w4 := setBit w3 ⟨3, by decide⟩ f.receivedFromLAN
+  let w5 := setBit w4 ⟨4, by decide⟩ f.isMissingFile
+  let w6 := setBit w5 ⟨5, by decide⟩ f.dataIsFull
+  let w7 := setBit w6 ⟨6, by decide⟩ f.base64ImageChecked
+  let w8 := setBit w7 ⟨7, by decide⟩ f.urlChecked
+  let w9 := setBit w8 ⟨8, by decide⟩ f.contextAwareCodeLanguageChecked
+  let w10 := setBit w9 ⟨9, by decide⟩ f.calculationResultChecked
+  let w11 := setBit w10 ⟨10, by decide⟩ f.figmaPayloadChecked
+  match f.cachedIsMarkdown with
+  | none => w11
+  | some b =>
+      let w12 := setBit w11 ⟨11, by decide⟩ true
+      setBit w12 ⟨12, by decide⟩ b
+
+def unpack (w : BitVec 16) : Flags :=
+  { inlineDataIsSearchText := getBit w ⟨0, by decide⟩
+    hasStoredPreviewData := getBit w ⟨1, by decide⟩
+    isTemporary := getBit w ⟨2, by decide⟩
+    receivedFromLAN := getBit w ⟨3, by decide⟩
+    isMissingFile := getBit w ⟨4, by decide⟩
+    dataIsFull := getBit w ⟨5, by decide⟩
+    base64ImageChecked := getBit w ⟨6, by decide⟩
+    urlChecked := getBit w ⟨7, by decide⟩
+    contextAwareCodeLanguageChecked := getBit w ⟨8, by decide⟩
+    calculationResultChecked := getBit w ⟨9, by decide⟩
+    figmaPayloadChecked := getBit w ⟨10, by decide⟩
+    cachedIsMarkdown :=
+      if getBit w ⟨11, by decide⟩ then some (getBit w ⟨12, by decide⟩) else none }
+
+/-- Valid packed flag word: top 3 reserved bits (13..15) are 0, and if `hasMarkdown` (bit 11)
+is false then `markdownVal` (bit 12) is normalized to false. -/
+def IsCanonicalWord (w : BitVec 16) : Prop :=
+  getBit w ⟨13, by decide⟩ = false ∧
+  getBit w ⟨14, by decide⟩ = false ∧
+  getBit w ⟨15, by decide⟩ = false ∧
+  (getBit w ⟨11, by decide⟩ = false → getBit w ⟨12, by decide⟩ = false)
+
+/-- Algebraic single-bit evaluator for `pack` (avoids exponential case splits). -/
+private theorem getBit_pack_le10 (f : Flags) :
+    getBit (pack f) ⟨0, by decide⟩ = f.inlineDataIsSearchText ∧
+    getBit (pack f) ⟨1, by decide⟩ = f.hasStoredPreviewData ∧
+    getBit (pack f) ⟨2, by decide⟩ = f.isTemporary ∧
+    getBit (pack f) ⟨3, by decide⟩ = f.receivedFromLAN ∧
+    getBit (pack f) ⟨4, by decide⟩ = f.isMissingFile ∧
+    getBit (pack f) ⟨5, by decide⟩ = f.dataIsFull ∧
+    getBit (pack f) ⟨6, by decide⟩ = f.base64ImageChecked ∧
+    getBit (pack f) ⟨7, by decide⟩ = f.urlChecked ∧
+    getBit (pack f) ⟨8, by decide⟩ = f.contextAwareCodeLanguageChecked ∧
+    getBit (pack f) ⟨9, by decide⟩ = f.calculationResultChecked ∧
+    getBit (pack f) ⟨10, by decide⟩ = f.figmaPayloadChecked := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om <;>
+    simp [pack, getBit_setBit_same, getBit_setBit_other]
+
+private theorem getBit_pack_md (f : Flags) :
+    (if getBit (pack f) ⟨11, by decide⟩ then some (getBit (pack f) ⟨12, by decide⟩) else none)
+      = f.cachedIsMarkdown := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om <;>
+    simp [pack, getBit_setBit_same, getBit_setBit_other, getBit_zero]
+
+/-- Left inverse: packing and unpacking recovers every single `ClipboardItem` flag identically. -/
+theorem unpack_pack_roundtrip (f : Flags) :
+    unpack (pack f) = f := by
+  have h10 := getBit_pack_le10 f
+  have hmd := getBit_pack_md f
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  simp only [unpack]
+  simp only [h10.1, h10.2.1, h10.2.2.1, h10.2.2.2.1, h10.2.2.2.2.1,
+             h10.2.2.2.2.2.1, h10.2.2.2.2.2.2.1, h10.2.2.2.2.2.2.2.1,
+             h10.2.2.2.2.2.2.2.2.1, h10.2.2.2.2.2.2.2.2.2.1,
+             h10.2.2.2.2.2.2.2.2.2.2, hmd]
+
+theorem pack_is_canonical (f : Flags) : IsCanonicalWord (pack f) := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om with
+  | none =>
+      simp [IsCanonicalWord, pack, getBit_setBit_other, getBit_zero]
+  | some b =>
+      simp [IsCanonicalWord, pack, getBit_setBit_same, getBit_setBit_other, getBit_zero]
+
+/-- Right inverse on canonical flag words: `pack` and `unpack` form a strict bijection. -/
+theorem pack_unpack_canonical (w : BitVec 16) (hCan : IsCanonicalWord w) :
+    pack (unpack w) = w := by
+  rcases hCan with ⟨h13, h14, h15, h12⟩
+  have h10 := getBit_pack_le10 (unpack w)
+  have hmd :
+      (if getBit (pack (unpack w)) ⟨11, by decide⟩ then some (getBit (pack (unpack w)) ⟨12, by decide⟩) else none) =
+      (if getBit w ⟨11, by decide⟩ then some (getBit w ⟨12, by decide⟩) else none) :=
+    getBit_pack_md (unpack w)
+  have hCanP := pack_is_canonical (unpack w)
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  change getBit (pack (unpack w)) ⟨k, hk⟩ = getBit w ⟨k, hk⟩
+  have hRange : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨
+                k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 := by omega
+  rcases hRange with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+                     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact h10.1
+  · exact h10.2.1
+  · exact h10.2.2.1
+  · exact h10.2.2.2.1
+  · exact h10.2.2.2.2.1
+  · exact h10.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.2.2
+  · cases hP : getBit (pack (unpack w)) ⟨11, by decide⟩ <;>
+      cases hW : getBit w ⟨11, by decide⟩ <;>
+      rw [hP, hW] at hmd
+    all_goals first | rfl | simp at hmd
+  · cases hP : getBit (pack (unpack w)) ⟨11, by decide⟩ <;>
+      cases hW : getBit w ⟨11, by decide⟩ <;>
+      rw [hP, hW] at hmd
+    · rw [hCanP.2.2.2 hP, h12 hW]
+    · simp at hmd
+    · simp at hmd
+    · simpa using hmd
+  · rw [hCanP.1, h13]
+  · rw [hCanP.2.1, h14]
+  · rw [hCanP.2.2.1, h15]
+
+/-- Packing is injective: distinct logical flag tuples NEVER collide in the 16-bit word. -/
+theorem pack_injective {f1 f2 : Flags} (hEq : pack f1 = pack f2) : f1 = f2 := by
+  have h := congrArg unpack hEq
+  rw [unpack_pack_roundtrip, unpack_pack_roundtrip] at h
+  exact h
+
+end ClipboardItemBitfield
+
 end DeckVerification

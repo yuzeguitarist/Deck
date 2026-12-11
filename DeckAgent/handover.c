@@ -159,6 +159,22 @@ static void deck_watch_ui_pid(deck_agent_t *agent, pid_t pid) {
     }
 }
 
+void deck_handover_init_leased(deck_agent_t *agent, pid_t ui_pid, uint64_t initial_gen) {
+    if (!agent || ui_pid <= 0) {
+        return;
+    }
+    agent->owner = DECK_OWNER_UI;
+    agent->hotkey_owner = DECK_HK_OWNER_UI;
+    agent->ui_state = DECK_UI_RUNNING;
+    agent->ui_pid = ui_pid;
+    agent->agent_tracked = initial_gen;
+    agent->handoff_gen = initial_gen;
+    agent->agent_xpc_healthy = false;
+    agent->agent_poll_armed = false;
+    deck_store_advance_committed_gen(agent->db, initial_gen);
+    deck_watch_ui_pid(agent, ui_pid);
+}
+
 // AgentSpawnUI / AgentCoalesceHotkey (ProcessSplitHandover.tla):
 // SingleUIInstance guarantees rapid hotkeys never launch >1 concurrent DeckUI process.
 void deck_handover_on_hotkey(deck_agent_t *agent) {

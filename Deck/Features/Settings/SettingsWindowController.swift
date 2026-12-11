@@ -78,9 +78,9 @@ final class SettingsWindowController: NSWindowController {
     // MARK: - Content lifetime
 
     /// The settings UI holds timers (permission polling, LAN status, interface scans)
-    /// and a large view tree. It is released a few seconds after the window closes
-    /// and rebuilt on the next show.
-    private static let contentReleaseDelay: TimeInterval = 5
+    /// and a large view tree. Release it right after close animation finishes so SwiftUI
+    /// graphs and Core Animation backing stores return promptly to the OS.
+    private static let contentReleaseDelay: TimeInterval = 0.25
     private var hasContent = false
     private var contentReleaseWork: DispatchWorkItem?
 
@@ -119,6 +119,7 @@ final class SettingsWindowController: NSWindowController {
             guard let self, let window = self.window, !window.isVisible else { return }
             self.savedFrame = window.frame
             window.toolbar = nil
+            window.delegate = nil
             window.contentViewController = nil
             window.contentView = nil
             self.hasContent = false

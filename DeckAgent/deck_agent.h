@@ -44,6 +44,8 @@ typedef struct {
     deck_hotkey_mode_t hotkey_mode;
     uint32_t hotkey_keycode;    // Default: 9 (kVK_ANSI_V)
     uint32_t hotkey_modifiers;  // Bitmask: 1=Cmd, 2=Shift, 4=Option, 8=Ctrl
+    pid_t initial_ui_pid;       // If > 0, start leased to this live DeckUI PID (zero dual-recorder window)
+    uint64_t initial_gen;
     bool self_test;
     bool verbose;
 } deck_agent_config_t;
@@ -120,6 +122,7 @@ bool deck_pboard_is_excluded_flavor(const char *flavor);
 // handover.c
 bool deck_handover_start_server(deck_agent_t *agent);
 void deck_handover_stop_server(deck_agent_t *agent);
+void deck_handover_init_leased(deck_agent_t *agent, pid_t ui_pid, uint64_t initial_gen);
 void deck_handover_on_hotkey(deck_agent_t *agent);
 void deck_handover_format_status(deck_agent_t *agent, char *buf, size_t buf_size);
 

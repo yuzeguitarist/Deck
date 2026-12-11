@@ -167,18 +167,31 @@ struct AIChatMarkdownView: View {
     let text: AIChatText
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
-            ForEach(text.sections) { section in
-                Group {
-                    switch section.content {
-                    case .prose(let prose): AIChatProseView(prose: prose)
-                    case .code(let code): AIChatCodeView(code: code)
-                    case .table(let table): AIChatTableView(table: table)
-                    }
+        Group {
+            if text.sections.count > 16 {
+                LazyVStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
+                    sectionViews
                 }
-                .padding(.leading, section.indent)
+            } else {
+                VStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
+                    sectionViews
+                }
             }
         }
         .onAppear { text.prepare() }
+    }
+
+    @ViewBuilder
+    private var sectionViews: some View {
+        ForEach(text.sections) { section in
+            Group {
+                switch section.content {
+                case .prose(let prose): AIChatProseView(prose: prose)
+                case .code(let code): AIChatCodeView(code: code)
+                case .table(let table): AIChatTableView(table: table)
+                }
+            }
+            .padding(.leading, section.indent)
+        }
     }
 }

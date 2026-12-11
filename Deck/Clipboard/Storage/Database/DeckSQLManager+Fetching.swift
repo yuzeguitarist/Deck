@@ -112,6 +112,10 @@ extension DeckSQLManager {
             sqlite3_finalize(stmt)
             readerReadPreviewDataStatement = nil
         }
+        if let stmt = readerRankedFallbackStatement {
+            sqlite3_finalize(stmt)
+            readerRankedFallbackStatement = nil
+        }
     }
 
     private nonisolated static let readPreviewDataSQL =

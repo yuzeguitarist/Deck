@@ -298,6 +298,13 @@ extension DeckDataStore {
         if items.count > initialPresentationPageSize {
             items = Array(items.prefix(initialPresentationPageSize))
         }
+        for item in items {
+            item.evictTransientPayloads()
+        }
+        for item in recentItemsCache {
+            item.evictTransientPayloads()
+        }
+        presentationLiveInserts.removeAll(keepingCapacity: false)
         hasMoreData = totalCount > items.count || items.count == initialPresentationPageSize
         hasNewerDataBeforeCurrentWindow = false
 

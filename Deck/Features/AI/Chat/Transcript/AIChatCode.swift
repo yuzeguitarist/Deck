@@ -76,9 +76,11 @@ final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
             renderedText = text
             utf16Units.append(contentsOf: suffix.utf16)
 
-            textStorage.beginEditing()
-            textStorage.append(NSAttributedString(string: suffix, attributes: Self.attributes))
-            textStorage.endEditing()
+            performTextStorageMutation {
+                textStorage.beginEditing()
+                textStorage.append(NSAttributedString(string: suffix, attributes: Self.attributes))
+                textStorage.endEditing()
+            }
             textMutationVersion &+= 1
             applyIncrementalSyntaxColors(language: language, previousLength: oldUTF16Length)
             markTilesDirty(fromCharacterIndex: max(0, oldUTF16Length - 1))

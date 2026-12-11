@@ -97,7 +97,8 @@ extension DeckDataStore {
                 tagId: normalizedTagId,
                 ruleFilters: ruleFilters,
                 mode: mode,
-                candidateLimit: candidateLimit
+                candidateLimit: candidateLimit,
+                hydrateLimit: ruleFilters.isEmpty ? (safeLimit + 1) : nil
             ) else {
                 return nil
             }
@@ -381,7 +382,8 @@ extension DeckDataStore {
         ruleFilters: SearchRuleFilters,
         mode: SearchMode,
         candidateLimit: Int,
-        projectFirstPage: Bool = false
+        projectFirstPage: Bool = false,
+        hydrateLimit: Int? = nil
     ) async -> KeywordResults? {
         guard !keyword.isEmpty else { return KeywordResults(items: []) }
         let encryptedScope = sqlManager.encryptedSearchScope
@@ -516,13 +518,29 @@ extension DeckDataStore {
 
                         // Hard cap to avoid multi-second scans that spike CPU / energy.
                         let scanLimit = min(Const.pageSize * 100, 2000)
-                        let rankedRows = await sqlManager.fetchRankedSearchFallback(
-                            query: keyword, mode: mode, filter: allFilter, scanLimit: scanLimit
+                        let effectiveHydrateLimit: Int? = ruleFilters.isEmpty
+                            ? (projectFirstPage ? Const.pageSize : hydrateLimit)
+                            : nil
+                        let rankedFallback = await sqlManager.fetchRankedSearchFallback(
+                            query: keyword, mode: mode, filter: allFilter, scanLimit: scanLimit,
+                            hydrateLimit: effectiveHydrateLimit,
+                            prioritizeTitleMatches: effectiveHydrateLimit != nil
                         )
                         guard !Task.isCancelled else { return KeywordResults(items: []) }
                         guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
-                        if let rankedRows {
-                            results = await mapRowsToItems(rankedRows)
+                        if let rankedFallback {
+                            let mapped = await mapRowsToItems(rankedFallback.rows)
+                            guard !Task.isCancelled else { return KeywordResults(items: []) }
+                            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
+                            if effectiveHydrateLimit != nil, mapped.count == rankedFallback.rows.count {
+                                if projectFirstPage {
+                                    return KeywordResults(items: mapped, orderedIDs: rankedFallback.orderedIDs)
+                                }
+                                let isCut = rankedFallback.orderedIDs.count > mapped.count ||
+                                    rankedFallback.orderedIDs.count >= candidateLimit
+                                return KeywordResults(items: mapped, isCut: isCut)
+                            }
+                            results = mapped
                         } else {
                             let batchSize = Const.pageSize * 2
                             var cursor: DeckSQLManager.RowCursor? = nil
