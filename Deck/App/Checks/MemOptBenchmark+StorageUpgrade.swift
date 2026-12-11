@@ -83,8 +83,18 @@ extension MemOptBenchmark {
         }
 
         manager.createDatabaseRecoveryBackupNow(synchronous: true)
+        do {
+            let relocatedBackup = try Connection(backupURL.path)
+            let newerRow = history.filter(Col.uniqueId == newer.uniqueId)
+            guard let row = try relocatedBackup.pluck(newerRow), let path = try row.get(Col.blobPath) else {
+                throw BenchError("backup did not contain its attachment reference")
+            }
+            let previousRoot = storageDirectory.appendingPathComponent("Previous Location/Blobs", isDirectory: true)
+            let previousPath = previousRoot.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent).path
+            try relocatedBackup.run(newerRow.update(Col.blobPath <- previousPath))
+        }
         guard manager.restoreDatabaseRecoveryBackupNow() else {
-            throw BenchError("valid encrypted backup with attachments did not restore")
+            throw BenchError("valid encrypted backup from a previous storage root did not restore")
         }
         try originalBackup.write(to: backupURL, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: backupURL.path)
@@ -158,15 +168,15 @@ extension MemOptBenchmark {
         let contents = Data("legacy template body".utf8)
         let preview = Data([0xC0, 0xFF, 0xEE])
         let fallback = "legacy search text"
-        let indices = (0...3).map { offset in
+        let indices = (0...5).map { offset in
             TemplateItemIndex(
                 id: UUID(), libraryId: libraryId, uniqueId: "legacy-template-\(offset)",
                 pasteboardTypeRaw: PasteboardType.string.rawValue,
-                searchText: fallback, contentLength: contents.count,
+                searchText: offset < 4 ? fallback : "", contentLength: contents.count,
                 itemTypeRaw: ClipItemType.text.rawValue, addedAt: 1, sortOrder: offset
             )
         }
-        let legacy = Array(indices.dropLast())
+        let legacy = Array(indices.prefix(3))
         for (index, item) in legacy.enumerated() {
             let file = root.appendingPathComponent(item.id.uuidString)
             let data = index == 0 ? contents : SecurityService.encryptWithKey(contents, using: key)
@@ -175,8 +185,18 @@ extension MemOptBenchmark {
             try data.write(to: file.appendingPathExtension("data"))
             try previewData.write(to: file.appendingPathExtension("preview"))
         }
+        let orphan = indices[3]
+        let orphanFiles = root.appendingPathComponent(orphan.id.uuidString)
+        try preview.write(to: orphanFiles.appendingPathExtension("preview"))
+        let redacted = indices[4]
+        do {
+            let previousMode = MemOptIsolation.isProtected
+            defer { MemOptIsolation.isProtected = previousMode }
+            MemOptIsolation.isProtected = false
+            try store.savePayload(for: redacted.id, data: contents, previewData: preview, searchText: fallback)
+        }
         let candidates = store.encryptedUpgradeCandidates(in: indices)
-        guard candidates == legacy,
+        guard candidates == Array(indices.dropLast()),
               let initialTexts = store.migrateAll(encrypt: true, using: key, indices: candidates),
               store.hasPendingMigration() else { throw BenchError("legacy template conversion did not stage") }
         // Reopening with the marker still on disk must recover the same data and metadata.
@@ -186,7 +206,7 @@ extension MemOptBenchmark {
             throw BenchError("interrupted template migration did not reconcile")
         }
         store.clearPendingMigrationMarker()
-        for item in candidates {
+        for item in legacy + [redacted] {
             let file = root.appendingPathComponent(item.id.uuidString)
             guard texts[item.id] == fallback,
                   let result = store.loadPayload(for: item.id, decryptionKey: key, useSecurityModeDefault: false),
@@ -196,8 +216,18 @@ extension MemOptBenchmark {
                 throw BenchError("legacy template conversion lost data or kept split files")
             }
         }
-        guard texts[indices[3].id] == nil,
+        let orphanMeta = try Data(contentsOf: orphanFiles.appendingPathExtension("meta"))
+        guard texts[orphan.id] == fallback,
+              orphanMeta.starts(with: Data([0x44, 0x43, 0x4B, 0x54, 0x01])),
+              SecurityService.decryptWithKeySilently(Data(orphanMeta.dropFirst(5)), using: key) == Data(fallback.utf8),
+              store.loadPayload(for: orphan.id, decryptionKey: key, useSecurityModeDefault: false) == nil,
+              texts[indices[5].id] == nil,
               !store.hasPendingMigration() else { throw BenchError("missing template was marked as migrated") }
+        try contents.write(to: orphanFiles.appendingPathExtension("data"))
+        guard let recovered = store.loadPayload(for: orphan.id, decryptionKey: key, useSecurityModeDefault: false),
+              recovered.data == contents, recovered.previewData == preview, recovered.searchText == fallback else {
+            throw BenchError("reappearing template body could not use its preserved metadata")
+        }
     }
 }
 #endif

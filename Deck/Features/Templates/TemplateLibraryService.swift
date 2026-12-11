@@ -28,9 +28,14 @@ final class TemplateLibraryService {
     static func prepareLegacyStorageIfNeeded() {
         let store = TemplatePayloadStore.shared
         let encrypt = DeckUserDefaults.securityModeEnabled
-        guard store.hasPendingMigration()
-            || (encrypt && !store.encryptedUpgradeCandidates(in: DeckUserDefaults.templateItemIndices).isEmpty),
-              !encrypt || SecurityService.shared.existingEncryptionKey() != nil else { return }
+        if !store.hasPendingMigration() {
+            guard encrypt else { return }
+            let indices = DeckUserDefaults.templateItemIndices
+            let hasLegacyBlob = (DeckUserDefaults.templateItemsStorageVersion == 0 || indices.isEmpty)
+                && DeckUserDefaults.legacyTemplateItemsBlob?.isEmpty == false
+            guard hasLegacyBlob || !store.encryptedUpgradeCandidates(in: indices).isEmpty else { return }
+        }
+        guard !encrypt || SecurityService.shared.existingEncryptionKey() != nil else { return }
         _ = shared
     }
 
@@ -114,6 +119,10 @@ final class TemplateLibraryService {
 
     /// Migrates all template files and UserDefaults searchText indices when Security Mode toggles (D09).
     func migrateEncryption(encrypt: Bool, using key: SymmetricKey) -> Bool {
+        if encrypt, DeckUserDefaults.legacyTemplateItemsBlob?.isEmpty == false {
+            log.error("TemplateLibrary: legacy template data is still unresolved; keeping current encryption mode")
+            return false
+        }
         let currentIndices = DeckUserDefaults.templateItemIndices
         guard let resolvedTexts = TemplatePayloadStore.shared.migrateAll(
             encrypt: encrypt,

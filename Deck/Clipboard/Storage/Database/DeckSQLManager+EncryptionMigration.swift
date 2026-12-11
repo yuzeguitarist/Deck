@@ -792,7 +792,12 @@ extension DeckSQLManager {
         var outputSources: [String: String] = [:]
         for row in paths {
             guard let path = try row.get(Col.blobPath), !path.isEmpty else { continue }
-            let name = URL(fileURLWithPath: path).lastPathComponent
+            let recorded = URL(fileURLWithPath: path).standardizedFileURL
+            // A backup may have been written under a previous storage root.
+            guard recorded.deletingLastPathComponent().lastPathComponent == liveBlobs.lastPathComponent else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let name = recorded.lastPathComponent
             let encrypted = name.hasSuffix(".enc")
             let outputName = encrypted ? name : name + ".enc"
             if let previous = outputSources[outputName] {

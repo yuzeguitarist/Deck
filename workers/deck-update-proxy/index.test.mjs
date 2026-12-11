@@ -166,7 +166,7 @@ test("a download sent before midnight and counted after the clean-up leaves no c
   assert.deepEqual([...entries.keys()].sort(), ["d:2026-01-02:dmg:203.0.113.8", "d:2026-01-02:dmg:203.0.113.9"]);
 });
 
-test("concurrent conditional and unconditional latest requests revalidate independently", async (t) => {
+test("concurrent latest requests share revalidation and apply each caller's validator", async (t) => {
   const assetUrl = "https://github.com/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg";
   const etag = '"release-4.2.0"';
   let releaseUpstream;
@@ -193,13 +193,13 @@ test("concurrent conditional and unconditional latest requests revalidate indepe
   const clientEtag = prime.headers.get("etag");
   const conditionalPromise = request(releasePath + "/latest", { "If-None-Match": clientEtag });
   const unconditionalPromise = request(releasePath + "/latest");
-  // Both calls must start revalidation while the other is still waiting for GitHub.
+  // The requests overlap while the GitHub response is held.
   await new Promise((resolve) => setImmediate(resolve));
   const callsWhileWaiting = calls;
   releaseUpstream();
 
   const [conditionalResp, unconditionalResp] = await Promise.all([conditionalPromise, unconditionalPromise]);
-  assert.equal(callsWhileWaiting, 3);
+  assert.equal(callsWhileWaiting, 2);
   assert.equal(conditionalResp.status, 304);
   assert.equal(await conditionalResp.text(), "");
   assert.equal(unconditionalResp.status, 200);
@@ -207,6 +207,53 @@ test("concurrent conditional and unconditional latest requests revalidate indepe
   assert.equal(body.tag_name, "v4.2.0");
   assert.equal(body.assets[0].browser_download_url,
     origin + "/gh/yuzeguitarist/Deck/releases/download/v4.2.0/Deck.dmg");
+});
+
+test("an expired revalidation cannot overwrite its replacement's cached release", async (t) => {
+  const path = releasePath + "/latest";
+  t.mock.timers.enable({ apis: ["Date"], now: midnight });
+  let releaseOlder;
+  const older = new Promise((resolve) => { releaseOlder = resolve; });
+  let calls = 0;
+  installBindings(t, async (_url, options) => {
+    calls += 1;
+    if (calls === 1) {
+      await older;
+      return Response.json({ tag_name: "v4.2.0" }, { headers: { etag: '"older-release"' } });
+    }
+    if (calls === 2) {
+      return Response.json({ tag_name: "v4.3.0" }, { headers: { etag: '"newer-release"' } });
+    }
+    assert.equal(new Headers(options.headers).get("If-None-Match"), '"newer-release"');
+    return new Response(null, { status: 304, headers: { etag: '"newer-release"' } });
+  });
+
+  const superseded = request(path);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  t.mock.timers.setTime(midnight + 60_000);
+  assert.equal((await (await request(path)).json()).tag_name, "v4.3.0");
+  releaseOlder();
+  assert.equal((await (await superseded).json()).tag_name, "v4.2.0");
+  assert.equal((await (await request(path)).json()).tag_name, "v4.3.0");
+  assert.equal(calls, 3);
+});
+
+test("an oversized latest release is not cached and a healthy retry succeeds", async (t) => {
+  let calls = 0;
+  installBindings(t, async (_url, options) => {
+    assert.equal(new Headers(options.headers).get("If-None-Match"), null);
+    calls += 1;
+    return Response.json({
+      tag_name: "v4.2.0",
+      body: calls === 1 ? "x".repeat(4 * 1024 * 1024) : "Release notes",
+    }, { headers: { etag: '"release"' } });
+  });
+
+  const path = releasePath + "/latest";
+  assert.equal((await request(path)).status, 502);
+  assert.equal((await (await request(path)).json()).body, "Release notes");
+  assert.equal(calls, 2);
 });
 
 test("a legacy cache entry and validator cannot refresh the old releases representation", async (t) => {

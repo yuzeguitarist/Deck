@@ -19,6 +19,8 @@ export default {
       ); // seconds
       const UPSTREAM_TIMEOUT_MS = parseNumberInRange(env.UPSTREAM_TIMEOUT_MS, 7000, 500, 30000);
       const UPSTREAM_RETRIES = parseNumberInRange(env.UPSTREAM_RETRIES, 2, 0, 5);
+      // Allow the configured retries/backoff and the Workers waitUntil disconnect grace.
+      const RELEASE_FLIGHT_LIFETIME_MS = (UPSTREAM_RETRIES + 1) * (UPSTREAM_TIMEOUT_MS + 1600) + 30000;
       const RATE_LIMIT_TIMEOUT_MS = parseNumberInRange(env.RATE_LIMIT_TIMEOUT_MS, 1200, 200, 10000);
       const UPDATE_WINDOWS_BJT = parseBeijingUpdateTimes(env.UPDATE_WINDOWS_BJT || "04:00,12:00,20:00");
       const UPDATE_WINDOW_STRICT_MINUTES = parseNumberInRange(
@@ -103,63 +105,66 @@ export default {
           buildCorsAwareCacheKey(url, origin, corsAllowed),
           { method: "GET" }
         );
-        let cached = null;
-        let cachedState = "expired";
-        if (DOWNLOAD_CACHE_TTL > 0) {
-          cached = await cache.match(cacheKey);
-          if (cached) {
-            cachedState = getCacheState(cached);
+        const redirect = await runReleaseFlight(ctx, cache, cacheKey, RELEASE_FLIGHT_LIFETIME_MS, async (putInCache) => {
+          let cached = null;
+          let cachedState = "expired";
+          if (DOWNLOAD_CACHE_TTL > 0) {
+            cached = await cache.match(cacheKey);
+            if (cached) {
+              cachedState = getCacheState(cached);
+            }
           }
-        }
-        if (cached && !STRICT_LATEST_REVALIDATE && cachedState === "fresh") {
-          return stripInternalCacheHeaders(cached);
-        }
+          if (cached && !STRICT_LATEST_REVALIDATE && cachedState === "fresh") {
+            return stripInternalCacheHeaders(cached);
+          }
 
-        const cachedReleaseEtag = cached?.headers.get(EDGE_RELEASE_ETAG_HEADER) || "";
-        const upstreamResp = await buildLatestDmgRedirectResponse({
-          owner: OWNER,
-          repo: REPO,
-          expectedDmgName: EXPECTED_DMG_NAME,
-          userAgent: UA,
-          githubToken,
-          workerOrigin: url.origin,
-          timeoutMs: UPSTREAM_TIMEOUT_MS,
-          retries: UPSTREAM_RETRIES,
-          ifNoneMatch: cachedReleaseEtag,
-          cacheControl: `public, max-age=${DOWNLOAD_CACHE_TTL}, stale-while-revalidate=${DOWNLOAD_CACHE_STALE_TTL}`,
-        });
+          const cachedReleaseEtag = cached?.headers.get(EDGE_RELEASE_ETAG_HEADER) || "";
+          const upstreamResp = await buildLatestDmgRedirectResponse({
+            owner: OWNER,
+            repo: REPO,
+            expectedDmgName: EXPECTED_DMG_NAME,
+            userAgent: UA,
+            githubToken,
+            workerOrigin: url.origin,
+            timeoutMs: UPSTREAM_TIMEOUT_MS,
+            retries: UPSTREAM_RETRIES,
+            ifNoneMatch: cachedReleaseEtag,
+            cacheControl: `public, max-age=${DOWNLOAD_CACHE_TTL}, stale-while-revalidate=${DOWNLOAD_CACHE_STALE_TTL}`,
+          });
 
-        if (upstreamResp.status === 304 && cached) {
-          let refreshedCached = addInternalCacheMetadata(
-            cached,
+          if (upstreamResp.status === 304 && cached) {
+            let refreshedCached = addInternalCacheMetadata(
+              cached,
+              DOWNLOAD_CACHE_TTL,
+              DOWNLOAD_CACHE_STALE_TTL
+            );
+            if (corsAllowed) {
+              refreshedCached = withCORS(refreshedCached, corsAllowOrigin, corsAllowed);
+            }
+            if (DOWNLOAD_CACHE_TTL > 0) {
+              await putInCache(refreshedCached);
+            }
+            return stripInternalCacheHeaders(refreshedCached);
+          }
+
+          const withCorsResp = withCORS(upstreamResp, corsAllowOrigin, corsAllowed);
+          if (!isCacheableStatus(withCorsResp.status) || DOWNLOAD_CACHE_TTL <= 0) {
+            const canServeStale = cached && (cachedState === "fresh" || cachedState === "stale");
+            if (canServeStale && SERVE_STALE_ON_UPSTREAM_ERROR) {
+              return stripInternalCacheHeaders(withCORS(cached, corsAllowOrigin, corsAllowed));
+            }
+            return withCorsResp;
+          }
+
+          const cacheable = addInternalCacheMetadata(
+            withCorsResp,
             DOWNLOAD_CACHE_TTL,
             DOWNLOAD_CACHE_STALE_TTL
           );
-          if (corsAllowed) {
-            refreshedCached = withCORS(refreshedCached, corsAllowOrigin, corsAllowed);
-          }
-          if (DOWNLOAD_CACHE_TTL > 0) {
-            await cache.put(cacheKey, refreshedCached.clone());
-          }
-          return stripInternalCacheHeaders(refreshedCached);
-        }
-
-        const withCorsResp = withCORS(upstreamResp, corsAllowOrigin, corsAllowed);
-        if (!isCacheableStatus(withCorsResp.status) || DOWNLOAD_CACHE_TTL <= 0) {
-          const canServeStale = cached && (cachedState === "fresh" || cachedState === "stale");
-          if (canServeStale && SERVE_STALE_ON_UPSTREAM_ERROR) {
-            return stripInternalCacheHeaders(withCORS(cached, corsAllowOrigin, corsAllowed));
-          }
-          return withCorsResp;
-        }
-
-        const cacheable = addInternalCacheMetadata(
-          withCorsResp,
-          DOWNLOAD_CACHE_TTL,
-          DOWNLOAD_CACHE_STALE_TTL
-        );
-        await cache.put(cacheKey, cacheable.clone());
-        return stripInternalCacheHeaders(cacheable);
+          await putInCache(cacheable);
+          return stripInternalCacheHeaders(cacheable);
+        });
+        return withCORS(redirect, corsAllowOrigin, corsAllowed);
       }
 
       // 0.5) Legacy download entry: /download/asset/:tag/:assetName -> /gh/.../releases/download/:tag/:assetName
@@ -231,97 +236,110 @@ export default {
           { method: "GET" }
         );
         const shouldStrictLatest = isLatest && STRICT_LATEST_REVALIDATE;
-        let staleCached = null;
+        const loadResponse = async (putInCache) => {
+          let staleCached = null;
 
-        if (API_CACHE_TTL > 0) {
-          const cached = await cache.match(cacheKey);
-          if (cached) {
-            const state = getCacheState(cached);
-            if (!shouldStrictLatest && state === "fresh") {
-              return respondWithClientCache(cached, request);
-            }
-            if (state === "fresh" || state === "stale") {
-              staleCached = cached;
+          if (API_CACHE_TTL > 0) {
+            const cached = await cache.match(cacheKey);
+            if (cached) {
+              const state = getCacheState(cached);
+              if (!shouldStrictLatest && state === "fresh") {
+                return cached;
+              }
+              if (state === "fresh" || state === "stale") {
+                staleCached = cached;
+              }
             }
           }
-        }
 
-        // Cache and fetch response bodies belong to this invocation.
-        const ghApiUrl = `https://api.github.com${url.pathname}${url.search}`;
-        const upstreamEtag = staleCached?.headers.get(EDGE_RELEASE_ETAG_HEADER) || "";
-        const headers = buildGithubApiHeaders(UA, githubToken, upstreamEtag);
-        let resp;
-        try {
-          resp = await fetchWithRetry(
-            ghApiUrl,
-            { method: "GET", headers, redirect: "follow" },
-            { timeoutMs: UPSTREAM_TIMEOUT_MS, retries: UPSTREAM_RETRIES }
+          // Cache and fetch response bodies belong to this invocation.
+          const ghApiUrl = `https://api.github.com${url.pathname}${url.search}`;
+          const upstreamEtag = staleCached?.headers.get(EDGE_RELEASE_ETAG_HEADER) || "";
+          const headers = buildGithubApiHeaders(UA, githubToken, upstreamEtag);
+          let resp;
+          try {
+            resp = await fetchWithRetry(
+              ghApiUrl,
+              { method: "GET", headers, redirect: "follow" },
+              { timeoutMs: UPSTREAM_TIMEOUT_MS, retries: UPSTREAM_RETRIES }
+            );
+          } catch {
+            if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
+              return staleCached;
+            }
+            const out = new Response("Upstream unavailable", {
+              status: 502,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+            });
+            return withCORS(out, corsAllowOrigin, corsAllowed);
+          }
+
+          if (resp.status === 304 && staleCached) {
+            const refreshedCache = addInternalCacheMetadata(staleCached, API_CACHE_TTL, API_CACHE_STALE_TTL);
+            const refreshedEtag = resp.headers.get("etag");
+            if (refreshedEtag) refreshedCache.headers.set(EDGE_RELEASE_ETAG_HEADER, refreshedEtag);
+            await putInCache(refreshedCache);
+            return refreshedCache;
+          }
+
+          if (!resp.ok) {
+            if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
+              return staleCached;
+            }
+            const out = new Response(await safeReadText(resp), {
+              status: resp.status,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+            });
+            return withCORS(out, corsAllowOrigin, corsAllowed);
+          }
+
+          let body;
+          try {
+            const data = isLatest
+              ? JSON.parse(new TextDecoder().decode(await readReleaseFlightBytes(resp.body)))
+              : await resp.json();
+            body = new TextEncoder().encode(JSON.stringify(rewriteReleaseJson(data, url.origin)));
+            if (isLatest && body.byteLength > MAX_RELEASE_FLIGHT_BYTES) {
+              throw new Error("Rewritten release exceeds the shared body limit");
+            }
+          } catch {
+            if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
+              return staleCached;
+            }
+            const out = new Response("Invalid upstream JSON", {
+              status: 502,
+              headers: { "content-type": "text/plain; charset=utf-8" },
+            });
+            return withCORS(out, corsAllowOrigin, corsAllowed);
+          }
+
+          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
+          const digestHex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+          const outHeaders = new Headers({
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": `public, max-age=${API_CACHE_TTL}, stale-while-revalidate=${API_CACHE_STALE_TTL}`,
+            etag: `W/"${digestHex}"`,
+          });
+          const sourceEtag = resp.headers.get("etag");
+          if (sourceEtag) outHeaders.set(EDGE_RELEASE_ETAG_HEADER, sourceEtag);
+
+          let outWithCors = withCORS(
+            new Response(body, { status: 200, headers: outHeaders }),
+            corsAllowOrigin,
+            corsAllowed
           );
-        } catch {
-          if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-            return respondWithClientCache(staleCached, request);
+          if (API_CACHE_TTL > 0) {
+            outWithCors = addInternalCacheMetadata(outWithCors, API_CACHE_TTL, API_CACHE_STALE_TTL);
+            await putInCache(outWithCors);
           }
-          const out = new Response("Upstream unavailable", {
-            status: 502,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          });
-          return withCORS(out, corsAllowOrigin, corsAllowed);
-        }
-
-        if (resp.status === 304 && staleCached) {
-          const refreshedCache = addInternalCacheMetadata(staleCached, API_CACHE_TTL, API_CACHE_STALE_TTL);
-          const refreshedEtag = resp.headers.get("etag");
-          if (refreshedEtag) refreshedCache.headers.set(EDGE_RELEASE_ETAG_HEADER, refreshedEtag);
-          await cache.put(cacheKey, refreshedCache.clone());
-          return respondWithClientCache(refreshedCache, request);
-        }
-
-        if (!resp.ok) {
-          if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-            return respondWithClientCache(staleCached, request);
-          }
-          const out = new Response(await safeReadText(resp), {
-            status: resp.status,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          });
-          return withCORS(out, corsAllowOrigin, corsAllowed);
-        }
-
-        let data;
-        try {
-          data = await resp.json();
-        } catch {
-          if (staleCached && SERVE_STALE_ON_UPSTREAM_ERROR) {
-            return respondWithClientCache(staleCached, request);
-          }
-          const out = new Response("Invalid upstream JSON", {
-            status: 502,
-            headers: { "content-type": "text/plain; charset=utf-8" },
-          });
-          return withCORS(out, corsAllowOrigin, corsAllowed);
-        }
-
-        const body = new TextEncoder().encode(JSON.stringify(rewriteReleaseJson(data, url.origin)));
-        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
-        const digestHex = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-        const outHeaders = new Headers({
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": `public, max-age=${API_CACHE_TTL}, stale-while-revalidate=${API_CACHE_STALE_TTL}`,
-          etag: `W/"${digestHex}"`,
-        });
-        const sourceEtag = resp.headers.get("etag");
-        if (sourceEtag) outHeaders.set(EDGE_RELEASE_ETAG_HEADER, sourceEtag);
-
-        let outWithCors = withCORS(
-          new Response(body, { status: 200, headers: outHeaders }),
-          corsAllowOrigin,
-          corsAllowed
-        );
-        if (API_CACHE_TTL > 0) {
-          outWithCors = addInternalCacheMetadata(outWithCors, API_CACHE_TTL, API_CACHE_STALE_TTL);
-          await cache.put(cacheKey, outWithCors.clone());
-        }
-        return respondWithClientCache(outWithCors, request);
+          return outWithCors;
+        };
+        const release = shouldStrictLatest
+          ? await runReleaseFlight(ctx, cache, cacheKey, RELEASE_FLIGHT_LIFETIME_MS, loadResponse)
+          : await loadResponse((response) => cache.put(cacheKey, response.clone()));
+        return release.status === 200
+          ? respondWithClientCache(release, request)
+          : withCORS(release, corsAllowOrigin, corsAllowed);
       }
 
       // 2) GitHub download/page proxy: /gh/*
@@ -383,6 +401,9 @@ export default {
   const EDGE_CACHE_STALE_UNTIL_HEADER = "x-deck-cache-stale-until";
   const EDGE_RELEASE_ETAG_HEADER = "x-deck-release-etag";
   const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+  const MAX_RELEASE_FLIGHT_BYTES = 4 * 1024 * 1024;
+  const MAX_RELEASE_FLIGHTS = 16;
+  const releaseFlights = new Map();
 
   function getRateLimitTarget(pathname, owner, repo) {
     if (isDmgRequest(pathname, owner, repo)) {
@@ -1185,6 +1206,95 @@ export default {
       return "";
     }
     return `${major}.${minor}.${patch}`;
+  }
+
+  async function runReleaseFlight(ctx, cache, cacheKey, lifetimeMs, load) {
+    const key = cacheKey.url;
+    const now = Date.now();
+    let flight = releaseFlights.get(key);
+    if (!flight || flight.expiresAt <= now) {
+      for (const [pendingKey, pending] of releaseFlights) {
+        if (pending.expiresAt <= now && !pending.writingCache) releaseFlights.delete(pendingKey);
+      }
+      if (flight?.writingCache || releaseFlights.size >= MAX_RELEASE_FLIGHTS) {
+        // Keep serving while ownership is uncertain, without opening a second cache writer.
+        return load(() => {});
+      }
+
+      const owner = { expiresAt: now + lifetimeMs, writingCache: false };
+      flight = owner;
+      releaseFlights.set(key, owner);
+      owner.result = (async () => {
+        try {
+          const response = await load(async (cacheable) => {
+            if (releaseFlights.get(key) !== owner || Date.now() >= owner.expiresAt) return;
+            owner.writingCache = true;
+            try {
+              await cache.put(cacheKey, cacheable.clone());
+            } finally {
+              owner.writingCache = false;
+            }
+          });
+          // Keep the stream in the owner's invocation. Joiners receive only ordinary data.
+          const bytes = await readReleaseFlightBytes(response.body);
+          return {
+            bytes,
+            status: response.status,
+            statusText: response.statusText,
+            headers: [...response.headers],
+          };
+        } catch {
+          return null;
+        } finally {
+          if (releaseFlights.get(key) === owner) releaseFlights.delete(key);
+        }
+      })();
+      ctx.waitUntil?.(owner.result);
+    }
+
+    let timer;
+    try {
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), Math.max(0, flight.expiresAt - Date.now()));
+      });
+      const result = await Promise.race([flight.result, deadline]);
+      if (result) return new Response(result.bytes, result);
+      return new Response("Upstream unavailable", {
+        status: 502,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function readReleaseFlightBytes(body) {
+    if (!body) return null;
+    const reader = body.getReader();
+    const chunks = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > MAX_RELEASE_FLIGHT_BYTES) {
+          await reader.cancel();
+          throw new Error("Release response exceeded the shared body limit");
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
   }
 
   async function fetchWithRetry(url, init, options = {}) {

@@ -309,12 +309,24 @@ final class TemplatePayloadStore {
         ioLock.lock()
         defer { ioLock.unlock() }
         return indices.filter { index in
-            if fileManager.fileExists(atPath: dataURL(for: index.id).path) { return true }
-            guard fileManager.fileExists(atPath: bundleURL(for: index.id).path) else { return false }
-            return !index.searchText.isEmpty
-                || fileManager.fileExists(atPath: previewURL(for: index.id).path)
-                || fileManager.fileExists(atPath: metaURL(for: index.id).path)
+            if !index.searchText.isEmpty || fileManager.fileExists(atPath: dataURL(for: index.id).path) {
+                return true
+            }
+            let bundle = bundleURL(for: index.id)
+            let legacyFiles = [previewURL(for: index.id), metaURL(for: index.id)].filter {
+                fileManager.fileExists(atPath: $0.path)
+            }
+            if fileManager.fileExists(atPath: bundle.path) {
+                return !legacyFiles.isEmpty || fileStarts(with: Self.plainBundleMagic, at: bundle)
+            }
+            return legacyFiles.contains { !fileStarts(with: Self.legacyEncryptedMagic, at: $0) }
         }
+    }
+
+    private func fileStarts(with prefix: Data, at url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: prefix.count)) == prefix
     }
 
     /// Saves a template item's payload, preview, and search metadata as one atomically replaced file.
@@ -485,6 +497,39 @@ final class TemplatePayloadStore {
                     decoded = (plainData, plainPreview, plainSearchText)
                     existingRaw = nil
                 } else {
+                    // A missing body must stay unavailable, but the surviving preview and search
+                    // metadata still need the same encryption change. Keep them ready for a later retry.
+                    let oldPreview = fileManager.fileExists(atPath: pURL.path) ? try Data(contentsOf: pURL) : nil
+                    let oldMeta = fileManager.fileExists(atPath: mURL.path) ? try Data(contentsOf: mURL) : nil
+                    let preview = try oldPreview.map { try decryptLegacyBytes($0, using: key) }
+                    let priorText: String
+                    if let oldMeta {
+                        let plainMeta = try decryptLegacyBytes(oldMeta, using: key)
+                        guard let text = String(data: plainMeta, encoding: .utf8) else {
+                            throw TemplatePayloadStoreError.decryptionFailed
+                        }
+                        priorText = text.isEmpty ? idx.searchText : text
+                    } else {
+                        priorText = idx.searchText
+                    }
+                    let meta = oldMeta != nil || !priorText.isEmpty ? Data(priorText.utf8) : nil
+                    for (target, plain, original) in [(pURL, preview, oldPreview), (mURL, meta, oldMeta)] {
+                        guard let plain else { continue }
+                        let wire: Data
+                        if encrypt {
+                            guard let cipher = SecurityService.encryptWithKey(plain, using: key) else {
+                                throw TemplatePayloadStoreError.encryptionFailed
+                            }
+                            wire = Self.legacyEncryptedMagic + cipher
+                        } else {
+                            wire = plain
+                        }
+                        let tmp = try writeStagedTemp(wire, for: target, tag: runTag)
+                        staged.append(StagedMigration(id: idx.id, target: target, temp: tmp, existingRaw: original, legacyOriginals: []))
+                    }
+                    if let meta, !meta.isEmpty {
+                        resolvedSearchTexts[idx.id] = priorText
+                    }
                     continue
                 }
 
