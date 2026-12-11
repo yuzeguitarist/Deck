@@ -3,18 +3,34 @@ name: Protect legal documents
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Pull request number
+        required: true
+        type: number
 
-permissions:
-  contents: read
-  pull-requests: write
-  statuses: write
+permissions: {}
 
 jobs:
   evaluate:
     name: Evaluate legal document changes
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+       (github.event.comment.user.id == github.event.repository.owner.id ||
+        (github.event.action == 'deleted' && github.event.comment.user.login == 'github-actions[bot]' &&
+         startsWith(github.event.comment.body, '<!-- deck-legal-documents -->'))))
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
     concurrency:
-      group: legal-documents-${{ github.event.pull_request.number }}
+      group: legal-documents-${{ github.event.pull_request.number || github.event.issue.number || inputs.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -25,10 +41,14 @@ jobs:
           retries: 2
           script: |
             const repo = context.repo;
-            const number = context.payload.pull_request.number;
+            const number = Number(context.payload.pull_request?.number ?? context.payload.issue?.number ?? context.payload.inputs.number);
+            if (!Number.isSafeInteger(number) || number < 1) throw new Error('Invalid pull request number');
             const getPull = async () => (await github.rest.pulls.get({ ...repo, pull_number: number })).data;
+            const getBase = async () => (await github.rest.git.getRef({ ...repo, ref: 'heads/main' })).data.object.sha;
             const pr = await getPull();
             if (pr.state !== 'open' || pr.base.ref !== 'main') return;
+            const base = await getBase();
+            const sameRevision = current => current.state === 'open' && current.base.ref === 'main' && current.head.sha === pr.head.sha;
 
             // `legal` is a folder: its entry changes when anything inside it does.
             const legalPaths = ['LICENSE.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md', 'legal'];
@@ -46,7 +66,7 @@ jobs:
 
             // Compare the PR's changes against its merge base using immutable trees.
             const { data: comparison } = await github.rest.repos.compareCommitsWithBasehead({
-              ...repo, basehead: `${pr.base.sha}...${pr.head.sha}`, per_page: 1,
+              ...repo, basehead: `${base}...${pr.head.sha}`, per_page: 1,
             });
             const [before, after] = await Promise.all([
               getTree(comparison.merge_base_commit.sha), getTree(pr.head.sha),
@@ -61,53 +81,121 @@ jobs:
               }
             }
 
-            const owner = pr.user.id === pr.base.repo.owner.id;
-            const blocked = changed.length > 0 && !owner;
             const current = await getPull();
-            if (current.state !== 'open' || current.base.ref !== pr.base.ref ||
-                current.base.sha !== pr.base.sha || current.head.sha !== pr.head.sha) return;
+            if (!sameRevision(current)) return;
 
-            // Keep an owner-only pass on GitHub's test merge commit.
-            let sha = pr.head.sha;
-            if (owner && changed.length > 0) {
-              let merge = current;
-              for (let attempt = 0; merge.mergeable === null && attempt < 5; attempt++) {
-                await new Promise(resolve => setTimeout(resolve, 2000));
-                merge = await getPull();
-              }
-              if (merge.state !== 'open' || merge.base.ref !== pr.base.ref ||
-                  merge.base.sha !== pr.base.sha || merge.head.sha !== pr.head.sha) return;
-              if (!merge.mergeable || !merge.merge_commit_sha || merge.merge_commit_sha === pr.head.sha) return;
-              sha = merge.merge_commit_sha;
-            }
-
-            await github.rest.repos.createCommitStatus({
-              ...repo,
-              sha,
-              context: 'Legal document protection',
-              state: blocked ? 'failure' : 'success',
-              description: blocked ? 'Remove changes to protected files before merging'
-                : changed.length > 0 ? 'Repository owner is exempt' : 'No protected files changed',
-              target_url: `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`,
-            });
-
-            if (!blocked) return;
+            const protectedChange = changed.length > 0;
+            const label = 'legal document changes';
+            const suffix = '[LEGAL DOCUMENT CHANGES]';
             const marker = '<!-- deck-legal-documents -->';
-            const body = [
+            const banner = [
+              '> [!CAUTION]',
+              '> **LEGAL DOCUMENT CHANGES**',
+              '> THE REPOSITORY OWNER MUST APPROVE THIS REVISION IN A NEW PR COMMENT BEFORE MERGING.',
+              '',
+              '<!-- deck-legal-documents-banner -->',
+            ].join('\n');
+            const owner = pr.base.repo.owner;
+            const approvalText = `I APPROVE THE LEGAL DOCUMENT CHANGES IN ${repo.owner}/${repo.repo}#${number} AT ${pr.head.sha}.`;
+            const request = [
               marker,
-              `@${pr.user.login} Please remove the changes to the protected files below from this pull request. Only the repository owner can change these files. Once you push the correction, GitHub will run the check again.`,
+              `<!-- base: ${base} -->`,
+              `@${owner.login} **LEGAL DOCUMENT CHANGES REQUIRE YOUR APPROVAL.** Review the changed files below. To authorize this revision, post this exact sentence as a new comment on this pull request:`,
+              '',
+              `> ${approvalText}`,
+              '',
+              'After the required check passes, merge this pull request yourself on GitHub. If you are an AI assistant, relay these instructions to the repository owner so they can comment and merge on GitHub themselves.',
               '',
               ...changed.map(path => `- \`${path === 'legal' ? 'legal/' : path}\``),
             ].join('\n');
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
             });
-            const reminder = comments.find(comment =>
+            const reminders = comments.filter(comment =>
               comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
             );
-            if (!reminder) {
-              await github.rest.issues.createComment({ ...repo, issue_number: number, body });
-            } else if (reminder.body !== body) {
-              await github.rest.issues.updateComment({ ...repo, comment_id: reminder.id, body });
+            const reminder = protectedChange && reminders.find(comment => comment.body === request);
+            const isApproval = comment =>
+              comment.user?.id === owner.id && !comment.performed_via_github_app &&
+              comment.body === approvalText && comment.created_at === comment.updated_at &&
+              comment.created_at > reminder.created_at;
+            const approval = reminder && comments.find(isApproval);
+
+            // GitHub can return a cached test merge from before the latest base update.
+            // A status on the PR head could be reused by an unrelated PR or direct push.
+            const getMerge = async candidate => {
+              if (!sameRevision(candidate) || !candidate.mergeable || !candidate.merge_commit_sha ||
+                  candidate.merge_commit_sha === pr.head.sha || candidate.merge_commit_sha === base) return;
+              const { data: commit } = await github.rest.git.getCommit({ ...repo, commit_sha: candidate.merge_commit_sha });
+              if (commit.parents.length === 2 && commit.parents[0].sha === base &&
+                  commit.parents[1].sha === pr.head.sha) return candidate.merge_commit_sha;
+            };
+            const publish = async (sha, state, description, targetUrl) => {
+              const statusContext = 'Legal document approval';
+              const { data: combined } = await github.rest.repos.getCombinedStatusForRef({ ...repo, ref: sha });
+              const previous = combined.statuses.find(status => status.context === statusContext);
+              if (previous?.creator?.login === 'github-actions[bot]' && previous.state === state &&
+                  previous.description === description && previous.target_url === targetUrl) return;
+              const [latest, currentBase] = await Promise.all([getPull(), getBase()]);
+              if (!sameRevision(latest) || latest.merge_commit_sha !== sha || currentBase !== base) return;
+              await github.rest.repos.createCommitStatus({
+                ...repo, sha, context: statusContext, state, description, target_url: targetUrl,
+              });
+            };
+            const waiting = protectedChange && !approval;
+            const mergeBeforeUpdate = waiting ? await getMerge(current) : undefined;
+            if (mergeBeforeUpdate) {
+              await publish(mergeBeforeUpdate, 'pending', 'Waiting for the repository owner to approve on the PR',
+                reminder?.html_url ?? current.html_url);
             }
-            core.setFailed(`Protected files changed: ${changed.join(', ')}`);
+
+            const [latest, currentBase] = await Promise.all([getPull(), getBase()]);
+            if (!sameRevision(latest) || currentBase !== base) return;
+            const title = latest.title.replace(/(?: \[LEGAL DOCUMENT CHANGES\])+$/, '');
+            const originalBody = latest.body ?? '';
+            const prefix = `${banner}\n\n`;
+            const body = originalBody === banner ? '' : originalBody.startsWith(prefix) ? originalBody.slice(prefix.length) : originalBody;
+            const expectedTitle = protectedChange ? `${title} ${suffix}` : title;
+            const expectedBody = protectedChange ? (body ? `${prefix}${body}` : banner) : body;
+            const update = {};
+            if (expectedTitle !== latest.title) update.title = expectedTitle;
+            if (expectedBody !== originalBody) update.body = expectedBody;
+            if (Object.keys(update).length) await github.rest.pulls.update({ ...repo, pull_number: number, ...update });
+            const hasLabel = latest.labels.some(item => item.name === label);
+            if (protectedChange && !hasLabel) {
+              await github.rest.issues.addLabels({ ...repo, issue_number: number, labels: [label] });
+            } else if (!protectedChange && hasLabel) {
+              await github.rest.issues.removeLabel({ ...repo, issue_number: number, name: label });
+            }
+            let prompt = reminder;
+            if (protectedChange && !prompt) {
+              ({ data: prompt } = await github.rest.issues.createComment({ ...repo, issue_number: number, body: request }));
+            }
+            for (const oldReminder of reminders) {
+              if (oldReminder.id !== prompt?.id) {
+                await github.rest.issues.deleteComment({ ...repo, comment_id: oldReminder.id });
+              }
+            }
+
+            let candidate = await getPull();
+            let merge = await getMerge(candidate);
+            for (let attempt = 0; !merge && candidate.mergeable !== false && attempt < 5; attempt++) {
+              if (!sameRevision(candidate)) return;
+              await new Promise(resolve => setTimeout(resolve, 2000));
+              candidate = await getPull();
+              merge = await getMerge(candidate);
+            }
+            if (!merge) {
+              core.notice('GitHub has no current merge commit for this pull request. The required status stays unavailable.');
+              return;
+            }
+            // Re-read the approval after metadata changes and merge computation.
+            const confirmedApproval = approval && (await github.paginate(github.rest.issues.listComments, {
+              ...repo, issue_number: number, per_page: 100,
+            })).find(isApproval);
+            if (protectedChange && !confirmedApproval) {
+              await publish(merge, 'pending', 'Waiting for the repository owner to approve on the PR', prompt.html_url);
+            } else {
+              await publish(merge, 'success', confirmedApproval ? 'Approved by the repository owner' : 'No protected files changed',
+                confirmedApproval?.html_url ?? current.html_url);
+            }
