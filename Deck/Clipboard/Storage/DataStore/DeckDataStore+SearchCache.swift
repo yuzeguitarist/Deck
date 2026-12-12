@@ -158,6 +158,40 @@ extension DeckDataStore {
         }
     }
 
+    /// If filtering removes the entire next page, there is no visible row to trigger
+    /// another request. Grow the candidate window up to the normal paging limit.
+    func searchKeywordWindow(
+        _ context: SearchContext, initialLimit: Int, currentOffset: Int, projectFirstPage: Bool
+    ) async -> (KeywordResults, Int)? {
+        let isExplicitRegex = context.keyword.hasPrefix("/") && context.keyword.hasSuffix("/") && context.keyword.count > 2
+        let searchPattern = isExplicitRegex ? String(context.keyword.dropFirst().dropLast()) : context.keyword
+        let maxLimit = max(Const.pageSize * 200, 2000)
+        let generation = sqlManager.currentStorageGeneration
+        let scope = sqlManager.encryptedSearchScope
+        var limit = initialLimit
+        while !Task.isCancelled {
+            guard var matches = await searchKeywordResults(
+                keyword: context.keyword,
+                searchPattern: searchPattern,
+                isExplicitRegex: isExplicitRegex,
+                typeFilter: context.typeFilter,
+                tagId: context.tagId,
+                ruleFilters: context.ruleFilters,
+                mode: context.mode,
+                candidateLimit: min(limit + 1, maxLimit),
+                projectFirstPage: projectFirstPage
+            ), isPanelActive, lastSearchContext == context, sqlManager.currentStorageGeneration == generation,
+               sqlManager.isEncryptedSearchScopeCurrent(scope) else { return nil }
+
+            if limit >= maxLimit { matches.isCut = false }
+            if !matches.isCut || context.ruleFilters.isEmpty || matches.items.count > currentOffset {
+                return (matches, limit)
+            }
+            limit = min(limit * 2, maxLimit)
+        }
+        return nil
+    }
+
     func expandSearchCacheIfNeeded(currentOffset: Int) {
         guard !isLoading else { return }
         guard let context = lastSearchContext else {
@@ -170,8 +204,6 @@ extension DeckDataStore {
             return
         }
 
-        let isExplicitRegex = context.keyword.hasPrefix("/") && context.keyword.hasSuffix("/") && context.keyword.count > 2
-        let searchPattern = isExplicitRegex ? String(context.keyword.dropFirst().dropLast()) : context.keyword
         let currentLimit = max(searchCacheCandidateLimit, Const.pageSize * 2)
         let maxLimit = max(Const.pageSize * 200, 2000)
         let nextLimit = min(max(currentLimit * 2, currentLimit + Const.pageSize * 2), maxLimit)
@@ -189,27 +221,20 @@ extension DeckDataStore {
             guard let self else { return }
             defer { if !Task.isCancelled { self.isLoading = false } }
 
-            let matches = await self.searchKeywordResults(
-                keyword: context.keyword,
-                searchPattern: searchPattern,
-                isExplicitRegex: isExplicitRegex,
-                typeFilter: context.typeFilter,
-                tagId: context.tagId,
-                ruleFilters: context.ruleFilters,
-                mode: context.mode,
-                candidateLimit: min(nextLimit + 1, maxLimit)
+            let window = await self.searchKeywordWindow(
+                context, initialLimit: nextLimit, currentOffset: currentOffset, projectFirstPage: false
             )
 
             guard !Task.isCancelled else { return }
             guard self.isPanelActive else { return }
             guard self.lastSearchContext == context, self.sqlManager.currentStorageGeneration == storageGeneration,
                   self.sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return }
-            guard let matches else {
+            guard let (matches, scannedLimit) = window else {
                 self.hasMoreData = false
                 return
             }
 
-            let results = matches.items.prefix(nextLimit)
+            let results = matches.items.prefix(scannedLimit)
             guard results.count >= self.searchResultCount, results.count > currentOffset else {
                 self.hasMoreData = false
                 return
@@ -218,8 +243,8 @@ extension DeckDataStore {
             let visibleIDs = Set(self.items.map(\.uniqueId))
             let newResults = results.filter { !visibleIDs.contains($0.uniqueId) }
             let nextItems = Array(newResults.prefix(Const.pageSize))
-            self.searchCacheCandidateLimit = nextLimit
-            self.searchCacheCanExpand = matches.isCut && nextLimit < maxLimit
+            self.searchCacheCandidateLimit = scannedLimit
+            self.searchCacheCanExpand = matches.isCut
             self.items.append(contentsOf: nextItems)
             self.installSearchWindow(self.items + newResults.dropFirst(nextItems.count), visible: self.items)
             self.hasMoreData = !nextItems.isEmpty && self.hasMoreSearchData

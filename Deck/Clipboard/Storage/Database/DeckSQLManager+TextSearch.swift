@@ -742,7 +742,9 @@ extension DeckSQLManager {
         var cursor: RowCursor? = nil
         var scanned = 0
         let dynamicScanFloor = max(limit * 50, 1000)
-        let maxScan = min(5000, dynamicScanFloor)  // cap in security mode
+        // An app rule can discard entire batches before matching the regex.
+        // Keep the same hard ceiling even for a request for one eligible row.
+        let maxScan = encryptedAppFilter == nil ? min(5000, dynamicScanFloor) : 5000
 
         while matchingIds.count < limit && scanned < maxScan {
             guard !Task.isCancelled else { break }

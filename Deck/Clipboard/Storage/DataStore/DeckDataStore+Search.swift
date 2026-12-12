@@ -201,7 +201,6 @@ extension DeckDataStore {
 
             // Check if explicitly using regex syntax (pattern: /regex/)
             let isExplicitRegex = keyword.hasPrefix("/") && keyword.hasSuffix("/") && keyword.count > 2
-            let searchPattern = isExplicitRegex ? String(keyword.dropFirst().dropLast()) : keyword
 
             var results: [ClipboardItem]
             var orderedSearchIDs: [Int64]?
@@ -210,29 +209,19 @@ extension DeckDataStore {
             var canExpandSearchCache = false
             if isKeywordSearch {
                 let baseLimit = defaultCandidateLimit(mode: mode, isExplicitRegex: isExplicitRegex)
-                let candidateLimit = needsInMemoryRuleFiltering
+                let initialLimit = needsInMemoryRuleFiltering
                     ? max(baseLimit, min(Const.pageSize * 40, 1000))
                     : baseLimit
-                lastSearchContext = SearchContext(
+                let context = SearchContext(
                     keyword: keyword,
                     typeFilter: typeFilter,
                     tagId: tagId,
                     ruleFilters: ruleFilters,
                     mode: mode
                 )
-                searchCacheCandidateLimit = candidateLimit
-
-                guard let keywordResults = await searchKeywordResults(
-                    keyword: keyword,
-                    searchPattern: searchPattern,
-                    isExplicitRegex: isExplicitRegex,
-                    typeFilter: typeFilter,
-                    tagId: tagId,
-                    ruleFilters: ruleFilters,
-                    mode: mode,
-                    // Probe one more hit to distinguish a full cache from the actual last page.
-                    candidateLimit: candidateLimit + 1,
-                    projectFirstPage: !hasRuleFilters
+                lastSearchContext = context
+                guard let (keywordResults, candidateLimit) = await searchKeywordWindow(
+                    context, initialLimit: initialLimit, currentOffset: 0, projectFirstPage: !hasRuleFilters
                 ) else {
                     try Task.checkCancellation()
                     guard isPanelActive, self.searchSerial == searchSerial,
@@ -253,6 +242,7 @@ extension DeckDataStore {
                     #endif
                     return
                 }
+                searchCacheCandidateLimit = candidateLimit
                 canExpandSearchCache = keywordResults.isCut || (keywordResults.orderedIDs?.count ?? 0) > candidateLimit
                 results = Array(keywordResults.items.prefix(candidateLimit))
                 orderedSearchIDs = keywordResults.orderedIDs.map { Array($0.prefix(candidateLimit)) }

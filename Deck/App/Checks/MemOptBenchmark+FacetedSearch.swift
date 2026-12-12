@@ -127,7 +127,6 @@ extension MemOptBenchmark {
             .init(id: "f-app-image-finder", pasteboardType: .string, itemType: .text,
                   text: "release checklist", appName: "Image Finder", appPath: "/Applications/Image Finder.app",
                   title: nil, timestamp: baseTs - 280, receivedFromLAN: false),
-            // Swift code item buried behind 60 newer Python code items to test lang: + faceted keyword headroom
             .init(id: "f-swift-target", pasteboardType: .string, itemType: .code,
                   text: "import Foundation\nstruct NetworkFetcher { func fetch() async -> String { return \"ok\" } }",
                   appName: "Xcode", appPath: "/Applications/Xcode.app",
@@ -136,7 +135,6 @@ extension MemOptBenchmark {
 
         // Add 60 newer Notes text items containing "a" (and "keyfinder" on 15 of them to ensure FTS5
         // single-term hits never hide localized "访达" / Finder.app rows in mixed/fuzzy/semantic modes!)
-        // plus 60 newer Python code items containing "NetworkFetcher" to test `lang:swift` headroom.
         for i in 0..<60 {
             let text = i < 15
                 ? "alpha keyfinder daily note entry \(i)"
@@ -152,6 +150,9 @@ extension MemOptBenchmark {
                 timestamp: baseTs - Int64(60 - i),
                 receivedFromLAN: false
             ))
+        }
+        let initialCount = rows.count + 60 // Insert the rest after the embedding checks.
+        for i in 0..<1_001 {
             rows.append(.init(
                 id: "f-py-noise-\(i)",
                 pasteboardType: .string,
@@ -160,33 +161,34 @@ extension MemOptBenchmark {
                 appName: "Xcode",
                 appPath: "/Applications/Xcode.app",
                 title: nil,
-                timestamp: baseTs - Int64(130 - i),
+                timestamp: baseTs - Int64(130 - i % 60),
                 receivedFromLAN: false
             ))
         }
-
-        for row in rows {
-            let payload = Data((row.text.isEmpty ? "pngbytes" : row.text).utf8)
-            let item = ClipboardItem(
-                pasteboardType: row.pasteboardType,
-                data: payload,
-                previewData: nil,
-                timestamp: row.timestamp,
-                appPath: row.appPath,
-                appName: row.appName,
-                customTitle: row.title,
-                searchText: row.text,
-                contentLength: payload.count,
-                tagId: row.id == "f-finder-apdf" ? 77 : -1,
-                receivedFromLAN: row.receivedFromLAN,
-                uniqueId: row.id,
-                itemType: row.itemType
-            )
-            guard await manager.insert(item: item, scheduleSemanticEmbedding: false) > 0 else {
-                throw BenchError("could not insert faceted search row \(row.id)")
+        func insert(_ rows: ArraySlice<FacetedFixture>) async throws {
+            for row in rows {
+                let payload = Data((row.text.isEmpty ? "pngbytes" : row.text).utf8)
+                let item = ClipboardItem(
+                    pasteboardType: row.pasteboardType,
+                    data: payload,
+                    previewData: nil,
+                    timestamp: row.timestamp,
+                    appPath: row.appPath,
+                    appName: row.appName,
+                    customTitle: row.title,
+                    searchText: row.text,
+                    contentLength: payload.count,
+                    tagId: row.id == "f-finder-apdf" ? 77 : -1,
+                    receivedFromLAN: row.receivedFromLAN,
+                    uniqueId: row.id,
+                    itemType: row.itemType
+                )
+                guard await manager.insert(item: item, scheduleSemanticEmbedding: false) > 0 else {
+                    throw BenchError("could not insert faceted search row \(row.id)")
+                }
             }
         }
-
+        try await insert(rows.prefix(initialCount))
         let store = DeckDataStore.shared
         func runQuery(
             _ raw: String,
@@ -557,8 +559,9 @@ extension MemOptBenchmark {
         // 15. Verify covering & composite SQLite indexes with EXPLAIN QUERY PLAN.
         try verifyFacetedIndexQueryPlans(dbPath: dbPath)
 
-        // 16. In-memory rule filter (`lang:swift`) + faceted keyword headroom under 60 newer Python decoys via panel search.
+        // 16. In-memory rule filter (`lang:swift`) + faceted keyword headroom under 1,001 newer Python decoys via panel search.
         store.setPanelActive(true)
+        try await insert(rows.dropFirst(initialCount))
         let swiftParsed = SearchRuleParser.parseUserQuery("lang:swift code xcode NetworkFetcher")
         store.search(
             keyword: swiftParsed.keyword,
@@ -571,7 +574,7 @@ extension MemOptBenchmark {
             throw BenchError("timed out waiting for lang:swift faceted panel search")
         }
         guard store.items.map(\.uniqueId) == ["f-swift-target"] else {
-            throw BenchError("lang:swift + faceted keyword starved under 60 Python decoys: \(store.items.map(\.uniqueId))")
+            throw BenchError("lang:swift + faceted keyword starved under 1,001 Python decoys: \(store.items.map(\.uniqueId))")
         }
 
         // 17. AppIntents (`searchItems` & `fetchByApp`) inherit universal faceted search & app bundle/alias matching.
