@@ -38,6 +38,7 @@ final class CloudSyncService {
 
     /// Of iCloud.
     private(set) var status = CloudStatus.off
+    private(set) var remainingOriginals = 0
     /// How the devices get the key of iCloud. Nil until iCloud was asked.
     private(set) var mode: VaultMode?
     private(set) var isChangingMode = false
@@ -58,7 +59,8 @@ final class CloudSyncService {
     var isBusy: Bool {
         if isChangingMode || isShowingCode || pairingCode != nil { return true }
         switch status {
-        case .sending, .resealing: return true
+        case .sending: return !status.isWaitingForNetwork
+        case .resealing: return true
         case .off, .starting, .upToDate, .problem: return false
         }
     }
@@ -212,7 +214,7 @@ final class CloudSyncService {
                     replica: replica, container: CKContainer(identifier: Self.container),
                     keys: VaultKeyring(shared: KeychainKeyStore(group: nil), own: DeviceSecrets.store),
                     original: { try await HistoryBlobSource(store: .shared).blob(for: $0) }, partials: RemoteBlobSource.partials,
-                    report: { status in Task { @MainActor in CloudSyncService.shared.report(status) } })
+                    report: { status in Task { @MainActor in await CloudSyncService.shared.report(status, from: replica) } })
                 : nil
             let history = HistoryLink(
                 replica: replica, identity: identity, device: device, remoteBlobs: RemoteBlobSource(nearby: links.nearby, cloud: cloud),
@@ -263,6 +265,7 @@ final class CloudSyncService {
     private func close() async {
         guard let connection else { return }
         self.connection = nil
+        remainingOriginals = 0
         connection.listener.cancel()
         refreshTask?.cancel()
         refreshTask = nil
@@ -294,18 +297,19 @@ final class CloudSyncService {
         }
     }
 
-    private func report(_ status: CloudStatus) {
-        guard connection?.cloud != nil else { return }
+    private func report(_ status: CloudStatus, from replica: Replica) async {
+        guard let connection, connection.replica === replica, let cloud = connection.cloud else { return }
+        let snapshot = await cloud.snapshot
+        guard self.connection?.cloud === cloud, status == snapshot.status else { return }
         // The link is off for a moment when it changes its key.
         self.status = status == .off ? .starting : status
+        remainingOriginals = snapshot.originals
+        mode = snapshot.mode
         // A device that came near while iCloud was starting was left to iCloud.
         if case .problem = status { joinNearby() }
-        Task {
-            guard let connection, let cloud = connection.cloud else { return }
-            mode = await cloud.mode
-            await connection.links.setRelay(cloud.sealer, database: CKContainer(identifier: Self.container).privateCloudDatabase)
-            await connection.links.nearby?.setCloudWorks(status.isWorking)
-        }
+        await connection.links.setRelay(snapshot.sealer, database: CKContainer(identifier: Self.container).privateCloudDatabase)
+        guard self.connection?.cloud === cloud else { return }
+        await connection.links.nearby?.setCloudWorks(self.status.isWorking)
     }
 
     // MARK: Looking for news
@@ -579,12 +583,14 @@ final class CloudSyncService {
     /// Shows a state in the settings without being in it.
     func show(
         _ status: CloudStatus, devices: [DeviceProfile], nearby: [String: NearbyWay] = [:], isCloudOn: Bool = true, isNearbyOn: Bool = true,
-        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected, keyGuests: Set<String>? = nil, isAskingForKeyGuests: Bool = false
+        mode: VaultMode? = .automatic, bluetooth: BluetoothState = .connected, keyGuests: Set<String>? = nil, isAskingForKeyGuests: Bool = false,
+        remainingOriginals: Int = 0
     ) {
         (self.isCloudOn, self.isNearbyOn, self.mode, self.bluetooth) = (isCloudOn, isNearbyOn, mode, bluetooth)
         (shownKeyGuests, self.isAskingForKeyGuests) = (keyGuests, isAskingForKeyGuests)
         nearbyDevices = nearby
         self.status = status
+        self.remainingOriginals = remainingOriginals
         self.devices = devices
         thisDevice = devices.first?.id ?? ""
     }
@@ -594,7 +600,19 @@ final class CloudSyncService {
     #endif
 }
 
+private extension CloudLink {
+    /// Keep the number of originals and their remaining bytes from the same update.
+    var snapshot: (status: CloudStatus, originals: Int, mode: VaultMode?, sealer: Sealer?) {
+        (status, remainingOriginals, mode, sealer)
+    }
+}
+
 extension CloudStatus {
+    nonisolated var isWaitingForNetwork: Bool {
+        guard case .sending(0, bytes: 0, waiting: let waiting) = self else { return false }
+        return waiting > 0
+    }
+
     /// Whether iCloud brings documents right now.
     fileprivate nonisolated var isWorking: Bool {
         switch self {

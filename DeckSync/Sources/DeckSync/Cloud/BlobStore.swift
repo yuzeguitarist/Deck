@@ -8,13 +8,15 @@ import os
 protocol BlobStore: Sendable {
     /// What one name stands for never changes, so a second save of it may overwrite the first.
     func save(_ name: String, file: URL, suite: SuiteID) async throws
+    /// Independent saves. A failure of one original leaves the others in place.
+    func save(_ files: [String: URL], suite: SuiteID) async throws -> [String: Result<Void, any Error>]
     /// The sealed part, or nil when it is not there.
     ///
     /// - Parameter progress: How much of it has come, from 0 to 1.
     func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Data?
     /// One that is not there counts as deleted.
     func delete(_ names: [String]) async throws
-    /// The suite of every part, or nil for one that is not there. Throws when one could not be looked up.
+    /// Only records that exist. A nil suite means a record without a usable suite field. Lookup failures throw.
     func suites(of names: [String]) async throws -> [String: SuiteID?]
     /// When iCloud got each part that is there.
     func dates(of names: [String]) async throws -> [String: Date]
@@ -27,21 +29,56 @@ struct CloudBlobStore: BlobStore {
     private func recordID(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: zoneID) }
 
     func save(_ name: String, file: URL, suite: SuiteID) async throws {
-        let record = CKRecord(recordType: "Blob", recordID: recordID(name))
-        record["body"] = CKAsset(fileURL: file)
-        // Says without a download whether it has to be sealed again.
-        record["suite"] = Int(suite.rawValue)
-        do {
-            try await save(record)
-        } catch let error as CKError where error.code == .zoneNotFound {
+        guard let result = try await save([name: file], suite: suite)[name] else { throw CKError(.internalError) }
+        try result.get()
+    }
+
+    func save(_ files: [String: URL], suite: SuiteID) async throws -> [String: Result<Void, any Error>] {
+        let records = files.map { name, file in
+            let record = CKRecord(recordType: "Blob", recordID: recordID(name))
+            record["body"] = CKAsset(fileURL: file)
+            // Says without a download whether it has to be sealed again.
+            record["suite"] = Int(suite.rawValue)
+            return record
+        }
+        return await Self.save(records) {
             _ = try await database.save(CKRecordZone(zoneID: zoneID))
-            try await save(record)
+        } modify: { records in
+            try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false).saveResults
         }
     }
 
-    private func save(_ record: CKRecord) async throws {
-        let (results, _) = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
-        _ = try results[record.recordID]?.get()
+    /// The first upload may need to create the zone. Retry only the records that got that answer, once.
+    static func save(
+        _ records: [CKRecord], createZone: () async throws -> Void,
+        modify: ([CKRecord]) async throws -> [CKRecord.ID: Result<CKRecord, any Error>]
+    ) async -> [String: Result<Void, any Error>] {
+        var results: [String: Result<Void, any Error>] = [:]
+        var pending = records
+        for attempt in 0...1 where !pending.isEmpty {
+            do {
+                try Task.checkCancellation()
+                if attempt == 1 {
+                    try await createZone()
+                    try Task.checkCancellation()
+                }
+                let saved = try await modify(pending)
+                for record in pending {
+                    let id = record.recordID
+                    results[id.recordName] = saved[id]?.map { _ in () } ?? .failure(CKError(.internalError))
+                }
+            } catch {
+                let failures = (error as? CKError)?.partialErrorsByItemID
+                for record in pending {
+                    results[record.recordID.recordName] = .failure(failures?[record.recordID] ?? error)
+                }
+            }
+            pending = pending.filter {
+                if case .failure(let error as CKError) = results[$0.recordID.recordName] { return error.code == .zoneNotFound }
+                return false
+            }
+        }
+        return results
     }
 
     func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Data? {
@@ -102,9 +139,7 @@ struct CloudBlobStore: BlobStore {
             do {
                 let results = try await database.records(for: part.map(recordID), desiredKeys: ["suite"])
                 suites.merge(try Self.suites(of: part, by: Dictionary(uniqueKeysWithValues: results.map { ($0.key.recordName, $0.value) }))) { $1 }
-            } catch let error as CKError where error.code == .zoneNotFound {
-                for name in part { suites[name] = .some(nil) }
-            }
+            } catch let error as CKError where error.code == .zoneNotFound { continue }
         }
         return suites
     }
@@ -135,7 +170,7 @@ struct CloudBlobStore: BlobStore {
                 let suite = try result.get()["suite"] as? Int
                 suites[name] = .some(suite.flatMap { UInt16(exactly: $0) }.map { SuiteID(rawValue: $0) })
             } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
-                suites[name] = .some(nil)
+                continue
             }
         }
         return suites

@@ -372,7 +372,8 @@ struct BlobTests {
         ]
         let suites = try CloudBlobStore.suites(of: names, by: results)
         #expect(suites[names[0]] == .some(SuiteID(rawValue: 0x0201)) && suites[names[1]] == .some(SuiteID(rawValue: 0x0202)))
-        #expect(suites[names[2]] == .some(nil) && suites[names[3]] == .some(nil) && suites[names[4]] == .some(nil))
+        #expect(suites[names[2]] == nil && suites[names[3]] == nil)
+        #expect(suites[names[4]] == .some(nil))
         results[names[4]] = .failure(CKError(.serviceUnavailable))
         #expect(throws: CKError.self) { try CloudBlobStore.suites(of: names, by: results) }
         results[names[4]] = nil
