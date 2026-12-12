@@ -1,6 +1,33 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "CFBundleDisplayName" : {
+      "comment" : "Bundle display name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deck"
+          }
+        }
+      }
+    },
+    "CFBundleName" : {
+      "comment" : "Bundle name",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deck"
+          }
+        }
+      }
+    },
+    "Deck Smart Rule" : {
+
+    },
     "NSBluetoothAlwaysUsageDescription" : {
       "comment" : "Why Deck uses Bluetooth",
       "extractionState" : "manual",
@@ -45,6 +72,18 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deck 透過藍牙與你附近的裝置同步剪貼板內容。"
+          }
+        }
+      }
+    },
+    "NSHumanReadableCopyright" : {
+      "comment" : "Copyright (human-readable)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Copyright © 2024-2026 Yuze Pan. All rights reserved."
           }
         }
       }
