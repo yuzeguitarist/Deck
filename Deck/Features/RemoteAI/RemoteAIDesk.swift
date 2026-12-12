@@ -24,8 +24,8 @@ final class RemoteAIDesk {
         self.change = change
         NotificationCenter.default.publisher(for: .aiConversationChanged).sink { _ in change.yield() }.store(in: &subscriptions)
         AIAccountStore.shared.objectWillChange.sink { change.yield() }.store(in: &subscriptions)
-        // The permission mode. A desk that did not change is not sent.
-        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { _ in change.yield() }.store(in: &subscriptions)
+        // Defaults notifications arrive on the writer's queue. Only the stream consumer needs the main actor.
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { @Sendable _ in change.yield() }.store(in: &subscriptions)
         Timer.publish(every: Self.renewal, tolerance: Self.renewal / 10, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.sendAgain() } }.store(in: &subscriptions)
         let work = Task { [weak self] in
