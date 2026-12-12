@@ -156,14 +156,29 @@ the strongest suite that both have, and both work that out from the lists of 1 a
 | `body` of the record `claim` | Which key counts, how devices get it, which older ones still have zones, and how often that changed. Keys are named by a hash. |
 
 An original of up to 2 GB is a row of parts of 16 MiB, each sealed on its own under its own name, so that it
-cannot be moved to another place, copy or clip. A device saves the parts in order, two at a time, and
-counts in the replica how many iCloud has. An upload that was cut goes on from there, and a download goes on
+cannot be moved to another place, copy or clip. A device saves up to two parts at a time and counts the
+unbroken run of saved parts from the start. An upload that was cut goes on from there, and a download goes on
 from the parts that its file has. A reader takes the parts of another device while that one still sends
 them, and waits for the next one as long as iCloud got one of them in the last ten minutes. When a download
 is complete, what other ways brought of the same clip is deleted. When one begins, so are the files of
 copies that were replaced or deleted, and those that did not grow for a week. When iCloud has no room for an
 original, only originals of that size or larger wait, for an hour or until iCloud takes another one.
-Originals over 100 MB wait while the app says that the network is constrained, as in Low Data Mode.
+
+On macOS and iOS, `CloudOriginals` checks the current path before each step. The newest eligible copy goes first.
+The byte budget below applies to the sum of local single-part originals before sealing. A larger original
+goes on its own. Low Data Mode takes precedence even on Wi-Fi.
+
+| Network path | Single-part originals per request | Concurrent parts of a larger original |
+| --- | --- | --- |
+| Standard | Up to 16 within 2 MiB | 2 |
+| Expensive or requires a connection | Up to 2 within 256 KiB | 1 |
+| Low Data Mode | 1 | 1, with originals over 100 MB deferred |
+| Offline or awaiting the first path | No new uploads | 0 |
+
+Each original still has its own record. A non-atomic CloudKit save can succeed for some records and fail
+for others. Only confirmed records of the current copy and upload round count. A change of path affects
+the next step. A batch that exceeds a server limit falls back to single saves, and a server retry delay
+survives reconnection. Documents, nearby transfers and requested downloads have their own schedules.
 
 Every key has zones of its own. There are two ways for a device to get the key:
 
@@ -254,6 +269,7 @@ tests take the steps of the models in random order on the real code.
 | `Replica` | Nothing that was written is lost, also while old tombstones are removed and records are sealed again with another suite. A device with nothing to send can be lost without loss. Deleted clips do not come back, also not from a device that was away for long. All devices show the same in the end. |
 | `Direct` | A device has everything up to the place from which the next connection goes on, also after a file was replaced by an older copy. Two connected devices have the same in the end. |
 | `Blobs` | When all is done, every part of the data of every clip is in iCloud, and no other part is, also when iCloud lost everything while parts were on their way. A file that a reader puts together has every part of one copy and of no other. |
+| `Upload` | Two originals share a request only when the path allows it. Partial or stale replies cannot confirm unsaved work. With a suitable path and eventual success, retries empty the queue. |
 | `Vault` | Devices that start at the same time use one key. The key that counts is stored before it counts. |
 | `Switch` | When the key is replaced, all devices end with one key, and what a device has saved stays where others find it. The key of the paired mode was never in iCloud Keychain, and only chosen devices get it without a code. Somebody who writes any claim and any key into iCloud, and knows every key that was ever in its keychain, does not bring a device that has followed the paired mode to seal with a key that they have. |
 | `Resume` | Two devices that have met always have a secret in common. One that belongs to a connection that is over does not come back. |
