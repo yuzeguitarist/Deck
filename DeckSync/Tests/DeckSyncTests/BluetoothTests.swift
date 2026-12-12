@@ -19,10 +19,20 @@ struct BluetoothTests {
     }
 
     private actor Memory {
+        enum Close { case waiting, released, timedOut }
+
         private(set) var ids: [UUID] = []
         private(set) var wakes = 0
+        private(set) var close: Close?
         func wake() { wakes += 1 }
         func save(_ ids: [UUID]) { self.ids = ids }
+
+        func holdFirstWakeOpen() async {
+            guard wakes == 1, close == nil else { return }
+            close = .waiting
+            let woke = try? await eventually(.seconds(3)) { @Sendable in await self.wakes == 2 }
+            close = woke == true ? .released : .timedOut
+        }
     }
 
     private func member(
@@ -319,14 +329,10 @@ struct BluetoothTests {
         let (ether, key) = (Ether(), VaultKey())
         let phone = try member("phone", 2, .phone, ether, key, timing: .init()) { memory in
             // The link has seen the channel close, but one finder has yet to hear about it.
-            if duringClose == .phone, await memory.wakes == 1 {
-                _ = try? await eventually(.seconds(3)) { await memory.wakes == 2 }
-            }
+            if duringClose == .phone { await memory.holdFirstWakeOpen() }
         }
         let mac = try member("mac", 1, .mac, ether, key, timing: .init()) { _ in
-            if duringClose == .mac, await phone.memory.wakes == 1 {
-                _ = try? await eventually(.seconds(3)) { await phone.memory.wakes == 2 }
-            }
+            if duringClose == .mac { await phone.memory.holdFirstWakeOpen() }
         }
         try await introduce([mac, phone])
         try await mac.device.link.start()
@@ -336,8 +342,14 @@ struct BluetoothTests {
         try await mac.device.copy(["one"])
         try #require(try await eventually { try await phone.device.texts.contains("one") })
         try #require(try await eventually(.seconds(6)) { await mac.device.log.peers.isEmpty })
+        if duringClose != nil {
+            try #require(try await eventually(.seconds(2)) { await phone.memory.close == .waiting })
+        }
         try await mac.device.copy(["two"])
         #expect(try await eventually(.seconds(2)) { try await phone.device.texts.contains("two") })
+        if duringClose != nil {
+            #expect(try await eventually(.seconds(1)) { await phone.memory.close == .released })
+        }
         #expect(mac.radio.rings == 2)
         #expect(await phone.memory.wakes == 2)
         await mac.device.link.stop()
@@ -396,6 +408,8 @@ struct BluetoothTests {
         try await mac.device.link.start()
         try await phone.device.link.start()
         try #require(try await eventually { try await areSame(mac, phone) })
+        try #require(try await eventually(.seconds(2)) { phone.radio.subscriptions == 3 })
+        // Once the last retry has run, the count must stay put.
         try await Task.sleep(for: .milliseconds(500))
         #expect(phone.radio.subscriptions == 3)
         #expect(await phone.device.log.bluetooth.last == .searching)
