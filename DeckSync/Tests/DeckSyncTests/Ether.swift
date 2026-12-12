@@ -17,6 +17,9 @@ final class Ether: @unchecked Sendable {
         fileprivate var found: Set<UUID> = []
         fileprivate var wanted: [UUID: [BluetoothIDs]] = [:]
         fileprivate var connected: [UUID: Pipe?] = [:]
+        var failedSubscriptions = 0
+        private var attemptsToListen = 0
+        var subscriptions: Int { ether.lock.withLock { attemptsToListen } }
         /// The radios that the system of this one is connected to already, under the ids that it has for them.
         fileprivate var linked: [UUID: Radio] = [:]
         /// How often each of these happened. `cards` counts the cards of others that it read.
@@ -73,6 +76,16 @@ final class Ether: @unchecked Sendable {
             ether.change {
                 asked[id, default: 0] += 1
                 wanted[id] = ids
+            }
+        }
+
+        func listen(_ id: UUID, service: UUID) {
+            ether.change {
+                guard connected[id] != nil, let other = other(id) else { return }
+                attemptsToListen += 1
+                let active = attemptsToListen > failedSubscriptions
+                if active { other.handle?(.listening(self.id, true)) }
+                handle?(.subscription(id, service: service, active: active))
             }
         }
 
@@ -189,7 +202,6 @@ final class Ether: @unchecked Sendable {
                     if let common = other.advertised.first(where: ids.contains) {
                         radio.connected[id] = .some(nil)
                         radio.cards += 1
-                        other.handle?(.listening(radio.id, true))
                         radio.handle?(.connected(id, service: common.service, name: other.name))
                     } else {
                         radio.wanted[id] = nil
