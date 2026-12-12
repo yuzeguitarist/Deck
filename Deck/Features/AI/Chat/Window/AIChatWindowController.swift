@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Darwin
 
 /// Shows and hides the chat window and gives it its place. A bar to begin with, it grows into the
 /// conversation; what is said in it goes on while it is hidden.
@@ -11,8 +12,10 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
 
     let model: AIChatModel
     let panel: AIChatPanel
-    let content: AIChatPanelView
-    let surface: AIChatSurfaceView
+    private var _content: AIChatPanelView?
+    private var _surface: AIChatSurfaceView?
+    var content: AIChatPanelView { ensureViews().content }
+    var surface: AIChatSurfaceView { ensureViews().surface }
 
     /// Whether the window is there, as the person sees it: one that fades out is not.
     private(set) var isShown = false
@@ -27,7 +30,12 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     private var pulled: CGRect?
     private var settling: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
+    private var viewReleaseTask: Task<Void, Never>?
+    private var isObservingSystemNotifications = false
     private var hiddenAt = Date.distantPast
+    /// Release the heavy SwiftUI NSHostingView + font glyph cache tree shortly after hiding
+    /// (preserving instant repeat open within the grace window).
+    private static let hiddenViewReleaseDelay: TimeInterval = 0.75
     /// The app the person used last, apart from this one.
     private var previousApp: NSRunningApplication? {
         didSet { model.targetApp = previousApp }
@@ -40,19 +48,94 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     init(model: AIChatModel = AIChatModel(), panel: @MainActor (AIChatModel) -> AIChatPanel = AIChatPanel.init) {
         self.model = model
         self.panel = panel(model)
-        content = AIChatPanelView(model: model)
-        surface = AIChatSurfaceView(content: content)
+        let initialContent = AIChatPanelView(model: model)
+        let initialSurface = AIChatSurfaceView(content: initialContent)
+        self._content = initialContent
+        self._surface = initialSurface
         super.init(window: self.panel)
         Self.existing = self
-        self.panel.contentView = surface
+        self.panel.contentView = initialSurface
         self.panel.delegate = self
-        content.edges.onPull = { [weak self] in self?.pull(at: $0, by: $1) }
+        initialContent.edges.onPull = { [weak self] in self?.pull(at: $0, by: $1) }
         model.onLayoutChange = { [weak self] in self?.update() }
         model.onClose = { [weak self] in self?.hide(returnsFocus: $0) }
         model.onQuestion = { [weak self] in self?.appear() }
+        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    deinit {
+        settling?.cancel()
+        expiry?.cancel()
+        viewReleaseTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        let ownedPanel = panel
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                ownedPanel.delegate = nil
+                ownedPanel.contentView = nil
+                ownedPanel.close()
+            }
+        }
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    @discardableResult
+    private func ensureViews(scheduleReleaseIfHidden: Bool = true) -> (content: AIChatPanelView, surface: AIChatSurfaceView) {
+        if let content = _content, let surface = _surface {
+            if panel.contentView !== surface {
+                panel.contentView = surface
+            }
+            if scheduleReleaseIfHidden, !isShown {
+                scheduleHiddenViewRelease()
+            }
+            return (content, surface)
+        }
+        let createdContent = AIChatPanelView(model: model)
+        let createdSurface = AIChatSurfaceView(content: createdContent)
+        createdContent.edges.onPull = { [weak self] in self?.pull(at: $0, by: $1) }
+        _content = createdContent
+        _surface = createdSurface
+        panel.contentView = createdSurface
+        if scheduleReleaseIfHidden, !isShown {
+            scheduleHiddenViewRelease()
+        }
+        return (createdContent, createdSurface)
+    }
+
+    private func scheduleHiddenViewRelease() {
+        viewReleaseTask?.cancel()
+        viewReleaseTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.hiddenViewReleaseDelay))
+            guard !Task.isCancelled else { return }
+            self?.releaseViewsIfHiddenAndIdle()
+        }
+    }
+
+    private func releaseViewsIfHiddenAndIdle() {
+        guard !isShown else { return }
+        // Keep the SwiftUI composer/transcript alive while hidden if a draft or active stream exists.
+        guard !model.hasText && !model.isAnyThreadAnswering else { return }
+        panel.orderOut(nil)
+        panel.contentView = nil
+        panel.setFrame(NSRect(origin: panel.frame.origin, size: NSSize(width: 1, height: 1)), display: false)
+        _surface = nil
+        _content = nil
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    private func installSystemNotificationObservers() {
+        guard !isObservingSystemNotifications else { return }
+        isObservingSystemNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        remember(NSWorkspace.shared.frontmostApplication)
+    }
+
+    private func removeSystemNotificationObservers() {
+        guard isObservingSystemNotifications else { return }
+        isObservingSystemNotifications = false
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
 
     /// The window stays while the person works in other apps.
@@ -133,8 +216,12 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
 
     /// Everything before the window comes to the front: whose place it takes, which chat it shows and where.
     func prepareToShow(at time: Date = Date()) {
+        viewReleaseTask?.cancel()
+        viewReleaseTask = nil
+        _ = ensureViews(scheduleReleaseIfHidden: false)
         if previousApp?.isTerminated == true { previousApp = nil }
         remember(NSWorkspace.shared.frontmostApplication)
+        installSystemNotificationObservers()
         expiry?.cancel()
         if time.timeIntervalSince(max(hiddenAt, model.thread.lastActivity)) > Self.chatLifetime { model.startAfresh() }
         isShown = true
@@ -155,14 +242,21 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         guard isShown else { return }
         isShown = false
         finishMoving()
+        settling?.cancel()
+        settling = nil
+        removeSystemNotificationObservers()
         AIChatTips.shared.hide()
         model.history.finishDeleting()
         hiddenAt = Date()
         // A chat nobody comes back to is put down; it is in the history.
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.chatLifetime))
-            if !Task.isCancelled { self?.model.startAfresh() }
+            if !Task.isCancelled {
+                self?.model.startAfresh()
+                self?.releaseViewsIfHiddenAndIdle()
+            }
         }
+        scheduleHiddenViewRelease()
         // The keyboard goes back to the app it was taken from, unless it is somewhere else already.
         if returnsFocus, panel.isKeyWindow, NSApp.isActive, let previousApp, !previousApp.isTerminated {
             NSApp.yieldActivation(to: previousApp)
@@ -174,7 +268,10 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 // Not when it was called back in the meantime.
-                if let self, !self.isShown { self.panel.orderOut(nil) }
+                if let self, !self.isShown {
+                    self.panel.orderOut(nil)
+                    malloc_zone_pressure_relief(nil, 0)
+                }
             }
         }
     }
@@ -184,7 +281,7 @@ final class AIChatWindowController: NSWindowController, NSWindowDelegate {
     private var historyWidth: CGFloat { model.isHistoryShown ? AIChatPlacement.historyWidth : 0 }
 
     private func update() {
-        guard let screen = panel.screen ?? NSScreen.main else { return }
+        guard isShown, let screen = panel.screen ?? NSScreen.main else { return }
         update(on: screen, isAnimated: isShown)
     }
 

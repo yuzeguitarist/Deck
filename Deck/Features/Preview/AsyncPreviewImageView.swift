@@ -42,6 +42,10 @@ struct AsyncPreviewImageView: View {
         .task(id: item.uniqueId) {
             await loadIfNeeded()
         }
+        .onDisappear {
+            cgImage = nil
+            isLoading = false
+        }
     }
 
     @MainActor
@@ -54,16 +58,27 @@ struct AsyncPreviewImageView: View {
             return
         }
 
-        let data = (item.previewData?.isEmpty == false ? item.previewData : nil) ?? item.resolvedData() ?? item.data
-        guard !data.isEmpty else { return }
-
         isLoading = true
         let maxPixel = maxPixelSize
-        let decoded = await Task.detached(priority: .userInitiated) {
-            ClipItemCardView.downsampledCGImage(from: data, maxPixelSize: maxPixel)
+        let currentItem = item
+        let previewData: Data?
+        if let existing = currentItem.previewData, !existing.isEmpty {
+            previewData = existing
+        } else if currentItem.hasStoredPreviewData {
+            previewData = await currentItem.loadPreviewData()
+        } else {
+            previewData = nil
+        }
+        let blobPath = currentItem.blobPath
+        let inlineData = currentItem.hasFullData && !currentItem.data.isEmpty ? currentItem.data : nil
+        let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            let data = previewData ?? inlineData ?? blobPath.flatMap { BlobStorage.loadForBackgroundThumbnail(path: $0) }
+            guard let data, !data.isEmpty else { return nil }
+            return ClipItemCardView.downsampledCGImage(from: data, maxPixelSize: maxPixel)
         }.value
         isLoading = false
 
+        guard !Task.isCancelled else { return }
         if let decoded {
             ClipItemCardCache.setThumbnail(decoded, forKey: cacheKey)
         }

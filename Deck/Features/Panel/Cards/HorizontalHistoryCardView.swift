@@ -1,0 +1,862 @@
+// Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+
+import AppKit
+import QuartzCore
+import SwiftUI
+
+/// Pure-AppKit recycled horizontal clipboard card view (`CALayer` + `CardSurfacePool` + `CardTextSurfacePool`).
+///
+/// Replaces per-card SwiftUI `NSHostingView<ClipItemCardView>` and per-card `CATextLayer`s:
+/// - Zero SwiftUI `AttributeGraph` / `ObservationRegistrar` per card on ballistic 120 Hz scroll.
+/// - Zero `CATextLayer`s / zero `CABackingStore`s (eliminates `CABackingStoreSynchronize` stalls).
+/// - Zero `NSView.draw(_:)` or `SwiftUI.Canvas` (guarantees `0.02 MB` graphics ledger, zero Whippet AGX).
+/// - Precomputed continuous-squircle `shadowPath`, cached SF Symbols, shared checkerboard pattern tile,
+///   pooled BGRA8 `IOSurface` image & text rendering, and lazy native `NSMenu`.
+final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate, DeferredTextSurfaceClient {
+    private static let disabledActions: [String: CAAction] = [
+        "bounds": NSNull(),
+        "position": NSNull(),
+        "frame": NSNull(),
+        "backgroundColor": NSNull(),
+        "borderColor": NSNull(),
+        "borderWidth": NSNull(),
+        "cornerRadius": NSNull(),
+        "contents": NSNull(),
+        "contentsRect": NSNull(),
+        "hidden": NSNull(),
+        "opacity": NSNull(),
+        "shadowPath": NSNull(),
+        "shadowOpacity": NSNull(),
+        "shadowRadius": NSNull(),
+        "shadowOffset": NSNull(),
+        "transform": NSNull(),
+    ]
+
+    private struct SymbolKey: Hashable {
+        let name: String
+        let pointSize: Int
+        let weight: Int
+        let colorKey: Int
+    }
+
+    private struct CheckerPatternKey: Hashable {
+        let scale: Int
+        let isDark: Bool
+    }
+
+    private static var symbolCache: [SymbolKey: CGImage] = [:]
+    private static var checkerPatternCache: [CheckerPatternKey: CGColor] = [:]
+    private static var smartStateCache: [String: SmartContentState] = [:]
+    static var continuousShadowPathCache: [Int: CGPath] = [:]
+
+    static func clearCaches() {
+        symbolCache.removeAll()
+        checkerPatternCache.removeAll()
+        smartStateCache.removeAll()
+        continuousShadowPathCache.removeAll()
+    }
+
+    static func continuousShadowPath(for size: CGFloat) -> CGPath {
+        let key = Int((size * 2).rounded())
+        if let cached = continuousShadowPathCache[key] {
+            return cached
+        }
+        let rect = CGRect(origin: .zero, size: CGSize(width: size, height: size))
+        let path = RoundedRectangle(cornerRadius: Const.radius, style: .continuous).path(in: rect).cgPath
+        if continuousShadowPathCache.count >= 8 {
+            continuousShadowPathCache.removeAll()
+        }
+        continuousShadowPathCache[key] = path
+        return path
+    }
+
+    // MARK: - Slot State
+
+    /// Hit-testable card box inside the cell's padded bounds (excluding shadow margin & trailing spacing).
+    var cardRect: NSRect = .zero
+
+    private(set) var item: ClipboardItem?
+    private(set) var currentItemID: String = ""
+    private(set) var isSlotActive: Bool = false
+    var cardSize: CGFloat = Const.cardSize
+    var isSelected: Bool = false
+    var quickPasteNumber: Int?
+    var selectionNumber: Int?
+    var queuePosition: Int?
+    var isBlurred: Bool = false
+    var isFading: Bool = false
+    var isWidthCollapsing: Bool = false
+    var isPreviewActive: Bool = false
+    var dwellGeneration: UInt64 = 0
+    var backingScale: CGFloat = 2.0
+
+    var onTap: ((ClipboardItem) -> Void)?
+    var onTogglePreview: ((ClipboardItem.ID?) -> Void)?
+    var onDelete: ((ClipboardItem) -> Void)?
+
+    // Async asset state
+    var surfaceCardID: ObjectIdentifier { ObjectIdentifier(self) }
+    var imageSurfaceLease: CardSurfacePool.SurfaceLease?
+    var imageRequestSize: CGSize?
+    var imageDimensionText: String?
+    var imageFileSizeText: String?
+    var base64Thumbnail: CGImage?
+    var base64CheckedItemID: String = ""
+    var smartState = SmartContentState()
+    var smartItemID: String = ""
+    var markdownAttributed: NSAttributedString?
+    var markdownItemID: String = ""
+    var fileIconCGImages: [CGImage?] = [nil, nil, nil]
+
+    private var assetTask: Task<Void, Never>?
+    private var smartTask: Task<Void, Never>?
+    private var markdownTask: Task<Void, Never>?
+    private var iconTask: Task<Void, Never>?
+    private var lastRenderedCardSize: CGFloat = 0
+    private var lastAppearanceDark: Bool?
+
+    // Mouse / drag / inline rename
+    private var mouseDownPoint: NSPoint?
+    private var didStartDrag = false
+    private var titleField: NSTextField?
+    private(set) var isEditingTitle = false
+
+    // MARK: - Layer Hierarchy
+
+    let ambientShadowLayer = HorizontalHistoryCardView.makeLayer()
+    let contactShadowLayer = HorizontalHistoryCardView.makeLayer()
+    let cardContainerLayer = HorizontalHistoryCardView.makeLayer()
+    let selectionBorderLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Header
+    let headerLayer = HorizontalHistoryCardView.makeLayer()
+    let appIconLayer = HorizontalHistoryCardView.makeLayer()
+    let headerTextSurfaceLayer = HorizontalHistoryCardView.makeLayer()
+    let typeIconLayer = HorizontalHistoryCardView.makeLayer()
+    let timerIconLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Body
+    let contentLayer = HorizontalHistoryCardView.makeLayer()
+    let checkerLayer = HorizontalHistoryCardView.makeLayer()
+    let imageSurfaceView = CardImageSurfaceNSView(frame: .zero)
+    let imagePlaceholderLayer = HorizontalHistoryCardView.makeLayer()
+    let imagePlaceholderIconLayer = HorizontalHistoryCardView.makeLayer()
+    let base64ImageLayer = HorizontalHistoryCardView.makeLayer()
+    let contentTextSurfaceLayer = HorizontalHistoryCardView.makeLayer()
+    let footerIconLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Color card
+    let colorSwatchLayer = HorizontalHistoryCardView.makeLayer()
+
+    // File card icons (up to 3 rows)
+    let fileRowIconLayers: [CALayer] = (0..<3).map { _ in HorizontalHistoryCardView.makeLayer() }
+
+    // Missing / Unsupported / URL fallback icon
+    let centerIconLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Selection / quick-paste badge (only leased when badge is visible)
+    let badgeSurfaceLayer = HorizontalHistoryCardView.makeLayer()
+
+    // Text surface cache keys, owners & deferred pre-commit flags
+    var headerTextOwnerID: ObjectIdentifier { ObjectIdentifier(headerTextSurfaceLayer) }
+    var contentTextOwnerID: ObjectIdentifier { ObjectIdentifier(contentTextSurfaceLayer) }
+    var badgeSurfaceOwnerID: ObjectIdentifier { ObjectIdentifier(badgeSurfaceLayer) }
+    var lastHeaderCacheKey: String = ""
+    var lastContentCacheKey: String = ""
+    var lastBadgeCacheKey: String = ""
+    var needsHeaderRender = false
+    var needsContentRender = false
+    var needsBadgeRender = false
+    var lastThemeDarkApplied: Bool?
+    var lastScaleApplied: CGFloat = 0
+
+    // Rare exotic content fallback (rich LinkPreviewCard / PDFThumbnailView / non-calc SmartContentBadge)
+    var fallbackHostingView: NSHostingView<AnyView>?
+    var fallbackHostItemID: String = ""
+
+    // MARK: - Init
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.drawsAsynchronously = false
+
+        setupLayerTree()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            cancelTasks()
+            CardTextSurfacePool.shared.cancelDeferredRender(for: self)
+            CardSurfacePool.shared.unbind(cardID: ObjectIdentifier(self))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(headerTextSurfaceLayer))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(contentTextSurfaceLayer))
+            CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(badgeSurfaceLayer))
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var isDarkAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        guard let item, isSlotActive else { return }
+        applyColorsAndTypography(for: item)
+        layoutCardLayers(for: item)
+    }
+
+    // MARK: - Configuration & Recycling
+
+    func configure(
+        item: ClipboardItem,
+        cardSize: CGFloat,
+        trailingSpacing _: CGFloat,
+        isSelected: Bool,
+        quickPasteNumber: Int?,
+        queuePosition: Int?,
+        selectionNumber: Int?,
+        isBlurred: Bool,
+        isFading: Bool,
+        isWidthCollapsing: Bool,
+        isPreviewActive: Bool,
+        dwellGeneration: UInt64,
+        backingScale: CGFloat,
+        onTap: @escaping (ClipboardItem) -> Void,
+        onTogglePreview: @escaping (ClipboardItem.ID?) -> Void,
+        onDelete: @escaping (ClipboardItem) -> Void
+    ) {
+        let itemChanged = self.item !== item || currentItemID != item.uniqueId
+        let sizeChanged = abs(self.cardSize - cardSize) > 0.25 || abs(self.backingScale - backingScale) > 0.01
+        let queueChanged = self.queuePosition != queuePosition
+        let dwellChanged = self.dwellGeneration != dwellGeneration
+        let appearanceDark = isDarkAppearance
+        let appearanceChanged = lastAppearanceDark != appearanceDark
+
+        self.onTap = onTap
+        self.onTogglePreview = onTogglePreview
+        self.onDelete = onDelete
+        self.cardSize = cardSize
+        self.backingScale = backingScale
+        self.isSelected = isSelected
+        self.quickPasteNumber = quickPasteNumber
+        self.selectionNumber = selectionNumber
+        self.queuePosition = queuePosition
+        self.isBlurred = isBlurred
+        self.isFading = isFading
+        self.isWidthCollapsing = isWidthCollapsing
+        self.isPreviewActive = isPreviewActive
+        self.dwellGeneration = dwellGeneration
+        self.lastAppearanceDark = appearanceDark
+
+        let wasActive = isSlotActive
+        self.isSlotActive = true
+
+        if itemChanged {
+            cancelTasks()
+            endTitleEditingIfNeeded(commit: false)
+            CardSurfacePool.shared.unbind(cardID: surfaceCardID)
+            removeFallbackHostingView()
+
+            self.item = item
+            self.currentItemID = item.uniqueId
+            self.imageSurfaceLease = nil
+            self.imageRequestSize = nil
+            self.imageDimensionText = Self.formatPixelSize(item.cachedHistoryImageDimensions)
+            self.imageFileSizeText = Self.cachedFileSizeText(for: item)
+            self.base64Thumbnail = nil
+            self.base64CheckedItemID = ""
+            self.smartState = SmartContentState()
+            self.smartItemID = ""
+            self.markdownAttributed = nil
+            self.markdownItemID = ""
+            self.fileIconCGImages = [nil, nil, nil]
+
+            // O(1) warm IOSurface lookup before anything draws.
+            if item.itemType == .image {
+                let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
+                if let warm = CardSurfacePool.shared.lookupWarmSurface(
+                    for: item.uniqueId,
+                    cardID: surfaceCardID,
+                    targetPixelSize: bounds
+                ) {
+                    imageSurfaceLease = warm
+                    imageRequestSize = bounds
+                    if let sz = warm.sourceSize ?? item.cachedHistoryImageDimensions {
+                        imageDimensionText = Self.formatPixelSize(sz)
+                    }
+                }
+            } else if item.itemType == .text || item.itemType == .richText {
+                // Synchronous warm cache check for smart content & markdown.
+                if let cached = Self.smartStateCache[item.uniqueId] {
+                    smartState = cached
+                    smartItemID = item.uniqueId
+                    if cached.isMarkdown {
+                        let prefix = String(item.listText.prefix(markdownCardPrefixLength))
+                        if let cachedMD = MarkdownCardPreview.cachedCardAttributed(
+                            sourceText: prefix,
+                            maxLength: markdownCardPrefixLength,
+                            isDark: appearanceDark
+                        ) {
+                            markdownAttributed = cachedMD
+                            markdownItemID = item.uniqueId
+                        }
+                    }
+                }
+            }
+        } else if !wasActive, item.itemType == .image, imageSurfaceLease == nil {
+            let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
+            if let warm = CardSurfacePool.shared.lookupWarmSurface(
+                for: item.uniqueId,
+                cardID: surfaceCardID,
+                targetPixelSize: bounds
+            ) {
+                imageSurfaceLease = warm
+                imageRequestSize = bounds
+            }
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        applyRemovalVisualState()
+        if itemChanged || sizeChanged || appearanceChanged || queueChanged || !wasActive {
+            applyColorsAndTypography(for: item)
+            updateContentPresentation(for: item)
+        } else {
+            updateDynamicOverlays(for: item)
+        }
+        layoutCardLayers(for: item)
+        CATransaction.commit()
+
+        if itemChanged || !wasActive || dwellChanged || sizeChanged {
+            triggerAsyncLoadsIfNeeded(for: item)
+        }
+    }
+
+    /// Retires the cell back into the strip's reuse pool without allocating or tearing down layers.
+    func retireToPool() {
+        cancelTasks()
+        endTitleEditingIfNeeded(commit: false)
+        CardTextSurfacePool.shared.cancelDeferredRender(for: self)
+        needsHeaderRender = false
+        needsContentRender = false
+        needsBadgeRender = false
+        CardSurfacePool.shared.unbind(cardID: surfaceCardID)
+        CardTextSurfacePool.shared.unbind(ownerID: headerTextOwnerID)
+        CardTextSurfacePool.shared.unbind(ownerID: contentTextOwnerID)
+        CardTextSurfacePool.shared.unbind(ownerID: badgeSurfaceOwnerID)
+        lastHeaderCacheKey = ""
+        lastContentCacheKey = ""
+        lastBadgeCacheKey = ""
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        headerTextSurfaceLayer.contents = nil
+        contentTextSurfaceLayer.contents = nil
+        badgeSurfaceLayer.contents = nil
+        badgeSurfaceLayer.isHidden = true
+        CATransaction.commit()
+        imageSurfaceLease = nil
+        imageRequestSize = nil
+        imageSurfaceView.apply(lease: nil)
+        imageSurfaceView.isHidden = true
+        removeFallbackHostingView()
+        mouseDownPoint = nil
+        didStartDrag = false
+        isSlotActive = false
+    }
+
+    func refreshTimestamp() {
+        guard isSlotActive, let item, item.displayTitle == nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        renderHeaderTextSurface(for: item, allowDeferred: true)
+        CATransaction.commit()
+    }
+
+    func onDwellSettled(_ generation: UInt64) {
+        dwellGeneration = generation
+        guard isSlotActive, let item else { return }
+        triggerAsyncLoadsIfNeeded(for: item)
+    }
+
+    private func cancelTasks() {
+        assetTask?.cancel()
+        assetTask = nil
+        smartTask?.cancel()
+        smartTask = nil
+        markdownTask?.cancel()
+        markdownTask = nil
+        iconTask?.cancel()
+        iconTask = nil
+    }
+
+    func removeFallbackHostingView() {
+        if let host = fallbackHostingView {
+            host.removeFromSuperview()
+            fallbackHostingView = nil
+            fallbackHostItemID = ""
+        }
+    }
+
+    // MARK: - Async Assets (Dwell-Gated, Off-Main)
+
+    private func triggerAsyncLoadsIfNeeded(for item: ClipboardItem) {
+        let targetID = item.uniqueId
+        let gate = ClipItemThumbnailDecodeGate.shared
+
+        // 1) Header app icon (non-blocking cache lookup + background load)
+        if let sourcePath = item.sourceIconFilePath,
+           IconCache.shared.cachedCGImage(forFile: sourcePath) == nil {
+            iconTask?.cancel()
+            iconTask = Task(priority: .utility) { [weak self] in
+                guard let cg = await IconCache.shared.loadCGImage(forFile: sourcePath),
+                      !Task.isCancelled, let self, self.isSlotActive, self.currentItemID == targetID else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.appIconLayer.contents = cg
+                CATransaction.commit()
+            }
+        }
+
+        // 2) File row icons (up to 3)
+        if item.itemType == .file, !item.isPDF, !item.isMarkdownFile, let paths = item.filePaths {
+            let prefixPaths = Array(paths.prefix(3))
+            let needsAny = prefixPaths.enumerated().contains { idx, p in
+                fileIconCGImages[idx] == nil && IconCache.shared.cachedCGImage(forFile: p) == nil
+            }
+            if needsAny {
+                Task(priority: .utility) { [weak self] in
+                    for (idx, path) in prefixPaths.enumerated() {
+                        guard !Task.isCancelled else { return }
+                        if let cg = await IconCache.shared.loadCGImage(forFile: path) {
+                            guard !Task.isCancelled, let self, self.isSlotActive, self.currentItemID == targetID else { return }
+                            self.fileIconCGImages[idx] = cg
+                            CATransaction.begin()
+                            CATransaction.setDisableActions(true)
+                            self.fileRowIconLayers[idx].contents = cg
+                            CATransaction.commit()
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3) Heavy image / file-size / missing-file / base64 assets (strictly gated during ballistic scroll!)
+        guard !gate.isScrollingFast, !gate.isPanelClosing, !item.isUnsupported, !item.isMissingFile else { return }
+
+        switch item.itemType {
+        case .image:
+            let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
+            let hasSurface = imageSurfaceLease != nil && (imageRequestSize.map { $0.width >= bounds.width && $0.height >= bounds.height } ?? false)
+            if !hasSurface || imageFileSizeText == nil {
+                assetTask?.cancel()
+                assetTask = Task(priority: .utility) { [weak self] in
+                    await self?.loadImageAssets(for: item, targetID: targetID, pixelBounds: bounds)
+                }
+            }
+        case .text, .richText:
+            if smartItemID != targetID && !item.listText.isEmpty {
+                smartTask?.cancel()
+                smartTask = Task(priority: .utility) { [weak self] in
+                    await self?.loadSmartAnalysis(for: item, targetID: targetID)
+                }
+            } else if smartState.isMarkdown, markdownItemID != targetID {
+                loadMarkdownPreviewIfNeeded(for: item, targetID: targetID)
+            }
+        case .file:
+            if item.isMarkdownFile, markdownItemID != targetID {
+                loadMarkdownPreviewIfNeeded(for: item, targetID: targetID)
+            }
+        default:
+            break
+        }
+    }
+
+    private func loadImageAssets(for item: ClipboardItem, targetID: String, pixelBounds: CGSize) async {
+        // Check missing file off-main if fileURL
+        if item.pasteboardType == .fileURL && !item.isMissingFile {
+            let paths = item.normalizedFilePaths
+            if !paths.isEmpty {
+                let missing = await Task.detached(priority: .utility) {
+                    !paths.contains { FileManager.default.fileExists(atPath: $0) }
+                }.value
+                guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+                if missing {
+                    DeckDataStore.shared.markMissingFileItem(item)
+                    updateContentPresentation(for: item)
+                    layoutCardLayers(for: item)
+                    return
+                }
+            }
+        }
+
+        // Decode image into CardSurfacePool (O(1) warm hit or single-concurrency decode gate)
+        let cardID = surfaceCardID
+        if imageSurfaceLease == nil {
+            if let warm = CardSurfacePool.shared.lookupWarmSurface(for: targetID, cardID: cardID, targetPixelSize: pixelBounds) {
+                applyDecodedLease(warm, sourceSize: warm.sourceSize ?? item.cachedHistoryImageDimensions, requestSize: pixelBounds, for: item)
+            } else {
+                let gate = ClipItemThumbnailDecodeGate.shared
+                guard !gate.isScrollingFast, !gate.isPanelClosing else { return }
+                guard await gate.acquire() else { return }
+                defer { gate.release() }
+                guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+
+                if let thumbnail = await item.loadHistoryImageThumbnail(fitting: pixelBounds) {
+                    guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+                    let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions
+                    let decodedImage = thumbnail.image
+                    let lease = await Task.detached(priority: .utility) {
+                        autoreleasepool {
+                            CardSurfacePool.shared.commitImage(
+                                decodedImage,
+                                sourceSize: sourceSize,
+                                for: targetID,
+                                cardID: cardID,
+                                targetPixelSize: pixelBounds
+                            )
+                        }
+                    }.value
+                    guard !Task.isCancelled, isSlotActive, currentItemID == targetID, let lease else { return }
+                    applyDecodedLease(lease, sourceSize: sourceSize, requestSize: thumbnail.satisfiesRequest ? pixelBounds : nil, for: item)
+                }
+            }
+        }
+
+        // File size (cached or off-main stat)
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageFileSizeText == nil else { return }
+        let cacheKey = ("img-size:" + targetID) as NSString
+        let resolvedText: String
+        if let cached = ClipItemCardCache.imageFileSizeCache.object(forKey: cacheKey) {
+            let value = cached.intValue
+            resolvedText = value >= 0 ? ClipItemCardView.formatFileSize(value) : "—"
+        } else {
+            let isFileURL = item.pasteboardType == .fileURL
+            let blobPath = item.blobPath
+            let bytes: Int?
+            if isFileURL {
+                let paths = item.normalizedFilePaths
+                bytes = await Task.detached(priority: .utility) { ClipItemCardView.totalFileSize(for: paths) }.value
+            } else if let blobPath {
+                bytes = await Task.detached(priority: .utility) { ClipItemCardView.fileSize(at: blobPath) }.value
+            } else {
+                bytes = item.data.count > 0 ? item.data.count : (item.contentLength > 0 ? item.contentLength : nil)
+            }
+            guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+            if let bytes, bytes > 0 {
+                ClipItemCardCache.imageFileSizeCache.setObject(NSNumber(value: bytes), forKey: cacheKey)
+                resolvedText = ClipItemCardView.formatFileSize(bytes)
+            } else {
+                ClipItemCardCache.imageFileSizeCache.setObject(NSNumber(value: ClipItemCardView.imageFileSizeUnavailableSentinel), forKey: cacheKey)
+                resolvedText = "—"
+            }
+        }
+        imageFileSizeText = resolvedText
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        renderContentTextSurface(for: item, allowDeferred: false)
+        CATransaction.commit()
+    }
+
+    private func applyDecodedLease(
+        _ lease: CardSurfacePool.SurfaceLease,
+        sourceSize: CGSize?,
+        requestSize: CGSize?,
+        for item: ClipboardItem
+    ) {
+        imageSurfaceLease = lease
+        imageRequestSize = requestSize
+        if let sourceSize {
+            imageDimensionText = Self.formatPixelSize(sourceSize)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imagePlaceholderLayer.isHidden = true
+        imageSurfaceView.isHidden = false
+        imageSurfaceView.apply(lease: lease)
+        layoutCardLayers(for: item)
+        CATransaction.commit()
+    }
+
+    private func loadSmartAnalysis(for item: ClipboardItem, targetID: String) async {
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+        let cached = await SmartContentCache.shared.analysis(for: item)
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+
+        var next = SmartContentState()
+        next.analysis = cached.analysis
+        next.isMarkdown = cached.isMarkdown
+        next.containsLaTeX = cached.containsLaTeX
+        next.calculationResult = cached.calculationResult
+        smartState = next
+        smartItemID = targetID
+        if Self.smartStateCache.count >= 64 {
+            Self.smartStateCache.removeAll()
+        }
+        Self.smartStateCache[targetID] = next
+
+        if next.isMarkdown {
+            loadMarkdownPreviewIfNeeded(for: item, targetID: targetID)
+        }
+        if next.hasSmartContent {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            updateContentPresentation(for: item)
+            layoutCardLayers(for: item)
+            CATransaction.commit()
+        }
+    }
+
+    private func loadMarkdownPreviewIfNeeded(for item: ClipboardItem, targetID: String) {
+        let isDark = isDarkAppearance
+        let sourceText: String? = item.isMarkdownFile ? nil : String(item.listText.prefix(markdownCardPrefixLength))
+        let mdPath: String? = item.isMarkdownFile ? item.firstMarkdownPath : nil
+        let maxLen = item.isMarkdownFile ? 1_200 : markdownCardPrefixLength
+
+        markdownTask?.cancel()
+        markdownTask = Task(priority: .utility) { [weak self] in
+            guard let rendered = await MarkdownCardPreview.renderCardAttributed(
+                sourceText: sourceText,
+                markdownPath: mdPath,
+                maxLength: maxLen,
+                isDark: isDark
+            ) else { return }
+            guard !Task.isCancelled, let self, self.isSlotActive, self.currentItemID == targetID else { return }
+            self.markdownAttributed = rendered
+            self.markdownItemID = targetID
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.updateContentPresentation(for: item)
+            self.layoutCardLayers(for: item)
+            CATransaction.commit()
+        }
+    }
+
+    // MARK: - Pointer, Drag & Context Menu
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let superview, !isHidden, alphaValue > 0.01 else { return nil }
+        let local = convert(point, from: superview)
+        guard cardRect.contains(local) else { return nil }
+        if isEditingTitle, let field = titleField, let fieldHit = field.hitTest(local) {
+            return fieldHit
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if isEditingTitle {
+            super.mouseDown(with: event)
+            return
+        }
+        guard isSlotActive, !isBlurred, !isFading, !isWidthCollapsing else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        guard cardRect.contains(local) else { return }
+        mouseDownPoint = local
+        didStartDrag = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownPoint, !didStartDrag, let item, isSlotActive else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        if hypot(current.x - start.x, current.y - start.y) < 4 { return }
+        didStartDrag = true
+        mouseDownPoint = nil
+        beginCardDrag(for: item, with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            mouseDownPoint = nil
+            didStartDrag = false
+        }
+        guard !didStartDrag, mouseDownPoint != nil, let item, isSlotActive,
+              !isBlurred, !isFading, !isWidthCollapsing else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        guard cardRect.contains(local) else { return }
+        onTap?(item)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard isSlotActive, let item, !isBlurred, !isFading, !isWidthCollapsing else { return nil }
+        let local = convert(event.locationInWindow, from: nil)
+        guard cardRect.contains(local) else { return nil }
+        let onDelete = self.onDelete
+        let onTogglePreview = self.onTogglePreview
+        return ClipItemNativeContextMenu.makeMenu(
+            for: .init(
+                item: item,
+                isMultiSelected: selectionNumber != nil,
+                onStartTitleEditing: { [weak self] in
+                    self?.startTitleEditing()
+                },
+                onTogglePreview: {
+                    onTogglePreview?(item.id)
+                },
+                onDelete: onDelete.map { handler in { handler(item) } }
+            )
+        )
+    }
+
+    private func beginCardDrag(for item: ClipboardItem, with event: NSEvent) {
+        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: cardRect)
+        guard !draggingItems.isEmpty else { return }
+        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+        if !DeckViewModel.shared.markedItemIDs.isEmpty {
+            DeckViewModel.shared.markedItemIDs = []
+        }
+        beginDraggingSession(with: draggingItems, event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    // MARK: - Ephemeral Inline Title Editor
+
+    func startTitleEditing() {
+        guard isSlotActive, let item, titleField == nil else { return }
+        isEditingTitle = true
+        DeckViewModel.shared.isEditingItemTitle = true
+
+        let field = NSTextField(frame: NSRect(
+            x: cardRect.minX + Const.space12,
+            y: cardRect.minY + 6,
+            width: max(40, cardSize - Const.space12 * 2),
+            height: Const.cardHeaderSize - 12
+        ))
+        field.stringValue = item.displayTitle ?? ""
+        field.placeholderString = String(localized: "输入标题")
+        field.font = NSFont.systemFont(ofSize: titleFontSize, weight: .semibold)
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.focusRingType = .none
+        field.delegate = self
+        addSubview(field)
+        titleField = field
+        window?.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+
+    private func endTitleEditingIfNeeded(commit: Bool) {
+        guard let field = titleField else {
+            if isEditingTitle {
+                isEditingTitle = false
+                DeckViewModel.shared.isEditingItemTitle = false
+            }
+            return
+        }
+        if commit, let item {
+            let cleaned = field.stringValue
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+            let normalized = ClipboardItem.normalizedCustomTitle(cleaned)
+            item.customTitle = normalized
+            if let itemId = item.id {
+                DeckDataStore.shared.updateItemCustomTitle(itemId: itemId, customTitle: normalized)
+            }
+        }
+        field.delegate = nil
+        field.removeFromSuperview()
+        titleField = nil
+        isEditingTitle = false
+        DeckViewModel.shared.isEditingItemTitle = false
+        if let item, isSlotActive {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            applyColorsAndTypography(for: item)
+            layoutCardLayers(for: item)
+            CATransaction.commit()
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            endTitleEditingIfNeeded(commit: true)
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            endTitleEditingIfNeeded(commit: false)
+            return true
+        }
+        return false
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        endTitleEditingIfNeeded(commit: true)
+    }
+
+    // MARK: - Static Helpers
+
+    static func makeLayer() -> CALayer {
+        let l = CALayer()
+        l.drawsAsynchronously = false
+        l.contentsFormat = .RGBA8Uint
+        l.actions = disabledActions
+        return l
+    }
+
+    static func imagePixelBounds(cardSize: CGFloat, scale: CGFloat) -> CGSize {
+        let previewWidth = cardSize - 2 * Const.space8
+        let previewHeight = cardSize - Const.cardHeaderSize - 3 * Const.space4
+        let pixelStep: CGFloat = 32
+        func bucketed(_ points: CGFloat) -> CGFloat {
+            max(1, (points * scale / pixelStep).rounded(.up)) * pixelStep
+        }
+        return CGSize(width: bucketed(previewWidth), height: bucketed(previewHeight))
+    }
+
+    static func formatPixelSize(_ size: CGSize?) -> String? {
+        guard let size, size.width > 0, size.height > 0 else { return nil }
+        return "\(Int(size.width.rounded())) × \(Int(size.height.rounded()))"
+    }
+
+    static func cachedFileSizeText(for item: ClipboardItem) -> String? {
+        guard item.itemType == .image else { return nil }
+        let cacheKey = ("img-size:" + item.uniqueId) as NSString
+        if let cached = ClipItemCardCache.imageFileSizeCache.object(forKey: cacheKey) {
+            let value = cached.intValue
+            return value >= 0 ? ClipItemCardView.formatFileSize(value) : "—"
+        }
+        return nil
+    }
+
+    static func cachedSymbolCGImage(name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, colorKey: Int) -> CGImage? {
+        let key = SymbolKey(name: name, pointSize: Int((pointSize * 10).rounded()), weight: Int((weight.rawValue * 100).rounded()), colorKey: colorKey)
+        if let cached = symbolCache[key] { return cached }
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            .applying(.init(paletteColors: [color]))
+        guard let configured = base.withSymbolConfiguration(config) else { return nil }
+        var rect = NSRect(origin: .zero, size: configured.size)
+        guard let cg = configured.cgImage(forProposedRect: &rect, context: nil, hints: [.ctm: AffineTransform(scale: 2.0)]) else { return nil }
+        if symbolCache.count > 96 { symbolCache.removeAll() }
+        symbolCache[key] = cg
+        return cg
+    }
+
+    static func checkerboardPatternColor(scale: CGFloat, isDark: Bool) -> CGColor? {
+        let key = CheckerPatternKey(scale: Int((scale * 10).rounded()), isDark: isDark)
+        if let cached = checkerPatternCache[key] { return cached }
+        guard let tile = CheckerboardBackground.tileImage(scale: scale, isDark: isDark) else { return nil }
+        let tilePointSize = CGFloat(tile.width) / max(1, scale)
+        let nsImage = NSImage(cgImage: tile, size: NSSize(width: tilePointSize, height: tilePointSize))
+        let patternColor = NSColor(patternImage: nsImage).cgColor
+        if checkerPatternCache.count >= 4 { checkerPatternCache.removeAll() }
+        checkerPatternCache[key] = patternColor
+        return patternColor
+    }
+}

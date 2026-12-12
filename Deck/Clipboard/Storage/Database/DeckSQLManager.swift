@@ -44,12 +44,13 @@
 
 import AppKit
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 import SQLite3
 
 final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated static let shared = DeckSQLManager()
-    static var isInitialized = false
+    nonisolated(unsafe) static var isInitialized = false
     nonisolated static let initLock = NSLock()
 
     // MARK: - Thread Safety
@@ -98,6 +99,7 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     nonisolated(unsafe) var snapshotSearchGeneration: UUID?
     // Protected by dbPathLock. Also tracks replacement when reads fall back to the writer.
     nonisolated(unsafe) var storageGeneration: UInt64 = 0
+    nonisolated(unsafe) var cachedStorageBinding: ClipboardStorageBinding?
     nonisolated var currentStorageGeneration: UInt64 { dbPathLock.withLock { storageGeneration } }
     nonisolated(unsafe) var vecReadsSuspendedForEncryption = false
     private nonisolated(unsafe) var _encryptionMigrationInProgress = false
@@ -127,27 +129,67 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     // not on MainActor under Swift 6 default actor isolation.
     nonisolated(unsafe) var supportsUniqueIdUpsert: Bool = true
     nonisolated(unsafe) var upsertClipboardHistoryStatement: OpaquePointer?
+    // Access confined to `dbReadQueue`. Finalized before `readerDb` is closed or replaced.
+    nonisolated(unsafe) var readerReadPreviewDataStatement: OpaquePointer?
+    nonisolated(unsafe) var readerRankedFallbackStatement: OpaquePointer?
     nonisolated static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     /// Inline-data threshold in list mode (keep in sync with `rowToClipboardItem(loadFullData: false)`)
     private nonisolated static let listInlineBytesForNonImage = 32 * 1024
     private nonisolated static let listInlineBytesForFile = 256 * 1024
-    private nonisolated static let listInlineBytesForImageWithoutPreview = 256 * 1024
 
-    /// `data` projection in list mode:
-    /// - large payloads return an empty BLOB (X'') so they are not materialized into Swift Data
-    /// - images prefer preview_data only
+    /// Bounded SQLite page cache budgets (in KiB). Reads lean on mmap; keeping the heap
+    /// page cache compact prevents multi-megabyte idle dirty memory while retaining hot B-tree pages.
+    nonisolated static let writerCacheSizeKB = 1024
+    nonisolated static let readerCacheSizeKB = 512
+
+    /// `data` projection in list mode (allocated once; reused on every list query and row decode):
+    /// - large payloads and all non-fileURL image rows return an empty BLOB (X'') so list
+    ///   pagination keeps `DeckDataStore.items` strictly metadata-only and hydrates images
+    ///   on demand for visible cards via `readPreviewData(forItemId:)` / `fetchHistoryImageData`.
+    nonisolated static let listModeProjectedDataExpr = Expression<Data>(literal: """
+        CASE
+            WHEN blob_path IS NOT NULL THEN X''
+            WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' THEN X''
+            WHEN item_type = 'file' AND content_length > \(listInlineBytesForFile) THEN X''
+            WHEN item_type != 'file' AND item_type != 'image' AND content_length > \(listInlineBytesForNonImage) THEN X''
+            ELSE data
+        END AS data
+        """)
+    nonisolated static let listModeProjectedDataBlobExpr = Expression<Blob>(listModeProjectedDataExpr)
+
     nonisolated var listModeProjectedDataExpr: Expression<Data> {
-        Expression<Data>(literal: """
-            CASE
-                WHEN blob_path IS NOT NULL THEN X''
-                WHEN item_type = 'image' AND type != '\(PasteboardType.fileURL.rawValue)' AND preview_data IS NOT NULL AND length(preview_data) > 0 THEN X''
-                WHEN item_type = 'file' AND content_length > \(Self.listInlineBytesForFile) THEN X''
-                WHEN item_type != 'file' AND item_type != 'image' AND content_length > \(Self.listInlineBytesForNonImage) THEN X''
-                WHEN item_type = 'image' AND (preview_data IS NULL OR length(preview_data) = 0) AND content_length > \(Self.listInlineBytesForImageWithoutPreview) THEN X''
-                ELSE data
-            END AS data
-            """)
+        Self.listModeProjectedDataExpr
+    }
+
+    /// Lock-protected read-only snapshot of FTS and sqlite-vec topology published by the writer queue.
+    /// Allows search fast paths to resolve tokenizer mode and ready vec tables in O(1) without stalling behind writer work.
+    nonisolated struct SearchTopologyState {
+        var dbOpen = false
+        var ftsUsesTrigram = false
+        var vecIndexEnabled = false
+        var vecReadyDimensions: Set<Int> = []
+        var vecBrokenDimensions: Set<Int> = []
+        var vecActiveTableNames: [Int: String] = [:]
+    }
+
+    nonisolated let searchTopologyLock = OSAllocatedUnfairLock(initialState: SearchTopologyState())
+
+    nonisolated func publishSearchTopologySnapshot() {
+        let open = (db != nil)
+        let trigram = ftsUsesTrigram
+        let vecEnabled = vecIndexEnabled
+        let ready = vecReadyDimensions
+        let broken = vecBrokenDimensions
+        let active = vecActiveTableNames
+        searchTopologyLock.withLock { state in
+            state.dbOpen = open
+            state.ftsUsesTrigram = trigram
+            state.vecIndexEnabled = vecEnabled
+            state.vecReadyDimensions = ready
+            state.vecBrokenDimensions = broken
+            state.vecActiveTableNames = active
+        }
     }
     
     /// Security-scoped URL of the custom storage path (released in deinit)
@@ -163,18 +205,18 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Minimum query length for trigram FTS5 (shorter queries skip FTS5)
     let ftsTrigramMinQueryLength = 3
     
-    let backupFileName = "Deck.sqlite3.bak"
+    nonisolated let backupFileName = "Deck.sqlite3.bak"
     
     nonisolated let backupInterval: TimeInterval = 24 * 60 * 60
     
     /// Time of last init failure, for retry backoff
-    var lastInitFailureAt: Date?
+    nonisolated(unsafe) var lastInitFailureAt: Date?
     /// Init retry backoff in seconds
-    let initRetryBackoff: TimeInterval = 60
+    nonisolated let initRetryBackoff: TimeInterval = 60
 
     /// Startup integrity check interval (default: 24 hours).
-    let integrityCheckInterval: TimeInterval = 24 * 60 * 60
-    let integrityCheckLastRunKey = "com.deck.sqlite.integrityCheck.lastRun"
+    nonisolated let integrityCheckInterval: TimeInterval = 24 * 60 * 60
+    nonisolated let integrityCheckLastRunKey = "com.deck.sqlite.integrityCheck.lastRun"
     // MARK: - Vector Index (sqlite-vec)
     
     /// Base vec table name; the actual name gets a dimension suffix (e.g. _384, _1024)
@@ -217,6 +259,18 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     /// Guards the semantic backfill flag and cursor
     nonisolated let semanticEmbeddingBackfillStateQueue = DispatchQueue(label: "com.deck.semantic.backfill.state")
+
+    /// Pause gate preventing multi-thread `NLEmbedding` (`libBNNS`) backfill from competing with
+    /// interactive UI while the panel is presenting or open.
+    nonisolated struct EmbeddingBackfillPauseState {
+        var paused = false
+        var pendingResume = false
+        var resumeTask: Task<Void, Never>?
+    }
+    nonisolated let embeddingBackfillPauseLock = OSAllocatedUnfairLock(initialState: EmbeddingBackfillPauseState())
+    nonisolated var isEmbeddingBackfillPaused: Bool {
+        embeddingBackfillPauseLock.withLock { $0.paused }
+    }
 
     // Writer queue only. A complete scan applies to one connection and one database version.
     nonisolated(unsafe) var completedSemanticBackfillCheck: (connection: WeakWriterConnection, version: UInt32)?
@@ -277,9 +331,8 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Whether a database recovery is running (prevents concurrent recovery)
     nonisolated(unsafe) var recoveryInProgress = false
     
-    /// Protects error counters and notification state
-    nonisolated let errorStateQueue = DispatchQueue(label: "com.deck.sqlite.error.state")
-    nonisolated let errorStateQueueKey = DispatchSpecificKey<Void>()
+    /// Protects error counters and notification state without GCD queue dispatch overhead.
+    nonisolated let errorStateLock = OSAllocatedUnfairLock<Void>(initialState: ())
 
     // MARK: - Search Cache (security mode)
     
@@ -328,7 +381,6 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
         dbQueue.setSpecific(key: dbQueueKey, value: ())
         dbBackgroundQueue.setSpecific(key: dbQueueKey, value: ())
         dbReadQueue.setSpecific(key: dbReadQueueKey, value: ())
-        errorStateQueue.setSpecific(key: errorStateQueueKey, value: ())
     }
 
     @MainActor
@@ -348,6 +400,9 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     deinit {
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        syncOnDBReadQueue {
+            finalizeReaderCachedStatements()
+        }
         syncOnDBQueue {
             finalizeCachedStatements()
         }

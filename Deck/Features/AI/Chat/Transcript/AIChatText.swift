@@ -55,28 +55,61 @@ final class AIChatText {
     }
 
     private func update() {
-        let blocks = stream.blocks + stream.tail(isUnfinished: !isFinished)
+        let settledBlocks = stream.blocks
+        let tailBlocks = stream.tail(isUnfinished: !isFinished)
+        let totalBlocks = settledBlocks.count + tailBlocks.count
+
+        // Fast path: only the last existing section mutated in place with identical block bounds.
+        if let lastIndex = sections.indices.last,
+           settled == settledBlocks.count,
+           sections[lastIndex].id <= settled,
+           sections[lastIndex].end == totalBlocks,
+           sections[lastIndex].id < totalBlocks {
+            let old = sections[lastIndex]
+            let updatedLast = section(
+                from: old.id,
+                settledBlocks: settledBlocks,
+                tailBlocks: tailBlocks,
+                totalCount: totalBlocks,
+                reusing: old
+            )
+            if updatedLast.end == old.end && Self.isSame(old.content, updatedLast.content) {
+                return
+            }
+        }
+
         // The section that holds the first block that may have changed, or that new ones may join.
         let first = sections.firstIndex { $0.end > settled } ?? max(0, sections.count - 1)
         var start = first < sections.count ? sections[first].id : 0
         var updated = Array(sections[..<min(first, sections.count)])
         var isChanged = false
-        while start < blocks.count {
+        while start < totalBlocks {
             let old = updated.count < sections.count && sections[updated.count].id == start ? sections[updated.count] : nil
-            let section = section(from: start, in: blocks, reusing: old)
+            let section = section(from: start, settledBlocks: settledBlocks, tailBlocks: tailBlocks, totalCount: totalBlocks, reusing: old)
             isChanged = isChanged || old == nil || old?.end != section.end || !Self.isSame(old?.content, section.content)
             updated.append(section)
             start = section.end
         }
-        settled = stream.blocks.count
+        settled = settledBlocks.count
         if isChanged || updated.count != sections.count { sections = updated }
     }
 
-    private func section(from start: Int, in blocks: [MarkdownBlock], reusing old: Section?) -> Section {
-        let block = blocks[start]
-        let indent = CGFloat(block.listDepth) * AIChatTypesetter.listStep + CGFloat(block.quoteDepth) * AIChatTypesetter.quoteStep
-        let isUnfinished = !isFinished && start == blocks.count - 1
-        switch block.content {
+    private func section(
+        from start: Int,
+        settledBlocks: [MarkdownBlock],
+        tailBlocks: [MarkdownBlock],
+        totalCount: Int,
+        reusing old: Section?
+    ) -> Section {
+        @inline(__always)
+        func block(at index: Int) -> MarkdownBlock {
+            index < settledBlocks.count ? settledBlocks[index] : tailBlocks[index - settledBlocks.count]
+        }
+
+        let firstBlock = block(at: start)
+        let indent = CGFloat(firstBlock.listDepth) * AIChatTypesetter.listStep + CGFloat(firstBlock.quoteDepth) * AIChatTypesetter.quoteStep
+        let isUnfinished = !isFinished && start == totalCount - 1
+        switch firstBlock.content {
         case .code(let language, let text):
             if case .code(let code)? = old?.content, code.language == language {
                 code.set(text)
@@ -95,11 +128,13 @@ final class AIChatText {
         }
 
         var end = start
-        while end < blocks.count, Self.isProse(blocks[end]) { end += 1 }
+        while end < totalCount, Self.isProse(block(at: end)) { end += 1 }
         func set(from index: Int) -> [NSAttributedString] {
             (index..<end).map { index in
                 AIChatTypesetter.text(
-                    blocks[index], after: index > start ? blocks[index - 1] : nil, isUnfinished: !isFinished && index == blocks.count - 1
+                    block(at: index),
+                    after: index > start ? block(at: index - 1) : nil,
+                    isUnfinished: !isFinished && index == totalCount - 1
                 )
             }
         }
@@ -132,18 +167,31 @@ struct AIChatMarkdownView: View {
     let text: AIChatText
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
-            ForEach(text.sections) { section in
-                Group {
-                    switch section.content {
-                    case .prose(let prose): AIChatProseView(prose: prose)
-                    case .code(let code): AIChatCodeView(code: code)
-                    case .table(let table): AIChatTableView(table: table)
-                    }
+        Group {
+            if text.sections.count > 16 {
+                LazyVStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
+                    sectionViews
                 }
-                .padding(.leading, section.indent)
+            } else {
+                VStack(alignment: .leading, spacing: AIChatMetrics.sectionSpacing) {
+                    sectionViews
+                }
             }
         }
         .onAppear { text.prepare() }
+    }
+
+    @ViewBuilder
+    private var sectionViews: some View {
+        ForEach(text.sections) { section in
+            Group {
+                switch section.content {
+                case .prose(let prose): AIChatProseView(prose: prose)
+                case .code(let code): AIChatCodeView(code: code)
+                case .table(let table): AIChatTableView(table: table)
+                }
+            }
+            .padding(.leading, section.indent)
+        }
     }
 }

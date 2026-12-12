@@ -18,10 +18,10 @@ extension DeckSQLManager {
     /// - 8: embedding model version bump; old cache cleared and rebuilt in background
     /// - 9: unified CJK word-embedding vector space; old cache cleared and rebuilt in background
     /// - 10: stores the original format representations of a clipboard item
-    private static let currentSchemaVersion: Int32 = 10
+    private nonisolated static let currentSchemaVersion: Int32 = 10
     private static let fileSearchTextBackfillTargetVersion = 1
 
-    private func getSchemaVersion() -> Int32 {
+    private nonisolated func getSchemaVersion() -> Int32 {
         return withDB {
             guard let db = self.db else { return 0 }
             return Int32(try db.scalar("PRAGMA user_version") as? Int64 ?? 0)
@@ -36,11 +36,11 @@ extension DeckSQLManager {
     }
 
     /// Whether the main DB and table reference are still usable after migration (avoids marking success while half-initialized)
-    private func migrationStoresLookHealthy() -> Bool {
+    private nonisolated func migrationStoresLookHealthy() -> Bool {
         syncOnDBQueue { db != nil && table != nil }
     }
 
-    func applyMigrations() -> (healthy: Bool, startsImageMigration: Bool) {
+    nonisolated func applyMigrations() -> (healthy: Bool, startsImageMigration: Bool) {
         let currentVersion = getSchemaVersion()
         log.info("Current database schema version: \(currentVersion)")
 
@@ -110,7 +110,7 @@ extension DeckSQLManager {
             applyReceivedFromLanMigrationIfNeeded()
 
             // Run the large-image migration first, then backfill the semantic cache
-            let postMigration: (() async -> Void)?
+            let postMigration: (@Sendable () async -> Void)?
             if needsEmbeddingMigration {
                 postMigration = { [weak self] in
                     _ = await self?.performSemanticEmbeddingBackfill()
@@ -171,7 +171,7 @@ extension DeckSQLManager {
         return (migrationStoresLookHealthy(), false)
     }
 
-    private func resetSemanticEmbeddingCachesForModelUpgrade() {
+    private nonisolated func resetSemanticEmbeddingCachesForModelUpgrade() {
         dropVecTables()
         withDB {
             guard let db = self.db else { return }
@@ -181,7 +181,7 @@ extension DeckSQLManager {
         log.info("Semantic embedding cache reset for \(SemanticSearchService.embeddingModelVersion)")
     }
 
-    private func addReceivedFromLanColumnIfNeeded() {
+    private nonisolated func addReceivedFromLanColumnIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
@@ -198,7 +198,7 @@ extension DeckSQLManager {
     }
 
     /// Flags history rows reliably identifiable as LAN-received (plaintext path contains `/LANReceived/`) as `received_from_lan`.
-    private func backfillReceivedFromLanFlagsIfNeeded() {
+    private nonisolated func backfillReceivedFromLanFlagsIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let marker = "/" + LANReceivedCleanup.folderComponent + "/"
@@ -223,7 +223,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func addTemporaryColumnIfNeeded() {
+    private nonisolated func addTemporaryColumnIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
@@ -239,7 +239,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func addSourceAnchorColumnIfNeeded() {
+    private nonisolated func addSourceAnchorColumnIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
@@ -255,7 +255,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func addEncryptionStateColumnIfNeeded() {
+    private nonisolated func addEncryptionStateColumnIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
@@ -273,7 +273,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func addCustomTitleColumnIfNeeded() {
+    private nonisolated func addCustomTitleColumnIfNeeded() {
         withDB {
             guard let db = self.db else { return }
             let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
@@ -289,7 +289,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func rebuildFTSForCustomTitleMigration() {
+    private nonisolated func rebuildFTSForCustomTitleMigration() {
         let preferTrigram = syncOnDBQueue { ftsUsesTrigram }
         rebuildFTSIndex(preferTrigram: preferTrigram)
     }
@@ -372,9 +372,9 @@ extension DeckSQLManager {
         }
     }
 
-    private func migrateLargeImagesIfNeeded(
+    private nonisolated func migrateLargeImagesIfNeeded(
         finalVersion: Int32,
-        postMigration: (() async -> Void)? = nil
+        postMigration: (@Sendable () async -> Void)? = nil
     ) {
         Task(priority: .background) { [weak self] in
             guard let self else { return }

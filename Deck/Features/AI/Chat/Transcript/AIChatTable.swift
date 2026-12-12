@@ -14,6 +14,7 @@ final class AIChatTable {
     private var rows: [[Cell]] = []
     private var alignments: [MarkdownTableAlignment] = []
     private var source: [[String]] = []
+    private var lastKeptRows: Int = 0
     private weak var view: AIChatTableTextView?
 
     static let cellPadding = CGSize(width: 12, height: 8)
@@ -33,6 +34,7 @@ final class AIChatTable {
             }
         })
         self.alignments = alignments
+        self.lastKeptRows = kept
         source = new
         view?.show(self)
     }
@@ -42,16 +44,29 @@ final class AIChatTable {
         view.show(self)
     }
 
-    /// The table for a width: the columns as wide as their text where there is room. Long text wraps,
-    /// but no column gets narrower than what reads well; a table that needs more scrolls.
-    fileprivate func text(in available: CGFloat) -> (text: NSAttributedString, width: CGFloat) {
-        let widths = widths(in: available)
-        let table = NSTextTable()
-        table.numberOfColumns = widths.count
-        table.layoutAlgorithm = .fixedLayoutAlgorithm
-        table.hidesEmptyCells = false
+    fileprivate var rowCount: Int { rows.count }
+    fileprivate var unchangedPrefixRows: Int { lastKeptRows }
+
+    fileprivate func columnWidths(in available: CGFloat) -> [CGFloat] {
+        widths(in: available)
+    }
+
+    fileprivate func totalWidth(for widths: [CGFloat]) -> CGFloat {
+        widths.reduce(0) { $0 + $1 + Self.cellPadding.width * 2 }
+    }
+
+    /// Builds attributed text for a range of rows belonging to `table` using `widths`.
+    fileprivate func buildRows(
+        _ range: Range<Int>,
+        table: NSTextTable,
+        widths: [CGFloat],
+        rowLengths: inout [Int]
+    ) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        for (row, cells) in rows.enumerated() {
+        let newline = NSAttributedString(string: "\n", attributes: [.font: AIChatTypesetter.internFont(.systemFont(ofSize: 13))])
+        for row in range {
+            let cells = rows[row]
+            let rowStart = output.length
             for (column, width) in widths.enumerated() {
                 let block = NSTextTableBlock(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
                 block.setContentWidth(width, type: .absoluteValueType)
@@ -62,7 +77,7 @@ final class AIChatTable {
                     block.setBorderColor(AIChatColors.line, for: .minY)
                 }
                 let text = NSMutableAttributedString(attributedString: column < cells.count ? cells[column].text : NSAttributedString())
-                text.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 13)]))
+                text.append(newline)
                 let style = AIChatTypesetter.cellStyle
                 style.textBlocks = [block]
                 style.alignment = switch column < alignments.count ? alignments[column] : .leading {
@@ -73,8 +88,14 @@ final class AIChatTable {
                 text.addAttributes([.paragraphStyle: style, .aiChatBaseline: AIChatTypesetter.cellBaseline], range: NSRange(location: 0, length: text.length))
                 output.append(text)
             }
+            let rowLen = output.length - rowStart
+            if row < rowLengths.count {
+                rowLengths[row] = rowLen
+            } else {
+                rowLengths.append(rowLen)
+            }
         }
-        return (output, widths.reduce(0) { $0 + $1 + Self.cellPadding.width * 2 })
+        return output
     }
 
     private func widths(in available: CGFloat) -> [CGFloat] {
@@ -98,30 +119,98 @@ final class AIChatTable {
 final class AIChatTableTextView: AIChatTextView, AIChatWideText {
     fileprivate var table: AIChatTable?
     private var shown: (available: CGFloat, width: CGFloat) = (0, 0)
+    private var activeTextTable: NSTextTable?
+    private var activeColumnWidths: [CGFloat] = []
+    private var rowUTF16Lengths: [Int] = []
+    private var cachedFitWidth: CGFloat = -1
+    private var cachedFitVersion: UInt64 = .max
+    private var cachedFitSize: CGSize = .zero
 
     fileprivate func show(_ table: AIChatTable) {
+        let changedTable = self.table !== table
         self.table = table
+        if changedTable {
+            activeTextTable = nil
+            activeColumnWidths = []
+            rowUTF16Lengths = []
+        }
         guard shown.available > 0 else { return }
+        let hadFit = cachedFitWidth == shown.available && cachedFitVersion != .max
+        let previousSize = cachedFitSize
         set(for: shown.available)
-        invalidateIntrinsicContentSize()
+        if hadFit {
+            let nextSize = size(in: shown.available)
+            if nextSize != previousSize {
+                invalidateIntrinsicContentSize()
+            }
+        } else {
+            invalidateIntrinsicContentSize()
+        }
     }
 
     private func set(for available: CGFloat) {
-        guard let table else { return }
-        let (text, width) = table.text(in: available)
+        guard let table, let textStorage else { return }
+        let widths = table.columnWidths(in: available)
+        let width = table.totalWidth(for: widths)
         shown = (available, width)
         textContainer?.size = NSSize(width: width, height: .greatestFiniteMagnitude)
-        textStorage?.setAttributedString(text)
+
+        // Incremental tail-row replacement when column widths and table instance are unchanged.
+        let kept = min(table.unchangedPrefixRows, rowUTF16Lengths.count)
+        if let existingTable = activeTextTable,
+           widths == activeColumnWidths,
+           kept > 0,
+           kept <= table.rowCount {
+            var prefixUTF16 = 0
+            for idx in 0..<kept { prefixUTF16 += rowUTF16Lengths[idx] }
+            if prefixUTF16 <= textStorage.length {
+                if kept < rowUTF16Lengths.count {
+                    rowUTF16Lengths.removeSubrange(kept...)
+                }
+                let tail = table.buildRows(kept..<table.rowCount, table: existingTable, widths: widths, rowLengths: &rowUTF16Lengths)
+                let replaceRange = NSRange(location: prefixUTF16, length: textStorage.length - prefixUTF16)
+                performTextStorageMutation {
+                    textStorage.beginEditing()
+                    textStorage.replaceCharacters(in: replaceRange, with: tail)
+                    textStorage.endEditing()
+                }
+                textMutationVersion &+= 1
+                markTilesDirty(fromCharacterIndex: max(0, prefixUTF16 - 1))
+                return
+            }
+        }
+
+        let newTextTable = NSTextTable()
+        newTextTable.numberOfColumns = widths.count
+        newTextTable.layoutAlgorithm = .fixedLayoutAlgorithm
+        newTextTable.hidesEmptyCells = false
+
+        rowUTF16Lengths.removeAll(keepingCapacity: true)
+        let full = table.buildRows(0..<table.rowCount, table: newTextTable, widths: widths, rowLengths: &rowUTF16Lengths)
+        activeTextTable = newTextTable
+        activeColumnWidths = widths
+        performTextStorageMutation {
+            textStorage.setAttributedString(full)
+        }
+        textMutationVersion &+= 1
+        markAllTilesDirty()
     }
 
     func size(in width: CGFloat) -> CGSize {
         if width != shown.available { set(for: width) }
+        if cachedFitWidth == width && cachedFitVersion == textMutationVersion {
+            return cachedFitSize
+        }
         guard let layoutManager, let textContainer else { return .zero }
         layoutManager.ensureLayout(for: textContainer)
         // The empty line after the last cell is not part of the table.
         let end = max(0, layoutManager.numberOfGlyphs - 1)
         let last = layoutManager.numberOfGlyphs == 0 ? 0 : layoutManager.lineFragmentRect(forGlyphAt: end, effectiveRange: nil).maxY
-        return CGSize(width: shown.width, height: ceil(max(last, rowBottom(of: end)) + AIChatTable.cellPadding.height))
+        let result = CGSize(width: shown.width, height: ceil(max(last, rowBottom(of: end)) + AIChatTable.cellPadding.height))
+        cachedFitWidth = width
+        cachedFitVersion = textMutationVersion
+        cachedFitSize = result
+        return result
     }
 
     /// The bottom of the highest cell in the last row.

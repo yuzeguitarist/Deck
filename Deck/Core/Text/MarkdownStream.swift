@@ -134,14 +134,15 @@ nonisolated struct MarkdownStream: Sendable {
                 if fence.closes(on: trimmed) {
                     close()
                 } else {
+                    open = .nothing
                     lines.append(Self.dropping(column, from: line))
                     open = .code(fence, column: column, lines: lines)
                 }
                 return
             case .math(var lines):
+                open = .nothing
                 lines.append(line)
                 if let math = LaTeXPreviewRenderer.parseDisplayMathBlock(lines: lines, startIndex: 0) {
-                    open = .nothing
                     finish(.math(math.expression))
                 } else if lines.count > LaTeXPreviewRenderer.maxDisplayMathLines {
                     open = .text(lines)
@@ -151,6 +152,7 @@ nonisolated struct MarkdownStream: Sendable {
                 return
             case .table(let header, let alignments, var rows):
                 if trimmed.contains("|"), MarkdownCodeFence(opening: trimmed) == nil {
+                    open = .nothing
                     rows.append(MarkdownTableRow.fitted(MarkdownTableRow.cells(in: trimmed), to: header.count))
                     open = .table(header: header, alignments: alignments, rows: rows)
                     return
@@ -199,10 +201,14 @@ nonisolated struct MarkdownStream: Sendable {
                 return
             }
             switch open {
-            case .text(let lines):
-                open = .text(lines + [trimmed])
-            case .item(let marker, let lines):
-                open = .item(marker, lines + [trimmed])
+            case .text(var lines):
+                open = .nothing
+                lines.append(trimmed)
+                open = .text(lines)
+            case .item(let marker, var lines):
+                open = .nothing
+                lines.append(trimmed)
+                open = .item(marker, lines)
             default:
                 start(at: MarkdownLine.column(of: line))
                 open = .text([trimmed])

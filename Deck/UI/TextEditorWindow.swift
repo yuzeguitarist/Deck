@@ -129,6 +129,7 @@ final class TextEditorWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
+        window?.contentView = nil
         window = nil
         model = nil
         let onClose = onClose

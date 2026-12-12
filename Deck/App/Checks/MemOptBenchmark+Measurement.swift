@@ -33,14 +33,15 @@ extension MemOptBenchmark {
         private var running = true
         private var phys: UInt64 = 0
         private var rss: UInt64 = 0
+        private var graphics: UInt64 = 0
 
         func start() {
-            let seed = MemoryProbe.sample()
+            let seed = MemoryProbe.sampleFastFootprint()
             note(seed)
-            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            DispatchQueue.global(qos: .utility).async { [weak self] in
                 while let self, self.isRunning {
-                    self.note(MemoryProbe.sample())
-                    Thread.sleep(forTimeInterval: 0.002)
+                    self.note(MemoryProbe.sampleFastFootprint())
+                    Thread.sleep(forTimeInterval: 0.020)
                 }
             }
         }
@@ -53,14 +54,22 @@ extension MemOptBenchmark {
             return (phys, rss)
         }
 
+        func peakGraphics() -> UInt64 {
+            lock.lock()
+            let graphics = self.graphics
+            lock.unlock()
+            return graphics
+        }
+
         func stop(floor: MemorySample) -> (phys: UInt64, rss: UInt64) {
             lock.lock()
             running = false
             let phys = max(self.phys, floor.phys)
             let rss = max(self.rss, floor.rss)
             lock.unlock()
-            Thread.sleep(forTimeInterval: 0.01)
-            let tail = MemoryProbe.sample()
+            Thread.sleep(forTimeInterval: 0.025)
+            let tail = MemoryProbe.sampleFastFootprint()
+            note(tail)
             return (max(phys, tail.phys), max(rss, tail.rss))
         }
 
@@ -70,16 +79,18 @@ extension MemOptBenchmark {
             return running
         }
 
-        private func note(_ sample: MemorySample) {
+        private func note(_ sample: (phys: UInt64, rss: UInt64, graphics: UInt64)) {
             lock.lock()
             phys = max(phys, sample.phys)
             rss = max(rss, sample.rss)
+            graphics = max(graphics, sample.graphics)
             lock.unlock()
         }
     }
 
     nonisolated enum MemoryProbe {
-        static func sample() -> MemorySample {
+        /// Lightweight lock-free Mach VM snapshot (no malloc_zone_statistics segment walk).
+        static func sampleFastFootprint() -> (phys: UInt64, rss: UInt64, graphics: UInt64) {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.stride / MemoryLayout<integer_t>.stride)
             let vmResult = withUnsafeMutablePointer(to: &info) {
@@ -87,17 +98,13 @@ extension MemOptBenchmark {
                     task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
                 }
             }
-            let phys = vmResult == KERN_SUCCESS ? UInt64(info.phys_footprint) : 0
+            guard vmResult == KERN_SUCCESS else { return (0, 0, 0) }
+            let gfx = info.ledger_tag_graphics_footprint > 0 ? UInt64(info.ledger_tag_graphics_footprint) : 0
+            return (UInt64(info.phys_footprint), UInt64(info.resident_size), gfx)
+        }
 
-            var basic = mach_task_basic_info()
-            var basicCount = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.stride / MemoryLayout<integer_t>.stride)
-            let basicResult = withUnsafeMutablePointer(to: &basic) {
-                $0.withMemoryRebound(to: integer_t.self, capacity: Int(basicCount)) {
-                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &basicCount)
-                }
-            }
-            let rss = basicResult == KERN_SUCCESS ? UInt64(basic.resident_size) : 0
-
+        static func sample() -> MemorySample {
+            let fast = sampleFastFootprint()
             var stats = malloc_statistics_t()
             malloc_zone_statistics(nil, &stats)
 
@@ -106,8 +113,8 @@ extension MemOptBenchmark {
             sqlite3_status64(SQLITE_STATUS_MEMORY_USED, &sqliteCurrent, &sqliteHigh, 0)
 
             return MemorySample(
-                phys: phys,
-                rss: rss,
+                phys: fast.phys,
+                rss: fast.rss,
                 mallocInUse: UInt64(stats.size_in_use),
                 sqliteMem: sqliteCurrent,
                 sqliteHighwater: sqliteHigh

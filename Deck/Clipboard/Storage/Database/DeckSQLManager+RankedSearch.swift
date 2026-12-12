@@ -2,6 +2,7 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 import CryptoKit
 import os.lock
 
@@ -194,18 +195,48 @@ extension DeckSQLManager {
         return result
     }
 
-    /// Rank previews' metadata off queue, then hydrate only the matching rows if the reader is unchanged.
+    nonisolated struct RankedSearchFallbackResult: Sendable {
+        let rows: [Row]
+        let orderedIDs: [Int64]
+    }
+
+    /// Rank previews' metadata off queue, then hydrate only the matching rows (or first page
+    /// when `hydrateLimit` is set) if the reader is unchanged.
     nonisolated func fetchRankedSearchFallback(
         query: SearchQuery,
         mode: SearchMode,
         filter: SQLite.Expression<Bool>?,
-        scanLimit: Int
-    ) async -> [Row]? {
+        scanLimit: Int,
+        hydrateLimit: Int? = nil,
+        prioritizeTitleMatches: Bool = false
+    ) async -> RankedSearchFallbackResult? {
         guard !Task.isCancelled, !DeckUserDefaults.securityModeEnabled,
               let generation = dbPathLock.withLock({ snapshotSearchGeneration }) else { return nil }
 
+        #if DECK_NEON_KERNELS
+        if filter == nil, (mode == .mixed || mode == .fuzzy || mode == .semantic),
+           query.isSinglePlainTerm, !query.usesFacetedSearch,
+           !SearchService.looksLikeRegexQuery(query.raw),
+           let asciiNeedle = Self.prepareStreamingASCIINeedle(query.raw) {
+            switch await streamRankedSearchFallback(
+                query: query.raw, asciiNeedle: asciiNeedle, isMixed: mode != .fuzzy,
+                scanLimit: scanLimit, hydrateLimit: hydrateLimit,
+                prioritizeTitleMatches: prioritizeTitleMatches, generation: generation
+            ) {
+            case .result(let result):
+                return result
+            case .abort:
+                return nil
+            case .useLegacy:
+                break
+            }
+            guard !Task.isCancelled, !DeckUserDefaults.securityModeEnabled,
+                  dbPathLock.withLock({ snapshotSearchGeneration }) == generation else { return nil }
+        }
+        #endif
+
         let cancelled = OSAllocatedUnfairLock(initialState: false)
-        let task = Task.detached(priority: .userInitiated) { () -> [Row]? in
+        let task = Task.detached(priority: .userInitiated) { () -> RankedSearchFallbackResult? in
             guard let projection = try? await self.asyncOnDBReadQueue({
                 try self.projectSearchFallback(filter: filter, scanLimit: scanLimit, generation: generation, cancelled: cancelled)
             }), !Task.isCancelled else { return nil }
@@ -214,17 +245,24 @@ extension DeckSQLManager {
                 query: query, within: projection.snapshots, mode: mode, cachePreparedText: false
             )
             guard !Task.isCancelled else { return nil }
-            let orderedIDs = rankedIDs.compactMap { projection.idsByUnique[$0] }
-            let dataVersion = projection.dataVersion
-            let projectedCount = projection.snapshots.count
-            return try? await self.asyncOnDBReadQueue {
-                try self.hydrateRankedSearchFallback(
-                    orderedIDs, filter: filter, scanLimit: scanLimit, projectedCount: projectedCount,
-                    generation: generation, dataVersion: dataVersion, cancelled: cancelled
+            var orderedIDs = rankedIDs.compactMap { projection.idsByUnique[$0] }
+            if prioritizeTitleMatches {
+                orderedIDs = Self.prioritizeProjectedTitleMatches(
+                    orderedIDs, snapshots: projection.snapshots, query: query.raw
                 )
             }
+            let idsToHydrate = hydrateLimit.map { Array(orderedIDs.prefix($0)) } ?? orderedIDs
+            let dataVersion = projection.dataVersion
+            let projectedCount = projection.snapshots.count
+            guard let hydrated = try? await self.asyncOnDBReadQueue({
+                try self.hydrateRankedSearchFallback(
+                    idsToHydrate, filter: filter, scanLimit: scanLimit, projectedCount: projectedCount,
+                    generation: generation, dataVersion: dataVersion, cancelled: cancelled
+                )
+            }) else { return nil }
+            return RankedSearchFallbackResult(rows: hydrated, orderedIDs: orderedIDs)
         }
-        let rows = await withTaskCancellationHandler {
+        let result = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             cancelled.withLock { $0 = true }
@@ -233,8 +271,377 @@ extension DeckSQLManager {
 
         guard !Task.isCancelled, !DeckUserDefaults.securityModeEnabled,
               dbPathLock.withLock({ snapshotSearchGeneration }) == generation else { return nil }
-        return rows
+        return result
     }
+
+    private nonisolated static func prioritizeProjectedTitleMatches(
+        _ orderedIDs: [Int64],
+        snapshots: [SearchSnapshot],
+        query: String
+    ) -> [Int64] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !orderedIDs.isEmpty else { return orderedIDs }
+        var titleByRow: [Int64: String] = [:]
+        titleByRow.reserveCapacity(snapshots.count)
+        for snap in snapshots where !snap.title.isEmpty {
+            titleByRow[snap.rowId] = snap.title
+        }
+        guard !titleByRow.isEmpty else { return orderedIDs }
+        var titleMatches: [Int64] = []
+        var rest: [Int64] = []
+        rest.reserveCapacity(orderedIDs.count)
+        for id in orderedIDs {
+            if let title = titleByRow[id],
+               (SearchService.asciiCaseInsensitiveContains(trimmed, in: title)
+                ?? SearchService.containsExactQueryFallback(trimmed, in: title)) {
+                titleMatches.append(id)
+            } else {
+                rest.append(id)
+            }
+        }
+        return titleMatches.isEmpty ? orderedIDs : (titleMatches + rest)
+    }
+
+    #if DECK_NEON_KERNELS
+    private nonisolated enum StreamFallbackOutcome: Sendable {
+        case result(RankedSearchFallbackResult)
+        case abort
+        case useLegacy
+    }
+
+    private nonisolated enum StreamScanResult {
+        case matched(orderedIDs: [Int64], projectedCount: Int, dataVersion: Int64)
+        case abort
+        case useLegacy
+    }
+
+    private nonisolated static let rankedFallbackScanSQL = """
+        SELECT id, unique_id, timestamp, search_text, app_name, custom_title, is_encrypted, app_path
+        FROM ClipboardHistory
+        ORDER BY timestamp DESC, id DESC
+        LIMIT ?
+        """
+
+    private nonisolated static func prepareStreamingASCIINeedle(_ query: String) -> [UInt8]? {
+        let build: (UnsafeBufferPointer<UInt8>) -> [UInt8]? = { qBuf in
+            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return nil }
+            var lower = [UInt8](repeating: 0, count: qBuf.count)
+            let written = lower.withUnsafeMutableBufferPointer { dst -> Int64 in
+                guard let dBase = dst.baseAddress else { return -1 }
+                return deck_exact_ascii_prepare_needle_neon(qBase, qBuf.count, dBase, dst.count)
+            }
+            return written == Int64(qBuf.count) ? lower : nil
+        }
+        if let fast = query.utf8.withContiguousStorageIfAvailable(build) { return fast }
+        var copy = query
+        return copy.withUTF8(build)
+    }
+
+    @inline(__always)
+    private nonisolated static func isASCIIWhitespaceOrNewline(_ b: UInt8) -> Bool {
+        b == 0x20 || (b &- 0x09) <= 0x04
+    }
+
+    @inline(__always)
+    private nonisolated static func utf8String(from ptr: UnsafePointer<UInt8>, count: Int) -> String {
+        String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
+    }
+
+    private nonisolated func streamRankedSearchFallback(
+        query: String,
+        asciiNeedle: [UInt8],
+        isMixed: Bool,
+        scanLimit: Int,
+        hydrateLimit: Int?,
+        prioritizeTitleMatches: Bool,
+        generation: UUID
+    ) async -> StreamFallbackOutcome {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let outcome: StreamFallbackOutcome = await withTaskCancellationHandler {
+            (try? await asyncOnDBReadQueue { () throws -> StreamFallbackOutcome in
+                let scanned = try self.scanRankedFallbackOnReader(
+                    query: query, asciiNeedle: asciiNeedle, isMixed: isMixed,
+                    scanLimit: scanLimit, prioritizeTitleMatches: prioritizeTitleMatches,
+                    generation: generation, cancelled: cancelled
+                )
+                switch scanned {
+                case .abort:
+                    return .abort
+                case .useLegacy:
+                    return .useLegacy
+                case .matched(let orderedIDs, let projectedCount, let dataVersion):
+                    let idsToHydrate = hydrateLimit.map { Array(orderedIDs.prefix($0)) } ?? orderedIDs
+                    if idsToHydrate.isEmpty {
+                        return .result(RankedSearchFallbackResult(rows: [], orderedIDs: orderedIDs))
+                    }
+                    guard let hydrated = try self.hydrateRankedSearchFallback(
+                        idsToHydrate, filter: nil, scanLimit: scanLimit, projectedCount: projectedCount,
+                        generation: generation, dataVersion: dataVersion, cancelled: cancelled
+                    ) else { return .abort }
+                    return .result(RankedSearchFallbackResult(rows: hydrated, orderedIDs: orderedIDs))
+                }
+            }) ?? .abort
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+        guard !Task.isCancelled, !DeckUserDefaults.securityModeEnabled,
+              dbPathLock.withLock({ snapshotSearchGeneration }) == generation else { return .abort }
+        return outcome
+    }
+
+    private nonisolated func scanRankedFallbackOnReader(
+        query: String,
+        asciiNeedle: [UInt8],
+        isMixed: Bool,
+        scanLimit: Int,
+        prioritizeTitleMatches: Bool,
+        generation: UUID,
+        cancelled: OSAllocatedUnfairLock<Bool>
+    ) throws -> StreamScanResult {
+        guard !cancelled.withLock({ $0 }),
+              dbPathLock.withLock({ snapshotSearchGeneration }) == generation,
+              let db = readerDb,
+              let dataVersion = try db.scalar("PRAGMA data_version") as? Int64 else { return .abort }
+
+        let stmt: OpaquePointer
+        if let existing = readerRankedFallbackStatement {
+            stmt = existing
+        } else {
+            // Confirm partial unique index enforces distinct non-empty unique_id values before skipping the dedup dictionary.
+            let hasUniqueIdx = (try? db.scalar(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_clipboardhistory_unique_id' AND sql LIKE '%UNIQUE%' LIMIT 1"
+            )) != nil
+            guard hasUniqueIdx else { return .useLegacy }
+            var prepared: OpaquePointer?
+            guard sqlite3_prepare_v3(
+                db.handle, Self.rankedFallbackScanSQL, -1,
+                UInt32(SQLITE_PREPARE_PERSISTENT), &prepared, nil
+            ) == SQLITE_OK, let prepared else { return .useLegacy }
+            readerRankedFallbackStatement = prepared
+            stmt = prepared
+        }
+        defer {
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+        }
+        guard sqlite3_bind_int64(stmt, 1, Int64(scanLimit)) == SQLITE_OK else { return .useLegacy }
+
+        let baseThreshold = SearchService.shared.fuzzyThreshold
+        let trimmedQuery = prioritizeTitleMatches ? query.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let checkTitlePriority = prioritizeTitleMatches && !trimmedQuery.isEmpty
+        let trimmedMatchesQuery = checkTitlePriority && trimmedQuery.utf8.count == query.utf8.count
+        let trimmedNeedle: [UInt8]? = checkTitlePriority
+            ? (trimmedMatchesQuery ? asciiNeedle : Self.prepareStreamingASCIINeedle(trimmedQuery))
+            : nil
+        var lazyPattern: FuseSearch.Pattern?
+        var exactTitleMatches: [Int64] = []
+        var exactOtherMatches: [Int64] = []
+        var fuzzyMatches: [(rowId: Int64, timestamp: Int64, score: Double, titleMatch: Bool)] = []
+        var projectedCount = 0
+
+        @inline(__always)
+        func resolvePattern() -> FuseSearch.Pattern {
+            if let existing = lazyPattern { return existing }
+            let built = SearchService.shared.prepareFuzzyPattern(query)
+            lazyPattern = built
+            return built
+        }
+
+        @inline(__always)
+        func titleContainsTrimmed(ptr: UnsafePointer<UInt8>, len: Int, unicodeBoundary: Bool) -> Bool {
+            if !unicodeBoundary, let tn = trimmedNeedle {
+                let rc = tn.withUnsafeBufferPointer { tBuf -> Int32 in
+                    guard let tBase = tBuf.baseAddress else { return -1 }
+                    return deck_exact_ascii_contains_prepared_neon(ptr, len, tBase, tBuf.count)
+                }
+                if rc == 1 { return true }
+                if rc == 0 { return false }
+            }
+            let trimmedTitle = Self.utf8String(from: ptr, count: len).trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmedTitle.isEmpty && SearchService.containsExactQueryFallback(trimmedQuery, in: trimmedTitle)
+        }
+
+        let scanError: StreamScanResult? = asciiNeedle.withUnsafeBufferPointer { needleBuf in
+            guard let needleBase = needleBuf.baseAddress else { return .useLegacy }
+            let needleLen = needleBuf.count
+
+            while true {
+                if (projectedCount & 63) == 0 && cancelled.withLock({ $0 }) { return .abort }
+                let stepRC = sqlite3_step(stmt)
+                if stepRC == SQLITE_DONE { break }
+                guard stepRC == SQLITE_ROW else { return .useLegacy }
+                projectedCount &+= 1
+
+                guard sqlite3_column_int(stmt, 6) == 0 else { return .abort }
+                guard sqlite3_column_type(stmt, 1) != SQLITE_NULL,
+                      sqlite3_column_bytes(stmt, 1) > 0 else { return .abort }
+
+                let rowId = sqlite3_column_int64(stmt, 0)
+                let timestamp = sqlite3_column_int64(stmt, 2)
+                // The scalar matcher also searches the source bundle's display name.
+                // Keep it out of the text kernel's column loop, which treats paths as body text.
+                func field(_ index: Int32) -> String {
+                    guard let ptr = sqlite3_column_text(stmt, index) else { return "" }
+                    return Self.utf8String(from: ptr, count: Int(sqlite3_column_bytes(stmt, index)))
+                }
+                let bundle = SearchQuery.appBundleName(from: field(7))
+                func matchesApp() -> Bool {
+                    if !bundle.isEmpty, SearchService.containsExactQueryFallback(query, in: bundle) { return true }
+                    guard query.count >= 3, !query.contains(where: \.isWhitespace) else { return false }
+                    for name in [field(4), bundle] where name.contains(where: \.isWhitespace) {
+                        if SearchService.containsExactQueryFallback(query, in: SearchQuery.removingSpaces(name)) { return true }
+                    }
+                    return false
+                }
+                let hasExactAlready = !exactTitleMatches.isEmpty || !exactOtherMatches.isEmpty
+
+                if isMixed && hasExactAlready {
+                    var matched = false
+                    var titleExact = false
+                    var col: Int32 = 5
+                    while col >= 3 {
+                        defer { col &-= 1 }
+                        guard sqlite3_column_type(stmt, col) != SQLITE_NULL,
+                              let rawPtr = sqlite3_column_text(stmt, col) else { continue }
+                        let rawLen = Int(sqlite3_column_bytes(stmt, col))
+                        guard rawLen > 0 else { continue }
+
+                        var ptr = rawPtr
+                        var len = rawLen
+                        if col == 5 {
+                            while len > 0 && Self.isASCIIWhitespaceOrNewline(ptr[0]) { ptr += 1; len -= 1 }
+                            while len > 0 && Self.isASCIIWhitespaceOrNewline(ptr[len - 1]) { len -= 1 }
+                            if len == 0 { continue }
+                            let unicodeBoundary = ptr[0] >= 0x80 || ptr[len - 1] >= 0x80
+                            if checkTitlePriority && !trimmedMatchesQuery {
+                                titleExact = titleContainsTrimmed(ptr: ptr, len: len, unicodeBoundary: unicodeBoundary)
+                            }
+                            if unicodeBoundary {
+                                let trimmed = Self.utf8String(from: ptr, count: len).trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmed.isEmpty && SearchService.containsExactQueryFallback(query, in: trimmed) {
+                                    matched = true
+                                    if trimmedMatchesQuery { titleExact = true }
+                                    break
+                                }
+                                continue
+                            }
+                        }
+
+                        let rc = deck_exact_ascii_contains_prepared_neon(ptr, len, needleBase, needleLen)
+                        if rc == 1 {
+                            matched = true
+                            if col == 5 && trimmedMatchesQuery { titleExact = true }
+                            break
+                        } else if rc < 0 {
+                            let raw = Self.utf8String(from: ptr, count: len)
+                            let text = col == 5 ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw
+                            if !text.isEmpty && SearchService.containsExactQueryFallback(query, in: text) {
+                                matched = true
+                                if col == 5 && trimmedMatchesQuery { titleExact = true }
+                                break
+                            }
+                        }
+                    }
+                    if matched || matchesApp() {
+                        if titleExact { exactTitleMatches.append(rowId) } else { exactOtherMatches.append(rowId) }
+                    }
+                } else {
+                    var bestScore: Double?
+                    var rowIsExact = false
+                    var titleExact = false
+                    var col: Int32 = 5
+                    while col >= 3 {
+                        defer { col &-= 1 }
+                        if rowIsExact || (!isMixed && bestScore == 0.0) { break }
+                        guard sqlite3_column_type(stmt, col) != SQLITE_NULL,
+                              let rawPtr = sqlite3_column_text(stmt, col) else { continue }
+                        let rawLen = Int(sqlite3_column_bytes(stmt, col))
+                        guard rawLen > 0 else { continue }
+
+                        var ptr = rawPtr
+                        var len = rawLen
+                        var unicodeFallback = false
+                        if col == 5 {
+                            while len > 0 && Self.isASCIIWhitespaceOrNewline(ptr[0]) { ptr += 1; len -= 1 }
+                            while len > 0 && Self.isASCIIWhitespaceOrNewline(ptr[len - 1]) { len -= 1 }
+                            if len == 0 { continue }
+                            if ptr[0] >= 0x80 || ptr[len - 1] >= 0x80 { unicodeFallback = true }
+                            if checkTitlePriority && !trimmedMatchesQuery {
+                                titleExact = titleContainsTrimmed(ptr: ptr, len: len, unicodeBoundary: unicodeFallback)
+                            }
+                        }
+
+                        if !unicodeFallback {
+                            let effThreshold = bestScore.map { min(baseThreshold, $0) } ?? baseThreshold
+                            let score = deck_fuse_score_ci_ascii_neon(ptr, len, needleBase, needleLen, effThreshold)
+                            if score == 0.0 {
+                                if col == 5 && trimmedMatchesQuery { titleExact = true }
+                                if isMixed { rowIsExact = true; break }
+                                bestScore = 0.0; break
+                            } else if score > 0.0 {
+                                bestScore = bestScore.map { min($0, score) } ?? score
+                                continue
+                            } else if score == -1.0 {
+                                continue
+                            }
+                        }
+
+                        let raw = Self.utf8String(from: ptr, count: len)
+                        let text = col == 5 ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw
+                        guard !text.isEmpty else { continue }
+                        let exactHit = SearchService.containsExactQueryFallback(query, in: text)
+                        if col == 5 && trimmedMatchesQuery && exactHit {
+                            titleExact = true
+                        }
+                        if isMixed && exactHit {
+                            rowIsExact = true; break
+                        }
+                        if let score = SearchService.shared.scoreFuzzyLowercased(resolvePattern(), in: text) {
+                            bestScore = bestScore.map { min($0, score) } ?? score
+                        }
+                    }
+
+                    if isMixed, !rowIsExact { rowIsExact = matchesApp() }
+                    if !rowIsExact, bestScore != 0, !bundle.isEmpty,
+                       let score = SearchService.shared.scoreFuzzyLowercased(resolvePattern(), in: bundle) {
+                        bestScore = min(bestScore ?? score, score)
+                    }
+                    if rowIsExact {
+                        if titleExact { exactTitleMatches.append(rowId) } else { exactOtherMatches.append(rowId) }
+                        fuzzyMatches.removeAll(keepingCapacity: false)
+                    } else if !hasExactAlready, let score = bestScore {
+                        fuzzyMatches.append((rowId: rowId, timestamp: timestamp, score: score, titleMatch: titleExact))
+                    }
+                }
+            }
+            return nil
+        }
+        if let scanError { return scanError }
+
+        guard !cancelled.withLock({ $0 }),
+              dbPathLock.withLock({ snapshotSearchGeneration }) == generation,
+              try db.scalar("PRAGMA data_version") as? Int64 == dataVersion else { return .abort }
+
+        let orderedIDs: [Int64]
+        if !exactTitleMatches.isEmpty || !exactOtherMatches.isEmpty {
+            // SQL already scanned in (timestamp DESC, id DESC) order; partition preserves order.
+            orderedIDs = exactTitleMatches.isEmpty ? exactOtherMatches : (exactTitleMatches + exactOtherMatches)
+        } else if !fuzzyMatches.isEmpty {
+            fuzzyMatches.sort { lhs, rhs in
+                if lhs.titleMatch != rhs.titleMatch { return lhs.titleMatch }
+                let l = lhs.score.isNaN ? 1.0 : lhs.score
+                let r = rhs.score.isNaN ? 1.0 : rhs.score
+                if l != r { return l < r }
+                if lhs.timestamp != rhs.timestamp { return lhs.timestamp > rhs.timestamp }
+                return lhs.rowId > rhs.rowId
+            }
+            orderedIDs = fuzzyMatches.map(\.rowId)
+        } else {
+            orderedIDs = []
+        }
+        return .matched(orderedIDs: orderedIDs, projectedCount: projectedCount, dataVersion: dataVersion)
+    }
+    #endif
 
     private nonisolated func projectSearchFallback(
         filter: SQLite.Expression<Bool>?,
@@ -295,6 +702,7 @@ extension DeckSQLManager {
               dbPathLock.withLock({ snapshotSearchGeneration }) == generation,
               let db = readerDb,
               try db.scalar("PRAGMA data_version") as? Int64 == dataVersion else { return nil }
+        if orderedIDs.isEmpty { return [] }
 
         try db.execute("BEGIN DEFERRED")
         var committed = false

@@ -426,6 +426,19 @@ jobs:
               "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
             grep -qx MEMOPT_OK "$scenario.log"
           done
+      - name: Verify public clipboard capture when private events stop
+        run: |
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-fallback.XXXXXX")"
+          mkdir "$store/home" "$store/history-0" "$store/history-1"
+          ditto "$RUNNER_TEMP/Deck.app" "$store/Deck.app"
+          plutil -replace CFBundleIdentifier -string "local.deck.check-$(uuidgen)" "$store/Deck.app/Contents/Info.plist"
+          for disabled in 0 1; do
+            env HOME="$store/home" CFFIXED_USER_HOME="$store/home" TMPDIR="$store" \
+              DECK_DISABLE_PRIVATE_PASTEBOARD_EVENTS="$disabled" DECK_MEMOPT_STORAGE="$store/history-$disabled" \
+              DECK_MEMOPT_PASTEBOARD="local.deck.check.$(uuidgen)" DECK_MEMOPT_SCENARIO=pasteboard-fallback \
+              "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/fallback-$disabled.log"
+            grep -qx MEMOPT_OK "$store/fallback-$disabled.log"
+          done
       - name: Check every settings page and menu
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"

@@ -84,12 +84,20 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private let fuse = FuseSearch(threshold: 0.6)
 
+    private nonisolated final class PreparedTextBox: NSObject, @unchecked Sendable {
+        let text: String
+        init(_ text: String) {
+            self.text = text
+        }
+    }
+
     /// Cache prepared lowercased texts across keystrokes to avoid repeated work while typing.
-    /// Keep memory bounded with count/cost limits.
+    /// Stores native Swift `String` values inside `PreparedTextBox` so `utf8.withContiguousStorageIfAvailable`
+    /// always hits without bridging back from UTF-16 `NSString`.
     nonisolated(unsafe) private let preparedLowercasedTextCache = SearchService.makePreparedTextCache()
 
-    private nonisolated static func makePreparedTextCache() -> NSCache<NSString, NSString> {
-        let cache = NSCache<NSString, NSString>()
+    private nonisolated static func makePreparedTextCache() -> NSCache<NSString, PreparedTextBox> {
+        let cache = NSCache<NSString, PreparedTextBox>()
         cache.countLimit = 800
         cache.totalCostLimit = 8 * 1024 * 1024
         return cache
@@ -268,25 +276,22 @@ nonisolated final class SearchService: @unchecked Sendable {
         results.reserveCapacity(min(snapshots.count, 64))
 
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        let preparedQuery = Self.loweredASCIIBytes(query).flatMap { bytes -> (bytes: [UInt8], table: [Int])? in
-            guard !bytes.isEmpty else { return nil }
-            return (bytes, Self.asciiFailureTable(bytes))
-        }
+        let preparedQuery = Self.prepareExactASCIINeedle(query)
         let allowCompactApp = query.count >= 3 && !query.contains(where: \.isWhitespace)
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
             let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
             let matches: Bool
             if let preparedQuery {
-                matches = Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.title, query: query, options: options)
-                    || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.appName, query: query, options: options)
-                    || (!bundleName.isEmpty && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: bundleName, query: query, options: options))
-                    || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.text, query: query, options: options)
+                matches = Self.containsExactPrepared(preparedQuery, in: snapshot.title, query: query, options: options)
+                    || Self.containsExactPrepared(preparedQuery, in: snapshot.appName, query: query, options: options)
+                    || (!bundleName.isEmpty && Self.containsExactPrepared(preparedQuery, in: bundleName, query: query, options: options))
+                    || Self.containsExactPrepared(preparedQuery, in: snapshot.text, query: query, options: options)
                     || (allowCompactApp && (
                         (snapshot.appName.contains(where: \.isWhitespace)
-                            && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: SearchQuery.removingSpaces(snapshot.appName), query: query, options: options))
+                            && Self.containsExactPrepared(preparedQuery, in: SearchQuery.removingSpaces(snapshot.appName), query: query, options: options))
                         || (!bundleName.isEmpty && bundleName.contains(where: \.isWhitespace)
-                            && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: SearchQuery.removingSpaces(bundleName), query: query, options: options))
+                            && Self.containsExactPrepared(preparedQuery, in: SearchQuery.removingSpaces(bundleName), query: query, options: options))
                     ))
             } else {
                 matches = Self.containsExactQuery(query, in: snapshot.title, options: options)
@@ -311,70 +316,14 @@ nonisolated final class SearchService: @unchecked Sendable {
         return results.map { $0.uniqueId }
     }
 
-    nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
-        guard let bytes = loweredASCIIBytes(query), !bytes.isEmpty else { return nil }
-        return asciiContains(bytes, table: asciiFailureTable(bytes), in: text)
+    nonisolated var fuzzyThreshold: Double { fuse.threshold }
+
+    nonisolated func prepareFuzzyPattern(_ query: String) -> FuseSearch.Pattern {
+        FuseSearch.Pattern(lowercased: fuse.prepareLowercasedText(query))
     }
 
-    nonisolated private static func asciiFailureTable(_ pattern: [UInt8]) -> [Int] {
-        var table = [Int](repeating: 0, count: pattern.count)
-        var matched = 0
-        for index in pattern.indices.dropFirst() {
-            while matched > 0 && pattern[index] != pattern[matched] {
-                matched = table[matched - 1]
-            }
-            if pattern[index] == pattern[matched] { matched += 1 }
-            table[index] = matched
-        }
-        return table
-    }
-
-    nonisolated private static func loweredASCIIBytes(_ text: String) -> [UInt8]? {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(text.utf8.underestimatedCount)
-        for byte in text.utf8 {
-            guard FuseSearch.isByteSearchCharacter(byte) else { return nil }
-            bytes.append(byte >= 65 && byte <= 90 ? byte + 32 : byte)
-        }
-        return bytes
-    }
-
-    nonisolated private static func asciiContains(_ query: [UInt8], table: [Int], in text: String) -> Bool? {
-        var text = text
-        return text.withUTF8 { bytes in
-            var matched = 0
-            // Check the suffix as well. It can turn the last byte of a hit into
-            // part of a grapheme or change Foundation's collation.
-            for byte in bytes {
-                guard FuseSearch.isByteSearchCharacter(byte) else { return nil }
-                if matched == query.count { continue }
-                let lower = byte >= 65 && byte <= 90 ? byte + 32 : byte
-                while matched > 0 && lower != query[matched] {
-                    matched = table[matched - 1]
-                }
-                if lower == query[matched] { matched += 1 }
-            }
-            return matched == query.count
-        }
-    }
-
-    nonisolated private static func containsExactPrepared(
-        _ bytes: [UInt8],
-        table: [Int],
-        in text: String,
-        query: String,
-        options: NSString.CompareOptions
-    ) -> Bool {
-        asciiContains(bytes, table: table, in: text) ?? containsExactQuery(query, in: text, options: options)
-    }
-
-    nonisolated private static func containsExactQuery(
-        _ query: String,
-        in text: String,
-        options: NSString.CompareOptions
-    ) -> Bool {
-        guard !text.isEmpty else { return false }
-        return (text as NSString).range(of: query, options: options).location != NSNotFound
+    nonisolated func scoreFuzzyLowercased(_ pattern: FuseSearch.Pattern, in rawText: String) -> Double? {
+        rawText.isEmpty ? nil : fuse.scoreLowercased(pattern, in: fuse.prepareLowercasedText(rawText))
     }
 
     // MARK: - Fuzzy Search
@@ -391,13 +340,13 @@ nonisolated final class SearchService: @unchecked Sendable {
             let nsKey = Self.preparedTextCacheKey(item.uniqueId, namespace: "item")
             let lowercased: String
             if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
-                lowercased = cached as String
+                lowercased = cached.text
             } else {
                 let prepared = fuse.prepareLowercasedText(searchText)
                 preparedLowercasedTextCache.setObject(
-                    prepared as NSString,
+                    PreparedTextBox(prepared),
                     forKey: nsKey,
-                    cost: prepared.utf16.count * 2
+                    cost: prepared.utf8.count
                 )
                 lowercased = prepared
             }
@@ -437,6 +386,35 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
     }
 
+    @inline(__always)
+    nonisolated private func scoreFieldRawOrCached(
+        _ pattern: FuseSearch.Pattern, rawText: String, bestScore: Double?,
+        cacheKey: String?, cachePreparedText: Bool
+    ) -> Double? {
+        guard !rawText.isEmpty else { return nil }
+        switch fuse.scoreRawASCII(pattern, in: rawText, thresholdOverride: bestScore) {
+        case .match(let score): return score
+        case .noMatch: return nil
+        case .needsUnicodeFallback: break
+        }
+        let lowerText: String
+        if let cacheKey {
+            let nsKey = Self.preparedTextCacheKey(cacheKey, namespace: "snapshot")
+            if let cached = preparedLowercasedTextCache.object(forKey: nsKey) {
+                lowerText = cached.text
+            } else {
+                let prepared = fuse.prepareLowercasedText(rawText)
+                if cachePreparedText {
+                    preparedLowercasedTextCache.setObject(PreparedTextBox(prepared), forKey: nsKey, cost: prepared.utf8.count)
+                }
+                lowerText = prepared
+            }
+        } else {
+            lowerText = fuse.prepareLowercasedText(rawText)
+        }
+        return fuse.scoreLowercased(pattern, in: lowerText)
+    }
+
     nonisolated private func fuzzySearchIds(
         query: String,
         searchQuery: SearchQuery,
@@ -454,7 +432,7 @@ nonisolated final class SearchService: @unchecked Sendable {
             for snapshot in snapshots {
                 if Task.isCancelled { return [] }
                 let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
-                let cachedLower = (temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey)) as String?
+                let cachedLower = (temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey))?.text
                 if let match = SearchQueryMatcher.evaluateFuzzy(
                     prepared,
                     against: snapshot.candidate,
@@ -464,7 +442,7 @@ nonisolated final class SearchService: @unchecked Sendable {
                 ) {
                     if cachedLower == nil && !snapshot.text.isEmpty {
                         let lowered = fuse.prepareLowercasedText(snapshot.text)
-                        writeCache.setObject(lowered as NSString, forKey: nsKey, cost: lowered.utf16.count * 2)
+                        writeCache.setObject(PreparedTextBox(lowered), forKey: nsKey, cost: lowered.utf8.count)
                     }
                     scored.append((snapshot, match))
                 }
@@ -482,30 +460,19 @@ nonisolated final class SearchService: @unchecked Sendable {
 
         var results: [(snapshot: SearchSnapshot, score: Double)] = []
         results.reserveCapacity(min(snapshots.count, 64))
-        let pattern = FuseSearch.Pattern(lowercased: query.lowercased())
-        // A speculative read snapshot can be discarded if another connection changes the store.
-        let temporaryCache = cachePreparedText ? nil : Self.makePreparedTextCache()
-        let writeCache = temporaryCache ?? preparedLowercasedTextCache
+        let pattern = FuseSearch.Pattern(lowercased: fuse.prepareLowercasedText(query))
 
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
-            var bestScore: Double?
-            if !snapshot.title.isEmpty,
-               let r = fuse.searchLowercased(
-                pattern,
-                in: snapshot.title.lowercased(),
-                includeRanges: false
-               ) {
-                bestScore = r.score
-            }
+            var bestScore = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.title, bestScore: nil, cacheKey: nil, cachePreparedText: false
+            )
             // Score 0 is an exact substring. No other field can sort ahead of it.
-            if bestScore != 0, !snapshot.appName.isEmpty,
-               let r = fuse.searchLowercased(
-                pattern,
-                in: snapshot.appName.lowercased(),
-                includeRanges: false
+            if bestScore != 0,
+               let score = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.appName, bestScore: bestScore, cacheKey: nil, cachePreparedText: false
                ) {
-                bestScore = min(bestScore ?? r.score, r.score)
+                bestScore = min(bestScore ?? score, score)
             }
             let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
             if bestScore != 0, !bundleName.isEmpty, bundleName != snapshot.appName,
@@ -516,21 +483,12 @@ nonisolated final class SearchService: @unchecked Sendable {
                ) {
                 bestScore = min(bestScore ?? r.score, r.score)
             }
-            let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
-            let lowerText: String
-            if let cached = temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey) {
-                lowerText = cached as String
-            } else {
-                let prepared = fuse.prepareLowercasedText(snapshot.text)
-                writeCache.setObject(prepared as NSString, forKey: nsKey, cost: prepared.utf16.count * 2)
-                lowerText = prepared
-            }
-            if bestScore != 0, let r = fuse.searchLowercased(
-                pattern,
-                in: lowerText,
-                includeRanges: false
-            ) {
-                bestScore = min(bestScore ?? r.score, r.score)
+            if bestScore != 0,
+               let score = scoreFieldRawOrCached(
+                pattern, rawText: snapshot.text, bestScore: bestScore,
+                cacheKey: snapshot.uniqueId, cachePreparedText: cachePreparedText
+               ) {
+                bestScore = min(bestScore ?? score, score)
             }
             guard let score = bestScore else { continue }
             results.append((snapshot, score))
@@ -693,6 +651,10 @@ nonisolated final class SearchService: @unchecked Sendable {
         // Let filename matching handle stem wildcards. Explicit /regex/ still works.
         if query.contains("*."), let ext = query.split(separator: ".").last,
            ext.allSatisfy({ $0.isLetter || $0.isNumber }) { return false }
+        return Self.looksLikeRegexQuery(query)
+    }
+
+    nonisolated static func looksLikeRegexQuery(_ query: String) -> Bool {
         // Check for common regex metacharacters
         let regexIndicators: [Character] = ["*", "+", "?", "^", "$", "[", "]", "(", ")", "{", "}", "|", "\\", "."]
         return query.contains(where: { regexIndicators.contains($0) })

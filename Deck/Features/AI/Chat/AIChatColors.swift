@@ -46,13 +46,23 @@ enum AIChatColors {
     nonisolated static let quote = color(light: 0.62, dark: 0.68)
     nonisolated static let scrollBar = color(light: 0.28, dark: 0.36)
 
+    private nonisolated static let appearanceNames: [NSAppearance.Name] = [
+        .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua
+    ]
+
     /// Black on a light window, white on a dark one, and more of it for those who need more contrast.
     private nonisolated static func color(light: CGFloat, dark: CGFloat) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let name = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
-            let strength = name == .accessibilityHighContrastAqua || name == .accessibilityHighContrastDarkAqua ? 1.35 : 1
-            let isDark = name == .darkAqua || name == .accessibilityHighContrastDarkAqua
-            return NSColor(white: isDark ? 1 : 0, alpha: min(1, (isDark ? dark : light) * strength))
+        let lightNormal = NSColor(white: 0, alpha: min(1, light))
+        let lightHighContrast = NSColor(white: 0, alpha: min(1, light * 1.35))
+        let darkNormal = NSColor(white: 1, alpha: min(1, dark))
+        let darkHighContrast = NSColor(white: 1, alpha: min(1, dark * 1.35))
+        return NSColor(name: nil) { appearance in
+            switch appearance.bestMatch(from: Self.appearanceNames) {
+            case .darkAqua: return darkNormal
+            case .accessibilityHighContrastDarkAqua: return darkHighContrast
+            case .accessibilityHighContrastAqua: return lightHighContrast
+            default: return lightNormal
+            }
         }
     }
 }

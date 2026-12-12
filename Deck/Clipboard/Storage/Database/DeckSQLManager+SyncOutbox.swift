@@ -98,7 +98,7 @@ extension DeckSQLManager {
         ]
     }()
 
-    private nonisolated func installSyncTriggers(in db: Connection) throws {
+    nonisolated func installSyncTriggers(in db: Connection) throws {
         try db.transaction(.immediate) {
             try dropSyncTriggers(in: db)
             for trigger in Self.syncTriggers {

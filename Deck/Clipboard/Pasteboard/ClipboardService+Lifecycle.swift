@@ -1,7 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
+import AudioToolbox
 
 extension ClipboardService {
     @MainActor
@@ -17,6 +17,11 @@ extension ClipboardService {
         }
         pauseTimer?.invalidate()
         pauseTimer = nil
+        if copySoundID != 0 {
+            AudioServicesDisposeSystemSoundID(copySoundID)
+            copySoundID = 0
+            copySoundLoaded = false
+        }
     }
 
     func setupAppActivationTracking() {
@@ -41,16 +46,24 @@ extension ClipboardService {
     ]
 
     private static func isScreenshotTool(_ app: NSRunningApplication) -> Bool {
-        let identifiers = [app.bundleIdentifier, app.localizedName].compactMap { $0?.lowercased() }
-        return identifiers.contains { identifier in
-            screenshotToolKeywords.contains { identifier.contains($0) }
+        if let bundleId = app.bundleIdentifier,
+           screenshotToolKeywords.contains(where: { bundleId.range(of: $0, options: .caseInsensitive) != nil }) {
+            return true
         }
+        if let name = app.localizedName,
+           screenshotToolKeywords.contains(where: { name.range(of: $0, options: .caseInsensitive) != nil }) {
+            return true
+        }
+        return false
     }
 
     /// Screenshot tools bring themselves to the front while capturing; attribute the image to the app that was in use before the capture (#189).
-    func attributedSourceApplication(_ app: NSRunningApplication?) -> NSRunningApplication? {
+    func attributedSourceApplication(
+        _ app: NSRunningApplication?,
+        pasteboardTypes: [NSPasteboard.PasteboardType]? = nil
+    ) -> NSRunningApplication? {
         guard let app, Self.isScreenshotTool(app),
-              let types = pasteboard.types,
+              let types = pasteboardTypes ?? pasteboard.types,
               types.contains(where: { $0.isImage() }),
               let previous = lastContentApplication,
               !previous.isTerminated else {
@@ -170,19 +183,15 @@ extension ClipboardService {
         return true
     }
     
-    func setupAudioPlayer() {
-        guard audioPlayer == nil else { return }
-        if let soundURL = Bundle.main.url(forResource: "copy", withExtension: "aiff")
+    func ensureCopySoundLoaded() {
+        guard !copySoundLoaded else { return }
+        copySoundLoaded = true
+        let soundURL = Bundle.main.url(forResource: "copy", withExtension: "aiff")
             ?? Bundle.main.url(forResource: "Pop", withExtension: "aiff")
-            ?? NSSound(named: "Pop")?.name.flatMap({ name in
-                URL(fileURLWithPath: "/System/Library/Sounds/\(name).aiff")
-            }) {
-            do {
-                audioPlayer = try AVAudioPlayer(contentsOf: soundURL)
-                audioPlayer?.prepareToPlay()
-            } catch {
-                log.error("Failed to setup audio player: \(error)")
-            }
+            ?? URL(fileURLWithPath: "/System/Library/Sounds/Pop.aiff")
+        var soundID: SystemSoundID = 0
+        if AudioServicesCreateSystemSoundID(soundURL as CFURL, &soundID) == kAudioServicesNoError {
+            copySoundID = soundID
         }
     }
 
@@ -200,6 +209,10 @@ extension ClipboardService {
 
     nonisolated static func pasteboardHasUniversalClipboardMarker(_ pasteboard: NSPasteboard = .general) -> Bool {
         pasteboard.types?.contains(.universalClipboard) == true
+    }
+
+    nonisolated static func pasteboardHasUniversalClipboardMarker(in types: [NSPasteboard.PasteboardType]) -> Bool {
+        types.contains(.universalClipboard)
     }
 
     @MainActor
@@ -249,7 +262,10 @@ extension ClipboardService {
 
     /// Give Handoff time to settle before looking for data that is already here (#173).
     @MainActor
-    func shouldDeferUniversalClipboardCapture(changeCount currentChangeCount: Int) -> Bool {
+    func shouldDeferUniversalClipboardCapture(
+        changeCount currentChangeCount: Int,
+        pasteboardTypes: [NSPasteboard.PasteboardType]? = nil
+    ) -> Bool {
         // A reset can also happen during the grace period, before the first worker starts.
         if let quarantine = universalClipboardReadQuarantine, quarantine.changeCount == currentChangeCount,
            quarantine.reset != DeckDataStore.shared.historyResetSerial {
@@ -257,7 +273,8 @@ extension ClipboardService {
             changeCount = currentChangeCount
             return true
         }
-        guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
+        let resolvedTypes = pasteboardTypes ?? (pasteboard.types ?? [])
+        guard Self.pasteboardHasUniversalClipboardMarker(in: resolvedTypes) else { return false }
         if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state == .here || fetch.state == .givenUp { return false }
         quarantineUniversalClipboardRead(changeCount: currentChangeCount)
         guard let quarantine = universalClipboardReadQuarantine,
@@ -266,8 +283,7 @@ extension ClipboardService {
         let now = ProcessInfo.processInfo.systemUptime
         if now >= quarantine.expiresAtUptime { return false }
 
-        let types = pasteboard.types ?? []
-        let isTextOnly = types.contains(.string) && !types.contains(where: { $0.isImage() || $0.isFile() })
+        let isTextOnly = resolvedTypes.contains(.string) && !resolvedTypes.contains(where: { $0.isImage() || $0.isFile() })
         return !(isTextOnly && now - quarantine.firstSeenUptime >= universalClipboardTextCaptureGrace)
     }
 
@@ -385,8 +401,9 @@ extension ClipboardService {
     /// Whether Deck records nothing of this clipboard of another device, whatever it holds. Its types say so, and
     /// it is not asked for.
     @MainActor
-    func discardsUniversalClipboardUnread() -> Bool {
-        if pasteboardHasPrivacyMarker(), pasteboard.name == .general, DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() { return true }
-        return DeckUserDefaults.ignoreSensitiveContent && pasteboardHasSensitiveMarker()
+    func discardsUniversalClipboardUnread(pasteboardTypes: [NSPasteboard.PasteboardType]? = nil) -> Bool {
+        if pasteboardHasPrivacyMarker(in: pasteboardTypes), pasteboard.name == .general,
+           DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() { return true }
+        return DeckUserDefaults.ignoreSensitiveContent && pasteboardHasSensitiveMarker(in: pasteboardTypes)
     }
 }

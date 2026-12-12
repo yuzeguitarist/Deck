@@ -38,7 +38,8 @@ final class SmartTextService: @unchecked Sendable {
     /// Language detection re-hits the same snippets while a list scrolls; a dedicated cache avoids repeated string scans.
     nonisolated(unsafe) let codeLanguageCache: NSCache<NSString, CodeLanguageCacheBox> = {
         let cache = NSCache<NSString, CodeLanguageCacheBox>()
-        cache.countLimit = 512
+        cache.countLimit = 256
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
 
@@ -46,8 +47,8 @@ final class SmartTextService: @unchecked Sendable {
     /// Caches the pure-function result so DataDetector plus several regexes don't rescan on the hot path.
     nonisolated(unsafe) let phoneNumberCache: NSCache<NSString, StringArrayCacheBox> = {
         let cache = NSCache<NSString, StringArrayCacheBox>()
-        cache.countLimit = 512
-        cache.totalCostLimit = 1_000_000
+        cache.countLimit = 256
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
 
@@ -55,10 +56,18 @@ final class SmartTextService: @unchecked Sendable {
     /// Only small and medium snippets are cached so huge clipboard contents don't stay resident.
     nonisolated(unsafe) let syntaxHighlightCache: NSCache<NSString, NSAttributedString> = {
         let cache = NSCache<NSString, NSAttributedString>()
-        cache.countLimit = 96
-        cache.totalCostLimit = 18 * 1024 * 1024
+        cache.countLimit = 64
+        cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
+
+    /// Releases transient text-analysis caches when the panel closes or under memory pressure.
+    nonisolated func clearTransientCaches() {
+        syntaxHighlightCache.removeAllObjects()
+        codeLanguageCache.removeAllObjects()
+        phoneNumberCache.removeAllObjects()
+        regexCache.removeAllObjects()
+    }
 
     nonisolated static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     nonisolated static let phoneDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.phoneNumber.rawValue)

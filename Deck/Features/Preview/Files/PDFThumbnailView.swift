@@ -51,6 +51,10 @@ struct PDFThumbnailView: View {
             .onChange(of: containerSize) { _, newSize in
                 loadThumbnail(size: horizontalThumbnailRequestSize(for: newSize))
             }
+            .onDisappear {
+                thumbnail = nil
+                requestedThumbnailSize = .zero
+            }
         }
     }
 
@@ -98,6 +102,10 @@ struct PDFThumbnailView: View {
         .padding(Const.space8)
         .onAppear {
             loadThumbnail(size: CGSize(width: 240, height: 240))
+        }
+        .onDisappear {
+            thumbnail = nil
+            requestedThumbnailSize = .zero
         }
     }
 
@@ -172,35 +180,13 @@ private struct PDFCardFooterOverlay: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            WithinWindowBlurView(material: .headerView)
-                .mask(footerMask)
-
-            tintOverlay
-        }
-    }
-
-    private var footerMask: some View {
+        // Pure gradient scrim avoids creating one NSVisualEffectView blur surface per scrolling PDF card.
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0.0),
-                .init(color: .black.opacity(0.10), location: 0.22),
-                .init(color: .black.opacity(0.48), location: 0.50),
-                .init(color: .black.opacity(0.92), location: 0.74),
-                .init(color: .black, location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-
-    private var tintOverlay: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.06 : 0.04), location: 0.30),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.30 : 0.24), location: 0.58),
-                .init(color: tint.opacity(colorScheme == .dark ? 0.70 : 0.78), location: 1.0)
+                .init(color: tint.opacity(colorScheme == .dark ? 0.14 : 0.12), location: 0.28),
+                .init(color: tint.opacity(colorScheme == .dark ? 0.56 : 0.52), location: 0.58),
+                .init(color: tint.opacity(colorScheme == .dark ? 0.88 : 0.92), location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom

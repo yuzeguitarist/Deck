@@ -36,10 +36,10 @@ extension AIChatWindowCheck {
         }
 
         /// The turns that did something, shortest first.
-        func stop() -> [Double] {
+        func stop(minMillis: Double = 0.15) -> [Double] {
             if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
             observer = nil
-            return turns.filter { $0 > 0.15 }.sorted()
+            return turns.filter { $0 > minMillis }.sorted()
         }
     }
 

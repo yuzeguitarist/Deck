@@ -18,9 +18,9 @@ extension ClipboardItem {
     }
 
     func loadSavedHistoryImageThumbnail(maxPixelSize: Int) async -> CGImage? {
-        guard let previewData, !previewData.isEmpty else { return nil }
+        guard let bytes = await loadPreviewData(), !bytes.isEmpty else { return nil }
         let bounds = CGSize(width: maxPixelSize, height: maxPixelSize)
-        return await Self.decodeSavedHistoryImageThumbnail(previewData, fitting: bounds, requiresFullSize: false)?.image
+        return await Self.decodeSavedHistoryImageThumbnail(bytes, fitting: bounds, requiresFullSize: false)?.image
     }
 
     func loadHistoryImageThumbnail(maxPixelSize: Int, prefersOriginal: Bool = false) async -> HistoryImageThumbnail? {
@@ -32,6 +32,13 @@ extension ClipboardItem {
     func historyImageData() async -> Data? {
         if hasFullData { return data }
         if let historyImageDataLoader { return await historyImageDataLoader() }
+        if mainFlags.contains(.hasDeferredFullData), itemType == .image,
+           let binding = storageBinding, let host = binding.host, let itemId = id {
+            return await host.fetchHistoryImageData(
+                for: itemId, uniqueId: uniqueId, timestamp: timestamp,
+                path: binding.dbPath, generation: binding.snapshotGeneration
+            )
+        }
         // An in-memory entry may supply its own main-actor loader.
         let original = loadFullData()
         return hasFullData ? original : nil

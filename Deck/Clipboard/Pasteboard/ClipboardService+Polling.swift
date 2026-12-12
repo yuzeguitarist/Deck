@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
 import Carbon
 import CoreGraphics
 
@@ -10,20 +9,51 @@ extension ClipboardService {
         stopListening()
         guard !isPaused else { return }
 
+        isSystemAsleep = false
         privatePasteboardRestartAttempts = 0
 
-        // On every restart of listening, return to the minimum interval so the first detection is fast.
+        // On every restart of listening, return to the minimum interval so fallback detection is fast.
         pollInterval = effectivePollBounds().min
 
-        startPrivatePasteboardEventBridgeIfPossible()
-
-        pollTimer = DispatchSource.makeTimerSource(queue: pollQueue)
-        let leeway = timerLeeway(for: pollInterval)
-        pollTimer?.schedule(deadline: .now(), repeating: pollInterval, leeway: leeway)
-        pollTimer?.setEventHandler(handler: Self.makePollEventHandler(for: self))
-        pollTimer?.resume()
-        installCopyMonitor()
         installPrivatePasteboardLifecycleObservers()
+        // XPC is an acceleration path. A successful connection does not imply
+        // notifications work, and delivery can stop without an error callback.
+        armFallbackPollingAndCopyMonitor()
+        startPrivatePasteboardEventBridgeIfPossible()
+    }
+
+    @MainActor
+    func armFallbackPollingAndCopyMonitor() {
+        guard !isPaused, !isSystemAsleep, !isHandedOver else { return }
+        if pollTimer == nil {
+            let bounds = effectivePollBounds()
+            pollInterval = bounds.min
+            let timer = DispatchSource.makeTimerSource(queue: pollQueue)
+            let leeway = timerLeeway(for: pollInterval)
+            timer.schedule(deadline: .now(), repeating: pollInterval, leeway: leeway)
+            timer.setEventHandler(handler: Self.makePollEventHandler(for: self))
+            timer.resume()
+            pollTimer = timer
+        }
+        if copyMonitor == nil {
+            installCopyMonitor()
+        }
+    }
+
+    @MainActor
+    func disarmFallbackPollingAndCopyMonitor() {
+        if let timer = pollTimer {
+            pollTimer = nil
+            timer.setEventHandler(handler: Self.makeEmptyPollEventHandler())
+            timer.cancel()
+        }
+        if let monitor = copyMonitor {
+            NSEvent.removeMonitor(monitor)
+            copyMonitor = nil
+        }
+        disarmCopyKeyMonitor()
+        copyIntentProbeTask?.cancel()
+        copyIntentProbeTask = nil
     }
 
     /// `DispatchSource` invokes its event handler on `deck.clipboard.poll`.
@@ -56,32 +86,17 @@ extension ClipboardService {
     }
     
     func stopListening() {
-        if let timer = pollTimer {
-            // Cancel synchronously to avoid races where a cancelled timer still fires once more
-            // and keeps the service (or its heavy work) alive longer than intended.
-            pollTimer = nil
-            timer.setEventHandler(handler: Self.makeEmptyPollEventHandler())
-            timer.cancel()
-        }
-        if let monitor = copyMonitor {
-            NSEvent.removeMonitor(monitor)
-            copyMonitor = nil
-        }
-        if let monitor = copyKeyMonitor {
-            NSEvent.removeMonitor(monitor)
-            copyKeyMonitor = nil
-        }
-        copyIntentProbeTask?.cancel()
-        copyIntentProbeTask = nil
-        copyKeyMonitorAutoDisarmTask?.cancel()
-        copyKeyMonitorAutoDisarmTask = nil
+        disarmFallbackPollingAndCopyMonitor()
         privatePasteboardEventDebounceTask?.cancel()
         privatePasteboardEventDebounceTask = nil
+        privatePasteboardEventDebounceWorkItem?.cancel()
+        privatePasteboardEventDebounceWorkItem = nil
         privatePasteboardRestartTask?.cancel()
         privatePasteboardRestartTask = nil
         privatePasteboardEventBridge?.stop()
         privatePasteboardEventBridge = nil
         privatePasteboardEventMode = .disabled
+        isSystemAsleep = false
         privatePasteboardLastEventUptime = nil
         privatePasteboardMissedHealthChecks = 0
         privatePasteboardProbeFallbackChanges = 0
@@ -95,9 +110,20 @@ extension ClipboardService {
         stegoDecodeTask = nil
     }
 
+    /// Opportunistic, zero-background-wakeup check invoked on user-driven edges (e.g. opening the panel).
+    @MainActor
+    func reconcileOnUserInteractionIfNeeded() {
+        guard !isPaused, !isHandedOver, !isSystemAsleep, universalClipboardFetch?.state != .underWay else { return }
+        guard pasteboard.changeCount != changeCount else { return }
+        Task { @MainActor [weak self] in
+            await self?.handlePollTimerFired()
+        }
+    }
+
     @MainActor
     private func handlePollTimerFired() async {
         guard universalClipboardFetch?.state != .underWay else { return }
+        guard pollTimer != nil, !isSystemAsleep, !isPaused, !isHandedOver else { return }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
             await checkForChanges()
@@ -120,7 +146,7 @@ extension ClipboardService {
                     withReason: "watchdog caught a missed change"
                 )
 
-                if DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
+                if pasteboard.name == .general, DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
                     await log.debug(
                         "Private pasteboard event watchdog saw an unobserved change, " +
                         "but the current pasteboard generation is excluded from system history; " +
@@ -214,21 +240,15 @@ extension ClipboardService {
     }
     
     func adjustPollInterval(success: Bool) {
-        if privatePasteboardEventMode == .eventDriven {
-            let healthInterval = currentPrivatePasteboardHealthInterval
-            guard abs(pollInterval - healthInterval) > 0.01 else { return }
-            pollInterval = healthInterval
-            if let timer = pollTimer {
-                let leeway = timerLeeway(for: healthInterval)
-                Self.asyncSchedulePollTimer(timer, on: pollQueue, interval: healthInterval, leeway: leeway)
-            }
-            return
-        }
+        guard !isSystemAsleep, let timer = pollTimer else { return }
 
         let bounds = effectivePollBounds()
 
         let oldInterval = pollInterval
         let newInterval: TimeInterval = {
+            if privatePasteboardEventMode == .eventDriven {
+                return min(bounds.max, currentPrivatePasteboardHealthInterval)
+            }
             if success {
                 return bounds.min
             }
@@ -239,10 +259,8 @@ extension ClipboardService {
         guard abs(newInterval - oldInterval) > 0.01 else { return }
         pollInterval = newInterval
 
-        if let timer = pollTimer {
-            let leeway = timerLeeway(for: newInterval)
-            Self.asyncSchedulePollTimer(timer, on: pollQueue, interval: newInterval, leeway: leeway)
-        }
+        let leeway = timerLeeway(for: newInterval)
+        Self.asyncSchedulePollTimer(timer, on: pollQueue, interval: newInterval, leeway: leeway)
     }
 
     nonisolated static func asyncSchedulePollTimer(
@@ -277,6 +295,7 @@ extension ClipboardService {
     }
 
     private func handleCommandModifierChanged(flags: NSEvent.ModifierFlags) {
+        guard pollTimer != nil, !isPaused, !isHandedOver, !isSystemAsleep else { return }
         if flags.contains(.command) {
             armCopyKeyMonitorWhileCommandIsDown()
             scheduleCopyIntentProbe(intervalsNanoseconds: Self.commandModifierProbeIntervalsNanoseconds)

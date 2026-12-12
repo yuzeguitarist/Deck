@@ -68,7 +68,8 @@ final class HotKeyManager {
     }
 
     private func handleAppLaunchHotKey(reason: PasteQueueService.TypingPasteStopReason = .deckHotKey) {
-        if PasteQueueService.shared.cancelTypingPasteIfActive(reason: reason) {
+        ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
+        if PasteQueueService.existing?.cancelTypingPasteIfActive(reason: reason) == true {
             MainWindowController.shared.setPresented(true, animated: true)
             return
         }
@@ -76,7 +77,7 @@ final class HotKeyManager {
     }
 
     private func handleAIChatHotKey() {
-        if PasteQueueService.shared.cancelTypingPasteIfActive(reason: .deckHotKey) {
+        if PasteQueueService.existing?.cancelTypingPasteIfActive(reason: .deckHotKey) == true {
             AIChatWindowController.shared.show()
             return
         }
@@ -483,19 +484,17 @@ final class HotKeyManager {
     private func startModifierTap() {
         guard modifierEventTap == nil else { return }
 
-        // keyDown / mouseDown only interrupt double-tap detection: with combos like Cmd+[ / Cmd+]
-        // (Finder/Safari back/forward, mouse side-button macros), the Cmd press would otherwise count as a double-tap (#193).
-        let eventMask = (1 << CGEventType.flagsChanged.rawValue)
-            | (1 << CGEventType.keyDown.rawValue)
-            | (1 << CGEventType.leftMouseDown.rawValue)
-            | (1 << CGEventType.rightMouseDown.rawValue)
-            | (1 << CGEventType.otherMouseDown.rawValue)
+        // Subscribe ONLY to .flagsChanged with .listenOnly so ordinary typing and mouse clicks
+        // never wake Deck in WindowServer's synchronous input path. Intervening key/mouse
+        // events (e.g. Cmd+[, side-button macros, #193) are detected via CGEventSource idle
+        // timestamps between tap 1 and tap 2 with zero extra wakeups.
+        let eventMask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: CGEventMask(eventMask),
+            options: .listenOnly,
+            eventsOfInterest: eventMask,
             callback: { proxy, type, event, refcon in
                 guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
                 let manager = Unmanaged<HotKeyManager>.fromOpaque(refcon).takeUnretainedValue()
@@ -513,6 +512,17 @@ final class HotKeyManager {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
         CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private static func hadInterveningInput(within elapsed: TimeInterval) -> Bool {
+        // Check whether any non-modifier key or mouse button was pressed strictly after tap 1.
+        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        for eventType in types {
+            if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: eventType) < elapsed {
+                return true
+            }
+        }
+        return false
     }
 
     private func stopModifierTap() {
@@ -571,8 +581,13 @@ final class HotKeyManager {
                 let otherModifiers = flags.intersection([.maskCommand, .maskControl, .maskShift])
                 if optionPressedFromUp, otherModifiers.isEmpty, !isInOptionCooldown {
                     let now = Date()
-                    if let last = lastOptionTapTime, now.timeIntervalSince(last) < modifierTapThreshold {
-                        optionTapCount += 1
+                    if let last = lastOptionTapTime {
+                        let elapsed = now.timeIntervalSince(last)
+                        if elapsed < modifierTapThreshold && !Self.hadInterveningInput(within: elapsed) {
+                            optionTapCount += 1
+                        } else {
+                            optionTapCount = 1
+                        }
                     } else {
                         optionTapCount = 1
                     }
@@ -597,8 +612,13 @@ final class HotKeyManager {
                 let otherModifiers = flags.intersection([.maskAlternate, .maskControl, .maskShift])
                 if commandPressedFromUp, otherModifiers.isEmpty, !isInCommandCooldown {
                     let now = Date()
-                    if let last = lastCommandTapTime, now.timeIntervalSince(last) < modifierTapThreshold {
-                        commandTapCount += 1
+                    if let last = lastCommandTapTime {
+                        let elapsed = now.timeIntervalSince(last)
+                        if elapsed < modifierTapThreshold && !Self.hadInterveningInput(within: elapsed) {
+                            commandTapCount += 1
+                        } else {
+                            commandTapCount = 1
+                        }
                     } else {
                         commandTapCount = 1
                     }

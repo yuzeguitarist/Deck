@@ -24,7 +24,9 @@ extension HistoryListView {
         isPreviewOpen = false
         showPreviewId = nil
         cancelPreviewUpdateTask()
-        PreviewWindowController.shared.hide()
+        if PreviewWindowController.isInitialized {
+            PreviewWindowController.shared.hide()
+        }
     }
 
     func cancelPreviewUpdateTask() {

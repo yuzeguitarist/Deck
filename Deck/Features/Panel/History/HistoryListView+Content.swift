@@ -147,51 +147,17 @@ extension HistoryListView {
     var verticalBottomToolbarBackground: some View {
         let toolbarTop = verticalBottomToolbarStartLocation
 
+        // Single material pass + matching scrim gradient replaces 3 stacked live blur layers.
         return ZStack {
-            Rectangle()
-                .fill(.regularMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .black.opacity(0.012), location: toolbarTop * 0.22),
-                            .init(color: .black.opacity(0.06), location: toolbarTop * 0.58),
-                            .init(color: .black.opacity(0.22), location: toolbarTop),
-                            .init(color: .black.opacity(0.58), location: min(0.86, toolbarTop + 0.22)),
-                            .init(color: .black.opacity(0.82), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
-            Rectangle()
-                .fill(.thickMaterial)
-                .mask {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: toolbarTop * 0.34),
-                            .init(color: .black.opacity(0.05), location: toolbarTop * 0.72),
-                            .init(color: .black.opacity(0.22), location: toolbarTop + 0.02),
-                            .init(color: .black.opacity(0.64), location: min(0.88, toolbarTop + 0.24)),
-                            .init(color: .black.opacity(0.96), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-
             Rectangle()
                 .fill(.ultraThickMaterial)
                 .mask {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: toolbarTop * 0.68),
-                            .init(color: .black.opacity(0.06), location: toolbarTop * 0.92),
-                            .init(color: .black.opacity(0.22), location: toolbarTop + 0.08),
-                            .init(color: .black.opacity(0.62), location: min(0.9, toolbarTop + 0.26)),
+                            .init(color: .black.opacity(0.08), location: toolbarTop * 0.65),
+                            .init(color: .black.opacity(0.36), location: toolbarTop),
+                            .init(color: .black.opacity(0.78), location: min(0.88, toolbarTop + 0.24)),
                             .init(color: .black, location: 1.0)
                         ],
                         startPoint: .top,
@@ -205,10 +171,10 @@ extension HistoryListView {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: toolbarTop * 0.76),
-                            .init(color: .black.opacity(0.08), location: toolbarTop + 0.04),
-                            .init(color: .black.opacity(0.3), location: toolbarTop + 0.16),
-                            .init(color: .black.opacity(0.66), location: min(0.9, toolbarTop + 0.3)),
+                            .init(color: .clear, location: toolbarTop * 0.72),
+                            .init(color: .black.opacity(0.12), location: toolbarTop + 0.04),
+                            .init(color: .black.opacity(0.40), location: toolbarTop + 0.16),
+                            .init(color: .black.opacity(0.72), location: min(0.9, toolbarTop + 0.3)),
                             .init(color: .black, location: 1.0)
                         ],
                         startPoint: .top,

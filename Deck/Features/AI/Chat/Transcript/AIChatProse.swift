@@ -20,7 +20,7 @@ final class AIChatProse {
         guard let view else { return }
         // A line break stands between two pieces.
         let start = pieces[..<kept].reduce(max(0, kept - 1)) { $0 + $1.length }
-        view.replaceText(from: start, with: Self.joined(pieces[kept...], after: kept > 0 ? pieces[kept - 1] : nil))
+        view.replaceProseText(from: start, with: Self.joined(pieces[kept...], after: kept > 0 ? pieces[kept - 1] : nil))
     }
 
     var text: NSAttributedString { Self.joined(pieces[...]) }
@@ -50,24 +50,51 @@ final class AIChatProse {
 final class AIChatProseTextView: AIChatTextView {
     fileprivate var prose: AIChatProse?
     private var isSettingColumn = false
+    private var cachedFitWidth: CGFloat = -1
+    private var cachedFitVersion: UInt64 = .max
+    private var cachedFitLineLimit: Int = -1
+    private var cachedFitSize: CGSize = .zero
     /// Lines shown at most; 0 shows all.
     var lineLimit = 0 {
         didSet {
             guard lineLimit != oldValue else { return }
+            cachedFitLineLimit = -1
             textContainer?.maximumNumberOfLines = lineLimit
             textContainer?.lineBreakMode = lineLimit > 0 ? .byTruncatingTail : .byWordWrapping
             invalidateIntrinsicContentSize()
         }
     }
 
+    /// Replaces prose text and skips SwiftUI intrinsic-size invalidation when wrapped dimensions are unchanged.
+    func replaceProseText(from start: Int, with text: NSAttributedString) {
+        let hadKnownFit = cachedFitWidth > 0 && cachedFitLineLimit == lineLimit
+        let previousSize = cachedFitSize
+        let width = cachedFitWidth
+        guard replaceText(from: start, with: text, invalidateSize: !hadKnownFit) != nil else { return }
+        if hadKnownFit {
+            let nextSize = size(fitting: width)
+            if nextSize != previousSize {
+                invalidateIntrinsicContentSize()
+            }
+        }
+    }
+
     func size(fitting width: CGFloat) -> CGSize {
+        if cachedFitWidth == width && cachedFitVersion == textMutationVersion && cachedFitLineLimit == lineLimit {
+            return cachedFitSize
+        }
         guard let layoutManager, let textContainer else { return .zero }
         setColumn(width)
         layoutManager.ensureLayout(for: textContainer)
         let used = layoutManager.usedRect(for: textContainer)
         // It may have been asked only, and stay as wide as it is.
         if width != frame.width { needsLayout = true }
-        return CGSize(width: ceil(used.width), height: ceil(used.maxY))
+        let result = CGSize(width: ceil(used.width), height: ceil(used.maxY))
+        cachedFitWidth = width
+        cachedFitVersion = textMutationVersion
+        cachedFitLineLimit = lineLimit
+        cachedFitSize = result
+        return result
     }
 
     /// Lines are as long as asked for, which is not how wide the view is until it was told so.

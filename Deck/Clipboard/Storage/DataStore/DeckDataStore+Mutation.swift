@@ -231,12 +231,13 @@ extension DeckDataStore {
         }
 
         // Insert the item and then run actions that require a persisted id
+        let ruleCompletion: ((ClipboardItem) -> Void)? = actions.isEmpty ? nil : { savedItem in
+            guard let id = savedItem.id, id > 0 else { return }
+            SmartRuleService.shared.applyActions(actions, to: savedItem)
+        }
         insertItem(
             workingItem,
-            completion: { savedItem in
-                guard let id = savedItem.id, id > 0 else { return }
-                SmartRuleService.shared.applyActions(actions, to: savedItem)
-            },
+            completion: ruleCompletion,
             shouldScheduleSemanticEmbedding: shouldScheduleSemanticEmbedding
         )
     }
@@ -283,15 +284,21 @@ extension DeckDataStore {
                 return
             }
 
-            let browsingFilteredHistory = isBrowsingFilteredHistory
-            let publishesLive = isPanelVisibleOrPresenting && !browsingFilteredHistory
+            // Short-circuit before touching DeckViewModel.shared while the panel is closed.
+            let panelVisibleOrPresenting = isPanelVisibleOrPresenting
+            let browsingFilteredHistory = panelVisibleOrPresenting && isBrowsingFilteredHistory
+            let publishesLive = panelVisibleOrPresenting && !browsingFilteredHistory
             if publishesLive {
                 applyLiveInsert(savedItem)
             } else {
-                updateRecentItemsCache(with: savedItem)
+                if !recentItemsCache.isEmpty {
+                    updateRecentItemsCache(with: savedItem)
+                }
                 if browsingFilteredHistory { recordPresentationLiveInsert(savedItem) }
             }
-            scheduleCaptureCountRefresh(storageGeneration: storageGeneration)
+            if panelVisibleOrPresenting {
+                scheduleCaptureCountRefresh(storageGeneration: storageGeneration)
+            }
 
             if isImage {
                 OCRService.shared.processImageItem(savedItem)
@@ -382,19 +389,51 @@ extension DeckDataStore {
     /// Deletes several items and takes them out of the list in one step.
     func deleteItems(_ deleted: [ClipboardItem]) {
         Task {
-            var attachments: [(DeckSQLManager.DeletionResult, ClipboardItem?)] = []
-            var ids: [Int64] = []
-            for item in deleted {
-                guard let id = item.id, let result = await sqlManager.delete(id: id) else { continue }
-                ids.append(id)
-                attachments.append((result, item.pasteboardType == .fileURL ? item : nil))
+            let candidates = deleted.compactMap { item -> (id: Int64, lanItem: ClipboardItem?)? in
+                guard let id = item.id else { return nil }
+                return (id, item.pasteboardType == .fileURL ? item : nil)
             }
+            guard !candidates.isEmpty else { return }
+
+            var attachments: [DeckSQLManager.DeletionResult] = []
+            var deletedIds: [Int64] = []
+            deletedIds.reserveCapacity(candidates.count)
+            var lanItems: [ClipboardItem] = []
+
+            for chunk in candidates.chunked(into: 900) {
+                let chunkIds = chunk.map(\.id)
+                guard let result = await sqlManager.delete(filter: chunkIds.contains(Col.id)) else { continue }
+                deletedIds.append(contentsOf: chunkIds)
+                attachments.append(result)
+                for entry in chunk {
+                    if let lanItem = entry.lanItem {
+                        lanItems.append(lanItem)
+                    }
+                }
+            }
+            guard !deletedIds.isEmpty else { return }
+
             applyHistoryCount(await readHistoryCount())
             lastChangeType = .update
-            let removed = Set(ids)
+            let removed = Set(deletedIds)
             items.removeAll { $0.id.map(removed.contains) ?? false }
-            ids.forEach(removeFromLoadedItems)
-            for (result, lanItem) in attachments { await removeDeletedAttachments(result, lanItem: lanItem) }
+            searchResultsCache.removeAll { $0.id.map(removed.contains) ?? false }
+            searchResultOrder.removeAll { removed.contains($0) }
+            for id in deletedIds {
+                searchTitleOverrides[id] = nil
+                searchTextOverrides[id] = nil
+            }
+            for result in attachments {
+                await removeDeletedAttachments(result)
+            }
+            for lanItem in lanItems {
+                let paths = lanItem.normalizedFilePaths
+                if !paths.isEmpty {
+                    await Task.detached(priority: .utility) {
+                        LANReceivedCleanup.removeArtifactsForDeletedClipboardItem(paths: paths)
+                    }.value
+                }
+            }
         }
     }
 

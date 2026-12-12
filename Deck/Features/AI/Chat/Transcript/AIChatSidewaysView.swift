@@ -16,6 +16,7 @@ final class AIChatSidewaysView<Text: AIChatWideText>: NSScrollView {
     private var content = CGSize.zero
     private var isSideways = false
     private let fade = CAGradientLayer()
+    private var lastFadeState: (left: Bool, right: Bool, width: CGFloat)?
 
     /// What a text without room below it gets for the scroll bar.
     private static var barRoom: CGFloat { 6 }
@@ -37,6 +38,8 @@ final class AIChatSidewaysView<Text: AIChatWideText>: NSScrollView {
         verticalScrollElasticity = .none
         documentView = textView
         wantsLayer = true
+        layer?.drawsAsynchronously = false
+        layer?.contentsFormat = .RGBA8Uint
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
     }
@@ -63,6 +66,10 @@ final class AIChatSidewaysView<Text: AIChatWideText>: NSScrollView {
         super.layout()
         let frame = NSRect(x: 0, y: 0, width: max(content.width, contentView.bounds.width), height: content.height)
         if textView.frame != frame { textView.frame = frame }
+        if textView.visibleRect.height > 0.5 {
+            textView.needsDisplay = true
+            textView.layer?.setNeedsDisplay()
+        }
         updateFade()
     }
 
@@ -74,14 +81,20 @@ final class AIChatSidewaysView<Text: AIChatWideText>: NSScrollView {
     /// A line that goes on beyond an edge runs out there, so that it does not look as if it ended.
     private func updateFade() {
         let visible = contentView.bounds
-        let goesOn = (left: visible.minX > 1, right: textView.frame.width - visible.maxX > 1)
+        let left = visible.minX > 1
+        let right = textView.frame.width - visible.maxX > 1
+        let width = bounds.width
+        if let prev = lastFadeState, prev.left == left, prev.right == right, abs(prev.width - width) < 0.5 {
+            return
+        }
+        lastFadeState = (left, right, width)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if goesOn.left || goesOn.right, bounds.width > 0 {
-            let width = min(28 / bounds.width, 0.5)
+        if left || right, width > 0 {
+            let edge = min(28 / width, 0.5)
             fade.frame = bounds
-            fade.locations = [0, width as NSNumber, 1 - width as NSNumber, 1]
-            fade.colors = [goesOn.left ? 0 : 1, 1, 1, goesOn.right ? 0 : 1].map { CGColor(gray: 0, alpha: $0) }
+            fade.locations = [0, edge as NSNumber, 1 - edge as NSNumber, 1]
+            fade.colors = [left ? 0 : 1, 1, 1, right ? 0 : 1].map { CGColor(gray: 0, alpha: $0) }
             layer?.mask = fade
         } else {
             layer?.mask = nil

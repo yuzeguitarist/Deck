@@ -17,7 +17,7 @@ extension DeckSQLManager {
             Col.type,
             Col.itemType,
             listModeProjectedDataExpr,
-            Col.previewData,
+            Col.previewDataLength,
             Col.ts,
             Col.appPath,
             Col.appName,
@@ -40,6 +40,10 @@ extension DeckSQLManager {
 
         var olderRows: SQLite.Expression<Bool> {
             SQLite.Expression<Bool>("(timestamp, id) < (?, ?)", [timestamp, id])
+        }
+
+        var newerRows: SQLite.Expression<Bool> {
+            SQLite.Expression<Bool>("(timestamp, id) > (?, ?)", [timestamp, id])
         }
     }
 
@@ -140,9 +144,8 @@ extension DeckSQLManager {
         return await withReadDBAsync { db, table in
             var query = self.listModeBaseQuery(table: table)
             if let f = filter { query = query.filter(f) }
-            let cursorFilter = (Col.ts > cursor.timestamp) || (Col.ts == cursor.timestamp && Col.id > cursor.id)
             query = query
-                .filter(cursorFilter)
+                .filter(cursor.newerRows)
                 .order(Col.ts.asc, Col.id.asc)
                 .limit(safeLimit)
             return Array(try db.prepare(query))

@@ -5,7 +5,26 @@ import Foundation
 @preconcurrency import SQLite
 import CryptoKit
 
-extension DeckSQLManager {
+extension DeckSQLManager: ClipboardItemStorageHost {
+    nonisolated func currentItemStorageBinding() -> ClipboardStorageBinding {
+        dbPathLock.withLock {
+            if let existing = cachedStorageBinding,
+               existing.dbPath == currentDBPath,
+               existing.snapshotGeneration == snapshotSearchGeneration,
+               existing.storageGeneration == storageGeneration {
+                return existing
+            }
+            let binding = ClipboardStorageBinding(
+                host: self,
+                dbPath: currentDBPath,
+                snapshotGeneration: snapshotSearchGeneration,
+                storageGeneration: storageGeneration
+            )
+            cachedStorageBinding = binding
+            return binding
+        }
+    }
+
     // Validate the same fields before recording search order as when building a list item.
     // Keep the preview as a SQLite blob until the row is actually displayed.
     nonisolated struct ClipboardRowFields: Sendable {
@@ -15,6 +34,7 @@ extension DeckSQLManager {
         let appName: String
         let appPath: String
         let preview: Blob?
+        let previewLength: Int
         let searchText: String
         let length: Int
         let tagId: Int
@@ -28,7 +48,14 @@ extension DeckSQLManager {
             id = try row.get(Col.id)
             appName = try row.get(Col.appName)
             appPath = try row.get(Col.appPath)
-            preview = try row.get(SQLite.Expression<Blob?>(Col.previewData))
+            if let len = try? row.get(Col.previewDataLength) {
+                preview = nil
+                previewLength = len
+            } else {
+                let rawPreview = try row.get(Col.previewDataBlob)
+                preview = rawPreview
+                previewLength = rawPreview?.bytes.count ?? 0
+            }
             searchText = try row.get(Col.searchText)
             length = try row.get(Col.length)
             tagId = try row.get(Col.tagId)
@@ -67,11 +94,22 @@ extension DeckSQLManager {
             let fields = try ClipboardRowFields(row)
             let pasteboardType = PasteboardType(fields.type)
             let rawData: Data
-            do {
-                rawData = try row.get(Col.data)
-            } catch {
-                // List mode selects listModeProjectedDataExpr (CASE ... AS data)
-                rawData = (try? row.get(listModeProjectedDataExpr)) ?? Data()
+            if loadFullData {
+                if let data = try? row.get(Col.data) {
+                    rawData = data
+                } else if let blob = try? row.get(Self.listModeProjectedDataBlobExpr), !blob.bytes.isEmpty {
+                    rawData = Data(blob.bytes)
+                } else {
+                    rawData = Data()
+                }
+            } else {
+                // List mode selects listModeProjectedDataExpr (CASE ... AS data). Read it first
+                // to avoid throwing/catching QueryError.noSuchColumn on every single list row.
+                if let blob = try? row.get(Self.listModeProjectedDataBlobExpr) {
+                    rawData = blob.bytes.isEmpty ? Data() : Data(blob.bytes)
+                } else {
+                    rawData = (try? row.get(Col.data)) ?? Data()
+                }
             }
             let rawCustomTitle = (try? row.get(Col.customTitle)) ?? nil
             let rawSourceAnchor = (try? row.get(Col.sourceAnchor)) ?? nil
@@ -111,51 +149,40 @@ extension DeckSQLManager {
             // File URL payloads are typically small (newline-separated paths), but keep a higher
             // ceiling to avoid breaking paste for multi-select file copies.
             let maxInlineBytesForFile: Int = 256 * 1024
-            // If an image has no preview (e.g. very small images), keep a slightly larger inline
-            // budget so the UI can still render a thumbnail without fetching.
-            let maxInlineBytesForImageWithoutPreview: Int = 256 * 1024
 
             let itemType = ClipItemType(rawValue: fields.itemType)
-            // With list-query data projection (large content returns X''), rawData is empty but content_length is still the original length.
-            // Without special handling this would be misread as dataIsFull=true and block lazy loading of the real data.
+            let hasStoredPreview = fields.previewLength > 0
+            // With list-query data projection (large content and non-fileURL images return X''),
+            // rawData is empty while content_length holds the original length.
             let projectedEmptyData = (!loadFullData && blobPath == nil && rawData.isEmpty && length > 0)
 
             if blobPath != nil {
                 dataIsFull = false
-                inlineData = previewData ?? Data()
+                inlineData = Data()
             } else if loadFullData {
                 inlineData = decodeData(rawData)
                 dataIsFull = true
+            } else if itemType == .image && pasteboardType != .fileURL {
+                // Metadata-only sliding window: never retain image bytes or previewData inline on list rows.
+                // Visible cards hydrate on demand via `readPreviewData(forItemId:)` / `fetchHistoryImageData`.
+                inlineData = Data()
+                dataIsFull = false
             } else if projectedEmptyData {
-                // List-mode query projected `data` to an empty blob to avoid loading large payloads.
-                // Keep preview for images; otherwise keep empty and rely on lazy-load when needed.
-                if itemType == .image, let preview = previewData, !preview.isEmpty {
-                    if pasteboardType == .fileURL {
-                        // `public.file-url` data must be the URL string; a thumbnail cannot stand in or filePaths parsing fails (blank panel, cannot paste).
-                        inlineData = decodeData(rawData)
-                        dataIsFull = !rawData.isEmpty
-                    } else {
-                        inlineData = preview
-                        dataIsFull = false
-                    }
+                if itemType == .image && pasteboardType == .fileURL {
+                    inlineData = decodeData(rawData)
+                    dataIsFull = !rawData.isEmpty
                 } else {
                     inlineData = Data()
                     dataIsFull = false
                 }
-            } else if itemType == .image, let preview = previewData, !preview.isEmpty {
-                // Image list mode: keep only the thumbnail inline, but fileURL still uses the path string as data; the thumbnail goes only via previewData.
-                if pasteboardType == .fileURL {
-                    inlineData = decodeData(rawData)
-                    dataIsFull = true
-                } else {
-                    inlineData = preview
-                    dataIsFull = false
-                }
+            } else if itemType == .image && pasteboardType == .fileURL {
+                inlineData = decodeData(rawData)
+                dataIsFull = true
             } else {
-                // Non-image list mode: inline only very small payloads; otherwise lazy-load.
+                // Non-image list mode: inline only small payloads; otherwise lazy-load.
                 let maxInlineBytes = (itemType == .file) ? maxInlineBytesForFile : maxInlineBytesForNonImage
 
-                if rawData.count <= maxInlineBytes || (itemType == .image && rawData.count <= maxInlineBytesForImageWithoutPreview) {
+                if rawData.count <= maxInlineBytes {
                     inlineData = decodeData(rawData)
                     dataIsFull = true
                 } else {
@@ -163,6 +190,7 @@ extension DeckSQLManager {
                     dataIsFull = false
                 }
             }
+            _ = hasStoredPreview
             // A different byte count proves the payload cannot share the full search text.
             // File URLs and rows needing type inference keep the existing item-based preparation.
             let preparedText: Bool
@@ -181,14 +209,22 @@ extension DeckSQLManager {
             }
             let listText = textSample.flatMap { inlineData.count == $0.head.utf8.count ? nil : $0.head } ?? searchText
 
-            let representations = ((try? row.get(Col.clipboardRepresentations)) ?? nil).map(decodeData)
+            let representations: Data?
+            let hasRepresentations: Bool
+            if !loadFullData, let hasReps = try? row.get(Col.hasClipboardRepresentations) {
+                representations = nil
+                hasRepresentations = hasReps
+            } else {
+                representations = ((try? row.get(Col.clipboardRepresentations)) ?? nil).map(decodeData)
+                hasRepresentations = representations == nil && (try? row.get(Col.hasClipboardRepresentations)) == true
+            }
             return DecodedClipboardRow(
                 fields: fields, pasteboardType: pasteboardType, itemType: itemType,
                 data: inlineData, dataIsFull: dataIsFull, previewData: previewData,
                 searchText: listText, textSample: textSample, preparedText: preparedText,
                 appName: decodeString(fields.appName), customTitle: rawCustomTitle.map(decodeString),
                 sourceAnchor: rawSourceAnchor.map(decodeString), representations: representations,
-                hasRepresentations: representations == nil && (try? row.get(Col.hasClipboardRepresentations)) == true,
+                hasRepresentations: hasRepresentations,
                 isTemporary: isTemporary, receivedFromLAN: receivedFromLAN,
                 shouldDecrypt: shouldDecrypt, storedIsEncrypted: storedIsEncrypted
             )
@@ -226,6 +262,7 @@ extension DeckSQLManager {
             pasteboardType: decoded.pasteboardType,
             data: fullBlob ?? decoded.data,
             previewData: decoded.previewData,
+            hasStoredPreviewData: fields.previewLength > 0,
             timestamp: timestamp,
             appPath: fields.appPath,
             appName: decoded.appName,
@@ -243,15 +280,24 @@ extension DeckSQLManager {
             itemType: decoded.itemType,
             representationData: decoded.representations
         )
-        if !loadFullData, item.itemType == .image, item.pasteboardType != .fileURL,
-           decoded.storedIsEncrypted == false, !shouldDecrypt,
-           let previewData = decoded.previewData, !previewData.isEmpty, previewData.count <= 256 * 1024 {
-            item.plaintextPreviewStorageGeneration = currentStorageGeneration
-        }
-        if decoded.representations == nil, decoded.hasRepresentations {
-            item.setDeferredRepresentationDataLoader { [weak self] in
-                self?.fetchRepresentations(for: id)
-            }
+        let hasPlaintextPreviewGen = !loadFullData
+            && item.itemType == .image
+            && item.pasteboardType != .fileURL
+            && decoded.storedIsEncrypted == false
+            && !shouldDecrypt
+            && fields.previewLength > 0
+            && fields.previewLength <= 256 * 1024
+        let hasDeferredReps = decoded.representations == nil && decoded.hasRepresentations
+        let hasDeferredFull = !dataIsFull && blobPath == nil
+        if fields.previewLength > 0 || hasPlaintextPreviewGen || hasDeferredReps || hasDeferredFull {
+            item.attachStorageBinding(
+                currentItemStorageBinding(),
+                hasPreview: fields.previewLength > 0,
+                hasPlaintextPreviewGeneration: hasPlaintextPreviewGen,
+                hasDeferredRepresentations: hasDeferredReps,
+                hasDeferredFullData: hasDeferredFull,
+                isEncrypted: shouldDecrypt
+            )
         }
 
         let textInput = loadFullData || decoded.preparedText ? nil : item.deferredTextInput()
@@ -267,19 +313,6 @@ extension DeckSQLManager {
                     prepareListText(item, textInput, loadText)
                 } else if let sample = ClipboardItem.prepareDeferredText(textInput) {
                     item.installDeferredText(sample, loader: loadText)
-                }
-            }
-        }
-
-        if !dataIsFull, blobPath == nil {
-            item.setDeferredDataLoader { [weak self] in
-                self?.fetchData(for: id, isEncrypted: shouldDecrypt)
-            }
-            if decoded.itemType == .image {
-                let storage = dbPathLock.withLock { (path: currentDBPath, generation: snapshotSearchGeneration) }
-                item.setHistoryImageDataLoader { [weak self] in
-                    await self?.fetchHistoryImageData(for: id, uniqueId: resolvedUniqueId, timestamp: timestamp,
-                                                      path: storage.path, generation: storage.generation)
                 }
             }
         }
@@ -333,8 +366,10 @@ extension DeckSQLManager {
         // Avoid a scheduling hop when the presentation payload is small.
         let inlineLimit = 64 * 1024
         guard (try? row.get(Col.type)) != PasteboardType.fileURL.rawValue,
-              let data = try? row.get(SQLite.Expression<Blob>(listModeProjectedDataExpr)) else { return false }
-        let previewBytes = (try? row.get(SQLite.Expression<Blob?>(Col.previewData)))?.bytes.count ?? 0
+              let data = try? row.get(Self.listModeProjectedDataBlobExpr) else { return false }
+        let previewBytes = (try? row.get(Col.previewDataLength))
+            ?? (try? row.get(Col.previewDataBlob))?.bytes.count
+            ?? 0
         let archiveBytes = (try? row.get(SQLite.Expression<Blob?>(Col.clipboardRepresentations)))?.bytes.count ?? 0
         let binaryBytes = data.bytes.count + previewBytes + archiveBytes
         guard binaryBytes <= inlineLimit else { return false }

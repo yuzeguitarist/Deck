@@ -101,9 +101,31 @@ extension ClipboardItem {
         guard let content = content else { return nil }
 
         var previewData: Data?
-        var attributedString = NSAttributedString()
+        var length = content.count
+        var searchText = ""
 
-        if resolvedType.isText() {
+        if resolvedType == .string {
+            // Fast path for plain UTF-8 text: avoid ObjC NSAttributedString creation,
+            // attribute dictionaries, and UTF-8 re-encoding on every clipboard copy.
+            let decodedText = String(data: content, encoding: .utf8) ?? ""
+            let trimmedText = Self.normalizedPlainText(decodedText)
+            guard !trimmedText.isEmpty else { return nil }
+
+            let utf16Length = decodedText.utf16.count
+            length = utf16Length
+            searchText = decodedText
+            if utf16Length > 250 {
+                let utf16End = decodedText.utf16.index(decodedText.utf16.startIndex, offsetBy: 250)
+                if let scalarEnd = utf16End.samePosition(in: decodedText.unicodeScalars) {
+                    previewData = Data(decodedText[..<scalarEnd].utf8)
+                } else {
+                    previewData = (decodedText as NSString).substring(to: 250).data(using: .utf8)
+                }
+            } else {
+                previewData = content
+            }
+        } else if resolvedType.isText() {
+            let attributedString: NSAttributedString
             if (resolvedType == .rtf || resolvedType == .rtfd || resolvedType == .flatRTFD),
                hasPlainTextCandidate {
                 attributedString = NSAttributedString(string: plainTextCandidate ?? "")
@@ -139,17 +161,10 @@ extension ClipboardItem {
                     : attributedString
                 previewData = previewAttr.toData(with: resolvedType)
             }
-        }
-
-        let length = resolvedType.isText() ? attributedString.length : content.count
-
-        let searchText: String
-        if resolvedType.isText() {
+            length = attributedString.length
             searchText = attributedString.string
         } else if resolvedType.isFile() {
             searchText = Self.searchTextForFilePaths(filePaths)
-        } else {
-            searchText = ""
         }
 
         return ParsedPayload(

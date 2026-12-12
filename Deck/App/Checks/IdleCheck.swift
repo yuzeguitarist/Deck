@@ -59,13 +59,17 @@ enum IdleCheck {
     }
 
     private static func settings() async throws {
+        try await openAndCloseSettings()
+        // Wait for the window's deferred content/window teardown before measuring what remains.
+        try await Task.sleep(for: .seconds(5))
+        try await rest("settings")
+    }
+
+    private static func openAndCloseSettings() async throws {
         guard let window = SettingsWindowController.shared.window else { throw Failure(description: "settings window missing") }
         SettingsWindowCheck.showBehindDesktop(window)
         try await rest("settings, open", isOver: false)
         window.close()
-        // The content is released five seconds after the window closed.
-        try await Task.sleep(for: .seconds(5))
-        try await rest("settings")
     }
 
     /// Waits until what was begun is done, and measures what is left.

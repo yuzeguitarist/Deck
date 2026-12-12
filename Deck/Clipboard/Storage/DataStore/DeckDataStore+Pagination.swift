@@ -119,6 +119,10 @@ extension DeckDataStore {
             }
 
             items.append(contentsOf: newItems)
+            if items.count > Const.pageSize * 2 {
+                let keepStart = max(0, items.count - Const.pageSize * 2)
+                evictOffWindowPayloads(keeping: keepStart..<items.count, padding: 0)
+            }
             hasMoreData = fetchedCount == Const.pageSize
             lastChangeType = .loadMore
         }

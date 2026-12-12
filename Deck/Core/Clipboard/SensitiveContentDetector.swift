@@ -42,6 +42,80 @@ nonisolated enum SensitiveContentDetector {
     /// Covers Visa (`4`), Mastercard (`51–55`, `2221–2720`), AmEx (`34`, `37`), UnionPay (`62`),
     /// Discover (`6011`, `644–649`, `65`), and JCB (`3528–3589`).
     static func isBankCardNumber(_ text: String) -> Bool {
+        // Zero-allocation contiguous UTF-8 fast path: bank card numbers consist solely of
+        // ASCII whitespace, digits '0'..'9', space ' ', and hyphen '-'.
+        let fast: Bool? = text.utf8.withContiguousStorageIfAvailable { bytes -> Bool? in
+            guard let base = bytes.baseAddress else { return false }
+            let count = bytes.count
+            var start = 0
+            var end = count
+            while start < end {
+                let b = base[start]
+                if b == 32 || (b >= 9 && b <= 13) { start &+= 1 }
+                else if b >= 0x80 { return nil } // Unicode whitespace edge case
+                else { break }
+            }
+            while end > start {
+                let b = base[end &- 1]
+                if b == 32 || (b >= 9 && b <= 13) { end &-= 1 }
+                else if b >= 0x80 { return nil }
+                else { break }
+            }
+            let span = end &- start
+            guard span > 0, span <= 64 else { return false }
+            var digits: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+                         UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) =
+                (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            var digitCount = 0
+            return withUnsafeMutableBytes(of: &digits) { raw -> Bool in
+                let dst = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                var i = start
+                while i < end {
+                    let b = base[i]
+                    if b >= 48 && b <= 57 {
+                        if digitCount >= 19 { return false }
+                        dst[digitCount] = b &- 48
+                        digitCount &+= 1
+                    } else if b == 32 || b == 45 {
+                        // space or hyphen separator
+                    } else {
+                        return false
+                    }
+                    i &+= 1
+                }
+                guard digitCount >= 13 else { return false }
+                let p1 = Int(dst[0])
+                let p2 = p1 * 10 + Int(dst[1])
+                let p3 = p2 * 10 + Int(dst[2])
+                let p4 = p3 * 10 + Int(dst[3])
+                let validIIN = (p1 == 4)
+                    || (p2 >= 51 && p2 <= 55)
+                    || (p4 >= 2221 && p4 <= 2720)
+                    || p2 == 34 || p2 == 37
+                    || p2 == 62
+                    || p4 == 6011 || p2 == 65
+                    || (p3 >= 644 && p3 <= 649)
+                    || (p4 >= 3528 && p4 <= 3589)
+                guard validIIN else { return false }
+                var sum = 0
+                var doubleNext = false
+                var k = digitCount &- 1
+                while k >= 0 {
+                    let d = Int(dst[k])
+                    if doubleNext {
+                        let doubled = d &* 2
+                        sum &+= doubled > 9 ? doubled &- 9 : doubled
+                    } else {
+                        sum &+= d
+                    }
+                    doubleNext.toggle()
+                    k &-= 1
+                }
+                return sum % 10 == 0
+            }
+        } ?? nil
+        if let fast { return fast }
+
         let trimmed: String
         if text.isContiguousUTF8 {
             trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

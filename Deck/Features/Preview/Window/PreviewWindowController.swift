@@ -4,7 +4,16 @@ import AppKit
 import SwiftUI
 
 final class PreviewWindowController {
-    static let shared = PreviewWindowController()
+    private(set) static var isInitialized = false
+    static let shared: PreviewWindowController = {
+        isInitialized = true
+        return PreviewWindowController()
+    }()
+
+    static func releaseResourcesIfInitialized() {
+        guard isInitialized else { return }
+        shared.releaseResources()
+    }
 
     private var window: NSWindow?
     private var hostingView: NSHostingView<PreviewWindowContentWrapper>?
@@ -70,7 +79,9 @@ final class PreviewWindowController {
     func releaseResources() {
         guard window?.isVisible != true else { return }
         hide()
+        ImageTextSelection.releaseResources()
         window?.contentView = nil
+        window?.close()
         hostingView = nil
         window = nil
     }
@@ -137,6 +148,8 @@ final class PreviewWindowController {
         let hosting = NSHostingView(rootView: contentWrapper)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = .clear
+        hosting.layer?.contentsFormat = .RGBA8Uint
+        hosting.layer?.drawsAsynchronously = false
         window.contentView = hosting
 
         self.hostingView = hosting

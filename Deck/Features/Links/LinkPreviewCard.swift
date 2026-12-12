@@ -52,23 +52,30 @@ struct LinkPreviewCard: View {
         }
     }
 
+    private static let durationFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.unitsStyle = .abbreviated
+        formatter.zeroFormattingBehavior = [.dropLeading]
+        return formatter
+    }()
+
+    private static let publishedDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = .current
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
     private static func detailsLine(publishedAt: Date?, duration: TimeInterval?) -> String? {
         var parts: [String] = []
-        if let duration, duration > 0 {
-            let formatter = DateComponentsFormatter()
-            formatter.allowedUnits = [.hour, .minute, .second]
-            formatter.unitsStyle = .abbreviated
-            formatter.zeroFormattingBehavior = [.dropLeading]
-            if let str = formatter.string(from: duration), !str.isEmpty {
-                parts.append(str)
-            }
+        if let duration, duration > 0,
+           let str = durationFormatter.string(from: duration), !str.isEmpty {
+            parts.append(str)
         }
         if let publishedAt {
-            let formatter = DateFormatter()
-            formatter.locale = .current
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            let str = formatter.string(from: publishedAt)
+            let str = publishedDateFormatter.string(from: publishedAt)
             if !str.isEmpty {
                 parts.append(str)
             }
@@ -82,7 +89,16 @@ struct LinkPreviewCard: View {
                 previewVisualArea(url: url)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                CodeFooterBlurOverlay()
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: previewBackgroundColor.opacity(0.65), location: 0.35),
+                        .init(color: previewBackgroundColor.opacity(0.95), location: 0.72),
+                        .init(color: previewBackgroundColor, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
                     .frame(maxWidth: .infinity)
                     .frame(height: footerOverlayHeight)
                     .allowsHitTesting(false)
@@ -136,13 +152,15 @@ struct LinkPreviewCard: View {
         if kind != .none {
             ZStack {
                 if let heroImage = heroImage {
-                    Image(nsImage: heroImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .blur(radius: 14)
-                        .opacity(0.65)
-                        .clipped()
+                    if let glow = Self.softGlowBackdrop(from: heroImage) {
+                        Image(decorative: glow, scale: 1.0)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(0.65)
+                            .clipped()
+                    }
 
                     Image(nsImage: heroImage)
                         .resizable()
@@ -201,6 +219,24 @@ struct LinkPreviewCard: View {
             .frame(height: contentHeight - 48)
             .background(previewBackgroundColor)
         }
+    }
+
+    private static func softGlowBackdrop(from image: NSImage) -> CGImage? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let side = 24
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: side,
+                  height: side,
+                  bitsPerComponent: 8,
+                  bytesPerRow: side * 4,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return ctx.makeImage()
     }
 
     private func loadContent(from url: URL) {

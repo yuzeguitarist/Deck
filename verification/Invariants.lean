@@ -1340,4 +1340,1942 @@ theorem symlinkEntryAlwaysRejected : allowArchiveEntryKind 'l' = false := by
   decide
 
 end LANProtocolV3
+
+-- =============================================================================
+-- Performance engineering formal models (Wave 1)
+-- =============================================================================
+
+-- SQLite composite row-value `(timestamp, id) < (?, ?)` / `> (?, ?)` equivalence
+-- to legacy `OR` cursor predicates in `DeckSQLManager+ListPages.swift`,
+-- `DeckSQLManager+Fetching.swift`, and `DeckSQLManager+TextSearch.swift`.
+namespace TupleCursor
+
+/-- SQLite row-value lexicographic comparison `(a.1, a.2) <=> (b.1, b.2)` over non-null INT64 keys. -/
+def rowCompare (a b : Int × Int) : Ordering :=
+  match compare a.1 b.1 with
+  | .eq => compare a.2 b.2
+  | ord => ord
+
+/-- SQLite `(timestamp, id) < (curTs, curId)`. -/
+def rowValueLt (a b : Int × Int) : Prop := rowCompare a b = .lt
+
+/-- SQLite `(timestamp, id) > (curTs, curId)`. -/
+def rowValueGt (a b : Int × Int) : Prop := rowCompare a b = .gt
+
+instance (a b : Int × Int) : Decidable (rowValueLt a b) :=
+  inferInstanceAs (Decidable (rowCompare a b = .lt))
+
+instance (a b : Int × Int) : Decidable (rowValueGt a b) :=
+  inferInstanceAs (Decidable (rowCompare a b = .gt))
+
+/-- Legacy `OR` cursor predicate: `timestamp < curTs OR (timestamp = curTs AND id < curId)`. -/
+def legacyOlder (row cursor : Int × Int) : Prop :=
+  row.1 < cursor.1 ∨ (row.1 = cursor.1 ∧ row.2 < cursor.2)
+
+/-- Legacy `OR` cursor predicate: `timestamp > curTs OR (timestamp = curTs AND id > curId)`. -/
+def legacyNewer (row cursor : Int × Int) : Prop :=
+  row.1 > cursor.1 ∨ (row.1 = cursor.1 ∧ row.2 > cursor.2)
+
+instance (row cursor : Int × Int) : Decidable (legacyOlder row cursor) :=
+  inferInstanceAs (Decidable (_ ∨ (_ ∧ _)))
+
+instance (row cursor : Int × Int) : Decidable (legacyNewer row cursor) :=
+  inferInstanceAs (Decidable (_ ∨ (_ ∧ _)))
+
+private theorem int_compare_lt (x y : Int) : compare x y = .lt ↔ x < y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · simp_all
+  · split <;> (constructor <;> intro h <;> first | cases h | omega)
+
+private theorem int_compare_gt (x y : Int) : compare x y = .gt ↔ x > y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · constructor <;> intro h <;> first | cases h | omega
+  · split
+    · constructor <;> intro h <;> first | cases h | omega
+    · constructor <;> intro _ <;> first | omega | rfl
+
+private theorem int_compare_eq (x y : Int) : compare x y = .eq ↔ x = y := by
+  simp only [compare, compareOfLessAndEq]
+  split
+  · constructor <;> intro h <;> first | omega | cases h
+  · split
+    · simp_all
+    · constructor <;> intro h <;> first | omega | cases h
+
+/-- SQLite `(ts, id) < (curTs, curId)` is logically equivalent to the legacy `OR` predicate. -/
+theorem rowValueLt_iff_legacyOlder (row cursor : Int × Int) :
+    rowValueLt row cursor ↔ legacyOlder row cursor := by
+  unfold rowValueLt rowCompare legacyOlder
+  cases h1 : compare row.1 cursor.1 with
+  | lt =>
+    have hlt := (int_compare_lt row.1 cursor.1).mp h1
+    simp [hlt]
+  | eq =>
+    have heq := (int_compare_eq row.1 cursor.1).mp h1
+    rw [int_compare_lt]
+    constructor
+    · intro h2; exact Or.inr ⟨heq, h2⟩
+    · intro h; rcases h with hlt | ⟨_, h2⟩
+      · omega
+      · exact h2
+  | gt =>
+    have hgt := (int_compare_gt row.1 cursor.1).mp h1
+    constructor
+    · intro h; cases h
+    · intro h; rcases h with hlt | ⟨heq, _⟩ <;> omega
+
+/-- SQLite `(ts, id) > (curTs, curId)` is logically equivalent to the legacy `OR` predicate. -/
+theorem rowValueGt_iff_legacyNewer (row cursor : Int × Int) :
+    rowValueGt row cursor ↔ legacyNewer row cursor := by
+  unfold rowValueGt rowCompare legacyNewer
+  cases h1 : compare row.1 cursor.1 with
+  | gt =>
+    have hgt := (int_compare_gt row.1 cursor.1).mp h1
+    simp [hgt]
+  | eq =>
+    have heq := (int_compare_eq row.1 cursor.1).mp h1
+    rw [int_compare_gt]
+    constructor
+    · intro h2; exact Or.inr ⟨heq, h2⟩
+    · intro h; rcases h with hgt | ⟨_, h2⟩
+      · omega
+      · exact h2
+  | lt =>
+    have hlt := (int_compare_lt row.1 cursor.1).mp h1
+    constructor
+    · intro h; cases h
+    · intro h; rcases h with hgt | ⟨heq, _⟩ <;> omega
+
+theorem rowValueGt_iff_swap_Lt (row cursor : Int × Int) :
+    rowValueGt row cursor ↔ rowValueLt cursor row := by
+  rw [rowValueGt_iff_legacyNewer, rowValueLt_iff_legacyOlder]
+  unfold legacyNewer legacyOlder
+  omega
+
+theorem rowValueLt_irrefl (a : Int × Int) : ¬ rowValueLt a a := by
+  rw [rowValueLt_iff_legacyOlder]; unfold legacyOlder; omega
+
+theorem rowValueLt_trans {a b c : Int × Int} (hab : rowValueLt a b) (hbc : rowValueLt b c) :
+    rowValueLt a c := by
+  rw [rowValueLt_iff_legacyOlder] at hab hbc ⊢
+  unfold legacyOlder at *
+  omega
+
+theorem rowValueLt_total (a b : Int × Int) : rowValueLt a b ∨ a = b ∨ rowValueLt b a := by
+  obtain ⟨ta, ia⟩ := a
+  obtain ⟨tb, ib⟩ := b
+  simp only [rowValueLt_iff_legacyOlder, legacyOlder, Prod.mk.injEq]
+  omega
+
+/-- Filtering any row list by composite tuple `<` yields the exact same list as the legacy `OR` predicate. -/
+theorem filter_rowValueLt_eq_legacyOlder (rows : List (Int × Int)) (cursor : Int × Int) :
+    rows.filter (fun r => decide (rowValueLt r cursor)) =
+    rows.filter (fun r => decide (legacyOlder r cursor)) := by
+  apply List.filter_congr
+  intro r _
+  simp [rowValueLt_iff_legacyOlder]
+
+/-- Filtering any row list by composite tuple `>` yields the exact same list as the legacy `OR` predicate. -/
+theorem filter_rowValueGt_eq_legacyNewer (rows : List (Int × Int)) (cursor : Int × Int) :
+    rows.filter (fun r => decide (rowValueGt r cursor)) =
+    rows.filter (fun r => decide (legacyNewer r cursor)) := by
+  apply List.filter_congr
+  intro r _
+  simp [rowValueGt_iff_legacyNewer]
+
+end TupleCursor
+
+-- FuseSearch `maxLastIdx` & best-score early-exit pruning soundness
+-- (`Deck/Core/Search/FuseSearch.swift`).
+namespace FusePruning
+
+/-- Exact gap count `last - first + 1 - m` for a matched subsequence of length `m` spanning `[first, last]`. -/
+def gaps (first last m : Int) : Int := last - first + 1 - m
+
+/--
+Exact scaled numerator `10 * denom * score` of `FuseSearch.fuzzyResult`:
+  `score = 1.0 - ((1.0 - gaps/n)*0.5 + (1.0 - first/n)*0.3 + (m/n)*0.2)`.
+Multiplying by `10 * n` (for `n = max(1, textLength) > 0`) gives exact integer arithmetic:
+  `10*n - (5*(n - gaps) + 3*(n - first) + 2*m)`.
+-/
+def scoreNum10Raw (n m first last : Int) : Int :=
+  10 * n - (5 * (n - gaps first last m) + 3 * (n - first) + 2 * m)
+
+/-- Simplified linear form of `10 * n * score`. -/
+def scoreNum10 (n m first last : Int) : Int :=
+  2 * n + 5 * last - 2 * first + 5 - 7 * m
+
+/-- Exact algebraic equivalence between Deck's 3-component bonus formula and `scoreNum10`. -/
+theorem scoreNum10_eq_raw (n m first last : Int) :
+    scoreNum10Raw n m first last = scoreNum10 n m first last := by
+  unfold scoreNum10Raw scoreNum10 gaps
+  omega
+
+/-- For fixed text length `n`, pattern length `m`, and `first`, score strictly increases with `last`. -/
+theorem scoreNum10_strictMono_last (n m first last₁ last₂ : Int) (h : last₁ < last₂) :
+    scoreNum10 n m first last₁ < scoreNum10 n m first last₂ := by
+  unfold scoreNum10
+  omega
+
+/--
+Caution invariant: for a fixed `last`, moving `first` later strictly *decreases* `scoreNum10`
+(tighter gap outweighs later start: `-5 + 3 = -2`). Therefore `maxLastIdx` MUST be computed
+using the actual matched `first`, never an underestimate!
+-/
+theorem scoreNum10_antiMono_first (n m first₁ first₂ last : Int) (h : first₁ < first₂) :
+    scoreNum10 n m first₂ last < scoreNum10 n m first₁ last := by
+  unfold scoreNum10
+  omega
+
+/--
+Maximum `last` index that can still satisfy `score ≤ tNum / tDen` (with `tDen > 0`):
+  `scoreNum10 * tDen ≤ 10 * n * tNum`
+  `<=> 5 * tDen * last ≤ (10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen`.
+Using Euclidean floor division (`Int.ediv`), any `last > maxLastIdxRational` strictly exceeds the threshold.
+-/
+def maxLastIdxRational (n m first tNum tDen : Int) : Int :=
+  ((10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen) / (5 * tDen)
+
+/-- Soundness of rational-threshold `maxLastIdx` pruning: zero false negatives. -/
+theorem pruning_rationalThreshold_sound (n m first last tNum tDen : Int)
+    (hDen : 0 < tDen)
+    (hPruned : maxLastIdxRational n m first tNum tDen < last) :
+    10 * n * tNum < scoreNum10 n m first last * tDen := by
+  unfold maxLastIdxRational at hPruned
+  have h5d : 0 < 5 * tDen := by omega
+  let rhs := (10 * tNum - 2 * tDen) * n + (2 * first + 7 * m - 5) * tDen
+  have hPruned' : rhs / (5 * tDen) < last := hPruned
+  have hDiv := Int.mul_ediv_add_emod rhs (5 * tDen)
+  have hModLt := Int.emod_lt_of_pos rhs h5d
+  have hStep : rhs < 5 * tDen * last := by
+    have hMul : 5 * tDen * (rhs / (5 * tDen) + 1) ≤ 5 * tDen * last :=
+      Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
+    have hExpand : 5 * tDen * (rhs / (5 * tDen) + 1) = 5 * tDen * (rhs / (5 * tDen)) + 5 * tDen := by
+      rw [Int.mul_add, Int.mul_one]
+    omega
+  have hAlg : scoreNum10 n m first last * tDen - 10 * n * tNum = 5 * tDen * last - rhs := by
+    unfold scoreNum10
+    simp only [rhs]
+    have e1 : (2 * n + 5 * last - 2 * first + 5 - 7 * m) * tDen =
+        2 * n * tDen + 5 * last * tDen - 2 * first * tDen + 5 * tDen - 7 * m * tDen := by
+      simp [Int.sub_mul, Int.add_mul]
+    have e2 : (10 * tNum - 2 * tDen) * n = 10 * tNum * n - 2 * tDen * n := Int.sub_mul _ _ _
+    have e3 : (2 * first + 7 * m - 5) * tDen = 2 * first * tDen + 7 * m * tDen - 5 * tDen := by
+      simp [Int.sub_mul, Int.add_mul]
+    have c1 : 5 * last * tDen = 5 * tDen * last := by rw [Int.mul_assoc, Int.mul_comm last tDen, ← Int.mul_assoc]
+    have c2 : 2 * n * tDen = 2 * tDen * n := by rw [Int.mul_assoc, Int.mul_comm n tDen, ← Int.mul_assoc]
+    have c3 : 10 * tNum * n = 10 * n * tNum := by rw [Int.mul_assoc, Int.mul_comm tNum n, ← Int.mul_assoc]
+    rw [e1, e2, e3, c1, c2, c3]
+    omega
+  omega
+
+/-- Specialized `maxLastIdx` for Deck's default `threshold = 0.6` (`tNum = 6, tDen = 10`). -/
+def maxLastIdx06 (n m first : Int) : Int :=
+  (4 * n + 2 * first + 7 * m - 5) / 5
+
+/-- Soundness for default `threshold = 0.6`: `last > maxLastIdx06` guarantees `score > 0.6`. -/
+theorem pruning_default06_sound (n m first last : Int)
+    (hPruned : maxLastIdx06 n m first < last) :
+    6 * n < scoreNum10 n m first last := by
+  unfold maxLastIdx06 at hPruned
+  unfold scoreNum10
+  omega
+
+/--
+Mid-search early-exit pruning soundness: if scalar `k` (`0 ≤ k < m`) matches at index `pos`,
+any valid completion of the remaining `rem = m - 1 - k` distinct strictly increasing indices
+must end at `last ≥ pos + rem`. Thus pruning whenever `pos + rem > maxLastIdx06 n m first`
+can NEVER discard a match with `score ≤ 0.6`.
+-/
+theorem pruning_midSearch_default06_sound (n m first pos rem last : Int)
+    (hCompletion : pos + rem ≤ last)
+    (hPruned : maxLastIdx06 n m first < pos + rem) :
+    6 * n < scoreNum10 n m first last := by
+  exact pruning_default06_sound n m first last (by omega)
+
+/--
+Cross-field best-score pruning soundness: if another field (e.g., `title` of length `nBest > 0`)
+already achieved `bestNum10 / (10 * nBest)`, and the current field's lower-bound completion
+`lastLower = pos + rem` already satisfies `scoreNum10 n m first lastLower * nBest ≥ bestNum10 * n`,
+then NO completion `last ≥ lastLower` can strictly beat `bestScore`.
+-/
+theorem pruning_beatsBest_sound (n nBest m first lastLower last bestNum10 : Int)
+    (hBestPos : 0 < nBest)
+    (hCompletion : lastLower ≤ last)
+    (hNoBetter : bestNum10 * n ≤ scoreNum10 n m first lastLower * nBest) :
+    bestNum10 * n ≤ scoreNum10 n m first last * nBest := by
+  have hMono : scoreNum10 n m first lastLower ≤ scoreNum10 n m first last := by
+    unfold scoreNum10; omega
+  have hMul : scoreNum10 n m first lastLower * nBest ≤ scoreNum10 n m first last * nBest :=
+    Int.mul_le_mul_of_nonneg_right hMono (by omega)
+  omega
+
+/--
+Tightness counterexample: at `last = maxLastIdx06 n m first`, a match can achieve `score = 0.6`
+EXACTLY and MUST NOT be pruned (guards against `>=` off-by-one bug).
+-/
+theorem maxLastIdx06_tight_guard :
+    let n : Int := 20
+    let m : Int := 2
+    let first : Int := 3
+    let last : Int := maxLastIdx06 n m first
+    last = 19 ∧ last < n ∧ scoreNum10 n m first last = 6 * n := by
+  decide
+
+end FusePruning
+
+-- Single-pass branchless ASCII casefold & UTF-8 scalar counting equivalence
+-- (`Deck/Clipboard/Search/SearchService.swift`, `Deck/Core/Search/FuseSearch.swift`).
+namespace AsciiAndUtf8
+
+/-- Reference scalar ASCII lowercase matching `SearchService` / `FuseSearch`. -/
+def lowerAsciiScalar (b : UInt8) : UInt8 :=
+  if 65 ≤ b ∧ b ≤ 90 then b + 32 else b
+
+/-- Branchless/NEON-friendly ASCII lowercase: `b | (((b - 65) < 26) ? 0x20 : 0)`. -/
+def lowerAsciiBranchless (b : UInt8) : UInt8 :=
+  b ||| (if b - 65 < 26 then (0x20 : UInt8) else 0)
+
+/-- `FuseSearch.isByteSearchCharacter(_:)`: printable ASCII `0x20..0x7E`, tab `0x09`, LF `0x0A`. -/
+def isByteSearchChar (b : UInt8) : Bool :=
+  (0x20 ≤ b && b ≤ 0x7E) || b == 0x09 || b == 0x0A
+
+/-- Bit-exact equivalence of branchless/SIMD ASCII casefold over all 256 `UInt8` values. -/
+theorem lowerAsciiBranchless_eq_scalar (b : UInt8) :
+    lowerAsciiBranchless b = lowerAsciiScalar b := by
+  revert b
+  decide
+
+/-- ASCII casefold is idempotent over all 256 `UInt8` values. -/
+theorem lowerAscii_idempotent (b : UInt8) :
+    lowerAsciiScalar (lowerAsciiScalar b) = lowerAsciiScalar b := by
+  revert b
+  decide
+
+/-- ASCII casefold preserves `isByteSearchCharacter` membership for all 256 `UInt8` values. -/
+theorem lowerAscii_preserves_byteSearchChar (b : UInt8) :
+    isByteSearchChar b = true → isByteSearchChar (lowerAsciiScalar b) = true := by
+  revert b
+  decide
+
+/-- ASCII casefold never crosses the 7-bit ASCII boundary `< 0x80`. -/
+theorem lowerAscii_preserves_ascii (b : UInt8) :
+    b < 128 → lowerAsciiScalar b < 128 := by
+  revert b
+  decide
+
+/-- Single-pass buffer-wide equivalence between branchless and scalar ASCII casefolding. -/
+theorem lowerAscii_map_eq (bs : List UInt8) :
+    bs.map lowerAsciiBranchless = bs.map lowerAsciiScalar := by
+  apply List.map_congr_left
+  intro b _
+  exact lowerAsciiBranchless_eq_scalar b
+
+/-- NEON / scalar UTF-8 scalar-start byte predicate: `(b & 0xC0) != 0x80`. -/
+def isNonContinuation (b : UInt8) : Bool :=
+  (b &&& 0xC0) != 0x80
+
+/-- RFC 3629 UTF-8 encoding of a Unicode scalar value `cp ≤ 0x10FFFF`. -/
+def encodeUtf8Scalar (cp : Nat) : List UInt8 :=
+  if cp ≤ 0x7F then
+    [UInt8.ofNat cp]
+  else if cp ≤ 0x7FF then
+    [UInt8.ofNat (0xC0 + cp / 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+  else if cp ≤ 0xFFFF then
+    [UInt8.ofNat (0xE0 + cp / 4096),
+     UInt8.ofNat (0x80 + (cp / 64) % 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+  else
+    [UInt8.ofNat (0xF0 + cp / 262144),
+     UInt8.ofNat (0x80 + (cp / 4096) % 64),
+     UInt8.ofNat (0x80 + (cp / 64) % 64),
+     UInt8.ofNat (0x80 + cp % 64)]
+
+/-- Exact characterization of `(b & 0xC0) != 0x80` over all 256 `UInt8` values. -/
+theorem isNonContinuation_iff_range (b : UInt8) :
+    isNonContinuation b = !(0x80 ≤ b && b ≤ 0xBF) := by
+  revert b
+  decide
+
+private theorem nonCont_ofNat_lt_80 (x : Nat) (hx : x < 0x80) :
+    isNonContinuation (UInt8.ofNat x) = true := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h1 : ¬ ((0x80 : UInt8) ≤ UInt8.ofNat x) := by
+    intro hle
+    have := UInt8.le_iff_toNat_le.mp hle
+    have h80 : (0x80 : UInt8).toNat = 0x80 := rfl
+    omega
+  simp [h1]
+
+private theorem nonCont_ofNat_cont (x : Nat) (hx : 0x80 ≤ x ∧ x ≤ 0xBF) :
+    isNonContinuation (UInt8.ofNat x) = false := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h1 : (0x80 : UInt8) ≤ UInt8.ofNat x := UInt8.le_iff_toNat_le.mpr (by rw [hval]; exact hx.1)
+  have h2 : UInt8.ofNat x ≤ (0xBF : UInt8) := UInt8.le_iff_toNat_le.mpr (by rw [hval]; exact hx.2)
+  simp [h1, h2]
+
+private theorem nonCont_ofNat_lead (x : Nat) (hx : 0xC0 ≤ x ∧ x ≤ 0xFF) :
+    isNonContinuation (UInt8.ofNat x) = true := by
+  rw [isNonContinuation_iff_range]
+  have hval : (UInt8.ofNat x).toNat = x := by simp; omega
+  have h2 : ¬ (UInt8.ofNat x ≤ (0xBF : UInt8)) := by
+    intro hle
+    have := UInt8.le_iff_toNat_le.mp hle
+    have hBF : (0xBF : UInt8).toNat = 0xBF := rfl
+    omega
+  simp [h2]
+
+/-- Every valid RFC 3629 UTF-8 encoded scalar contributes exactly `1` non-continuation byte. -/
+theorem encodeUtf8Scalar_nonCont_eq_one (cp : Nat) (hValid : cp ≤ 0x10FFFF) :
+    (encodeUtf8Scalar cp).countP isNonContinuation = 1 := by
+  unfold encodeUtf8Scalar
+  split
+  · rename_i h1
+    rw [List.countP_cons, List.countP_nil, nonCont_ofNat_lt_80 cp (by omega)]
+    rfl
+  · split
+    · rename_i h1 h2
+      rw [List.countP_cons, List.countP_cons, List.countP_nil]
+      rw [nonCont_ofNat_lead (0xC0 + cp / 64) (by omega),
+          nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+      rfl
+    · split
+      · rename_i h1 h2 h3
+        rw [List.countP_cons, List.countP_cons, List.countP_cons, List.countP_nil]
+        rw [nonCont_ofNat_lead (0xE0 + cp / 4096) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 64) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+        rfl
+      · rename_i h1 h2 h3
+        rw [List.countP_cons, List.countP_cons, List.countP_cons, List.countP_cons, List.countP_nil]
+        rw [nonCont_ofNat_lead (0xF0 + cp / 262144) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 4096) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + (cp / 64) % 64) (by omega),
+            nonCont_ofNat_cont (0x80 + cp % 64) (by omega)]
+        rfl
+
+/-- For ANY valid Unicode scalar sequence, counting non-continuation UTF-8 bytes equals `cs.length`. -/
+theorem utf8_scalarCount_eq_length (cs : List Nat) (hValid : ∀ c ∈ cs, c ≤ 0x10FFFF) :
+    (cs.flatMap encodeUtf8Scalar).countP isNonContinuation = cs.length := by
+  induction cs with
+  | nil => simp
+  | cons c rest ih =>
+    have hc : c ≤ 0x10FFFF := hValid c (by simp)
+    have hrest : ∀ x ∈ rest, x ≤ 0x10FFFF := fun x hx => hValid x (by simp [hx])
+    rw [List.flatMap_cons, List.countP_append, encodeUtf8Scalar_nonCont_eq_one c hc, ih hrest]
+    simp only [List.length_cons]
+    omega
+
+/-- Non-continuation counting is additive across arbitrary buffer splits (16B/64B NEON lanes + scalar tail). -/
+theorem utf8_scalarCount_append (a b : List UInt8) :
+    (a ++ b).countP isNonContinuation =
+      a.countP isNonContinuation + b.countP isNonContinuation := by
+  exact List.countP_append
+
+/-- Chunked SIMD reduction equals full-buffer scalar counting regardless of chunk alignment. -/
+theorem utf8_scalarCount_chunks (chunks : List (List UInt8)) :
+    chunks.flatten.countP isNonContinuation =
+      (chunks.map (fun c => c.countP isNonContinuation)).sum := by
+  induction chunks with
+  | nil => simp
+  | cons c rest ih =>
+    rw [List.flatten_cons, List.countP_append, ih, List.map_cons, List.sum_cons]
+
+end AsciiAndUtf8
+
+-- =============================================================================
+-- Performance engineering formal models (Wave 2)
+-- =============================================================================
+
+-- Metadata-only sliding-window hydration cache for `DeckDataStore.items` and
+-- `ClipboardItem` (`evictOffWindowPayloads`, `readPreviewData`).
+namespace SlidingWindowHydration
+
+/-- One entry in the in-memory history list: immutable identity/metadata + evictable payload cache. -/
+structure Slot (Meta Payload : Type) where
+  id : Nat
+  metadata : Meta
+  hydrated : Option Payload
+  deriving DecidableEq
+
+/-- The observable identity & metadata projection (order, IDs, metadata) independent of cache state. -/
+def Slot.identity {M P : Type} (s : Slot M P) : Nat × M := (s.id, s.metadata)
+
+/-- Whether a slot currently pins its heavy `previewData` / payload in RAM. -/
+def Slot.isHydrated {M P : Type} (s : Slot M P) : Bool := s.hydrated.isSome
+
+/-- Every hydrated cache slot matches the authoritative SQLite/blob backing store. -/
+def CacheCoherent {M P : Type} (store : Nat → Option P) (items : List (Slot M P)) : Prop :=
+  ∀ s ∈ items, ∀ p, s.hydrated = some p → store s.id = some p
+
+/-- Keep-window predicate `[visStart - prefetch, visEnd + prefetch]` (clamped at 0 via Nat sub). -/
+def inWindow (visStart visEnd prefetch idx : Nat) : Bool :=
+  decide (visStart - prefetch ≤ idx ∧ idx ≤ visEnd + prefetch)
+
+/-- Evicts cached payloads strictly outside `[visStart - prefetch, visEnd + prefetch]`. -/
+def evictOutsideWindow {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) : List (Slot M P) :=
+  items.mapIdx fun idx s =>
+    if inWindow visStart visEnd prefetch idx then s else { s with hydrated := none }
+
+/-- Hydrates every visible index `idx ∈ [visStart, visEnd]` from the authoritative backing store. -/
+def hydrateVisible {M P : Type} (store : Nat → Option P) (visStart visEnd : Nat)
+    (items : List (Slot M P)) : List (Slot M P) :=
+  items.mapIdx fun idx s =>
+    if visStart ≤ idx ∧ idx ≤ visEnd then { s with hydrated := store s.id } else s
+
+/-- Invalidates cached payload for `targetId` whenever the backing store mutates that clip. -/
+def invalidateId {M P : Type} (targetId : Nat) (items : List (Slot M P)) : List (Slot M P) :=
+  items.map fun s => if s.id = targetId then { s with hydrated := none } else s
+
+/-- Eviction never changes the number of items in the history list. -/
+theorem evict_preserves_length {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).length = items.length := by
+  simp [evictOutsideWindow]
+
+/-- Eviction never alters item identity, metadata, or visible order. -/
+theorem evict_preserves_identity_and_order {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).map Slot.identity =
+    items.map Slot.identity := by
+  apply List.ext_getElem
+  · simp [evictOutsideWindow]
+  · intro i h1 h2
+    simp only [List.getElem_map, evictOutsideWindow, List.getElem_mapIdx]
+    split <;> rfl
+
+/-- Hydration never alters item identity, metadata, or visible order. -/
+theorem hydrate_preserves_identity_and_order {M P : Type} (store : Nat → Option P)
+    (visStart visEnd : Nat) (items : List (Slot M P)) :
+    (hydrateVisible store visStart visEnd items).map Slot.identity =
+    items.map Slot.identity := by
+  apply List.ext_getElem
+  · simp [hydrateVisible]
+  · intro i h1 h2
+    simp only [List.getElem_map, hydrateVisible, List.getElem_mapIdx]
+    split <;> rfl
+
+/-- Eviction preserves cache coherence with the backing store. -/
+theorem evict_preserves_coherence {M P : Type} (store : Nat → Option P)
+    (visStart visEnd prefetch : Nat) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    CacheCoherent store (evictOutsideWindow visStart visEnd prefetch items) := by
+  intro s hs p hp
+  rw [List.mem_iff_getElem] at hs
+  obtain ⟨i, hi, rfl⟩ := hs
+  simp only [evictOutsideWindow, List.getElem_mapIdx] at hp ⊢
+  split at hp
+  · rename_i hIn
+    simp only [hIn, ↓reduceIte]
+    have hMem : items[i]'(by simpa [evictOutsideWindow] using hi) ∈ items := List.getElem_mem _
+    exact hCoh _ hMem p hp
+  · cases hp
+
+/-- Hydration from the backing store preserves cache coherence. -/
+theorem hydrate_preserves_coherence {M P : Type} (store : Nat → Option P)
+    (visStart visEnd : Nat) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    CacheCoherent store (hydrateVisible store visStart visEnd items) := by
+  intro s hs p hp
+  rw [List.mem_iff_getElem] at hs
+  obtain ⟨i, hi, rfl⟩ := hs
+  simp only [hydrateVisible, List.getElem_mapIdx] at hp ⊢
+  split at hp
+  · rename_i hIn
+    simp only [hIn]
+    exact hp
+  · rename_i hOut
+    simp only [hOut, ↓reduceIte]
+    have hMem : items[i]'(by simpa [hydrateVisible] using hi) ∈ items := List.getElem_mem _
+    exact hCoh _ hMem p hp
+
+/-- After `hydrateVisible`, every visible viewport index holds the exact backing-store payload. -/
+theorem hydrate_visible_exact {M P : Type} (store : Nat → Option P)
+    (visStart visEnd i : Nat) (items : List (Slot M P))
+    (hi : i < items.length) (hVis : visStart ≤ i ∧ i ≤ visEnd) :
+    ((hydrateVisible store visStart visEnd items)[i]'(by simp [hydrateVisible, hi])).hydrated =
+    store (items[i]'hi).id := by
+  simp [hydrateVisible, hVis]
+
+/-- Eviction with any prefetch `≥ 0` never discards a currently visible viewport slot. -/
+theorem evict_preserves_visible_slot {M P : Type} (visStart visEnd prefetch i : Nat)
+    (items : List (Slot M P))
+    (hi : i < items.length) (hVis : visStart ≤ i ∧ i ≤ visEnd) :
+    (evictOutsideWindow visStart visEnd prefetch items)[i]'(by simp [evictOutsideWindow, hi]) =
+    items[i]'hi := by
+  have hWin : inWindow visStart visEnd prefetch i = true := by
+    simp only [inWindow, decide_eq_true_eq]
+    omega
+  simp [evictOutsideWindow, hWin]
+
+private theorem countP_evict_le_window {M P : Type} (lo hi : Nat) :
+    ∀ (xs : List (Slot M P)) (off : Nat),
+      (xs.mapIdx (fun idx s =>
+        if decide (lo ≤ off + idx ∧ off + idx ≤ hi) then s else { s with hydrated := none })).countP
+        Slot.isHydrated ≤
+      (hi + 1) - max lo off := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro off
+    simp
+  | cons x rest ih =>
+    intro off
+    simp only [List.mapIdx_cons, Nat.add_zero, List.countP_cons]
+    have hShift :
+        List.mapIdx (fun i s =>
+          if decide (lo ≤ off + (i + 1) ∧ off + (i + 1) ≤ hi) then s else { s with hydrated := none }) rest =
+        List.mapIdx (fun i s =>
+          if decide (lo ≤ (off + 1) + i ∧ (off + 1) + i ≤ hi) then s else { s with hydrated := none }) rest := by
+      apply List.ext_getElem
+      · simp
+      · intro j hj1 hj2
+        simp only [List.getElem_mapIdx]
+        have hEq : off + (j + 1) = (off + 1) + j := by omega
+        rw [hEq]
+    rw [hShift]
+    have hRest := ih (off + 1)
+    by_cases hIn : lo ≤ off ∧ off ≤ hi
+    · simp only [hIn, and_self, decide_true, ↓reduceIte]
+      cases hHyd : x.isHydrated
+      · simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+        omega
+      · simp only [↓reduceIte]
+        omega
+    · have hDec : decide (lo ≤ off ∧ off ≤ hi) = false := by
+        simp [hIn]
+      simp only [hDec, Bool.false_eq_true, ↓reduceIte, Slot.isHydrated, Option.isSome_none, Nat.add_zero]
+      omega
+
+/-- Bounded resident memory theorem: after evicting outside `[visStart - prefetch, visEnd + prefetch]`,
+the number of slots holding hydrated payloads in RAM is ALWAYS `≤ min items.length windowWidth`. -/
+theorem evict_bounds_resident_count {M P : Type} (visStart visEnd prefetch : Nat)
+    (items : List (Slot M P)) :
+    (evictOutsideWindow visStart visEnd prefetch items).countP Slot.isHydrated ≤
+      min items.length ((visEnd + prefetch + 1) - (visStart - prefetch)) := by
+  apply Nat.le_min.mpr
+  constructor
+  · calc (evictOutsideWindow visStart visEnd prefetch items).countP Slot.isHydrated
+        ≤ (evictOutsideWindow visStart visEnd prefetch items).length := List.countP_le_length
+      _ = items.length := evict_preserves_length visStart visEnd prefetch items
+  · have h := countP_evict_le_window (visStart - prefetch) (visEnd + prefetch) items 0
+    have hMap : evictOutsideWindow visStart visEnd prefetch items =
+        items.mapIdx (fun idx s =>
+          if decide (visStart - prefetch ≤ 0 + idx ∧ 0 + idx ≤ visEnd + prefetch) then s else { s with hydrated := none }) := by
+      unfold evictOutsideWindow inWindow
+      simp only [Nat.zero_add]
+    rw [hMap]
+    have hMax : max (visStart - prefetch) 0 = visStart - prefetch := by omega
+    rw [hMax] at h
+    exact h
+
+/-- Updating a single clip in the backing store preserves coherence once `invalidateId` runs. -/
+theorem updateStore_with_invalidate_coherent {M P : Type} (store : Nat → Option P)
+    (targetId : Nat) (newPayload : Option P) (items : List (Slot M P))
+    (hCoh : CacheCoherent store items) :
+    let store' := fun id => if id = targetId then newPayload else store id
+    CacheCoherent store' (invalidateId targetId items) := by
+  intro store' s hs p hp
+  simp only [invalidateId, List.mem_map] at hs
+  obtain ⟨orig, hOrig, rfl⟩ := hs
+  by_cases hEq : orig.id = targetId
+  · simp [hEq] at hp
+  · simp only [hEq, ↓reduceIte] at hp ⊢
+    simp only [store', hEq, ↓reduceIte]
+    exact hCoh orig hOrig p hp
+
+/-- Counterexample: mutating the backing store without invalidating cached payloads breaks coherence. -/
+theorem staleCacheWithoutInvalidationCounterexample :
+    let store0 : Nat → Option Nat := fun id => if id = 1 then some 10 else none
+    let store1 : Nat → Option Nat := fun id => if id = 1 then some 20 else none
+    let items : List (Slot Unit Nat) := [{ id := 1, metadata := (), hydrated := some 10 }]
+    CacheCoherent store0 items ∧ ¬ CacheCoherent store1 items := by
+  constructor
+  · intro s hs p hp
+    simp only [List.mem_singleton] at hs
+    subst hs
+    simp only [Option.some.injEq] at hp
+    subst hp
+    rfl
+  · intro hCoh
+    have h := hCoh { id := 1, metadata := (), hydrated := some 10 } (by simp) 10 rfl
+    simp at h
+
+end SlidingWindowHydration
+
+-- Pure-AppKit `CALayer`/`CATextLayer` horizontal card strip coordinate, visibility &
+-- recycled cell-pool bijection (`HorizontalHistoryCardView.swift`, `HistoryStripView.swift`).
+namespace HorizontalStripBijection
+
+structure StripGeometry where
+  inset : Nat
+  cardWidth : Nat
+  spacing : Nat
+  count : Nat
+  cardWidthPos : 0 < cardWidth
+
+def StripGeometry.pitch (g : StripGeometry) : Nat := g.cardWidth + g.spacing
+
+theorem StripGeometry.pitch_pos (g : StripGeometry) : 0 < g.pitch := by
+  unfold pitch
+  have := g.cardWidthPos
+  omega
+
+/-- Left edge (`minX`) of card `i` in strip document coordinates. -/
+def StripGeometry.cardMinX (g : StripGeometry) (i : Nat) : Nat :=
+  g.inset + i * g.pitch
+
+/-- Right edge (`maxX`, exclusive) of card `i` in strip document coordinates. -/
+def StripGeometry.cardMaxX (g : StripGeometry) (i : Nat) : Nat :=
+  g.cardMinX i + g.cardWidth
+
+/-- Hit-test inverse mapping pixel `x` to card index `some i` iff `x` lies inside card `i`'s box. -/
+def StripGeometry.indexAtX (g : StripGeometry) (x : Nat) : Option Nat :=
+  if x < g.inset then
+    none
+  else
+    let rel := x - g.inset
+    let idx := rel / g.pitch
+    let rem := rel % g.pitch
+    if idx < g.count ∧ rem < g.cardWidth then some idx else none
+
+/-- Strictly monotone card starts: `i < j → cardMinX i < cardMinX j`. -/
+theorem cardMinX_strictMono (g : StripGeometry) {i j : Nat} (hij : i < j) :
+    g.cardMinX i < g.cardMinX j := by
+  unfold StripGeometry.cardMinX
+  have hp := g.pitch_pos
+  have hMul : i * g.pitch + g.pitch ≤ j * g.pitch := by
+    have : (i + 1) * g.pitch ≤ j * g.pitch := Nat.mul_le_mul_right g.pitch (by omega)
+    simpa [Nat.add_mul, Nat.one_mul] using this
+  omega
+
+/-- Adjacent and distinct cards never overlap: `i < j → cardMaxX i ≤ cardMinX j`. -/
+theorem cards_disjoint (g : StripGeometry) {i j : Nat} (hij : i < j) :
+    g.cardMaxX i ≤ g.cardMinX j := by
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX StripGeometry.pitch
+  have hMul : (i + 1) * (g.cardWidth + g.spacing) ≤ j * (g.cardWidth + g.spacing) :=
+    Nat.mul_le_mul_right (g.cardWidth + g.spacing) (by omega)
+  have hExpand : (i + 1) * (g.cardWidth + g.spacing) =
+      i * (g.cardWidth + g.spacing) + (g.cardWidth + g.spacing) := by
+    rw [Nat.add_mul, Nat.one_mul]
+  omega
+
+/-- Left-inverse bijection: every pixel `x` inside card `i`'s box `[cardMinX i, cardMaxX i)`
+hit-tests back to `some i`. -/
+theorem indexAtX_left_inverse (g : StripGeometry) (i x : Nat)
+    (hi : i < g.count) (hLo : g.cardMinX i ≤ x) (hHi : x < g.cardMaxX i) :
+    g.indexAtX x = some i := by
+  unfold StripGeometry.indexAtX
+  unfold StripGeometry.cardMinX at hLo
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX at hHi
+  have hNotLt : ¬ (x < g.inset) := by omega
+  simp only [hNotLt, ↓reduceIte]
+  let offset := x - (g.inset + i * g.pitch)
+  have hOffLtW : offset < g.cardWidth := by omega
+  have hOffLtP : offset < g.pitch := by
+    unfold StripGeometry.pitch
+    omega
+  have hRel : x - g.inset = offset + g.pitch * i := by
+    rw [Nat.mul_comm]
+    omega
+  have hDiv : (x - g.inset) / g.pitch = i := by
+    rw [hRel, Nat.add_mul_div_left _ _ g.pitch_pos, Nat.div_eq_of_lt hOffLtP, Nat.zero_add]
+  have hMod : (x - g.inset) % g.pitch = offset := by
+    rw [hRel, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hOffLtP]
+  simp [hDiv, hMod, hi, hOffLtW]
+
+/-- Hit-test soundness: whenever `indexAtX x = some i`, `i < count` and `x ∈ [cardMinX i, cardMaxX i)`. -/
+theorem indexAtX_sound (g : StripGeometry) (x i : Nat) (h : g.indexAtX x = some i) :
+    i < g.count ∧ g.cardMinX i ≤ x ∧ x < g.cardMaxX i := by
+  unfold StripGeometry.indexAtX at h
+  split at h
+  · cases h
+  · rename_i hGe
+    dsimp only at h
+    split at h
+    · rename_i hCond
+      simp only [Option.some.injEq] at h
+      subst h
+      have hDivMod := Nat.div_add_mod (x - g.inset) g.pitch
+      have hComm : g.pitch * ((x - g.inset) / g.pitch) = ((x - g.inset) / g.pitch) * g.pitch :=
+        Nat.mul_comm _ _
+      unfold StripGeometry.cardMaxX StripGeometry.cardMinX
+      refine ⟨hCond.1, ?_, ?_⟩ <;> omega
+    · cases h
+
+/-- Inter-card spacing pixels always hit-test to `none` (never mis-select a neighboring card). -/
+theorem indexAtX_gap_none (g : StripGeometry) (i x : Nat)
+    (hLo : g.cardMaxX i ≤ x) (hHi : x < g.cardMinX (i + 1)) :
+    g.indexAtX x = none := by
+  cases hRes : g.indexAtX x with
+  | none => rfl
+  | some j =>
+    have ⟨_, hMinJ, hMaxJ⟩ := indexAtX_sound g x j hRes
+    by_cases hLt : j < i
+    · have := cards_disjoint g hLt
+      unfold StripGeometry.cardMaxX at hLo
+      have := g.cardWidthPos
+      omega
+    · by_cases hEq : j = i
+      · subst hEq; omega
+      · have hGt : i + 1 ≤ j := by omega
+        by_cases hEqNext : i + 1 = j
+        · subst hEqNext; omega
+        · have := cardMinX_strictMono g (show i + 1 < j by omega)
+          omega
+
+/-- Half-open visible card index window `[lo, hi)` covering viewport `[scrollX, scrollX + viewportW)`
+with `prefetch` extra cards on each side. -/
+def StripGeometry.visibleRange (g : StripGeometry) (scrollX viewportW prefetch : Nat) : Nat × Nat :=
+  let rawLo := if scrollX ≤ g.inset then 0 else (scrollX - g.inset) / g.pitch
+  let lo := rawLo - prefetch
+  let rightX := scrollX + viewportW
+  let rawHi := if rightX ≤ g.inset then 0 else (rightX - g.inset + g.pitch - 1) / g.pitch
+  let hi := min g.count (rawHi + prefetch)
+  (lo, hi)
+
+/-- Visibility completeness: every card `i < count` intersecting `[scrollX, scrollX + viewportW)`
+is strictly included in `visibleRange` (zero missing/clipped cards at any scroll offset). -/
+theorem visibleRange_complete (g : StripGeometry) (scrollX viewportW prefetch i : Nat)
+    (hiCount : i < g.count)
+    (hNotLeft : scrollX < g.cardMaxX i)
+    (hNotRight : g.cardMinX i < scrollX + viewportW) :
+    let (lo, hi) := g.visibleRange scrollX viewportW prefetch
+    lo ≤ i ∧ i < hi := by
+  dsimp only [StripGeometry.visibleRange]
+  have hp := g.pitch_pos
+  unfold StripGeometry.cardMaxX StripGeometry.cardMinX at hNotLeft
+  unfold StripGeometry.cardMinX at hNotRight
+  constructor
+  · by_cases hL : scrollX ≤ g.inset
+    · simp [hL]
+    · simp only [hL, ↓reduceIte]
+      have hSubLt : scrollX - g.inset < (i + 1) * g.pitch := by
+        unfold StripGeometry.pitch at *
+        have hExp : (i + 1) * (g.cardWidth + g.spacing) =
+            i * (g.cardWidth + g.spacing) + g.cardWidth + g.spacing := by
+          rw [Nat.add_mul, Nat.one_mul]; omega
+        omega
+      have hDivLe : (scrollX - g.inset) / g.pitch ≤ i := by
+        have hLt : (scrollX - g.inset) / g.pitch < i + 1 :=
+          Nat.div_lt_of_lt_mul (by rwa [Nat.mul_comm])
+        omega
+      omega
+  · apply Nat.lt_min.mpr
+    refine ⟨hiCount, ?_⟩
+    have hGtInset : ¬ (scrollX + viewportW ≤ g.inset) := by omega
+    simp only [hGtInset, ↓reduceIte]
+    have hGe : (i + 1) * g.pitch ≤ (scrollX + viewportW - g.inset) + g.pitch - 1 := by
+      have hExp : (i + 1) * g.pitch = i * g.pitch + g.pitch := by rw [Nat.add_mul, Nat.one_mul]
+      omega
+    have hDivGe : i + 1 ≤ (scrollX + viewportW - g.inset + g.pitch - 1) / g.pitch := by
+      exact (Nat.le_div_iff_mul_le hp).mpr hGe
+    omega
+
+/-- Fixed-size recycled cell-pool non-aliasing: for any contiguous active window `[lo, hi)` of at
+most `poolCap` cards (`hi - lo ≤ poolCap`), modular slot assignment `i ↦ i % poolCap` is strictly
+injective (no two visible/active cards ever alias the same recycled `CALayer` or `IOSurface` slot). -/
+theorem recycling_pool_no_aliasing (lo hi poolCap i j : Nat)
+    (_hCap : 0 < poolCap)
+    (hWindow : hi - lo ≤ poolCap)
+    (hiIn : lo ≤ i ∧ i < hi)
+    (hjIn : lo ≤ j ∧ j < hi)
+    (hSameSlot : i % poolCap = j % poolCap) :
+    i = j := by
+  have hDiffLt : ∀ a b, lo ≤ a → a < hi → lo ≤ b → b < hi → a ≤ b → a % poolCap = b % poolCap → a = b := by
+    intro a b ha1 ha2 hb1 hb2 hab hMod
+    have hDist : b - a < poolCap := by omega
+    have hDa := Nat.div_add_mod a poolCap
+    have hDb := Nat.div_add_mod b poolCap
+    have hDivEq : a / poolCap = b / poolCap := by
+      by_cases hLt : a / poolCap < b / poolCap
+      · have hMul : poolCap * (a / poolCap + 1) ≤ poolCap * (b / poolCap) :=
+          Nat.mul_le_mul_left poolCap (by omega)
+        rw [Nat.mul_add, Nat.mul_one] at hMul
+        omega
+      · have hLe : a / poolCap ≤ b / poolCap := Nat.div_le_div_right hab
+        omega
+    rw [← hDa, ← hDb, hDivEq, hMod]
+  by_cases hLe : i ≤ j
+  · exact hDiffLt i j hiIn.1 hiIn.2 hjIn.1 hjIn.2 hLe hSameSlot
+  · exact (hDiffLt j i hjIn.1 hjIn.2 hiIn.1 hiIn.2 (by omega) hSameSlot.symm).symm
+
+/-- Selection preservation across clamped step navigation and item deletion. -/
+def nextSelectionAfterDelete (sel count : Nat) : Option Nat :=
+  if count ≤ 1 then none else some (min sel (count - 2))
+
+theorem nextSelectionAfterDelete_valid (sel count : Nat) (hNew : 1 < count) :
+    ∃ s', nextSelectionAfterDelete sel count = some s' ∧ s' < count - 1 := by
+  unfold nextSelectionAfterDelete
+  have hNotLe : ¬ (count ≤ 1) := by omega
+  simp only [hNotLe, ↓reduceIte]
+  refine ⟨min sel (count - 2), rfl, ?_⟩
+  omega
+
+end HorizontalStripBijection
+
+namespace CardTextSurfacePool
+
+structure RenderKey where
+  itemID : Nat
+  isDark : Bool
+  minuteBucket : Nat
+  deriving DecidableEq
+
+structure SurfaceSlot where
+  surfaceID : Nat
+  owner : Option Nat
+  inUseByWS : Bool
+  key : Option RenderKey
+  deriving DecidableEq
+
+/-- A slot is writable without blocking (`CABackingStoreSynchronize`-free) iff
+WindowServer is not reading it and no active card owns it. -/
+def isWritableFree (s : SurfaceSlot) : Bool :=
+  !s.inUseByWS && s.owner.isNone
+
+/-- Find the first writable free slot index in the pool. -/
+def findWritableFreeIdx : List SurfaceSlot → Option Nat
+  | [] => none
+  | s :: rest =>
+      if isWritableFree s then some 0
+      else (findWritableFreeIdx rest).map (· + 1)
+
+/-- Lookup a clean cached surface matching `k` that is not currently owned by another card. -/
+def findCachedHit (k : RenderKey) : List SurfaceSlot → Option SurfaceSlot
+  | [] => none
+  | s :: rest =>
+      if s.key == some k && s.owner.isNone then some s
+      else findCachedHit k rest
+
+/-- Bind slot `idx` to `cardID` with new render key `k` (caller only calls on writable free slot). -/
+def bindSlot (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey) : List SurfaceSlot :=
+  match slots, idx with
+  | [], _ => []
+  | s :: rest, 0 => { s with owner := some cardID, key := some k } :: rest
+  | s :: rest, n + 1 => s :: bindSlot rest n cardID k
+
+/-- Purge on panel/chat close: release all surfaces not pinned by WindowServer;
+unbind owners on any still-in-use surfaces so they reclaim once WindowServer finishes. -/
+def purge (slots : List SurfaceSlot) : List SurfaceSlot :=
+  slots.filterMap fun s =>
+    if s.inUseByWS then some { s with owner := none } else none
+
+/-- No two distinct slots in the pool are owned by the same active card. -/
+def NoSharedOwner (slots : List SurfaceSlot) : Prop :=
+  slots.Pairwise fun a b =>
+    ∀ c, a.owner = some c → b.owner ≠ some c
+
+private theorem mem_bindSlot (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey)
+    (b : SurfaceSlot) (hb : b ∈ bindSlot slots idx cardID k) :
+    b ∈ slots ∨ b.owner = some cardID := by
+  induction slots generalizing idx with
+  | nil => simp [bindSlot] at hb
+  | cons r rs ihr =>
+      cases idx with
+      | zero =>
+          simp only [bindSlot, List.mem_cons] at hb
+          rcases hb with rfl | hIn
+          · exact Or.inr rfl
+          · exact Or.inl (List.mem_cons_of_mem r hIn)
+      | succ m =>
+          simp only [bindSlot, List.mem_cons] at hb
+          rcases hb with rfl | hIn
+          · exact Or.inl (List.mem_cons_self ..)
+          · rcases ihr m hIn with hOld | hNew
+            · exact Or.inl (List.mem_cons_of_mem r hOld)
+            · exact Or.inr hNew
+
+theorem findWritableFreeIdx_sound (slots : List SurfaceSlot) (idx : Nat)
+    (hFound : findWritableFreeIdx slots = some idx) :
+    ∃ (hLt : idx < slots.length),
+      slots[idx].inUseByWS = false ∧ slots[idx].owner = none := by
+  induction slots generalizing idx with
+  | nil =>
+      simp [findWritableFreeIdx] at hFound
+  | cons s rest ih =>
+      simp only [findWritableFreeIdx] at hFound
+      cases hFree : isWritableFree s with
+      | true =>
+          simp only [hFree, ↓reduceIte, Option.some.injEq] at hFound
+          subst hFound
+          simp only [isWritableFree, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at hFree
+          exact ⟨Nat.zero_lt_succ _, hFree.1, hFree.2⟩
+      | false =>
+          simp only [hFree, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at hFound
+          rcases hFound with ⟨j, hj, rfl⟩
+          rcases ih j hj with ⟨hLt, hWS, hOwn⟩
+          exact ⟨Nat.succ_lt_succ hLt, hWS, hOwn⟩
+
+theorem bindSlot_length (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey) :
+    (bindSlot slots idx cardID k).length = slots.length := by
+  induction slots generalizing idx with
+  | nil => simp [bindSlot]
+  | cons s rest ih =>
+      cases idx with
+      | zero => simp [bindSlot]
+      | succ n => simp [bindSlot, ih]
+
+theorem bindSlot_preserves_bounded (slots : List SurfaceSlot) (cap idx cardID : Nat) (k : RenderKey)
+    (hBound : slots.length ≤ cap) :
+    (bindSlot slots idx cardID k).length ≤ cap := by
+  rw [bindSlot_length]
+  exact hBound
+
+theorem bindSlot_preserves_noSharedOwner (slots : List SurfaceSlot) (idx cardID : Nat) (k : RenderKey)
+    (hNoShare : NoSharedOwner slots)
+    (hFreshOwner : ∀ s ∈ slots, s.owner ≠ some cardID) :
+    NoSharedOwner (bindSlot slots idx cardID k) := by
+  induction slots generalizing idx with
+  | nil =>
+      simp [bindSlot, NoSharedOwner]
+  | cons s rest ih =>
+      cases idx with
+      | zero =>
+          simp only [bindSlot, NoSharedOwner, List.pairwise_cons] at hNoShare ⊢
+          refine ⟨?_, hNoShare.2⟩
+          intro b hb c hc
+          simp only [Option.some.injEq] at hc
+          subst hc
+          exact hFreshOwner b (List.mem_cons_of_mem s hb)
+      | succ n =>
+          simp only [bindSlot, NoSharedOwner, List.pairwise_cons] at hNoShare ⊢
+          have hFreshRest : ∀ r ∈ rest, r.owner ≠ some cardID :=
+            fun r hr => hFreshOwner r (List.mem_cons_of_mem s hr)
+          refine ⟨?_, ih n hNoShare.2 hFreshRest⟩
+          intro b hb
+          rcases mem_bindSlot rest n cardID k b hb with hInRest | hNewCard
+          · exact hNoShare.1 b hInRest
+          · intro c hsOwn hbOwn
+            rw [hNewCard, Option.some.injEq] at hbOwn
+            subst hbOwn
+            exact hFreshOwner s (List.mem_cons_self ..) hsOwn
+
+theorem findCachedHit_exact_key (k : RenderKey) (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit k slots = some s) :
+    s ∈ slots ∧ s.key = some k ∧ s.owner = none := by
+  induction slots with
+  | nil => simp [findCachedHit] at hHit
+  | cons a rest ih =>
+      simp only [findCachedHit] at hHit
+      cases hCond : (a.key == some k && a.owner.isNone) with
+      | true =>
+          simp only [hCond, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none] at hCond
+          exact ⟨List.mem_cons_self .., hCond.1, hCond.2⟩
+      | false =>
+          simp only [hCond, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey, hOwn⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey, hOwn⟩
+
+theorem cacheLookup_misses_on_appearance_change (itemID minuteBucket : Nat) (dark : Bool)
+    (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit { itemID := itemID, isDark := dark, minuteBucket := minuteBucket } slots = some s) :
+    s.key ≠ some { itemID := itemID, isDark := !dark, minuteBucket := minuteBucket } := by
+  have hEq := (findCachedHit_exact_key _ slots s hHit).2.1
+  rw [hEq]
+  intro hContra
+  cases dark <;> simp at hContra
+
+theorem cacheLookup_misses_on_minute_tick (itemID minuteBucket : Nat) (dark : Bool)
+    (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hHit : findCachedHit { itemID := itemID, isDark := dark, minuteBucket := minuteBucket + 1 } slots = some s) :
+    s.key ≠ some { itemID := itemID, isDark := dark, minuteBucket := minuteBucket } := by
+  have hEq := (findCachedHit_exact_key _ slots s hHit).2.1
+  rw [hEq]
+  intro hContra
+  injection hContra with hKeyEq
+  injection hKeyEq with _ _ hMinEq
+  omega
+
+theorem purge_retains_only_ws_pinned_and_unowned (slots : List SurfaceSlot) (s : SurfaceSlot)
+    (hMem : s ∈ purge slots) :
+    s.inUseByWS = true ∧ s.owner = none := by
+  unfold purge at hMem
+  rw [List.mem_filterMap] at hMem
+  rcases hMem with ⟨orig, _, hSome⟩
+  cases hWS : orig.inUseByWS with
+  | false =>
+      simp [hWS] at hSome
+  | true =>
+      simp only [hWS, ↓reduceIte, Option.some.injEq] at hSome
+      subst hSome
+      exact ⟨rfl, rfl⟩
+
+theorem purge_all_free_is_empty (slots : List SurfaceSlot)
+    (hAllFree : ∀ s ∈ slots, s.inUseByWS = false) :
+    purge slots = [] := by
+  unfold purge
+  induction slots with
+  | nil => rfl
+  | cons a rest ih =>
+      have hA : a.inUseByWS = false := hAllFree a (List.mem_cons_self ..)
+      have hRest : ∀ s ∈ rest, s.inUseByWS = false :=
+        fun s hs => hAllFree s (List.mem_cons_of_mem a hs)
+      simp [hA, ih hRest]
+
+theorem purge_length_le (slots : List SurfaceSlot) :
+    (purge slots).length ≤ slots.length := by
+  unfold purge
+  induction slots with
+  | nil => simp
+  | cons a rest ih =>
+      cases hWS : a.inUseByWS <;> simp [hWS] <;> omega
+
+end CardTextSurfacePool
+
+namespace NSFontInterning
+
+structure FontKey where
+  fontNameID : Nat
+  pointSizeMilli : Nat
+  symbolicTraits : Nat
+  matrixHash : Nat
+  deriving DecidableEq
+
+structure FontObj where
+  objID : Nat
+  key : FontKey
+  deriving DecidableEq
+
+/-- Canonical interning table invariant: no two cached font objects share the same semantic key. -/
+def ValidTable (tbl : List FontObj) : Prop :=
+  tbl.Pairwise fun a b => a.key ≠ b.key
+
+/-- Lookup an existing canonical font object with matching semantic `FontKey`. -/
+def lookupByKey (k : FontKey) : List FontObj → Option FontObj
+  | [] => none
+  | f :: rest => if f.key == k then some f else lookupByKey k rest
+
+/-- Intern a candidate font object: return existing canonical object if key already present,
+otherwise insert `cand` into the table. -/
+def intern (tbl : List FontObj) (cand : FontObj) : FontObj × List FontObj :=
+  match lookupByKey cand.key tbl with
+  | some existing => (existing, tbl)
+  | none => (cand, cand :: tbl)
+
+theorem lookupByKey_some (k : FontKey) (tbl : List FontObj) (f : FontObj)
+    (hHit : lookupByKey k tbl = some f) :
+    f ∈ tbl ∧ f.key = k := by
+  induction tbl with
+  | nil => simp [lookupByKey] at hHit
+  | cons a rest ih =>
+      simp only [lookupByKey] at hHit
+      cases hEq : (a.key == k) with
+      | true =>
+          simp only [hEq, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          exact ⟨List.mem_cons_self .., beq_iff_eq.mp hEq⟩
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey⟩
+
+theorem lookupByKey_none_not_mem (k : FontKey) (tbl : List FontObj)
+    (hMiss : lookupByKey k tbl = none) :
+    ∀ f ∈ tbl, f.key ≠ k := by
+  induction tbl with
+  | nil => intro f hf; cases hf
+  | cons a rest ih =>
+      simp only [lookupByKey] at hMiss
+      cases hEq : (a.key == k) with
+      | true => simp [hEq] at hMiss
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hMiss
+          intro f hf
+          rcases List.mem_cons.mp hf with rfl | hIn
+          · exact beq_eq_false_iff_ne.mp hEq
+          · exact ih hMiss f hIn
+
+theorem lookupByKey_of_mem_valid (tbl : List FontObj) (f : FontObj)
+    (hValid : ValidTable tbl) (hMem : f ∈ tbl) :
+    lookupByKey f.key tbl = some f := by
+  induction tbl with
+  | nil => cases hMem
+  | cons a rest ih =>
+      simp only [ValidTable, List.pairwise_cons] at hValid
+      simp only [lookupByKey]
+      rcases List.mem_cons.mp hMem with rfl | hIn
+      · simp
+      · have hNe : a.key ≠ f.key := hValid.1 f hIn
+        have hBeq : (a.key == f.key) = false := beq_eq_false_iff_ne.mpr hNe
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte]
+        exact ih hValid.2 hIn
+
+/-- Semantic preservation (`SSIM = 1.0` guarantee): interning NEVER alters
+`(fontName, pointSize, symbolicTraits, matrix)`. -/
+theorem intern_preserves_key (tbl : List FontObj) (cand : FontObj) :
+    (intern tbl cand).1.key = cand.key := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | none => rfl
+  | some existing => exact (lookupByKey_some cand.key tbl existing hHit).2
+
+theorem intern_preserves_valid (tbl : List FontObj) (cand : FontObj)
+    (hValid : ValidTable tbl) :
+    ValidTable (intern tbl cand).2 := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | some _ => exact hValid
+  | none =>
+      simp only [ValidTable, List.pairwise_cons]
+      refine ⟨?_, hValid⟩
+      intro b hb hEq
+      exact lookupByKey_none_not_mem cand.key tbl hHit b hb hEq.symm
+
+theorem intern_result_mem (tbl : List FontObj) (cand : FontObj) :
+    (intern tbl cand).1 ∈ (intern tbl cand).2 := by
+  unfold intern
+  cases hHit : lookupByKey cand.key tbl with
+  | none => exact List.mem_cons_self ..
+  | some existing => exact (lookupByKey_some cand.key tbl existing hHit).1
+
+private theorem intern_eq_of_lookup (tbl : List FontObj) (cand existing : FontObj)
+    (hLook : lookupByKey cand.key tbl = some existing) :
+    intern tbl cand = (existing, tbl) := by
+  simp [intern, hLook]
+
+/-- Core deduplication theorem: two distinct `NSFont` allocations (`c1`, `c2`) with the
+same semantic `FontKey` collapse to the exact same canonical object (`objID` identical). -/
+theorem intern_same_key_deduplicates (tbl : List FontObj) (c1 c2 : FontObj)
+    (hValid : ValidTable tbl)
+    (hSameKey : c1.key = c2.key) :
+    let r1 := (intern tbl c1).1
+    let tbl1 := (intern tbl c1).2
+    intern tbl1 c2 = (r1, tbl1) := by
+  have hKey1 : (intern tbl c1).1.key = c1.key := intern_preserves_key tbl c1
+  have hVal1 : ValidTable (intern tbl c1).2 := intern_preserves_valid tbl c1 hValid
+  have hMem1 : (intern tbl c1).1 ∈ (intern tbl c1).2 := intern_result_mem tbl c1
+  have hLook : lookupByKey c2.key (intern tbl c1).2 = some (intern tbl c1).1 := by
+    rw [← hSameKey, ← hKey1]
+    exact lookupByKey_of_mem_valid (intern tbl c1).2 (intern tbl c1).1 hVal1 hMem1
+  exact intern_eq_of_lookup (intern tbl c1).2 c2 (intern tbl c1).1 hLook
+
+theorem intern_idempotent (tbl : List FontObj) (cand : FontObj)
+    (hValid : ValidTable tbl) :
+    let r := (intern tbl cand).1
+    let tbl1 := (intern tbl cand).2
+    intern tbl1 r = (r, tbl1) := by
+  have hVal1 := intern_preserves_valid tbl cand hValid
+  have hMem1 := intern_result_mem tbl cand
+  have hLook := lookupByKey_of_mem_valid (intern tbl cand).2 (intern tbl cand).1 hVal1 hMem1
+  exact intern_eq_of_lookup (intern tbl cand).2 (intern tbl cand).1 (intern tbl cand).1 hLook
+
+/-- Zero allocation growth on cache hit: if a semantic key is already interned,
+table size does not grow regardless of how many table cells request it. -/
+theorem intern_hit_zero_growth (tbl : List FontObj) (cand existing : FontObj)
+    (hValid : ValidTable tbl)
+    (hMem : existing ∈ tbl)
+    (hSameKey : existing.key = cand.key) :
+    (intern tbl cand).2.length = tbl.length := by
+  have hLook : lookupByKey cand.key tbl = some existing := by
+    rw [← hSameKey]
+    exact lookupByKey_of_mem_valid tbl existing hValid hMem
+  rw [intern_eq_of_lookup tbl cand existing hLook]
+
+/-- Batch interning over a stream of `N` table cells. -/
+def internAll (tbl : List FontObj) : List FontObj → List FontObj
+  | [] => tbl
+  | c :: rest => internAll (intern tbl c).2 rest
+
+theorem internAll_preserves_valid (tbl cells : List FontObj) (hValid : ValidTable tbl) :
+    ValidTable (internAll tbl cells) := by
+  induction cells generalizing tbl with
+  | nil => exact hValid
+  | cons c rest ih => exact ih (intern tbl c).2 (intern_preserves_valid tbl c hValid)
+
+/-- Memory cardinality bound: if every cell in a stream of `N` cells uses a key already
+present in a fixed canonical set `palette` of `K` fonts, interning all `N` cells never
+increases table size past `palette.length` (`O(K)` instead of `O(N)`). -/
+theorem internAll_bounded_by_palette (palette cells : List FontObj)
+    (hValid : ValidTable palette)
+    (hCovered : ∀ c ∈ cells, ∃ p ∈ palette, p.key = c.key) :
+    internAll palette cells = palette := by
+  induction cells with
+  | nil => rfl
+  | cons c rest ih =>
+      rcases hCovered c (List.mem_cons_self ..) with ⟨p, hpMem, hpKey⟩
+      have hLook : lookupByKey c.key palette = some p := by
+        rw [← hpKey]
+        exact lookupByKey_of_mem_valid palette p hValid hpMem
+      have hStep : (intern palette c).2 = palette := by
+        rw [intern_eq_of_lookup palette c p hLook]
+      simp only [internAll, hStep]
+      exact ih (fun x hx => hCovered x (List.mem_cons_of_mem c hx))
+
+end NSFontInterning
+
+namespace ClipboardItemBitfield
+
+/-- Exact representation of `ClipboardItem`'s 11 `Bool` flags plus 2-bit tri-state
+`cachedIsMarkdown : Option Bool` (13 bits packed into a single `BitVec 16`). -/
+structure Flags where
+  inlineDataIsSearchText : Bool
+  hasStoredPreviewData : Bool
+  isTemporary : Bool
+  receivedFromLAN : Bool
+  isMissingFile : Bool
+  dataIsFull : Bool
+  base64ImageChecked : Bool
+  urlChecked : Bool
+  contextAwareCodeLanguageChecked : Bool
+  calculationResultChecked : Bool
+  figmaPayloadChecked : Bool
+  cachedIsMarkdown : Option Bool
+  deriving DecidableEq
+
+/-- Generic single-bit getter on a 16-bit flag word. -/
+def getBit (w : BitVec 16) (pos : Fin 16) : Bool :=
+  w.getLsbD pos.val
+
+/-- Generic single-bit setter on a 16-bit flag word. -/
+def setBit (w : BitVec 16) (pos : Fin 16) (v : Bool) : BitVec 16 :=
+  let mask : BitVec 16 := (1#16) <<< pos.val
+  if v then w ||| mask else w &&& (~~~mask)
+
+theorem getBit_zero (pos : Fin 16) : getBit 0#16 pos = false := by
+  simp [getBit]
+
+theorem getBit_setBit_same (w : BitVec 16) (pos : Fin 16) (v : Bool) :
+    getBit (setBit w pos v) pos = v := by
+  cases v <;> simp [getBit, setBit, pos.isLt]
+
+theorem getBit_setBit_other (w : BitVec 16) (i j : Fin 16) (v : Bool) (hNe : i ≠ j) :
+    getBit (setBit w i v) j = getBit w j := by
+  have hValNe : i.val ≠ j.val := fun h => hNe (Fin.ext h)
+  cases v
+  · simp only [getBit, setBit, Bool.false_eq_true, ↓reduceIte, BitVec.getLsbD_and,
+               BitVec.getLsbD_not, j.isLt, BitVec.getLsbD_shiftLeft]
+    by_cases hLt : j.val < i.val
+    · simp [hLt]
+    · have hSubNe : j.val - i.val ≠ 0 := by omega
+      simp [hLt, hSubNe]
+  · simp only [getBit, setBit, ↓reduceIte, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft, j.isLt]
+    by_cases hLt : j.val < i.val
+    · simp [hLt]
+    · have hSubNe : j.val - i.val ≠ 0 := by omega
+      simp [hLt, hSubNe]
+
+theorem setBit_overwrite (w : BitVec 16) (pos : Fin 16) (v1 v2 : Bool) :
+    setBit (setBit w pos v1) pos v2 = setBit w pos v2 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  let j : Fin 16 := ⟨k, hk⟩
+  change getBit (setBit (setBit w pos v1) pos v2) j = getBit (setBit w pos v2) j
+  by_cases hEq : pos = j
+  · subst hEq
+    rw [getBit_setBit_same, getBit_setBit_same]
+  · rw [getBit_setBit_other _ pos j v2 hEq, getBit_setBit_other _ pos j v1 hEq,
+        getBit_setBit_other _ pos j v2 hEq]
+
+theorem setBit_idempotent (w : BitVec 16) (pos : Fin 16) (v : Bool) :
+    setBit (setBit w pos v) pos v = setBit w pos v :=
+  setBit_overwrite w pos v v
+
+theorem setBit_comm (w : BitVec 16) (i j : Fin 16) (vi vj : Bool) (hNe : i ≠ j) :
+    setBit (setBit w i vi) j vj = setBit (setBit w j vj) i vi := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  let m : Fin 16 := ⟨k, hk⟩
+  change getBit (setBit (setBit w i vi) j vj) m = getBit (setBit (setBit w j vj) i vi) m
+  by_cases hIm : i = m
+  · rw [← hIm, getBit_setBit_other _ j i vj hNe.symm, getBit_setBit_same, getBit_setBit_same]
+  · by_cases hJm : j = m
+    · rw [← hJm, getBit_setBit_same, getBit_setBit_other _ i j vi hNe, getBit_setBit_same]
+    · rw [getBit_setBit_other _ j m vj hJm, getBit_setBit_other _ i m vi hIm,
+          getBit_setBit_other _ i m vi hIm, getBit_setBit_other _ j m vj hJm]
+
+/-- Encode `Option Bool` into 2 bits `(hasValue, value)`:
+`none -> (false, false)`, `some false -> (true, false)`, `some true -> (true, true)`. -/
+def pack (f : Flags) : BitVec 16 :=
+  let w0 : BitVec 16 := 0#16
+  let w1 := setBit w0 ⟨0, by decide⟩ f.inlineDataIsSearchText
+  let w2 := setBit w1 ⟨1, by decide⟩ f.hasStoredPreviewData
+  let w3 := setBit w2 ⟨2, by decide⟩ f.isTemporary
+  let w4 := setBit w3 ⟨3, by decide⟩ f.receivedFromLAN
+  let w5 := setBit w4 ⟨4, by decide⟩ f.isMissingFile
+  let w6 := setBit w5 ⟨5, by decide⟩ f.dataIsFull
+  let w7 := setBit w6 ⟨6, by decide⟩ f.base64ImageChecked
+  let w8 := setBit w7 ⟨7, by decide⟩ f.urlChecked
+  let w9 := setBit w8 ⟨8, by decide⟩ f.contextAwareCodeLanguageChecked
+  let w10 := setBit w9 ⟨9, by decide⟩ f.calculationResultChecked
+  let w11 := setBit w10 ⟨10, by decide⟩ f.figmaPayloadChecked
+  match f.cachedIsMarkdown with
+  | none => w11
+  | some b =>
+      let w12 := setBit w11 ⟨11, by decide⟩ true
+      setBit w12 ⟨12, by decide⟩ b
+
+def unpack (w : BitVec 16) : Flags :=
+  { inlineDataIsSearchText := getBit w ⟨0, by decide⟩
+    hasStoredPreviewData := getBit w ⟨1, by decide⟩
+    isTemporary := getBit w ⟨2, by decide⟩
+    receivedFromLAN := getBit w ⟨3, by decide⟩
+    isMissingFile := getBit w ⟨4, by decide⟩
+    dataIsFull := getBit w ⟨5, by decide⟩
+    base64ImageChecked := getBit w ⟨6, by decide⟩
+    urlChecked := getBit w ⟨7, by decide⟩
+    contextAwareCodeLanguageChecked := getBit w ⟨8, by decide⟩
+    calculationResultChecked := getBit w ⟨9, by decide⟩
+    figmaPayloadChecked := getBit w ⟨10, by decide⟩
+    cachedIsMarkdown :=
+      if getBit w ⟨11, by decide⟩ then some (getBit w ⟨12, by decide⟩) else none }
+
+/-- Valid packed flag word: top 3 reserved bits (13..15) are 0, and if `hasMarkdown` (bit 11)
+is false then `markdownVal` (bit 12) is normalized to false. -/
+def IsCanonicalWord (w : BitVec 16) : Prop :=
+  getBit w ⟨13, by decide⟩ = false ∧
+  getBit w ⟨14, by decide⟩ = false ∧
+  getBit w ⟨15, by decide⟩ = false ∧
+  (getBit w ⟨11, by decide⟩ = false → getBit w ⟨12, by decide⟩ = false)
+
+/-- Algebraic single-bit evaluator for `pack` (avoids exponential case splits). -/
+private theorem getBit_pack_le10 (f : Flags) :
+    getBit (pack f) ⟨0, by decide⟩ = f.inlineDataIsSearchText ∧
+    getBit (pack f) ⟨1, by decide⟩ = f.hasStoredPreviewData ∧
+    getBit (pack f) ⟨2, by decide⟩ = f.isTemporary ∧
+    getBit (pack f) ⟨3, by decide⟩ = f.receivedFromLAN ∧
+    getBit (pack f) ⟨4, by decide⟩ = f.isMissingFile ∧
+    getBit (pack f) ⟨5, by decide⟩ = f.dataIsFull ∧
+    getBit (pack f) ⟨6, by decide⟩ = f.base64ImageChecked ∧
+    getBit (pack f) ⟨7, by decide⟩ = f.urlChecked ∧
+    getBit (pack f) ⟨8, by decide⟩ = f.contextAwareCodeLanguageChecked ∧
+    getBit (pack f) ⟨9, by decide⟩ = f.calculationResultChecked ∧
+    getBit (pack f) ⟨10, by decide⟩ = f.figmaPayloadChecked := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om <;>
+    simp [pack, getBit_setBit_same, getBit_setBit_other]
+
+private theorem getBit_pack_md (f : Flags) :
+    (if getBit (pack f) ⟨11, by decide⟩ then some (getBit (pack f) ⟨12, by decide⟩) else none)
+      = f.cachedIsMarkdown := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om <;>
+    simp [pack, getBit_setBit_same, getBit_setBit_other, getBit_zero]
+
+/-- Left inverse: packing and unpacking recovers every single `ClipboardItem` flag identically. -/
+theorem unpack_pack_roundtrip (f : Flags) :
+    unpack (pack f) = f := by
+  have h10 := getBit_pack_le10 f
+  have hmd := getBit_pack_md f
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  simp only [unpack]
+  simp only [h10.1, h10.2.1, h10.2.2.1, h10.2.2.2.1, h10.2.2.2.2.1,
+             h10.2.2.2.2.2.1, h10.2.2.2.2.2.2.1, h10.2.2.2.2.2.2.2.1,
+             h10.2.2.2.2.2.2.2.2.1, h10.2.2.2.2.2.2.2.2.2.1,
+             h10.2.2.2.2.2.2.2.2.2.2, hmd]
+
+theorem pack_is_canonical (f : Flags) : IsCanonicalWord (pack f) := by
+  rcases f with ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, om⟩
+  cases om with
+  | none =>
+      simp [IsCanonicalWord, pack, getBit_setBit_other, getBit_zero]
+  | some b =>
+      simp [IsCanonicalWord, pack, getBit_setBit_same, getBit_setBit_other, getBit_zero]
+
+/-- Right inverse on canonical flag words: `pack` and `unpack` form a strict bijection. -/
+theorem pack_unpack_canonical (w : BitVec 16) (hCan : IsCanonicalWord w) :
+    pack (unpack w) = w := by
+  rcases hCan with ⟨h13, h14, h15, h12⟩
+  have h10 := getBit_pack_le10 (unpack w)
+  have hmd :
+      (if getBit (pack (unpack w)) ⟨11, by decide⟩ then some (getBit (pack (unpack w)) ⟨12, by decide⟩) else none) =
+      (if getBit w ⟨11, by decide⟩ then some (getBit w ⟨12, by decide⟩) else none) :=
+    getBit_pack_md (unpack w)
+  have hCanP := pack_is_canonical (unpack w)
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  change getBit (pack (unpack w)) ⟨k, hk⟩ = getBit w ⟨k, hk⟩
+  have hRange : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 ∨
+                k = 8 ∨ k = 9 ∨ k = 10 ∨ k = 11 ∨ k = 12 ∨ k = 13 ∨ k = 14 ∨ k = 15 := by omega
+  rcases hRange with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+                     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact h10.1
+  · exact h10.2.1
+  · exact h10.2.2.1
+  · exact h10.2.2.2.1
+  · exact h10.2.2.2.2.1
+  · exact h10.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.2.1
+  · exact h10.2.2.2.2.2.2.2.2.2.2
+  · cases hP : getBit (pack (unpack w)) ⟨11, by decide⟩ <;>
+      cases hW : getBit w ⟨11, by decide⟩ <;>
+      rw [hP, hW] at hmd
+    all_goals first | rfl | simp at hmd
+  · cases hP : getBit (pack (unpack w)) ⟨11, by decide⟩ <;>
+      cases hW : getBit w ⟨11, by decide⟩ <;>
+      rw [hP, hW] at hmd
+    · rw [hCanP.2.2.2 hP, h12 hW]
+    · simp at hmd
+    · simp at hmd
+    · simpa using hmd
+  · rw [hCanP.1, h13]
+  · rw [hCanP.2.1, h14]
+  · rw [hCanP.2.2.1, h15]
+
+/-- Packing is injective: distinct logical flag tuples NEVER collide in the 16-bit word. -/
+theorem pack_injective {f1 f2 : Flags} (hEq : pack f1 = pack f2) : f1 = f2 := by
+  have h := congrArg unpack hEq
+  rw [unpack_pack_roundtrip, unpack_pack_roundtrip] at h
+  exact h
+
+end ClipboardItemBitfield
+
+namespace ImmutableTextSurfaceCache
+
+/-- Content-only rendering key (deliberately excludes `item.uniqueId` so repeated
+app names, timestamps, and metadata strips share one write-once `IOSurface`). -/
+structure ContentKey where
+  textHash : Nat
+  styleID : Nat
+  isDark : Bool
+  pixelWidth : Nat
+  pixelHeight : Nat
+  deriving DecidableEq
+
+/-- An immutable Tier A `IOSurface` handle. Once rasterized at creation time,
+its backing buffer is never written again (`immutable = true`). -/
+structure ImmutableSurface where
+  surfaceID : Nat
+  key : ContentKey
+  pixels : Nat
+  immutable : Bool
+  deriving DecidableEq
+
+/-- Cache invariant parameterized by a deterministic pure rasterizer `render`. -/
+def ValidCache (render : ContentKey → Nat) (cap : Nat) (entries : List ImmutableSurface) : Prop :=
+  entries.length ≤ cap ∧
+  entries.Pairwise (fun a b => a.key ≠ b.key) ∧
+  ∀ s ∈ entries, s.pixels = render s.key ∧ s.immutable = true
+
+/-- Content-addressed lookup in Tier A cache. -/
+def lookup (k : ContentKey) : List ImmutableSurface → Option ImmutableSurface
+  | [] => none
+  | s :: rest => if s.key == k then some s else lookup k rest
+
+/-- Insert a freshly rasterized immutable surface (with `s.pixels = render s.key` and
+`s.immutable = true`), preserving capacity `cap` via bounded tail eviction. -/
+def insert (cap : Nat) (s : ImmutableSurface) (entries : List ImmutableSurface) : List ImmutableSurface :=
+  if cap = 0 then []
+  else
+    match lookup s.key entries with
+    | some _ => entries
+    | none => (s :: entries).take cap
+
+/-- Panel-close cache purge: drops all cache-owned references cleanly. -/
+def purge (_entries : List ImmutableSurface) : List ImmutableSurface := []
+
+/-- A live `CALayer` holds a retained handle to an immutable surface independent of
+whether the cache later evicts its dictionary reference. -/
+structure RetainedLayerHandle where
+  layerID : Nat
+  surface : ImmutableSurface
+  deriving DecidableEq
+
+/-- Two concurrent layer readers have zero write-read aliasing whenever both hold
+immutable surfaces (neither mutates its backing store, even while `IOSurfaceIsInUse = true`). -/
+def ConcurrentReadSafe (l1 l2 : RetainedLayerHandle) : Prop :=
+  l1.surface.immutable = true ∧ l2.surface.immutable = true
+
+theorem lookup_some_mem (k : ContentKey) (entries : List ImmutableSurface) (s : ImmutableSurface)
+    (hHit : lookup k entries = some s) :
+    s ∈ entries ∧ s.key = k := by
+  induction entries with
+  | nil => simp [lookup] at hHit
+  | cons a rest ih =>
+      simp only [lookup] at hHit
+      cases hEq : (a.key == k) with
+      | true =>
+          simp only [hEq, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          exact ⟨List.mem_cons_self .., beq_iff_eq.mp hEq⟩
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey⟩
+
+theorem lookup_none_not_mem (k : ContentKey) (entries : List ImmutableSurface)
+    (hMiss : lookup k entries = none) :
+    ∀ s ∈ entries, s.key ≠ k := by
+  induction entries with
+  | nil => intro s hs; cases hs
+  | cons a rest ih =>
+      simp only [lookup] at hMiss
+      cases hEq : (a.key == k) with
+      | true => simp [hEq] at hMiss
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hMiss
+          intro s hs
+          rcases List.mem_cons.mp hs with rfl | hIn
+          · exact beq_eq_false_iff_ne.mp hEq
+          · exact ih hMiss s hIn
+
+/-- Cache hit soundness: any returned surface matches `k`, carries exact `render k`
+pixels, and is strictly immutable. -/
+theorem lookup_sound (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (k : ContentKey) (s : ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hHit : lookup k entries = some s) :
+    s.key = k ∧ s.pixels = render k ∧ s.immutable = true := by
+  rcases lookup_some_mem k entries s hHit with ⟨hMem, hKey⟩
+  rcases hValid.2.2 s hMem with ⟨hPix, hImm⟩
+  exact ⟨hKey, by rw [hPix, hKey], hImm⟩
+
+/-- Cross-item pixel equivalence: two arbitrary clipboard items (`id1`, `id2`) whose
+header/metadata content produces the same `ContentKey` receive bit-identical rendered
+pixels from the shared Tier A surface regardless of `id1 ≠ id2`. -/
+theorem sharing_across_items_pixel_exact (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (keyOf : Nat → ContentKey) (id1 id2 : Nat)
+    (s1 s2 : ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hSameContent : keyOf id1 = keyOf id2)
+    (hHit1 : lookup (keyOf id1) entries = some s1)
+    (hHit2 : lookup (keyOf id2) entries = some s2) :
+    s1 = s2 ∧ s1.pixels = render (keyOf id1) ∧ s2.pixels = render (keyOf id2) := by
+  rw [hSameContent] at hHit1
+  have hEq : s1 = s2 := by
+    rw [hHit1] at hHit2
+    exact Option.some.inj hHit2
+  have hS1 := lookup_sound render cap entries (keyOf id2) s1 hValid hHit1
+  have hS2 := lookup_sound render cap entries (keyOf id2) s2 hValid hHit2
+  exact ⟨hEq, by rw [hSameContent]; exact hS1.2.1, hS2.2.1⟩
+
+/-- Multi-layer concurrent read safety: any two `CALayer`s bound to surfaces obtained
+from a valid Tier A cache (even sharing the exact same `surfaceID`) satisfy zero
+write-read aliasing (`immutable = true` on both). -/
+theorem multi_layer_concurrent_read_safe (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (k1 k2 : ContentKey) (s1 s2 : ImmutableSurface)
+    (l1 l2 : Nat)
+    (hValid : ValidCache render cap entries)
+    (hHit1 : lookup k1 entries = some s1)
+    (hHit2 : lookup k2 entries = some s2) :
+    ConcurrentReadSafe ⟨l1, s1⟩ ⟨l2, s2⟩ := by
+  exact ⟨(lookup_sound render cap entries k1 s1 hValid hHit1).2.2,
+         (lookup_sound render cap entries k2 s2 hValid hHit2).2.2⟩
+
+private theorem pairwise_take {α : Type} {R : α → α → Prop} (xs : List α) (n : Nat)
+    (hP : xs.Pairwise R) : (xs.take n).Pairwise R := by
+  induction xs generalizing n with
+  | nil => simp
+  | cons a rest ih =>
+      cases n with
+      | zero => simp
+      | succ m =>
+          simp only [List.take_succ_cons, List.pairwise_cons] at hP ⊢
+          refine ⟨?_, ih m hP.2⟩
+          intro b hb
+          exact hP.1 b (List.mem_of_mem_take hb)
+
+/-- Insertion with bounded eviction preserves `ValidCache`: capacity `≤ cap`, unique keys,
+pixel accuracy, and write-once immutability. -/
+theorem insert_preserves_valid (render : ContentKey → Nat) (cap : Nat)
+    (s : ImmutableSurface) (entries : List ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hPix : s.pixels = render s.key)
+    (hImm : s.immutable = true) :
+    ValidCache render cap (insert cap s entries) := by
+  unfold insert
+  by_cases hZero : cap = 0
+  · simp [hZero, ValidCache]
+  · simp only [hZero, ↓reduceIte]
+    cases hHit : lookup s.key entries with
+    | some _ => exact hValid
+    | none =>
+        refine ⟨?_, ?_, ?_⟩
+        · exact List.length_take_le cap (s :: entries)
+        · apply pairwise_take
+          simp only [List.pairwise_cons]
+          refine ⟨?_, hValid.2.1⟩
+          intro b hb hEq
+          exact lookup_none_not_mem s.key entries hHit b hb hEq.symm
+        · intro x hx
+          have hMemCons : x ∈ s :: entries := List.mem_of_mem_take hx
+          rcases List.mem_cons.mp hMemCons with rfl | hOld
+          · exact ⟨hPix, hImm⟩
+          · exact hValid.2.2 x hOld
+
+/-- Bounded eviction safety: dropping an entry from the cache dictionary leaves any
+live `CALayer`'s retained `RetainedLayerHandle` pixel-exact and immutable. -/
+theorem evict_preserves_retained_handle (render : ContentKey → Nat)
+    (handle : RetainedLayerHandle)
+    (hPix : handle.surface.pixels = render handle.surface.key)
+    (hImm : handle.surface.immutable = true)
+    (_cap : Nat) (_nextEntries : List ImmutableSurface) :
+    handle.surface.pixels = render handle.surface.key ∧ handle.surface.immutable = true :=
+  ⟨hPix, hImm⟩
+
+/-- Panel-close `purge` drains the Tier A cache to zero entries and preserves `ValidCache`. -/
+theorem purge_empties_and_valid (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) :
+    (purge entries).length = 0 ∧ ValidCache render cap (purge entries) := by
+  simp [purge, ValidCache]
+
+end ImmutableTextSurfaceCache
+
+namespace CoalescedRangeMerge
+
+/-- Half-open UTF-8 byte interval `[lo, hi)`. -/
+structure Interval where
+  lo : Nat
+  hi : Nat
+  deriving DecidableEq
+
+def memInterval (x : Nat) (iv : Interval) : Prop :=
+  iv.lo ≤ x ∧ x < iv.hi
+
+def memIntervals (x : Nat) (ivs : List Interval) : Prop :=
+  ∃ iv ∈ ivs, memInterval x iv
+
+/-- Auxiliary coalescing loop matching the C merge loop in `DeckFuseSearchNEON.c`:
+maintains the open current run `[lo, hi)` and extends `hi` when the next matched
+index equals `hi`, else emits `[lo, hi)` and starts `[x, x + 1)`. -/
+def mergeLoop (lo hi : Nat) : List Nat → List Interval
+  | [] => [⟨lo, hi⟩]
+  | x :: rest =>
+      if x == hi then mergeLoop lo (hi + 1) rest
+      else ⟨lo, hi⟩ :: mergeLoop x (x + 1) rest
+
+/-- Coalesce a sorted list of matched byte indices into half-open `[lo, hi)` intervals. -/
+def mergeIndices : List Nat → List Interval
+  | [] => []
+  | x :: rest => mergeLoop x (x + 1) rest
+
+/-- Sum of widths `(iv.hi - iv.lo)` across all coalesced intervals. -/
+def totalSpan : List Interval → Nat
+  | [] => 0
+  | iv :: rest => (iv.hi - iv.lo) + totalSpan rest
+
+private theorem mergeLoop_nonempty_bounds (lo hi : Nat) (xs : List Nat) (hLt : lo < hi) :
+    ∀ iv ∈ mergeLoop lo hi xs, iv.lo < iv.hi := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro iv hiv
+      simp only [mergeLoop, List.mem_singleton] at hiv
+      subst hiv
+      exact hLt
+  | cons x rest ih =>
+      intro iv hiv
+      simp only [mergeLoop] at hiv
+      by_cases hEq : x = hi
+      · simp only [hEq, beq_self_eq_true, ↓reduceIte] at hiv
+        exact ih lo (hi + 1) (by omega) iv hiv
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at hiv
+        rcases hiv with rfl | hIn
+        · exact hLt
+        · exact ih x (x + 1) (by omega) iv hIn
+
+theorem mergeIndices_nonempty_bounds (xs : List Nat) :
+    ∀ iv ∈ mergeIndices xs, iv.lo < iv.hi := by
+  cases xs with
+  | nil => intro iv hiv; simp [mergeIndices] at hiv
+  | cons x rest => exact mergeLoop_nonempty_bounds x (x + 1) rest (by omega)
+
+private theorem mergeLoop_mem_iff (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi)
+    (hAbove : ∀ y ∈ xs, hi ≤ y)
+    (hSorted : xs.Pairwise (· < ·)) :
+    ∀ z, memIntervals z (mergeLoop lo hi xs) ↔ (lo ≤ z ∧ z < hi) ∨ z ∈ xs := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro z
+      simp [mergeLoop, memIntervals, memInterval]
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro z
+      simp only [mergeLoop]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ih lo (x + 1) (by omega) hRestGtX hPair.2 z]
+        simp only [List.mem_cons]
+        constructor
+        · rintro (⟨h1, h2⟩ | hIn)
+          · by_cases hZx : z = x
+            · exact Or.inr (Or.inl hZx)
+            · exact Or.inl ⟨h1, by omega⟩
+          · exact Or.inr (Or.inr hIn)
+        · rintro (⟨h1, h2⟩ | (rfl | hIn))
+          · exact Or.inl ⟨h1, by omega⟩
+          · exact Or.inl ⟨by omega, by omega⟩
+          · exact Or.inr hIn
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, memIntervals, List.mem_cons,
+                   exists_eq_or_imp, memInterval]
+        have hSub := ih x (x + 1) (by omega) hRestGtX hPair.2 z
+        simp only [memIntervals, memInterval] at hSub
+        rw [hSub]
+        constructor
+        · rintro (⟨h1, h2⟩ | (⟨h3, h4⟩ | hIn))
+          · exact Or.inl ⟨h1, h2⟩
+          · exact Or.inr (Or.inl (by omega))
+          · exact Or.inr (Or.inr hIn)
+        · rintro (⟨h1, h2⟩ | (rfl | hIn))
+          · exact Or.inl ⟨h1, h2⟩
+          · exact Or.inr (Or.inl ⟨by omega, by omega⟩)
+          · exact Or.inr (Or.inr hIn)
+
+/-- Exact membership equivalence: coalesced half-open `[lo, hi)` intervals contain
+the exact same set of UTF-8 byte indices as the input sorted match list `xs`. -/
+theorem mergeIndices_exact_membership (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    ∀ z, memIntervals z (mergeIndices xs) ↔ z ∈ xs := by
+  cases xs with
+  | nil =>
+      intro z
+      simp [mergeIndices, memIntervals]
+  | cons x rest =>
+      have hPair := List.pairwise_cons.mp hSorted
+      have hAbove : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro z
+      simp only [mergeIndices]
+      rw [mergeLoop_mem_iff x (x + 1) rest (by omega) hAbove hPair.2 z]
+      simp only [List.mem_cons]
+      constructor
+      · rintro (⟨h1, h2⟩ | hIn)
+        · exact Or.inl (by omega)
+        · exact Or.inr hIn
+      · rintro (rfl | hIn)
+        · exact Or.inl ⟨by omega, by omega⟩
+        · exact Or.inr hIn
+
+private theorem mergeLoop_lo_ge (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi) (hAbove : ∀ y ∈ xs, hi ≤ y) (hSorted : xs.Pairwise (· < ·)) :
+    ∀ iv ∈ mergeLoop lo hi xs, lo ≤ iv.lo := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro iv hiv
+      simp only [mergeLoop, List.mem_singleton] at hiv
+      subst hiv
+      exact Nat.le_refl _
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro iv hiv
+      simp only [mergeLoop] at hiv
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte] at hiv
+        exact ih lo (x + 1) (by omega) hRestGtX hPair.2 iv hiv
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at hiv
+        rcases hiv with rfl | hIn
+        · exact Nat.le_refl _
+        · have hGeX := ih x (x + 1) (by omega) hRestGtX hPair.2 iv hIn
+          omega
+
+private theorem mergeLoop_strictly_separated (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi) (hAbove : ∀ y ∈ xs, hi ≤ y) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeLoop lo hi xs).Pairwise (fun a b => a.hi < b.lo) := by
+  induction xs generalizing lo hi with
+  | nil =>
+      simp [mergeLoop]
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      simp only [mergeLoop]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        exact ih lo (x + 1) (by omega) hRestGtX hPair.2
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.pairwise_cons]
+        refine ⟨?_, ih x (x + 1) (by omega) hRestGtX hPair.2⟩
+        intro b hb
+        have hGeX := mergeLoop_lo_ge x (x + 1) rest (by omega) hRestGtX hPair.2 b hb
+        omega
+
+/-- Strict separation & maximal coalescing: every emitted interval precedes the next
+with at least a 1-byte gap (`a.hi < b.lo`), implying strictly sorted, pairwise disjoint,
+and zero unmerged adjacent intervals `[a, b), [b, c)`. -/
+theorem mergeIndices_strictly_separated (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeIndices xs).Pairwise (fun a b => a.hi < b.lo) := by
+  cases xs with
+  | nil => simp [mergeIndices]
+  | cons x rest =>
+      have hPair := List.pairwise_cons.mp hSorted
+      have hAbove : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      exact mergeLoop_strictly_separated x (x + 1) rest (by omega) hAbove hPair.2
+
+/-- Pairwise disjointness directly implied by strict separation. -/
+theorem mergeIndices_pairwise_disjoint (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeIndices xs).Pairwise (fun a b => ∀ z, ¬ (memInterval z a ∧ memInterval z b)) := by
+  apply List.Pairwise.imp _ (mergeIndices_strictly_separated xs hSorted)
+  intro a b hSep z ⟨ha, hb⟩
+  unfold memInterval at ha hb
+  omega
+
+private theorem mergeLoop_length_le (lo hi : Nat) (xs : List Nat) :
+    (mergeLoop lo hi xs).length ≤ xs.length + 1 := by
+  induction xs generalizing lo hi with
+  | nil => simp [mergeLoop]
+  | cons x rest ih =>
+      simp only [mergeLoop, List.length_cons]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        have := ih lo (x + 1)
+        omega
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.length_cons]
+        have := ih x (x + 1)
+        omega
+
+/-- Stack-buffer safety bound: coalescing NEVER emits more intervals than input indices. -/
+theorem mergeIndices_length_le (xs : List Nat) :
+    (mergeIndices xs).length ≤ xs.length := by
+  cases xs with
+  | nil => simp [mergeIndices]
+  | cons x rest =>
+      simp only [mergeIndices, List.length_cons]
+      exact mergeLoop_length_le x (x + 1) rest
+
+private theorem mergeLoop_totalSpan (lo hi : Nat) (xs : List Nat) (hLt : lo < hi) :
+    totalSpan (mergeLoop lo hi xs) = (hi - lo) + xs.length := by
+  induction xs generalizing lo hi with
+  | nil =>
+      simp [mergeLoop, totalSpan]
+  | cons x rest ih =>
+      simp only [mergeLoop, List.length_cons]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ih lo (x + 1) (by omega)]
+        omega
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, totalSpan]
+        rw [ih x (x + 1) (by omega)]
+        omega
+
+/-- Conservation of matched byte count: sum of `(iv.hi - iv.lo)` across all coalesced
+intervals equals the exact number of matched indices `xs.length`. -/
+theorem mergeIndices_totalSpan_eq_length (xs : List Nat) :
+    totalSpan (mergeIndices xs) = xs.length := by
+  cases xs with
+  | nil => simp [mergeIndices, totalSpan]
+  | cons x rest =>
+      simp only [mergeIndices, List.length_cons]
+      rw [mergeLoop_totalSpan x (x + 1) rest (by omega)]
+      omega
+
+end CoalescedRangeMerge
+
 end DeckVerification

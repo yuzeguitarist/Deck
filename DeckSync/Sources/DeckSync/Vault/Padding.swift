@@ -23,7 +23,12 @@ enum Padding {
         writer.byte(flag)
         writer.bytes(body)
         var packed = writer.data
-        packed.append(Data(count: padme(packed.count) - packed.count))
+        let target = padme(packed.count)
+        if target > packed.count {
+            let oldCount = packed.count
+            packed.count = target
+            packed.resetBytes(in: oldCount..<target)
+        }
         return packed
     }
 

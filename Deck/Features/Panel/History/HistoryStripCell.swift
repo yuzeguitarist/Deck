@@ -1,10 +1,11 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Observation
 import SwiftUI
 
-/// One place of the history strip: a hosting view for the SwiftUI card, lent to another place when its
-/// own leaves the screen. Only the card itself takes the pointer; its shadow and the spacing do not.
+/// One generic SwiftUI place of the history strip (used by `HistoryStripCheck` and the survey card).
+/// Only the card itself takes the pointer; its shadow and the spacing do not.
 final class HistoryStripCell: NSHostingView<HistoryStripCellContent> {
     /// The card inside the cell, where clicks count.
     var cardRect: NSRect = .zero
@@ -13,6 +14,9 @@ final class HistoryStripCell: NSHostingView<HistoryStripCellContent> {
         self.init(rootView: HistoryStripCellContent(card: HistoryStripCellContent.Card()))
         sizingOptions = []
         safeAreaRegions = []
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.drawsAsynchronously = false
     }
 
     /// Shows `card`. Inside `withTransaction`, SwiftUI animates the change as the stack did.
@@ -20,8 +24,7 @@ final class HistoryStripCell: NSHostingView<HistoryStripCellContent> {
         rootView.card.view = card
     }
 
-    /// Lets go of the card. Its view disappears, as a card that scrolls out of a lazy stack does: a title
-    /// that was being edited is put back, and nothing stays alive in a hidden cell.
+    /// Lets go of the card. Its view disappears, as a card that scrolls out of a lazy stack does.
     func retire() {
         rootView.card.view = AnyView(EmptyView())
     }
@@ -32,9 +35,7 @@ final class HistoryStripCell: NSHostingView<HistoryStripCellContent> {
     }
 }
 
-/// What a cell of the history strip draws. The card changes through observation, not by a new root view, so
-/// that SwiftUI takes the transaction it changed in: a card that blurs, fades and narrows as it is deleted
-/// does so in the strip as it did in the stack.
+/// What a generic cell of the history strip draws.
 struct HistoryStripCellContent: View {
     @Observable
     final class Card {

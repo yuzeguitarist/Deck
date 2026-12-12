@@ -1,5 +1,6 @@
 //! The clipboard history: listing, searching, printing and changing it.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::IsTerminal;
 
@@ -99,12 +100,16 @@ fn period(value: &str) -> String {
     }
 }
 
-async fn print(deck: &DeckClient, data: Value, how: &Printing, as_json: bool) -> Result<()> {
+async fn print(deck: &DeckClient, mut data: Value, how: &Printing, as_json: bool) -> Result<()> {
     if as_json {
         output::print_data(&data);
         return Ok(());
     }
-    let clips: Vec<Clip> = deck::read(data["items"].clone())?;
+    let items = data
+        .get_mut("items")
+        .map(Value::take)
+        .unwrap_or(Value::Null);
+    let clips: Vec<Clip> = deck::read(items)?;
     if how.null || how.format.is_some() {
         for clip in clips {
             print_formatted(deck, clip, how.format.as_deref(), how.null).await?;
@@ -123,14 +128,24 @@ async fn print(deck: &DeckClient, data: Value, how: &Printing, as_json: bool) ->
 
 /// One line per clip with tabs between the fields, for cut, awk and fzf.
 fn row_for_scripts(clip: &Clip) -> String {
-    let fields = [
-        clip.item_id.to_string(),
-        clip.kind.clone(),
-        clip.app_name.replace('\t', " "),
-        date_and_time(clip.timestamp),
-        clip.one_line(),
-    ];
-    fields.join("\t") + "\n"
+    let mut row = String::with_capacity(64 + clip.app_name.len() + clip.text.len().min(256));
+    let _ = write!(row, "{}\t{}\t", clip.item_id, clip.kind);
+    if clip.app_name.as_bytes().contains(&b'\t') {
+        for part in clip.app_name.split('\t') {
+            if !row.ends_with('\t') {
+                row.push(' ');
+            }
+            row.push_str(part);
+        }
+    } else {
+        row.push_str(&clip.app_name);
+    }
+    row.push('\t');
+    row.push_str(&date_and_time(clip.timestamp));
+    row.push('\t');
+    clip.write_one_line(&mut row);
+    row.push('\n');
+    row
 }
 
 fn table(clips: &[Clip], columns: usize) -> Vec<Line> {
@@ -184,35 +199,59 @@ async fn print_formatted(
 }
 
 fn fill_in(template: &str, clip: &Clip) -> String {
-    let template = template.replace("\\n", "\n").replace("\\t", "\t");
-    let values = [
-        ("{id}", clip.item_id.to_string()),
-        ("{type}", clip.kind.clone()),
-        ("{app}", clip.app_name.clone()),
-        ("{time}", clip.timestamp.to_string()),
-        ("{date}", date_and_time(clip.timestamp)),
-        ("{title}", clip.custom_title.clone().unwrap_or_default()),
-        ("{line}", clip.one_line()),
-        ("{text}", clip.text.clone()),
-    ];
-    // In one pass, so that a clip containing "{id}" stays as it is.
-    let mut result = String::new();
-    let mut rest = template.as_str();
-    while let Some(start) = rest.find('{') {
-        result.push_str(&rest[..start]);
-        rest = &rest[start..];
-        match values.iter().find(|(name, _)| rest.starts_with(name)) {
-            Some((name, value)) => {
-                result.push_str(value);
-                rest = &rest[name.len()..];
-            }
-            None => {
-                result.push('{');
+    // In one pass, so that a clip containing "{id}" stays as it is and unused fields are never allocated.
+    let mut result = String::with_capacity(template.len() + 32);
+    let mut rest = template;
+    while let Some(offset) = rest.find(['{', '\\']) {
+        result.push_str(&rest[..offset]);
+        rest = &rest[offset..];
+        let bytes = rest.as_bytes();
+        if bytes[0] == b'\\' {
+            if bytes.len() >= 2 && bytes[1] == b'n' {
+                result.push('\n');
+                rest = &rest[2..];
+            } else if bytes.len() >= 2 && bytes[1] == b't' {
+                result.push('\t');
+                rest = &rest[2..];
+            } else {
+                result.push('\\');
                 rest = &rest[1..];
             }
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("{id}") {
+            let _ = write!(result, "{}", clip.item_id);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{type}") {
+            result.push_str(&clip.kind);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{app}") {
+            result.push_str(&clip.app_name);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{time}") {
+            let _ = write!(result, "{}", clip.timestamp);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{date}") {
+            result.push_str(&date_and_time(clip.timestamp));
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{title}") {
+            if let Some(title) = &clip.custom_title {
+                result.push_str(title);
+            }
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{line}") {
+            clip.write_one_line(&mut result);
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix("{text}") {
+            result.push_str(&clip.text);
+            rest = after;
+        } else {
+            result.push('{');
+            rest = &rest[1..];
         }
     }
-    result + rest
+    result.push_str(rest);
+    result
 }
 
 pub async fn get(deck: &DeckClient, args: GetArgs, as_json: bool) -> Result<()> {

@@ -107,7 +107,8 @@ extension DeckDataStore {
                 tagId: normalizedTagId,
                 ruleFilters: ruleFilters,
                 mode: mode,
-                candidateLimit: candidateLimit
+                candidateLimit: candidateLimit,
+                hydrateLimit: ruleFilters.isEmpty ? (safeLimit + 1) : nil
             ) else {
                 return nil
             }
@@ -386,7 +387,8 @@ extension DeckDataStore {
         ruleFilters: SearchRuleFilters,
         mode: SearchMode,
         candidateLimit: Int,
-        projectFirstPage: Bool = false
+        projectFirstPage: Bool = false,
+        hydrateLimit: Int? = nil
     ) async -> KeywordResults? {
         guard !keyword.isEmpty else { return KeywordResults(items: []) }
         let encryptedScope = sqlManager.encryptedSearchScope
@@ -417,17 +419,24 @@ extension DeckDataStore {
             return allFilter
         }
 
-        func fallbackInMemorySearch(mode: SearchMode) async -> [ClipboardItem]? {
+        func fallbackInMemorySearch(mode: SearchMode, canProject: Bool) async -> KeywordResults? {
             let allFilter = combinedFilterExpression()
             // Hard cap to avoid multi-second scans that spike CPU / energy.
             let scanLimit = min(Const.pageSize * 100, 2000)
-            let rankedRows = await sqlManager.fetchRankedSearchFallback(
-                query: parsedSearchQuery, mode: mode, filter: allFilter, scanLimit: scanLimit
+            let cap = canProject && ruleFilters.isEmpty ? (projectFirstPage ? Const.pageSize : hydrateLimit) : nil
+            let ranked = await sqlManager.fetchRankedSearchFallback(
+                query: parsedSearchQuery, mode: mode, filter: allFilter, scanLimit: scanLimit,
+                hydrateLimit: cap, prioritizeTitleMatches: cap != nil
             )
-            guard !Task.isCancelled else { return [] }
-            guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
-            if let rankedRows {
-                return await mapRowsToItems(rankedRows)
+            guard !Task.isCancelled, sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
+            if let ranked {
+                let items = await mapRowsToItems(ranked.rows)
+                guard !Task.isCancelled, sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
+                if cap != nil, items.count == ranked.rows.count {
+                    if projectFirstPage { return KeywordResults(items: items, orderedIDs: ranked.orderedIDs) }
+                    return KeywordResults(items: items, isCut: ranked.orderedIDs.count > items.count)
+                }
+                return KeywordResults(items: items)
             }
 
             let batchSize = Const.pageSize * 2
@@ -436,7 +445,7 @@ extension DeckDataStore {
             allRows.reserveCapacity(min(scanLimit, batchSize))
 
             while allRows.count < scanLimit {
-                guard !Task.isCancelled else { return [] }
+                guard !Task.isCancelled else { return nil }
                 guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
 
                 let remaining = scanLimit - allRows.count
@@ -461,7 +470,7 @@ extension DeckDataStore {
             }
 
             guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
-            return await runInMemorySearchRows(query: parsedSearchQuery, rows: allRows, mode: mode)
+            return KeywordResults(items: await runInMemorySearchRows(query: parsedSearchQuery, rows: allRows, mode: mode))
         }
 
         if useRegex && !searchPattern.isEmpty {
@@ -529,7 +538,9 @@ extension DeckDataStore {
             } else if mode == .fuzzy, rows.count >= candidateLimit {
                 results = await mapRowsToItems(rows)
             } else {
-                guard let fallback = await fallbackInMemorySearch(mode: mode) else { return nil }
+                guard let ranked = await fallbackInMemorySearch(mode: mode, canProject: rows.isEmpty) else { return nil }
+                if ranked.orderedIDs != nil || ranked.isCut { return ranked }
+                let fallback = ranked.items
                 if mode == .fuzzy, !rows.isEmpty {
                     let literalItems = await mapRowsToItems(rows)
                     let seen = Set(literalItems.map(\.uniqueId))

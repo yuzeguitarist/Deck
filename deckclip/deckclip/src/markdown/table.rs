@@ -61,22 +61,20 @@ impl Table {
     }
 
     fn grid(self, widths: &[usize]) -> Vec<Line> {
-        let mut lines = Vec::new();
-        for (index, row) in self.rows.into_iter().enumerate() {
-            let mut cells: Vec<Vec<Line>> = row
-                .into_iter()
+        let mut lines = Vec::with_capacity(self.rows.len() + 1);
+        let col_count = widths.len();
+        for (index, mut row) in self.rows.into_iter().enumerate() {
+            let all_single_line = row
+                .iter()
                 .zip(widths)
-                .map(|(cell, width)| cell.wrapped(*width, &Line::new()))
-                .collect();
-            cells.resize(widths.len(), Vec::new());
-            let height = cells.iter().map(Vec::len).max().unwrap_or(1);
-            for line in 0..height {
+                .all(|(cell, &width)| cell.width() <= width.max(2));
+            if all_single_line {
                 let mut out = Line::new();
-                for (column, cell) in cells.iter().enumerate() {
+                row.resize_with(col_count, Line::new);
+                for (column, mut text) in row.into_iter().take(col_count).enumerate() {
                     if column > 0 {
                         out.push(" │ ", Style::DIM);
                     }
-                    let mut text = cell.get(line).cloned().unwrap_or_default();
                     if index == 0 {
                         for span in &mut text.spans {
                             span.style = span.style.bold();
@@ -88,14 +86,49 @@ impl Table {
                         Alignment::Center => missing / 2,
                         _ => 0,
                     };
-                    out.push(" ".repeat(before), Style::PLAIN);
+                    out.push_spaces(before, Style::PLAIN);
                     out.append(text);
                     // Nothing after the last column, so copied rows do not end in spaces.
-                    if column + 1 < widths.len() {
-                        out.push(" ".repeat(missing - before), Style::PLAIN);
+                    if column + 1 < col_count {
+                        out.push_spaces(missing - before, Style::PLAIN);
                     }
                 }
                 lines.push(out);
+            } else {
+                let mut cells: Vec<Vec<Line>> = row
+                    .into_iter()
+                    .zip(widths)
+                    .map(|(cell, width)| cell.wrapped(*width, &Line::new()))
+                    .collect();
+                cells.resize(col_count, Vec::new());
+                let height = cells.iter().map(Vec::len).max().unwrap_or(1);
+                for line in 0..height {
+                    let mut out = Line::new();
+                    for (column, cell) in cells.iter_mut().enumerate() {
+                        if column > 0 {
+                            out.push(" │ ", Style::DIM);
+                        }
+                        let mut text = cell.get_mut(line).map(std::mem::take).unwrap_or_default();
+                        if index == 0 {
+                            for span in &mut text.spans {
+                                span.style = span.style.bold();
+                            }
+                        }
+                        let missing = widths[column].saturating_sub(text.width());
+                        let before = match self.alignment[column] {
+                            Alignment::Right => missing,
+                            Alignment::Center => missing / 2,
+                            _ => 0,
+                        };
+                        out.push_spaces(before, Style::PLAIN);
+                        out.append(text);
+                        // Nothing after the last column, so copied rows do not end in spaces.
+                        if column + 1 < col_count {
+                            out.push_spaces(missing - before, Style::PLAIN);
+                        }
+                    }
+                    lines.push(out);
+                }
             }
             if index == 0 {
                 let rule: Vec<String> = widths.iter().map(|width| "─".repeat(*width)).collect();

@@ -1,8 +1,19 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 extension AppDelegate {
+    func setupLANSharingIfNeeded() {
+        setupMultipeerCallbacks()
+        setupDirectConnectCallbacks()
+    }
+
     func setupMultipeerCallbacks() {
         let multipeerService = MultipeerService.shared
+        if multipeerService.onDataReceived != nil {
+            if DeckUserDefaults.lanSharingEnabled {
+                multipeerService.start()
+            }
+            return
+        }
 
         multipeerService.onDataReceived = { item, peer in
             log.info("Received item from \(peer.displayName)")
@@ -68,6 +79,12 @@ extension AppDelegate {
 
     func setupDirectConnectCallbacks() {
         let directConnectService = DirectConnectService.shared
+        if directConnectService.onDataReceived != nil {
+            if DeckUserDefaults.lanSharingEnabled && !directConnectService.isListening {
+                directConnectService.start()
+            }
+            return
+        }
 
         // Items from manual direct connect are accepted directly in secure mode (already PSK-authenticated).
         directConnectService.onDataReceived = { item, peer in

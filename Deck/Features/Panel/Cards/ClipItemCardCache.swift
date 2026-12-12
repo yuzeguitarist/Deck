@@ -7,13 +7,11 @@ enum ClipItemCardCache {
         let uniqueId: String
         let storageGeneration: UInt64
         let maxPixelSize: Int
-        let bytes: Data
 
-        init(uniqueId: String, storageGeneration: UInt64, maxPixelSize: Int, bytes: Data) {
+        init(uniqueId: String, storageGeneration: UInt64, maxPixelSize: Int) {
             self.uniqueId = uniqueId
             self.storageGeneration = storageGeneration
             self.maxPixelSize = maxPixelSize
-            self.bytes = bytes
         }
 
         override var hash: Int {
@@ -21,14 +19,13 @@ enum ClipItemCardCache {
             hasher.combine(uniqueId)
             hasher.combine(storageGeneration)
             hasher.combine(maxPixelSize)
-            hasher.combine(bytes.count)
             return hasher.finalize()
         }
 
         override func isEqual(_ object: Any?) -> Bool {
             guard let other = object as? SavedPreviewKey else { return false }
             return uniqueId == other.uniqueId && storageGeneration == other.storageGeneration &&
-                maxPixelSize == other.maxPixelSize && bytes == other.bytes
+                maxPixelSize == other.maxPixelSize
         }
     }
 
@@ -99,9 +96,9 @@ enum ClipItemCardCache {
 
     private static let thumbnailCache: NSCache<NSObject, Pixels> = {
         let cache = NSCache<NSObject, Pixels>()
-        cache.countLimit = 128
-        // Rough memory cap (bytes) for thumbnails to avoid unbounded growth.
-        cache.totalCostLimit = 32 * 1024 * 1024
+        cache.countLimit = 24
+        // Keep the fallback CGImage cache tiny; scrolling cards use fixed-slot CardSurfacePool.
+        cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
 
@@ -129,6 +126,14 @@ enum ClipItemCardCache {
 extension ClipItemCardView {
     static func clearPanelVisualCaches() {
         ClipItemCardCache.removeAllThumbnails()
+        ClipItemCardCache.imageFileSizeCache.removeAllObjects()
+        CardSurfacePool.shared.drainAndReleaseAll()
+        CardTextSurfacePool.shared.drainAndReleaseAll()
+        CheckerboardBackground.clearCache()
+        VerticalHistoryRowView.clearSymbolCache()
+        HorizontalHistoryCardView.clearCaches()
+        IconCache.clearIfInitialized()
+        LinkPreviewDetailView.clearCaches()
         MarkdownCardPreview.clearRenderedCache()
     }
 }

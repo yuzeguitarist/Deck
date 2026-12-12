@@ -30,45 +30,52 @@ extension HistoryListView {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
+        var queuePositions: [ClipboardItem.ID: Int] = [:]
+        if !pasteQueue.queue.isEmpty {
+            queuePositions.reserveCapacity(pasteQueue.queue.count)
+            for (idx, queued) in pasteQueue.queue.enumerated() {
+                if let id = queued.id, queuePositions[id] == nil {
+                    queuePositions[id] = idx
+                }
+            }
+        }
         let showsSurvey = shouldShowFeedbackSurveyCard
         let offset = showsSurvey ? 1 : 0
-        var ids: [AnyHashable] = showsSurvey ? ["survey"] : []
-        var collapsing: Set<Int> = isFeedbackSurveyCardCollapsing && showsSurvey ? [0] : []
-        var raised: Set<Int> = []
-        for (index, item) in items.enumerated() {
-            ids.append(item.id.map(AnyHashable.init) ?? AnyHashable(ObjectIdentifier(item)))
-            if let id = item.id, horizontallyCollapsingItemIDs.contains(id) { collapsing.insert(index + offset) }
-            if quickPasteNumbers[item.id] != nil || selectionNumber(of: item) != nil { raised.insert(index + offset) }
-        }
-        let configuration = HistoryStripView.Configuration(
-            ids: ids, cardSize: vm.horizontalCardSize, collapsing: collapsing, raised: raised
-        ) { place in
-            let margin = HistoryStripView.margin
-            if showsSurvey, place == 0 {
-                return AnyView(HorizontalCardRemovalSlot(
-                    cardWidth: vm.horizontalCardSize,
-                    trailingSpacing: items.isEmpty ? 0 : Const.cardSpace,
-                    isBlurred: isFeedbackSurveyCardBlurring,
-                    isFading: isFeedbackSurveyCardFading,
-                    isWidthCollapsing: isFeedbackSurveyCardCollapsing
-                ) {
-                    FeedbackSurveyCardView(
-                        cardSize: vm.horizontalCardSize,
-                        isHorizontalLayout: true,
-                        onOpenSurvey: openFeedbackSurvey,
-                        onHide: hideFeedbackSurvey
-                    )
+
+        let configuration = HistoryStripView.ClipboardConfiguration(
+            showsSurvey: showsSurvey,
+            surveyBlurred: isFeedbackSurveyCardBlurring,
+            surveyFading: isFeedbackSurveyCardFading,
+            surveyCollapsing: isFeedbackSurveyCardCollapsing,
+            onOpenSurvey: openFeedbackSurvey,
+            onHideSurvey: hideFeedbackSurvey,
+            items: items,
+            cardSize: vm.horizontalCardSize,
+            selectedID: selectedId,
+            markedOrder: vm.markedItemIDs,
+            quickPasteNumbers: quickPasteNumbers,
+            queuePositions: queuePositions,
+            blurringIDs: horizontallyBlurringItemIDs,
+            fadingIDs: horizontallyFadingItemIDs,
+            collapsingIDs: horizontallyCollapsingItemIDs,
+            previewItemID: showPreviewId,
+            onTap: { item in
+                handleTap(on: item)
+            },
+            onTogglePreview: { itemId in
+                let isShowing = showPreviewId == itemId && itemId != nil
+                if isShowing {
+                    showPreviewId = nil
+                    isPreviewOpen = false
+                } else {
+                    showPreviewId = itemId
+                    isPreviewOpen = itemId != nil
                 }
-                .padding(margin))
+            },
+            onDelete: { item in
+                deleteItem(item)
             }
-            let index = place - offset
-            let item = items[index]
-            return AnyView(stripCard(
-                for: item, quickPasteNumbers: quickPasteNumbers,
-                trailingSpacing: index == items.count - 1 ? 0 : Const.cardSpace
-            )
-            .padding(margin))
-        }
+        )
         return HistoryStrip(
             configuration: configuration,
             onAppear: { place in
@@ -130,6 +137,17 @@ extension HistoryListView {
     /// ones in sight load a deferred page.
     func stripVisibilityChanged(_ range: ClosedRange<Int>?, publication: UInt64) {
         guard let range, publication == dataStore.searchPublicationSerial else { return }
+        if !dataStore.items.isEmpty {
+            let clampedLo = max(0, min(range.lowerBound, dataStore.items.count))
+            let clampedHi = max(clampedLo, min(range.upperBound + 1, dataStore.items.count))
+            // Throttle full-list eviction scans to 12-item window steps (matches padding = 12, zero extra RAM).
+            if interaction.lastPayloadEvictionPublication != publication
+                || (interaction.lastPayloadEvictionLower.map { abs(clampedLo - $0) >= 12 } ?? true) {
+                interaction.lastPayloadEvictionPublication = publication
+                interaction.lastPayloadEvictionLower = clampedLo
+                dataStore.evictOffWindowPayloads(keeping: clampedLo..<clampedHi, padding: 12)
+            }
+        }
         if range.contains(0), pagingReadyPublication != publication {
             allowPagingForCurrentPublication()
         }
@@ -201,50 +219,66 @@ extension HistoryListView {
         let items = displayItems
         let publication = dataStore.searchPublicationSerial
         let quickPasteNumbers = quickPasteOverlayMap(for: items)
-
-        return ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: vm.usesCompactRows ? Const.verticalCompactRowSpace : Const.verticalRowSpace) {
-                Color.clear
-                    .frame(height: verticalListTopInset)
-                    .id(verticalTopSpacerID)
-                    .allowsHitTesting(false)
-
-                if shouldShowFeedbackSurveyCard {
-                    FeedbackSurveyCardView(
-                        cardSize: vm.horizontalCardSize,
-                        isHorizontalLayout: false,
-                        onOpenSurvey: openFeedbackSurvey,
-                        onHide: hideFeedbackSurvey
-                    )
+        var queuePositions: [ClipboardItem.ID: Int] = [:]
+        if !pasteQueue.queue.isEmpty {
+            queuePositions.reserveCapacity(pasteQueue.queue.count)
+            for (idx, queued) in pasteQueue.queue.enumerated() {
+                if let id = queued.id, queuePositions[id] == nil {
+                    queuePositions[id] = idx
                 }
-
-                ForEach(IndexedCollection(items), id: \.element.id) { index, item in
-                    verticalRow(for: item, at: index, publication: publication, quickPasteNumbers: quickPasteNumbers)
-                }
-
-                Color.clear
-                    .frame(height: verticalListBottomInset)
-                    .allowsHitTesting(false)
-            }
-            .padding(.horizontal, Const.space8)
-            .padding(.vertical, Const.space4)
-            .background(
-                EnclosingScrollViewFinder { scrollView in
-                    interaction.historyScrollView = scrollView
-                    scrollView.drawsBackground = false
-                    scrollView.backgroundColor = .clear
-                    scrollView.hasVerticalScroller = false
-                    scrollView.horizontalScrollElasticity = .none
-                    scrollView.verticalScrollElasticity = .allowed
-                }
-            )
-        }
-        .transaction(value: publication) { transaction in
-            if #available(macOS 15.0, *) {
-                transaction.scrollContentOffsetAdjustmentBehavior = .disabled
             }
         }
-        .scrollContentBackground(.hidden)
+
+        let configuration = VerticalHistoryStripView.Configuration(
+            items: items,
+            isCompact: vm.usesCompactRows,
+            topInset: verticalListTopInset,
+            bottomInset: verticalListBottomInset,
+            selectedID: selectedId,
+            markedOrder: vm.markedItemIDs,
+            quickPasteNumbers: quickPasteNumbers,
+            queuePositions: queuePositions,
+            showsSurvey: shouldShowFeedbackSurveyCard,
+            surveyCardSize: vm.horizontalCardSize,
+            onOpenSurvey: openFeedbackSurvey,
+            onHideSurvey: hideFeedbackSurvey,
+            onTap: { item in
+                handleTap(on: item)
+            },
+            onTogglePreview: { itemId in
+                let isShowing = showPreviewId == itemId && itemId != nil
+                if isShowing {
+                    showPreviewId = nil
+                    isPreviewOpen = false
+                } else {
+                    showPreviewId = itemId
+                    isPreviewOpen = itemId != nil
+                }
+            },
+            onDelete: { item in
+                deleteItem(item)
+            }
+        )
+
+        return VerticalHistoryStrip(
+            configuration: configuration,
+            onAppear: { index in
+                if items.indices.contains(index) {
+                    requestAutomaticPage(at: index, publication: publication)
+                }
+            },
+            onVisibleChange: { range in
+                stripVisibilityChanged(range, publication: publication)
+            },
+            onResolve: { strip in
+                if interaction.verticalStrip !== strip {
+                    interaction.verticalStrip = strip
+                }
+                if interaction.historyScrollView !== strip.scrollView {
+                    interaction.historyScrollView = strip.scrollView
+                }
+            }
+        )
         .onChange(of: pasteQueue.isQueueMode) { _, _ in
             refreshDisplayItems()
         }

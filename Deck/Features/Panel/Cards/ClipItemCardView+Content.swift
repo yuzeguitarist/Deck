@@ -7,7 +7,12 @@ extension ClipItemCardView {
     @ViewBuilder
     var cardContent: some View {
         let imagePixelBounds = item.itemType == .image ? imageThumbnailPixelBounds : nil
-        let assetTaskID = AssetTaskID(itemID: item.uniqueId, imagePixelBounds: imagePixelBounds)
+        let assetTaskID = AssetTaskID(
+            itemID: item.uniqueId,
+            imagePixelBounds: imagePixelBounds,
+            dwellGeneration: dwellGeneration,
+            isActive: isSlotActive
+        )
 
         Group {
             if item.isMissingFile {
@@ -29,7 +34,7 @@ extension ClipItemCardView {
                         urlContent
                     }
                 case .text:
-                    if let cgImage = base64Thumbnail {
+                    if base64StateItemID == item.uniqueId, let cgImage = base64Thumbnail {
                         base64ImageContent(cgImage)
                     } else if DeckUserDefaults.enableLinkPreview, item.url != nil {
                         LinkPreviewCard(item: item, contentHeight: effectiveCardSize - Const.cardHeaderSize)
@@ -37,7 +42,7 @@ extension ClipItemCardView {
                         textContent
                     }
                 case .code:
-                    if let cgImage = base64Thumbnail {
+                    if base64StateItemID == item.uniqueId, let cgImage = base64Thumbnail {
                         base64ImageContent(cgImage)
                     } else {
                         codeContent
@@ -48,6 +53,13 @@ extension ClipItemCardView {
             }
         }
         .task(id: assetTaskID, priority: .utility) {
+            guard isSlotActive else {
+                imageThumbnailLoadID = nil
+                imageSurfaceLease = nil
+                imageSurfaceRequestSize = nil
+                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
+                return
+            }
             guard !Task.isCancelled, shouldRunCardAssetPrefetchTask(imagePixelBounds: imagePixelBounds) else { return }
             switch item.itemType {
             case .image:
@@ -62,7 +74,9 @@ extension ClipItemCardView {
         .onDisappear {
             if imagePixelBounds != nil {
                 imageThumbnailLoadID = nil
-                imageThumbnail = nil
+                imageSurfaceLease = nil
+                imageSurfaceRequestSize = nil
+                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: effectiveCardSize - Const.cardHeaderSize)
@@ -132,8 +146,9 @@ extension ClipItemCardView {
     }
 
     var textContent: some View {
-        Group {
-            if isHorizontalLayout, smartState.isMarkdown {
+        let activeSmartState = smartStateItemID == item.uniqueId ? smartState : SmartContentState()
+        return Group {
+            if isHorizontalLayout, activeSmartState.isMarkdown {
                 MarkdownCardPreview(
                     item: item,
                     sourceText: String(item.listText.prefix(markdownCardPrefixLength)),
@@ -143,10 +158,21 @@ extension ClipItemCardView {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                plainCardTextContent
+                plainCardTextContent(smart: activeSmartState)
             }
         }
         .task(id: smartTaskID, priority: .utility) {
+            guard isSlotActive else {
+                if smartState.hasSmartContent || smartState.isLoading {
+                    smartState = SmartContentState()
+                    smartStateItemID = nil
+                }
+                return
+            }
+            if smartStateItemID != item.uniqueId {
+                smartState = SmartContentState()
+                smartStateItemID = item.uniqueId
+            }
             guard shouldRunSmartAnalysisTask else {
                 if smartState.hasSmartContent || smartState.isLoading {
                     smartState = SmartContentState()
@@ -158,28 +184,29 @@ extension ClipItemCardView {
             // to settle. Avoiding the intermediate loading state keeps Markdown/text cards
             // visually stable while they are entering the LazyHStack viewport.
             try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, isSlotActive else { return }
             let cached = await SmartContentCache.shared.analysis(for: item)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, isSlotActive else { return }
 
             var nextState = SmartContentState()
             nextState.analysis = cached.analysis
             nextState.isMarkdown = cached.isMarkdown
             nextState.containsLaTeX = cached.containsLaTeX
             nextState.calculationResult = cached.calculationResult
+            smartStateItemID = item.uniqueId
             if nextState.hasSmartContent || smartState.hasSmartContent || smartState.isLoading {
                 smartState = nextState
             }
         }
     }
 
-    var plainCardTextContent: some View {
+    func plainCardTextContent(smart: SmartContentState) -> some View {
         VStack(alignment: .leading, spacing: Const.space4) {
             // Smart content badges (excludes the calculation result)
-            if smartState.hasOtherSmartContent, let analysis = smartState.analysis {
+            if smart.hasOtherSmartContent, let analysis = smart.analysis {
                 SmartContentBadge(
                     analysis: analysis,
-                    isMarkdown: smartState.isMarkdown,
+                    isMarkdown: smart.isMarkdown,
                     calculationResult: nil  // Calculation result is shown separately below
                 )
             }
@@ -187,10 +214,10 @@ extension ClipItemCardView {
             Text(item.listText.prefix(textPrefixLength))
                 .font(.system(size: 12 + contentFontIncrease))
                 .foregroundStyle(.primary)
-                .lineLimit(smartState.calculationResult != nil ? max(4, textLineLimit - 2) : (smartState.hasOtherSmartContent ? max(5, textLineLimit - 1) : textLineLimit))
+                .lineLimit(smart.calculationResult != nil ? max(4, textLineLimit - 2) : (smart.hasOtherSmartContent ? max(5, textLineLimit - 1) : textLineLimit))
                 .multilineTextAlignment(.leading)
 
-            if let calc = smartState.calculationResult {
+            if let calc = smart.calculationResult {
                 HStack(spacing: 3) {
                     Text("=")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -217,13 +244,9 @@ extension ClipItemCardView {
     var imageContent: some View {
         VStack(spacing: Const.space4) {
             Group {
-                if imageStateItemID == item.uniqueId, let imageThumbnail {
-                    Image(decorative: imageThumbnail.image, scale: 1.0)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
+                if let lease = activeImageSurfaceLease {
+                    CardImageSurfaceView(lease: lease)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: Const.smallRadius))
                 } else {
                     RoundedRectangle(cornerRadius: Const.smallRadius)
                         .fill(.gray.opacity(0.15))
@@ -259,7 +282,9 @@ extension ClipItemCardView {
     }
 
     var imageDimensionDisplayText: String {
-        let currentDimensions = imageStateItemID == item.uniqueId ? imageDimensionText : nil
+        let currentDimensions = imageStateItemID == item.uniqueId
+            ? imageDimensionText
+            : Self.formatPixelSize(warmSurfaceLease?.sourceSize ?? item.cachedHistoryImageDimensions)
         return currentDimensions ?? NSLocalizedString("图片", comment: "Clipboard item description: image")
     }
 

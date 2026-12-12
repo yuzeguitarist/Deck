@@ -52,6 +52,7 @@ enum PanelCheck {
         let image = try await fill(manager)
         try await recognition(of: image, manager)
         try await open(.horizontal)
+        try checkHistoryActions()
         try await severalItems(folder)
         try await imageText(folder)
         try await pinning(folder)
@@ -209,6 +210,34 @@ enum PanelCheck {
     private static func position(_ number: Int) throws -> Int {
         let wanted = try item(number)
         return store.items.firstIndex(of: wanted) ?? 0
+    }
+
+    /// Recycled AppKit rows and cards must expose the same selection and action as a click.
+    private static func checkHistoryActions() throws {
+        let clip = try item(1)
+        let frame = NSRect(x: 0, y: 0, width: 220, height: 220)
+        let row = VerticalHistoryRowView(frame: frame)
+        let card = HorizontalHistoryCardView(frame: frame)
+        var taps = 0
+        let tap: (ClipboardItem) -> Void = { if $0 === clip { taps += 1 } }
+        row.onTap = tap
+        row.configure(item: clip, isCompact: false, isSelected: true, quickPasteNumber: nil,
+                      selectionNumber: 1, queuePosition: nil, allowAsyncLoad: false)
+        card.configure(item: clip, cardSize: frame.width, trailingSpacing: 0, isSelected: true, quickPasteNumber: nil,
+                       queuePosition: nil, selectionNumber: 1, isBlurred: false, isFading: false, isWidthCollapsing: false,
+                       isPreviewActive: false, dwellGeneration: 0, backingScale: 2, onTap: tap, onTogglePreview: { _ in }, onDelete: { _ in })
+        let views: [NSView] = [row, card]
+        for view in views {
+            expect(view.isAccessibilityElement() && view.isAccessibilitySelected() && view.accessibilityLabel()?.contains("Item 1") == true,
+                   "inaccessible selected item in \(type(of: view))")
+            expect(view.accessibilityPerformPress(), "cannot press \(type(of: view))")
+        }
+        row.retireToPool()
+        card.retireToPool()
+        for view in views {
+            expect(!view.isAccessibilityElement() && !view.accessibilityPerformPress(), "retired \(type(of: view)) is still actionable")
+        }
+        expect(taps == 2, "expected two accessibility actions, got \(taps)")
     }
 
     private static func severalItems(_ folder: URL?) async throws {

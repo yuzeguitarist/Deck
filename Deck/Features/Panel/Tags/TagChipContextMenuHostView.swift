@@ -3,10 +3,12 @@
 import AppKit
 
 final class TagChipContextMenuHostView: NSView {
+    private static let registeredHosts = NSHashTable<TagChipContextMenuHostView>.weakObjects()
+    private static var sharedRightClickMonitor: Any?
+    private static var sharedControlClickMonitor: Any?
+
     private weak var hostView: NSView?
     private var makeMenu: (@MainActor () -> NSMenu?)?
-    private var rightClickMonitor: Any?
-    private var controlClickMonitor: Any?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -24,7 +26,11 @@ final class TagChipContextMenuHostView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        attachHostViewIfPossible()
+        if window == nil {
+            Self.unregister(self)
+        } else {
+            attachHostViewIfPossible()
+        }
     }
 
     func updateMenuFactory(_ makeMenu: @escaping @MainActor () -> NSMenu?) {
@@ -33,13 +39,13 @@ final class TagChipContextMenuHostView: NSView {
     }
 
     private func attachHostViewIfPossible() {
-        guard let resolvedHostView = resolveHostView() else { return }
-
-        if hostView !== resolvedHostView {
-            uninstallContextTriggers()
-            hostView = resolvedHostView
-            installContextTriggersIfNeeded()
+        guard window != nil, let resolvedHostView = resolveHostView() else {
+            Self.unregister(self)
+            return
         }
+
+        hostView = resolvedHostView
+        Self.register(self)
     }
 
     private func resolveHostView() -> NSView? {
@@ -55,39 +61,18 @@ final class TagChipContextMenuHostView: NSView {
         return superview
     }
 
-    private func installContextTriggersIfNeeded() {
-        guard hostView != nil else { return }
-
-        rightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-            guard let self else { return event }
-            guard let hostView = self.hostView,
-                  let window = hostView.window,
-                  event.window === window else {
-                return event
-            }
-
-            let pointInHost = hostView.convert(event.locationInWindow, from: nil)
-            guard hostView.bounds.contains(pointInHost) else { return event }
-
-            self.popUpMenu(at: pointInHost)
-            return nil
+    private func handleContextClick(_ event: NSEvent) -> Bool {
+        guard let hostView,
+              let window = hostView.window,
+              event.window === window else {
+            return false
         }
 
-        controlClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self else { return event }
-            guard event.modifierFlags.contains(.control),
-                  let hostView = self.hostView,
-                  let window = hostView.window,
-                  event.window === window else {
-                return event
-            }
+        let pointInHost = hostView.convert(event.locationInWindow, from: nil)
+        guard hostView.bounds.contains(pointInHost) else { return false }
 
-            let pointInHost = hostView.convert(event.locationInWindow, from: nil)
-            guard hostView.bounds.contains(pointInHost) else { return event }
-
-            self.popUpMenu(at: pointInHost)
-            return nil
-        }
+        popUpMenu(at: pointInHost)
+        return true
     }
 
     private func popUpMenu(at pointInHost: NSPoint) {
@@ -95,21 +80,60 @@ final class TagChipContextMenuHostView: NSView {
         menu.popUp(positioning: nil, at: pointInHost, in: hostView)
     }
 
-    private func uninstallContextTriggers() {
-        if let rightClickMonitor {
-            NSEvent.removeMonitor(rightClickMonitor)
-            self.rightClickMonitor = nil
-        }
+    private static func register(_ host: TagChipContextMenuHostView) {
+        registeredHosts.add(host)
+        installSharedMonitorsIfNeeded()
+    }
 
-        if let controlClickMonitor {
-            NSEvent.removeMonitor(controlClickMonitor)
-            self.controlClickMonitor = nil
+    private static func unregister(_ host: TagChipContextMenuHostView) {
+        registeredHosts.remove(host)
+        if registeredHosts.allObjects.isEmpty {
+            uninstallSharedMonitors()
+        }
+    }
+
+    private static func dispatchClick(_ event: NSEvent, requireControl: Bool) -> NSEvent? {
+        if requireControl && !event.modifierFlags.contains(.control) {
+            return event
+        }
+        let hosts = registeredHosts.allObjects
+        if hosts.isEmpty {
+            uninstallSharedMonitors()
+            return event
+        }
+        for host in hosts where host.handleContextClick(event) {
+            return nil
+        }
+        return event
+    }
+
+    private static func installSharedMonitorsIfNeeded() {
+        if sharedRightClickMonitor == nil {
+            sharedRightClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { event in
+                dispatchClick(event, requireControl: false)
+            }
+        }
+        if sharedControlClickMonitor == nil {
+            sharedControlClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                dispatchClick(event, requireControl: true)
+            }
+        }
+    }
+
+    private static func uninstallSharedMonitors() {
+        if let monitor = sharedRightClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            sharedRightClickMonitor = nil
+        }
+        if let monitor = sharedControlClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            sharedControlClickMonitor = nil
         }
     }
 
     deinit {
         MainActor.assumeIsolated {
-            uninstallContextTriggers()
+            Self.unregister(self)
         }
     }
 }

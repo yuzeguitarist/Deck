@@ -17,6 +17,7 @@ import os
 @MainActor
 final class UpdateService {
     static let shared = UpdateService()
+    private(set) static weak var existing: UpdateService?
 
     private(set) var isChecking: Bool = false
     private(set) var isInstalling: Bool = false
@@ -42,10 +43,13 @@ final class UpdateService {
     private let noUpdateCooldownInterval: TimeInterval = 60 * 60
     private let pendingUpdateVersionKey = "deck.pendingUpdateVersion"
     private let didShowCongratsVersionKey = "deck.didShowUpdateCongratsVersion"
+    private let lastArtifactCleanupVersionKey = "deck.lastUpdateArtifactCleanupVersion"
 
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Deck", category: "UpdateService")
 
-    private init() {}
+    private init() {
+        Self.existing = self
+    }
 
     func autoCheckIfNeeded() {
         let now = Date()
@@ -91,6 +95,27 @@ final class UpdateService {
             // Ignore local record errors; online update checks still work.
             logger.error("恢复本地更新记录失败：\((error as NSError).localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Runs startup update artifact and `/Applications` backup cleanup only when a pending update
+    /// finished installing or when the running app version changed since the last cleanup, avoiding
+    /// filesystem scans on every launch and ProcessRenewal.
+    func shouldRunStartupArtifactCleanup() -> Bool {
+        let defaults = UserDefaults.standard
+        if let pending = defaults.string(forKey: pendingUpdateVersionKey), !pending.isEmpty {
+            return true
+        }
+        let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !current.isEmpty else { return false }
+        return defaults.string(forKey: lastArtifactCleanupVersionKey) != current
+    }
+
+    func markStartupArtifactCleanupCompleted() {
+        let current = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !current.isEmpty else { return }
+        UserDefaults.standard.set(current, forKey: lastArtifactCleanupVersionKey)
     }
 
     @discardableResult

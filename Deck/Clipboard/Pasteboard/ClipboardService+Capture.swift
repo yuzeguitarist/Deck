@@ -1,7 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import AVFoundation
 import Carbon
 import CoreGraphics
 
@@ -88,6 +87,7 @@ extension ClipboardService {
             // Preserve any explicit acknowledgment by pause/resume or a Deck write.
             if changeCount == trackedChangeCountBeforeCapture || changeCount == currentChangeCount {
                 changeCount = captureChangeCount
+                onGenerationAcknowledged?(captureChangeCount)
             }
             if !isPaused, !isHandedOver, pasteboard.changeCount != changeCount {
                 hasPendingCheckForChanges = true
@@ -104,12 +104,15 @@ extension ClipboardService {
             }
         }
 
-        if shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount) {
+        let cachedTypes = pasteboard.types
+        let isRemoteGeneration = cachedTypes.map { Self.pasteboardHasUniversalClipboardMarker(in: $0) } ?? false
+
+        if shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount, pasteboardTypes: cachedTypes) {
             adjustPollInterval(success: true)
             return
-        } else if !Self.pasteboardHasUniversalClipboardMarker(pasteboard) {
+        } else if !isRemoteGeneration {
             universalClipboardReadQuarantine = nil
-        } else if discardsUniversalClipboardUnread() {
+        } else if discardsUniversalClipboardUnread(pasteboardTypes: cachedTypes) {
             unpopulatedPasteboardChangeCount = nil
             changeCount = currentChangeCount
             adjustPollInterval(success: true)
@@ -126,7 +129,7 @@ extension ClipboardService {
         }
         unpopulatedPasteboardChangeCount = nil
 
-        guard let pasteboardTypes = pasteboard.types, !pasteboardTypes.isEmpty else {
+        guard let pasteboardTypes = cachedTypes, !pasteboardTypes.isEmpty else {
             await retryUnpopulatedPasteboard(changeCount: currentChangeCount)
             return
         }
@@ -166,8 +169,7 @@ extension ClipboardService {
         // Deck should not defeat that system-level privacy signal.
         // Exception: macOS reports "do not keep in history" for all content handed off from iPhone/iPad, so honoring it
         // would keep Universal Clipboard content out of Deck forever (#173). Handoff content is skipped only if it carries a privacy marker.
-        let isRemoteGeneration = Self.pasteboardHasUniversalClipboardMarker(pasteboard)
-        let shouldRespectSystemExclusion = !isRemoteGeneration || pasteboardHasPrivacyMarker()
+        let shouldRespectSystemExclusion = !isRemoteGeneration || pasteboardHasPrivacyMarker(in: pasteboardTypes)
         // The mark belongs to the Mac's clipboard; a check that records a clipboard of its own ignores it.
         if shouldRespectSystemExclusion, pasteboard.name == .general,
            DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
@@ -178,7 +180,12 @@ extension ClipboardService {
         }
 
         let capturingApp = getSourceApplication()
-        if containsSensitiveContent(forApp: capturingApp) {
+        var prefetchedPlainString: String?
+        if containsSensitiveContent(
+            forApp: capturingApp,
+            pasteboardTypes: pasteboardTypes,
+            prefetchedString: &prefetchedPlainString
+        ) {
             changeCount = currentChangeCount
             adjustPollInterval(success: true)
             await log.debug("Detected sensitive content, skipping")
@@ -192,7 +199,7 @@ extension ClipboardService {
             return
         }
 
-        let sourceApp = attributedSourceApplication(capturingApp)
+        let sourceApp = attributedSourceApplication(capturingApp, pasteboardTypes: pasteboardTypes)
         // Re-check ignored app and sensitive window title after screenshot attribution (D-2).
         if let sourceApp, sourceApp.processIdentifier != capturingApp?.processIdentifier {
             if isIgnoredApplication(sourceApp) {
@@ -212,6 +219,9 @@ extension ClipboardService {
         let cleanedChangeCount = DeckUserDefaults.cleanTrackingParams
             ? ClipboardLinkCleaner.cleanedChangeCount(pasteboard, changeCount: currentChangeCount)
             : nil
+        if cleanedChangeCount != nil {
+            prefetchedPlainString = nil
+        }
         captureChangeCount = cleanedChangeCount ?? currentChangeCount
         // The privacy decision applies to the inspected generation and its verified rewrite.
         guard pasteboard.changeCount == captureChangeCount else {
@@ -220,16 +230,18 @@ extension ClipboardService {
             return
         }
 
-        guard let item = pasteboard.pasteboardItems?.first, !item.types.isEmpty else {
+        guard let pasteboardItems = pasteboard.pasteboardItems,
+              let item = pasteboardItems.first,
+              !item.types.isEmpty else {
             await retryUnpopulatedPasteboard(changeCount: captureChangeCount)
             return
         }
 
-        let types = item.types.map(\.rawValue)
-
         guard let snapshot = makePasteboardSnapshot(
             sourceApp: sourceApp,
-            expectedChangeCount: captureChangeCount
+            expectedChangeCount: captureChangeCount,
+            prefetchedItems: pasteboardItems,
+            prefetchedPlainString: prefetchedPlainString
         ) else {
             if pasteboard.changeCount != captureChangeCount {
                 hasPendingCheckForChanges = true
@@ -248,28 +260,90 @@ extension ClipboardService {
             self.playSound()
         }
         localCopyFeedbackChangeCount = nil
-        await log.debug("Available types: \(types)")
 
-        // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails off the UI actor.
-        let (parsedPayload, representationData) = await Task.detached(priority: .userInitiated) { [snapshot] in
+        // Pre-resolve IDE candidate before spawning detached work so non-IDE apps avoid AX IPC
+        // and avoid touching IDEAnchorService.shared entirely.
+        let sourceBundleHint = snapshot.firstItem?.stringByType["org.nspasteboard.source"]
+        let ideTarget = IDEAnchorService.resolveIDE(
+            sourceBundleId: sourceBundleHint,
+            fallbackAppBundleId: sourceApp?.bundleIdentifier
+        )
+        let ideTargetPID: pid_t?
+        if let ideTarget {
+            if let sourceApp, sourceApp.bundleIdentifier == ideTarget.bundleId {
+                ideTargetPID = sourceApp.processIdentifier
+            } else {
+                let candidates = NSRunningApplication.runningApplications(withBundleIdentifier: ideTarget.bundleId)
+                ideTargetPID = (candidates.first(where: { $0.isActive }) ?? candidates.first)?.processIdentifier
+            }
+        } else {
+            ideTargetPID = nil
+        }
+        let canCaptureAnchorOffMain = ideTarget.map { $0.ide != .zed && $0.ide != .sublime } ?? false
+
+        // Avoid waking a Swift cooperative worker thread (and its 15s idle reap wakeup) for
+        // tiny single-item plain-text snapshots that parse in ~2 us inline.
+        let isLightweightPlainTextSnapshot: Bool = {
+            let plainTextRaw = NSPasteboard.PasteboardType.string.rawValue
+            guard !canCaptureAnchorOffMain,
+                  snapshot.items.count == 1,
+                  let item = snapshot.firstItem,
+                  item.types.count == 1,
+                  item.types.first == plainTextRaw,
+                  let text = item.stringByType[plainTextRaw] else {
+                return false
+            }
+            return text.utf8.count <= 16_384
+        }()
+
+        let (parsedPayload, representationData, offMainAnchor): (ClipboardItem.ParsedPayload?, Data?, SourceAnchor?)
+        if isLightweightPlainTextSnapshot {
             let payload = ClipboardItem.parseSnapshotPayload(snapshot)
             let representations = payload.flatMap {
                 ClipboardRepresentations(snapshot: snapshot, primaryType: PasteboardType($0.pasteboardTypeRaw),
                                          primaryData: $0.data)?.encode()
             }
-            return (payload, representations)
-        }.value
+            parsedPayload = payload
+            representationData = representations
+            offMainAnchor = nil
+        } else {
+            // Snapshot NSPasteboard on MainActor, then parse rich text / thumbnails / IDE anchor off the UI actor.
+            (parsedPayload, representationData, offMainAnchor) = await Task.detached(priority: .userInitiated) { [snapshot, ideTarget, ideTargetPID, canCaptureAnchorOffMain] in
+                let payload = ClipboardItem.parseSnapshotPayload(snapshot)
+                let representations = payload.flatMap {
+                    ClipboardRepresentations(snapshot: snapshot, primaryType: PasteboardType($0.pasteboardTypeRaw),
+                                             primaryData: $0.data)?.encode()
+                }
+                var anchor: SourceAnchor?
+                if canCaptureAnchorOffMain,
+                   let payload,
+                   PasteboardType(payload.pasteboardTypeRaw).isText(),
+                   let ideTarget,
+                   let pid = ideTargetPID {
+                    anchor = IDEAnchorService.captureAXAnchorOffMain(
+                        pid: pid,
+                        bundleId: ideTarget.bundleId,
+                        ide: ideTarget.ide
+                    )
+                }
+                return (payload, representations, anchor)
+            }.value
+        }
 
         guard captureStillActive() else { return }
 
         // Create item once and reuse for rule evaluation and insertion.
         var workingItem = parsedPayload.map { ClipboardItem(parsedPayload: $0, representationData: representationData) }
-            ?? makeUnsupportedItem(snapshot: snapshot, fallbackTypes: types)
+            ?? makeUnsupportedItem(snapshot: snapshot, fallbackTypes: snapshot.firstItem?.types ?? [])
 
-        if workingItem.pasteboardType.isText(),
-           pasteboard.changeCount == snapshot.changeCount,
-           let anchor = IDEAnchorService.shared.captureAnchor(pasteboard: pasteboard, sourceApp: sourceApp),
-           pasteboard.changeCount == snapshot.changeCount {
+        if let offMainAnchor, pasteboard.changeCount == snapshot.changeCount {
+            workingItem.sourceAnchor = offMainAnchor
+        } else if !canCaptureAnchorOffMain,
+                  ideTarget != nil,
+                  workingItem.pasteboardType.isText(),
+                  pasteboard.changeCount == snapshot.changeCount,
+                  let anchor = IDEAnchorService.shared.captureAnchor(pasteboard: pasteboard, sourceApp: sourceApp),
+                  pasteboard.changeCount == snapshot.changeCount {
             workingItem.sourceAnchor = anchor
         }
 
@@ -401,22 +475,27 @@ extension ClipboardService {
     }
 
     private func makePlainTextItem(from item: ClipboardItem, newText: String) -> ClipboardItem {
-        let attributed = NSAttributedString(string: newText)
-        let previewAttr = attributed.length > 250
-            ? attributed.attributedSubstring(from: NSMakeRange(0, 250))
-            : attributed
-        let previewData = previewAttr.toData(with: .string)
+        let utf16View = newText.utf16
+        let utf16Length = utf16View.count
+        let previewString: String
+        if utf16Length > 250 {
+            let endIndex = utf16View.index(utf16View.startIndex, offsetBy: 250)
+            previewString = String(utf16View[..<endIndex]) ?? String(newText.prefix(250))
+        } else {
+            previewString = newText
+        }
+        let previewData = Data(previewString.utf8)
 
         return ClipboardItem(
             pasteboardType: .string,
-            data: newText.data(using: .utf8) ?? item.data,
+            data: Data(newText.utf8),
             previewData: previewData,
             timestamp: item.timestamp,
             appPath: item.appPath,
             appName: item.appName,
             sourceAnchor: item.sourceAnchor,
             searchText: newText,
-            contentLength: attributed.length,
+            contentLength: utf16Length,
             tagId: item.tagId,
             isTemporary: item.isTemporary,
             receivedFromLAN: item.receivedFromLAN,

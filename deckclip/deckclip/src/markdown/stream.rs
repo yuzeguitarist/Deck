@@ -17,6 +17,9 @@ pub struct MarkdownStream {
     has_printed: bool,
     /// Whether an empty line goes before what comes next.
     needs_space: bool,
+    /// True once `finished_part` confirmed `tail` is a single non-list/non-code block with no
+    /// blank line, so nothing can settle until another `\n` arrives.
+    wait_for_newline: bool,
 }
 
 struct Fence {
@@ -46,6 +49,9 @@ impl MarkdownStream {
     }
 
     pub fn push(&mut self, text: &str) {
+        if self.wait_for_newline && text.as_bytes().contains(&b'\n') {
+            self.wait_for_newline = false;
+        }
         self.tail.push_str(text);
     }
 
@@ -55,8 +61,12 @@ impl MarkdownStream {
 
     /// The lines that are final now.
     pub fn take_finished(&mut self, width: usize) -> Vec<Line> {
+        if self.open_fence.is_none() && self.wait_for_newline {
+            return Vec::new();
+        }
         let mut lines = Vec::new();
         while let Some(part) = self.finished_part() {
+            self.wait_for_newline = false;
             let text: String = self.tail.drain(..part.end).collect();
             self.print(&text[..part.shown], width, &mut lines);
             match part.next {
@@ -142,9 +152,14 @@ impl MarkdownStream {
         lines.extend(rendered);
     }
 
-    fn finished_part(&self) -> Option<Finished> {
+    fn finished_part(&mut self) -> Option<Finished> {
         if let Some(fence) = &self.open_fence {
             return self.finished_code(fence);
+        }
+        // A single line without a newline can never settle a finished block, list item, or code fence.
+        if !self.tail.as_bytes().contains(&b'\n') {
+            self.wait_for_newline = true;
+            return None;
         }
         let blocks = blocks(&self.tail);
         let last = blocks.last()?;
@@ -196,6 +211,12 @@ impl MarkdownStream {
                         length,
                     }),
                 })
+            }
+            Kind::Other => {
+                if !self.tail.contains("\n\n") {
+                    self.wait_for_newline = true;
+                }
+                None
             }
             _ => None,
         }
@@ -299,28 +320,52 @@ fn blocks(source: &str) -> Vec<Block> {
 
 /// `source` with the marks closed that its last line has opened, so they are not shown as text
 /// until the model has written their other half.
-fn closed(source: &str) -> String {
-    let line = source.rsplit('\n').next().unwrap_or_default();
+fn closed(source: &str) -> std::borrow::Cow<'_, str> {
+    let line = match source.as_bytes().iter().rposition(|&b| b == b'\n') {
+        Some(pos) => &source[pos + 1..],
+        None => source,
+    };
     let mut open: Vec<&str> = Vec::new();
-    let mut rest = line;
-    while let Some(c) = rest.chars().next() {
-        let mark = ["**", "~~", "`", "*"]
-            .into_iter()
-            .find(|mark| rest.starts_with(mark));
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let mark = match bytes[i] {
+            b'*' => {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    Some("**")
+                } else {
+                    Some("*")
+                }
+            }
+            b'~' if i + 1 < bytes.len() && bytes[i + 1] == b'~' => Some("~~"),
+            b'`' => Some("`"),
+            _ => None,
+        };
         match mark {
             Some(mark) if open.last() == Some(&mark) => {
                 open.pop();
-                rest = &rest[mark.len()..];
+                i += mark.len();
             }
             Some(mark) => {
+                let next = i + mark.len();
                 // Inside code nothing else is a mark, and a star before a space is a star.
-                if open.last() != Some(&"`") && !rest[mark.len()..].starts_with(' ') {
+                if open.last() != Some(&"`") && bytes.get(next) != Some(&b' ') {
                     open.push(mark);
                 }
-                rest = &rest[mark.len()..];
+                i = next;
             }
-            None => rest = &rest[c.len_utf8()..],
+            None => i += 1,
         }
+    }
+    let unclosed_link = source.rfind("](").and_then(|start| {
+        if !source.as_bytes()[start..].contains(&b')') {
+            source[..start].rfind('[').map(|text| (text, start))
+        } else {
+            None
+        }
+    });
+    if open.is_empty() && unclosed_link.is_none() {
+        return std::borrow::Cow::Borrowed(source);
     }
     let mut result = source.to_string();
     for mark in open.into_iter().rev() {
@@ -342,7 +387,7 @@ fn closed(source: &str) -> String {
             }
         }
     }
-    result
+    std::borrow::Cow::Owned(result)
 }
 
 #[cfg(test)]

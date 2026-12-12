@@ -343,13 +343,12 @@ struct ClipItemRowView: View {
     }
 
     private var rowDate: some View {
-        // A panel that stays open shows how long ago, as time goes on.
-        TimelineView(.everyMinute) { _ in
-            Text(item.timestamp.relativeDate())
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
+        // A panel that stays open shows how long ago, using one shared minute clock.
+        let _ = PanelMinuteClock.shared.minuteTick
+        return Text(item.timestamp.relativeDate())
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
     }
 
     private var rowPrimaryText: String {
@@ -453,10 +452,10 @@ struct ClipItemRowView: View {
            imageThumbnail.maxPixelSize >= maxPixelSize { return }
 
         let cacheKey: ClipItemCardCache.SavedPreviewKey?
-        if let bytes = currentItem.previewData, let generation = currentItem.plaintextPreviewStorageGeneration,
+        if currentItem.hasStoredPreviewData, let generation = currentItem.plaintextPreviewStorageGeneration,
            ClipItemCardCache.canReusePlaintextPreview(storageGeneration: generation) {
             let key = ClipItemCardCache.SavedPreviewKey(uniqueId: currentItem.uniqueId, storageGeneration: generation,
-                                                        maxPixelSize: maxPixelSize, bytes: bytes)
+                                                        maxPixelSize: maxPixelSize)
             if let cached = ClipItemCardCache.thumbnail(forKey: key) {
                 guard !Task.isCancelled else { return }
                 imageThumbnail = (identity, maxPixelSize, cached)
@@ -469,7 +468,7 @@ struct ClipItemRowView: View {
 
         let gate = ClipItemThumbnailDecodeGate.shared
         guard await gate.acquire() else { return }
-        defer { Task { await gate.release() } }
+        defer { gate.release() }
         guard !Task.isCancelled else { return }
 
         // A running ImageIO decode must finish before the shared permit is released.
@@ -477,7 +476,7 @@ struct ClipItemRowView: View {
         guard !Task.isCancelled, let thumbnail else { return }
         if let cacheKey, thumbnail.isPreferredSavedPreview,
            ClipItemCardCache.canReusePlaintextPreview(storageGeneration: cacheKey.storageGeneration) {
-            ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey, extraCost: cacheKey.bytes.count)
+            ClipItemCardCache.setThumbnail(thumbnail.image, forKey: cacheKey)
         }
         imageThumbnail = (identity, maxPixelSize, thumbnail.image)
     }
@@ -495,7 +494,7 @@ struct ClipItemRowView: View {
             if currentItem.cachedHistoryImageDimensions == nil {
                 let gate = ClipItemThumbnailDecodeGate.shared
                 guard await gate.acquire() else { return }
-                defer { Task { await gate.release() } }
+                defer { gate.release() }
                 guard !Task.isCancelled else { return }
                 _ = await currentItem.loadHistoryImageDimensions()
             }

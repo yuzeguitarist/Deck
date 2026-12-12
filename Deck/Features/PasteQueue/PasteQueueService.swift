@@ -5,6 +5,7 @@ import AppKit
 @Observable
 final class PasteQueueService: @unchecked Sendable {
     static let shared = PasteQueueService()
+    private(set) static weak var existing: PasteQueueService?
 
     enum TypingPasteStopReason: String {
         case userInput
@@ -63,12 +64,15 @@ final class PasteQueueService: @unchecked Sendable {
     var cachedTypingPasteShortcut: KeyboardShortcut = DeckUserDefaults.typingPasteShortcut
     /// Queue "paste in order" / link-card paste shortcut; empty means disabled. The panel and the capsule show this one.
     private(set) var cachedQueuePasteShortcut: KeyboardShortcut = DeckUserDefaults.queuePasteShortcut
+    @ObservationIgnored private var lastTypingPasteShortcutData: Data?
+    @ObservationIgnored private var lastQueuePasteShortcutData: Data?
+    @ObservationIgnored private var hasSyncedHotkeyDefaults = false
     private var userDefaultsObserver: NSObjectProtocol?
 
     private init() {
+        Self.existing = self
         refreshCachedHotkeySettings()
         observeUserDefaultsChanges()
-        observeTypingPasteLifecycle()
         setupGlobalHotkey()
     }
 
@@ -88,11 +92,33 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     private func refreshCachedHotkeySettings() {
-        cachedTypingPasteEnabled = readTypingPasteEnabledFromUserDefaults()
-        cachedTypingPasteShortcut = readTypingPasteShortcutFromUserDefaults()
+        let newTypingEnabled = readTypingPasteEnabledFromUserDefaults()
+        let newTypingData = UserDefaults.standard.data(forKey: PrefKey.typingPasteShortcut.rawValue)
+        let newQueueData = UserDefaults.standard.data(forKey: PrefKey.queuePasteShortcut.rawValue)
+
+        // Skip JSON decoding and event-tap reconciliation when unrelated UserDefaults keys change.
+        if hasSyncedHotkeyDefaults,
+           newTypingEnabled == cachedTypingPasteEnabled,
+           newTypingData == lastTypingPasteShortcutData,
+           newQueueData == lastQueuePasteShortcutData {
+            return
+        }
+
+        hasSyncedHotkeyDefaults = true
+        lastTypingPasteShortcutData = newTypingData
+        lastQueuePasteShortcutData = newQueueData
+
+        cachedTypingPasteEnabled = newTypingEnabled
+        cachedTypingPasteShortcut = decodeTypingPasteShortcut(from: newTypingData)
         cachedQueuePasteShortcut = DeckUserDefaults.queuePasteShortcut
-        if eventTap != nil {
-            reconcileKeyDownTapForCurrentShortcut()
+        if needsGlobalEventTap {
+            if eventTap == nil {
+                setupGlobalHotkey()
+            } else {
+                reconcileKeyDownTapForCurrentShortcut()
+            }
+        } else {
+            removeEventTap()
         }
     }
 
@@ -104,9 +130,8 @@ final class PasteQueueService: @unchecked Sendable {
         return UserDefaults.standard.bool(forKey: key)
     }
 
-    private func readTypingPasteShortcutFromUserDefaults() -> KeyboardShortcut {
-        let key = PrefKey.typingPasteShortcut.rawValue
-        guard let data = UserDefaults.standard.data(forKey: key),
+    private func decodeTypingPasteShortcut(from data: Data?) -> KeyboardShortcut {
+        guard let data,
               let shortcut = try? JSONDecoder().decode(KeyboardShortcut.self, from: data),
               !shortcut.isEmpty else {
             return .defaultTypingPaste

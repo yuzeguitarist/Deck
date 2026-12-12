@@ -11,6 +11,8 @@ enum Col {
     nonisolated static let itemType = Expression<String>("item_type")
     nonisolated static let data = Expression<Data>("data")
     nonisolated static let previewData = Expression<Data?>("preview_data")
+    nonisolated static let previewDataBlob = Expression<Blob?>(previewData)
+    nonisolated static let previewDataLength = Expression<Int>(literal: "COALESCE(length(preview_data), 0)")
     nonisolated static let clipboardRepresentations = Expression<Data?>("clipboard_representations")
     nonisolated static let hasClipboardRepresentations = Expression<Bool>(literal: "clipboard_representations IS NOT NULL")
     nonisolated static let ts = Expression<Int64>("timestamp")

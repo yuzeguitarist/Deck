@@ -3,43 +3,15 @@
 import AppKit
 
 final class PanelBackgroundEffectView: NSView {
-    private let effectView: NSView
+    private var effectView: NSView?
     private var installedContentView: NSView?
 
     override init(frame frameRect: NSRect) {
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            glass.wantsLayer = true
-            glass.style = .regular
-            glass.cornerRadius = Const.panelCornerRadius
-            self.effectView = glass
-        } else {
-            let visual = NSVisualEffectView()
-            visual.translatesAutoresizingMaskIntoConstraints = false
-            visual.wantsLayer = true
-            visual.material = .sidebar
-            visual.blendingMode = .behindWindow
-            visual.state = .active
-            visual.isEmphasized = true
-            self.effectView = visual
-        }
-
         super.init(frame: frameRect)
 
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-
-        addSubview(effectView)
-        NSLayoutConstraint.activate([
-            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            effectView.topAnchor.constraint(equalTo: topAnchor),
-            effectView.bottomAnchor.constraint(equalTo: bottomAnchor)
-        ])
-
-        updateEffectAppearance()
     }
 
     @available(*, unavailable)
@@ -52,14 +24,51 @@ final class PanelBackgroundEffectView: NSView {
         updateEffectAppearance()
     }
 
+    private func ensureEffectView() -> NSView {
+        if let effectView {
+            return effectView
+        }
+
+        let created: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            glass.wantsLayer = true
+            glass.style = .regular
+            glass.cornerRadius = Const.panelCornerRadius
+            created = glass
+        } else {
+            let visual = NSVisualEffectView()
+            visual.translatesAutoresizingMaskIntoConstraints = false
+            visual.wantsLayer = true
+            visual.material = .sidebar
+            visual.blendingMode = .behindWindow
+            visual.state = .active
+            visual.isEmphasized = true
+            created = visual
+        }
+
+        effectView = created
+        addSubview(created)
+        NSLayoutConstraint.activate([
+            created.leadingAnchor.constraint(equalTo: leadingAnchor),
+            created.trailingAnchor.constraint(equalTo: trailingAnchor),
+            created.topAnchor.constraint(equalTo: topAnchor),
+            created.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+        updateEffectAppearance()
+        return created
+    }
+
     func installContentView(_ contentView: NSView) {
+        let effect = ensureEffectView()
         guard installedContentView !== contentView else { return }
 
         installedContentView?.removeFromSuperview()
         installedContentView = contentView
 
         if #available(macOS 26.0, *),
-           let glassEffectView = effectView as? NSGlassEffectView {
+           let glassEffectView = effect as? NSGlassEffectView {
             contentView.translatesAutoresizingMaskIntoConstraints = true
             contentView.autoresizingMask = [.width, .height]
             contentView.frame = glassEffectView.bounds
@@ -77,17 +86,21 @@ final class PanelBackgroundEffectView: NSView {
     }
 
     func uninstallContentView() {
-        guard let installedContentView else { return }
-
-        if #available(macOS 26.0, *),
-           let glassEffectView = effectView as? NSGlassEffectView {
-            let emptyContentView = NSView(frame: glassEffectView.bounds)
-            emptyContentView.autoresizingMask = [.width, .height]
-            glassEffectView.contentView = emptyContentView
+        if let installedContentView {
+            if #available(macOS 26.0, *),
+               let glassEffectView = effectView as? NSGlassEffectView {
+                glassEffectView.contentView = nil
+            }
+            installedContentView.removeFromSuperview()
+            self.installedContentView = nil
         }
 
-        installedContentView.removeFromSuperview()
-        self.installedContentView = nil
+        // Destroy the glass / visual-effect backing layer completely while closed so
+        // WindowServer / CoreAnimation reclaims its backdrop surfaces in background idle.
+        if let effectView {
+            effectView.removeFromSuperview()
+            self.effectView = nil
+        }
     }
 
     private func updateEffectAppearance() {

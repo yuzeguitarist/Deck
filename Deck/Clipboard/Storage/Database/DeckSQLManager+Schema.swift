@@ -132,7 +132,7 @@ extension DeckSQLManager {
     }
 
     /// - Returns: Whether registration completed on a valid writer; an unavailable reader is allowed to fall back to the writer read path.
-    func registerCustomFunctions() -> Bool {
+    nonisolated func registerCustomFunctions() -> Bool {
         let writerOK = syncOnDBQueue {
             guard let db = db else { return false }
             installSearchFunctions(on: db, role: "writer")
@@ -148,12 +148,181 @@ extension DeckSQLManager {
         return writerOK && readerOK
     }
 
+    private nonisolated static let ftsInsertTriggerSQL = """
+        CREATE TRIGGER ClipboardHistory_ai
+        AFTER INSERT ON ClipboardHistory
+        WHEN new.is_encrypted = 0
+        BEGIN
+            INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
+            VALUES (new.id, new.search_text, new.app_name, new.custom_title);
+        END
+        """
+
+    private nonisolated static let ftsDeleteTriggerSQL = """
+        CREATE TRIGGER ClipboardHistory_ad
+        AFTER DELETE ON ClipboardHistory
+        WHEN old.is_encrypted = 0
+        BEGIN
+            INSERT INTO ClipboardHistory_fts(ClipboardHistory_fts, rowid, search_text, app_name, custom_title)
+            VALUES ('delete', old.id, old.search_text, old.app_name, old.custom_title);
+        END
+        """
+
+    private nonisolated static let ftsUpdateTriggerSQL = """
+        CREATE TRIGGER ClipboardHistory_au
+        AFTER UPDATE OF search_text, app_name, custom_title, is_encrypted ON ClipboardHistory
+        WHEN old.search_text IS NOT new.search_text
+          OR old.app_name IS NOT new.app_name
+          OR old.custom_title IS NOT new.custom_title
+          OR old.is_encrypted IS NOT new.is_encrypted
+        BEGIN
+            INSERT INTO ClipboardHistory_fts(ClipboardHistory_fts, rowid, search_text, app_name, custom_title)
+            SELECT 'delete', old.id, old.search_text, old.app_name, old.custom_title
+            WHERE old.is_encrypted = 0;
+            INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
+            SELECT new.id, new.search_text, new.app_name, new.custom_title
+            WHERE new.is_encrypted = 0;
+        END
+        """
+
+    private nonisolated static func compactSQL(_ sql: String?) -> String {
+        guard let sql else { return "" }
+        var out = ""
+        out.reserveCapacity(sql.utf8.count)
+        for byte in sql.utf8 {
+            if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D {
+                continue
+            }
+            if byte >= 0x41 && byte <= 0x5A {
+                out.unicodeScalars.append(UnicodeScalar(byte + 32))
+            } else {
+                out.unicodeScalars.append(UnicodeScalar(byte))
+            }
+        }
+        return out
+    }
+
+    private nonisolated static let expectedFTSTriggerSQLCompact: [String: String] = [
+        "ClipboardHistory_ai": compactSQL(ftsInsertTriggerSQL),
+        "ClipboardHistory_ad": compactSQL(ftsDeleteTriggerSQL),
+        "ClipboardHistory_au": compactSQL(ftsUpdateTriggerSQL),
+    ]
+
+    private nonisolated static func ftsSQLUsesTrigram(_ ftsSQL: String?) -> Bool {
+        let compact = compactSQL(ftsSQL)
+        return compact.contains("tokenize='trigram'") || compact.contains("tokenize=\"trigram\"")
+    }
+
+    private nonisolated func existingFTSTriggersMatch(in db: Connection) -> Bool {
+        do {
+            let stmt = try db.prepare(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('ClipboardHistory_ai', 'ClipboardHistory_ad', 'ClipboardHistory_au')"
+            )
+            var matched = 0
+            while let row = try stmt.failableNext() {
+                guard let name = row[0] as? String,
+                      let expected = Self.expectedFTSTriggerSQLCompact[name],
+                      Self.compactSQL(row[1] as? String) == expected else {
+                    return false
+                }
+                matched += 1
+            }
+            return matched == Self.expectedFTSTriggerSQLCompact.count
+        } catch {
+            return false
+        }
+    }
+
+    /// Fast read-only schema check for warm launches on an already-initialized database.
+    /// Avoids executing ~15 DDL statements and an unconditional FTS trigger DROP/CREATE write transaction.
+    private nonisolated func fastVerifyWarmSchema(in db: Connection, tab: Table) -> Bool {
+        guard !DeckUserDefaults.securityModeEnabled else { return false }
+        guard let userVersion = try? db.scalar("PRAGMA user_version") as? Int64, userVersion >= 10 else {
+            return false
+        }
+        do {
+            let stmt = try db.prepare("SELECT type, name, sql FROM sqlite_master")
+            var tables = Set<String>()
+            var indexes = Set<String>()
+            var ftsSQL: String? = nil
+            var matchedFTSTriggers = 0
+            var hasEmbeddingTrigger = false
+            while let row = try stmt.failableNext() {
+                guard let type = row[0] as? String, let name = row[1] as? String else { continue }
+                switch type {
+                case "table":
+                    tables.insert(name)
+                    if name == "ClipboardHistory_fts" {
+                        ftsSQL = row[2] as? String
+                    }
+                case "index":
+                    indexes.insert(name)
+                case "trigger":
+                    if let expected = Self.expectedFTSTriggerSQLCompact[name],
+                       Self.compactSQL(row[2] as? String) == expected {
+                        matchedFTSTriggers += 1
+                    } else if name == "ClipboardHistory_embedding_ad" {
+                        hasEmbeddingTrigger = true
+                    }
+                default:
+                    break
+                }
+            }
+
+            let requiredTables = [
+                "ClipboardHistory",
+                "ClipboardHistory_fts",
+                "ClipboardHistory_embedding",
+                "SyncOutbox",
+                "SyncControl",
+                "SyncWaiting",
+            ]
+            for name in requiredTables where !tables.contains(name) {
+                return false
+            }
+            let requiredIndexes = [
+                "idx_clipboardhistory_ts_id",
+                "idx_clipboardhistory_item_type_ts_id",
+                "idx_clipboardhistory_tag_ts_id",
+                "idx_clipboardhistory_unique_id",
+                "idx_clipboardhistory_folded_search",
+                "idx_clipboardhistory_plaintext_app_path_name",
+                "idx_clipboardhistory_app_path_ts_id",
+                "idx_clipboardhistory_type_ts_id",
+                "idx_clipboardhistory_blob_path",
+            ]
+            for name in requiredIndexes where !indexes.contains(name) {
+                return false
+            }
+            guard matchedFTSTriggers == Self.expectedFTSTriggerSQLCompact.count,
+                  hasEmbeddingTrigger else {
+                return false
+            }
+            guard (try? db.scalar("SELECT 1 FROM SyncControl LIMIT 1")) != nil else {
+                return false
+            }
+            if syncRecorder != nil {
+                try installSyncTriggers(in: db)
+            }
+            table = tab
+            ftsUsesTrigram = Self.ftsSQLUsesTrigram(ftsSQL)
+            publishSearchTopologySnapshot()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// - Returns: Whether the main table was created and the `table` reference assigned.
-    func createTable() -> Bool {
+    nonisolated func createTable() -> Bool {
         do {
             return try syncOnDBQueue {
                 guard let db = db else { return false }
                 let tab = Table("ClipboardHistory")
+                if fastVerifyWarmSchema(in: db, tab: tab) {
+                    log.info("Database schema verified via warm fast path (trigram=\(ftsUsesTrigram))")
+                    return true
+                }
                 try db.run(tab.create(ifNotExists: true) { t in
                     t.column(Col.id, primaryKey: .autoincrement)
                     t.column(Col.uniqueId)
@@ -182,10 +351,9 @@ extension DeckSQLManager {
                     try db.run("ALTER TABLE ClipboardHistory ADD COLUMN clipboard_representations BLOB")
                 }
 
-                try db.run(tab.createIndex(Col.ts, ifNotExists: true))
                 // Composite index for stable (timestamp,id) ordering.
                 // - Keyset pagination depends on this to avoid OFFSET scans.
-                // - Also reduces sort work when many rows share the same timestamp.
+                // - Also covers single-column timestamp queries as its leftmost prefix.
                 do {
                     try db.run("""
                         CREATE INDEX IF NOT EXISTS idx_clipboardhistory_ts_id
@@ -281,8 +449,16 @@ extension DeckSQLManager {
                         _ = try? db.run(tab.createIndex(Col.uniqueId, ifNotExists: true))
                     }
                 }
-                try db.run(tab.createIndex(Col.tagId, ifNotExists: true))
-                try db.run(tab.createIndex(Col.itemType, ifNotExists: true))
+                // Partial index for fast blob_path scans (backup verification, cleanup sweeps, maintenance).
+                do {
+                    try db.run("""
+                        CREATE INDEX IF NOT EXISTS idx_clipboardhistory_blob_path
+                        ON ClipboardHistory(id)
+                        WHERE blob_path IS NOT NULL
+                        """)
+                } catch {
+                    log.debug("Failed to create idx_clipboardhistory_blob_path: \(error.localizedDescription)")
+                }
 
                 try createSyncTables(in: db)
 
@@ -306,6 +482,7 @@ extension DeckSQLManager {
         try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
         try db.run("DROP TABLE IF EXISTS ClipboardHistory_fts")
         ftsUsesTrigram = false
+        publishSearchTopologySnapshot()
     }
 
     nonisolated func dropFTS5TableAndTriggers(reason: String) {
@@ -365,47 +542,14 @@ extension DeckSQLManager {
                     } else {
                         try db.run(defaultSQL)
                     }
-                    // Only index plaintext and update FTS when a searchable column changes.
-                    try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ai")
-                    try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ad")
-                    try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
-
-                    try db.run("""
-                    CREATE TRIGGER ClipboardHistory_ai
-                    AFTER INSERT ON ClipboardHistory
-                    WHEN new.is_encrypted = 0
-                    BEGIN
-                        INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
-                        VALUES (new.id, new.search_text, new.app_name, new.custom_title);
-                    END
-                    """)
-
-                    try db.run("""
-                    CREATE TRIGGER ClipboardHistory_ad
-                    AFTER DELETE ON ClipboardHistory
-                    WHEN old.is_encrypted = 0
-                    BEGIN
-                        INSERT INTO ClipboardHistory_fts(ClipboardHistory_fts, rowid, search_text, app_name, custom_title)
-                        VALUES ('delete', old.id, old.search_text, old.app_name, old.custom_title);
-                    END
-                    """)
-
-                    try db.run("""
-                    CREATE TRIGGER ClipboardHistory_au
-                    AFTER UPDATE OF search_text, app_name, custom_title, is_encrypted ON ClipboardHistory
-                    WHEN old.search_text IS NOT new.search_text
-                      OR old.app_name IS NOT new.app_name
-                      OR old.custom_title IS NOT new.custom_title
-                      OR old.is_encrypted IS NOT new.is_encrypted
-                    BEGIN
-                        INSERT INTO ClipboardHistory_fts(ClipboardHistory_fts, rowid, search_text, app_name, custom_title)
-                        SELECT 'delete', old.id, old.search_text, old.app_name, old.custom_title
-                        WHERE old.is_encrypted = 0;
-                        INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
-                        SELECT new.id, new.search_text, new.app_name, new.custom_title
-                        WHERE new.is_encrypted = 0;
-                    END
-                    """)
+                    if !exists || !existingFTSTriggersMatch(in: db) {
+                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ai")
+                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ad")
+                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
+                        try db.run(Self.ftsInsertTriggerSQL)
+                        try db.run(Self.ftsDeleteTriggerSQL)
+                        try db.run(Self.ftsUpdateTriggerSQL)
+                    }
                     if !exists && !skipPlaintext {
                         try db.run("""
                             INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
@@ -421,7 +565,7 @@ extension DeckSQLManager {
         }
     }
 
-    func createEmbeddingTable() {
+    nonisolated func createEmbeddingTable() {
         do {
             try syncOnDBQueue {
                 guard let db = db else { return }
@@ -452,9 +596,8 @@ extension DeckSQLManager {
             let sql = "SELECT sql FROM sqlite_master WHERE type='table' AND name='ClipboardHistory_fts' LIMIT 1"
             let ftsSQL: String? = (try? db.scalar(sql) as? String) ?? nil
 
-            let normalized = ftsSQL?.lowercased() ?? ""
-            let compact = normalized.components(separatedBy: .whitespacesAndNewlines).joined()
-            ftsUsesTrigram = compact.contains("tokenize='trigram'") || compact.contains("tokenize=\"trigram\"")
+            ftsUsesTrigram = Self.ftsSQLUsesTrigram(ftsSQL)
+            publishSearchTopologySnapshot()
             log.debug("FTS5 tokenizer detected: \(ftsUsesTrigram ? "trigram" : "default")")
         }
     }

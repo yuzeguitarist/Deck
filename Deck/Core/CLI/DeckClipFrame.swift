@@ -28,21 +28,41 @@ nonisolated enum DeckClipFrame {
 /// Bytes from a socket, taken apart into frames.
 nonisolated struct DeckClipFrameBuffer {
     private var bytes = Data()
+    private var readOffset = 0
 
     mutating func append(_ data: Data) {
+        if readOffset == bytes.count {
+            bytes.removeAll(keepingCapacity: bytes.count <= 65_536)
+            readOffset = 0
+        }
         bytes.append(data)
     }
 
     /// The next complete frame's bytes; nil until it has all arrived.
     mutating func next(limit: Int) throws(DeckClipFrame.Failure) -> Data? {
-        guard bytes.prefix(2).elementsEqual(DeckClipFrame.magic.prefix(bytes.count)) else { throw .notAFrame }
-        guard bytes.count >= DeckClipFrame.headerSize else { return nil }
-        let length = bytes.dropFirst(2).prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        let available = bytes.count - readOffset
+        guard available > 0 else { return nil }
+        let baseIndex = bytes.startIndex + readOffset
+        if bytes[baseIndex] != DeckClipFrame.magic[0] { throw .notAFrame }
+        if available >= 2 && bytes[baseIndex + 1] != DeckClipFrame.magic[1] { throw .notAFrame }
+        guard available >= DeckClipFrame.headerSize else { return nil }
+        let length = (Int(bytes[baseIndex + 2]) << 24)
+            | (Int(bytes[baseIndex + 3]) << 16)
+            | (Int(bytes[baseIndex + 4]) << 8)
+            | Int(bytes[baseIndex + 5])
         guard length <= limit else { throw .tooLarge(length) }
-        let end = DeckClipFrame.headerSize + length
-        guard bytes.count >= end else { return nil }
-        let frame = Data(bytes.dropFirst(DeckClipFrame.headerSize).prefix(length))
-        bytes = Data(bytes.dropFirst(end))
+        let total = DeckClipFrame.headerSize + length
+        guard available >= total else { return nil }
+        let bodyStart = baseIndex + DeckClipFrame.headerSize
+        let frame = Data(bytes[bodyStart..<(bodyStart + length)])
+        readOffset += total
+        if readOffset == bytes.count {
+            bytes.removeAll(keepingCapacity: bytes.count <= 65_536)
+            readOffset = 0
+        } else if readOffset >= 4096 && readOffset * 2 >= bytes.count {
+            bytes.removeSubrange(bytes.startIndex..<(bytes.startIndex + readOffset))
+            readOffset = 0
+        }
         return frame
     }
 }

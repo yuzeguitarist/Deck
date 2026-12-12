@@ -35,6 +35,7 @@ final class AIChatCode {
 
 final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
     static let line: CGFloat = 19
+    private static let checkpointInterval = 256
     private static let attributes: [NSAttributedString.Key: Any] = {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
@@ -50,27 +51,157 @@ final class AIChatCodeTextView: AIChatTextView, AIChatWideText {
     }()
 
     fileprivate var code: AIChatCode?
+    private var renderedText = ""
+    private var renderedLanguage = ""
+    private var utf16Units: [UInt16] = []
+    private var checkpoints: [SmartTextService.SyntaxCheckpoint] = [
+        SmartTextService.SyntaxCheckpoint(offset: 0, state: .init())
+    ]
+    private var cachedMaxWidth: CGFloat = 0
+    private var measuredGlyphCount: Int = 0
+    private var cachedFitVersion: UInt64 = .max
+    private var cachedFitSize: CGSize = .zero
 
     fileprivate func show(_ text: String, language: String) {
-        replaceText(from: 0, with: NSAttributedString(string: text, attributes: Self.attributes))
-        guard let language = MarkdownPreviewRenderer.fencedCodeLanguage(from: language), let layoutManager, let length = textStorage?.length else { return }
-        // Colours are the layout manager's, so changing them lays nothing out again.
-        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: length))
-        SmartTextService.shared.enumerateSyntaxColors(in: text, language: language) { range, color in
-            layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
+        guard let textStorage else { return }
+
+        let isPureAppend = !renderedText.isEmpty && language == renderedLanguage && text.hasPrefix(renderedText)
+        let oldUTF16Length = utf16Units.count
+
+        if isPureAppend {
+            let suffix = String(text[renderedText.endIndex...])
+            guard !suffix.isEmpty else { return }
+            let previousVersion = cachedFitVersion
+            let previousSize = cachedFitSize
+            renderedText = text
+            utf16Units.append(contentsOf: suffix.utf16)
+
+            performTextStorageMutation {
+                textStorage.beginEditing()
+                textStorage.append(NSAttributedString(string: suffix, attributes: Self.attributes))
+                textStorage.endEditing()
+            }
+            textMutationVersion &+= 1
+            applyIncrementalSyntaxColors(language: language, previousLength: oldUTF16Length)
+            markTilesDirty(fromCharacterIndex: max(0, oldUTF16Length - 1))
+
+            if previousVersion != .max {
+                let nextSize = size(in: frame.width)
+                if nextSize != previousSize {
+                    invalidateIntrinsicContentSize()
+                }
+            } else {
+                invalidateIntrinsicContentSize()
+            }
+        } else {
+            renderedText = text
+            renderedLanguage = language
+            utf16Units = Array(text.utf16)
+            checkpoints = [SmartTextService.SyntaxCheckpoint(offset: 0, state: .init())]
+            cachedMaxWidth = 0
+            measuredGlyphCount = 0
+
+            replaceText(from: 0, with: NSAttributedString(string: text, attributes: Self.attributes))
+            applyIncrementalSyntaxColors(language: language, previousLength: 0)
+            markAllTilesDirty()
+        }
+    }
+
+    private func applyIncrementalSyntaxColors(language: String, previousLength: Int) {
+        guard let resolvedLanguage = MarkdownPreviewRenderer.fencedCodeLanguage(from: language),
+              let layoutManager,
+              let length = textStorage?.length,
+              length > 0 else { return }
+
+        let resumeIndex: Int
+        if previousLength == 0 || checkpoints.count <= 1 {
+            resumeIndex = 0
+        } else {
+            // Resume from the last newline-aligned checkpoint strictly before previousLength so
+            // boundary tokens (e.g. `/*` across an append) scan identically to a full pass.
+            var low = 0
+            var high = checkpoints.count - 1
+            while low < high {
+                let mid = (low + high + 1) / 2
+                if checkpoints[mid].offset < previousLength {
+                    low = mid
+                } else {
+                    high = mid - 1
+                }
+            }
+            resumeIndex = low
+        }
+
+        let resumeCheckpoint = checkpoints[resumeIndex]
+        if resumeIndex + 1 < checkpoints.count {
+            checkpoints.removeSubrange((resumeIndex + 1)...)
+        }
+
+        let clearRange = NSRange(location: resumeCheckpoint.offset, length: max(0, length - resumeCheckpoint.offset))
+        layoutManager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: clearRange)
+
+        let service = SmartTextService.shared
+        let palette = SmartTextService.SyntaxTokenKind.allCases.map { service.syntaxColor(for: $0) }
+        var state = resumeCheckpoint.state
+        var nextCheckpointOffset = resumeCheckpoint.offset + Self.checkpointInterval
+        let units = utf16Units
+        var appendedCheckpoints: [SmartTextService.SyntaxCheckpoint] = []
+
+        service.scanSyntaxTokens(
+            units: units,
+            from: resumeCheckpoint.offset,
+            until: units.count,
+            state: &state,
+            language: resolvedLanguage,
+            checkpoint: { index, currentState in
+                guard index >= nextCheckpointOffset, index > 0, index < units.count else { return }
+                let prev = units[index - 1]
+                if prev == 10 || prev == 13 {
+                    appendedCheckpoints.append(SmartTextService.SyntaxCheckpoint(offset: index, state: currentState))
+                    nextCheckpointOffset = index + Self.checkpointInterval
+                }
+            },
+            emit: { token in
+                guard token.range.location >= resumeCheckpoint.offset, token.range.length > 0 else { return }
+                layoutManager.addTemporaryAttribute(.foregroundColor, value: palette[token.kind.rawValue], forCharacterRange: token.range)
+            }
+        )
+        if !appendedCheckpoints.isEmpty {
+            checkpoints.append(contentsOf: appendedCheckpoints)
         }
     }
 
     func size(in width: CGFloat) -> CGSize {
+        if cachedFitVersion == textMutationVersion {
+            return cachedFitSize
+        }
         guard let layoutManager, let textContainer else { return .zero }
         if textContainer.size.width != 100_000 { textContainer.size = NSSize(width: 100_000, height: CGFloat.greatestFiniteMagnitude) }
         layoutManager.ensureLayout(for: textContainer)
-        // What the layout manager calls used never gets narrower again while text is added.
-        var width: CGFloat = 0
-        layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)) { _, used, _, _, _ in
-            width = max(width, used.maxX)
+
+        let totalGlyphs = layoutManager.numberOfGlyphs
+        if totalGlyphs < measuredGlyphCount {
+            cachedMaxWidth = 0
+            measuredGlyphCount = 0
         }
-        return CGSize(width: ceil(width), height: max(Self.line, ceil(layoutManager.usedRect(for: textContainer).maxY)))
+        if totalGlyphs > 0 {
+            // Re-measure only the last touched line and newly appended lines instead of all lines.
+            let startGlyph = max(0, min(measuredGlyphCount, totalGlyphs) - 1)
+            if startGlyph < totalGlyphs {
+                var maxW = cachedMaxWidth
+                layoutManager.enumerateLineFragments(
+                    forGlyphRange: NSRange(location: startGlyph, length: totalGlyphs - startGlyph)
+                ) { _, used, _, _, _ in
+                    if used.maxX > maxW { maxW = used.maxX }
+                }
+                cachedMaxWidth = maxW
+            }
+            measuredGlyphCount = totalGlyphs
+        }
+        let result = CGSize(width: ceil(cachedMaxWidth), height: max(Self.line, ceil(layoutManager.usedRect(for: textContainer).maxY)))
+        cachedFitVersion = textMutationVersion
+        cachedFitSize = result
+        return result
     }
 }
 

@@ -91,7 +91,6 @@ struct SettingsPageHeader<Icon: View>: View {
         VStack(spacing: 0) {
             icon
                 .frame(width: SettingsMetrics.headerIconSize, height: SettingsMetrics.headerIconSize)
-                .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
             Text(title)
                 .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(SettingsColors.textPrimary)
@@ -117,7 +116,7 @@ extension SettingsPageHeader where Icon == SettingsTabIcon {
     /// The header of a sidebar page, with its sidebar icon.
     init(tab: SettingsTab, subtitle: String? = nil) {
         self.init(title: tab.displayName, subtitle: subtitle) {
-            SettingsTabIcon(tab: tab, size: SettingsMetrics.headerIconSize)
+            SettingsTabIcon(tab: tab, size: SettingsMetrics.headerIconSize, hasHeaderShadow: true)
         }
     }
 }

@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os.lock
 @preconcurrency import SQLite
 import SQLite3
 import Accelerate
@@ -17,8 +18,59 @@ extension DeckSQLManager {
         scheduleSemanticEmbeddingBackfillIfNeeded()
     }
 
+    /// Pauses or unpauses background semantic embedding backfill.
+    /// While the panel is presenting or active, backfill yields immediately so multi-thread
+    /// `NLEmbedding` (`libBNNS`) work never contends with foreground UI or idle-panel checks.
+    /// After the panel closes, any deferred work resumes gently once the app has rested.
+    nonisolated func setEmbeddingBackfillPaused(_ paused: Bool) {
+        let action: (cancelTask: Task<Void, Never>?, scheduleResume: Bool) =
+            embeddingBackfillPauseLock.withLock { state in
+                state.paused = paused
+                if paused {
+                    let existing = state.resumeTask
+                    state.resumeTask = nil
+                    return (existing, false)
+                }
+                guard state.pendingResume else {
+                    return (nil, false)
+                }
+                state.pendingResume = false
+                let existing = state.resumeTask
+                state.resumeTask = nil
+                return (existing, true)
+            }
+        action.cancelTask?.cancel()
+        if action.scheduleResume {
+            let resumeTask = Task(priority: .background) { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, let self, !self.isEmbeddingBackfillPaused else { return }
+                self.scheduleSemanticEmbeddingBackfillIfNeeded()
+            }
+            let replaced = embeddingBackfillPauseLock.withLock { state -> Task<Void, Never>? in
+                if state.paused {
+                    state.pendingResume = true
+                    return resumeTask
+                }
+                let prev = state.resumeTask
+                state.resumeTask = resumeTask
+                return prev
+            }
+            replaced?.cancel()
+        }
+    }
+
+    private nonisolated func markEmbeddingBackfillPendingIfPaused() -> Bool {
+        embeddingBackfillPauseLock.withLock { state in
+            guard state.paused else { return false }
+            state.pendingResume = true
+            return true
+        }
+    }
+
     nonisolated func scheduleSemanticEmbeddingBackfillIfNeeded() {
+        guard !markEmbeddingBackfillPendingIfPaused() else { return }
         guard shouldScheduleSemanticEmbeddingBackfill(), !encryptionMigrationInProgress else { return }
+        guard !markEmbeddingBackfillPendingIfPaused() else { return }
         let generation = currentStorageGeneration
         let startAfterID: Int64? = semanticEmbeddingBackfillStateQueue.sync {
             guard !semanticEmbeddingBackfillInProgress else { return nil }
@@ -37,11 +89,15 @@ extension DeckSQLManager {
                 expectedStorageGeneration: generation
             )
 
-            let shouldContinue = !Task.isCancelled && self.shouldScheduleSemanticEmbeddingBackfill()
+            let pausedAfterRound = self.markEmbeddingBackfillPendingIfPaused()
+            let shouldContinue = !Task.isCancelled && !pausedAfterRound && self.shouldScheduleSemanticEmbeddingBackfill()
             let canContinueAfterRound: Bool = self.semanticEmbeddingBackfillStateQueue.sync {
                 self.semanticEmbeddingBackfillInProgress = false
                 if self.currentStorageGeneration == generation {
                     self.semanticEmbeddingBackfillCursor = (generation, result.reachedEnd ? 0 : result.lastSeenID)
+                }
+                if pausedAfterRound {
+                    return false
                 }
                 if result.advanced > 0 {
                     self.semanticEmbeddingConsecutiveWriteFailures = 0
@@ -58,6 +114,7 @@ extension DeckSQLManager {
 
             if shouldContinue, canContinueAfterRound {
                 try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled else { return }
                 self.scheduleSemanticEmbeddingBackfillIfNeeded()
             }
         }
@@ -118,7 +175,8 @@ extension DeckSQLManager {
         var reachedEnd = false
 
         while processed < maxItems, scanned < maxScanned {
-            guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
+            guard !Task.isCancelled, !encryptionMigrationInProgress, !isEmbeddingBackfillPaused,
+                  currentStorageGeneration == generation else { break }
 
             let startAfterID = lastSeenID
             let rows: [(id: Int64, searchText: String, isEncrypted: Bool?)] = await withDBAsyncBackground {
@@ -161,8 +219,17 @@ extension DeckSQLManager {
             }
             scanned += rows.count
 
+            let encrypt = DeckUserDefaults.securityModeEnabled
+            var pendingWrites: [(id: Int64, storedTextHash: String, storedData: Data, vector: [Float]?)] = []
+            pendingWrites.reserveCapacity(min(rows.count, maxItems - processed))
+
+            var pausedMidBatch = false
             for row in rows {
                 guard !Task.isCancelled, !encryptionMigrationInProgress, currentStorageGeneration == generation else { break }
+                if isEmbeddingBackfillPaused {
+                    pausedMidBatch = true
+                    break
+                }
                 lastSeenID = row.id
                 let rawText: String
                 switch decryptStringForBackgroundBackfill(row.searchText, isEncrypted: row.isEncrypted) {
@@ -174,44 +241,77 @@ extension DeckSQLManager {
                 }
 
                 let normalized = SemanticSearchService.normalizedSemanticText(rawText)
-                guard !normalized.isEmpty else {
-                    let stored = storeSemanticEmbeddingSkipMarker(
+                if normalized.isEmpty {
+                    let plainTextHash = "skip:empty:\(SemanticSearchService.semanticTextHash(normalizedText: normalized))"
+                    guard let prepared = prepareBackfillRowWrite(
                         id: row.id,
-                        normalizedText: normalized,
-                        reason: "empty",
-                        expectedStorageGeneration: generation
-                    )
+                        plainTextHash: plainTextHash,
+                        rawData: Data(),
+                        vector: nil,
+                        encrypt: encrypt
+                    ) else {
+                        processed += 1
+                        writeFailures += 1
+                        if processed >= maxItems { break }
+                        continue
+                    }
+                    pendingWrites.append(prepared)
                     processed += 1
-                    if stored { advanced += 1 } else { writeFailures += 1 }
                     if processed >= maxItems { break }
                     continue
                 }
 
                 let textHash = SemanticSearchService.semanticTextHash(normalizedText: normalized)
                 guard let vector = SemanticSearchService.shared.vector(for: normalized, cacheKey: "i:\(row.id)-\(textHash)") else {
-                    let stored = storeSemanticEmbeddingSkipMarker(
+                    let plainTextHash = "skip:unavailable:\(textHash)"
+                    guard let prepared = prepareBackfillRowWrite(
                         id: row.id,
-                        normalizedText: normalized,
-                        reason: "unavailable",
-                        expectedStorageGeneration: generation
-                    )
+                        plainTextHash: plainTextHash,
+                        rawData: Data(),
+                        vector: nil,
+                        encrypt: encrypt
+                    ) else {
+                        processed += 1
+                        writeFailures += 1
+                        if processed >= maxItems { break }
+                        continue
+                    }
+                    pendingWrites.append(prepared)
                     processed += 1
-                    if stored { advanced += 1 } else { writeFailures += 1 }
                     if processed >= maxItems { break }
                     continue
                 }
-                let stored = storeSemanticEmbedding(
+                guard let prepared = prepareBackfillRowWrite(
                     id: row.id,
-                    textHash: textHash,
+                    plainTextHash: textHash,
+                    rawData: encodeEmbedding(vector),
                     vector: vector,
-                    expectedStorageGeneration: generation,
-                    isCurrent: { self.currentStorageGeneration == generation && !self.encryptionMigrationInProgress }
-                )
+                    encrypt: encrypt
+                ) else {
+                    processed += 1
+                    writeFailures += 1
+                    if processed >= maxItems { break }
+                    continue
+                }
+                pendingWrites.append(prepared)
                 processed += 1
-                if stored { advanced += 1 } else { writeFailures += 1 }
                 if processed >= maxItems { break }
+                await Task.yield()
             }
 
+            if !pendingWrites.isEmpty {
+                let batchOutcome = commitBackfillBatch(
+                    pendingWrites,
+                    expectedStorageGeneration: generation
+                )
+                advanced += batchOutcome.advanced
+                writeFailures += batchOutcome.writeFailures
+            }
+
+            if pausedMidBatch {
+                _ = markEmbeddingBackfillPendingIfPaused()
+                break
+            }
             if rows.count < batchSize && processed < maxItems {
                 reachedEnd = true
                 break
@@ -228,6 +328,131 @@ extension DeckSQLManager {
             attempted: processed, advanced: advanced, retryableFailures: retryableFailures,
             writeFailures: writeFailures, lastSeenID: lastSeenID, reachedEnd: reachedEnd
         )
+    }
+
+    private nonisolated func prepareBackfillRowWrite(
+        id: Int64,
+        plainTextHash: String,
+        rawData: Data,
+        vector: [Float]?,
+        encrypt: Bool
+    ) -> (id: Int64, storedTextHash: String, storedData: Data, vector: [Float]?)? {
+        let storedData: Data
+        if encrypt {
+            guard let encrypted = SecurityService.backgroundEncryptSilently(rawData) else {
+                log.error("Security mode enabled but semantic embedding encryption failed; rejecting plaintext write")
+                notifyEncryptionFailureIfNeeded()
+                return nil
+            }
+            storedData = encrypted
+        } else {
+            storedData = rawData
+        }
+        guard let storedTextHash = prepareStoredTextHash(plainTextHash, encrypt: encrypt) else {
+            log.error("Security mode enabled but semantic text_hash encryption failed; rejecting plaintext write")
+            notifyEncryptionFailureIfNeeded()
+            return nil
+        }
+        return (id: id, storedTextHash: storedTextHash, storedData: storedData, vector: vector)
+    }
+
+    private nonisolated func commitBackfillBatch(
+        _ batch: [(id: Int64, storedTextHash: String, storedData: Data, vector: [Float]?)],
+        expectedStorageGeneration generation: UInt64
+    ) -> (advanced: Int, writeFailures: Int) {
+        guard !batch.isEmpty else { return (0, 0) }
+        guard !encryptionMigrationInProgress, currentStorageGeneration == generation else {
+            return (0, batch.count)
+        }
+        var storedVectors: [(id: Int64, vector: [Float])] = []
+        storedVectors.reserveCapacity(batch.count)
+        let dbOutcome: (advanced: Int, writeFailures: Int)? = withDB {
+            guard !self.encryptionMigrationInProgress,
+                  self.currentStorageGeneration == generation,
+                  let db = self.db else { return (0, batch.count) }
+            var batchAdvanced = 0
+            var batchFailures = 0
+            let tab = Table("ClipboardHistory_embedding")
+            try db.transaction {
+                for entry in batch {
+                    guard (try db.scalar("SELECT 1 FROM ClipboardHistory WHERE id = ?", entry.id)) != nil else {
+                        batchFailures += 1
+                        continue
+                    }
+                    let insert = tab.insert(
+                        or: .replace,
+                        EmbeddingCol.id <- entry.id,
+                        EmbeddingCol.textHash <- entry.storedTextHash,
+                        EmbeddingCol.embedding <- entry.storedData
+                    )
+                    try db.run(insert)
+                    batchAdvanced += 1
+                    if let vector = entry.vector {
+                        storedVectors.append((entry.id, vector))
+                    }
+                }
+            }
+            return (batchAdvanced, batchFailures)
+        }
+
+        guard let dbOutcome else {
+            return (0, batch.count)
+        }
+
+        if !storedVectors.isEmpty,
+           !DeckUserDefaults.securityModeEnabled,
+           searchTopologyLock.withLock({ $0.dbOpen && $0.vecIndexEnabled }) {
+            var preparedVecRows: [(id: Int64, dimension: Int, payload: SQLite.Blob)] = []
+            preparedVecRows.reserveCapacity(storedVectors.count)
+            for entry in storedVectors {
+                let normalized = normalizeVector(entry.vector)
+                guard !normalized.isEmpty else { continue }
+                preparedVecRows.append((entry.id, normalized.count, vectorToFloat32Blob(normalized)))
+            }
+            if !preparedVecRows.isEmpty {
+                _ = withDB {
+                    guard !self.encryptionMigrationInProgress,
+                          self.currentStorageGeneration == generation,
+                          self.vecIndexEnabled,
+                          !DeckUserDefaults.securityModeEnabled,
+                          let db = self.db else { return }
+                    // Resolve and create vec tables on `dbQueue` BEFORE entering `db.transaction`,
+                    // because SQLite.swift runs transaction closures on the Connection's own serial
+                    // queue (where `dbQueueKey` is not set, so `syncOnDBQueue` would deadlock).
+                    var tableByDim: [Int: String] = [:]
+                    for row in preparedVecRows where tableByDim[row.dimension] == nil {
+                        guard self.isVecDimensionUsable(row.dimension) else { continue }
+                        self.ensureVecTable(dimension: row.dimension)
+                        guard self.vecReadyDimensions.contains(row.dimension) else { continue }
+                        tableByDim[row.dimension] = self.resolveVecActiveTableName(dimension: row.dimension, db: db)
+                    }
+                    guard !tableByDim.isEmpty else { return }
+                    var failedDims: Set<Int> = []
+                    try db.transaction {
+                        for row in preparedVecRows {
+                            guard !failedDims.contains(row.dimension),
+                                  let tableName = tableByDim[row.dimension] else { continue }
+                            do {
+                                try db.run(
+                                    "INSERT OR REPLACE INTO \(tableName)(rowid, embedding) VALUES (?, ?)",
+                                    row.id,
+                                    row.payload
+                                )
+                            } catch {
+                                if self.isVecInternalSQLiteError(error) {
+                                    failedDims.insert(row.dimension)
+                                }
+                            }
+                        }
+                    }
+                    for dim in failedDims {
+                        _ = self.rebuildVecTable(dimension: dim, db: db, reason: "vec backfill upsert internal error")
+                    }
+                }
+            }
+        }
+
+        return dbOutcome
     }
 
     private nonisolated func decryptStringForBackgroundBackfill(_ string: String, isEncrypted: Bool?) -> BackgroundStringDecryptionResult {
@@ -331,17 +556,20 @@ extension DeckSQLManager {
 
     @discardableResult
     nonisolated func updateVecIndex(id: Int64, vector: [Float], isCurrent: @Sendable () -> Bool = { true }) -> Bool {
-        guard isCurrent(), !vector.isEmpty else { return false }
-        let canIndex = syncOnDBQueue { vecIndexEnabled } && !DeckUserDefaults.securityModeEnabled
-        guard canIndex else { return false }
+        guard isCurrent(), !vector.isEmpty, !DeckUserDefaults.securityModeEnabled else { return false }
+        let dimension = vector.count
+        let precheck = searchTopologyLock.withLock { state -> (enabled: Bool, broken: Bool) in
+            (state.dbOpen && state.vecIndexEnabled, state.vecBrokenDimensions.contains(dimension))
+        }
+        guard precheck.enabled else { return false }
+        if precheck.broken {
+            // Preserve one-time broken-dimension warning behavior without hopping to dbQueue on every call.
+            _ = syncOnDBQueue { self.isVecDimensionUsable(dimension) }
+            return false
+        }
 
         let normalized = normalizeVector(vector)
         guard !normalized.isEmpty else { return false }
-        let dimension = normalized.count
-
-        // Broken dimension should short-circuit early (avoid withDB and failure logs in hot path).
-        let dimensionUsable = syncOnDBQueue { self.isVecDimensionUsable(dimension) }
-        guard dimensionUsable else { return false }
 
         // sqlite-vec accepts raw float32 BLOBs; avoid hot-path JSON formatting/parsing.
         let payload = vectorToFloat32Blob(normalized)

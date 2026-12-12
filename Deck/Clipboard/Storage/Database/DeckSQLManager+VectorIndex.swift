@@ -13,7 +13,7 @@ extension DeckSQLManager {
     /// Cascade triggers reference vec0 tables; without the module every DELETE on
     /// the history would fail with "no such module: vec0". Triggers are recreated
     /// by `ensureVecTable` once the module is available again.
-    func dropVectorTriggersIfModuleMissing() {
+    nonisolated func dropVectorTriggersIfModuleMissing() {
         syncOnDBQueue {
             guard let db, !vecIndexEnabled else { return }
             let schema = (try? SQLiteIntegrity.schemaObjects(db.handle)) ?? []
@@ -35,7 +35,7 @@ extension DeckSQLManager {
         UnsafePointer<Int8>?,
         UnsafeMutablePointer<UnsafeMutablePointer<Int8>?>?
     ) -> Int32
-    private func resolveSQLiteLoadExtensionAPI() -> (enable: SQLiteEnableLoadExtensionFn, load: SQLiteLoadExtensionFn)? {
+    private nonisolated func resolveSQLiteLoadExtensionAPI() -> (enable: SQLiteEnableLoadExtensionFn, load: SQLiteLoadExtensionFn)? {
         let handle = UnsafeMutableRawPointer(bitPattern: -2)
         guard let enablePtr = dlsym(handle, "sqlite3_enable_load_extension"),
               let loadPtr = dlsym(handle, "sqlite3_load_extension") else {
@@ -46,7 +46,7 @@ extension DeckSQLManager {
         return (enable, load)
     }
 
-    func initializeSQLiteVecOnConnection() {
+    nonisolated func initializeSQLiteVecOnConnection() {
         syncOnDBQueue {
             guard let db = db else { return }
             vecIndexEnabled = registerStaticVec(on: db, role: "writer")
@@ -54,6 +54,7 @@ extension DeckSQLManager {
                 log.info("sqlite-vec initialized via sqlite3_vec_init (static)")
                 cleanupLegacyVecTableIfNeeded()
             }
+            publishSearchTopologySnapshot()
         }
     }
 
@@ -70,7 +71,7 @@ extension DeckSQLManager {
         return true
     }
 
-    func loadSQLiteVecExtensionIfAvailable() {
+    nonisolated func loadSQLiteVecExtensionIfAvailable() {
         // Static init succeeded; skip dynamic extension loading.
         if vecIndexEnabled { return }
 
@@ -99,6 +100,7 @@ extension DeckSQLManager {
 
             if rc == SQLITE_OK {
                 vecIndexEnabled = true
+                publishSearchTopologySnapshot()
                 log.info("Loaded sqlite-vec extension at: \(url.path)")
             } else {
                 let message = error.map { String(cString: $0) } ?? "unknown error"
@@ -113,7 +115,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func vecExtensionCandidateURLs() -> [URL] {
+    private nonisolated func vecExtensionCandidateURLs() -> [URL] {
         var searchPaths: [URL] = []
         let bundle = Bundle.main
         if let url = bundle.resourceURL {
@@ -138,7 +140,7 @@ extension DeckSQLManager {
         return result
     }
 
-    func loadPersistedVecActiveTables() {
+    nonisolated func loadPersistedVecActiveTables() {
         #if DEBUG
         if MemOptIsolation.isActive {
             vecActiveTableNames = [:]
@@ -186,7 +188,7 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func vecDefaultTableName(for dimension: Int) -> String {
+    nonisolated func vecDefaultTableName(for dimension: Int) -> String {
         "\(vecTableBaseName)_\(dimension)"
     }
 
@@ -205,11 +207,13 @@ extension DeckSQLManager {
         let defaultName = vecDefaultTableName(for: dimension)
         if tableName == defaultName {
             guard vecActiveTableNames.removeValue(forKey: dimension) != nil else { return }
+            publishSearchTopologySnapshot()
             persistVecActiveTables()
             return
         }
         guard vecActiveTableNames[dimension] != tableName else { return }
         vecActiveTableNames[dimension] = tableName
+        publishSearchTopologySnapshot()
         persistVecActiveTables()
     }
 
@@ -232,7 +236,7 @@ extension DeckSQLManager {
         return (try? db.scalar(sql, tableName) as? String) != nil
     }
 
-    private func listVecTables() -> [String] {
+    private nonisolated func listVecTables() -> [String] {
         return (try? syncOnDBQueue {
             guard let db = db else { return [] }
             let sql = """
@@ -327,7 +331,7 @@ extension DeckSQLManager {
         return latest
     }
 
-    private func cleanupObsoleteVecTables(dimension: Int, activeTableName: String, db: Connection) {
+    private nonisolated func cleanupObsoleteVecTables(dimension: Int, activeTableName: String, db: Connection) {
         let tables = listVecTables(for: dimension, db: db)
         guard !tables.isEmpty else { return }
         let defaultName = vecDefaultTableName(for: dimension)
@@ -356,7 +360,7 @@ extension DeckSQLManager {
     }
 
     @discardableResult
-    private func dropVecTableWithShadowCleanup(_ tableName: String, db: Connection) -> Bool {
+    private nonisolated func dropVecTableWithShadowCleanup(_ tableName: String, db: Connection) -> Bool {
         do {
             try db.run("DROP TABLE IF EXISTS \(tableName)")
             return true
@@ -372,7 +376,7 @@ extension DeckSQLManager {
         }
     }
 
-    private func cleanupLegacyVecTableIfNeeded() {
+    private nonisolated func cleanupLegacyVecTableIfNeeded() {
         syncOnDBQueue {
             guard let db = db else { return }
             guard !vecLegacyTableCleaned else { return }
@@ -392,7 +396,7 @@ extension DeckSQLManager {
     }
 
     @discardableResult
-    func dropVecTables() -> Bool {
+    nonisolated func dropVecTables() -> Bool {
         syncOnDBQueue {
             guard let db = db else { return false }
             let tables = listVecTables()
@@ -427,10 +431,11 @@ extension DeckSQLManager {
         vecCleanupDeferredTables.removeAll()
         vecRecoverySequence = 0
         vecActiveTableNames.removeAll()
+        publishSearchTopologySnapshot()
         persistVecActiveTables()
     }
 
-    private func vecDimension(from tableName: String) -> Int? {
+    private nonisolated func vecDimension(from tableName: String) -> Int? {
         let defaultPrefix = "\(vecTableBaseName)_"
         if tableName.hasPrefix(defaultPrefix),
            let value = Int(tableName.dropFirst(defaultPrefix.count)) {
@@ -484,6 +489,7 @@ extension DeckSQLManager {
             vecMissingDimensionLogged.remove(dimension)
             vecBrokenDimensions.insert(dimension)
             vecBrokenDimensionLogged.remove(dimension)
+            publishSearchTopologySnapshot()
             log.warn("Vec recovery started for dim=\(dimension), table=\(recoveryTableName), reason=\(reason)")
             Task(priority: .background) { [weak self] in
                 await self?.performVecRecoveryBackfill(
@@ -494,6 +500,7 @@ extension DeckSQLManager {
             }
         } catch {
             vecBrokenDimensions.insert(dimension)
+            publishSearchTopologySnapshot()
             log.error("Failed to create vec recovery table \(recoveryTableName): \(error.localizedDescription)")
             log.debug("Vec recovery create detail (\(recoveryTableName)): \(String(reflecting: error))")
         }
@@ -536,6 +543,7 @@ extension DeckSQLManager {
             self.vecBrokenDimensionLogged.remove(dimension)
             self.vecMissingDimensionLogged.remove(dimension)
             self.vecRecoveryInProgressDimensions.remove(dimension)
+            self.publishSearchTopologySnapshot()
             self.cleanupObsoleteVecTables(dimension: dimension, activeTableName: recoveryTableName, db: db)
             return indexed
         } ?? nil
@@ -547,6 +555,7 @@ extension DeckSQLManager {
                 vecRecoveryInProgressDimensions.remove(dimension)
                 vecReadyDimensions.remove(dimension)
                 vecBrokenDimensions.insert(dimension)
+                publishSearchTopologySnapshot()
             }
             await log.error("Vec recovery failed for dim=\(dimension), table=\(recoveryTableName)")
         }
@@ -613,6 +622,7 @@ extension DeckSQLManager {
                 """)
                 setVecActiveTableName(dimension: dimension, tableName: tableName)
                 vecReadyDimensions.insert(dimension)
+                publishSearchTopologySnapshot()
             } catch {
                 log.debug("Failed to create vec table: \(error.localizedDescription)")
                 if isVecInternalSQLiteError(error) {
@@ -623,7 +633,7 @@ extension DeckSQLManager {
     }
 
     /// Returns true only when embeddings exist and all vec tables are empty.
-    private func shouldScheduleVecIndexBackfill() -> Bool {
+    private nonisolated func shouldScheduleVecIndexBackfill() -> Bool {
         return syncOnDBQueue {
             guard vecIndexEnabled, !DeckUserDefaults.securityModeEnabled else { return false }
             guard let db = db else { return false }
@@ -647,7 +657,7 @@ extension DeckSQLManager {
         }
     }
 
-    func scheduleVecIndexBackfillIfNeeded() {
+    nonisolated func scheduleVecIndexBackfillIfNeeded() {
         guard shouldScheduleVecIndexBackfill() else {
             log.debug("Vec index backfill not needed; skip scheduling")
             return

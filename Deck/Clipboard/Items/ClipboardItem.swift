@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import os.lock
 
 @Observable
 final class ClipboardItem: Identifiable, Equatable {
@@ -48,41 +49,110 @@ final class ClipboardItem: Identifiable, Equatable {
         let itemType: ClipItemType
     }
 
-    var id: Int64?
+    @ObservationIgnored
+    var rawId: Int64 = 0
     let uniqueId: String
     let pasteboardType: PasteboardType
     @ObservationIgnored
     var inlineData: Data
-    /// When true, `inlineData` is empty and the payload bytes are `searchText` UTF-8.
-    /// This avoids keeping a second copy of plain-text clipboard bytes.
-    @ObservationIgnored
-    var inlineDataIsSearchText = false
-    let previewData: Data?
-    @ObservationIgnored
-    var plaintextPreviewStorageGeneration: UInt64?
     let blobPath: String?
     private(set) var timestamp: Int64
     let appPath: String
     let appName: String
-    var customTitle: String?
-    var sourceAnchor: SourceAnchor?
     /// List rows keep only the head of a long text in memory; `searchText` reads the
     /// rest from the database on first access, so every caller still sees the full
     /// text. `listText` never loads and is what list rendering uses.
     @ObservationIgnored
     private var storedSearchText: String
-    @ObservationIgnored
-    private var deferredSearchText: DeferredSearchText?
-    @ObservationIgnored
-    private let searchTextLock = NSLock()
+    /// Zero-ObjC wrapper around a stable-address `os_unfair_lock` slot.
+    nonisolated struct UnfairLockSlot: @unchecked Sendable {
+        private let pointer: UnsafeMutablePointer<os_unfair_lock>
+        init(_ pointer: UnsafeMutablePointer<os_unfair_lock>) { self.pointer = pointer }
+        @inline(__always) func lock() { os_unfair_lock_lock(pointer) }
+        @inline(__always) func unlock() { os_unfair_lock_unlock(pointer) }
+        @inline(__always) func withLock<T>(_ body: () throws -> T) rethrows -> T {
+            os_unfair_lock_lock(pointer)
+            defer { os_unfair_lock_unlock(pointer) }
+            return try body()
+        }
+    }
 
-    private struct DeferredSearchText {
-        /// First and last `listTextLength` characters of the full text.
-        let head: String
-        let tail: String
-        let load: () -> String?
-        let hasImageOCRText: Bool?
-        var isLoaded: Bool
+    /// Four contiguous `os_unfair_lock` slots (`[0]=searchText`, `[1]=data`, `[2]=analysis`, `[3]=coldRef`)
+    /// in a single 16-byte allocation instead of separate ObjC `NSLock` + `pthread_mutex_t` objects.
+    /// Strict lock acquisition order `0 < 1 < 2 < 3` guarantees deadlock freedom.
+    private nonisolated struct LockQuad: @unchecked Sendable {
+        let base: UnsafeMutablePointer<os_unfair_lock>
+        init() {
+            let ptr = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 4)
+            ptr.initialize(repeating: os_unfair_lock(), count: 4)
+            self.base = ptr
+        }
+        func slot(_ offset: Int) -> UnfairLockSlot { UnfairLockSlot(base + offset) }
+        func deallocate() { base.deallocate() }
+    }
+
+    @ObservationIgnored
+    private nonisolated let lockQuad = LockQuad()
+
+    @ObservationIgnored
+    var storageBinding: ClipboardStorageBinding?
+
+    @ObservationIgnored
+    private nonisolated(unsafe) var coldBox: ColdStorage?
+
+    private(set) var searchTextVersion: UInt64 = 0
+    let contentLength: Int
+    @ObservationIgnored
+    var rawTagId: Int32 = -1
+    @ObservationIgnored
+    var mainFlags: MainFlags = []
+    @ObservationIgnored
+    var dataFlags: DataFlags = []
+    @ObservationIgnored
+    var analysisFlags: AnalysisFlags = []
+    @ObservationIgnored
+    private(set) var itemType: ClipItemType = .text
+
+    deinit {
+        lockQuad.deallocate()
+    }
+
+    private nonisolated var searchTextLock: UnfairLockSlot { lockQuad.slot(0) }
+    nonisolated var dataLock: UnfairLockSlot { lockQuad.slot(1) }
+    nonisolated var analysisLock: UnfairLockSlot { lockQuad.slot(2) }
+    private nonisolated var coldRefLock: UnfairLockSlot { lockQuad.slot(3) }
+
+    @inline(__always)
+    func coldStorageIfPresent() -> ColdStorage? {
+        coldRefLock.withLock { coldBox }
+    }
+
+    @inline(__always)
+    func ensureColdStorage() -> ColdStorage {
+        coldRefLock.withLock {
+            if let existing = coldBox { return existing }
+            let created = ColdStorage()
+            coldBox = created
+            return created
+        }
+    }
+
+    func pruneColdStorageIfEmpty() {
+        searchTextLock.lock()
+        dataLock.lock()
+        analysisLock.lock()
+        coldRefLock.lock()
+        if let existing = coldBox, existing.isEmpty {
+            coldBox = nil
+        }
+        coldRefLock.unlock()
+        analysisLock.unlock()
+        dataLock.unlock()
+        searchTextLock.unlock()
+    }
+
+    var previewData: Data? {
+        dataLock.withLock { storedPreviewData }
     }
 
     /// The text that analysis samples are cut from, without loading a deferred text.
@@ -254,11 +324,11 @@ final class ClipboardItem: Identifiable, Equatable {
             }
             guard searchText != oldValue else { return }
             searchTextVersion &+= 1
+            analysisLock.lock()
             base64ImageChecked = false
             cachedBase64Image = nil
             urlChecked = false
             cachedURL = nil
-            analysisLock.lock()
             cachedSmartAnalysis = nil
             cachedContextAwareCodeLanguage = nil
             contextAwareCodeLanguageChecked = false
@@ -268,75 +338,11 @@ final class ClipboardItem: Identifiable, Equatable {
             analysisLock.unlock()
         }
     }
-    private(set) var searchTextVersion: UInt64 = 0
-    let contentLength: Int
-    var tagId: Int
-    var isTemporary: Bool
-    /// Items received over LAN sharing (Multipeer / direct connect) on this Mac and written to history.
-    var receivedFromLAN: Bool
-    var isMissingFile: Bool = false
-
-    @ObservationIgnored
-    var dataIsFull: Bool
-
-    @ObservationIgnored
-    var fullDataLoader: (() -> Data?)?
-
-    @ObservationIgnored
-    var historyImageDataLoader: (() async -> Data?)?
-
-    @ObservationIgnored
-    let inlineRepresentationData: Data?
-
-    @ObservationIgnored
-    var representationDataLoader: (() -> Data?)?
-
-    @ObservationIgnored
-    let dataLock = NSLock()
-
-    @ObservationIgnored
-    let analysisLock = NSLock()
-    
-    @ObservationIgnored
-    private(set) var itemType: ClipItemType = .text
-    
-    @ObservationIgnored
-    var cachedThumbnail: NSImage?
-    
-    @ObservationIgnored
-    var cachedImageSize: CGSize?
-
-    @ObservationIgnored
-    private(set) var cachedHistoryImageDimensions: CGSize?
-    
-    @ObservationIgnored
-    var cachedFilePaths: [String]?
-
-    @ObservationIgnored
-    var cachedNormalizedFilePaths: [String]?
-
-    @ObservationIgnored
-    var cachedImageOCRText: ImageOCRText?
 
     struct ImageOCRText {
         let value: String?
     }
-    
-    @ObservationIgnored
-    var cachedColorValue: NSColor?
 
-    @ObservationIgnored
-    var cachedBase64Image: NSImage?
-
-    @ObservationIgnored
-    var base64ImageChecked: Bool = false
-
-    @ObservationIgnored
-    var urlChecked: Bool = false
-
-    @ObservationIgnored
-    var cachedURL: URL?
-    
     @ObservationIgnored
     var analysisSample: String {
         analysisTextSource.sample(maxLength: Const.maxSmartAnalysisLength)
@@ -353,38 +359,12 @@ final class ClipboardItem: Identifiable, Equatable {
         let tailLen = maxLength - headLen
         return String(text.prefix(headLen)) + "\n…\n" + String(text.suffix(tailLen))
     }
-    
-    @ObservationIgnored
-    var cachedSmartAnalysis: SmartTextService.DetectionResult?
-
-    @ObservationIgnored
-    var cachedContextAwareCodeLanguage: SmartTextService.CodeLanguage?
-
-    @ObservationIgnored
-    var contextAwareCodeLanguageChecked: Bool = false
-    
-    @ObservationIgnored
-    var cachedIsMarkdown: Bool?
-
-    @ObservationIgnored
-    var cachedCalculationResult: SmartTextService.CalculationResult?
-
-    @ObservationIgnored
-    var calculationResultChecked: Bool = false
-
-    @ObservationIgnored
-    var figmaPayloadChecked: Bool = false
-
-    @ObservationIgnored
-    var cachedFigmaPayload: FigmaClipboardPayload?
-
-    @ObservationIgnored
-    var figmaPayloadLastAttempt: TimeInterval = 0
 
     init(
         pasteboardType: PasteboardType,
         data: Data,
         previewData: Data?,
+        hasStoredPreviewData: Bool? = nil,
         timestamp: Int64,
         appPath: String,
         appName: String,
@@ -405,27 +385,49 @@ final class ClipboardItem: Identifiable, Equatable {
     ) {
         self.pasteboardType = pasteboardType
         self.inlineData = Data()
-        self.previewData = previewData
-        self.inlineRepresentationData = representationData
         self.uniqueId = uniqueId ?? ClipboardRepresentations.uniqueID(primaryData: data, archive: representationData)
         self.timestamp = timestamp
         self.appPath = appPath
         self.appName = appName
-        self.customTitle = Self.normalizedCustomTitle(customTitle)
-        self.sourceAnchor = sourceAnchor
         self.storedSearchText = searchText
         self.contentLength = contentLength
-        self.tagId = tagId
-        self.isTemporary = isTemporary
-        self.receivedFromLAN = receivedFromLAN
-        self.id = id
         self.blobPath = blobPath
-        self.dataIsFull = dataIsFull
-        self.fullDataLoader = dataLoader
+        self.rawTagId = Int32(clamping: tagId)
+        var initialMainFlags: MainFlags = []
+        if let id {
+            self.rawId = id
+            initialMainFlags.insert(.hasId)
+        }
+        if hasStoredPreviewData ?? (previewData?.isEmpty == false) {
+            initialMainFlags.insert(.hasStoredPreviewData)
+        }
+        if isTemporary { initialMainFlags.insert(.isTemporary) }
+        if receivedFromLAN { initialMainFlags.insert(.receivedFromLAN) }
+        self.mainFlags = initialMainFlags
+        if dataIsFull { self.dataFlags.insert(.dataIsFull) }
+
+        if let previewData {
+            self.ensureColdStorage().storedPreviewData = previewData
+        }
+        if let representationData {
+            self.ensureColdStorage().inlineRepresentationData = representationData
+        }
+        if let normalizedTitle = Self.normalizedCustomTitle(customTitle) {
+            self.ensureColdStorage().customTitle = normalizedTitle
+        }
+        if let sourceAnchor {
+            self.ensureColdStorage().sourceAnchor = sourceAnchor
+        }
+        if let dataLoader {
+            self.ensureColdStorage().fullDataLoader = dataLoader
+        }
         self.adoptPayloadData(data)
 
         if pasteboardType == .fileURL, let urlString = String(data: data, encoding: .utf8) {
-            cachedFilePaths = Self.splitNewlineSeparated(urlString).filter { !$0.isEmpty }
+            let paths = Self.splitNewlineSeparated(urlString).filter { !$0.isEmpty }
+            if !paths.isEmpty {
+                self.ensureColdStorage().cachedFilePaths = paths
+            }
         }
 
         self.itemType = itemType ?? detectItemType()
@@ -621,11 +623,6 @@ final class ClipboardItem: Identifiable, Equatable {
         self.init(parsedPayload: payload)
     }
 
-    @ObservationIgnored
-    var cachedPDFThumbnail: NSImage?
-    @ObservationIgnored
-    var cachedPDFThumbnailSize: CGSize?
-
     func updateTag(_ newTagId: Int) {
         tagId = newTagId
     }
@@ -650,7 +647,15 @@ final class ClipboardItem: Identifiable, Equatable {
         let isFile = pasteboardType == .fileURL
         let filePath = isFile ? await historyImageFilePath() : nil
         let needsDeferredOriginal = !isFile && blobPath == nil && !hasFullData
-        let savedPreview = previewData ?? (!isFile && !hasFullData ? data : nil)
+        let savedPreview: Data?
+        if let existing = previewData, !existing.isEmpty {
+            savedPreview = existing
+        } else if !isFile, hasStoredPreviewData {
+            savedPreview = await loadPreviewData()
+        } else {
+            savedPreview = (!isFile && !hasFullData && !inlineData.isEmpty) ? data : nil
+        }
+        guard !Task.isCancelled else { return nil }
         let original: Data?
         if needsDeferredOriginal {
             if !prefersOriginal, let savedPreview, !savedPreview.isEmpty,
@@ -705,6 +710,77 @@ final class ClipboardItem: Identifiable, Equatable {
         guard !Task.isCancelled else { return nil }
         cachedHistoryImageDimensions = size
         return size
+    }
+
+    /// Fetches `preview_data` on demand without pinning the compressed BLOB on this item.
+    func loadPreviewData() async -> Data? {
+        if let existing = dataLock.withLock({ storedPreviewData }), !existing.isEmpty {
+            return existing
+        }
+        guard hasStoredPreviewData else { return nil }
+        if let loader = previewDataLoader {
+            return await loader()
+        }
+        if let host = storageBinding?.host, let itemId = id {
+            return await host.readPreviewData(forItemId: itemId)
+        }
+        return nil
+    }
+
+    /// Synchronous preview resolution for non-async persistence/transfer paths.
+    func resolvedPreviewData() -> Data? {
+        if let existing = dataLock.withLock({ storedPreviewData }), !existing.isEmpty {
+            return existing
+        }
+        guard hasStoredPreviewData else { return nil }
+        if let loader = syncPreviewDataLoader {
+            return loader()
+        }
+        if let host = storageBinding?.host, let itemId = id {
+            let encrypted = dataLock.withLock { storedRowEncrypted }
+            return host.readPreviewDataSync(forItemId: itemId, isEncrypted: encrypted)
+        }
+        return nil
+    }
+
+    /// Evicts transient off-window binary payloads and decoded thumbnails while preserving
+    /// identity, metadata, and exact re-hydration via deferred DB/blob loaders.
+    func evictTransientPayloads() {
+        let canReloadPreview = (previewDataLoader != nil || syncPreviewDataLoader != nil || (hasStoredPreviewData && storageBinding?.host != nil && id != nil))
+        let canReloadFull = (fullDataLoader != nil || (mainFlags.contains(.hasDeferredFullData) && storageBinding?.host != nil && id != nil))
+        dataLock.withLock {
+            if canReloadPreview {
+                storedPreviewData = nil
+            }
+            if !inlineData.isEmpty {
+                if blobPath != nil || (!dataIsFull && canReloadFull) {
+                    inlineData = Data()
+                    inlineDataIsSearchText = false
+                } else if itemType == .image, pasteboardType != .fileURL, canReloadFull {
+                    inlineData = Data()
+                    inlineDataIsSearchText = false
+                    dataIsFull = false
+                }
+            }
+        }
+        analysisLock.withLock {
+            cachedThumbnail = nil
+            cachedBase64Image = nil
+            base64ImageChecked = false
+            cachedSmartAnalysis = nil
+            cachedContextAwareCodeLanguage = nil
+            contextAwareCodeLanguageChecked = false
+            cachedIsMarkdown = nil
+            cachedCalculationResult = nil
+            calculationResultChecked = false
+            cachedFigmaPayload = nil
+            figmaPayloadChecked = false
+            figmaPayloadLastAttempt = 0
+        }
+        cachedPDFThumbnail = nil
+        cachedPDFThumbnailSize = nil
+        releaseLoadedSearchText()
+        pruneColdStorageIfEmpty()
     }
 
     static func == (lhs: ClipboardItem, rhs: ClipboardItem) -> Bool {

@@ -188,7 +188,7 @@ struct ClipboardImagePreviewView: View {
         guard !Task.isCancelled else { return }
         let itemID = item.uniqueId
         let cacheKey = request as NSString
-        if let cached = ClipboardImagePreviewCache.cgImage.object(forKey: cacheKey) {
+        if let cached = ClipboardImagePreviewCache.image(forKey: cacheKey) {
             loadedImage = (itemID, cached, pixelBounds)
             return
         }
@@ -206,8 +206,8 @@ struct ClipboardImagePreviewView: View {
         }
 
         let gate = ClipItemThumbnailDecodeGate.shared
-        guard await gate.acquire(priority: .userInitiated) else { return }
-        defer { Task { await gate.release() } }
+        guard await gate.acquire(priority: .userInitiated, bypassFastScroll: true) else { return }
+        defer { gate.release() }
         guard !Task.isCancelled else { return }
 
         let result = await item.loadHistoryImageThumbnail(fitting: pixelBounds, prefersOriginal: true)
@@ -226,49 +226,74 @@ struct ClipboardImagePreviewView: View {
 
         loadedImage = (itemID, image, isOriginal ? pixelBounds : nil)
         if isOriginal {
-            ClipboardImagePreviewCache.cgImage.setObject(
-                image,
-                forKey: cacheKey,
-                cost: image.bytesPerRow * image.height
-            )
+            ClipboardImagePreviewCache.setImage(image, forKey: cacheKey)
         }
     }
 }
 
 struct TransparencyCheckerboardBackground: View {
-    private let squareSize: CGFloat = 12
-    private let baseColor = Color(nsColor: NSColor(calibratedWhite: 0.92, alpha: 1.0))
-    private let alternateColor = Color(nsColor: NSColor(calibratedWhite: 0.82, alpha: 1.0))
+    @Environment(\.displayScale) private var displayScale
+    private static let squareSize: CGFloat = 12
+    private static var tileByScale: [CGFloat: CGImage] = [:]
+
+    static func clearCache() {
+        tileByScale.removeAll()
+    }
+
+    private static func tile(scale: CGFloat) -> CGImage? {
+        if let cached = tileByScale[scale] { return cached }
+        let side = max(8, Int((squareSize * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: nil,
+                  width: side * 2,
+                  height: side * 2,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 0,
+                  space: space,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 0.92, green: 0.92, blue: 0.92, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
+        ctx.setFillColor(CGColor(srgbRed: 0.82, green: 0.82, blue: 0.82, alpha: 1))
+        // Matches `(row + column).isMultiple(of: 2)` with top-left alternate square.
+        ctx.fill(CGRect(x: 0, y: side, width: side, height: side))
+        ctx.fill(CGRect(x: side, y: 0, width: side, height: side))
+        guard let image = ctx.makeImage() else { return nil }
+        if tileByScale.count >= 4 { tileByScale.removeAll() }
+        tileByScale[scale] = image
+        return image
+    }
 
     var body: some View {
-        Canvas { context, size in
-            let bounds = CGRect(origin: .zero, size: size)
-            let square = max(8, squareSize)
-            let columns = Int(ceil(size.width / square))
-            let rows = Int(ceil(size.height / square))
-
-            context.fill(Path(bounds), with: .color(baseColor))
-
-            for row in 0...rows {
-                for column in 0...columns where (row + column).isMultiple(of: 2) {
-                    let rect = CGRect(
-                        x: CGFloat(column) * square,
-                        y: CGFloat(row) * square,
-                        width: square,
-                        height: square
-                    )
-                    context.fill(Path(rect), with: .color(alternateColor))
-                }
-            }
+        if let tile = Self.tile(scale: displayScale) {
+            Image(decorative: tile, scale: displayScale)
+                .resizable(resizingMode: .tile)
+                .interpolation(.none)
         }
     }
 }
 
 enum ClipboardImagePreviewCache {
-    static let cgImage: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 16
-        cache.totalCostLimit = 96 * 1024 * 1024
+    /// Stores raw pixel data (`Pixels`) instead of `CGImage` so Core Animation releases GPU textures
+    /// as soon as the preview disappears, capped strictly at 8 MB (down from 96 MB).
+    private static let cache: NSCache<NSString, ClipItemCardCache.Pixels> = {
+        let cache = NSCache<NSString, ClipItemCardCache.Pixels>()
+        cache.countLimit = 4
+        cache.totalCostLimit = 8 * 1024 * 1024
         return cache
     }()
+
+    static func image(forKey key: NSString) -> CGImage? {
+        cache.object(forKey: key)?.makeImage()
+    }
+
+    static func setImage(_ image: CGImage, forKey key: NSString) {
+        let pixels = ClipItemCardCache.Pixels(image)
+        cache.setObject(pixels, forKey: key, cost: pixels.cost)
+    }
+
+    static func removeAll() {
+        cache.removeAllObjects()
+    }
 }

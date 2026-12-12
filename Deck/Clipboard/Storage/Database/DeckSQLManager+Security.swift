@@ -2,6 +2,7 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 import CryptoKit
 
 // MARK: - Encryption Helpers
@@ -219,6 +220,7 @@ extension DeckSQLManager {
             guard let db = self.db else { return }
             _ = try? db.run("PRAGMA mmap_size = 0")
             _ = try? db.run("PRAGMA mmap_size = 134217728")
+            _ = sqlite3_db_release_memory(db.handle)
             _ = try? db.run("PRAGMA shrink_memory")
         }
     }
@@ -226,6 +228,7 @@ extension DeckSQLManager {
     func shrinkMemory() async {
         _ = await withDBAsyncBackground {
             guard let db = self.db else { return false }
+            _ = sqlite3_db_release_memory(db.handle)
             try db.run("PRAGMA shrink_memory")
             return true
         }
@@ -235,6 +238,7 @@ extension DeckSQLManager {
             guard let readerDb = self.readerDb else { return }
             _ = try? readerDb.run("PRAGMA mmap_size = 0")
             _ = try? readerDb.run("PRAGMA mmap_size = 134217728")
+            _ = sqlite3_db_release_memory(readerDb.handle)
             _ = try? readerDb.run("PRAGMA shrink_memory")
         }
         await releaseVectorReader()

@@ -56,70 +56,8 @@ struct TagScrollEdgeLabelBlur: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if edges != .clear {
-            content.hidden().overlay {
-                GeometryReader { geometry in
-                    if let area = blurArea(in: geometry) {
-                        // Blend only the tag pixels so the three blur levels join smoothly within the edge region.
-                        ZStack {
-                            ForEach(0..<3) { level in
-                                content
-                                    .blur(radius: CGFloat(level) / 2 * TagScrollEdge.blurRadius * area.strength)
-                                    .mask(blendMask(for: level, in: area))
-                                    .blendMode(.plusLighter)
-                                    .accessibilityHidden(level != 0)
-                            }
-                        }
-                        .compositingGroup()
-                    } else {
-                        content
-                    }
-                }
-            }
-        } else {
-            content
-        }
-    }
-
-    private struct BlurArea {
-        let start: UnitPoint
-        let end: UnitPoint
-        let band: CGFloat
-        let edges: TagScrollEdges
-
-        var strength: CGFloat { max(edges.left, edges.right) }
-    }
-
-    private func blurArea(in geometry: GeometryProxy) -> BlurArea? {
-        let width = geometry.size.width
-        guard let viewport = geometry.bounds(of: .named("tagScrollArea")),
-              viewport.width > 0, width > 0 else {
-            return nil
-        }
-        let band = min(TagScrollEdge.blurWidth, viewport.width / 2)
-        let visibleEdges = TagScrollEdges(
-            left: viewport.minX < width && viewport.minX + band > 0 ? edges.left : 0,
-            right: viewport.maxX - band < width && viewport.maxX > 0 ? edges.right : 0
-        )
-        guard visibleEdges != .clear else {
-            return nil
-        }
-        return BlurArea(
-            start: UnitPoint(x: viewport.minX / width, y: 0.5),
-            end: UnitPoint(x: viewport.maxX / width, y: 0.5),
-            band: band / viewport.width,
-            edges: visibleEdges
-        )
-    }
-
-    private func blendMask(for level: Int, in area: BlurArea) -> some View {
-        let stops = area.edges.maskStops(band: area.band, steps: 8) { strength, position in
-            // Weights of adjacent levels always sum to one.
-            let blurLevel = 2 * (1 - position) * (strength / area.strength)
-            let weight = max(0, 1 - abs(CGFloat(level) - blurLevel))
-            return weight * weight * (3 - 2 * weight)
-        }
-        return LinearGradient(stops: stops, startPoint: area.start, endPoint: area.end)
-            .environment(\.layoutDirection, .leftToRight)
+        // The parent TagScrollEdgeFeather already applies a smooth feathered fade at overflowing edges;
+        // skipping per-tag 3-layer compositingGroup + blur eliminates offscreen render passes per tag.
+        content
     }
 }

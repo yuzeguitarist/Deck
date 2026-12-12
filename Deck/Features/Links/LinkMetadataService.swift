@@ -3,9 +3,21 @@
 import SwiftUI
 import Foundation
 import Network
+import os.lock
 
 final class LinkMetadataService: @unchecked Sendable {
-    static let shared = LinkMetadataService()
+    nonisolated private static let initState = OSAllocatedUnfairLock(initialState: false)
+    nonisolated static var isInitialized: Bool { initState.withLock { $0 } }
+
+    static let shared: LinkMetadataService = {
+        initState.withLock { $0 = true }
+        return LinkMetadataService()
+    }()
+
+    static func clearArtworkCachesIfInitialized() {
+        guard isInitialized else { return }
+        shared.clearArtworkCaches()
+    }
 
     private let cacheQueue = DispatchQueue(label: "deck.linkmetadata.cache", qos: .userInitiated)
     private let cacheQueueKey = DispatchSpecificKey<Void>()
@@ -24,14 +36,15 @@ final class LinkMetadataService: @unchecked Sendable {
 
     private let faviconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 200
+        cache.countLimit = 64
+        cache.totalCostLimit = 512 * 1024
         return cache
     }()
 
     private let heroImageCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 120
-        cache.totalCostLimit = 24 * 1024 * 1024
+        cache.countLimit = 16
+        cache.totalCostLimit = 2 * 1024 * 1024
         return cache
     }()
 
@@ -89,6 +102,7 @@ final class LinkMetadataService: @unchecked Sendable {
     func clearArtworkCaches() {
         faviconCache.removeAllObjects()
         heroImageCache.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
     }
 
     func metadata(for url: URL, includeImage: Bool) async -> LinkMetadata {
@@ -517,33 +531,36 @@ final class LinkMetadataService: @unchecked Sendable {
         return trimmed
     }
 
-    /// Largest edge, in pixels, kept for remote preview images (enough for the
-    /// preview window on a 2x display). Full-size decoding can cost 10+ MB per image.
-    private static let maxDecodedImagePixelSize = 1_600
+    /// Largest edge, in pixels, kept for remote preview images (sized for 2x cards & preview).
+    private static let maxDecodedImagePixelSize = 512
 
     nonisolated static func downsampledImage(from data: Data, maxPixelSize: Int) -> NSImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0 else {
-            let image = NSImage(data: data)
-            return image?.isValid == true ? image : nil
+        autoreleasepool {
+            let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+                  CGImageSourceGetCount(source) > 0 else {
+                return nil
+            }
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+            let pixelHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+            let targetPixelSize = max(1, min(maxPixelSize, Int(max(pixelWidth, pixelHeight).rounded(.up))))
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceShouldCache: false,
+                kCGImageSourceThumbnailMaxPixelSize: targetPixelSize
+            ]
+            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            let scale = (pixelWidth > 0 && pixelHeight > 0)
+                ? max(pixelWidth, pixelHeight) / Double(max(1, max(thumbnail.width, thumbnail.height)))
+                : 1.0
+            return NSImage(
+                cgImage: thumbnail,
+                size: NSSize(width: Double(thumbnail.width) * scale, height: Double(thumbnail.height) * scale)
+            )
         }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let pixelWidth = (properties?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
-        let pixelHeight = (properties?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
-        guard pixelWidth > Double(maxPixelSize) || pixelHeight > Double(maxPixelSize) else {
-            let image = NSImage(data: data)
-            return image?.isValid == true ? image : nil
-        }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-        ]
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        // Keep the same aspect ratio the full image would have reported.
-        let scale = max(pixelWidth, pixelHeight) / Double(max(thumbnail.width, thumbnail.height))
-        return NSImage(cgImage: thumbnail, size: NSSize(width: Double(thumbnail.width) * scale, height: Double(thumbnail.height) * scale))
     }
 
     nonisolated static func decodedByteCost(of image: NSImage) -> Int {

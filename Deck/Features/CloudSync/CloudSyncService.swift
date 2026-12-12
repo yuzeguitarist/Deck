@@ -16,6 +16,8 @@ import SystemConfiguration
 @Observable
 final class CloudSyncService {
     static let shared = CloudSyncService()
+    /// Existing instance once created; checking does not instantiate CloudKit or DeckSync.
+    private(set) static weak var existing: CloudSyncService?
 
     private nonisolated static let container = "iCloud.app.deckclip.Deck"
     private nonisolated static let pullInterval: TimeInterval = 60
@@ -84,7 +86,9 @@ final class CloudSyncService {
     @ObservationIgnored private var offers: Task<Void, Never>?
     @ObservationIgnored private var joining: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        Self.existing = self
+    }
 
     // MARK: Switching
 

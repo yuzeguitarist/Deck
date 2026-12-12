@@ -124,6 +124,7 @@ extension AppDelegate {
         NSStatusBar.system.removeStatusItem(menuBarItem)
         self.menuBarItem = nil
         statusBarIcon = nil
+        StatusBarIcon.purgeCachedFilms()
     }
 
     func setMenuBarIconVisible(_ isVisible: Bool) {
@@ -138,6 +139,7 @@ extension AppDelegate {
         guard let event = NSApplication.shared.currentEvent else { return }
 
         if event.type == .leftMouseUp {
+            ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
             mainWindowController.toggleWindow()
         } else if event.type == .rightMouseUp {
             menuBarItem?.menu = statusMenu
@@ -147,6 +149,7 @@ extension AppDelegate {
     }
 
     @objc func showMainWindow() {
+        ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
         mainWindowController.toggleWindow()
     }
 
