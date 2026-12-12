@@ -568,6 +568,8 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/deck-results/Deck.xcresult" \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
             2>&1 | tee "$RUNNER_TEMP/deck-results/xcodebuild.log"
+      - name: Verify Orbit copy and delete responses
+        run: sh DeckTests/Integration/Orbit/run.sh
       - name: Report executed line coverage
         if: always() && !cancelled()
         run: |

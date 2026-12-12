@@ -25,6 +25,10 @@ struct SocketChannel: ByteChannel {
         tcp.keepaliveInterval = 5
         tcp.keepaliveCount = 3
         tcp.connectionTimeout = 8
+        // A VPN can leave the interface viable while packets get no answer. Bound retries on
+        // an established route too, so another connection can take over from the last place.
+        tcp.connectionDropTime = 8
+        tcp.persistTimeout = 12
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.includePeerToPeer = true
         parameters.prohibitedInterfaceTypes = [.cellular]

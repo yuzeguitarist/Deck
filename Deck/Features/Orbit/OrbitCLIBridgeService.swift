@@ -270,7 +270,7 @@ nonisolated private struct OrbitCLIBridgeResponse: Sendable {
         OrbitCLIBridgeResponse(
             statusCode: 200,
             reason: "OK",
-            headers: ["Content-Type": contentType],
+            headers: ["Content-Type": contentType, "Orbit-Bridge-Version": "2"],
             body: body
         )
     }
@@ -293,6 +293,15 @@ nonisolated private struct OrbitCLIBridgeResponse: Sendable {
                 "WWW-Authenticate": #"OrbitToken realm="Deck""#
             ],
             body: Data(message.utf8)
+        )
+    }
+
+    static func mutation(success: Bool) -> OrbitCLIBridgeResponse {
+        OrbitCLIBridgeResponse(
+            statusCode: success ? 200 : 500,
+            reason: success ? "OK" : "Internal Server Error",
+            headers: ["Content-Type": "application/json; charset=utf-8"],
+            body: Data("{\"success\":\(success)}".utf8)
         )
     }
 
@@ -783,7 +792,7 @@ private extension OrbitCLIBridgeService {
             switch path {
             case "/orbit/delete":
                 let ids = decodeDeleteIds(from: request.body)
-                guard !ids.isEmpty else {
+                guard !ids.isEmpty, ids.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                     respond(.badRequest("Empty uniqueIds"))
                     return
                 }
@@ -804,12 +813,12 @@ private extension OrbitCLIBridgeService {
                             id,
                             canBeginDeletion: canBeginDeletion
                         )
-                        if !deleted, !canBeginDeletion() {
-                            respond(.expiredMutation())
+                        guard deleted else {
+                            respond(canBeginDeletion() ? .mutation(success: false) : .expiredMutation())
                             return
                         }
                     }
-                    respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
+                    respond(.mutation(success: true))
                 }
             case "/orbit/copy":
                 guard let uniqueId = decodeCopyId(from: request.body) else {
@@ -834,8 +843,14 @@ private extension OrbitCLIBridgeService {
                         respond(.expiredMutation())
                         return
                     }
-                    _ = ClipboardService.shared.paste(item, asPlainText: false)
-                    respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
+                    let clipboard = ClipboardService.shared
+                    // The current pasteboard may already belong to a newer copy.
+                    guard clipboard.paste(item, asPlainText: false), let changeCount = clipboard.lastPastedChangeCount else {
+                        respond(.mutation(success: false))
+                        return
+                    }
+                    let receipt = #"{"success":true,"changeCount":\#(changeCount)}"#
+                    respond(.ok(receipt, contentType: "application/json; charset=utf-8"))
                 }
             default:
                 respond(.notFound())

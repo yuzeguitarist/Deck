@@ -97,6 +97,7 @@ extension ClipboardService {
 
     @MainActor
     private func handlePollTimerFired() async {
+        guard universalClipboardFetch?.state != .underWay else { return }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
             await checkForChanges()
@@ -357,6 +358,7 @@ extension ClipboardService {
 
     @MainActor
     func checkForChangesIfPasteboardChanged() async {
+        guard universalClipboardFetch?.state != .underWay else { return }
         guard !isPaused, pasteboard.changeCount != changeCount else {
             clearUniversalClipboardReadQuarantineIfStale()
             return

@@ -9,10 +9,14 @@ protocol NearbyFinder: Sendable {
 
     /// There is something for devices that are not among the connected ones, or that may be asleep.
     func ring(except awake: Set<String>) async
+
+    /// The authenticated channel to this device ended, before the app hears that it has gone.
+    func closed(_ device: String) async
 }
 
 extension NearbyFinder {
     func ring(except awake: Set<String>) async {}
+    func closed(_ device: String) async {}
 }
 
 struct FinderPlan: Sendable, Equatable {

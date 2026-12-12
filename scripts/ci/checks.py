@@ -78,6 +78,7 @@ CHECKS = {
     "unit-tests": [
         "Config/", "Deck.xcodeproj/", "Deck/Core/", "DeckPluginRunner/",
         "Deck/Features/Plugins/ScriptPluginService+ExampleScripts.swift",
+        "Deck/Features/Orbit/OrbitCLIBridgeService.swift", "DeckTests/Integration/Orbit/",
         "DeckTests/Unit/", *SYNC_ENGINE,
     ],
     "ai-providers": AI_INTEGRATION_SOURCES,
@@ -101,6 +102,7 @@ CHOICE_CONTENT_INPUTS = [
     ".github/workflows/release.yml",
     "DeckTests/Integration/AIProviders/run.sh",
     "DeckTests/Integration/Agents/run.sh",
+    "DeckTests/Integration/Orbit/run.sh",
     "verification/swift-fuzz/run.sh",
 ]
 

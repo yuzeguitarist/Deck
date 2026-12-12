@@ -116,6 +116,21 @@ extension CoreBluetoothRadio: CBCentralManagerDelegate, CBPeripheralDelegate {
         }
     }
 
+    func listen(_ id: UUID, service: UUID) {
+        queue.async { [self] in
+            guard let peripheral = peripherals[id], peripheral.state == .connected,
+                let ids = wanted[id]?.first(where: { $0.service == service }),
+                let card = peripheral.services?.first(where: { $0.uuid == CBUUID(nsuuid: service) }),
+                let bell = card.characteristics?.first(where: { $0.uuid == CBUUID(nsuuid: ids.bell) })
+            else { return }
+            if bell.isNotifying {
+                handle?(.subscription(id, service: service, active: true))
+            } else {
+                peripheral.setNotifyValue(true, for: bell)
+            }
+        }
+    }
+
     func disconnect(_ id: UUID) {
         queue.async { [self] in
             wanted[id] = nil
@@ -197,16 +212,20 @@ extension CoreBluetoothRadio: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: (any Error)?) {
         guard let ids = ids(of: service, at: peripheral) else { return }
         for characteristic in service.characteristics ?? [] {
-            if characteristic.uuid == CBUUID(nsuuid: ids.bell) { peripheral.setNotifyValue(true, for: characteristic) }
             if characteristic.uuid == CBUUID(nsuuid: ids.card) { peripheral.readValue(for: characteristic) }
         }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: (any Error)?) {
+        guard let ids = ids(of: characteristic.service, at: peripheral), characteristic.uuid == CBUUID(nsuuid: ids.bell) else { return }
+        handle?(.subscription(peripheral.identifier, service: ids.service, active: error == nil && characteristic.isNotifying))
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: (any Error)?) {
         guard error == nil, let ids = ids(of: characteristic.service, at: peripheral), let value = characteristic.value else { return }
         if characteristic.uuid == CBUUID(nsuuid: ids.bell) {
             handle?(.rang(peripheral.identifier))
-        } else if let card = BluetoothCard(value) {
+        } else if characteristic.uuid == CBUUID(nsuuid: ids.card), let card = BluetoothCard(value) {
             channels[peripheral.identifier] = card.channel
             handle?(.connected(peripheral.identifier, service: ids.service, name: card.name))
         }

@@ -88,10 +88,12 @@ final class ClipboardService: @unchecked Sendable {
     /// thread. Quarantine only that generation so Deck's recorder/shortcuts do
     /// not amplify a system-level Universal Clipboard stall into an app hang.
     let universalClipboardReadQuarantineDuration: TimeInterval = 30.0
-    var universalClipboardReadQuarantine: (changeCount: Int, firstSeenUptime: TimeInterval, expiresAtUptime: TimeInterval)?
+    var universalClipboardReadQuarantine: (changeCount: Int, firstSeenUptime: TimeInterval, expiresAtUptime: TimeInterval, reset: UInt64)?
     enum UniversalClipboardFetch {
         /// Deck asks for nothing by itself at the moment.
         case notAsked
+        /// A slow answer left other formats pending. Only check whether they have arrived.
+        case partial
         case underWay, here, givenUp
     }
 
@@ -100,13 +102,20 @@ final class ClipboardService: @unchecked Sendable {
     /// during which other apps take no keys.
     var universalClipboardFetch: (changeCount: Int, state: UniversalClipboardFetch)?
     /// A clipboard of another device that Deck did not ask for by itself, and so counted as seen without recording it.
-    var universalClipboardUnrecorded: Int?
+    private var pendingRemoteCopy: (changeCount: Int, reset: UInt64)?
+    @MainActor var universalClipboardUnrecorded: Int? {
+        get {
+            guard let pendingRemoteCopy, pendingRemoteCopy.reset == DeckDataStore.shared.historyResetSerial else { return nil }
+            return pendingRemoteCopy.changeCount
+        }
+        set { pendingRemoteCopy = newValue.map { ($0, DeckDataStore.shared.historyResetSerial) } }
+    }
     /// An answer that takes longer says that the other device is hard to reach.
     let universalClipboardAnswerLimit: TimeInterval = 4
     /// After such an answer Deck asks for nothing by itself for this long, or until the person pastes from another
     /// device in Deck and that works.
     let universalClipboardPause: TimeInterval = 7 * 24 * 3600
-    /// Handoff text normally lands locally quickly; after this window it is recorded as usual, otherwise content copied on an iPhone would never be recorded (#173).
+    /// First metadata check for Handoff text. Time alone never makes a promise safe to read.
     let universalClipboardTextCaptureGrace: TimeInterval = 2.5
     /// Event-driven, finite settle window for pboard daemon pushes. The first
     /// sample matches Spotlight's ~10ms debounce; the extra samples handle
@@ -181,6 +190,7 @@ final class ClipboardService: @unchecked Sendable {
         set {
             if newValue {
                 recordingPauseGeneration &+= 1
+                universalClipboardUnrecorded = nil
             }
             DeckUserDefaults.isPaused = newValue
             if !newValue {

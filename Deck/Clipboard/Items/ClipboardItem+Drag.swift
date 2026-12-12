@@ -91,7 +91,8 @@ extension ClipboardItem {
         guard let file = makeImageFile() else { return NSItemProvider() }
         // Offers the file's URL as well as the image. Video editors only take files.
         let provider = NSItemProvider(contentsOf: file) ?? NSItemProvider()
-        provider.suggestedName = file.lastPathComponent
+        // SwiftUI adds the image type's extension when it creates a file promise.
+        provider.suggestedName = file.deletingPathExtension().lastPathComponent
         return provider
     }
 
