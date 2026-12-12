@@ -16,18 +16,10 @@ extension ClipboardService {
         pollInterval = effectivePollBounds().min
 
         installPrivatePasteboardLifecycleObservers()
+        // XPC is an acceleration path. A successful connection does not imply
+        // notifications work, and delivery can stop without an error callback.
+        armFallbackPollingAndCopyMonitor()
         startPrivatePasteboardEventBridgeIfPossible()
-
-        if privatePasteboardEventMode == .eventDriven {
-            disarmFallbackPollingAndCopyMonitor()
-            if pasteboard.changeCount != changeCount {
-                Task { @MainActor [weak self] in
-                    await self?.checkForChangesIfPasteboardChanged()
-                }
-            }
-        } else if !isSystemOrScreenAsleep {
-            armFallbackPollingAndCopyMonitor()
-        }
     }
 
     @MainActor
@@ -38,7 +30,7 @@ extension ClipboardService {
             pollInterval = bounds.min
             let timer = DispatchSource.makeTimerSource(queue: pollQueue)
             let leeway = timerLeeway(for: pollInterval)
-            timer.schedule(deadline: .now() + pollInterval, repeating: pollInterval, leeway: leeway)
+            timer.schedule(deadline: .now(), repeating: pollInterval, leeway: leeway)
             timer.setEventHandler(handler: Self.makePollEventHandler(for: self))
             timer.resume()
             pollTimer = timer
@@ -130,6 +122,7 @@ extension ClipboardService {
 
     @MainActor
     private func handlePollTimerFired() async {
+        guard pollTimer != nil, !isSystemOrScreenAsleep, !isPaused, !isHandedOver else { return }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
             await checkForChanges()
@@ -152,7 +145,7 @@ extension ClipboardService {
                     withReason: "watchdog caught a missed change"
                 )
 
-                if DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
+                if pasteboard.name == .general, DeckPrivatePasteboardEventBridge.generalPasteboardShouldExcludeFromHistory() {
                     await log.debug(
                         "Private pasteboard event watchdog saw an unobserved change, " +
                         "but the current pasteboard generation is excluded from system history; " +
@@ -246,18 +239,15 @@ extension ClipboardService {
     }
     
     func adjustPollInterval(success: Bool) {
-        // Zero-wakeup invariant (PasteboardXPCZeroWakeup.tla): never arm or reschedule
-        // periodic polling when XPC push is healthy or while the screen/system sleeps.
-        guard privatePasteboardEventMode != .eventDriven,
-              !isSystemOrScreenAsleep,
-              let timer = pollTimer else {
-            return
-        }
+        guard !isSystemOrScreenAsleep, let timer = pollTimer else { return }
 
         let bounds = effectivePollBounds()
 
         let oldInterval = pollInterval
         let newInterval: TimeInterval = {
+            if privatePasteboardEventMode == .eventDriven {
+                return min(bounds.max, currentPrivatePasteboardHealthInterval)
+            }
             if success {
                 return bounds.min
             }
@@ -304,6 +294,7 @@ extension ClipboardService {
     }
 
     private func handleCommandModifierChanged(flags: NSEvent.ModifierFlags) {
+        guard pollTimer != nil, !isPaused, !isHandedOver, !isSystemOrScreenAsleep else { return }
         if flags.contains(.command) {
             armCopyKeyMonitorWhileCommandIsDown()
             scheduleCopyIntentProbe(intervalsNanoseconds: Self.commandModifierProbeIntervalsNanoseconds)

@@ -408,11 +408,15 @@ final class ProcessRenewal {
     private static var hasReleasedAgentLease = false
 
     nonisolated static var agentSocketPath: String? {
+        #if DEBUG
         let arguments = CommandLine.arguments
         guard let index = arguments.firstIndex(of: agentSocketArgument),
               index + 1 < arguments.count else { return nil }
         let path = arguments[index + 1]
         return path.isEmpty ? nil : path
+        #else
+        return nil
+        #endif
     }
 
     static var shouldOpenPanelOnLaunch: Bool {
@@ -469,18 +473,17 @@ final class ProcessRenewal {
     }
 
     /// Deep-idle ultra-low-memory agent handoff eligibility.
-    /// Enabled when menu bar icon is hidden (so exiting UI causes zero menu-bar churn) or when
-    /// explicitly opted in via `DeckDeepIdleAgentEnabled` / `DECK_DEEP_IDLE_AGENT=1`, while keeping
-    /// network/sync/CLI background services and existing `ProcessRenewal` self-renewal intact.
+    /// The experimental agent lacks the public pasteboard fallback. Never transfer
+    /// ownership just because the user hid the menu bar icon.
     private func shouldHandOverToAgent() -> Bool {
-        guard Self.bundledAgentURL != nil else { return false }
-        guard !DeckUserDefaults.lanSharingEnabled,
-              !DeckUserDefaults.cloudSyncEnabled,
-              !DeckUserDefaults.nearbySyncEnabled,
-              !DeckUserDefaults.cliBridgeEnabled else { return false }
-        let envEnabled = ProcessInfo.processInfo.environment["DECK_DEEP_IDLE_AGENT"] == "1"
-        let prefEnabled = UserDefaults.standard.bool(forKey: "DeckDeepIdleAgentEnabled")
-        return envEnabled || prefEnabled || !DeckUserDefaults.showInMenuBar
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["DECK_DEEP_IDLE_AGENT"] == "1"
+            && Self.bundledAgentURL != nil && !DeckUserDefaults.lanSharingEnabled
+            && !DeckUserDefaults.cloudSyncEnabled && !DeckUserDefaults.nearbySyncEnabled
+            && !DeckUserDefaults.cliBridgeEnabled
+        #else
+        return false
+        #endif
     }
 
     /// Hands back an existing `DeckAgent` lease on deep idle and exits `DeckUI` so footprint drops to ~1.7-3.5 MiB.

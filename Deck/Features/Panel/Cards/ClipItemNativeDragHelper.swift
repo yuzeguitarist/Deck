@@ -14,61 +14,36 @@ enum ClipItemNativeDragHelper {
             return makeImageDraggingItems(for: item, frame: frame)
         case .file:
             return makeFileDraggingItems(for: item, frame: frame)
-        case .richText:
-            let pbItem = NSPasteboardItem()
-            let richData = item.resolvedData() ?? (item.data.isEmpty ? nil : item.data)
-            if let richData {
-                pbItem.setData(richData, forType: item.pasteboardType)
+        case .text, .code, .color, .richText, .url:
+            let text = item.searchText.isEmpty ? item.displayDescription() : item.searchText
+            let writer = NSPasteboardItem()
+            if item.itemType == .richText, let data = item.resolvedData() {
+                writer.setData(data, forType: item.pasteboardType)
             }
-            if !item.searchText.isEmpty {
-                pbItem.setString(item.searchText, forType: .string)
-            } else if richData == nil {
-                pbItem.setString(item.displayDescription(), forType: .string)
+            if item.itemType == .url { writer.setString(text, forType: .URL) }
+            writer.setString(text, forType: .string)
+            // Finder and file-only targets need the same smart export as the SwiftUI cards.
+            if !item.searchText.isEmpty, let file = item.makeTextFile() {
+                writer.setString(file.absoluteString, forType: .fileURL)
             }
-            return [wrap(pbItem, frame: frame)]
-        case .url:
-            let text = !item.searchText.isEmpty ? item.searchText : item.displayDescription()
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(text, forType: .URL)
-            pbItem.setString(text, forType: .string)
-            return [wrap(pbItem, frame: frame)]
-        case .text, .code, .color:
-            let text = !item.searchText.isEmpty ? item.searchText : item.displayDescription()
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(text, forType: .string)
-            return [wrap(pbItem, frame: frame)]
+            return [wrap(writer, frame: frame)]
         }
     }
 
     private static func makeImageDraggingItems(for item: ClipboardItem, frame: NSRect) -> [NSDraggingItem] {
-        let urls = item.filesForPaste()
-        if urls.count > 1 {
-            return urls.map { wrap($0 as NSURL, frame: frame) }
+        if item.pasteboardType == .fileURL, (item.filePaths?.count ?? 0) > 1 {
+            return makeFileDraggingItems(for: item, frame: frame)
         }
-
-        let pbItem = NSPasteboardItem()
-        var wroteAny = false
-
-        if let url = urls.first {
-            pbItem.setString(url.absoluteString, forType: .fileURL)
-            wroteAny = true
+        let writer = NSPasteboardItem()
+        let file = item.makeImageFile()
+        if let file { writer.setString(file.absoluteString, forType: .fileURL) }
+        let bytes = item.resolvedData()
+        if let bytes, !bytes.isEmpty {
+            let type = resolvedImagePasteboardType(data: bytes, fileURL: file, fallback: item.imagePasteboardType)
+            writer.setData(bytes, forType: type)
         }
-
-        let imageData: Data? = item.resolvedData()
-            ?? (item.data.isEmpty ? nil : item.data)
-            ?? urls.first.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
-
-        if let imageData, !imageData.isEmpty {
-            let preferredType = resolvedImagePasteboardType(data: imageData, fileURL: urls.first, fallback: item.imagePasteboardType)
-            pbItem.setData(imageData, forType: preferredType)
-            if preferredType != .png && isPNGBytes(imageData) {
-                pbItem.setData(imageData, forType: .png)
-            }
-            wroteAny = true
-        }
-
-        guard wroteAny else { return [] }
-        return [wrap(pbItem, frame: frame)]
+        guard !writer.types.isEmpty else { return [] }
+        return [wrap(writer, frame: frame)]
     }
 
     private static func makeFileDraggingItems(for item: ClipboardItem, frame: NSRect) -> [NSDraggingItem] {

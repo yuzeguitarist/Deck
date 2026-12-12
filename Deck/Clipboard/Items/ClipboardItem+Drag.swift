@@ -96,8 +96,10 @@ extension ClipboardItem {
     }
 
     /// A temporary copy of the image for other apps.
-    private func makeImageFile() -> URL? {
+    func makeImageFile() -> URL? {
         let sourceFileURL = existingImageFileURLForDrag()
+        // A missing file's stored payload is its path, never image bytes.
+        if pasteboardType == .fileURL, sourceFileURL == nil { return nil }
         let imageData = sourceFileURL == nil ? (resolvedData() ?? (data.isEmpty ? nil : data)) : nil
         let imageType = Self.dragImageType(
             from: imageData,
@@ -151,6 +153,7 @@ extension ClipboardItem {
 
     /// A temporary file with the item's text for other apps.
     func makeTextFile() -> URL? {
+        if itemType == .color { return Self.makeTextFile(content: searchText, suggestedName: "color", extension: "txt") }
         let (baseName, ext) = SmartTextService.shared.generateSmartFilename(for: searchText)
         return Self.makeTextFile(content: searchText, suggestedName: baseName, extension: ext)
     }
