@@ -337,6 +337,10 @@ final class CloudSyncService {
             service.refresh()
         }
         on(.default, .tagsChanged) { $0.runHistory() }
+        on(.default, .remoteClipboardDetected) { service in
+            if service.isNearbyOn { service.wakeNearbyDevices() }
+            if service.isCloudOn { service.refresh() }
+        }
         on(.default, .historyStorageChanged) { $0.schedule { await $0.moveFile() } }
         DeckDataStore.shared.encryptionChanged = { [weak self] in
             self?.schedule { await $0.close(); await $0.open() }
@@ -437,6 +441,9 @@ final class CloudSyncService {
     private func take(_ event: NearbyLink.Event) {
         switch event {
         case .peers(let peers):
+            if let history = connection?.history, peers.contains(where: { nearbyDevices[$0.key] != $0.value }) {
+                Task(priority: .utility) { await history.sourceChanged() }
+            }
             if peers != nearbyDevices {
                 let bluetooth = peers.values.count { $0 == .bluetooth }
                 Task { await log.info("Nearby devices: \(peers.count) connected, \(bluetooth) of them over Bluetooth") }

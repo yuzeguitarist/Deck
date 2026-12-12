@@ -217,7 +217,9 @@ actor NearbyConnection {
     }
 
     /// Whether nothing has been sent or received for a while, and nothing waits.
-    var isQuiet: Bool { !isSending && outbox.size == 0 && lastActivity + .seconds(5) < .now }
+    func isQuiet(for interval: Duration = .seconds(5)) -> Bool {
+        !isSending && outbox.size == 0 && lastActivity + interval < .now
+    }
 
     // MARK: Ending
 

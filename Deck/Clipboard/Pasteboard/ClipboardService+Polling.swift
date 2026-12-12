@@ -113,7 +113,7 @@ extension ClipboardService {
     /// Opportunistic, zero-background-wakeup check invoked on user-driven edges (e.g. opening the panel).
     @MainActor
     func reconcileOnUserInteractionIfNeeded() {
-        guard !isPaused, !isHandedOver, !isSystemOrScreenAsleep else { return }
+        guard !isPaused, !isHandedOver, !isSystemOrScreenAsleep, universalClipboardFetch?.state != .underWay else { return }
         guard pasteboard.changeCount != changeCount else { return }
         Task { @MainActor [weak self] in
             await self?.handlePollTimerFired()
@@ -122,6 +122,7 @@ extension ClipboardService {
 
     @MainActor
     private func handlePollTimerFired() async {
+        guard universalClipboardFetch?.state != .underWay else { return }
         guard pollTimer != nil, !isSystemOrScreenAsleep, !isPaused, !isHandedOver else { return }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
@@ -376,6 +377,7 @@ extension ClipboardService {
 
     @MainActor
     func checkForChangesIfPasteboardChanged() async {
+        guard universalClipboardFetch?.state != .underWay else { return }
         guard !isPaused, pasteboard.changeCount != changeCount else {
             clearUniversalClipboardReadQuarantineIfStale()
             return

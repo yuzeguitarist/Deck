@@ -83,7 +83,7 @@ extension ClipboardService {
             dataByType.reserveCapacity(min(types.count, 8))
             stringByType.reserveCapacity(min(types.count, 4))
 
-            for type in types {
+            for type in types where type != .universalClipboard {
                 let raw = type.rawValue
                 let isPrimaryParseType = type == preferredType ||
                     type == .string ||

@@ -127,6 +127,7 @@ extension ClipboardService {
 
     @MainActor
     private func handlePrivatePasteboardEvent(_ event: DeckPrivatePasteboardEvent) {
+        guard universalClipboardFetch?.state != .underWay else { return }
         guard !isPaused else {
             log.debug("Private pasteboard event ignored because recording is paused")
             return
@@ -178,7 +179,7 @@ extension ClipboardService {
             // cooperative timer pool.
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, self.universalClipboardFetch?.state != .underWay else { return }
                     self.privatePasteboardEventDebounceWorkItem = nil
                     let debouncedChangeCount = self.pasteboard.changeCount
                     self.validatePrivatePasteboardEventBridgeIfNeeded(transportName: event.transportName)
@@ -201,7 +202,7 @@ extension ClipboardService {
             // public pasteboard view can catch up after wake/protocol churn.
             for delay in Self.privatePasteboardEventDebounceDelaysNanoseconds {
                 try? await Task.sleep(nanoseconds: delay)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.universalClipboardFetch?.state != .underWay else { return }
                 debouncedChangeCount = self.pasteboard.changeCount
                 if eventAlreadyObservedChange || debouncedChangeCount != trackedChangeCountAtEvent {
                     break

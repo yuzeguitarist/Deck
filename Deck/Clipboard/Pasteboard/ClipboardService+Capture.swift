@@ -7,7 +7,8 @@ import CoreGraphics
 extension ClipboardService {
     @MainActor
     func checkForChanges() async {
-        guard !isHandedOver else { return }
+        // The worker checks for new copies when it returns. Even changeCount can block behind it.
+        guard !isHandedOver, universalClipboardFetch?.state != .underWay else { return }
         if isCheckingForChanges {
             hasPendingCheckForChanges = true
             return
@@ -19,7 +20,7 @@ extension ClipboardService {
         repeat {
             hasPendingCheckForChanges = false
             await checkForChangesInternal()
-        } while hasPendingCheckForChanges && !isHandedOver
+        } while hasPendingCheckForChanges && !isHandedOver && universalClipboardFetch?.state != .underWay
     }
 
     @MainActor
@@ -34,6 +35,7 @@ extension ClipboardService {
                 return
             }
 
+            guard universalClipboardFetch?.state != .underWay else { return }
             if isPaused || changeCount != trackedChangeCount || pasteboard.changeCount != pendingChangeCount ||
                 Self.pasteboardHasUniversalClipboardMarker(pasteboard) ||
                 pasteboard.pasteboardItems?.first?.types.isEmpty == false {
@@ -105,7 +107,7 @@ extension ClipboardService {
         let cachedTypes = pasteboard.types
         let isRemoteGeneration = cachedTypes.map { Self.pasteboardHasUniversalClipboardMarker(in: $0) } ?? false
 
-        if isRemoteGeneration, shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount, pasteboardTypes: cachedTypes) {
+        if shouldDeferUniversalClipboardCapture(changeCount: currentChangeCount, pasteboardTypes: cachedTypes) {
             adjustPollInterval(success: true)
             return
         } else if !isRemoteGeneration {
@@ -117,8 +119,8 @@ extension ClipboardService {
             return
         } else if !hasFetchedUniversalClipboard(changeCount: currentChangeCount) {
             // What Deck does not ask for, or has given up, is not recorded.
-            if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state == .givenUp || fetch.state == .notAsked {
-                if fetch.state == .notAsked { universalClipboardUnrecorded = currentChangeCount }
+            if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state != .underWay {
+                if fetch.state != .givenUp { universalClipboardUnrecorded = currentChangeCount }
                 unpopulatedPasteboardChangeCount = nil
                 changeCount = currentChangeCount
             }

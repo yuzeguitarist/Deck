@@ -264,8 +264,11 @@ enum PanelCheck {
     private static func imageText(_ folder: URL?) async throws {
         try await open(.horizontal)
         guard let image = store.items.first(where: { $0.itemType == .image }) else { throw Failure(description: "the image is missing") }
-        let types = image.dragItemProvider().registeredTypeIdentifiers
+        let provider = image.dragItemProvider()
+        let types = provider.registeredTypeIdentifiers
         expect(types.contains("public.png") && types.contains("public.file-url"), "a dragged image offers \(types)")
+        let expectedName = "image_\(image.timestamp)-\(image.id ?? 0)"
+        expect(provider.suggestedName == expectedName, "a dragged image suggests \(provider.suggestedName ?? "no name") instead of \(expectedName)")
 
         if image.hasOCRTextForImage {
             let position = store.items.firstIndex(of: image) ?? 0
