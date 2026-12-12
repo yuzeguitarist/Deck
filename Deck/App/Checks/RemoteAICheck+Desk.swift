@@ -137,8 +137,23 @@ extension RemoteAICheck {
         expect(zip(times, times.dropFirst()).allSatisfy { $0.duration(to: $1) >= .milliseconds(399) }, "desks came faster than they should")
         // What changes nothing is not sent.
         NotificationCenter.default.post(name: .aiConversationChanged, object: chat.id)
+        // The deferred integrity check writes its timestamp on the database maintenance queue.
+        let manager = DeckSQLManager.shared
+        await withCheckedContinuation { done in
+            manager.dbBackgroundQueue.async {
+                UserDefaults.standard.set(Date(), forKey: manager.integrityCheckLastRunKey)
+                done.resume()
+            }
+        }
         try await pause(700)
         expect(phone.desks.count == before + 3, "the same desk was sent again")
+
+        let mode = DeckUserDefaults.aiPermissionMode
+        defer { DeckUserDefaults.aiPermissionMode = mode }
+        let key = PrefKey.aiPermissionMode.rawValue
+        let next: AIPermissionMode = mode == .ask ? .auto : .ask
+        await Task.detached { UserDefaults.standard.set(next.rawValue, forKey: key) }.value
+        try await wait("the mode changed off the main actor") { phone.desks.last?.mode?.rawValue == next.rawValue }
     }
 
     /// The Mac looks for messages often while somebody waits, and then less.

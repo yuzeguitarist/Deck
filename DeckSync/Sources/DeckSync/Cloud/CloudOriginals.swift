@@ -22,8 +22,27 @@ actor CloudOriginals {
     /// saved a part last.
     static let partPatience = Duration.seconds(30)
     static let partsArriveWithin: TimeInterval = 600
-    /// Parts of the data that go in one step.
-    static let partsInFlight = 2
+
+    /// Limits for the next request. The layout of a copy stays the same on every network and device.
+    enum Network: Sendable {
+        case offline, constrained, expensive, standard
+
+        init(online: Bool, constrained: Bool, expensive: Bool) {
+            if !online { self = .offline }
+            else if constrained { self = .constrained }
+            else if expensive { self = .expensive }
+            else { self = .standard }
+        }
+
+        var limits: (originals: Int, bytes: Int, parts: Int) {
+            switch self {
+            case .offline: (0, 0, 0)
+            case .constrained: (1, 0, 1)
+            case .expensive: (2, 256 * 1024, 1)
+            case .standard: (16, 2 * 1024 * 1024, 2)
+            }
+        }
+    }
 
     private let replica: Replica
     private let original: @Sendable (String) async throws -> Original?
@@ -42,7 +61,13 @@ actor CloudOriginals {
     private var isLargeDataAllowed = true
     private var moving: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
-    private var isChecking = false
+    private var checking: Task<Void, Never>?
+    private var network: Network?
+    private var batchRejected = false
+    private var policy: Network {
+        guard let network, network != .offline else { return .offline }
+        return isLargeDataAllowed ? network : .constrained
+    }
     /// Grows when the link stops, so that what was begun before does not count.
     private var generation = 0
 
@@ -75,8 +100,10 @@ actor CloudOriginals {
 
     /// Ends what is under way and forgets what was refused.
     func stop() {
-        for task in [moving, retrying] { task?.cancel() }
-        (moving, retrying) = (nil, nil)
+        for task in [moving, retrying, checking] { task?.cancel() }
+        (moving, retrying, checking) = (nil, nil, nil)
+        network = nil
+        batchRejected = false
         refusals = Refusals()
         wants = false
         generation += 1
@@ -84,7 +111,7 @@ actor CloudOriginals {
 
     /// Tries again what iCloud refused.
     func retry() {
-        refusals = Refusals()
+        refusals.retry()
     }
 
     // MARK: Downloads
@@ -123,8 +150,19 @@ actor CloudOriginals {
 
     /// Sends and deletes parts until nothing is left that may move now. It returns early when its task is cancelled.
     func moveAll() async {
+        // A background wake can reach here before the monitor gives the first path.
+        let mine = generation
+        let deadline = ContinuousClock.now + .seconds(2)
+        while network == nil, mine == generation, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard mine == generation, !Task.isCancelled else { return }
         move()
-        while moving != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        while moving != nil, mine == generation, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    func setNetwork(_ network: Network) {
+        self.network = network
     }
 
     /// Whether parts of originals over 100 MB may be sent. The link counts again what goes now.
@@ -134,47 +172,93 @@ actor CloudOriginals {
         await report(isAllowed ? .wantsToMove : .progress(hasNoRoom: refusals.hasNoRoom))
     }
 
-    /// Bytes of originals that iCloud does not have yet: those that go now, and those that wait for another network.
-    func bytesLeft() async -> (moving: Int, waiting: Int) {
-        var bytes = (moving: 0, waiting: 0)
-        for task in (try? await replica.blobTasks()) ?? [] where task.action == .upload {
-            let left = task.size - task.size * task.done / max(task.parts, 1)
-            if !isLargeDataAllowed, task.size > largeData { bytes.waiting += left } else { bytes.moving += left }
-        }
-        return bytes
+    func progress() async throws -> (count: Int, moving: Int, waiting: Int) {
+        let progress = try await replica.blobProgress(upTo: largeData)
+        if policy == .constrained { return progress }
+        return (progress.count, progress.moving + progress.waiting, 0)
     }
 
-    /// Does what is to do for large data, a few parts at a time and always for the newest copy first, so a new
-    /// picture goes before a long video. What fails is tried again later and does not hold up the rest.
+    /// Send the newest copy first, so a new picture goes before the next parts of a long video.
     func move() {
         wants = true
-        guard moving == nil else { return }
+        guard moving == nil, policy != .offline else { return }
         moving = Task {
-            // The key may have been replaced since the last look, which a task of the system may find hours old.
-            guard await verified(), let sealer = await currentSealer() else {
-                if !Task.isCancelled { moving = nil }
-                return
+            defer {
+                if !Task.isCancelled {
+                    moving = nil
+                    waitForRefused()
+                }
             }
-            let blobs = blobs(sealer)
-            while wants {
+            while wants, !Task.isCancelled {
                 wants = false
-                while let task = await nextTask() {
+                while let tasks = await nextTasks(), let first = tasks.first {
+                    let path = policy
+                    guard await verified(), let sealer = await currentSealer(), !Task.isCancelled else { return }
+                    guard path == policy else { continue }
+                    let blobs = blobs(sealer)
                     do {
-                        try await step(task, blobs)
+                        if tasks.count > 1, await sendTogether(tasks, blobs, path) { continue }
+                        guard path == policy, !Task.isCancelled else { continue }
+                        guard try await step(first, blobs, path) else { continue }
                         guard !Task.isCancelled else { return }
-                        refusals.accept(task.blob.id)
+                        refusals.accept(first.blob.id)
                         await report(.progress(hasNoRoom: refusals.hasNoRoom))
                     } catch {
                         guard !Task.isCancelled else { return }
-                        Self.refuse(error, of: task, in: &refusals)
+                        Self.refuse(error, of: first, in: &refusals)
                         await report(.failed(error, hasNoRoom: refusals.hasNoRoom))
                     }
                 }
-                guard !Task.isCancelled else { return }
             }
-            moving = nil
-            waitForRefused()
         }
+    }
+
+    /// Only local, single-part originals can share a request. Leave a missing original to the usual recovery
+    /// path, which also looks under previous keys.
+    private func sendTogether(_ tasks: [Replica.BlobTask], _ blobs: CloudBlobs, _ path: Network) async -> Bool {
+        var data: [Replica.Blob: Data] = [:]
+        for task in tasks {
+            guard !Task.isCancelled, path == policy else { return true }
+            guard let layout = try? await replica.layout(of: task.blob), layout.parts == 1, layout.size == task.size,
+                let source = try? await original(task.blob.id), (try? source.size()) == task.size,
+                let bytes = try? OriginalReader(source).read(0..<task.size)
+            else { break }
+            data[task.blob] = bytes
+        }
+        guard !data.isEmpty else { return false }
+        guard !Task.isCancelled, path == policy else { return true }
+        let results = await blobs.upload(data)
+        var failures: [(Replica.BlobTask, any Error)] = []
+        for task in tasks.prefix(data.count) {
+            guard !Task.isCancelled else { return true }
+            do {
+                guard let result = results[task.blob] else { throw CKError(.internalError) }
+                try result.get()
+                if let counted = try await replica.saved(task, through: 1) { try await replica.finish(counted) }
+                guard !Task.isCancelled else { return true }
+                refusals.accept(task.blob.id)
+            } catch {
+                failures.append((task, error))
+            }
+        }
+        guard !Task.isCancelled else { return true }
+        // Apply refusals last so a sibling's success cannot clear a quota or rate limit.
+        var problem: (any Error)?
+        for (task, error) in failures {
+            let code = (error as? CKError)?.code
+            if code == .limitExceeded, data.count > 1 {
+                batchRejected = true
+                continue
+            }
+            Self.refuse(error, of: task, in: &refusals)
+            // A sibling failed. Retry this record, but report the actual cause if CloudKit returned one.
+            if code == .batchRequestFailed, data.count > 1 { continue }
+            if let problem, Self.holdsForAll(problem) { continue }
+            if problem == nil || code == .quotaExceeded || Self.holdsForAll(error) { problem = error }
+        }
+        if failures.count < data.count || problem == nil { await report(.progress(hasNoRoom: refusals.hasNoRoom)) }
+        if let problem, !Task.isCancelled { await report(.failed(problem, hasNoRoom: refusals.hasNoRoom)) }
+        return true
     }
 
     private func waitForRefused() {
@@ -193,7 +277,8 @@ actor CloudOriginals {
         if (error as? CKError)?.code == .quotaExceeded {
             refusals.refuseRoom(for: task.size, at: now)
         } else if holdsForAll(error) {
-            refusals.refuseAll(at: now)
+            let delay = (error as? CKError)?.retryAfterSeconds
+            refusals.refuseAll(after: delay.map { .seconds($0) }, at: now)
         } else {
             refusals.refuse(task.blob.id, at: now)
         }
@@ -208,11 +293,26 @@ actor CloudOriginals {
         }
     }
 
-    private func nextTask() async -> Replica.BlobTask? {
-        guard !Task.isCancelled, !refusals.holdsAll() else { return nil }
+    private func nextTasks() async -> [Replica.BlobTask]? {
+        guard !Task.isCancelled, policy != .offline, !refusals.holdsAll() else { return nil }
         var limit = refusals.count + 16
         while let tasks = try? await replica.blobTasks(limit: limit) {
-            if let task = tasks.first(where: mayMove) { return task }
+            guard !Task.isCancelled, policy != .offline else { return nil }
+            let limits = policy.limits
+            var selected: [Replica.BlobTask] = []
+            var budget = limits.bytes
+            for task in tasks where mayMove(task) {
+                guard !batchRejected, !refusals.repeatedlyRefused(task.blob.id), task.action == .upload,
+                    task.parts == 1, task.done == 0, task.size > 0, task.size <= budget
+                else {
+                    if selected.isEmpty { return [task] }
+                    break
+                }
+                selected.append(task)
+                budget -= task.size
+                if selected.count == limits.originals { break }
+            }
+            if !selected.isEmpty { return selected }
             guard tasks.count == limit else { return nil }
             limit *= 4
         }
@@ -222,47 +322,51 @@ actor CloudOriginals {
     private func mayMove(_ task: Replica.BlobTask) -> Bool {
         guard !refusals.holdsBack(task.blob.id) else { return false }
         guard task.action == .upload else { return true }
-        return !refusals.holdsBack(size: task.size) && (isLargeDataAllowed || task.size <= largeData)
+        return !refusals.holdsBack(size: task.size) && (policy != .constrained || task.size <= largeData)
     }
 
     /// A replica that was made anew knows the clips of this device from iCloud and not which of their originals had
     /// not been sent.
     func check() {
-        guard !isChecking else { return }
-        isChecking = true
+        guard checking == nil, network != .offline else { return }
         let mine = generation
-        Task {
-            defer { isChecking = false }
+        checking = Task {
+            defer { if mine == generation { checking = nil } }
             do {
                 guard let sealer = await currentSealer(), try await replica.state(CloudLink.StateKey.checkedBlobs) == nil else { return }
+                guard mine == generation, network != .offline else { return }
                 let missing = try await blobs(sealer).missing(replica.blobs().map { ($0.blob, $0.layout.parts) })
                 guard mine == generation else { return }
                 try await replica.sendAgain(missing)
+                guard mine == generation else { return }
                 try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
-                if !missing.isEmpty { await report(.wantsToMove) }
+                if mine == generation, !missing.isEmpty { await report(.wantsToMove) }
             } catch {
+                guard mine == generation else { return }
                 await report(.failed(error, hasNoRoom: refusals.hasNoRoom))
             }
         }
     }
 
     /// Deletes all parts of a copy, or sends the next parts of an upload and counts them.
-    private func step(_ task: Replica.BlobTask, _ blobs: CloudBlobs) async throws {
+    private func step(_ task: Replica.BlobTask, _ blobs: CloudBlobs, _ path: Network) async throws -> Bool {
         guard task.action == .upload else {
             try await blobs.delete(task.blob, parts: task.parts)
-            return try await replica.finish(task)
+            try await replica.finish(task)
+            return true
         }
         guard task.done < task.parts, task.size <= CloudBlobs.sizeLimit, let layout = try await replica.layout(of: task.blob),
             layout.parts == task.parts, let source = try await source(of: task, layout, blobs)
         else {
             // There is nothing to send from here: the clip has changed, or the data is not on this device.
-            return try await replica.finish(task)
+            try await replica.finish(task)
+            return true
         }
         // The parts of this step: those to send, and before and between them those that iCloud has already.
-        let present = if case .older(_, let present) = source { present } else { Set<Int>() }
+        let present = if case .older(_, let current, _) = source { current } else { Set<Int>() }
         var indices = task.done..<task.done
         var sending: [Int] = []
-        while indices.upperBound < task.parts, sending.count < Self.partsInFlight {
+        while indices.upperBound < task.parts, sending.count < path.limits.parts {
             if !present.contains(indices.upperBound) { sending.append(indices.upperBound) }
             indices = indices.lowerBound..<indices.upperBound + 1
         }
@@ -270,12 +374,18 @@ actor CloudOriginals {
         for index in sending {
             let part: Data? = switch source {
             case .original(let reader): try reader.read(layout.range(of: index))
-            case .older(let places, _): try await Self.part(index, of: task.blob, from: places)
+            case .older(let older, _, let outdated):
+                try await Self.part(index, of: task.blob, from: outdated.contains(index) ? [blobs] + older : older)
             }
             // Not even iCloud has it.
-            guard let part else { return try await replica.finish(task) }
+            guard let part else {
+                try await replica.finish(task)
+                return true
+            }
             parts[index] = part
         }
+        try Task.checkCancellation()
+        guard path == policy else { return false }
         let results = await withTaskGroup(of: (Int, Result<Void, any Error>).self) { group in
             for (index, part) in parts {
                 group.addTask {
@@ -292,15 +402,25 @@ actor CloudOriginals {
         if saved > 0, let counted = try await replica.saved(task, through: task.done + saved), counted.done == counted.parts {
             try await replica.finish(counted)
         }
-        if saved < indices.count, case .failure(let error) = results[task.done + saved] { throw error }
+        // A later part can carry a longer server delay even if the first part failed.
+        if saved < indices.count {
+            let errors = sending.compactMap { index -> (any Error)? in
+                if case .failure(let error) = results[index] { return error }
+                return nil
+            }
+            let global = errors.filter(Self.holdsForAll).max {
+                (($0 as? CKError)?.retryAfterSeconds ?? 0) < (($1 as? CKError)?.retryAfterSeconds ?? 0)
+            }
+            if let error = global ?? errors.first { throw error }
+        }
+        return true
     }
 
     /// Where the parts of an upload come from.
     private enum Source {
         case original(OriginalReader)
-        /// iCloud has the parts under another suite or key, and this device does not have the original. The parts in
-        /// `present` are there as they should be.
-        case older([CloudBlobs], present: Set<Int>)
+        /// With no local original, look under earlier keys. Only outdated parts also need a read under the current key.
+        case older([CloudBlobs], current: Set<Int>, outdated: Set<Int>)
     }
 
     /// One part at a time, so that no whole original is in memory.
@@ -317,7 +437,8 @@ actor CloudOriginals {
         }
         // When iCloud has every part as it should be, there is nothing to do.
         let present = try await blobs.present(task.blob, parts: task.parts)
-        guard present.count < task.parts else { return nil }
-        return .older([blobs] + (try await oldKeys()).map { self.blobs(Sealer(key: $0)) }, present: present)
+        guard present.current.count < task.parts else { return nil }
+        let older = try await oldKeys().map { self.blobs(Sealer(key: $0)) }
+        return .older(older, current: present.current, outdated: present.outdated)
     }
 }

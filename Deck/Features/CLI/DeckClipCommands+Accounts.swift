@@ -135,7 +135,7 @@ extension DeckClipCommands {
         request.event("state", state())
         let (changes, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         let account = store.objectWillChange.sink { _ in signal.yield() }
-        let settings = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { _ in signal.yield() }
+        let settings = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).sink { @Sendable _ in signal.yield() }
         defer {
             account.cancel()
             settings.cancel()

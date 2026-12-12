@@ -25,10 +25,42 @@ public struct CloudBlobs: Sendable {
     /// mostly video, and compressing takes three times the size in memory.
     func upload(_ plain: Data, part index: Int, of blob: Replica.Blob, parts: Int) async throws {
         let name = sealer.name(of: blob, part: index)
-        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try sealer.seal(plain, as: name, for: .blobs, compressing: parts == 1).write(to: file)
+        let file = try sealedFile(plain, as: name, compressing: parts == 1)
         defer { try? FileManager.default.removeItem(at: file) }
         try await store.save(name, file: file, suite: sealer.suite)
+    }
+
+    /// Originals of one part travel together. Each keeps its own name, sealed file and answer.
+    func upload(_ originals: [Replica.Blob: Data]) async -> [Replica.Blob: Result<Void, any Error>] {
+        var files: [String: URL] = [:]
+        defer { for file in files.values { try? FileManager.default.removeItem(at: file) } }
+        var results: [Replica.Blob: Result<Void, any Error>] = [:]
+        var names: [Replica.Blob: String] = [:]
+        for (blob, data) in originals {
+            do {
+                let name = sealer.name(of: blob, part: 0)
+                files[name] = try sealedFile(data, as: name, compressing: true)
+                names[blob] = name
+            } catch {
+                results[blob] = .failure(error)
+            }
+        }
+        guard !files.isEmpty else { return results }
+        do {
+            try Task.checkCancellation()
+            let saved = try await store.save(files, suite: sealer.suite)
+            for (blob, name) in names { results[blob] = saved[name] ?? .failure(CKError(.internalError)) }
+        } catch {
+            for blob in names.keys { results[blob] = .failure(error) }
+        }
+        return results
+    }
+
+    private func sealedFile(_ data: Data, as name: String, compressing: Bool) throws -> URL {
+        try Task.checkCancellation()
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try sealer.seal(data, as: name, for: .blobs, compressing: compressing).write(to: file, options: .atomic)
+        return file
     }
 
     /// Part `index` of the data of a copy, or nil when iCloud does not have it.
@@ -72,11 +104,17 @@ public struct CloudBlobs: Sendable {
         return true
     }
 
-    /// The parts of a copy that iCloud has, sealed with the suite that this device uses.
-    func present(_ blob: Replica.Blob, parts: Int) async throws -> Set<Int> {
+    /// Missing records need no asset fetch. A present record without a suite still needs to be opened.
+    func present(_ blob: Replica.Blob, parts: Int) async throws -> (current: Set<Int>, outdated: Set<Int>) {
         let names = (0..<parts).map { sealer.name(of: blob, part: $0) }
         let suites = try await store.suites(of: names)
-        return Set(names.indices.filter { (suites[names[$0]] ?? nil) == sealer.suite })
+        var current = Set<Int>()
+        var outdated = Set<Int>()
+        for (index, name) in names.enumerated() {
+            guard let suite = suites[name] else { continue }
+            if suite == sealer.suite { current.insert(index) } else { outdated.insert(index) }
+        }
+        return (current, outdated)
     }
 
     /// When iCloud got the newest of these parts of a copy, or nil when it has none of them.

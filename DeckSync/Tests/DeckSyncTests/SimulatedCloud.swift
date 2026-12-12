@@ -43,20 +43,43 @@ actor MemoryBlobStore: BlobStore {
     /// Names whose lookup fails.
     var failing: Set<String> = []
     /// Names whose save fails.
-    private var failingSaves: Set<String> = []
+    private var failingSaves: [String: CKError] = [:]
+    private var nextBatch: (@Sendable () async throws -> Void)?
     /// How many parts were saved, and how many fetched.
     private(set) var saves = 0
+    private(set) var requests: [Int] = []
     private(set) var fetches = 0
 
     var names: Set<String> { Set(parts.keys) }
 
     func save(_ name: String, file: URL, suite: SuiteID) throws {
-        guard !failingSaves.contains(name) else { throw CKError(.serverRejectedRequest) }
+        requests.append(1)
+        try put(name, file: file, suite: suite)
+    }
+
+    func save(_ files: [String: URL], suite: SuiteID) async throws -> [String: Result<Void, any Error>] {
+        requests.append(files.count)
+        let action = nextBatch
+        nextBatch = nil
+        try await action?()
+        return Dictionary(uniqueKeysWithValues: files.map { name, url in
+            (name, Result { try put(name, file: url, suite: suite) })
+        })
+    }
+
+    private func put(_ name: String, file: URL, suite: SuiteID) throws {
+        if let failure = failingSaves[name] { throw failure }
         parts[name] = (try Data(contentsOf: file), suite, Date())
         saves += 1
     }
 
-    func failSaves(_ names: Set<String>) { failingSaves = names }
+    func failSaves(_ names: Set<String>, with code: CKError.Code = .serverRejectedRequest) {
+        failingSaves = Dictionary(uniqueKeysWithValues: names.map { ($0, CKError(code)) })
+    }
+
+    func failSave(_ name: String, with error: CKError) { failingSaves[name] = error }
+
+    func onNextBatch(_ action: @escaping @Sendable () async throws -> Void) { nextBatch = action }
 
     func dates(of names: [String]) -> [String: Date] {
         names.reduce(into: [:]) { dates, name in dates[name] = parts[name]?.saved }
@@ -80,7 +103,7 @@ actor MemoryBlobStore: BlobStore {
 
     func suites(of names: [String]) throws -> [String: SuiteID?] {
         guard failing.isDisjoint(with: names) else { throw CKError(.serviceUnavailable) }
-        return Dictionary(uniqueKeysWithValues: names.map { ($0, parts[$0]?.suite) })
+        return Dictionary(uniqueKeysWithValues: names.compactMap { name in parts[name].map { (name, $0.suite) } })
     }
 
     /// iCloud lost everything.

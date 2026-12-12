@@ -541,7 +541,17 @@ public actor Replica {
 
     /// Bytes of originals that iCloud does not have yet, as far as this device has to send them.
     public func blobBytesLeft() throws -> Int {
-        try database.first("SELECT TOTAL(size - size * done / MAX(parts, 1)) FROM sync_blobs WHERE action = 1") { Int($0.double(0)) } ?? 0
+        try blobProgress(upTo: .max).moving
+    }
+
+    /// One snapshot of the upload queue. The network limit applies to the whole original, even after a partial upload.
+    func blobProgress(upTo limit: Int) throws -> (count: Int, moving: Int, waiting: Int) {
+        try database.first(
+            """
+            SELECT COUNT(*), TOTAL(bytes) FILTER (WHERE size <= ?), TOTAL(bytes) FILTER (WHERE size > ?)
+            FROM (SELECT size, size - size * done / MAX(parts, 1) AS bytes FROM sync_blobs WHERE action = 1)
+            """, limit, limit
+        ) { ($0.int(0), Int($0.double(1)), Int($0.double(2))) } ?? (0, 0, 0)
     }
 
     /// Whether `blobTasks` holds every original that iCloud lacks and that this device has to send: no document waits to
@@ -556,6 +566,7 @@ public actor Replica {
     ///
     /// - Returns: The task as it is now, or nil when the answer does not count.
     func saved(_ task: BlobTask, through count: Int) throws -> BlobTask? {
+        try Task.checkCancellation()
         let (time, device) = Self.columns(of: task.blob.stamp)
         let changed = try database.run(
             "UPDATE sync_blobs SET done = ? WHERE id = ? AND time = ? AND device = ? AND action = 1 AND done = ? AND round = ?",
@@ -566,6 +577,7 @@ public actor Replica {
 
     /// The clip may have changed while its data was under way. Then the data goes again.
     public func finish(_ task: BlobTask) throws {
+        try Task.checkCancellation()
         try database.transaction {
             let (time, device) = Self.columns(of: task.blob.stamp)
             let row = "id = ? AND time = ? AND device = ?"

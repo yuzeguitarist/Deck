@@ -16,6 +16,7 @@ struct Refusals {
 
     private var records: [String: Wait] = [:]
     private var all: Wait?
+    private var retryAfter: Instant?
     /// The smallest original that iCloud had no room for, and until when originals of its size or larger wait.
     private var room: (size: Int, until: Instant)?
     private var isFull = false
@@ -32,13 +33,26 @@ struct Refusals {
     }
 
     /// The answer would be the same for everything, for example because iCloud has no room.
-    mutating func refuseAll(forRoom: Bool = false, at now: Instant = .now) {
+    mutating func refuseAll(forRoom: Bool = false, after delay: Duration? = nil, at now: Instant = .now) {
         isFull = isFull || forRoom
-        // The rest of a batch comes with the same answer.
-        guard !holdsAll(at: now) else { return }
+        // Count a batch only once and honor the longest delay requested by the server.
         var wait = all ?? Wait(until: now)
-        wait.lengthen(at: now)
+        if wait.until <= now { wait.lengthen(at: now) }
+        if let delay, delay > .zero {
+            retryAfter = max(retryAfter ?? now, now + delay)
+            wait.until = max(wait.until, now + delay)
+        }
         all = wait
+    }
+
+    /// Coming to the foreground or getting a new connection cannot shorten a server delay.
+    mutating func retry(at now: Instant = .now) {
+        let deadline = retryAfter
+        self = Refusals()
+        if let deadline, deadline > now {
+            retryAfter = deadline
+            all = Wait(until: deadline)
+        }
     }
 
     /// iCloud has no room for an original of `size` bytes. Smaller ones and documents may still fit.
@@ -56,6 +70,8 @@ struct Refusals {
 
     func holdsAll(at now: Instant = .now) -> Bool { all.map { $0.until > now } ?? false }
     func holdsBack(_ name: String, at now: Instant = .now) -> Bool { records[name].map { $0.until > now } ?? false }
+    /// Give a failed group one more chance together, then send the outstanding records separately.
+    func repeatedlyRefused(_ name: String) -> Bool { (records[name]?.attempts ?? 0) >= 2 }
     func holdsBack(size: Int, at now: Instant = .now) -> Bool { room.map { size >= $0.size && $0.until > now } ?? false }
     var count: Int { records.count }
 

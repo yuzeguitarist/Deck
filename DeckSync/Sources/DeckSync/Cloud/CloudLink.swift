@@ -50,13 +50,17 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Whether originals wait because iCloud has no room.
     private var originalsHaveNoRoom = false
     /// Bytes of originals that iCloud does not have yet: those that go now, and those that wait for another network.
-    private var blobBytes = (moving: 0, waiting: 0)
+    private var blobBytes: (moving: Int, waiting: Int)?
+    /// Uploads still queued, including originals waiting for Low Data Mode to end.
+    public private(set) var remainingOriginals = 0
     /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
     private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
     private var lateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
+    private var pullTask: Task<Void, Never>?
+    private var network: CloudOriginals.Network?
     private var tidyTask: Task<Void, Never>?
     private var resealTask: Task<Void, Never>?
     /// What is left of replacing the key.
@@ -76,7 +80,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         }
     }
     /// What `report` said last.
-    private var told: (status: CloudStatus, key: VaultKey.ID?) = (.off, nil)
+    private var told: (status: CloudStatus, key: VaultKey.ID?, originals: Int) = (.off, nil, 0)
 
     /// - Parameters:
     ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not on this device.
@@ -190,7 +194,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// The app hears when the status changes, and when the key for messages does.
     private func tell() {
-        let now = (status: status, key: sealer?.key.id)
+        let now = (status: status, key: sealer?.key.id, originals: remainingOriginals)
         guard now != told else { return }
         told = now
         report(status)
@@ -230,7 +234,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// in a task of the system hours later, it looks now and waits for the answer.
     private func verified() async -> Bool {
         await verify()
-        return isVerified
+        return engine != nil && isVerified
     }
 
     private func look() async {
@@ -272,25 +276,45 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Goes on at once when the network is back. The engine does that too, but only for what it knows.
     private func watchNetwork() {
         networkTask = Task {
-            var wasOnline = true
             for await path in NWPathMonitor() {
-                let isOnline = path.status == .satisfied
-                if isOnline, !wasOnline {
+                guard !Task.isCancelled, engine != nil else { return }
+                let next = CloudOriginals.Network(
+                    online: path.status != .unsatisfied, constrained: path.isConstrained,
+                    expensive: path.isExpensive || path.status == .requiresConnection)
+                let previous = network
+                guard next != previous else { continue }
+                network = next
+                await originals.setNetwork(next)
+                guard !Task.isCancelled else { return }
+                if next == .offline {
+                    pullTask?.cancel()
+                    pullTask = nil
+                    if status.allowsKey { status = .problem(.offline) }
+                } else if previous == .offline {
                     retry()
-                    await pull()
+                    startPull()
+                } else {
+                    switch status {
+                    case .starting where blobBytes != nil, .sending: await countMoving()
+                    default: break
+                    }
+                    guard !Task.isCancelled else { return }
+                    moveBlobs()
                 }
-                wasOnline = isOnline
             }
         }
     }
 
     private func close(_ next: CloudStatus = .off) async {
-        for task in [pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask] { task?.cancel() }
+        for task in [pushTask, lateTask, retryTask, networkTask, pullTask, tidyTask, resealTask] { task?.cancel() }
+        pullTask = nil
         (pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil)
-        await originals.stop()
         let old = engine
         engine = nil
         trust.doubt()
+        network = nil
+        (remainingOriginals, blobBytes) = (0, nil)
+        await originals.stop()
         (movingCount, needsZone) = (nil, false)
         flights = [:]
         (refusals, originalsHaveNoRoom) = (Refusals(), false)
@@ -314,7 +338,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         watchNetwork()
         await shareKeys()
         Task { await verify() }
-        Task { await pull() }
+        startPull()
         tidy()
     }
 
@@ -439,9 +463,23 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func countMoving() async {
-        blobBytes = await originals.bytesLeft()
-        if movingCount != nil, let left = try? await replica.unsentNames(.later).count + replica.blobTasks().count { movingCount = left }
+        guard let engine, status.allowsKey else { return }
+        guard let progress = try? await originals.progress() else {
+            if self.engine === engine, status.allowsKey {
+                blobBytes = nil
+                status = .problem(.unavailable)
+            }
+            return
+        }
+        guard self.engine === engine, status.allowsKey else { return }
+        remainingOriginals = progress.count
+        blobBytes = (progress.moving, progress.waiting)
+        if movingCount != nil, let left = try? await replica.unsentNames(.later).count + replica.blobTasks().count {
+            guard self.engine === engine, movingCount != nil else { return }
+            movingCount = left
+        }
         showProgress()
+        tell()
     }
 
     /// Seals records again that have an older suite, a few at a time and only when nothing else is to send.
@@ -495,19 +533,25 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func showProgress() {
-        guard let engine else { return }
+        guard let engine, let network else { return }
+        if network == .offline {
+            if status.allowsKey { status = .problem(.offline) }
+            return
+        }
         let left = resealTask == nil ? engine.state.pendingRecordZoneChanges.count : 0
         status = Self.status(
             documents: left, bytes: blobBytes, resealing: movingCount, documentsHaveNoRoom: refusals.hasNoRoom,
-            originalsHaveNoRoom: originalsHaveNoRoom)
+            originalsHaveNoRoom: originalsHaveNoRoom, previous: status)
     }
 
     /// What is left, in the terms of the settings. Originals that iCloud has no room for wait, and do not hold up the
     /// documents: they get a problem of their own.
     static func status(
-        documents: Int, bytes: (moving: Int, waiting: Int), resealing: Int?, documentsHaveNoRoom: Bool,
-        originalsHaveNoRoom: Bool, now: Date = Date()
+        documents: Int, bytes: (moving: Int, waiting: Int)?, resealing: Int?, documentsHaveNoRoom: Bool,
+        originalsHaveNoRoom: Bool, previous: CloudStatus = .starting, now: Date = Date()
     ) -> CloudStatus {
+        // A retry can outlive the account, and upkeep can finish before the first count.
+        guard previous.allowsKey, let bytes else { return previous }
         if documentsHaveNoRoom { return .problem(.storageFull) }
         if originalsHaveNoRoom { return .problem(.waitingForRoom) }
         if let resealing, resealing > 0 { return .resealing(resealing) }
@@ -515,44 +559,59 @@ public actor CloudLink: CKSyncEngineDelegate {
         return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
 
+    /// Keep the path monitor free to receive a change of cost during a fetch.
+    private func startPull() {
+        guard pullTask == nil, let engine else { return }
+        pullTask = Task {
+            guard !Task.isCancelled, self.engine === engine else { return }
+            await pull()
+            if !Task.isCancelled, self.engine === engine { pullTask = nil }
+        }
+    }
+
     /// Reads what is new right now. An engine that was restored from a saved state asks the
     /// server only after a push or when the app comes to the front.
     @discardableResult
     public func pull() async -> Bool {
-        guard engine != nil else { return false }
+        guard let engine else { return false }
         do {
             var token = try await replica.state(StateKey.token).flatMap {
                 try NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
             }
             var more = true
             while more {
+                guard !Task.isCancelled, self.engine === engine else { return false }
                 let page = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
+                guard !Task.isCancelled, self.engine === engine else { return false }
                 let records = page.modificationResultsByID.values.compactMap { try? $0.get().record }
                 let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
                 try await absorb(records, deleted: page.deletions.map(\.recordID), state: (StateKey.token, archived))
                 token = page.changeToken
                 more = page.moreComing
             }
+            guard !Task.isCancelled, self.engine === engine else { return false }
             if status == .problem(.offline) { retry() }
             // What is left is counted once at the start, also originals that wait and so send nothing that would count.
-            if status == .problem(.offline) || status == .starting { await countMoving() }
+            if status == .problem(.offline) || status == .starting || blobBytes == nil { await countMoving() }
+            guard !Task.isCancelled, self.engine === engine else { return false }
             if !isVerified { Task { await verify() } }
             checkBlobs()
             sendLate()
             reseal()
             return true
-        } catch let error as CKError where error.code == .changeTokenExpired {
-            try? await replica.setState(StateKey.token, nil)
-            return false
-        } catch let error as CKError where error.code == .zoneNotFound {
-            // It is not made yet. If it was there before, everything in it is gone.
-            if (try? await replica.state(StateKey.token)) != nil { zoneDeleted(isByPerson: false) } else if status == .starting { showProgress() }
-            return true
-        } catch let error as CKError where error.code == .userDeletedZone {
-            zoneDeleted(isByPerson: true)
-            return false
         } catch {
-            fail(error)
+            guard !Task.isCancelled, self.engine === engine else { return false }
+            switch (error as? CKError)?.code {
+            case .changeTokenExpired: try? await replica.setState(StateKey.token, nil)
+            case .zoneNotFound:
+                // It is not made yet. If it was there before, everything in it is gone.
+                let existed = (try? await replica.state(StateKey.token)) != nil
+                guard !Task.isCancelled, self.engine === engine else { return false }
+                if existed { zoneDeleted(isByPerson: false) } else if status == .starting || status == .problem(.offline) { await countMoving() }
+                return true
+            case .userDeletedZone: zoneDeleted(isByPerson: true)
+            default: fail(error)
+            }
             return false
         }
     }
@@ -596,7 +655,7 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Only records of the zone of documents count. The other zones have their own readers.
     private func absorb(_ records: [CKRecord], deleted: [CKRecord.ID], state: (key: String, value: Data)? = nil) async throws {
-        guard let sealer = trust.sealer else { return }
+        guard let engine, let sealer = trust.sealer else { return }
         let deleted = deleted.filter { $0.zoneID == zoneID }
         var incoming: [Replica.Incoming] = []
         incoming.reserveCapacity(records.count)
@@ -612,7 +671,9 @@ public actor CloudLink: CKSyncEngineDelegate {
                 logger.error("A record could not be opened: \(String(describing: error), privacy: .public)")
             }
         }
+        guard self.engine === engine else { return }
         try await replica.merge(incoming, state: deleted.isEmpty ? state : nil)
+        guard self.engine === engine else { return }
         if !deleted.isEmpty { try await replica.gone(deleted.map(\.recordName), state: state) }
     }
 
@@ -659,7 +720,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func take(_ event: CloudOriginals.Event) async {
-        guard engine != nil else { return }
+        guard engine != nil, status.allowsKey, trust.sealer != nil else { return }
         switch event {
         case .progress(let hasNoRoom):
             originalsHaveNoRoom = hasNoRoom
@@ -669,6 +730,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             // Only originals that large wait. `fail` would say that iCloud took nothing at all.
             if (error as? CKError)?.code == .quotaExceeded { await countMoving() } else { fail(error) }
         case .wantsToMove:
+            await countMoving()
             moveBlobs()
         }
     }
@@ -691,7 +753,6 @@ public actor CloudLink: CKSyncEngineDelegate {
                 try await sentRecords(sent, with: syncEngine)
             case .didSendChanges:
                 try await queueUnsent()
-                showProgress()
                 await countMoving()
                 moveBlobs()
             case .didFetchChanges:

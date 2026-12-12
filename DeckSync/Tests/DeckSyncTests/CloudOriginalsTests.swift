@@ -15,6 +15,9 @@ struct CloudOriginalsTests {
         func add(_ event: CloudOriginals.Event) { all.append(event) }
 
         var failures: Int { all.filter { if case .failed = $0 { true } else { false } }.count }
+        var codes: [CKError.Code] {
+            all.compactMap { if case .failed(let error as CKError, _) = $0 { error.code } else { nil } }
+        }
         var steps: Int { all.filter { if case .progress = $0 { true } else { false } }.count }
         var wishes: Int { all.filter { if case .wantsToMove = $0 { true } else { false } }.count }
     }
@@ -68,13 +71,14 @@ struct CloudOriginalsTests {
                 replica: replica, original: { holds[$0].map(Original.data) }, partials: partials,
                 stores: { $0 == old.key.id ? oldStore : store }, sealer: { sealer }, verified: { await looks.verified() },
                 oldKeys: { [old.key] }, report: { await events.add($0) }, largeData: largeData, patience: patience)
+            await originals.setNetwork(.standard)
         }
 
         deinit { try? FileManager.default.removeItem(at: partials.folder) }
 
-        /// A copy of a clip on this device, in parts of 1 KB.
-        func copy(_ id: String, size: Int, at date: Date = Date()) async throws {
-            let content = Clip.Content(kind: .image, type: "public.png", text: "", length: size, blob: .init(size: size, part: 1024))
+        /// A copy of a clip on this device, in parts of 1 KB by default.
+        func copy(_ id: String, size: Int, at date: Date = Date(), part: Int = 1024) async throws {
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", length: size, blob: .init(size: size, part: part))
             try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
         }
 
@@ -104,6 +108,270 @@ struct CloudOriginalsTests {
     private static func bytes(_ count: Int, seed: Int) -> Data {
         var dice = Dice(seed)
         return Data((0..<count).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
+    }
+
+    @Test func smallOriginalsShareRequestsAndRemainReadableSeparately() async throws {
+        let holds = Dictionary(uniqueKeysWithValues: (0..<64).map { (String($0), Self.bytes(512, seed: $0 + 1)) })
+        let place = try await Place(holds: holds)
+        for (id, data) in holds { try await place.copy(id, size: data.count) }
+        await place.originals.moveAll()
+        let requests = await place.store.requests
+        #expect(requests.count == 4)
+        #expect(requests == [16, 16, 16, 16])
+        #expect(try await place.replica.blobTasks().isEmpty)
+        for (id, data) in holds { #expect(try await place.download(id) == data) }
+    }
+
+    @Test func lowDataTakesPrecedenceOnEveryInterface() {
+        for expensive in [true, false] {
+            for constrained in [true, false] {
+                #expect(CloudOriginals.Network(online: false, constrained: constrained, expensive: expensive) == .offline)
+                let path = CloudOriginals.Network(online: true, constrained: constrained, expensive: expensive)
+                #expect(path == (constrained ? .constrained : expensive ? .expensive : .standard))
+            }
+        }
+    }
+
+    /// Single-part originals with the same layout as copies in the app.
+    private func copies(_ count: Int, size: Int = 512) async throws -> Place {
+        let data = Data(repeating: 1, count: size)
+        let place = try await Place(holds: Dictionary(uniqueKeysWithValues: (0..<count).map { (String($0), data) }))
+        for index in 0..<count {
+            try await place.copy(String(index), size: size, at: Date(timeIntervalSinceNow: Double(index - count)), part: Clip.Blob.partSize)
+        }
+        return place
+    }
+
+    @Test func theBudgetBoundsTheSumAndLargerOriginalsStillGoAlone() async throws {
+        for (path, size, expected) in [(CloudOriginals.Network.standard, 1024 * 1024, [2, 1]), (.expensive, 128 * 1024, [2, 1]),
+                                      (.expensive, 128 * 1024 + 1, [1, 1, 1]), (.constrained, 100, [1, 1, 1])] {
+            let place = try await copies(3, size: size)
+            await place.originals.setNetwork(path)
+            await place.originals.moveAll()
+            #expect(await place.store.requests == expected)
+            #expect(await place.store.saves == 3)
+        }
+    }
+
+    @Test func theNextRequestFollowsTheNewPathAndOnlyFailuresGoAgain() async throws {
+        let place = try await copies(21)
+        let refused = try await place.names(of: "20", parts: 1)[0]
+        await place.store.failSaves([refused])
+        await place.store.onNextBatch { await place.originals.setNetwork(.expensive) }
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [16, 2, 2, 1])
+        #expect(try await place.replica.blobTasks().map(\.blob.id) == ["20"])
+        #expect(try await place.originals.progress() == (count: 1, moving: 512, waiting: 0))
+        await place.store.failSaves([])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.saves == 21)
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func inFlightSuccessCountsOfflineAndNewWorkWaits() async throws {
+        let place = try await copies(4)
+        await place.originals.setNetwork(.expensive)
+        await place.store.onNextBatch { await place.originals.setNetwork(.offline) }
+        await place.originals.moveAll()
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [2])
+        #expect(try await place.originals.progress() == (count: 2, moving: 1024, waiting: 0))
+        await place.originals.setNetwork(.standard)
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [2, 2])
+    }
+
+    @Test func aPartialBatchRollbackKeepsTheSuccessesAndRetriesOnlyTheRest() async throws {
+        let place = try await copies(9)
+        var refused = Set<String>()
+        for id in 3..<9 { refused.insert(try await place.names(of: String(id), parts: 1)[0]) }
+        await place.store.failSaves(refused, with: .batchRequestFailed)
+        await place.originals.moveAll()
+        #expect(await place.events.failures == 0)
+        #expect(await place.events.steps == 1)
+        #expect(try await place.originals.progress() == (count: 6, moving: 3072, waiting: 0))
+        await place.store.failSaves([])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [9, 6])
+        #expect(await place.store.saves == 9)
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func aBatchRollbackCannotHideTheReasonForIt() async throws {
+        let place = try await copies(3)
+        await place.store.failSave(try await place.names(of: "2", parts: 1)[0], with: CKError(.batchRequestFailed))
+        await place.store.failSave(try await place.names(of: "1", parts: 1)[0], with: CKError(.quotaExceeded))
+        await place.originals.moveAll()
+        #expect(await place.events.codes == [.quotaExceeded])
+        #expect(try await place.replica.blobTasks().count == 2)
+        await place.originals.stop()
+    }
+
+    @Test func repeatedRollbacksSplitTheBatchButSingleFailuresStillBackOff() async throws {
+        let place = try await copies(2)
+        await place.store.onNextBatch { throw CKError(.batchRequestFailed) }
+        await place.originals.moveAll()
+        await place.store.onNextBatch { throw CKError(.batchRequestFailed) }
+        try await Task.sleep(for: Refusals.pause(1) + .milliseconds(50))
+        await place.originals.moveAll()
+        let name = try await place.names(of: "0", parts: 1)[0]
+        await place.store.failSave(name, with: CKError(.batchRequestFailed))
+        try await Task.sleep(for: Refusals.pause(2) + .milliseconds(50))
+        await place.originals.moveAll()
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [2, 2, 1, 1])
+        #expect(await place.events.codes == [.batchRequestFailed])
+        #expect(try await place.replica.blobTasks().map(\.blob.id) == ["0"])
+        await place.originals.stop()
+    }
+
+    @Test func aWholeBatchLimitFallsBackToIndividualRequests() async throws {
+        let place = try await copies(3)
+        await place.store.onNextBatch { throw CKError(.limitExceeded) }
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [3, 1, 1, 1])
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func successDoesNotCancelAnotherOriginalsQuotaRefusal() async throws {
+        let place = try await copies(17)
+        await place.store.failSaves(Set(try await place.names(of: "16", parts: 1)), with: .quotaExceeded)
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [16])
+        #expect(try await place.originals.progress() == (count: 2, moving: 1024, waiting: 0))
+        await place.store.failSaves([])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.saves == 17)
+    }
+
+    @Test func aServerDelaySurvivesAChangeOfPathAndForegroundRetries() async throws {
+        let place = try await copies(3)
+        let error = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 20.0])
+        await place.store.onNextBatch { throw error }
+        await place.originals.moveAll()
+        await place.originals.setNetwork(.expensive)
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [3])
+        #expect(try await place.replica.blobTasks().count == 3)
+        let task = try #require(try await place.replica.blobTasks().first)
+        var refused = Refusals()
+        let now = Refusals.Instant.now
+        CloudOriginals.refuse(error, of: task, in: &refused, at: now)
+        CloudOriginals.refuse(CKError(.networkFailure), of: task, in: &refused, at: now)
+        #expect(refused.next(after: now) == now + .seconds(20))
+        #expect(!refused.holdsAll(at: now + .seconds(20)))
+        await place.originals.stop()
+    }
+
+    @Test func theSecondPartCanAskForALongerPause() async throws {
+        let place = try await Place(holds: ["file": Self.bytes(2048, seed: 1)])
+        try await place.copy("file", size: 2048)
+        let names = try await place.names(of: "file", parts: 2)
+        await place.store.failSaves([names[0]])
+        await place.store.failSave(names[1], with: CKError(.serviceUnavailable, userInfo: [CKErrorRetryAfterKey: 20.0]))
+        await place.originals.moveAll()
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [1, 1])
+        #expect(try await place.replica.blobTasks().map(\.done) == [0])
+        await place.originals.stop()
+    }
+
+    @Test func aStoppedSessionCannotCountItsBatchAndTheNextWakeWaitsForAPath() async throws {
+        let place = try await copies(3)
+        await place.store.onNextBatch { await place.originals.stop() }
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().count == 3)
+        #expect(await place.events.steps == 0)
+        let wake = Task { await place.originals.moveAll() }
+        try await Task.sleep(for: .milliseconds(100))
+        await place.originals.setNetwork(.expensive)
+        await wake.value
+        #expect(await place.store.requests == [3, 2, 1])
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func aResetDuringTheBatchKeepsTheNewRoundPending() async throws {
+        let place = try await copies(3)
+        await place.store.onNextBatch {
+            try await place.replica.forgetCloud()
+            await place.originals.setNetwork(.offline)
+        }
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().count == 3)
+        await place.originals.setNetwork(.standard)
+        await place.originals.moveAll()
+        #expect(await place.store.requests == [3, 3])
+    }
+
+    @Test func aDeletedCopyIsCleanedUpEvenWhenTheBatchSucceeds() async throws {
+        let place = try await copies(3)
+        let name = try await place.names(of: "1", parts: 1)[0]
+        await place.store.onNextBatch {
+            try await place.replica.edit { try $0.delete(DocumentKey(.clip, "1")) }
+        }
+        await place.originals.moveAll()
+        #expect(!(await place.store.names.contains(name)))
+        #expect(await place.store.names.count == 2)
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func expensiveSendsOnePartAndLowDataUsesTheWholeSizeAfterAPart() async throws {
+        let place = try await Place(holds: ["file": Self.bytes(3000, seed: 1)], largeData: 2000)
+        try await place.copy("file", size: 3000)
+        let names = try await place.names(of: "file", parts: 3)
+        await place.originals.setNetwork(.expensive)
+        await place.store.failSaves([names[1]])
+        await place.originals.moveAll()
+        #expect(await place.store.names == [names[0]])
+        #expect(await place.store.requests == [1, 1])
+        await place.originals.setNetwork(.constrained)
+        await place.originals.setLargeDataAllowed(true)
+        await place.store.failSaves([])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(try await place.originals.progress() == (count: 1, moving: 0, waiting: 2000))
+        #expect(await place.store.requests == [1, 1])
+        await place.originals.setNetwork(.standard)
+        await place.originals.moveAll()
+        #expect(await place.store.saves == 3)
+    }
+
+    @Test func originalsUnderAnOldKeyBetweenTwoLocalCopiesStillMove() async throws {
+        let data = Self.bytes(512, seed: 12)
+        let place = try await Place(holds: ["a": data, "c": data])
+        for id in ["a", "b", "c"] { try await place.copy(id, size: data.count) }
+        try await place.put(data, of: "b", parts: [0], isOld: true)
+        await place.originals.moveAll()
+        #expect(await place.store.saves == 3)
+        #expect(try await place.download("b") == data)
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func theFirstCountCannotHideDeferredOriginalsOrOverrideAccountProblems() async throws {
+        func status(_ previous: CloudStatus, _ bytes: (Int, Int)?) -> CloudStatus {
+            CloudLink.status(
+                documents: 0, bytes: bytes, resealing: nil, documentsHaveNoRoom: false,
+                originalsHaveNoRoom: false, previous: previous)
+        }
+        #expect(status(.starting, nil) == .starting)
+        let place = try await Place()
+        let limit = CloudOriginals.largeData
+        try await place.copy("large", size: limit + 1, part: Clip.Blob.partSize)
+        await place.originals.setNetwork(.constrained)
+        await place.originals.moveAll()
+        let progress = try await place.originals.progress()
+        #expect(status(.starting, (progress.moving, progress.waiting)) == .sending(0, bytes: 0, waiting: limit + 1))
+        try await place.copy("exact", size: limit, part: Clip.Blob.partSize)
+        #expect(try await place.originals.progress() == (count: 2, moving: limit, waiting: limit + 1))
+        for problem in [CloudStatus.Problem.noAccount, .accountChanged, .dataDeleted] {
+            #expect(status(.problem(problem), (100, 0)) == .problem(problem))
+            #expect(status(.problem(problem), (0, 0)) == .problem(problem))
+        }
     }
 
     /// Two parts go at once. Only those that iCloud took without a gap from the first one count, and the next step
@@ -143,6 +411,8 @@ struct CloudOriginalsTests {
         try await place.copy("picture", size: 2600)
         try await place.put(data, of: "picture", parts: 0..<3, isOld: true)
         await place.originals.moveAll()
+        #expect(await place.store.fetches == 0)
+        #expect(await place.oldStore.fetches == 3)
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(await place.store.names == Set(try await place.names(of: "picture", parts: 3)))
         #expect(try await place.download("picture") == data)
@@ -165,6 +435,7 @@ struct CloudOriginalsTests {
         let before = await place.store.saves
         await place.originals.moveAll()
         #expect(await place.store.saves - before == 2)
+        #expect(await place.store.fetches == 1)
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(try await place.download("picture") == data)
     }
@@ -181,6 +452,7 @@ struct CloudOriginalsTests {
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(await place.store.saves == 3)
         #expect(await place.oldStore.saves == 0)
+        #expect(await place.store.fetches == 0)
         #expect(await place.events.failures == 0)
     }
 
@@ -265,13 +537,13 @@ struct CloudOriginalsTests {
         let place = try await Place(holds: ["large": large, "small": small], largeData: 2000)
         try await place.copy("large", size: 5000, at: Date(timeIntervalSinceNow: -1))
         try await place.copy("small", size: 1000)
-        #expect(await place.originals.bytesLeft() == (moving: 6000, waiting: 0))
+        #expect(try await place.originals.progress() == (count: 2, moving: 6000, waiting: 0))
         await place.originals.setLargeDataAllowed(false)
         #expect(await place.events.steps == 1)
-        #expect(await place.originals.bytesLeft() == (moving: 1000, waiting: 5000))
+        #expect(try await place.originals.progress() == (count: 2, moving: 1000, waiting: 5000))
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().map(\.blob.id) == ["large"])
-        #expect(await place.originals.bytesLeft() == (moving: 0, waiting: 5000))
+        #expect(try await place.originals.progress() == (count: 1, moving: 0, waiting: 5000))
         #expect(await place.events.wishes == 0)
 
         await place.originals.setLargeDataAllowed(true)
