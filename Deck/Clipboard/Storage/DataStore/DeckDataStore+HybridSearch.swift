@@ -234,16 +234,9 @@ extension DeckDataStore {
                     } else {
                         scopedFilter = filter
                     }
-                    let scopedRows = await sqlManager.fetchListPage(
-                        filter: scopedFilter,
-                        limit: effectiveLimit,
-                        cursor: nil
-                    )
-                    let scopedCandidates = await sqlManager.prepareSemanticCandidates(
-                        in: scopedRows,
-                        securityMode: true,
-                        inferredFacets: facetPlan.inferredFacetTerms,
-                        isCurrent: isCurrent
+                    let (prepared, scopedCandidates) = await sqlManager.semanticWindow(
+                        filter: scopedFilter, limit: effectiveLimit, securityMode: true,
+                        appFilter: encryptedAppFilter, inferredFacets: facetPlan.inferredFacetTerms, isCurrent: isCurrent
                     )
                     let facetVectorIDs = await semantic.rank(
                         normalizedQuery: strippedNormalized,
@@ -272,9 +265,6 @@ extension DeckDataStore {
 
                     if !facetVectorIDs.isEmpty {
                         let orderedIDs = fuseSemanticCandidates(vectorIDs: facetVectorIDs, literalIDs: matches)
-                        let prepared = Dictionary(uniqueKeysWithValues: scopedRows.compactMap { row -> (Int64, Row)? in
-                            (try? row.get(Col.id)).map { ($0, row) }
-                        })
                         return await finishOrderedIDs(
                             orderedIDs,
                             rankKeyword: keyword,
@@ -373,9 +363,9 @@ extension DeckDataStore {
         }
 
         guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
-        let rows = await sqlManager.fetchListPage(filter: filter, limit: effectiveLimit, cursor: nil)
-        let candidates = await sqlManager.prepareSemanticCandidates(
-            in: rows, securityMode: securityMode, isCurrent: isCurrent
+        let (prepared, candidates) = await sqlManager.semanticWindow(
+            filter: filter, limit: effectiveLimit, securityMode: securityMode,
+            appFilter: encryptedAppFilter, isCurrent: isCurrent
         )
         let vectorIDs = await semantic.rank(
             normalizedQuery: normalizedQuery, queryVector: queryVector, candidates: candidates,
@@ -392,9 +382,6 @@ extension DeckDataStore {
         )
         guard !Task.isCancelled, isCurrent() else { return KeywordResults(items: []) }
         let orderedIDs = fuseSemanticCandidates(vectorIDs: vectorIDs, literalIDs: literalIDs, interleave: searchQuery.isSingleTypeHint)
-        let prepared = Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (Int64, Row)? in
-            (try? row.get(Col.id)).map { ($0, row) }
-        })
         let rankKeyword = !literalIDs.isEmpty ? keyword : nil
         return await hydrateHybridResults(
             orderedIDs,

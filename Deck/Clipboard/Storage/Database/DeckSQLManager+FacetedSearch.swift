@@ -198,21 +198,25 @@ extension DeckSQLManager {
 
                     filters.append("(\(facetClause.predicates.joined(separator: " OR ")))")
                     bindings.append(contentsOf: facetClause.sqliteBindings)
-                    bindings.append(limit)
-
+                    let verifyFormat = !term.facetHints.fileExtensions.isEmpty
+                    let columns = verifyFormat ? "id, type, search_text" : "id"
                     let sql = """
-                        SELECT id FROM ClipboardHistory
+                        SELECT \(columns) FROM ClipboardHistory
                         WHERE \(filters.joined(separator: " AND "))
                         ORDER BY timestamp DESC, id DESC
-                        LIMIT ?
                     """
                     let stmt = try db.prepare(sql).bind(bindings)
                     var result: [Int64] = []
                     result.reserveCapacity(limit)
-                    while let row = try stmt.failableNext() {
-                        if let id = self.bindingToInt64(row[0]) {
-                            result.append(id)
+                    let prepared = SearchQueryMatcher.PreparedTerm(term)
+                    while result.count < limit, let row = try stmt.failableNext() {
+                        if verifyFormat, let type = row[1] as? String, type == SearchQuery.fileURLPasteboardType {
+                            // A LIKE hit can be OCR rather than the actual extension.
+                            let candidate = SearchCandidate(title: "", text: row[2] as? String ?? "",
+                                                            appName: "", pasteboardType: type)
+                            guard SearchQueryMatcher.satisfiesAllInferredFacets([prepared], against: candidate) else { continue }
                         }
+                        if let id = self.bindingToInt64(row[0]) { result.append(id) }
                     }
                     return result
                 } ?? []

@@ -143,6 +143,9 @@ enum SearchRuleParser {
                 if !parsedFilters.isEmpty {
                     filters.merge(with: parsedFilters)
                     i = endIndex
+                    if keywordChars.last?.isWhitespace == true {
+                        while i < chars.count, chars[i].isWhitespace { i += 1 }
+                    }
                     continue
                 }
             }
@@ -163,7 +166,11 @@ enum SearchRuleParser {
         // A whole regex may contain unescaped path separators. A leading slash rule,
         // however, can be followed by a separate regex (e.g. `/app:Finder /foo/`).
         if chars.count - start > 2, chars.last == "/",
-           matchPrefix(at: start + 1, in: chars, requiresBoundary: false) == nil {
+           let prefix = matchPrefix(at: start + 1, in: chars, requiresBoundary: false) {
+            var value = start + 1 + prefix.length
+            while value < chars.count, chars[value].isWhitespace { value += 1 }
+            if value < chars.count, chars[value] == "/" { return chars.count }
+        } else if chars.count - start > 2, chars.last == "/" {
             return chars.count
         }
 

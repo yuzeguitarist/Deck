@@ -271,9 +271,10 @@ nonisolated extension SearchQueryMatcher {
     static func isFoldableUnicodeLeadByte(_ byte: UInt8, includeKana: Bool) -> Bool {
         // 0xC2..0xDF: 2-byte UTF-8 (Latin-1/Ext-A/B, Combining Diacritics, Greek, Cyrillic, ...)
         // 0xE1: Latin Extended Additional (Vietnamese, etc.) & Greek Extended
+        // 0xE2: Letterlike symbols, including the Kelvin and Angstrom signs
         // 0xEF: Fullwidth/Halfwidth ASCII & presentation ligatures
         // 0xE3 (needle-only): Japanese Hiragana/Katakana dakuten folding
-        (byte >= 0xC2 && byte <= 0xDF) || byte == 0xE1 || byte == 0xEF || (includeKana && byte == 0xE3)
+        (byte >= 0xC2 && byte <= 0xDF) || byte == 0xE1 || byte == 0xE2 || byte == 0xEF || (includeKana && byte == 0xE3)
     }
 
     @inline(__always)

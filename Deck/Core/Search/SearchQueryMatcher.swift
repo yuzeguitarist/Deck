@@ -269,7 +269,6 @@ nonisolated enum SearchQueryMatcher {
                 // extraText is the full body for ordinary items and excludes paths for file URLs.
                 guard fileParts.fileNames.contains(where: matchesPhrase) || matchesPhrase(fileParts.extraText) ||
                       matchesPhrase(candidate.title) || matchesPhrase(candidate.appName) else { return nil }
-                return SearchMatchScore(tier: 1, totalScore: 0)
             }
             guard let fuzzy = fuzzyTermScore(
                 for: term,
@@ -437,6 +436,9 @@ nonisolated enum SearchQueryMatcher {
                 asciiTable: prepared.phraseASCIITable,
                 in: candidate.text
             )
+            if match != .noMatch, prepared.filenameConstraint != nil,
+               candidate.pasteboardType == SearchQuery.fileURLPasteboardType,
+               !foldedFileTextContains(prepared.phrase, in: candidate.text) { return best }
             switch match {
             case .exact: record(94)
             case .prefix, .boundary: record(70)

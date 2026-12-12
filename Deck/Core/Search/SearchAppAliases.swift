@@ -212,6 +212,10 @@ nonisolated enum SearchAppAliases {
         )
     ]
 
+    static let multiWordAliases: [[String]] = groups.flatMap(\.queryAliases)
+        .filter { $0.contains(" ") }
+        .map { $0.split(separator: " ").map(String.init) }
+
     private static let queryAliasIndex: [String: [Int]] = {
         var index: [String: [Int]] = [:]
         for (groupIdx, group) in groups.enumerated() {

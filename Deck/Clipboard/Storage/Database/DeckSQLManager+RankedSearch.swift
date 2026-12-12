@@ -6,6 +6,43 @@ import CryptoKit
 import os.lock
 
 extension DeckSQLManager {
+    /// Only eligible rows consume the ranking window. SQL cannot check encrypted
+    /// application names or file extensions, so resume from the last unfiltered row.
+    nonisolated func semanticWindow(
+        filter: SQLite.Expression<Bool>?, limit: Int, securityMode: Bool,
+        appFilter: SearchRuleFilters.AppFilter?, inferredFacets: [SearchQueryTerm] = [],
+        isCurrent: @Sendable () -> Bool
+    ) async -> ([Int64: Row], [SemanticSearchService.RankCandidate]) {
+        let needsPaging = appFilter != nil || inferredFacets.contains {
+            !$0.facetHints.pasteboardTypes.isEmpty || !$0.facetHints.fileExtensions.isEmpty
+        }
+        let pageSize = needsPaging ? min(500, max(64, limit)) : limit
+        var rowsByID: [Int64: Row] = [:]
+        var candidates: [SemanticSearchService.RankCandidate] = []
+        var cursor: RowCursor?
+        repeat {
+            guard !Task.isCancelled, isCurrent() else { return ([:], []) }
+            let page = await fetchListPage(filter: filter, limit: pageSize, cursor: cursor)
+            guard !page.isEmpty else { break }
+            let rows = if let appFilter { await EncryptedSearchCache.filterByApp(page, matching: appFilter) } else { page }
+            let eligible = await prepareSemanticCandidates(
+                in: rows, securityMode: securityMode, inferredFacets: inferredFacets, isCurrent: isCurrent
+            )
+            guard !Task.isCancelled, isCurrent() else { return ([:], []) }
+            let batch = Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (Int64, Row)? in
+                (try? row.get(Col.id)).map { ($0, row) }
+            })
+            for candidate in eligible where rowsByID[candidate.id] == nil {
+                rowsByID[candidate.id] = batch[candidate.id]
+                candidates.append(candidate)
+                if candidates.count == limit { break }
+            }
+            guard needsPaging, page.count == pageSize else { break }
+            cursor = self.cursor(from: page.last)
+        } while candidates.count < limit && cursor != nil
+        return (rowsByID, candidates)
+    }
+
     @concurrent
     nonisolated func prepareSemanticCandidates(
         in rows: [Row], securityMode: Bool,

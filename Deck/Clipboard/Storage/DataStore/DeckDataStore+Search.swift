@@ -44,24 +44,32 @@ extension DeckDataStore {
                 }
             }
 
-            let needsInMemoryRuleFiltering = ruleFilters.requiresInMemoryFiltering ||
-                (DeckUserDefaults.securityModeEnabled && (!ruleFilters.appNames.isEmpty || !ruleFilters.appNamesExclude.isEmpty))
-            let scanLimit = needsInMemoryRuleFiltering
+            let scope = sqlManager.encryptedSearchScope
+            let appFilter = scope == nil ? nil : ruleFilters.appFilter
+            let scanLimit = ruleFilters.requiresInMemoryFiltering
                 ? max(Const.pageSize * 200, safeLimit * 80)
                 : max(Const.pageSize, min(safeLimit * 2, safeLimit + 100))
 
-            let rows = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: cursor)
-            var results = await mapRowsToItems(rows)
-            await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: results)
-            if !ruleFilters.isEmpty {
-                results = ruleFilters.apply(to: results)
-            }
+            var nextCursor = cursor
+            var results: [ClipboardItem] = []
+            var hasMore = false
+            repeat {
+                guard !Task.isCancelled, scope == sqlManager.encryptedSearchScope else { return nil }
+                let page = await sqlManager.fetchListPage(filter: filter, limit: scanLimit, cursor: nextCursor)
+                nextCursor = sqlManager.cursor(from: page.last)
+                hasMore = page.count == scanLimit && nextCursor != nil
+                let rows = if let appFilter { await EncryptedSearchCache.filterByApp(page, matching: appFilter) } else { page }
+                let items = await mapRowsToItems(rows)
+                await prepareLanguageRuleCacheIfNeeded(ruleFilters, for: items)
+                guard !Task.isCancelled, scope == sqlManager.encryptedSearchScope else { return nil }
+                results += ruleFilters.isEmpty ? items : ruleFilters.apply(to: items)
+            } while appFilter != nil && results.count < safeLimit && hasMore
 
             let usedMode = preferredMode ?? .exact
             return AIClipboardSearchResult(
                 items: Array(results.prefix(safeLimit)),
                 usedMode: usedMode,
-                hasMore: results.count > safeLimit || rows.count >= scanLimit
+                hasMore: results.count > safeLimit || hasMore
             )
         }
 
@@ -442,7 +450,7 @@ extension DeckDataStore {
                 guard sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return nil }
 
                 let remaining = scanLimit - allRows.count
-                let limit = min(batchSize, remaining)
+                let limit = encryptedAppFilter == nil ? min(batchSize, remaining) : batchSize
                 let batchRows = await sqlManager.fetchListPage(
                     filter: allFilter,
                     limit: limit,
@@ -450,7 +458,12 @@ extension DeckDataStore {
                 )
 
                 guard !batchRows.isEmpty else { break }
-                allRows.append(contentsOf: batchRows)
+                if let encryptedAppFilter {
+                    let matched = await EncryptedSearchCache.filterByApp(batchRows, matching: encryptedAppFilter)
+                    allRows.append(contentsOf: matched.prefix(remaining))
+                } else {
+                    allRows.append(contentsOf: batchRows)
+                }
 
                 cursor = sqlManager.cursor(from: batchRows.last)
                 if batchRows.count < limit || cursor == nil { break }

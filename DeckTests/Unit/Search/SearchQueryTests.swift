@@ -180,6 +180,7 @@ struct SearchQueryTests {
         }
         let query = SearchQueryMatcher.PreparedQuery(SearchQuery("image finder a png"))
         for (raw, text) in [
+            ("image finder a png", "/tmp/image finder a png/b9999.png"),
             ("image finder a png", "/tmp/png/a1234.jpg"),
             ("image finder a png", "/tmp/a1234.jpg\n/tmp/b1234.png"),
             ("图片 访达 a png", "/tmp/b9999.png\nb9999.png\nannual report"),
@@ -659,6 +660,7 @@ struct SearchQueryTests {
 
     @Test("UTF-8 folded containment handles ASCII, diacritics, Cyrillic, CJK, and long KMP needles")
     func utf8FoldedContainment() {
+        #expect(SearchQueryMatcher.foldedContains("k", in: "K"))
         #expect(SearchQueryMatcher.foldedContains("cafe", in: "Café Menu"))
         #expect(SearchQueryMatcher.foldedContains("café", in: "Cafe Menu"))
         #expect(SearchQueryMatcher.foldedContains("uber", in: "ÜBER Driver"))
@@ -783,6 +785,10 @@ struct SearchQueryTests {
         // Symmetric query-group comparison for exclusion conflict detection (-app:wechat vs wx).
         #expect(SearchAppAliases.sharesGroup("wechat", "wx"))
         #expect(SearchAppAliases.sharesGroup("finder", "访达"))
+        let spaced = SearchQueryMatcher.PreparedQuery(SearchQuery("vs code struct"))
+        #expect(SearchQueryMatcher.evaluateLiteral(spaced, against: vsCode) != nil)
+        #expect(SearchQueryMatcher.evaluateLiteral(spaced, against: xcode) == nil)
+        #expect(SearchQuery("vs code").terms.map(\.raw) == ["vs code"])
         #expect(SearchAppAliases.sharesGroup("vscode", "visual studio code"))
         #expect(!SearchAppAliases.sharesGroup("vscode", "xcode"))
     }

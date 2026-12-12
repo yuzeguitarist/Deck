@@ -97,6 +97,14 @@ extension MemOptBenchmark {
 
     @MainActor
     static func checkTypedSearchRules(store: DeckDataStore) async throws {
+        let inline = SearchRuleParser.parseUserQuery("dense app:Finder phrase")
+        let path = SearchRuleParser.parseUserQuery("/app: /tmp/report/")
+        let combined = SearchRuleParser.parseUserQuery("/app:Finder /foo/")
+        guard inline.keyword == "dense phrase", !inline.ruleFilters.isEmpty,
+              path.keyword == "/app: /tmp/report/", path.ruleFilters.isEmpty,
+              combined.keyword == "/foo/", !combined.ruleFilters.isEmpty else {
+            throw BenchError("inline app filter or explicit path regex was changed")
+        }
         for raw in ["/type:bogus", "/app:+", "/date:"] {
             let parsed = SearchRuleParser.parseUserQuery(raw)
             guard parsed.keyword == raw, parsed.ruleFilters.isEmpty else {
@@ -342,6 +350,46 @@ extension MemOptBenchmark {
             throw BenchError("\(mode.rawValue) search did not publish \(query.id)")
         }
         return store.items.map(\.uniqueId)
+    }
+
+    @MainActor
+    static func withEncryptedSearchFixtures(
+        _ manager: DeckSQLManager, check: () async throws -> Void
+    ) async throws {
+        if MemOptIsolation.isProtected { return try await check() }
+        guard SecurityService.shared.getOrCreateEncryptionKey() != nil else {
+            throw BenchError("failed to initialize isolated encryption key")
+        }
+        MemOptIsolation.isProtected = true
+        defer { MemOptIsolation.isProtected = false }
+        do {
+            guard await manager.migrateEncryption(encrypt: true) else {
+                throw BenchError("failed to encrypt isolated search fixtures")
+            }
+            try await check()
+        } catch {
+            guard await manager.migrateEncryption(encrypt: false) else {
+                throw BenchError("failed to decrypt isolated search fixtures after: \(error)")
+            }
+            throw error
+        }
+        guard await manager.migrateEncryption(encrypt: false) else {
+            throw BenchError("failed to restore isolated search fixtures")
+        }
+    }
+
+    @MainActor
+    static func verifyEncryptedScope(_ manager: DeckSQLManager) async throws {
+        // More than one page of newer rows from unrelated apps precedes this one.
+        let filter = SearchRuleFilters(appNames: ["CafeApp"])
+        let (_, candidates) = await manager.semanticWindow(
+            filter: nil, limit: 1, securityMode: true, appFilter: filter.appFilter, isCurrent: { true }
+        )
+        let clips = await DeckDataStore.shared.fetchByApp(appName: "CafeApp", limit: 1)
+        guard clips.first?.uniqueId == "f-app-name", candidates.count == 1,
+              candidates.first?.id == clips.first?.id else {
+            throw BenchError("encrypted source app did not scope the semantic window or Shortcuts search")
+        }
     }
 
     @MainActor

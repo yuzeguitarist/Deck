@@ -226,6 +226,16 @@ nonisolated final class EncryptedSearchCache: Sendable {
         return matches
     }
 
+    @concurrent
+    static func filterByApp(_ rows: [Row], matching filter: SearchRuleFilters.AppFilter) async -> [Row] {
+        let key = await SecurityService.loadSearchKey()
+        return rows.filter { row in
+            guard !Task.isCancelled, let raw = try? row.get(Col.appName) else { return false }
+            let name = decoded(raw, from: sealedData(raw), key: key)
+            return filter.matches(appName: name, appPath: (try? row.get(Col.appPath)) ?? "")
+        }
+    }
+
     private static func sealedData(_ raw: String) -> Data? {
         // A combined AES-GCM box has a 12-byte nonce and a 16-byte tag.
         guard raw.utf8.count >= 38, let data = Data(base64Encoded: raw), data.count >= 28 else { return nil }

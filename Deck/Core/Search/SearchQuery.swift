@@ -148,7 +148,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
             return
         }
 
-        let mergedTags = Self.mergeMultiWordTagTokens(rawTokens, tags: tags)
+        let mergedTags = Self.mergeMultiWordTokens(rawTokens, tags: tags)
         let tokenized = Self.splitUnspacedCJKCompoundTokens(
             mergedTags,
             tags: tags,
@@ -247,12 +247,11 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         return result
     }
 
-    /// Merges adjacent unquoted tokens that match a multi-word custom tag name (e.g. `"UI Design"` ->
-    /// `["ui", "design"]`) into one term so both the tag facet and contiguous literal phrase work seamlessly.
-    private static func mergeMultiWordTagTokens(_ tokens: [RawToken], tags: [SearchQueryTag]) -> [RawToken] {
-        guard tokens.count >= 2, !tags.isEmpty else { return tokens }
+    /// Keep adjacent words in a tag or app alias together, e.g. UI Design or VS Code.
+    private static func mergeMultiWordTokens(_ tokens: [RawToken], tags: [SearchQueryTag]) -> [RawToken] {
+        guard tokens.count >= 2 else { return tokens }
 
-        var multiWordTagWords: [[String]] = []
+        var multiWordNames = SearchAppAliases.multiWordAliases
         for tag in tags {
             let words = tag.name
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,12 +259,11 @@ nonisolated struct SearchQuery: Sendable, Equatable {
                 .split(whereSeparator: \.isWhitespace)
                 .map(String.init)
             if words.count >= 2 && words.count <= 4 {
-                multiWordTagWords.append(words)
+                multiWordNames.append(words)
             }
         }
-        guard !multiWordTagWords.isEmpty else { return tokens }
-        // Longest multi-word tag first so specific tags win over shorter prefixes.
-        multiWordTagWords.sort { $0.count > $1.count }
+        // Longest multi-word name first so specific tags win over shorter prefixes.
+        multiWordNames.sort { $0.count > $1.count }
 
         var merged: [RawToken] = []
         merged.reserveCapacity(tokens.count)
@@ -273,7 +271,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         while i < tokens.count {
             if !tokens[i].isQuoted {
                 var matchedLength: Int?
-                for words in multiWordTagWords {
+                for words in multiWordNames {
                     let len = words.count
                     guard i + len <= tokens.count else { continue }
                     var allMatch = true

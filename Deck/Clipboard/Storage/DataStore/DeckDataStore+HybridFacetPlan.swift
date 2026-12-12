@@ -139,6 +139,11 @@ extension DeckDataStore {
                    allowedItemTypes: allowedItemTypes,
                    excludedItemTypes: excludedItemTypes
                ) {
+                // A format can conflict with another inferred type just like an explicit type can.
+                // Keep actual type hints (RTF, for example) more specific than the generic file path.
+                if hints.itemTypes.isEmpty {
+                    effectiveItemTypes.formUnion(["file", "image"])
+                }
                 if !hints.pasteboardTypes.isEmpty {
                     let placeholders = Array(repeating: "?", count: hints.pasteboardTypes.count).joined(separator: ",")
                     termPredicates.append("type IN (\(placeholders))")

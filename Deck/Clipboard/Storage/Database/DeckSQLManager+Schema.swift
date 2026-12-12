@@ -8,7 +8,7 @@ extension DeckSQLManager {
     // Fullwidth punctuation (e.g. ， and ：) doesn't fold to ASCII with our compare
     // options. Including it here would make most Chinese documents fallback candidates.
     nonisolated static let foldedSearchRowsSQL: String = {
-        let pattern = "*[\u{0080}-\u{07ff}\u{1000}-\u{1fff}\u{f000}-\u{ff00}\u{ff61}-\u{ffff}]*"
+        let pattern = "*[\u{0080}-\u{07ff}\u{1000}-\u{1fff}\u{212a}\u{212b}\u{f000}-\u{ff00}\u{ff61}-\u{ffff}]*"
         // Comparing byte and scalar counts avoids a GLOB scan on long ASCII bodies.
         return """
             is_encrypted = 0 AND (
@@ -320,18 +320,13 @@ extension DeckSQLManager {
         }
     }
 
-    nonisolated func createFTS5Table(forceRecreate: Bool = false, preferTrigram: Bool = true) {
+    nonisolated func createFTS5Table(
+        forceRecreate: Bool = false, preferTrigram: Bool = true, respectSecurityMode: Bool = true
+    ) {
         syncOnDBQueue {
-            guard let db = db else { return }
-            let shouldRecreateIndex = forceRecreate || DeckUserDefaults.securityModeEnabled
-            if shouldRecreateIndex {
-                do {
-                    try dropFTS5TableAndTriggers(in: db)
-                } catch {
-                    log.warn("Failed to drop existing FTS5 table/triggers: \(error.localizedDescription)")
-                }
-            }
-
+            guard let db else { return }
+            let skipPlaintext = respectSecurityMode && DeckUserDefaults.securityModeEnabled
+            let shouldRecreateIndex = forceRecreate || skipPlaintext
             let defaultSQL = """
                 CREATE VIRTUAL TABLE IF NOT EXISTS ClipboardHistory_fts USING fts5(
                     search_text,
@@ -353,37 +348,24 @@ extension DeckSQLManager {
                 )
             """
 
-            var createdWithTrigram = false
-            if preferTrigram {
-                do {
-                    try db.run(trigramSQL)
-                    createdWithTrigram = true
-                } catch {
-                    log.warn("FTS5 trigram tokenizer unavailable, falling back to default: \(error.localizedDescription)")
-                    do {
-                        try db.run(defaultSQL)
-                    } catch {
-                        log.error("Failed to create FTS5 table: \(error.localizedDescription)")
-                        return
-                    }
-                }
-            } else {
-                do {
-                    try db.run(defaultSQL)
-                } catch {
-                    log.error("Failed to create FTS5 table: \(error.localizedDescription)")
-                    return
-                }
-            }
-
-            // Create triggers to keep FTS in sync.
-            // - Only index plaintext rows. Security mode searches decrypt in memory,
-            //   so indexing ciphertext is pure write amplification and can leave
-            //   useless terms behind.
-            // - Only rebuild FTS entries when FTS-backed columns actually change.
-            //   Tag / temporary-flag updates must not rewrite the full-text index.
+            // Readers must see the old complete index or the new complete index.
+            // A partially populated trigram index would silently hide literal hits.
             do {
-                try db.transaction {
+                try db.transaction(.immediate) {
+                    if shouldRecreateIndex { try dropFTS5TableAndTriggers(in: db) }
+                    let exists = try db.scalar("""
+                        SELECT 1 FROM sqlite_master WHERE type='table' AND name='ClipboardHistory_fts'
+                        """) != nil
+                    if preferTrigram {
+                        do { try db.run(trigramSQL) }
+                        catch {
+                            log.warn("FTS5 trigram unavailable, falling back to default: \(error.localizedDescription)")
+                            try db.run(defaultSQL)
+                        }
+                    } else {
+                        try db.run(defaultSQL)
+                    }
+                    // Only index plaintext and update FTS when a searchable column changes.
                     try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ai")
                     try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ad")
                     try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
@@ -424,17 +406,19 @@ extension DeckSQLManager {
                         WHERE new.is_encrypted = 0;
                     END
                     """)
+                    if !exists && !skipPlaintext {
+                        try db.run("""
+                            INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
+                            SELECT id, search_text, app_name, custom_title
+                            FROM ClipboardHistory WHERE is_encrypted = 0
+                            """)
+                    }
                 }
             } catch {
-                log.error("Failed to create FTS5 triggers: \(error.localizedDescription)")
+                log.error("Failed to install FTS5 index and triggers: \(error.localizedDescription)")
             }
-
-            ftsUsesTrigram = createdWithTrigram
+            updateFTSTokenizerState()
         }
-
-        updateFTSTokenizerState()
-        let usesTrigram = syncOnDBQueue { ftsUsesTrigram }
-        log.info("FTS5 table and triggers created successfully (trigram=\(usesTrigram))")
     }
 
     func createEmbeddingTable() {
@@ -518,34 +502,9 @@ extension DeckSQLManager {
 
     nonisolated func rebuildFTSIndex(preferTrigram: Bool? = nil, respectSecurityMode: Bool) {
         let shouldPreferTrigram = preferTrigram ?? syncOnDBQueue { ftsUsesTrigram }
-        createFTS5Table(forceRecreate: true, preferTrigram: shouldPreferTrigram)
-
-        guard !respectSecurityMode || !DeckUserDefaults.securityModeEnabled else {
-            invalidateSearchCache()
-            log.info("FTS5 index cleared and rebuild skipped in security mode")
-            return
-        }
-
-        let rebuilt = syncOnDBQueue { () -> Bool in
-            guard let db = self.db else { return false }
-            do {
-                try db.run("""
-                INSERT INTO ClipboardHistory_fts(rowid, search_text, app_name, custom_title)
-                SELECT id, search_text, app_name, custom_title
-                FROM ClipboardHistory
-                WHERE is_encrypted = 0
-                """)
-                return true
-            } catch {
-                log.error("Failed to rebuild FTS5 index: \(error.localizedDescription)")
-                return false
-            }
-        }
-
-        if rebuilt {
-            // Clear the search cache after an FTS rebuild so it matches the index
-            invalidateSearchCache()
-            log.info("FTS5 index rebuilt successfully")
-        }
+        createFTS5Table(
+            forceRecreate: true, preferTrigram: shouldPreferTrigram, respectSecurityMode: respectSecurityMode
+        )
+        invalidateSearchCache()
     }
 }

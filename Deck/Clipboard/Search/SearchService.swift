@@ -638,7 +638,7 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
 
         // 2. Try regex if query looks like a regex pattern
-        if looksLikeRegex(query) {
+        if shouldTryImplicitRegex(SearchQuery(query)) {
             results = regexSearch(query: query, within: items)
             if Task.isCancelled { return [] }
             if !results.isEmpty {
@@ -664,7 +664,7 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
 
         // A filename extension such as ".png" contains a literal dot.
-        if searchQuery.filenameConstraint == nil, !searchQuery.terms.contains(where: \.isQuoted), looksLikeRegex(query) {
+        if shouldTryImplicitRegex(searchQuery) {
             results = regexSearchIds(query: query, within: snapshots)
             if Task.isCancelled { return [] }
             if !results.isEmpty {
@@ -683,7 +683,12 @@ nonisolated final class SearchService: @unchecked Sendable {
     }
 
     /// Check if query looks like a regex pattern
-    nonisolated private func looksLikeRegex(_ query: String) -> Bool {
+    nonisolated private func shouldTryImplicitRegex(_ parsed: SearchQuery) -> Bool {
+        guard !parsed.terms.contains(where: { $0.isQuoted || $0.hasFacetHints }) else { return false }
+        let query = parsed.raw
+        // Let filename matching handle stem wildcards. Explicit /regex/ still works.
+        if query.contains("*."), let ext = query.split(separator: ".").last,
+           ext.allSatisfy({ $0.isLetter || $0.isNumber }) { return false }
         // Check for common regex metacharacters
         let regexIndicators: [Character] = ["*", "+", "?", "^", "$", "[", "]", "(", ")", "{", "}", "|", "\\", "."]
         return query.contains(where: { regexIndicators.contains($0) })

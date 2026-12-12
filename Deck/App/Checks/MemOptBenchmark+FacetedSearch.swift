@@ -851,17 +851,16 @@ extension MemOptBenchmark {
         manager: DeckSQLManager,
         runQuery: (String, SearchMode, [String]?, Int) async -> [String]
     ) async throws {
-        let previousProtected = MemOptIsolation.isProtected
-        defer { MemOptIsolation.isProtected = previousProtected }
-
-        guard SecurityService.shared.getOrCreateEncryptionKey() != nil else {
-            throw BenchError("failed to initialize isolated encryption key for Security Mode hybrid check")
+        try await withEncryptedSearchFixtures(manager) {
+            try await verifyEncryptedScope(manager)
+            try await verifyEncryptedRanking(runQuery: runQuery)
         }
-        MemOptIsolation.isProtected = true
-        guard await manager.migrateEncryption(encrypt: true) else {
-            throw BenchError("failed to encrypt database for Security Mode hybrid check")
-        }
+    }
 
+    @MainActor
+    private static func verifyEncryptedRanking(
+        runQuery: (String, SearchMode, [String]?, Int) async -> [String]
+    ) async throws {
         try await checkHybridConstraints(runQuery: runQuery)
 
         try await checkDenseFilenameRanking(runQuery: runQuery)
