@@ -29,9 +29,25 @@ final class SemanticSearchService: @unchecked Sendable {
         init() { let c = NSCache<NSString, EmbeddingBox>(); c.countLimit = 400; self.cache = c }
     }
     private nonisolated let cacheBox = CacheBox()
-    private nonisolated let minQueryLength = 2, minScore = 0.08, minScoreMediumQuery = 0.12, minScoreShortQuery = 0.18
-    private nonisolated let shortQueryLength = 2, mediumQueryLength = 4, matrixBlockSize = 256, maxWordEmbeddingTokens = 32
-    private nonisolated(unsafe) var englishEmbedding: NLEmbedding?, chineseEmbedding: NLEmbedding?, chineseWordEmbedding: NLEmbedding?
+
+    private nonisolated let minQueryLength = 2
+    private nonisolated let minScore = 0.08
+    private nonisolated let minScoreMediumQuery = 0.12
+    private nonisolated let minScoreShortQuery = 0.18
+    /// Stricter cosine floor for inferred-facet pre-filtered vector searches.
+    /// In narrow subsets (e.g. Finder items only), unrelated paths/filenames routinely score
+    /// 0.20–0.38 in 512D sentence space; requiring >= 0.39 keeps genuine semantic matches while
+    /// letting prose queries (e.g. "finder crash log") cleanly trigger full-query fallback.
+    nonisolated static let inferredFacetMinScore = 0.39
+    nonisolated static let inferredFacetMaxDistance = sqrt(2.0 * (1.0 - inferredFacetMinScore))
+    private nonisolated let shortQueryLength = 2
+    private nonisolated let mediumQueryLength = 4
+    private nonisolated let matrixBlockSize = 256
+    private nonisolated let maxWordEmbeddingTokens = 32
+
+    private nonisolated(unsafe) var englishEmbedding: NLEmbedding?
+    private nonisolated(unsafe) var chineseEmbedding: NLEmbedding?
+    private nonisolated(unsafe) var chineseWordEmbedding: NLEmbedding?
     private nonisolated let embeddingLock = NSRecursiveLock()
     private nonisolated(unsafe) var modelGeneration: UInt64 = 0 // Protected by embeddingLock.
     private nonisolated(unsafe) var loggedEmbeddingKeys = Set<String>()
@@ -92,7 +108,11 @@ final class SemanticSearchService: @unchecked Sendable {
 
     @concurrent
     nonisolated func rank(
-        normalizedQuery: String, queryVector: [Float], candidates: [RankCandidate], limit: Int,
+        normalizedQuery: String,
+        queryVector: [Float],
+        candidates: [RankCandidate],
+        limit: Int,
+        minScoreOverride: Double? = nil,
         loadEmbeddings: @Sendable ([Int64: String]) async -> [Int64: [Float]],
         isCurrent: @Sendable () -> Bool, storeEmbedding: @Sendable (Int64, String, [Float]) -> Void
     ) async -> [Int64] {
@@ -100,10 +120,15 @@ final class SemanticSearchService: @unchecked Sendable {
         guard canContinue(), normalizedQuery.count >= minQueryLength else { return [] }
         let queryNorm = vectorNorm(queryVector)
         guard queryNorm > 0 else { return [] }
-        cancelEmbeddingRelease(); defer { scheduleEmbeddingRelease() }
-        let queryStrategy = embeddingStrategy(for: normalizedQuery), scoreThreshold = minimumScore(for: normalizedQuery)
-        var prepared: [(candidate: RankCandidate, textHash: String)] = []; prepared.reserveCapacity(candidates.count)
-        var expectedHashes: [Int64: String] = [:]; expectedHashes.reserveCapacity(candidates.count)
+        cancelEmbeddingRelease()
+        defer { scheduleEmbeddingRelease() }
+
+        let queryStrategy = embeddingStrategy(for: normalizedQuery)
+        let scoreThreshold = max(minimumScore(for: normalizedQuery), minScoreOverride ?? -1.0)
+        var prepared: [(candidate: RankCandidate, textHash: String)] = []
+        prepared.reserveCapacity(candidates.count)
+        var expectedHashes: [Int64: String] = [:]
+        expectedHashes.reserveCapacity(candidates.count)
         for candidate in candidates {
             guard canContinue() else { return [] }
             guard !candidate.normalizedText.isEmpty, embeddingStrategy(for: candidate.normalizedText) == queryStrategy else { continue }
@@ -906,36 +931,6 @@ final class SemanticSearchService: @unchecked Sendable {
         let fallbackLimit = max(queryKey.count * 8, queryKey.count + 128)
         guard text.index(text.startIndex, offsetBy: fallbackLimit + 1, limitedBy: text.endIndex) == nil else { return false }
         return lexicalKey(text).contains(queryKey)
-    }
-
-    @inline(__always)
-    private nonisolated static func fusedDotAndNormSquared(_ a: [Float], _ b: [Float], count: Int) -> (dot: Float, normSq: Float) {
-        a.withUnsafeBufferPointer { aBuf in
-            b.withUnsafeBufferPointer { bBuf in
-                guard let pa = aBuf.baseAddress, let pb = bBuf.baseAddress else { return (0, 0) }
-                let ra = UnsafeRawPointer(pa), rb = UnsafeRawPointer(pb)
-                var d0 = SIMD4<Float>.zero, d1 = SIMD4<Float>.zero, d2 = SIMD4<Float>.zero, d3 = SIMD4<Float>.zero
-                var n0 = SIMD4<Float>.zero, n1 = SIMD4<Float>.zero, n2 = SIMD4<Float>.zero, n3 = SIMD4<Float>.zero
-                var i = 0
-                let n16 = count & ~15
-                while i < n16 {
-                    let o = i &* 4
-                    let a0 = ra.loadUnaligned(fromByteOffset: o, as: SIMD4<Float>.self), b0 = rb.loadUnaligned(fromByteOffset: o, as: SIMD4<Float>.self)
-                    d0.addProduct(a0, b0); n0.addProduct(a0, a0)
-                    let a1 = ra.loadUnaligned(fromByteOffset: o &+ 16, as: SIMD4<Float>.self), b1 = rb.loadUnaligned(fromByteOffset: o &+ 16, as: SIMD4<Float>.self)
-                    d1.addProduct(a1, b1); n1.addProduct(a1, a1)
-                    let a2 = ra.loadUnaligned(fromByteOffset: o &+ 32, as: SIMD4<Float>.self), b2 = rb.loadUnaligned(fromByteOffset: o &+ 32, as: SIMD4<Float>.self)
-                    d2.addProduct(a2, b2); n2.addProduct(a2, a2)
-                    let a3 = ra.loadUnaligned(fromByteOffset: o &+ 48, as: SIMD4<Float>.self), b3 = rb.loadUnaligned(fromByteOffset: o &+ 48, as: SIMD4<Float>.self)
-                    d3.addProduct(a3, b3); n3.addProduct(a3, a3)
-                    i &+= 16
-                }
-                let ds = (d0 + d1) + (d2 + d3), ns = (n0 + n1) + (n2 + n3)
-                var dot = (ds[0] + ds[1]) + (ds[2] + ds[3]), normSq = (ns[0] + ns[1]) + (ns[2] + ns[3])
-                while i < count { let va = pa[i]; dot += va * pb[i]; normSq += va * va; i &+= 1 }
-                return (dot, normSq)
-            }
-        }
     }
 
     private nonisolated func scheduleEmbeddingRelease() {

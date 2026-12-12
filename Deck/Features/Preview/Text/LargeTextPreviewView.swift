@@ -25,7 +25,7 @@ struct LargeTextPreviewView: View {
     }
 
     private var regexPattern: String? {
-        let trimmed = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = vm.searchKeyword
         guard !trimmed.isEmpty else { return nil }
 
         let isExplicitRegex = trimmed.hasPrefix("/") && trimmed.hasSuffix("/") && trimmed.count > 2
@@ -122,24 +122,53 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
     let textInset: NSSize
     let scrollContentInsets: NSEdgeInsets
 
+    private static let maxEagerLayoutCharacterCount = 120_000
+    private static let maxLazyDocumentHeight: CGFloat = 200_000
+
+    final class TrackingClipView: NSClipView {
+        var onGeometryChange: (() -> Void)?
+
+        override func setFrameSize(_ newSize: NSSize) {
+            let oldSize = frame.size
+            super.setFrameSize(newSize)
+            if abs(oldSize.width - newSize.width) > 0.5 || abs(oldSize.height - newSize.height) > 0.5 {
+                onGeometryChange?()
+            }
+        }
+
+        override func setBoundsSize(_ newSize: NSSize) {
+            let oldSize = bounds.size
+            super.setBoundsSize(newSize)
+            if abs(oldSize.width - newSize.width) > 0.5 || abs(oldSize.height - newSize.height) > 0.5 {
+                onGeometryChange?()
+            }
+        }
+    }
+
     final class Coordinator {
-        weak var documentView: ZeroAGXTextDocumentView?
-        var observers: [NSObjectProtocol] = []
+        var textView: NSTextView?
         var lastText: String = ""
         var lastPattern: String?
         var lastColorKey: String = ""
         var version: UInt64 = 0
         var highlightWorkItem: DispatchWorkItem?
+        var lastViewportWidth: CGFloat = 0
+        var lastViewportHeight: CGFloat = 0
         var lastTextInset: NSSize = .zero
         var lastScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+        var desiredScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+        var isApplyingScrollableLayout = false
+        var hasPendingGeometryLayout = false
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> ZeroAGXTextScrollView {
-        let scrollView = ZeroAGXTextScrollView()
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        let clipView = TrackingClipView()
+        scrollView.contentView = clipView
         scrollView.drawsBackground = false
         scrollView.backgroundColor = .clear
         scrollView.hasVerticalScroller = true
@@ -150,52 +179,79 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         scrollView.contentInsets = scrollContentInsets
         scrollView.wantsLayer = true
         scrollView.layer?.backgroundColor = NSColor.clear.cgColor
-        scrollView.contentView.wantsLayer = true
-        scrollView.contentView.layer?.backgroundColor = NSColor.clear.cgColor
+        clipView.wantsLayer = true
+        clipView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let docView = ZeroAGXTextDocumentView(frame: .zero)
-        docView.wrapsLines = true
-        docView.textInset = textInset
-        scrollView.documentView = docView
+        let textView = NSTextView()
+        textView.drawsBackground = false
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = []
+        textView.textContainerInset = textInset
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.heightTracksTextView = false
+        textView.font = font
+        textView.textColor = NSColor.textColor
+        textView.layoutManager?.allowsNonContiguousLayout = true
+        // Allow Cmd+F; important because long text is not truncated.
+        textView.usesFindBar = true
+        Self.disableAutomaticTextChecking(for: textView)
+
+        scrollView.documentView = textView
         scrollView.verticalScroller?.controlSize = .small
-
+        context.coordinator.textView = textView
+        context.coordinator.desiredScrollContentInsets = scrollContentInsets
         let coordinator = context.coordinator
-        coordinator.documentView = docView
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        scrollView.contentView.postsFrameChangedNotifications = true
-        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
-            coordinator.observers.append(NotificationCenter.default.addObserver(
-                forName: name,
-                object: scrollView.contentView,
-                queue: .main
-            ) { [weak docView] _ in
-                MainActor.assumeIsolated {
-                    docView?.viewportDidChange()
+        clipView.onGeometryChange = { [weak coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            guard !coordinator.isApplyingScrollableLayout, !coordinator.hasPendingGeometryLayout else { return }
+            coordinator.hasPendingGeometryLayout = true
+            DispatchQueue.main.async {
+                coordinator.hasPendingGeometryLayout = false
+                guard coordinator.textView === textView else { return }
+                if let scrollView = textView.enclosingScrollView {
+                    Self.applyScrollContentInsetsIfNeeded(coordinator.desiredScrollContentInsets, to: scrollView)
                 }
-            })
+                Self.prewarmScrollableLayout(for: textView, coordinator: coordinator)
+            }
         }
+
         return scrollView
     }
 
-    func updateNSView(_ nsView: ZeroAGXTextScrollView, context: Context) {
-        guard let docView = context.coordinator.documentView else { return }
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        guard let textView = context.coordinator.textView else { return }
 
-        if context.coordinator.lastTextInset != textInset {
-            context.coordinator.lastTextInset = textInset
-            docView.textInset = textInset
-        }
-        if !Self.edgeInsetsEqual(context.coordinator.lastScrollContentInsets, scrollContentInsets) {
-            context.coordinator.lastScrollContentInsets = scrollContentInsets
-            nsView.contentInsets = scrollContentInsets
-            docView.updateDocumentGeometry()
-        }
+        context.coordinator.desiredScrollContentInsets = scrollContentInsets
+
+        textView.textContainerInset = textInset
+        Self.applyScrollContentInsetsIfNeeded(scrollContentInsets, to: nsView)
+
+        let viewportWidth = max(nsView.contentView.bounds.width, 1)
+        let viewportHeight = max(nsView.contentView.bounds.height, 1)
+        let viewportChanged = abs(context.coordinator.lastViewportWidth - viewportWidth) > 0.5
+        let viewportHeightChanged = abs(context.coordinator.lastViewportHeight - viewportHeight) > 0.5
+        let insetChanged = context.coordinator.lastTextInset != textInset
+        let scrollInsetChanged = !Self.edgeInsetsEqual(context.coordinator.lastScrollContentInsets, scrollContentInsets)
 
         let colorKey = highlightColorKey(highlightColor)
         let textChanged = context.coordinator.lastText != text
         let patternChanged = context.coordinator.lastPattern != highlightPattern
         let colorChanged = context.coordinator.lastColorKey != colorKey
-        guard textChanged || patternChanged || colorChanged else {
-            docView.viewportDidChange()
+        let needsUpdate = textChanged || patternChanged || colorChanged
+
+        guard needsUpdate || viewportChanged || viewportHeightChanged || insetChanged || scrollInsetChanged else { return }
+
+        context.coordinator.lastViewportWidth = viewportWidth
+        context.coordinator.lastViewportHeight = viewportHeight
+        context.coordinator.lastTextInset = textInset
+        context.coordinator.lastScrollContentInsets = scrollContentInsets
+
+        if !needsUpdate {
+            Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
             return
         }
 
@@ -204,15 +260,13 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         context.coordinator.version &+= 1
         let version = context.coordinator.version
 
-        if textChanged {
-            let baseAttrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: NSColor.textColor,
-            ]
-            docView.setAttributedText(NSAttributedString(string: text, attributes: baseAttrs))
-        } else {
-            docView.setBackgroundHighlights([], color: highlightColor)
-        }
+        // Always set base string first (fast path, no heavy regex on main).
+        let baseAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.textColor
+        ]
+        textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: baseAttrs))
+        Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
 
         context.coordinator.lastText = text
         context.coordinator.lastPattern = highlightPattern
@@ -223,9 +277,10 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
             return
         }
 
+        // Highlight work off-main (cap scan + match count for performance).
         let maxScanUTF16 = 400_000
         let maxMatches = 800
-        let fullLength = docView.textContentStorage.textStorage?.length ?? 0
+        let fullLength = textView.textStorage?.length ?? 0
         let searchRange = NSRange(location: 0, length: min(fullLength, maxScanUTF16))
         let highlight = highlightColor
 
@@ -236,7 +291,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
             maxMatches: maxMatches,
             highlight: highlight,
             coordinator: context.coordinator,
-            docView: docView,
+            textView: textView,
             version: version
         )
         context.coordinator.highlightWorkItem = workItem
@@ -250,7 +305,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         maxMatches: Int,
         highlight: NSColor,
         coordinator: Coordinator,
-        docView: ZeroAGXTextDocumentView,
+        textView: NSTextView,
         version: UInt64
     ) -> DispatchWorkItem {
         DispatchWorkItem {
@@ -269,16 +324,81 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
 
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard coordinator.documentView === docView,
-                          coordinator.version == version,
-                          !ranges.isEmpty else { return }
-                    docView.setBackgroundHighlights(ranges, color: highlight)
+                    guard coordinator.textView === textView else { return }
+                    guard coordinator.version == version else { return }
+                    guard let storage = textView.textStorage, !ranges.isEmpty else { return }
+
+                    storage.beginEditing()
+                    for range in ranges {
+                        storage.addAttribute(.backgroundColor, value: highlight, range: range)
+                    }
+                    storage.endEditing()
+
                     if let first {
-                        docView.scrollToUTF16Range(first)
+                        textView.scrollRangeToVisible(first)
                     }
                 }
             }
         }
+    }
+
+    private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator? = nil) {
+        guard coordinator?.isApplyingScrollableLayout != true else { return }
+        guard let scrollView = textView.enclosingScrollView,
+              let container = textView.textContainer,
+              let layoutManager = textView.layoutManager else { return }
+
+        coordinator?.isApplyingScrollableLayout = true
+        defer {
+            coordinator?.isApplyingScrollableLayout = false
+        }
+
+        let viewportSize = scrollView.contentView.bounds.size
+        let contentInsets = scrollView.contentInsets
+        let targetWidth = max(viewportSize.width, 1)
+        let provisionalHeight = max(textView.frame.height, viewportSize.height, 1)
+        if abs(textView.frame.width - targetWidth) > 0.5 || abs(textView.frame.height - provisionalHeight) > 0.5 {
+            textView.setFrameSize(NSSize(width: targetWidth, height: provisionalHeight))
+        }
+
+        let textLength = textView.textStorage?.length ?? 0
+        guard textLength <= Self.maxEagerLayoutCharacterCount else {
+            let lazyHeight = min(max(textView.frame.height, viewportSize.height, 1), Self.maxLazyDocumentHeight)
+            let lazySize = NSSize(width: targetWidth, height: lazyHeight)
+            if abs(textView.frame.width - lazySize.width) > 0.5 || abs(textView.frame.height - lazySize.height) > 0.5 {
+                textView.setFrameSize(lazySize)
+            }
+            return
+        }
+
+        layoutManager.ensureLayout(for: container)
+        let usedRect = layoutManager.usedRect(for: container)
+        let inset = textView.textContainerInset
+        let targetHeight = max(
+            viewportSize.height,
+            ceil(usedRect.height + inset.height * 2 + contentInsets.top + contentInsets.bottom)
+        )
+        let targetSize = NSSize(width: targetWidth, height: targetHeight)
+
+        if abs(textView.frame.width - targetSize.width) > 0.5 || abs(textView.frame.height - targetSize.height) > 0.5 {
+            textView.setFrameSize(targetSize)
+        }
+    }
+
+    private static func disableAutomaticTextChecking(for textView: NSTextView) {
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticDataDetectionEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+    }
+
+    private static func applyScrollContentInsetsIfNeeded(_ desiredInsets: NSEdgeInsets, to scrollView: NSScrollView) {
+        guard !edgeInsetsEqual(scrollView.contentInsets, desiredInsets) else { return }
+        scrollView.contentInsets = desiredInsets
     }
 
     private static func edgeInsetsEqual(_ lhs: NSEdgeInsets, _ rhs: NSEdgeInsets) -> Bool {
@@ -299,16 +419,20 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         )
     }
 
-    static func dismantleNSView(_ nsView: ZeroAGXTextScrollView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
         coordinator.highlightWorkItem?.cancel()
         coordinator.highlightWorkItem = nil
-        coordinator.observers.forEach(NotificationCenter.default.removeObserver)
-        coordinator.observers = []
-        if let docView = coordinator.documentView {
-            docView.releaseTiles()
-            docView.setAttributedText(NSAttributedString(string: ""))
+        coordinator.hasPendingGeometryLayout = false
+        coordinator.isApplyingScrollableLayout = false
+        // Clear textStorage eagerly so large text is released as soon as the view is torn down (NSTextStorage can otherwise retain a lot of memory).
+        if let clipView = nsView.contentView as? TrackingClipView {
+            clipView.onGeometryChange = nil
+        }
+        if let textView = coordinator.textView {
+            textView.delegate = nil
+            textView.textStorage?.setAttributedString(NSAttributedString(string: ""))
         }
         nsView.documentView = nil
-        coordinator.documentView = nil
+        coordinator.textView = nil
     }
 }

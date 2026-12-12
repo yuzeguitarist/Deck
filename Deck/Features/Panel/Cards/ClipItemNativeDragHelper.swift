@@ -15,7 +15,8 @@ enum ClipItemNativeDragHelper {
         case .file:
             return makeFileDraggingItems(for: item, frame: frame)
         case .text, .code, .color, .richText, .url:
-            let text = item.searchText.isEmpty ? item.displayDescription() : item.searchText
+            guard let content = item.completeSearchText else { return [] }
+            let text = content.isEmpty ? item.displayDescription() : content
             let writer = NSPasteboardItem()
             if item.itemType == .richText, let data = item.resolvedData() {
                 writer.setData(data, forType: item.pasteboardType)
@@ -23,7 +24,7 @@ enum ClipItemNativeDragHelper {
             if item.itemType == .url { writer.setString(text, forType: .URL) }
             writer.setString(text, forType: .string)
             // Finder and file-only targets need the same smart export as the SwiftUI cards.
-            if !item.searchText.isEmpty, let file = item.makeTextFile() {
+            if !content.isEmpty, let file = item.makeTextFile() {
                 writer.setString(file.absoluteString, forType: .fileURL)
             }
             return [wrap(writer, frame: frame)]
@@ -36,6 +37,7 @@ enum ClipItemNativeDragHelper {
         }
         let writer = NSPasteboardItem()
         let file = item.makeImageFile()
+        if item.pasteboardType == .fileURL, file == nil { return [] }
         if let file { writer.setString(file.absoluteString, forType: .fileURL) }
         let bytes = item.resolvedData()
         if let bytes, !bytes.isEmpty {

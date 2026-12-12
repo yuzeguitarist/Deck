@@ -30,6 +30,51 @@ struct SearchSnapshot: Sendable {
     let title: String
     let text: String
     let appName: String
+    let appPath: String
+    let itemType: String
+    let pasteboardType: String
+    let tagId: Int
+    let receivedFromLAN: Bool
+
+    nonisolated init(
+        uniqueId: String,
+        rowId: Int64,
+        timestamp: Int64,
+        title: String,
+        text: String,
+        appName: String,
+        appPath: String = "",
+        itemType: String = "",
+        pasteboardType: String = "",
+        tagId: Int = -1,
+        receivedFromLAN: Bool = false
+    ) {
+        self.uniqueId = uniqueId
+        self.rowId = rowId
+        self.timestamp = timestamp
+        self.title = title
+        self.text = text
+        self.appName = appName
+        self.appPath = appPath
+        self.itemType = itemType
+        self.pasteboardType = pasteboardType
+        self.tagId = tagId
+        self.receivedFromLAN = receivedFromLAN
+    }
+
+    nonisolated var candidate: SearchCandidate {
+        SearchCandidate(
+            title: title,
+            text: text,
+            appName: appName,
+            appPath: appPath,
+            itemType: itemType,
+            pasteboardType: pasteboardType,
+            tagId: tagId,
+            receivedFromLAN: receivedFromLAN,
+            timestamp: timestamp
+        )
+    }
 }
 
 // MARK: - Search Service
@@ -136,20 +181,43 @@ nonisolated final class SearchService: @unchecked Sendable {
         query: String,
         within snapshots: [SearchSnapshot],
         mode: SearchMode,
+        tags: [SearchQueryTag] = [],
+        cachePreparedText: Bool = true
+    ) -> [String] {
+        searchUniqueIds(
+            query: SearchQuery(query, tags: tags), within: snapshots, mode: mode, cachePreparedText: cachePreparedText
+        )
+    }
+
+    nonisolated func searchUniqueIds(
+        query searchQuery: SearchQuery,
+        within snapshots: [SearchSnapshot],
+        mode: SearchMode,
         cachePreparedText: Bool = true
     ) -> [String] {
         guard !Task.isCancelled else { return [] }
+        let query = searchQuery.raw
         guard !query.isEmpty else { return snapshots.map { $0.uniqueId } }
 
         switch mode {
         case .exact:
-            return exactSearchIds(query: query, within: snapshots)
+            return exactSearchIds(query: query, searchQuery: searchQuery, within: snapshots)
         case .fuzzy:
-            return fuzzySearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+            return fuzzySearchIds(
+                query: query,
+                searchQuery: searchQuery,
+                within: snapshots,
+                cachePreparedText: cachePreparedText
+            )
         case .regex:
             return regexSearchIds(query: query, within: snapshots)
         case .mixed, .semantic:
-            return mixedSearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+            return mixedSearchIds(
+                query: query,
+                searchQuery: searchQuery,
+                within: snapshots,
+                cachePreparedText: cachePreparedText
+            )
         }
     }
 
@@ -173,23 +241,69 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
     }
 
-    nonisolated private func exactSearchIds(query: String, within snapshots: [SearchSnapshot]) -> [String] {
+    nonisolated private func exactSearchIds(
+        query: String,
+        searchQuery: SearchQuery,
+        within snapshots: [SearchSnapshot]
+    ) -> [String] {
+        if searchQuery.usesFacetedSearch {
+            let prepared = SearchQueryMatcher.PreparedQuery(searchQuery)
+            var scored: [(snapshot: SearchSnapshot, score: SearchMatchScore)] = []
+            scored.reserveCapacity(min(snapshots.count, 64))
+
+            for snapshot in snapshots {
+                if Task.isCancelled { return [] }
+                if let match = SearchQueryMatcher.evaluateLiteral(prepared, against: snapshot.candidate) {
+                    scored.append((snapshot, match))
+                }
+            }
+
+            if Task.isCancelled { return [] }
+            scored.sort { lhs, rhs in
+                if lhs.score.tier != rhs.score.tier {
+                    return lhs.score.tier > rhs.score.tier
+                }
+                // Preserve pure recency order within contiguous exact-phrase / direct single-term hits.
+                if lhs.score.tier < 3 && lhs.score.totalScore != rhs.score.totalScore {
+                    return lhs.score.totalScore > rhs.score.totalScore
+                }
+                return Self.isMoreRecent(lhs.snapshot, than: rhs.snapshot)
+            }
+            return scored.map { $0.snapshot.uniqueId }
+        }
+
         var results: [SearchSnapshot] = []
         results.reserveCapacity(min(snapshots.count, 64))
 
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         let preparedQuery = Self.prepareExactASCIINeedle(query)
+        let allowCompactApp = query.count >= 3 && !query.contains(where: \.isWhitespace)
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
+            let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
             let matches: Bool
             if let preparedQuery {
                 matches = Self.containsExactPrepared(preparedQuery, in: snapshot.title, query: query, options: options)
                     || Self.containsExactPrepared(preparedQuery, in: snapshot.appName, query: query, options: options)
+                    || (!bundleName.isEmpty && Self.containsExactPrepared(preparedQuery, in: bundleName, query: query, options: options))
                     || Self.containsExactPrepared(preparedQuery, in: snapshot.text, query: query, options: options)
+                    || (allowCompactApp && (
+                        (snapshot.appName.contains(where: \.isWhitespace)
+                            && Self.containsExactPrepared(preparedQuery, in: SearchQuery.removingSpaces(snapshot.appName), query: query, options: options))
+                        || (!bundleName.isEmpty && bundleName.contains(where: \.isWhitespace)
+                            && Self.containsExactPrepared(preparedQuery, in: SearchQuery.removingSpaces(bundleName), query: query, options: options))
+                    ))
             } else {
                 matches = Self.containsExactQuery(query, in: snapshot.title, options: options)
                     || Self.containsExactQuery(query, in: snapshot.appName, options: options)
+                    || (!bundleName.isEmpty && Self.containsExactQuery(query, in: bundleName, options: options))
                     || Self.containsExactQuery(query, in: snapshot.text, options: options)
+                    || (allowCompactApp && (
+                        (snapshot.appName.contains(where: \.isWhitespace)
+                            && Self.containsExactQuery(query, in: SearchQuery.removingSpaces(snapshot.appName), options: options))
+                        || (!bundleName.isEmpty && bundleName.contains(where: \.isWhitespace)
+                            && Self.containsExactQuery(query, in: SearchQuery.removingSpaces(bundleName), options: options))
+                    ))
             }
             if matches {
                 results.append(snapshot)
@@ -200,484 +314,6 @@ nonisolated final class SearchService: @unchecked Sendable {
             Self.isMoreRecent(lhs, than: rhs)
         }
         return results.map { $0.uniqueId }
-    }
-
-    private nonisolated struct ExactASCIINeedle {
-        let bytes: [UInt8]
-        let anchor2Offset: Int
-        let first: UInt8
-        let firstMask: UInt8
-        let anchor2: UInt8
-        let anchor2Mask: UInt8
-    }
-
-    @inline(__always)
-    private nonisolated static func lowerASCIIScalar(_ byte: UInt8) -> UInt8 {
-        (byte &- 65) <= 25 ? (byte | 0x20) : byte
-    }
-
-    @inline(__always)
-    private nonisolated static func simdIsByteSearch(_ v: SIMD16<UInt8>) -> SIMDMask<SIMD16<Int8>> {
-        ((v &- SIMD16<UInt8>(repeating: 0x20)) .<= SIMD16<UInt8>(repeating: 0x5E))
-            .| ((v &- SIMD16<UInt8>(repeating: 0x09)) .<= SIMD16<UInt8>(repeating: 0x01))
-    }
-
-    @inline(__always)
-    private nonisolated static func validateByteSearchASCII(_ base: UnsafePointer<UInt8>, count: Int) -> Bool {
-        if count == 0 { return true }
-        if count < 16 {
-            var ok = true
-            for i in 0..<count {
-                if !FuseSearch.isByteSearchCharacter(base[i]) { ok = false; break }
-            }
-            return ok
-        }
-        let raw = UnsafeRawPointer(base)
-        var pos = 0
-        var acc0 = SIMDMask<SIMD16<Int8>>(repeating: true)
-        var acc1 = SIMDMask<SIMD16<Int8>>(repeating: true)
-        var acc2 = SIMDMask<SIMD16<Int8>>(repeating: true)
-        var acc3 = SIMDMask<SIMD16<Int8>>(repeating: true)
-        while pos + 64 <= count {
-            let chunkEnd = min(pos + 4096, count & ~63)
-            while pos < chunkEnd {
-                acc0 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self))
-                acc1 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self))
-                acc2 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self))
-                acc3 .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self))
-                pos &+= 64
-            }
-            if !all((acc0 .& acc1) .& (acc2 .& acc3)) {
-                return false
-            }
-        }
-        var acc = (acc0 .& acc1) .& (acc2 .& acc3)
-        while pos + 16 <= count {
-            acc .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self))
-            pos &+= 16
-        }
-        if pos < count {
-            acc .&= simdIsByteSearch(raw.loadUnaligned(fromByteOffset: count &- 16, as: SIMD16<UInt8>.self))
-        }
-        return all(acc)
-    }
-
-    @inline(__always)
-    private nonisolated static func verifyCandidateInterior(
-        hay: UnsafePointer<UInt8>,
-        pos: Int,
-        needle: UnsafePointer<UInt8>,
-        needleLen: Int
-    ) -> Bool {
-        var k = 1
-        while k < needleLen {
-            if lowerASCIIScalar(hay[pos &+ k]) != needle[k] {
-                return false
-            }
-            k &+= 1
-        }
-        return true
-    }
-
-    @inline(__always)
-    private nonisolated static func checkMatchMaskCandidates(
-        hay: UnsafePointer<UInt8>,
-        basePos: Int,
-        matchMask: SIMDMask<SIMD16<Int8>>,
-        needle: UnsafePointer<UInt8>,
-        needleLen: Int
-    ) -> Bool {
-        #if _endian(little)
-        let bits = unsafeBitCast(matchMask, to: SIMD2<UInt64>.self)
-        var lo = bits[0]
-        while lo != 0 {
-            let lane = lo.trailingZeroBitCount >> 3
-            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
-                return true
-            }
-            lo &= lo &- 1
-            // Clear all remaining bits of this matched 0xFF byte.
-            lo &= ~(UInt64(0xFF) << (lane << 3))
-        }
-        var hi = bits[1]
-        while hi != 0 {
-            let lane = 8 &+ (hi.trailingZeroBitCount >> 3)
-            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
-                return true
-            }
-            hi &= ~(UInt64(0xFF) << ((lane &- 8) << 3))
-        }
-        return false
-        #else
-        for lane in 0..<16 where matchMask[lane] {
-            if verifyCandidateInterior(hay: hay, pos: basePos &+ lane, needle: needle, needleLen: needleLen) {
-                return true
-            }
-        }
-        return false
-        #endif
-    }
-
-    @inline(__always)
-    private nonisolated static func chooseSecondAnchor(
-        _ needle: UnsafePointer<UInt8>,
-        needleLen: Int,
-        first: UInt8
-    ) -> (offset: Int, byte: UInt8, mask: UInt8) {
-        var offset = needleLen &- 1
-        var byte = needle[offset]
-        if byte == first && needleLen > 2 {
-            var k = needleLen &- 2
-            while k >= 1 {
-                if needle[k] != first {
-                    offset = k
-                    byte = needle[k]
-                    break
-                }
-                k &-= 1
-            }
-        }
-        let mask: UInt8 = (byte &- 97) <= 25 ? 0x20 : 0x00
-        return (offset, byte, mask)
-    }
-
-    private nonisolated static func prepareExactASCIINeedle(_ query: String) -> ExactASCIINeedle? {
-        guard let bytes = loweredASCIIBytes(query), !bytes.isEmpty else { return nil }
-        let first = bytes[0]
-        let firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
-        if bytes.count == 1 {
-            return ExactASCIINeedle(
-                bytes: bytes,
-                anchor2Offset: 0,
-                first: first,
-                firstMask: firstMask,
-                anchor2: first,
-                anchor2Mask: firstMask
-            )
-        }
-        let anchor2 = bytes.withUnsafeBufferPointer { buf in
-            chooseSecondAnchor(buf.baseAddress!, needleLen: buf.count, first: first)
-        }
-        return ExactASCIINeedle(
-            bytes: bytes,
-            anchor2Offset: anchor2.offset,
-            first: first,
-            firstMask: firstMask,
-            anchor2: anchor2.byte,
-            anchor2Mask: anchor2.mask
-        )
-    }
-
-    #if DECK_NEON_KERNELS
-    @inline(never)
-    private nonisolated static func asciiCaseInsensitiveContainsSlow(_ query: String, in text: String) -> Bool? {
-        var qCopy = query, tCopy = text
-        return qCopy.withUTF8 { qBuf in
-            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return nil }
-            return tCopy.withUTF8 { hBuf in
-                let rc = deck_exact_ascii_contains_neon(hBuf.baseAddress, hBuf.count, qBase, qBuf.count)
-                return rc < 0 ? nil : (rc != 0)
-            }
-        }
-    }
-    #endif
-
-    nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
-        #if DECK_NEON_KERNELS
-        let fast: Bool?? = query.utf8.withContiguousStorageIfAvailable { qBuf -> Bool?? in
-            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return .some(nil) }
-            return text.utf8.withContiguousStorageIfAvailable { hBuf -> Bool? in
-                let rc = deck_exact_ascii_contains_neon(hBuf.baseAddress, hBuf.count, qBase, qBuf.count)
-                return rc < 0 ? nil : (rc != 0)
-            }
-        } ?? nil
-        return fast ?? asciiCaseInsensitiveContainsSlow(query, in: text)
-        #else
-        func runWithQueryBytes(_ qBuf: UnsafeBufferPointer<UInt8>) -> Bool? {
-            let qLen = qBuf.count
-            guard qLen > 0, let qBase = qBuf.baseAddress else { return nil }
-            return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: qLen) { needleBuf in
-                guard let nBase = needleBuf.baseAddress else { return nil }
-                for i in 0..<qLen {
-                    let b = qBase[i]
-                    guard FuseSearch.isByteSearchCharacter(b) else { return nil }
-                    nBase[i] = lowerASCIIScalar(b)
-                }
-                let first = nBase[0], firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
-                let chosen = qLen == 1 ? (offset: 0, byte: first, mask: firstMask)
-                    : chooseSecondAnchor(nBase, needleLen: qLen, first: first)
-                let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
-                    guard let hBase = hayBuf.baseAddress else { return false }
-                    return asciiContainsBuffer(
-                        needle: nBase, needleLen: qLen, anchor2Offset: chosen.offset,
-                        first: first, firstMask: firstMask, anchor2: chosen.byte, anchor2Mask: chosen.mask,
-                        hay: hBase, hayLen: hayBuf.count
-                    )
-                }
-                if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) { return fast }
-                var copy = text; return copy.withUTF8(runHay)
-            }
-        }
-        if let fast = query.utf8.withContiguousStorageIfAvailable(runWithQueryBytes) { return fast }
-        var qCopy = query; return qCopy.withUTF8(runWithQueryBytes)
-        #endif
-    }
-
-    nonisolated private static func loweredASCIIBytes(_ text: String) -> [UInt8]? {
-        let build: (UnsafeBufferPointer<UInt8>) -> [UInt8]? = { raw in
-            var bytes = [UInt8](repeating: 0, count: raw.count)
-            for i in 0..<raw.count {
-                let b = raw[i]
-                guard FuseSearch.isByteSearchCharacter(b) else { return nil }
-                bytes[i] = lowerASCIIScalar(b)
-            }
-            return bytes
-        }
-        if let fast = text.utf8.withContiguousStorageIfAvailable(build) {
-            return fast
-        }
-        var copy = text
-        return copy.withUTF8(build)
-    }
-
-    private nonisolated static func asciiContainsBuffer(
-        needle: UnsafePointer<UInt8>,
-        needleLen: Int,
-        anchor2Offset: Int,
-        first: UInt8,
-        firstMask: UInt8,
-        anchor2: UInt8,
-        anchor2Mask: UInt8,
-        hay: UnsafePointer<UInt8>,
-        hayLen: Int
-    ) -> Bool? {
-        if hayLen < needleLen {
-            return validateByteSearchASCII(hay, count: hayLen) ? false : nil
-        }
-
-        let v20 = SIMD16<UInt8>(repeating: 0x20)
-        let v5e = SIMD16<UInt8>(repeating: 0x5E)
-        let vf = SIMD16<UInt8>(repeating: first)
-        let vfMask = SIMD16<UInt8>(repeating: firstMask)
-        let rawHay = UnsafeRawPointer(hay)
-
-        if needleLen == 1 {
-            if hayLen < 16 {
-                var ok = true
-                var found = false
-                for i in 0..<hayLen {
-                    let b = hay[i]
-                    if !FuseSearch.isByteSearchCharacter(b) { ok = false }
-                    if (b | firstMask) == first { found = true }
-                }
-                return ok ? found : nil
-            }
-
-            var validAcc = SIMDMask<SIMD16<Int8>>(repeating: true)
-            var pos = 0
-            var found = false
-
-            while pos + 64 <= hayLen {
-                let v0 = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
-                let v1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self)
-                let v2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self)
-                let v3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self)
-
-                let ok01 = ((v0 &- v20) .<= v5e) .& ((v1 &- v20) .<= v5e)
-                let ok23 = ((v2 &- v20) .<= v5e) .& ((v3 &- v20) .<= v5e)
-                validAcc .&= ok01 .& ok23
-
-                let m0 = (v0 | vfMask) .== vf
-                let m1 = (v1 | vfMask) .== vf
-                let m2 = (v2 | vfMask) .== vf
-                let m3 = (v3 | vfMask) .== vf
-                pos &+= 64
-                if any((m0 .| m1) .| (m2 .| m3)) {
-                    found = true
-                    break
-                }
-            }
-
-            if !found {
-                while pos + 16 <= hayLen {
-                    let v = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
-                    validAcc .&= (v &- v20) .<= v5e
-                    pos &+= 16
-                    if any((v | vfMask) .== vf) {
-                        found = true
-                        break
-                    }
-                }
-            }
-
-            if !found && pos < hayLen {
-                let v = rawHay.loadUnaligned(fromByteOffset: hayLen &- 16, as: SIMD16<UInt8>.self)
-                validAcc .&= (v &- v20) .<= v5e
-                pos = hayLen
-                if any((v | vfMask) .== vf) {
-                    found = true
-                }
-            }
-
-            if !all(validAcc) {
-                if !validateByteSearchASCII(hay, count: hayLen) { return nil }
-            } else if pos < hayLen && !validateByteSearchASCII(hay + pos, count: hayLen &- pos) {
-                return nil
-            }
-            return found
-        }
-
-        let scanLimit = hayLen &- needleLen &+ 1
-        if scanLimit < 16 {
-            var found = false
-            for pos in 0..<scanLimit {
-                if (hay[pos] | firstMask) == first &&
-                    (hay[pos &+ anchor2Offset] | anchor2Mask) == anchor2 &&
-                    verifyCandidateInterior(hay: hay, pos: pos, needle: needle, needleLen: needleLen) {
-                    found = true
-                    break
-                }
-            }
-            return validateByteSearchASCII(hay, count: hayLen) ? found : nil
-        }
-
-        let va2 = SIMD16<UInt8>(repeating: anchor2)
-        let va2Mask = SIMD16<UInt8>(repeating: anchor2Mask)
-        var validAcc = SIMDMask<SIMD16<Int8>>(repeating: true)
-        var pos = 0
-        var validatedEnd = 0
-        var found = false
-
-        // 4x16B (64B) unrolled fused printable-ASCII validation + 2-byte masked anchor scan.
-        while pos + 64 <= scanLimit {
-            let v0 = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
-            let v1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16, as: SIMD16<UInt8>.self)
-            let v2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32, as: SIMD16<UInt8>.self)
-            let v3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48, as: SIMD16<UInt8>.self)
-
-            let ok01 = ((v0 &- v20) .<= v5e) .& ((v1 &- v20) .<= v5e)
-            let ok23 = ((v2 &- v20) .<= v5e) .& ((v3 &- v20) .<= v5e)
-            validAcc .&= ok01 .& ok23
-
-            let a0 = rawHay.loadUnaligned(fromByteOffset: pos &+ anchor2Offset, as: SIMD16<UInt8>.self)
-            let a1 = rawHay.loadUnaligned(fromByteOffset: pos &+ 16 &+ anchor2Offset, as: SIMD16<UInt8>.self)
-            let a2 = rawHay.loadUnaligned(fromByteOffset: pos &+ 32 &+ anchor2Offset, as: SIMD16<UInt8>.self)
-            let a3 = rawHay.loadUnaligned(fromByteOffset: pos &+ 48 &+ anchor2Offset, as: SIMD16<UInt8>.self)
-
-            let m0 = ((v0 | vfMask) .== vf) .& ((a0 | va2Mask) .== va2)
-            let m1 = ((v1 | vfMask) .== vf) .& ((a1 | va2Mask) .== va2)
-            let m2 = ((v2 | vfMask) .== vf) .& ((a2 | va2Mask) .== va2)
-            let m3 = ((v3 | vfMask) .== vf) .& ((a3 | va2Mask) .== va2)
-            validatedEnd = pos &+ 64
-
-            if any((m0 .| m1) .| (m2 .| m3)) {
-                if any(m0) && checkMatchMaskCandidates(hay: hay, basePos: pos, matchMask: m0, needle: needle, needleLen: needleLen) {
-                    found = true; break
-                }
-                if any(m1) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 16, matchMask: m1, needle: needle, needleLen: needleLen) {
-                    found = true; break
-                }
-                if any(m2) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 32, matchMask: m2, needle: needle, needleLen: needleLen) {
-                    found = true; break
-                }
-                if any(m3) && checkMatchMaskCandidates(hay: hay, basePos: pos &+ 48, matchMask: m3, needle: needle, needleLen: needleLen) {
-                    found = true; break
-                }
-            }
-            pos &+= 64
-        }
-
-        if !found {
-            while pos + 16 <= scanLimit {
-                let v = rawHay.loadUnaligned(fromByteOffset: pos, as: SIMD16<UInt8>.self)
-                validAcc .&= (v &- v20) .<= v5e
-                let a = rawHay.loadUnaligned(fromByteOffset: pos &+ anchor2Offset, as: SIMD16<UInt8>.self)
-                let m = ((v | vfMask) .== vf) .& ((a | va2Mask) .== va2)
-                validatedEnd = pos &+ 16
-                if any(m) && checkMatchMaskCandidates(hay: hay, basePos: pos, matchMask: m, needle: needle, needleLen: needleLen) {
-                    found = true
-                    break
-                }
-                pos &+= 16
-            }
-        }
-
-        if !found && pos < scanLimit {
-            let tailPos = scanLimit &- 16
-            let v = rawHay.loadUnaligned(fromByteOffset: tailPos, as: SIMD16<UInt8>.self)
-            validAcc .&= (v &- v20) .<= v5e
-            validatedEnd = scanLimit
-            let a = rawHay.loadUnaligned(fromByteOffset: tailPos &+ anchor2Offset, as: SIMD16<UInt8>.self)
-            let m = ((v | vfMask) .== vf) .& ((a | va2Mask) .== va2)
-            if any(m) && checkMatchMaskCandidates(hay: hay, basePos: tailPos, matchMask: m, needle: needle, needleLen: needleLen) {
-                found = true
-            }
-        }
-
-        // Fast overlapping 16B suffix printable check when remaining unvalidated tail is <= 16B.
-        if validatedEnd < hayLen && (hayLen &- validatedEnd) <= 16 && hayLen >= 16 {
-            let vTail = rawHay.loadUnaligned(fromByteOffset: hayLen &- 16, as: SIMD16<UInt8>.self)
-            validAcc .&= (vTail &- v20) .<= v5e
-            validatedEnd = hayLen
-        }
-
-        // Check full suffix even after an early match (trailing combining marks / CRLF -> nil).
-        if !all(validAcc) {
-            if !validateByteSearchASCII(hay, count: hayLen) { return nil }
-        } else if validatedEnd < hayLen {
-            if !validateByteSearchASCII(hay + validatedEnd, count: hayLen &- validatedEnd) { return nil }
-        }
-        return found
-    }
-
-    nonisolated private static func asciiContains(_ needle: ExactASCIINeedle, in text: String) -> Bool? {
-        needle.bytes.withUnsafeBufferPointer { nBuf in
-            guard let nBase = nBuf.baseAddress else { return nil }
-            let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
-                guard let hBase = hayBuf.baseAddress else { return false }
-                #if DECK_NEON_KERNELS
-                let rc = deck_exact_ascii_contains_prepared_neon(hBase, hayBuf.count, nBase, nBuf.count)
-                return rc < 0 ? nil : (rc != 0)
-                #else
-                return asciiContainsBuffer(
-                    needle: nBase,
-                    needleLen: nBuf.count,
-                    anchor2Offset: needle.anchor2Offset,
-                    first: needle.first,
-                    firstMask: needle.firstMask,
-                    anchor2: needle.anchor2,
-                    anchor2Mask: needle.anchor2Mask,
-                    hay: hBase,
-                    hayLen: hayBuf.count
-                )
-                #endif
-            }
-            if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) {
-                return fast
-            }
-            var copy = text
-            return copy.withUTF8(runHay)
-        }
-    }
-
-    nonisolated private static func containsExactPrepared(
-        _ needle: ExactASCIINeedle,
-        in text: String,
-        query: String,
-        options: NSString.CompareOptions
-    ) -> Bool {
-        asciiContains(needle, in: text) ?? containsExactQuery(query, in: text, options: options)
-    }
-
-    nonisolated static func containsExactQueryFallback(_ query: String, in text: String) -> Bool {
-        containsExactQuery(query, in: text, options: [.caseInsensitive, .diacriticInsensitive])
-    }
-
-    nonisolated private static func containsExactQuery(
-        _ query: String, in text: String, options: NSString.CompareOptions
-    ) -> Bool {
-        guard !text.isEmpty else { return false }
-        return (text as NSString).range(of: query, options: options).location != NSNotFound
     }
 
     nonisolated var fuzzyThreshold: Double { fuse.threshold }
@@ -781,9 +417,47 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private func fuzzySearchIds(
         query: String,
+        searchQuery: SearchQuery,
         within snapshots: [SearchSnapshot],
-        cachePreparedText: Bool
+        cachePreparedText: Bool,
+        allowMultipleFuzzyTerms: Bool = true
     ) -> [String] {
+        if searchQuery.usesFacetedSearch {
+            let prepared = SearchQueryMatcher.PreparedQuery(searchQuery)
+            let temporaryCache = cachePreparedText ? nil : Self.makePreparedTextCache()
+            let writeCache = temporaryCache ?? preparedLowercasedTextCache
+            var scored: [(snapshot: SearchSnapshot, score: SearchMatchScore)] = []
+            scored.reserveCapacity(min(snapshots.count, 64))
+
+            for snapshot in snapshots {
+                if Task.isCancelled { return [] }
+                let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
+                let cachedLower = (temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey))?.text
+                if let match = SearchQueryMatcher.evaluateFuzzy(
+                    prepared,
+                    against: snapshot.candidate,
+                    fuse: fuse,
+                    lowercasedText: cachedLower,
+                    allowMultipleFuzzyTerms: allowMultipleFuzzyTerms
+                ) {
+                    if cachedLower == nil && !snapshot.text.isEmpty {
+                        let lowered = fuse.prepareLowercasedText(snapshot.text)
+                        writeCache.setObject(PreparedTextBox(lowered), forKey: nsKey, cost: lowered.utf8.count)
+                    }
+                    scored.append((snapshot, match))
+                }
+            }
+
+            if Task.isCancelled { return [] }
+            scored.sort { lhs, rhs in
+                if lhs.score != rhs.score {
+                    return lhs.score > rhs.score
+                }
+                return Self.isMoreRecent(lhs.snapshot, than: rhs.snapshot)
+            }
+            return scored.map { $0.snapshot.uniqueId }
+        }
+
         var results: [(snapshot: SearchSnapshot, score: Double)] = []
         results.reserveCapacity(min(snapshots.count, 64))
         let pattern = FuseSearch.Pattern(lowercased: fuse.prepareLowercasedText(query))
@@ -799,6 +473,15 @@ nonisolated final class SearchService: @unchecked Sendable {
                 pattern, rawText: snapshot.appName, bestScore: bestScore, cacheKey: nil, cachePreparedText: false
                ) {
                 bestScore = min(bestScore ?? score, score)
+            }
+            let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
+            if bestScore != 0, !bundleName.isEmpty, bundleName != snapshot.appName,
+               let r = fuse.searchLowercased(
+                pattern,
+                in: bundleName.lowercased(),
+                includeRanges: false
+               ) {
+                bestScore = min(bestScore ?? r.score, r.score)
             }
             if bestScore != 0,
                let score = scoreFieldRawOrCached(
@@ -913,7 +596,7 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
 
         // 2. Try regex if query looks like a regex pattern
-        if looksLikeRegex(query) {
+        if shouldTryImplicitRegex(SearchQuery(query)) {
             results = regexSearch(query: query, within: items)
             if Task.isCancelled { return [] }
             if !results.isEmpty {
@@ -928,16 +611,18 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private func mixedSearchIds(
         query: String,
+        searchQuery: SearchQuery,
         within snapshots: [SearchSnapshot],
         cachePreparedText: Bool
     ) -> [String] {
-        var results = exactSearchIds(query: query, within: snapshots)
+        var results = exactSearchIds(query: query, searchQuery: searchQuery, within: snapshots)
         if Task.isCancelled { return [] }
         if !results.isEmpty {
             return results
         }
 
-        if looksLikeRegex(query) {
+        // A filename extension such as ".png" contains a literal dot.
+        if shouldTryImplicitRegex(searchQuery) {
             results = regexSearchIds(query: query, within: snapshots)
             if Task.isCancelled { return [] }
             if !results.isEmpty {
@@ -945,18 +630,33 @@ nonisolated final class SearchService: @unchecked Sendable {
             }
         }
 
-        results = fuzzySearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+        results = fuzzySearchIds(
+            query: query,
+            searchQuery: searchQuery,
+            within: snapshots,
+            cachePreparedText: cachePreparedText,
+            allowMultipleFuzzyTerms: false
+        )
         return results
     }
 
     /// Check if query looks like a regex pattern
+    nonisolated private func shouldTryImplicitRegex(_ parsed: SearchQuery) -> Bool {
+        guard !parsed.terms.contains(where: { $0.isQuoted }) else { return false }
+        let query = parsed.raw
+        // A date or type word can be literal text inside a pattern. A lone dot in
+        // a filename or extension must not turn a facet into a regex wildcard.
+        if parsed.terms.contains(where: { $0.hasFacetHints }),
+           !query.contains(where: { "^$[](){}|\\+?".contains($0) }), !query.contains(".*") { return false }
+        // Let filename matching handle stem wildcards. Explicit /regex/ still works.
+        if query.contains("*."), let ext = query.split(separator: ".").last,
+           ext.allSatisfy({ $0.isLetter || $0.isNumber }) { return false }
+        return Self.looksLikeRegexQuery(query)
+    }
+
     nonisolated static func looksLikeRegexQuery(_ query: String) -> Bool {
         // Check for common regex metacharacters
         let regexIndicators: [Character] = ["*", "+", "?", "^", "$", "[", "]", "(", ")", "{", "}", "|", "\\", "."]
         return query.contains(where: { regexIndicators.contains($0) })
-    }
-
-    nonisolated private func looksLikeRegex(_ query: String) -> Bool {
-        Self.looksLikeRegexQuery(query)
     }
 }

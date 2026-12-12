@@ -43,6 +43,8 @@ static NSString * const DeckPboardProtocolErrorCodeUserInfoKey = @"pboardProtoco
 
 static BOOL DeckPBMsgSendBool(id object, SEL selector) {
     if (!object || !selector) { return NO; }
+    NSMethodSignature *signature = [object methodSignatureForSelector:selector];
+    if (signature.numberOfArguments != 2 || strcmp(signature.methodReturnType, @encode(BOOL)) != 0) return NO;
     return ((BOOL (*)(id, SEL))objc_msgSend)(object, selector);
 }
 
@@ -436,7 +438,8 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                              uuid:(xpc_object_t)uuid
                     configureBody:(void (^ _Nullable)(xpc_object_t message))configureBody
                             error:(NSError **)error {
-    if (!self.pboardConnection) {
+    xpc_connection_t connection = self.pboardConnection;
+    if (!connection) {
         if (error) { *error = DeckPBMakeError(310, @"pboard XPC connection is not available", nil); }
         return nil;
     }
@@ -459,7 +462,20 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     }
 
     DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard send %@", DeckPBXPCDescription(message) ?: messageName);
-    xpc_object_t reply = xpc_connection_send_message_with_reply_sync(self.pboardConnection, message);
+    // A changed protocol may never reply. Bound each private request so the
+    // main thread can keep servicing NSPasteboard. Never wait on pboardQueue
+    // for a reply dispatched to that same queue during resubscription.
+    dispatch_semaphore_t received = dispatch_semaphore_create(0);
+    __block xpc_object_t reply = nil;
+    xpc_connection_send_message_with_reply(connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
+                                           ^(xpc_object_t response) {
+        reply = response;
+        dispatch_semaphore_signal(received);
+    });
+    if (dispatch_semaphore_wait(received, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC)) != 0) {
+        if (error) { *error = DeckPBMakeError(314, [NSString stringWithFormat:@"pboard %@ timed out", messageName], nil); }
+        return nil;
+    }
     if (!reply) {
         if (error) { *error = DeckPBMakeError(311, [NSString stringWithFormat:@"pboard %@ returned nil reply", messageName], nil); }
         DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard reply nil for %@", messageName);
@@ -477,6 +493,10 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         return nil;
     }
 
+    if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+        if (error) { *error = DeckPBMakeError(315, [NSString stringWithFormat:@"unexpected pboard %@ reply type", messageName], nil); }
+        return nil;
+    }
     NSString *replyMessage = DeckPBMessageFromXPCDictionary(reply);
     xpc_object_t errorValue = xpc_dictionary_get_value(reply, "com.apple.pboard.error");
     if (errorValue) {

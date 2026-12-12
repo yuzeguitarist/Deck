@@ -511,11 +511,12 @@ extension DeckSQLManager {
             readerDb = nil
             completedLiteralSearch = nil
             readerPresentationCount = nil
+            readerDistinctApps = nil
             dbPathLock.withLock { snapshotSearchGeneration = nil }
             do {
                 let readConnection = try Connection(dbPath, readonly: true)
                 configureSQLiteConnection(readConnection, role: "reader", readOnly: true)
-                installRegexpFunction(on: readConnection, role: "reader")
+                installSearchFunctions(on: readConnection, role: "reader")
                 readerDb = readConnection
                 dbPathLock.withLock { snapshotSearchGeneration = UUID() }
                 log.debug("Read-only SQLite connection opened")
@@ -537,6 +538,7 @@ extension DeckSQLManager {
             readerDb = nil
             completedLiteralSearch = nil
             readerPresentationCount = nil
+            readerDistinctApps = nil
         }
         // Backup recovery may replace the SQLite file immediately after this.
         // The vector lane only reads and never waits on the writer or reader queues.

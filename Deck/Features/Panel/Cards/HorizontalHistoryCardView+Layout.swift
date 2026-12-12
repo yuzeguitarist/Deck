@@ -547,17 +547,33 @@ extension HorizontalHistoryCardView {
 
     // MARK: - Accessibility
 
-    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityElement() -> Bool {
+        isSlotActive && !isEditingTitle && !isBlurred && !isFading && !isWidthCollapsing
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isAccessibilityElement(), let item, let onTap else { return false }
+        onTap(item)
+        return true
+    }
+
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func isAccessibilitySelected() -> Bool { isSelected }
+    override func isAccessibilitySelected() -> Bool { isAccessibilityElement() && isSelected }
 
     override func accessibilityLabel() -> String? {
-        guard let item else { return nil }
-        return item.displayTitle ?? item.displayDescription()
+        guard isAccessibilityElement(), let item else { return nil }
+        if let title = item.displayTitle { return title }
+        switch item.itemType {
+        case .text, .richText, .code:
+            return String(item.listText.prefix(textPrefixLength))
+        default:
+            return item.displayDescription()
+        }
     }
 
     override func accessibilityValue() -> Any? {
-        selectionNumber.map {
+        guard isAccessibilityElement() else { return nil }
+        return selectionNumber.map {
             String(format: NSLocalizedString("已选第 %lld 项", comment: "VoiceOver: the place of an item among the selected ones"), Int64($0))
         } ?? ""
     }

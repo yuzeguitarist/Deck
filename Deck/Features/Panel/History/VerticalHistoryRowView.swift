@@ -581,6 +581,28 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         return compact
     }
 
+    // MARK: - Accessibility
+
+    override func isAccessibilityElement() -> Bool { currentItem != nil && inlineEditor == nil }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func isAccessibilitySelected() -> Bool { isAccessibilityElement() && isSelected }
+
+    override func accessibilityLabel() -> String? {
+        guard isAccessibilityElement(), let item = currentItem else { return nil }
+        return item.displayTitle ?? primaryText(for: item)
+    }
+
+    override func accessibilityValue() -> Any? {
+        guard isAccessibilityElement(), let number = currentSelectionNumber else { return nil }
+        return String(format: NSLocalizedString("已选第 %lld 项", comment: "VoiceOver: the place of an item among the selected ones"), Int64(number))
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard isAccessibilityElement(), let item = currentItem, let onTap else { return false }
+        onTap(item)
+        return true
+    }
+
     // MARK: - Pointer, Drag & Context Menu
 
     override func mouseDown(with event: NSEvent) {
@@ -594,10 +616,10 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         if hypot(current.x - start.x, current.y - start.y) < 5 { return }
         didStartDrag = true
 
-        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
-        if !DeckViewModel.shared.markedItemIDs.isEmpty { DeckViewModel.shared.markedItemIDs = [] }
         let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: bounds)
         guard !draggingItems.isEmpty else { return }
+        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
+        if !DeckViewModel.shared.markedItemIDs.isEmpty { DeckViewModel.shared.markedItemIDs = [] }
         beginDraggingSession(with: draggingItems, event: event, source: self)
     }
 

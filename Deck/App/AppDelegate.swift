@@ -243,7 +243,7 @@ extension AppDelegate: NSApplicationDelegate {
             installAgentTermHandler()
         }
         ClipboardService.shared.startListening()
-        // While the displays sleep, suspend the event bridge with zero polling until wake.
+        // Keep the public poller running when only the displays are asleep.
         if ProcessRenewal.screensWereAsleep, CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
             ClipboardService.shared.suspendPrivatePasteboardBridgeForSystemTransition(reason: "screen sleep before launch")
         }
@@ -366,7 +366,7 @@ extension AppDelegate: NSApplicationDelegate {
 
     private func logInputMonitoringStartupState() {
         log.info(
-            "InputMonitoringStartup: inputMonitoring=zeroWakeupPush; copyMonitor=fallbackOnly; deckShortcuts=flagsChanged -> temporary keyDown for Deck shortcut chords"
+            "InputMonitoringStartup: inputMonitoring=adaptivePollingWithOptionalPush; copyMonitor=commandModifier; deckShortcuts=flagsChanged -> temporary keyDown for Deck shortcut chords"
         )
     }
 

@@ -272,6 +272,14 @@ enum UniversalClipboardCheck {
         let didPaste = service.paste(clip)
         let time = ProcessInfo.processInfo.systemUptime - start
         expect(didPaste && pasteboard.string(forType: .string) == "A clip of this Mac", "a clip was not pasted over a text of another device")
+        expect(service.lastPastedChangeCount == pasteboard.changeCount, "paste receipt lost its write revision")
+        let revision = pasteboard.clearContents()
+        pasteboard.setString("Deck copy", forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString("Replacement", forType: .string)
+        expect(!service.markPasteboardWrite(startedAt: revision), "a newer copy received Deck's receipt")
+        expect(pasteboard.string(forType: .string) == "Replacement" && pasteboard.data(forType: service.deckPasteboardType) == nil,
+               "a newer copy was modified by Deck")
         expect(time < 0.5, "pasting waited \(time) s for a text of another device")
         try await Task.sleep(for: .milliseconds(300))
     }

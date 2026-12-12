@@ -115,7 +115,7 @@ extension ClipboardService {
             privatePasteboardEventBridge = nil
             privatePasteboardProbeFallbackChanges = 0
             privatePasteboardValidatedAtUptime = nil
-            if !isSystemOrScreenAsleep {
+            if !isSystemAsleep {
                 armFallbackPollingAndCopyMonitor()
             }
             log.warn(
@@ -280,7 +280,7 @@ extension ClipboardService {
 
     @MainActor
     private func restoreAdaptivePollingForPrivatePasteboardProbe(reason: String) {
-        guard !isSystemOrScreenAsleep, !isPaused else { return }
+        guard !isSystemAsleep, !isPaused else { return }
         armFallbackPollingAndCopyMonitor()
         adjustPollInterval(success: true)
         log.info(
@@ -302,7 +302,7 @@ extension ClipboardService {
         privatePasteboardEventDebounceWorkItem?.cancel()
         privatePasteboardEventDebounceWorkItem = nil
 
-        if !isSystemOrScreenAsleep, !isPaused {
+        if !isSystemAsleep, !isPaused {
             restoreAdaptivePollingForPrivatePasteboardProbe(reason: reason)
             log.warn("Private pasteboard event bridge disabled; restored adaptive polling. reason=\(reason)")
             if allowRestart {
@@ -350,7 +350,7 @@ extension ClipboardService {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.suspendPrivatePasteboardBridgeForSystemTransition(reason: "system sleep")
+                    self?.suspendPrivatePasteboardBridgeForSystemTransition(reason: "system sleep", systemSleep: true)
                 }
             }
         )
@@ -361,7 +361,7 @@ extension ClipboardService {
                 queue: .main
             ) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.resumePrivatePasteboardBridgeAfterSystemTransition(reason: "system wake")
+                    self?.resumePrivatePasteboardBridgeAfterSystemTransition(reason: "system wake", systemWake: true)
                 }
             }
         )
@@ -397,8 +397,8 @@ extension ClipboardService {
     }
 
     @MainActor
-    func suspendPrivatePasteboardBridgeForSystemTransition(reason: String) {
-        isSystemOrScreenAsleep = true
+    func suspendPrivatePasteboardBridgeForSystemTransition(reason: String, systemSleep: Bool = false) {
+        if systemSleep { isSystemAsleep = true }
         privatePasteboardRestartTask?.cancel()
         privatePasteboardRestartTask = nil
         privatePasteboardEventDebounceTask?.cancel()
@@ -412,19 +412,23 @@ extension ClipboardService {
         privatePasteboardMissedHealthChecks = 0
         privatePasteboardProbeFallbackChanges = 0
         privatePasteboardValidatedAtUptime = nil
-        // NoPollWhileAsleep: disarm all timers and monitors while display/system sleeps.
-        disarmFallbackPollingAndCopyMonitor()
-        log.info("Private pasteboard event bridge suspended (0-wakeup sleep) for \(reason)")
+        // A sleeping display can still have an awake Mac behind it.
+        if isSystemAsleep {
+            disarmFallbackPollingAndCopyMonitor()
+        } else {
+            restoreAdaptivePollingForPrivatePasteboardProbe(reason: reason)
+        }
+        log.info("Private pasteboard event bridge suspended for \(reason)")
     }
 
     @MainActor
-    private func resumePrivatePasteboardBridgeAfterSystemTransition(reason: String) {
-        isSystemOrScreenAsleep = false
-        guard !isPaused else { return }
+    func resumePrivatePasteboardBridgeAfterSystemTransition(reason: String, systemWake: Bool = false) {
+        if systemWake { isSystemAsleep = false }
+        guard !isSystemAsleep, !isPaused, !isHandedOver else { return }
         privatePasteboardRestartAttempts = 0
         armFallbackPollingAndCopyMonitor()
         startPrivatePasteboardEventBridgeIfPossible()
-        // WakeReconcile (PasteboardXPCZeroWakeup.tla): one-shot check for any change missed during sleep.
+        // WakeReconcile (PasteboardXPCWatchdog.tla): one-shot check for any change missed during sleep.
         Task { @MainActor [weak self] in
             await self?.checkForChangesIfPasteboardChanged()
         }

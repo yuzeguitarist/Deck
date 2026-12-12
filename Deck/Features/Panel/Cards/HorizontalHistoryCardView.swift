@@ -119,7 +119,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
     private var titleField: NSTextField?
-    private var isEditingTitle = false
+    private(set) var isEditingTitle = false
 
     // MARK: - Layer Hierarchy
 
@@ -711,12 +711,12 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     }
 
     private func beginCardDrag(for item: ClipboardItem, with event: NSEvent) {
+        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: cardRect)
+        guard !draggingItems.isEmpty else { return }
         MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
         if !DeckViewModel.shared.markedItemIDs.isEmpty {
             DeckViewModel.shared.markedItemIDs = []
         }
-        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: cardRect)
-        guard !draggingItems.isEmpty else { return }
         beginDraggingSession(with: draggingItems, event: event, source: self)
     }
 

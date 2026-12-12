@@ -9,7 +9,7 @@ extension ClipboardService {
         stopListening()
         guard !isPaused else { return }
 
-        isSystemOrScreenAsleep = false
+        isSystemAsleep = false
         privatePasteboardRestartAttempts = 0
 
         // On every restart of listening, return to the minimum interval so fallback detection is fast.
@@ -24,7 +24,7 @@ extension ClipboardService {
 
     @MainActor
     func armFallbackPollingAndCopyMonitor() {
-        guard !isPaused, !isSystemOrScreenAsleep, !isHandedOver else { return }
+        guard !isPaused, !isSystemAsleep, !isHandedOver else { return }
         if pollTimer == nil {
             let bounds = effectivePollBounds()
             pollInterval = bounds.min
@@ -96,7 +96,7 @@ extension ClipboardService {
         privatePasteboardEventBridge?.stop()
         privatePasteboardEventBridge = nil
         privatePasteboardEventMode = .disabled
-        isSystemOrScreenAsleep = false
+        isSystemAsleep = false
         privatePasteboardLastEventUptime = nil
         privatePasteboardMissedHealthChecks = 0
         privatePasteboardProbeFallbackChanges = 0
@@ -113,7 +113,7 @@ extension ClipboardService {
     /// Opportunistic, zero-background-wakeup check invoked on user-driven edges (e.g. opening the panel).
     @MainActor
     func reconcileOnUserInteractionIfNeeded() {
-        guard !isPaused, !isHandedOver, !isSystemOrScreenAsleep, universalClipboardFetch?.state != .underWay else { return }
+        guard !isPaused, !isHandedOver, !isSystemAsleep, universalClipboardFetch?.state != .underWay else { return }
         guard pasteboard.changeCount != changeCount else { return }
         Task { @MainActor [weak self] in
             await self?.handlePollTimerFired()
@@ -123,7 +123,7 @@ extension ClipboardService {
     @MainActor
     private func handlePollTimerFired() async {
         guard universalClipboardFetch?.state != .underWay else { return }
-        guard pollTimer != nil, !isSystemOrScreenAsleep, !isPaused, !isHandedOver else { return }
+        guard pollTimer != nil, !isSystemAsleep, !isPaused, !isHandedOver else { return }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
             await checkForChanges()
@@ -240,7 +240,7 @@ extension ClipboardService {
     }
     
     func adjustPollInterval(success: Bool) {
-        guard !isSystemOrScreenAsleep, let timer = pollTimer else { return }
+        guard !isSystemAsleep, let timer = pollTimer else { return }
 
         let bounds = effectivePollBounds()
 
@@ -295,7 +295,7 @@ extension ClipboardService {
     }
 
     private func handleCommandModifierChanged(flags: NSEvent.ModifierFlags) {
-        guard pollTimer != nil, !isPaused, !isHandedOver, !isSystemOrScreenAsleep else { return }
+        guard pollTimer != nil, !isPaused, !isHandedOver, !isSystemAsleep else { return }
         if flags.contains(.command) {
             armCopyKeyMonitorWhileCommandIsDown()
             scheduleCopyIntentProbe(intervalsNanoseconds: Self.commandModifierProbeIntervalsNanoseconds)

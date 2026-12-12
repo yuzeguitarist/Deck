@@ -62,7 +62,7 @@ final class ClipboardService: @unchecked Sendable {
     }
 
     var privatePasteboardEventMode: PrivatePasteboardEventMode = .disabled
-    var isSystemOrScreenAsleep = false
+    var isSystemAsleep = false
     var privatePasteboardEventBridge: DeckPrivatePasteboardEventBridge?
     var privatePasteboardEventDebounceTask: Task<Void, Never>?
     var privatePasteboardEventDebounceWorkItem: DispatchWorkItem?

@@ -48,7 +48,8 @@ extension MemOptBenchmark {
         guard service.pollTimer != nil, !connected || service.privatePasteboardEventMode == .probing else {
             throw BenchError("public polling was disabled before a validated event")
         }
-        let text = "Public fallback \(UUID().uuidString)"
+        // Random digit sequences can trigger the sensitive-content filter.
+        let text = "Public fallback note"
         board.clearContents()
         guard board.setString(text, forType: .string) else { throw BenchError("could not write text") }
         try await waitFor("text with silent bridge") { $0.searchText == text }
@@ -60,19 +61,37 @@ extension MemOptBenchmark {
                 throw BenchError("validated connection lost its public watchdog")
             }
         }
-        let file = URL(fileURLWithPath: root).appendingPathComponent("fallback-\(UUID().uuidString).txt")
+        let file = URL(fileURLWithPath: root).appendingPathComponent("fallback-note.txt")
         try Data(text.utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         board.clearContents()
         guard board.writeObjects([file as NSURL]) else { throw BenchError("could not write file URL") }
         try await waitFor("file with stalled bridge") { $0.pasteboardType == .fileURL && $0.searchText.contains(file.lastPathComponent) }
 
+        // A locked display is not system sleep. A running Mac can receive copies.
+        service.suspendPrivatePasteboardBridgeForSystemTransition(reason: "isolated display sleep")
+        guard service.pollTimer != nil, service.privatePasteboardEventBridge == nil else {
+            throw BenchError("display sleep disabled public clipboard capture on an awake Mac")
+        }
+        let behindLock = "Screen off note"
+        board.clearContents()
+        board.setString(behindLock, forType: .string)
+        try await waitFor("copy while display asleep") { $0.searchText == behindLock }
+
+        service.suspendPrivatePasteboardBridgeForSystemTransition(reason: "isolated system sleep", systemSleep: true)
+        service.resumePrivatePasteboardBridgeAfterSystemTransition(reason: "early display wake")
+        guard service.pollTimer == nil else { throw BenchError("a display event rearmed the timer during system sleep") }
+        defaults.set(true, forKey: disabled)
+        let atWake = "Wake note"
+        board.clearContents()
+        board.setString(atWake, forType: .string)
+        service.resumePrivatePasteboardBridgeAfterSystemTransition(reason: "isolated wake", systemWake: true)
+        try await waitFor("copy pending at wake") { $0.searchText == atWake }
         service.pauseRecording()
         guard service.pollTimer == nil else { throw BenchError("pause left listener running") }
-        let paused = "Skipped \(UUID().uuidString)"
+        let paused = "Skipped note"
         board.clearContents()
         board.setString(paused, forType: .string)
-        defaults.set(true, forKey: disabled)
         service.resumeRecording()
         guard service.pollTimer != nil, service.privatePasteboardEventBridge == nil else {
             throw BenchError("resume failed with private events disabled")
@@ -88,7 +107,7 @@ extension MemOptBenchmark {
               board.setData(png, forType: .png) else { throw BenchError("could not write PNG") }
         try await waitFor("image without private API") { $0.itemType == .image }
         let items = await manager.preparePresentationItems(await manager.fetchListPage(limit: 10, cursor: nil)) ?? []
-        guard items.count == 3, !items.contains(where: { $0.searchText == paused }) else {
+        guard items.count == 5, !items.contains(where: { $0.searchText == paused }) else {
             throw BenchError("an item was duplicated or recorded while paused")
         }
         print("MEMOPT_PASTEBOARD_FALLBACK_OK")
@@ -121,6 +140,16 @@ extension MemOptBenchmark {
         }
         guard writers(.fileURL, file.path + "\n" + image.path).count == 2 else {
             throw BenchError("a native multi-file drag lost a file")
+        }
+        let longText = String(repeating: "text ", count: 15_000)
+        let deferred = ClipboardItem(
+            pasteboardType: .string, data: Data(), previewData: nil, timestamp: Int64(Date().timeIntervalSince1970),
+            appPath: "", appName: "", searchText: longText, contentLength: longText.utf8.count
+        )
+        deferred.deferLongSearchText { nil }
+        guard deferred.completeSearchText == nil else { throw BenchError("failed to simulate an unreadable long text") }
+        guard ClipItemNativeDragHelper.makeDraggingItems(for: deferred, frame: NSRect(x: 0, y: 0, width: 120, height: 100)).isEmpty else {
+            throw BenchError("a native drag exported only the prefix of an unreadable long text")
         }
         print("MEMOPT_NATIVE_DRAG_OK")
     }

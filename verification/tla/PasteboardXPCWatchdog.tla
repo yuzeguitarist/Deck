@@ -1,23 +1,21 @@
----------------------- MODULE PasteboardXPCZeroWakeup ----------------------
+---------------------- MODULE PasteboardXPCWatchdog ----------------------
 (***************************************************************************)
 (* Formal model of Deck's push-driven clipboard monitoring architecture:   *)
 (* - DeckPrivatePasteboardEventBridge (com.apple.pasteboard.1 XPC push)    *)
-(* - Zero-wakeup steady state when XPC push is healthy                     *)
-(* - Automatic fallback to periodic polling ONLY when XPC transport fails  *)
-(* - Safe sleep/wake one-shot reconciliation (without re-arming polling!)  *)
+(* - Poll the public pasteboard even if XPC silently drops notifications.  *)
+(* - Reconcile on wake and re-arm the public watchdog.                      *)
 (* - ProcessRenewal hand-over to successor process                         *)
 (*                                                                         *)
 (* Guarantees verified by TLC:                                             *)
 (* Safety:                                                                 *)
 (*   1. NoDuplicateCapture: no clipboard generation recorded twice.        *)
-(*   2. ZeroSpuriousPollingWhenXPCHealthy: no poll timer armed when        *)
-(*      XPC push is healthy and system is awake.                           *)
-(*   3. NoPollWhileAsleep: no poll timer armed during system/screen sleep. *)
+(*   2. WatchdogWhileAwake: a connected transport can be silent.           *)
+(*   3. NoPollWhileAsleep: no poll timer armed during system sleep. *)
 (*   4. NoConcurrentHandOverCapture: old and new processes never record    *)
 (*      concurrently.                                                      *)
 (* Liveness (under weak fairness):                                         *)
-(*   5. EventuallyCapturesLatest: every copied generation is eventually    *)
-(*      recorded across XPC push, failover, sleep/wake, and hand-over.     *)
+(*   5. EventuallyCapturesLatest: settle on the latest generation after    *)
+(*      copying stops. Overwritten intermediate items may be unavailable.   *)
 (***************************************************************************)
 EXTENDS Integers, FiniteSets, TLC
 
@@ -25,12 +23,12 @@ CONSTANTS
     MaxGen,     \* Bound on clipboard generations (e.g. 3)
     MaxSleeps,  \* Bound on sleep/wake cycles (e.g. 1)
     MaxFails,   \* Bound on XPC failure/recovery cycles (e.g. 1)
-    Bug         \* "none", "sleep-rearms-poll", "watchdog-poll",
+    Bug         \* "none", "sleep-rearms-poll", "watchdog-off",
                 \* "no-wake-reconcile", "handover-inflight"
 
 VARIABLES
     systemGen,            \* 0..MaxGen: OS NSPasteboard.changeCount
-    sleeping,             \* BOOLEAN: system or screen asleep
+    sleeping,             \* BOOLEAN: system asleep
     sleepCount,           \* 0..MaxSleeps
     xpcHealthy,           \* BOOLEAN: com.apple.pasteboard.1 push transport healthy
     failCount,            \* 0..MaxFails
@@ -60,7 +58,7 @@ Init ==
     /\ failCount = 0
     /\ xpcPending = FALSE
     /\ bridgeMode = "eventDriven"
-    /\ pollTimerArmed = (Bug = "watchdog-poll")
+    /\ pollTimerArmed = (Bug # "watchdog-off")
     /\ wakeReconcilePending = FALSE
     /\ oldAlive = TRUE
     /\ oldTracked = 0
@@ -75,11 +73,9 @@ Init ==
 UserCopy ==
     /\ systemGen < MaxGen
     /\ systemGen' = systemGen + 1
-    \* When bridge is active and awake on healthy XPC, pboard queues a push event.
-    \* During sleep (bridge suspended), push events are NOT delivered; wake must reconcile.
-    /\ xpcPending' = IF oldAlive /\ xpcHealthy /\ ~sleeping /\ bridgeMode = "eventDriven"
-                     THEN TRUE
-                     ELSE xpcPending
+    \* A connected daemon may omit a notification without reporting failure.
+    /\ xpcPending' \in IF oldAlive /\ xpcHealthy /\ ~sleeping /\ bridgeMode = "eventDriven"
+                       THEN BOOLEAN ELSE {xpcPending}
     /\ UNCHANGED <<sleeping, sleepCount, xpcHealthy, failCount, bridgeMode,
                    pollTimerArmed, wakeReconcilePending, oldAlive, oldTracked,
                    reading, oldRecorded, passed, newTracked, newRecorded, duplicateRecorded>>
@@ -93,7 +89,7 @@ XPCPushDeliver ==
     /\ reading = 0
     /\ xpcPending' = FALSE
     /\ reading' = IF systemGen # oldTracked THEN systemGen ELSE 0
-    /\ pollTimerArmed' = IF Bug = "watchdog-poll" THEN TRUE ELSE pollTimerArmed
+    /\ pollTimerArmed' = IF Bug = "watchdog-off" THEN FALSE ELSE pollTimerArmed
     /\ UNCHANGED <<systemGen, sleeping, sleepCount, xpcHealthy, failCount, bridgeMode,
                    wakeReconcilePending, oldAlive, oldTracked, oldRecorded, passed,
                    newTracked, newRecorded, duplicateRecorded>>
@@ -114,7 +110,7 @@ XPCTransportFail ==
                    oldAlive, oldTracked, reading, oldRecorded, passed,
                    newTracked, newRecorded, duplicateRecorded>>
 
-(* XPC transport recovers -> disarm polling, resume push + one-shot reconcile. *)
+(* XPC transport recovers -> keep the watchdog, resume push + one-shot reconcile. *)
 XPCTransportRecover ==
     /\ oldAlive
     /\ ~sleeping
@@ -123,7 +119,7 @@ XPCTransportRecover ==
     /\ reading = 0
     /\ xpcHealthy' = TRUE
     /\ bridgeMode' = "eventDriven"
-    /\ pollTimerArmed' = (Bug = "watchdog-poll")
+    /\ pollTimerArmed' = (Bug # "watchdog-off")
     /\ wakeReconcilePending' = (wakeReconcilePending \/ (systemGen # oldTracked))
     /\ UNCHANGED <<systemGen, sleeping, sleepCount, failCount, xpcPending,
                    oldAlive, oldTracked, reading, oldRecorded, passed,
@@ -141,7 +137,7 @@ PollTick ==
                    oldAlive, oldTracked, oldRecorded, passed,
                    newTracked, newRecorded, duplicateRecorded>>
 
-(* System or screen goes to sleep: suspend bridge, disarm timers (zero wakeups). *)
+(* System goes to sleep: suspend bridge, disarm timers (zero wakeups). *)
 SystemSleep ==
     /\ oldAlive
     /\ ~sleeping
@@ -156,14 +152,14 @@ SystemSleep ==
                    oldAlive, oldTracked, reading, oldRecorded, passed,
                    newTracked, newRecorded, duplicateRecorded>>
 
-(* System or screen wakes: re-attach XPC push without polling; queue one-shot reconcile. *)
+(* System wakes: restore push and the watchdog; queue one-shot reconcile. *)
 SystemWake ==
     /\ oldAlive
     /\ sleeping
     /\ sleeping' = FALSE
     /\ IF xpcHealthy THEN
            /\ bridgeMode' = "eventDriven"
-           /\ pollTimerArmed' = (Bug = "sleep-rearms-poll" \/ Bug = "watchdog-poll")
+           /\ pollTimerArmed' = (Bug # "watchdog-off")
        ELSE
            /\ bridgeMode' = "polling"
            /\ pollTimerArmed' = TRUE
@@ -264,8 +260,8 @@ NoDuplicateCapture ==
     /\ ~duplicateRecorded
     /\ (oldRecorded \cap newRecorded = {})
 
-ZeroSpuriousPollingWhenXPCHealthy ==
-    (oldAlive /\ xpcHealthy /\ ~sleeping) => ~pollTimerArmed
+WatchdogWhileAwake ==
+    (oldAlive /\ ~sleeping) => pollTimerArmed
 
 NoPollWhileAsleep ==
     sleeping => ~pollTimerArmed
@@ -279,12 +275,15 @@ TrackedNeverExceedsSystem ==
 
 SafetyInvariant ==
     /\ NoDuplicateCapture
-    /\ ZeroSpuriousPollingWhenXPCHealthy
+    /\ WatchdogWhileAwake
     /\ NoPollWhileAsleep
     /\ NoConcurrentHandOverCapture
     /\ TrackedNeverExceedsSystem
 
 (* --- Temporal Liveness Property --- *)
+WakeSchedulesReconcile ==
+    [][(sleeping /\ ~sleeping') => wakeReconcilePending']_vars
+
 EventuallyCapturesLatest ==
     []( (systemGen > 0) =>
         <>( (oldAlive /\ oldTracked = systemGen) \/ (newTracked = systemGen) ) )

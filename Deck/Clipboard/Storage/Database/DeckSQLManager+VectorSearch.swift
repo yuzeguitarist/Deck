@@ -20,7 +20,8 @@ extension DeckSQLManager {
         queryVector: [Float],
         limit: Int,
         typeFilter: [String]? = nil,
-        tagId: Int? = nil
+        tagId: Int? = nil,
+        extraFilter: SQLFilterClause? = nil
     ) async -> [(id: Int64, distance: Double)] {
         guard !Task.isCancelled, !queryVector.isEmpty, vecSearchAllowed else { return [] }
 
@@ -36,6 +37,10 @@ extension DeckSQLManager {
         if let tagId, tagId != -1 {
             filters.append("tag_id = ?")
             bindings.append(tagId)
+        }
+        if let extraFilter, !extraFilter.isEmpty {
+            filters.append(contentsOf: extraFilter.predicates)
+            bindings.append(contentsOf: extraFilter.sqliteBindings)
         }
         bindings.append(limit)
         // Restrict vec0's input before it selects neighbors. Filtering hydrated rows
@@ -129,6 +134,7 @@ extension DeckSQLManager {
         vectorReader = nil
         let connection = try Connection(path, readonly: true)
         configureSQLiteConnection(connection, role: "vector reader", readOnly: true)
+        installSearchFunctions(on: connection, role: "vector reader")
         guard registerStaticVec(on: connection, role: "vector reader") else { return nil }
         vectorReader = (generation, connection)
         return connection

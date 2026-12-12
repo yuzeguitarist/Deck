@@ -171,13 +171,24 @@ extension DeckSQLManager {
             let customTitle = rawCustomTitle
                 .map { decryptString($0, force: shouldDecrypt).trimmingCharacters(in: .whitespacesAndNewlines) }
 
+            let appPath = (try? row.get(Col.appPath)) ?? ""
+            let itemType = (try? row.get(Col.itemType)) ?? ""
+            let pasteboardType = (try? row.get(Col.type)) ?? ""
+            let tagId = (try? row.get(Col.tagId)) ?? -1
+            let receivedFromLAN = (try? row.get(Col.receivedFromLan)) ?? false
+
             return SearchSnapshot(
                 uniqueId: uniqueId,
                 rowId: id,
                 timestamp: timestamp,
                 title: customTitle ?? "",
                 text: searchText,
-                appName: appName
+                appName: appName,
+                appPath: appPath,
+                itemType: itemType,
+                pasteboardType: pasteboardType,
+                tagId: tagId,
+                receivedFromLAN: receivedFromLAN
             )
         } catch {
             log.error("Failed to build search snapshot: \(error)")
@@ -198,6 +209,7 @@ extension DeckSQLManager {
         encryptedSearchCache.invalidate(revokingScope: revokingEncryptedSearch)
         dbReadQueue.async { [weak self] in
             self?.completedLiteralSearch = nil
+            self?.readerDistinctApps = nil
         }
     }
 

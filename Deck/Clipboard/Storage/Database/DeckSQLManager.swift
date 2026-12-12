@@ -340,7 +340,6 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
 
     nonisolated struct CompletedLiteralSearch {
         let keyword: String
-        let escaped: String
         let itemTypes: [String]
         let tagId: Int?
         let generation: UUID
@@ -348,10 +347,20 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
         let ids: [Int64]
     }
 
+    nonisolated struct CachedDistinctApp: Sendable {
+        let appName: String
+        let appPath: String
+        let bundleName: String
+        let compactAppName: String
+        let compactBundleName: String
+    }
+
     // Access only on dbReadQueue. data_version only compares on the same connection.
     nonisolated(unsafe) var completedLiteralSearch: CompletedLiteralSearch?
     // Confined to dbReadQueue and cleared whenever its connection changes.
     nonisolated(unsafe) var readerPresentationCount: (dataVersion: Int64, count: Int)?
+    // Confined to dbReadQueue and cleared whenever its connection changes.
+    nonisolated(unsafe) var readerDistinctApps: (generation: UUID, dataVersion: Int64, apps: [CachedDistinctApp])?
 
     /// Backfill cache for legacy rows with empty unique_id values.
     /// Keeps a stable generated UUID per row until the DB update succeeds.

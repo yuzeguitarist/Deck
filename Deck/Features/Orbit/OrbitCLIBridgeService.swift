@@ -14,8 +14,8 @@ import os.lock
 final class OrbitCLIBridgeService {
     static let shared = OrbitCLIBridgeService()
 
-    private nonisolated static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
-    private nonisolated static let orbitTeamIdentifier = "9A3Z3BZGG8"
+    private static let orbitBundleIdentifier = "com.yuzeguitar.Orbit"
+    private static let orbitTeamIdentifier = "9A3Z3BZGG8"
     private static let port: NWEndpoint.Port = 53129
     private static let maxHeaderBytes = 32 * 1024
     private static let maxBodyBytes = 10 * 1024 * 1024
@@ -38,9 +38,7 @@ final class OrbitCLIBridgeService {
     private let ioQueue = DispatchQueue(label: "deck.orbit.bridge", qos: .utility)
 
     @ObservationIgnored
-    private var orbitWorkspaceObservers: [NSObjectProtocol] = []
-    @ObservationIgnored
-    private var isMonitoringOrbit = false
+    private var orbitApplicationsObservation: NSKeyValueObservation?
     @ObservationIgnored
     private var authSettingsObserver: NSObjectProtocol?
     @ObservationIgnored
@@ -54,55 +52,43 @@ final class OrbitCLIBridgeService {
     private init() {}
 
     func startMonitoringOrbit() {
-        guard !isMonitoringOrbit else { return }
-        isMonitoringOrbit = true
-        let center = NSWorkspace.shared.notificationCenter
-        let handler: @Sendable (Notification) -> Void = { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleIdentifier == Self.orbitBundleIdentifier else { return }
-            MainActor.assumeIsolated { self?.updateListenerForOrbit() }
+        guard orbitApplicationsObservation == nil else { return }
+        orbitApplicationsObservation = NSWorkspace.shared.observe(\.runningApplications) { @Sendable [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.updateListenerForOrbit()
+            }
         }
-        orbitWorkspaceObservers = [
-            center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main, using: handler),
-            center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: handler)
-        ]
-        updateListenerForOrbit()
-    }
-
-    func stopMonitoringOrbit() {
-        isMonitoringOrbit = false
-        let center = NSWorkspace.shared.notificationCenter
-        orbitWorkspaceObservers.forEach(center.removeObserver)
-        orbitWorkspaceObservers.removeAll()
-        removeAuthSettingsObserver()
-        stop()
-    }
-
-    private func installAuthSettingsObserverIfNeeded() {
-        guard authSettingsObserver == nil else { return }
         authSettingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: UserDefaults.standard,
             queue: .main
-        ) { _ in MainActor.assumeIsolated { Self.refreshMutationAuthState() } }
+        ) { _ in
+            MainActor.assumeIsolated {
+                Self.refreshMutationAuthState()
+            }
+        }
+        updateListenerForOrbit()
     }
 
-    private func removeAuthSettingsObserver() {
+    func stopMonitoringOrbit() {
+        orbitApplicationsObservation?.invalidate()
+        orbitApplicationsObservation = nil
         if let authSettingsObserver {
             NotificationCenter.default.removeObserver(authSettingsObserver)
             self.authSettingsObserver = nil
         }
+        stop()
     }
 
     private func updateListenerForOrbit() {
-        guard isMonitoringOrbit else { return }
-        let isOrbitRunning = NSRunningApplication.runningApplications(withBundleIdentifier: Self.orbitBundleIdentifier)
-            .contains { !$0.isTerminated && Self.isTrustedOrbitApplication($0) }
+        guard orbitApplicationsObservation != nil else { return }
+        let isOrbitRunning = NSWorkspace.shared.runningApplications.contains { app in
+            guard app.bundleIdentifier == Self.orbitBundleIdentifier, !app.isTerminated else { return false }
+            return Self.isTrustedOrbitApplication(app)
+        }
         if isOrbitRunning {
-            installAuthSettingsObserverIfNeeded()
             start()
         } else {
-            removeAuthSettingsObserver()
             stop()
         }
     }
@@ -284,7 +270,7 @@ nonisolated private struct OrbitCLIBridgeResponse: Sendable {
         OrbitCLIBridgeResponse(
             statusCode: 200,
             reason: "OK",
-            headers: ["Content-Type": contentType],
+            headers: ["Content-Type": contentType, "Orbit-Bridge-Version": "2"],
             body: body
         )
     }
@@ -307,6 +293,15 @@ nonisolated private struct OrbitCLIBridgeResponse: Sendable {
                 "WWW-Authenticate": #"OrbitToken realm="Deck""#
             ],
             body: Data(message.utf8)
+        )
+    }
+
+    static func mutation(success: Bool) -> OrbitCLIBridgeResponse {
+        OrbitCLIBridgeResponse(
+            statusCode: success ? 200 : 500,
+            reason: success ? "OK" : "Internal Server Error",
+            headers: ["Content-Type": "application/json; charset=utf-8"],
+            body: Data("{\"success\":\(success)}".utf8)
         )
     }
 
@@ -797,7 +792,7 @@ private extension OrbitCLIBridgeService {
             switch path {
             case "/orbit/delete":
                 let ids = decodeDeleteIds(from: request.body)
-                guard !ids.isEmpty else {
+                guard !ids.isEmpty, ids.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
                     respond(.badRequest("Empty uniqueIds"))
                     return
                 }
@@ -818,12 +813,12 @@ private extension OrbitCLIBridgeService {
                             id,
                             canBeginDeletion: canBeginDeletion
                         )
-                        if !deleted, !canBeginDeletion() {
-                            respond(.expiredMutation())
+                        guard deleted else {
+                            respond(canBeginDeletion() ? .mutation(success: false) : .expiredMutation())
                             return
                         }
                     }
-                    respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
+                    respond(.mutation(success: true))
                 }
             case "/orbit/copy":
                 guard let uniqueId = decodeCopyId(from: request.body) else {
@@ -848,8 +843,14 @@ private extension OrbitCLIBridgeService {
                         respond(.expiredMutation())
                         return
                     }
-                    _ = ClipboardService.shared.paste(item, asPlainText: false)
-                    respond(.ok("{\"success\":true}", contentType: "application/json; charset=utf-8"))
+                    let clipboard = ClipboardService.shared
+                    // The current pasteboard may already belong to a newer copy.
+                    guard clipboard.paste(item, asPlainText: false), let changeCount = clipboard.lastPastedChangeCount else {
+                        respond(.mutation(success: false))
+                        return
+                    }
+                    let receipt = #"{"success":true,"changeCount":\#(changeCount)}"#
+                    respond(.ok(receipt, contentType: "application/json; charset=utf-8"))
                 }
             default:
                 respond(.notFound())
