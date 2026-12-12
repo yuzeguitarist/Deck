@@ -170,8 +170,10 @@ static f32 l2_sqr_float_avx(const void *pVect1v, const void *pVect2v,
 #include <arm_neon.h>
 
 #define PORTABLE_ALIGN32 __attribute__((aligned(32)))
+#define DECK_ALIGN64 __attribute__((aligned(64)))
 
 // thx https://github.com/nmslib/hnswlib/pull/299/files
+DECK_ALIGN64
 static f32 l2_sqr_float_neon(const void *pVect1v, const void *pVect2v,
                              const void *qty_ptr) {
   f32 *pVect1 = (f32 *)pVect1v;
@@ -264,6 +266,7 @@ static inline f32 l2_sq_max_for_sqrt_lt(f32 d) {
 
 // 4-row-batched ARM64 NEON L2^2 kernel matching l2_sqr_float_neon's exact per-row
 // 4-accumulator FMA and pairwise horizontal reduction order (0-ULP float.hex() parity).
+DECK_ALIGN64
 static inline float32x4_t l2_sq_4x_vec_neon(const f32 *r0, const f32 *r1,
                                             const f32 *r2, const f32 *r3,
                                             const f32 *query, size_t dims) {
@@ -375,6 +378,7 @@ static inline double vec_norm_f32_neon(const f32 *q, size_t dims) {
   return sqrt((double)mag);
 }
 
+DECK_ALIGN64
 static inline f32 cosine_1x_float_neon(const f32 *a, const f32 *b,
                                        size_t dims) {
   size_t n16 = dims & ~(size_t)15u;
@@ -424,6 +428,7 @@ static inline f32 cosine_1x_float_neon(const f32 *a, const f32 *b,
 // 2-row-batched 4-accumulator ARM64 NEON cosine kernel (16 accumulators + 4
 // query regs = 20/32 NEON regs, zero spills) matching cosine_1x_float_neon's
 // exact 4-accumulator FMA and reduction order (0-ULP parity).
+DECK_ALIGN64
 static inline void cosine_2x_float_neon(const f32 *r0, const f32 *r1,
                                         const f32 *query, size_t dims,
                                         double q_norm, f32 out_dist[2]) {

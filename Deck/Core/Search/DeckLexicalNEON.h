@@ -14,6 +14,9 @@ extern "C" {
 // Returns 1 if every byte in buf[0..len-1] is < 0x80, else 0.
 int32_t deck_is_ascii_neon(const uint8_t *buf, size_t len);
 int32_t deck_has_byte_neon(const uint8_t *buf, size_t len, uint8_t target);
+// Fused 64B NEON check: returns 1 if pure ASCII with no 0x0D ('\r'), 0 if pure
+// ASCII containing 0x0D, or -1 if any byte >= 0x80.
+int32_t deck_is_ascii_and_no_cr_neon(const uint8_t *buf, size_t len);
 
 // Fast 4x16B (64B) unrolled NEON exact byte substring search for two already-
 // normalized (e.g. lowercased) byte slices. Returns 1 if found, 0 if not.
@@ -102,6 +105,21 @@ int32_t deck_lexical_match_strength_neon(const uint8_t *text,
                                          const uint8_t *folded_query,
                                          size_t folded_query_len,
                                          int32_t folded_query_is_ascii);
+
+// Single-call raw-query entry point: folds raw_query inside C (skipping folding
+// completely when raw_query == qkey) so callers avoid Swift-side temp allocations.
+int32_t deck_lexical_match_strength_raw_neon(const uint8_t *text,
+                                             size_t text_len,
+                                             const uint8_t *title,
+                                             size_t title_len,
+                                             const uint8_t *app,
+                                             size_t app_len,
+                                             const uint8_t *qkey,
+                                             size_t qkey_len,
+                                             size_t qkey_char_count,
+                                             int32_t qkey_is_ascii,
+                                             const uint8_t *raw_query,
+                                             size_t raw_query_len);
 
 #ifdef __cplusplus
 }

@@ -81,6 +81,26 @@ int32_t deck_fuse_search_ascii_or_classify_neon(const uint8_t *hay,
                                                 size_t *out_scalar_count,
                                                 int64_t *out_exact_start);
 
+// Compact output struct keeping deck_fuse_search_ascii_ranges_neon within
+// ARM64's 8-register ABI (x0..x5 + d0, zero stack argument spills).
+typedef struct DeckFuseMatchOutput {
+    double score;
+    size_t scalar_count;
+    int64_t exact_start;
+    size_t range_count;
+} DeckFuseMatchOutput;
+
+// Fused single-pass classify + ASCII exact/fuzzy search emitting pre-merged
+// half-open [start, end) range pairs in out_range_pairs[2*r .. 2*r+1] and
+// writing score/range_count/scalar_count/exact_start into *out.
+int32_t deck_fuse_search_ascii_ranges_neon(const uint8_t *hay,
+                                           size_t hay_len,
+                                           const uint8_t *pat,
+                                           size_t pat_len,
+                                           double threshold,
+                                           int32_t *out_range_pairs,
+                                           DeckFuseMatchOutput *out);
+
 // Direct zero-copy case-insensitive score-only ASCII matcher on RAW (un-lowercased)
 // UTF-8 bytes, eliminating prepareLowercasedText copies and range allocations.
 // Precondition: pat_lower[0..pat_len-1] is pre-lowercased valid byte-search ASCII

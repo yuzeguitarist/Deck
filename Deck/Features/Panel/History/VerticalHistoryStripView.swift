@@ -49,6 +49,8 @@ final class VerticalHistoryStripView: NSView {
     private var pendingVisibilityDelivery = false
     private var pendingAppearedIndices: [Int] = []
     private var pendingVisibleRange: ClosedRange<Int>?
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoveredRowIndex: Int?
 
     var onAppear: ((Int) -> Void)?
     var onVisibleChange: ((ClosedRange<Int>?) -> Void)?
@@ -64,6 +66,7 @@ final class VerticalHistoryStripView: NSView {
         scrollView.horizontalScrollElasticity = .none
         scrollView.verticalScrollElasticity = .allowed
         scrollView.contentView.drawsBackground = false
+        document.autoresizesSubviews = false
         scrollView.documentView = document
         addSubview(scrollView)
 
@@ -99,6 +102,49 @@ final class VerticalHistoryStripView: NSView {
     }
 
     override var isFlipped: Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard pitch > 0, !rows.isEmpty else {
+            clearHoveredRow()
+            return
+        }
+        let docPoint = document.convert(event.locationInWindow, from: nil)
+        let idx = Int(floor((docPoint.y - itemsOriginY) / pitch))
+        if let row = rows[idx], !row.isHidden, row.frame.contains(docPoint) {
+            if hoveredRowIndex != idx {
+                if let old = hoveredRowIndex { rows[old]?.setHovered(false) }
+                hoveredRowIndex = idx
+                row.setHovered(true)
+            }
+        } else {
+            clearHoveredRow()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHoveredRow()
+    }
+
+    private func clearHoveredRow() {
+        guard let old = hoveredRowIndex else { return }
+        hoveredRowIndex = nil
+        rows[old]?.setHovered(false)
+    }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
@@ -231,6 +277,8 @@ final class VerticalHistoryStripView: NSView {
     // MARK: - Scrolling & Velocity Dwell Gate
 
     @objc private func scrolled() {
+        CardTextSurfacePool.shared.noteScrollActivity()
+        clearHoveredRow()
         updateScrollVelocityGate()
         refreshVisible()
     }
@@ -298,6 +346,7 @@ final class VerticalHistoryStripView: NSView {
         guard first <= last else { return }
 
         for (idx, row) in rows where idx < first || idx > last || idx >= count {
+            if hoveredRowIndex == idx { hoveredRowIndex = nil }
             retire(row)
             rows[idx] = nil
         }
@@ -308,7 +357,8 @@ final class VerticalHistoryStripView: NSView {
         for idx in first...last where rows[idx] == nil {
             let row = spareRows.popLast() ?? makeRow()
             rows[idx] = row
-            row.frame = frame(forIndex: idx)
+            let targetFrame = frame(forIndex: idx)
+            if row.frame != targetFrame { row.frame = targetFrame }
             row.isHidden = false
             configureRow(row, at: idx, configuration: configuration, allowAsyncLoad: allowAsync)
             appeared.append(idx)

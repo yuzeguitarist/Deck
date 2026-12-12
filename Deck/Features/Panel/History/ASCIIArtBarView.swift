@@ -57,6 +57,7 @@ struct ASCIIArtBarView: View {
             }
         }
         .frame(height: 28)
+        .allowsHitTesting(false)
         .onAppear {
             lastItemCount = dataStore.items.count
             lastHeadItemID = dataStore.items.first?.uniqueId
@@ -196,7 +197,9 @@ struct ASCIIArtBarView: View {
         .task(id: isAnimating) {
             guard isAnimating else { return }
             while !Task.isCancelled {
-                frameDate = Date()
+                if !CardTextSurfacePool.shared.isActivelyScrolling {
+                    frameDate = Date()
+                }
                 try? await Task.sleep(for: .seconds(Self.activeFrameInterval), tolerance: .milliseconds(5))
             }
         }

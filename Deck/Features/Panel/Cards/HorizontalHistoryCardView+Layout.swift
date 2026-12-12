@@ -118,6 +118,7 @@ extension HorizontalHistoryCardView {
         contentLayer.addSublayer(centerIconLayer)
 
         // Embedded pooled IOSurface image view (positioned above cardContainerLayer in view coords)
+        imageSurfaceView.translatesAutoresizingMaskIntoConstraints = false
         imageSurfaceView.isHidden = true
         addSubview(imageSurfaceView)
 
@@ -136,6 +137,16 @@ extension HorizontalHistoryCardView {
     // MARK: - Colors & Non-Text Graphics
 
     private static var cachedLabelColors: [Bool: (primary: NSColor, secondary: NSColor, tertiary: NSColor)] = [:]
+    private static let darkHeaderBgCG = NSColor(red: 0.27, green: 0.27, blue: 0.285, alpha: 1.0).cgColor
+    private static let lightHeaderBgCG = NSColor(red: 0.955, green: 0.955, blue: 0.97, alpha: 1.0).cgColor
+    private static let darkContentBgCG = NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
+    private static let lightContentBgCG = NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0).cgColor
+    private static let blackCG = NSColor.black.cgColor
+    private static let clearCG = NSColor.clear.cgColor
+    private static let darkBorderCG = NSColor.white.withAlphaComponent(0.5).cgColor
+    private static let lightBorderCG = NSColor.black.withAlphaComponent(0.4).cgColor
+    private static let placeholderBgCG = NSColor.gray.withAlphaComponent(0.15).cgColor
+    static let imageFallbackLabel = NSLocalizedString("图片", comment: "Clipboard item description: image")
 
     func resolvedLabelColors() -> (primary: NSColor, secondary: NSColor, tertiary: NSColor) {
         let dark = isDarkAppearance
@@ -158,40 +169,51 @@ extension HorizontalHistoryCardView {
     func applyColorsAndTypography(for item: ClipboardItem) {
         let dark = isDarkAppearance
         let scale = max(1, backingScale)
-
-        let headerBg: CGColor = dark
-            ? NSColor(red: 0.27, green: 0.27, blue: 0.285, alpha: 1.0).cgColor
-            : NSColor(red: 0.955, green: 0.955, blue: 0.97, alpha: 1.0).cgColor
-        let contentBg: CGColor = dark
-            ? NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
-            : NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0).cgColor
         let (_, secondaryColor, tertiaryColor) = resolvedLabelColors()
-        let orangeColor = NSColor.systemOrange
+        let contentBg = dark ? Self.darkContentBgCG : Self.lightContentBgCG
 
-        // Shadows (exact match to ClipItemCardView.cardShadows(isDark:))
-        ambientShadowLayer.backgroundColor = contentBg
-        ambientShadowLayer.shadowColor = NSColor.black.cgColor
-        ambientShadowLayer.shadowOpacity = dark ? 0.40 : 0.14
-        ambientShadowLayer.shadowRadius = 14
-        ambientShadowLayer.shadowOffset = CGSize(width: 0, height: 5)
+        // Apply appearance-static shadow & chrome properties only when appearance actually changes.
+        if lastThemeDarkApplied != dark {
+            lastThemeDarkApplied = dark
+            let headerBg = dark ? Self.darkHeaderBgCG : Self.lightHeaderBgCG
+            ambientShadowLayer.backgroundColor = contentBg
+            ambientShadowLayer.shadowColor = Self.blackCG
+            ambientShadowLayer.shadowOpacity = dark ? 0.40 : 0.14
+            ambientShadowLayer.shadowRadius = 14
+            ambientShadowLayer.shadowOffset = CGSize(width: 0, height: 5)
 
-        contactShadowLayer.backgroundColor = contentBg
-        contactShadowLayer.shadowColor = NSColor.black.cgColor
-        contactShadowLayer.shadowOpacity = dark ? 0.50 : 0.12
-        contactShadowLayer.shadowRadius = dark ? 1.0 : 0.75
-        contactShadowLayer.shadowOffset = CGSize(width: 0, height: dark ? 0 : 0.5)
+            contactShadowLayer.backgroundColor = contentBg
+            contactShadowLayer.shadowColor = Self.blackCG
+            contactShadowLayer.shadowOpacity = dark ? 0.50 : 0.12
+            contactShadowLayer.shadowRadius = dark ? 1.0 : 0.75
+            contactShadowLayer.shadowOffset = CGSize(width: 0, height: dark ? 0 : 0.5)
 
-        cardContainerLayer.backgroundColor = contentBg
-        headerLayer.backgroundColor = headerBg
-        contentLayer.backgroundColor = (item.itemType == .image || item.isFileURLImage) ? NSColor.clear.cgColor : contentBg
-        selectionBorderLayer.borderColor = (dark ? NSColor.white.withAlphaComponent(0.5) : NSColor.black.withAlphaComponent(0.4)).cgColor
+            cardContainerLayer.backgroundColor = contentBg
+            headerLayer.backgroundColor = headerBg
+            selectionBorderLayer.borderColor = dark ? Self.darkBorderCG : Self.lightBorderCG
+            imagePlaceholderLayer.backgroundColor = Self.placeholderBgCG
+            imagePlaceholderIconLayer.contents = Self.cachedSymbolCGImage(name: "photo", pointSize: 20, color: tertiaryColor, colorKey: dark ? 31 : 30)
+        }
 
-        for l in [
-            headerTextSurfaceLayer, contentTextSurfaceLayer, badgeSurfaceLayer,
-            appIconLayer, typeIconLayer, timerIconLayer, imagePlaceholderIconLayer,
-            footerIconLayer, centerIconLayer,
-        ] + fileRowIconLayers {
-            l.contentsScale = scale
+        let targetContentBg = (item.itemType == .image || item.isFileURLImage) ? Self.clearCG : contentBg
+        if contentLayer.backgroundColor !== targetContentBg {
+            contentLayer.backgroundColor = targetContentBg
+        }
+
+        if abs(lastScaleApplied - scale) > 0.01 {
+            lastScaleApplied = scale
+            headerTextSurfaceLayer.contentsScale = scale
+            contentTextSurfaceLayer.contentsScale = scale
+            badgeSurfaceLayer.contentsScale = scale
+            appIconLayer.contentsScale = scale
+            typeIconLayer.contentsScale = scale
+            timerIconLayer.contentsScale = scale
+            imagePlaceholderIconLayer.contentsScale = scale
+            footerIconLayer.contentsScale = scale
+            centerIconLayer.contentsScale = scale
+            for idx in 0..<fileRowIconLayers.count {
+                fileRowIconLayers[idx].contentsScale = scale
+            }
         }
 
         // Header graphic icons
@@ -218,7 +240,7 @@ extension HorizontalHistoryCardView {
 
                 if item.isTemporary {
                     timerIconLayer.isHidden = false
-                    timerIconLayer.contents = Self.cachedSymbolCGImage(name: "timer", pointSize: 10, color: orangeColor, colorKey: 20)
+                    timerIconLayer.contents = Self.cachedSymbolCGImage(name: "timer", pointSize: 10, color: NSColor.systemOrange, colorKey: 20)
                 } else {
                     timerIconLayer.isHidden = true
                 }
@@ -232,10 +254,6 @@ extension HorizontalHistoryCardView {
         } else {
             checkerLayer.isHidden = true
         }
-
-        // Placeholder styling
-        imagePlaceholderLayer.backgroundColor = NSColor.gray.withAlphaComponent(0.15).cgColor
-        imagePlaceholderIconLayer.contents = Self.cachedSymbolCGImage(name: "photo", pointSize: 20, color: tertiaryColor, colorKey: dark ? 31 : 30)
 
         updateDynamicOverlays(for: item)
     }
@@ -460,7 +478,10 @@ extension HorizontalHistoryCardView {
             let imgBox = CGRect(x: Const.space8, y: 0, width: size - Const.space8 * 2, height: max(1, metaY - Const.space4))
             imagePlaceholderLayer.frame = imgBox
             imagePlaceholderIconLayer.frame = CGRect(x: floor((imgBox.width - 28) * 0.5), y: floor((imgBox.height - 28) * 0.5), width: 28, height: 28)
-            imageSurfaceView.frame = CGRect(x: m + imgBox.minX, y: m + headerH + imgBox.minY, width: imgBox.width, height: imgBox.height)
+            let targetImgFrame = CGRect(x: m + imgBox.minX, y: m + headerH + imgBox.minY, width: imgBox.width, height: imgBox.height)
+            if imageSurfaceView.frame != targetImgFrame {
+                imageSurfaceView.frame = targetImgFrame
+            }
             contentTextSurfaceLayer.frame = CGRect(x: Const.space8, y: metaY - 1, width: size - Const.space8 * 2, height: metaH)
         } else {
             contentTextSurfaceLayer.frame = CGRect(origin: .zero, size: contentFrame.size)
@@ -495,14 +516,14 @@ extension HorizontalHistoryCardView {
             }
         }
 
-        renderHeaderTextSurface(for: item)
-        renderContentTextSurface(for: item)
-        renderBadgeSurface(cardBox: cardBox)
+        renderHeaderTextSurface(for: item, allowDeferred: true)
+        renderContentTextSurface(for: item, allowDeferred: true)
+        renderBadgeSurface(cardBox: cardBox, allowDeferred: true)
     }
 
 
     func formattedImageMetaText() -> String {
-        let dims = imageDimensionText ?? NSLocalizedString("图片", comment: "Clipboard item description: image")
+        let dims = imageDimensionText ?? Self.imageFallbackLabel
         let sizeText = imageFileSizeText ?? "—"
         return "\(dims) \(sizeText)"
     }

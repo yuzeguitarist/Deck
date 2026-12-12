@@ -833,6 +833,32 @@ final class SemanticSearchService: @unchecked Sendable {
     ) -> Int? {
         let querySource = rawQuery.isEmpty ? queryKey : rawQuery
         let emptyByte: UInt8 = 0
+        #if DECK_NEON_KERNELS
+        return queryKey.utf8.withContiguousStorageIfAvailable { qkBuf -> Int? in
+            guard let qkBase = qkBuf.baseAddress else { return 0 }
+            let qkLen = qkBuf.count
+            return querySource.utf8.withContiguousStorageIfAvailable { rqBuf -> Int? in
+                text.utf8.withContiguousStorageIfAvailable { tBuf -> Int? in
+                    title.utf8.withContiguousStorageIfAvailable { tiBuf -> Int? in
+                        appName.utf8.withContiguousStorageIfAvailable { aBuf -> Int? in
+                            withUnsafePointer(to: emptyByte) { ep in
+                                let tPtr = tBuf.baseAddress ?? ep, tiPtr = tiBuf.baseAddress ?? ep
+                                let qkIsASCII = deck_is_ascii_neon(qkBase, qkLen)
+                                let samePtr = (tPtr == tiPtr && tBuf.count == tiBuf.count)
+                                let qkChars = (qkIsASCII != 0 || samePtr) ? qkLen : queryKey.count
+                                let rc = deck_lexical_match_strength_raw_neon(
+                                    tPtr, tBuf.count, tiPtr, tiBuf.count,
+                                    aBuf.baseAddress ?? ep, aBuf.count, qkBase, qkLen, qkChars, qkIsASCII,
+                                    rqBuf.baseAddress ?? ep, rqBuf.count
+                                )
+                                return rc < 0 ? nil : Int(rc)
+                            }
+                        } ?? nil
+                    } ?? nil
+                } ?? nil
+            } ?? nil
+        } ?? nil
+        #else
         return queryKey.utf8.withContiguousStorageIfAvailable { qkBuf -> Int? in
             guard let qkBase = qkBuf.baseAddress else { return 0 }
             let qkLen = qkBuf.count
@@ -842,22 +868,6 @@ final class SemanticSearchService: @unchecked Sendable {
                 guard let rqBase = rqBuf.baseAddress else { return nil }
                 return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: max(1, rqBuf.count)) { fqBuf -> Int? in
                     guard let fqDst = fqBuf.baseAddress, let fq = foldTier2UTF8(rqBase, len: rqBuf.count, dst: fqDst) else { return nil }
-                    #if DECK_NEON_KERNELS
-                    return text.utf8.withContiguousStorageIfAvailable { tBuf -> Int? in
-                        title.utf8.withContiguousStorageIfAvailable { tiBuf -> Int? in
-                            appName.utf8.withContiguousStorageIfAvailable { aBuf -> Int? in
-                                withUnsafePointer(to: emptyByte) { ep in
-                                    let rc = deck_lexical_match_strength_neon(
-                                        tBuf.baseAddress ?? ep, tBuf.count, tiBuf.baseAddress ?? ep, tiBuf.count,
-                                        aBuf.baseAddress ?? ep, aBuf.count, qkBase, qkLen, qkChars,
-                                        fqDst, fq.outLen, fq.isPureASCII ? 1 : 0
-                                    )
-                                    return rc < 0 ? nil : Int(rc)
-                                }
-                            } ?? nil
-                        } ?? nil
-                    } ?? nil
-                    #else
                     let qkNoSpace = qkIsASCII && !containsByteNEON(qkBase, count: qkLen, target: 0x20)
                     let fqEqQK = fq.outLen == qkLen && memcmp(fqDst, qkBase, qkLen) == 0
                     return text.utf8.withContiguousStorageIfAvailable { tBuf -> Int? in
@@ -873,10 +883,10 @@ final class SemanticSearchService: @unchecked Sendable {
                             } ?? nil
                         } ?? nil
                     } ?? nil
-                    #endif
                 }
             } ?? nil
         } ?? nil
+        #endif
     }
 
     private nonisolated static func lexicalEquals(_ text: String, queryKey: String) -> Bool {

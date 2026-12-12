@@ -4,11 +4,14 @@
 
 #include <arm_neon.h>
 
+#define DECK_ALIGN64 __attribute__((aligned(64)))
+
 static const uint8_t kHexDigits[16] = {
     '0', '1', '2', '3', '4', '5', '6', '7',
     '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 };
 
+DECK_ALIGN64
 void deck_sha256_hex_32_neon(const uint8_t digest[32], uint8_t out_hex[64]) {
     const uint8x16_t tbl = vld1q_u8(kHexDigits);
     const uint8x16_t mask_lo = vdupq_n_u8(0x0Fu);
@@ -27,6 +30,7 @@ void deck_sha256_hex_32_neon(const uint8_t digest[32], uint8_t out_hex[64]) {
     vst1q_u8(out_hex + 48, vzip2q_u8(hi1, lo1));
 }
 
+DECK_ALIGN64
 void deck_hex_encode_lower_neon(const uint8_t *src,
                                 size_t len,
                                 uint8_t *out_hex) {

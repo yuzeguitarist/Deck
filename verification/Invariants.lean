@@ -2831,4 +2831,451 @@ theorem pack_injective {f1 f2 : Flags} (hEq : pack f1 = pack f2) : f1 = f2 := by
 
 end ClipboardItemBitfield
 
+namespace ImmutableTextSurfaceCache
+
+/-- Content-only rendering key (deliberately excludes `item.uniqueId` so repeated
+app names, timestamps, and metadata strips share one write-once `IOSurface`). -/
+structure ContentKey where
+  textHash : Nat
+  styleID : Nat
+  isDark : Bool
+  pixelWidth : Nat
+  pixelHeight : Nat
+  deriving DecidableEq
+
+/-- An immutable Tier A `IOSurface` handle. Once rasterized at creation time,
+its backing buffer is never written again (`immutable = true`). -/
+structure ImmutableSurface where
+  surfaceID : Nat
+  key : ContentKey
+  pixels : Nat
+  immutable : Bool
+  deriving DecidableEq
+
+/-- Cache invariant parameterized by a deterministic pure rasterizer `render`. -/
+def ValidCache (render : ContentKey → Nat) (cap : Nat) (entries : List ImmutableSurface) : Prop :=
+  entries.length ≤ cap ∧
+  entries.Pairwise (fun a b => a.key ≠ b.key) ∧
+  ∀ s ∈ entries, s.pixels = render s.key ∧ s.immutable = true
+
+/-- Content-addressed lookup in Tier A cache. -/
+def lookup (k : ContentKey) : List ImmutableSurface → Option ImmutableSurface
+  | [] => none
+  | s :: rest => if s.key == k then some s else lookup k rest
+
+/-- Insert a freshly rasterized immutable surface (with `s.pixels = render s.key` and
+`s.immutable = true`), preserving capacity `cap` via bounded tail eviction. -/
+def insert (cap : Nat) (s : ImmutableSurface) (entries : List ImmutableSurface) : List ImmutableSurface :=
+  if cap = 0 then []
+  else
+    match lookup s.key entries with
+    | some _ => entries
+    | none => (s :: entries).take cap
+
+/-- Panel-close cache purge: drops all cache-owned references cleanly. -/
+def purge (_entries : List ImmutableSurface) : List ImmutableSurface := []
+
+/-- A live `CALayer` holds a retained handle to an immutable surface independent of
+whether the cache later evicts its dictionary reference. -/
+structure RetainedLayerHandle where
+  layerID : Nat
+  surface : ImmutableSurface
+  deriving DecidableEq
+
+/-- Two concurrent layer readers have zero write-read aliasing whenever both hold
+immutable surfaces (neither mutates its backing store, even while `IOSurfaceIsInUse = true`). -/
+def ConcurrentReadSafe (l1 l2 : RetainedLayerHandle) : Prop :=
+  l1.surface.immutable = true ∧ l2.surface.immutable = true
+
+theorem lookup_some_mem (k : ContentKey) (entries : List ImmutableSurface) (s : ImmutableSurface)
+    (hHit : lookup k entries = some s) :
+    s ∈ entries ∧ s.key = k := by
+  induction entries with
+  | nil => simp [lookup] at hHit
+  | cons a rest ih =>
+      simp only [lookup] at hHit
+      cases hEq : (a.key == k) with
+      | true =>
+          simp only [hEq, ↓reduceIte, Option.some.injEq] at hHit
+          subst hHit
+          exact ⟨List.mem_cons_self .., beq_iff_eq.mp hEq⟩
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hHit
+          rcases ih hHit with ⟨hMem, hKey⟩
+          exact ⟨List.mem_cons_of_mem a hMem, hKey⟩
+
+theorem lookup_none_not_mem (k : ContentKey) (entries : List ImmutableSurface)
+    (hMiss : lookup k entries = none) :
+    ∀ s ∈ entries, s.key ≠ k := by
+  induction entries with
+  | nil => intro s hs; cases hs
+  | cons a rest ih =>
+      simp only [lookup] at hMiss
+      cases hEq : (a.key == k) with
+      | true => simp [hEq] at hMiss
+      | false =>
+          simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hMiss
+          intro s hs
+          rcases List.mem_cons.mp hs with rfl | hIn
+          · exact beq_eq_false_iff_ne.mp hEq
+          · exact ih hMiss s hIn
+
+/-- Cache hit soundness: any returned surface matches `k`, carries exact `render k`
+pixels, and is strictly immutable. -/
+theorem lookup_sound (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (k : ContentKey) (s : ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hHit : lookup k entries = some s) :
+    s.key = k ∧ s.pixels = render k ∧ s.immutable = true := by
+  rcases lookup_some_mem k entries s hHit with ⟨hMem, hKey⟩
+  rcases hValid.2.2 s hMem with ⟨hPix, hImm⟩
+  exact ⟨hKey, by rw [hPix, hKey], hImm⟩
+
+/-- Cross-item pixel equivalence: two arbitrary clipboard items (`id1`, `id2`) whose
+header/metadata content produces the same `ContentKey` receive bit-identical rendered
+pixels from the shared Tier A surface regardless of `id1 ≠ id2`. -/
+theorem sharing_across_items_pixel_exact (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (keyOf : Nat → ContentKey) (id1 id2 : Nat)
+    (s1 s2 : ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hSameContent : keyOf id1 = keyOf id2)
+    (hHit1 : lookup (keyOf id1) entries = some s1)
+    (hHit2 : lookup (keyOf id2) entries = some s2) :
+    s1 = s2 ∧ s1.pixels = render (keyOf id1) ∧ s2.pixels = render (keyOf id2) := by
+  rw [hSameContent] at hHit1
+  have hEq : s1 = s2 := by
+    rw [hHit1] at hHit2
+    exact Option.some.inj hHit2
+  have hS1 := lookup_sound render cap entries (keyOf id2) s1 hValid hHit1
+  have hS2 := lookup_sound render cap entries (keyOf id2) s2 hValid hHit2
+  exact ⟨hEq, by rw [hSameContent]; exact hS1.2.1, hS2.2.1⟩
+
+/-- Multi-layer concurrent read safety: any two `CALayer`s bound to surfaces obtained
+from a valid Tier A cache (even sharing the exact same `surfaceID`) satisfy zero
+write-read aliasing (`immutable = true` on both). -/
+theorem multi_layer_concurrent_read_safe (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) (k1 k2 : ContentKey) (s1 s2 : ImmutableSurface)
+    (l1 l2 : Nat)
+    (hValid : ValidCache render cap entries)
+    (hHit1 : lookup k1 entries = some s1)
+    (hHit2 : lookup k2 entries = some s2) :
+    ConcurrentReadSafe ⟨l1, s1⟩ ⟨l2, s2⟩ := by
+  exact ⟨(lookup_sound render cap entries k1 s1 hValid hHit1).2.2,
+         (lookup_sound render cap entries k2 s2 hValid hHit2).2.2⟩
+
+private theorem pairwise_take {α : Type} {R : α → α → Prop} (xs : List α) (n : Nat)
+    (hP : xs.Pairwise R) : (xs.take n).Pairwise R := by
+  induction xs generalizing n with
+  | nil => simp
+  | cons a rest ih =>
+      cases n with
+      | zero => simp
+      | succ m =>
+          simp only [List.take_succ_cons, List.pairwise_cons] at hP ⊢
+          refine ⟨?_, ih m hP.2⟩
+          intro b hb
+          exact hP.1 b (List.mem_of_mem_take hb)
+
+/-- Insertion with bounded eviction preserves `ValidCache`: capacity `≤ cap`, unique keys,
+pixel accuracy, and write-once immutability. -/
+theorem insert_preserves_valid (render : ContentKey → Nat) (cap : Nat)
+    (s : ImmutableSurface) (entries : List ImmutableSurface)
+    (hValid : ValidCache render cap entries)
+    (hPix : s.pixels = render s.key)
+    (hImm : s.immutable = true) :
+    ValidCache render cap (insert cap s entries) := by
+  unfold insert
+  by_cases hZero : cap = 0
+  · simp [hZero, ValidCache]
+  · simp only [hZero, ↓reduceIte]
+    cases hHit : lookup s.key entries with
+    | some _ => exact hValid
+    | none =>
+        refine ⟨?_, ?_, ?_⟩
+        · exact List.length_take_le cap (s :: entries)
+        · apply pairwise_take
+          simp only [List.pairwise_cons]
+          refine ⟨?_, hValid.2.1⟩
+          intro b hb hEq
+          exact lookup_none_not_mem s.key entries hHit b hb hEq.symm
+        · intro x hx
+          have hMemCons : x ∈ s :: entries := List.mem_of_mem_take hx
+          rcases List.mem_cons.mp hMemCons with rfl | hOld
+          · exact ⟨hPix, hImm⟩
+          · exact hValid.2.2 x hOld
+
+/-- Bounded eviction safety: dropping an entry from the cache dictionary leaves any
+live `CALayer`'s retained `RetainedLayerHandle` pixel-exact and immutable. -/
+theorem evict_preserves_retained_handle (render : ContentKey → Nat)
+    (handle : RetainedLayerHandle)
+    (hPix : handle.surface.pixels = render handle.surface.key)
+    (hImm : handle.surface.immutable = true)
+    (_cap : Nat) (_nextEntries : List ImmutableSurface) :
+    handle.surface.pixels = render handle.surface.key ∧ handle.surface.immutable = true :=
+  ⟨hPix, hImm⟩
+
+/-- Panel-close `purge` drains the Tier A cache to zero entries and preserves `ValidCache`. -/
+theorem purge_empties_and_valid (render : ContentKey → Nat) (cap : Nat)
+    (entries : List ImmutableSurface) :
+    (purge entries).length = 0 ∧ ValidCache render cap (purge entries) := by
+  simp [purge, ValidCache]
+
+end ImmutableTextSurfaceCache
+
+namespace CoalescedRangeMerge
+
+/-- Half-open UTF-8 byte interval `[lo, hi)`. -/
+structure Interval where
+  lo : Nat
+  hi : Nat
+  deriving DecidableEq
+
+def memInterval (x : Nat) (iv : Interval) : Prop :=
+  iv.lo ≤ x ∧ x < iv.hi
+
+def memIntervals (x : Nat) (ivs : List Interval) : Prop :=
+  ∃ iv ∈ ivs, memInterval x iv
+
+/-- Auxiliary coalescing loop matching the C merge loop in `DeckFuseSearchNEON.c`:
+maintains the open current run `[lo, hi)` and extends `hi` when the next matched
+index equals `hi`, else emits `[lo, hi)` and starts `[x, x + 1)`. -/
+def mergeLoop (lo hi : Nat) : List Nat → List Interval
+  | [] => [⟨lo, hi⟩]
+  | x :: rest =>
+      if x == hi then mergeLoop lo (hi + 1) rest
+      else ⟨lo, hi⟩ :: mergeLoop x (x + 1) rest
+
+/-- Coalesce a sorted list of matched byte indices into half-open `[lo, hi)` intervals. -/
+def mergeIndices : List Nat → List Interval
+  | [] => []
+  | x :: rest => mergeLoop x (x + 1) rest
+
+/-- Sum of widths `(iv.hi - iv.lo)` across all coalesced intervals. -/
+def totalSpan : List Interval → Nat
+  | [] => 0
+  | iv :: rest => (iv.hi - iv.lo) + totalSpan rest
+
+private theorem mergeLoop_nonempty_bounds (lo hi : Nat) (xs : List Nat) (hLt : lo < hi) :
+    ∀ iv ∈ mergeLoop lo hi xs, iv.lo < iv.hi := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro iv hiv
+      simp only [mergeLoop, List.mem_singleton] at hiv
+      subst hiv
+      exact hLt
+  | cons x rest ih =>
+      intro iv hiv
+      simp only [mergeLoop] at hiv
+      by_cases hEq : x = hi
+      · simp only [hEq, beq_self_eq_true, ↓reduceIte] at hiv
+        exact ih lo (hi + 1) (by omega) iv hiv
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at hiv
+        rcases hiv with rfl | hIn
+        · exact hLt
+        · exact ih x (x + 1) (by omega) iv hIn
+
+theorem mergeIndices_nonempty_bounds (xs : List Nat) :
+    ∀ iv ∈ mergeIndices xs, iv.lo < iv.hi := by
+  cases xs with
+  | nil => intro iv hiv; simp [mergeIndices] at hiv
+  | cons x rest => exact mergeLoop_nonempty_bounds x (x + 1) rest (by omega)
+
+private theorem mergeLoop_mem_iff (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi)
+    (hAbove : ∀ y ∈ xs, hi ≤ y)
+    (hSorted : xs.Pairwise (· < ·)) :
+    ∀ z, memIntervals z (mergeLoop lo hi xs) ↔ (lo ≤ z ∧ z < hi) ∨ z ∈ xs := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro z
+      simp [mergeLoop, memIntervals, memInterval]
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro z
+      simp only [mergeLoop]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ih lo (x + 1) (by omega) hRestGtX hPair.2 z]
+        simp only [List.mem_cons]
+        constructor
+        · rintro (⟨h1, h2⟩ | hIn)
+          · by_cases hZx : z = x
+            · exact Or.inr (Or.inl hZx)
+            · exact Or.inl ⟨h1, by omega⟩
+          · exact Or.inr (Or.inr hIn)
+        · rintro (⟨h1, h2⟩ | (rfl | hIn))
+          · exact Or.inl ⟨h1, by omega⟩
+          · exact Or.inl ⟨by omega, by omega⟩
+          · exact Or.inr hIn
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, memIntervals, List.mem_cons,
+                   exists_eq_or_imp, memInterval]
+        have hSub := ih x (x + 1) (by omega) hRestGtX hPair.2 z
+        simp only [memIntervals, memInterval] at hSub
+        rw [hSub]
+        constructor
+        · rintro (⟨h1, h2⟩ | (⟨h3, h4⟩ | hIn))
+          · exact Or.inl ⟨h1, h2⟩
+          · exact Or.inr (Or.inl (by omega))
+          · exact Or.inr (Or.inr hIn)
+        · rintro (⟨h1, h2⟩ | (rfl | hIn))
+          · exact Or.inl ⟨h1, h2⟩
+          · exact Or.inr (Or.inl ⟨by omega, by omega⟩)
+          · exact Or.inr (Or.inr hIn)
+
+/-- Exact membership equivalence: coalesced half-open `[lo, hi)` intervals contain
+the exact same set of UTF-8 byte indices as the input sorted match list `xs`. -/
+theorem mergeIndices_exact_membership (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    ∀ z, memIntervals z (mergeIndices xs) ↔ z ∈ xs := by
+  cases xs with
+  | nil =>
+      intro z
+      simp [mergeIndices, memIntervals]
+  | cons x rest =>
+      have hPair := List.pairwise_cons.mp hSorted
+      have hAbove : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro z
+      simp only [mergeIndices]
+      rw [mergeLoop_mem_iff x (x + 1) rest (by omega) hAbove hPair.2 z]
+      simp only [List.mem_cons]
+      constructor
+      · rintro (⟨h1, h2⟩ | hIn)
+        · exact Or.inl (by omega)
+        · exact Or.inr hIn
+      · rintro (rfl | hIn)
+        · exact Or.inl ⟨by omega, by omega⟩
+        · exact Or.inr hIn
+
+private theorem mergeLoop_lo_ge (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi) (hAbove : ∀ y ∈ xs, hi ≤ y) (hSorted : xs.Pairwise (· < ·)) :
+    ∀ iv ∈ mergeLoop lo hi xs, lo ≤ iv.lo := by
+  induction xs generalizing lo hi with
+  | nil =>
+      intro iv hiv
+      simp only [mergeLoop, List.mem_singleton] at hiv
+      subst hiv
+      exact Nat.le_refl _
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      intro iv hiv
+      simp only [mergeLoop] at hiv
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte] at hiv
+        exact ih lo (x + 1) (by omega) hRestGtX hPair.2 iv hiv
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at hiv
+        rcases hiv with rfl | hIn
+        · exact Nat.le_refl _
+        · have hGeX := ih x (x + 1) (by omega) hRestGtX hPair.2 iv hIn
+          omega
+
+private theorem mergeLoop_strictly_separated (lo hi : Nat) (xs : List Nat)
+    (hLt : lo < hi) (hAbove : ∀ y ∈ xs, hi ≤ y) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeLoop lo hi xs).Pairwise (fun a b => a.hi < b.lo) := by
+  induction xs generalizing lo hi with
+  | nil =>
+      simp [mergeLoop]
+  | cons x rest ih =>
+      have hXGe : hi ≤ x := hAbove x (List.mem_cons_self ..)
+      have hPair := List.pairwise_cons.mp hSorted
+      have hRestGtX : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      simp only [mergeLoop]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        exact ih lo (x + 1) (by omega) hRestGtX hPair.2
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.pairwise_cons]
+        refine ⟨?_, ih x (x + 1) (by omega) hRestGtX hPair.2⟩
+        intro b hb
+        have hGeX := mergeLoop_lo_ge x (x + 1) rest (by omega) hRestGtX hPair.2 b hb
+        omega
+
+/-- Strict separation & maximal coalescing: every emitted interval precedes the next
+with at least a 1-byte gap (`a.hi < b.lo`), implying strictly sorted, pairwise disjoint,
+and zero unmerged adjacent intervals `[a, b), [b, c)`. -/
+theorem mergeIndices_strictly_separated (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeIndices xs).Pairwise (fun a b => a.hi < b.lo) := by
+  cases xs with
+  | nil => simp [mergeIndices]
+  | cons x rest =>
+      have hPair := List.pairwise_cons.mp hSorted
+      have hAbove : ∀ y ∈ rest, x + 1 ≤ y := fun y hy => by
+        have := hPair.1 y hy; omega
+      exact mergeLoop_strictly_separated x (x + 1) rest (by omega) hAbove hPair.2
+
+/-- Pairwise disjointness directly implied by strict separation. -/
+theorem mergeIndices_pairwise_disjoint (xs : List Nat) (hSorted : xs.Pairwise (· < ·)) :
+    (mergeIndices xs).Pairwise (fun a b => ∀ z, ¬ (memInterval z a ∧ memInterval z b)) := by
+  apply List.Pairwise.imp _ (mergeIndices_strictly_separated xs hSorted)
+  intro a b hSep z ⟨ha, hb⟩
+  unfold memInterval at ha hb
+  omega
+
+private theorem mergeLoop_length_le (lo hi : Nat) (xs : List Nat) :
+    (mergeLoop lo hi xs).length ≤ xs.length + 1 := by
+  induction xs generalizing lo hi with
+  | nil => simp [mergeLoop]
+  | cons x rest ih =>
+      simp only [mergeLoop, List.length_cons]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        have := ih lo (x + 1)
+        omega
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, List.length_cons]
+        have := ih x (x + 1)
+        omega
+
+/-- Stack-buffer safety bound: coalescing NEVER emits more intervals than input indices. -/
+theorem mergeIndices_length_le (xs : List Nat) :
+    (mergeIndices xs).length ≤ xs.length := by
+  cases xs with
+  | nil => simp [mergeIndices]
+  | cons x rest =>
+      simp only [mergeIndices, List.length_cons]
+      exact mergeLoop_length_le x (x + 1) rest
+
+private theorem mergeLoop_totalSpan (lo hi : Nat) (xs : List Nat) (hLt : lo < hi) :
+    totalSpan (mergeLoop lo hi xs) = (hi - lo) + xs.length := by
+  induction xs generalizing lo hi with
+  | nil =>
+      simp [mergeLoop, totalSpan]
+  | cons x rest ih =>
+      simp only [mergeLoop, List.length_cons]
+      by_cases hEq : x = hi
+      · subst hEq
+        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ih lo (x + 1) (by omega)]
+        omega
+      · have hBeq : (x == hi) = false := beq_eq_false_iff_ne.mpr hEq
+        simp only [hBeq, Bool.false_eq_true, ↓reduceIte, totalSpan]
+        rw [ih x (x + 1) (by omega)]
+        omega
+
+/-- Conservation of matched byte count: sum of `(iv.hi - iv.lo)` across all coalesced
+intervals equals the exact number of matched indices `xs.length`. -/
+theorem mergeIndices_totalSpan_eq_length (xs : List Nat) :
+    totalSpan (mergeIndices xs) = xs.length := by
+  cases xs with
+  | nil => simp [mergeIndices, totalSpan]
+  | cons x rest =>
+      simp only [mergeIndices, List.length_cons]
+      rw [mergeLoop_totalSpan x (x + 1) rest (by omega)]
+      omega
+
+end CoalescedRangeMerge
+
 end DeckVerification

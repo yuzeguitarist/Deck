@@ -140,7 +140,13 @@ extension HistoryListView {
         if !dataStore.items.isEmpty {
             let clampedLo = max(0, min(range.lowerBound, dataStore.items.count))
             let clampedHi = max(clampedLo, min(range.upperBound + 1, dataStore.items.count))
-            dataStore.evictOffWindowPayloads(keeping: clampedLo..<clampedHi, padding: 12)
+            // Throttle full-list eviction scans to 12-item window steps (matches padding = 12, zero extra RAM).
+            if interaction.lastPayloadEvictionPublication != publication
+                || (interaction.lastPayloadEvictionLower.map { abs(clampedLo - $0) >= 12 } ?? true) {
+                interaction.lastPayloadEvictionPublication = publication
+                interaction.lastPayloadEvictionLower = clampedLo
+                dataStore.evictOffWindowPayloads(keeping: clampedLo..<clampedHi, padding: 12)
+            }
         }
         if range.contains(0), pagingReadyPublication != publication {
             allowPagingForCurrentPublication()

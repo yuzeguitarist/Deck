@@ -109,6 +109,7 @@ final class HistoryStripView: NSView {
         scrollView.horizontalScrollElasticity = .allowed
         scrollView.verticalScrollElasticity = .none
         scrollView.contentView.drawsBackground = false
+        document.autoresizesSubviews = false
         scrollView.documentView = document
         // The stack let shadows reach over its edges, into the space above and below it.
         for view in [self, scrollView, scrollView.contentView, document] as [NSView] {
@@ -393,6 +394,7 @@ final class HistoryStripView: NSView {
     // MARK: - Scrolling & Velocity Dwell Gate
 
     @objc private func scrolled() {
+        CardTextSurfacePool.shared.noteScrollActivity()
         updateScrollVelocityGate()
         refreshVisible()
     }
@@ -691,6 +693,8 @@ final class HistoryStripView: NSView {
 
     private func makeClipboardCell() -> HorizontalHistoryCardView {
         let cell = HorizontalHistoryCardView(frame: .zero)
+        cell.translatesAutoresizingMaskIntoConstraints = false
+        cell.autoresizesSubviews = false
         document.addSubview(cell)
         return cell
     }

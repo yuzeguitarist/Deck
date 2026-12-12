@@ -12,7 +12,7 @@ import SwiftUI
 /// - Zero `NSView.draw(_:)` or `SwiftUI.Canvas` (guarantees `0.02 MB` graphics ledger, zero Whippet AGX).
 /// - Precomputed continuous-squircle `shadowPath`, cached SF Symbols, shared checkerboard pattern tile,
 ///   pooled BGRA8 `IOSurface` image & text rendering, and lazy native `NSMenu`.
-final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate {
+final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate, DeferredTextSurfaceClient {
     private static let disabledActions: [String: CAAction] = [
         "bounds": NSNull(),
         "position": NSNull(),
@@ -157,13 +157,18 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     // Selection / quick-paste badge (only leased when badge is visible)
     let badgeSurfaceLayer = HorizontalHistoryCardView.makeLayer()
 
-    // Text surface cache keys & owners
+    // Text surface cache keys, owners & deferred pre-commit flags
     var headerTextOwnerID: ObjectIdentifier { ObjectIdentifier(headerTextSurfaceLayer) }
     var contentTextOwnerID: ObjectIdentifier { ObjectIdentifier(contentTextSurfaceLayer) }
     var badgeSurfaceOwnerID: ObjectIdentifier { ObjectIdentifier(badgeSurfaceLayer) }
     var lastHeaderCacheKey: String = ""
     var lastContentCacheKey: String = ""
     var lastBadgeCacheKey: String = ""
+    var needsHeaderRender = false
+    var needsContentRender = false
+    var needsBadgeRender = false
+    var lastThemeDarkApplied: Bool?
+    var lastScaleApplied: CGFloat = 0
 
     // Rare exotic content fallback (rich LinkPreviewCard / PDFThumbnailView / non-calc SmartContentBadge)
     var fallbackHostingView: NSHostingView<AnyView>?
@@ -188,6 +193,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     deinit {
         MainActor.assumeIsolated {
             cancelTasks()
+            CardTextSurfacePool.shared.cancelDeferredRender(for: self)
             CardSurfacePool.shared.unbind(cardID: ObjectIdentifier(self))
             CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(headerTextSurfaceLayer))
             CardTextSurfacePool.shared.unbind(ownerID: ObjectIdentifier(contentTextSurfaceLayer))
@@ -340,6 +346,10 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     func retireToPool() {
         cancelTasks()
         endTitleEditingIfNeeded(commit: false)
+        CardTextSurfacePool.shared.cancelDeferredRender(for: self)
+        needsHeaderRender = false
+        needsContentRender = false
+        needsBadgeRender = false
         CardSurfacePool.shared.unbind(cardID: surfaceCardID)
         CardTextSurfacePool.shared.unbind(ownerID: headerTextOwnerID)
         CardTextSurfacePool.shared.unbind(ownerID: contentTextOwnerID)
@@ -366,7 +376,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         guard isSlotActive, let item, item.displayTitle == nil else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        renderHeaderTextSurface(for: item)
+        renderHeaderTextSurface(for: item, allowDeferred: true)
         CATransaction.commit()
     }
 
@@ -551,7 +561,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         imageFileSizeText = resolvedText
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        renderContentTextSurface(for: item)
+        renderContentTextSurface(for: item, allowDeferred: false)
         CATransaction.commit()
     }
 

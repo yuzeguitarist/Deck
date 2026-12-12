@@ -368,27 +368,30 @@ nonisolated final class SearchService: @unchecked Sendable {
         )
     }
 
+    #if DECK_NEON_KERNELS
+    @inline(never)
+    private nonisolated static func asciiCaseInsensitiveContainsSlow(_ query: String, in text: String) -> Bool? {
+        var qCopy = query, tCopy = text
+        return qCopy.withUTF8 { qBuf in
+            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return nil }
+            return tCopy.withUTF8 { hBuf in
+                let rc = deck_exact_ascii_contains_neon(hBuf.baseAddress, hBuf.count, qBase, qBuf.count)
+                return rc < 0 ? nil : (rc != 0)
+            }
+        }
+    }
+    #endif
+
     nonisolated static func asciiCaseInsensitiveContains(_ query: String, in text: String) -> Bool? {
         #if DECK_NEON_KERNELS
-        let runPair: (UnsafeBufferPointer<UInt8>, UnsafeBufferPointer<UInt8>) -> Bool? = { qBuf, hBuf in
-            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return nil }
-            let dummy: UInt8 = 0
-            let rc: Int32
-            if let hBase = hBuf.baseAddress {
-                rc = deck_exact_ascii_contains_neon(hBase, hBuf.count, qBase, qBuf.count)
-            } else {
-                rc = withUnsafePointer(to: dummy) { deck_exact_ascii_contains_neon($0, 0, qBase, qBuf.count) }
+        let fast: Bool?? = query.utf8.withContiguousStorageIfAvailable { qBuf -> Bool?? in
+            guard qBuf.count > 0, let qBase = qBuf.baseAddress else { return .some(nil) }
+            return text.utf8.withContiguousStorageIfAvailable { hBuf -> Bool? in
+                let rc = deck_exact_ascii_contains_neon(hBuf.baseAddress, hBuf.count, qBase, qBuf.count)
+                return rc < 0 ? nil : (rc != 0)
             }
-            return rc < 0 ? nil : (rc != 0)
-        }
-        let withHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { qBuf in
-            if let fast = text.utf8.withContiguousStorageIfAvailable({ runPair(qBuf, $0) }) { return fast }
-            var tCopy = text
-            return tCopy.withUTF8 { runPair(qBuf, $0) }
-        }
-        if let fast = query.utf8.withContiguousStorageIfAvailable(withHay) { return fast }
-        var qCopy = query
-        return qCopy.withUTF8(withHay)
+        } ?? nil
+        return fast ?? asciiCaseInsensitiveContainsSlow(query, in: text)
         #else
         func runWithQueryBytes(_ qBuf: UnsafeBufferPointer<UInt8>) -> Bool? {
             let qLen = qBuf.count
@@ -400,47 +403,23 @@ nonisolated final class SearchService: @unchecked Sendable {
                     guard FuseSearch.isByteSearchCharacter(b) else { return nil }
                     nBase[i] = lowerASCIIScalar(b)
                 }
-                let first = nBase[0]
-                let firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
-                let anchor2Offset: Int
-                let anchor2: UInt8
-                let anchor2Mask: UInt8
-                if qLen == 1 {
-                    anchor2Offset = 0
-                    anchor2 = first
-                    anchor2Mask = firstMask
-                } else {
-                    let chosen = chooseSecondAnchor(nBase, needleLen: qLen, first: first)
-                    anchor2Offset = chosen.offset
-                    anchor2 = chosen.byte
-                    anchor2Mask = chosen.mask
-                }
+                let first = nBase[0], firstMask: UInt8 = (first &- 97) <= 25 ? 0x20 : 0x00
+                let chosen = qLen == 1 ? (offset: 0, byte: first, mask: firstMask)
+                    : chooseSecondAnchor(nBase, needleLen: qLen, first: first)
                 let runHay: (UnsafeBufferPointer<UInt8>) -> Bool? = { hayBuf in
                     guard let hBase = hayBuf.baseAddress else { return false }
                     return asciiContainsBuffer(
-                        needle: nBase,
-                        needleLen: qLen,
-                        anchor2Offset: anchor2Offset,
-                        first: first,
-                        firstMask: firstMask,
-                        anchor2: anchor2,
-                        anchor2Mask: anchor2Mask,
-                        hay: hBase,
-                        hayLen: hayBuf.count
+                        needle: nBase, needleLen: qLen, anchor2Offset: chosen.offset,
+                        first: first, firstMask: firstMask, anchor2: chosen.byte, anchor2Mask: chosen.mask,
+                        hay: hBase, hayLen: hayBuf.count
                     )
                 }
-                if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) {
-                    return fast
-                }
-                var copy = text
-                return copy.withUTF8(runHay)
+                if let fast = text.utf8.withContiguousStorageIfAvailable(runHay) { return fast }
+                var copy = text; return copy.withUTF8(runHay)
             }
         }
-        if let fast = query.utf8.withContiguousStorageIfAvailable(runWithQueryBytes) {
-            return fast
-        }
-        var qCopy = query
-        return qCopy.withUTF8(runWithQueryBytes)
+        if let fast = query.utf8.withContiguousStorageIfAvailable(runWithQueryBytes) { return fast }
+        var qCopy = query; return qCopy.withUTF8(runWithQueryBytes)
         #endif
     }
 
