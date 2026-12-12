@@ -37,9 +37,9 @@ protocol BluetoothRadio: Sendable {
     /// Tells of the devices that the system is connected to already, for whoever: those that it knows to offer one
     /// of these ids, and every other one too. It does not know of each what it offers before Deck is connected.
     func checkLinks(for ids: [BluetoothIDs])
-    /// Connects as soon as the device is in reach, however long that takes, reads its card and listens to
-    /// its doorbell.
+    /// Connects as soon as the device is in reach, however long that takes, and reads its card.
     func connect(_ peripheral: UUID, for ids: [BluetoothIDs])
+    func listen(_ peripheral: UUID, service: UUID)
     func disconnect(_ peripheral: UUID)
     /// Opens an L2CAP channel to a device that is connected.
     func open(_ peripheral: UUID)
@@ -55,6 +55,7 @@ enum RadioEvent: Sendable {
     /// The system is connected to the device already. It may be one that was found under another id.
     case linked(UUID)
     case connected(UUID, service: UUID, name: String)
+    case subscription(UUID, service: UUID, active: Bool)
     case disconnected(UUID)
     /// The device is there, and Deck on it is not.
     case hasNothing(UUID)

@@ -9,6 +9,8 @@ actor NetworkFinder: NearbyFinder {
     private static let renewalInterval = Duration.seconds(12 * 3600)
 
     private let serve: ServeChannel
+    private let startBrowser: @Sendable (NWBrowser) -> Void
+    private let startListener: @Sendable (NWListener) -> Void
     private var plan = FinderPlan()
     private var names = NearbyNames(Date())
     private var listeners: [VaultKey.ID: NWListener] = [:]
@@ -19,12 +21,20 @@ actor NetworkFinder: NearbyFinder {
     /// Calls in a row that nobody answered.
     private var failures: [String: Int] = [:]
     private var renewal: Task<Void, Never>?
+    private var recovery: Task<Void, Never>?
+    private var delay = 1
 
-    init(serve: @escaping ServeChannel) {
+    init(
+        startBrowser: @escaping @Sendable (NWBrowser) -> Void = { $0.start(queue: .global(qos: .utility)) },
+        startListener: @escaping @Sendable (NWListener) -> Void = { $0.start(queue: .global(qos: .utility)) },
+        serve: @escaping ServeChannel
+    ) {
         self.serve = serve
+        self.startBrowser = startBrowser
+        self.startListener = startListener
     }
 
-    /// An app in the background has no network connections.
+    /// A resting app resumes discovery only while it has time to exchange changes.
     func follow(_ plan: FinderPlan) {
         self.plan = plan.isResting ? FinderPlan() : plan
         listen()
@@ -33,6 +43,9 @@ actor NetworkFinder: NearbyFinder {
         if self.plan.isEmpty {
             renewal?.cancel()
             renewal = nil
+            recovery?.cancel()
+            recovery = nil
+            delay = 1
         } else if renewal == nil {
             renewal = Task {
                 while true {
@@ -59,12 +72,19 @@ actor NetworkFinder: NearbyFinder {
             listeners[id] = nil
         }
         for key in announced where listeners[key.id] == nil {
-            guard let listener = try? NWListener(using: SocketChannel.parameters) else { continue }
+            guard let listener = try? NWListener(using: SocketChannel.parameters) else {
+                recover()
+                continue
+            }
             listener.service = NWListener.Service(name: names.name(for: key).text, type: NearbyLink.serviceType)
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard case .failed = state, let listener else { return }
+                Task { await self?.lost(listener, for: key.id) }
+            }
             listener.newConnectionHandler = { [serve] connection in
                 Task { _ = await serve(SocketChannel(connection), nil) { _ in } }
             }
-            listener.start(queue: .global(qos: .utility))
+            startListener(listener)
             listeners[key.id] = listener
         }
     }
@@ -79,17 +99,52 @@ actor NetworkFinder: NearbyFinder {
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjour(type: NearbyLink.serviceType, domain: nil), using: parameters)
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            let found = results.map(\.endpoint)
-            Task { await self?.see(found) }
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard case .failed = state, let browser else { return }
+            Task { await self?.lost(browser) }
         }
-        browser.start(queue: .global(qos: .utility))
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            guard let browser else { return }
+            let found = results.map(\.endpoint)
+            Task { await self?.see(found, from: browser) }
+        }
+        startBrowser(browser)
         self.browser = browser
     }
 
+    private func lost(_ listener: NWListener, for key: VaultKey.ID) {
+        guard listeners[key] === listener else { return }
+        listeners[key] = nil
+        recover()
+    }
+
+    private func lost(_ browser: NWBrowser) {
+        guard self.browser === browser else { return }
+        self.browser = nil
+        found = []
+        recover()
+    }
+
+    /// A failed browser or listener is terminal. A waiting one recovers on its own.
+    private func recover() {
+        guard !plan.isEmpty, recovery == nil else { return }
+        let seconds = delay
+        delay = min(60, delay * 2)
+        recovery = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            recovery = nil
+            listen()
+            browse()
+        }
+    }
+
     /// - Parameter only: The call to make again, or nil for all.
-    private func see(_ endpoints: [NWEndpoint], only: String? = nil) {
-        guard browser != nil else { return }
+    private func see(_ endpoints: [NWEndpoint], from source: NWBrowser? = nil, only: String? = nil) {
+        guard let browser, source == nil || source === browser else { return }
+        if !endpoints.isEmpty, listeners.count == plan.announced.count, listeners.values.allSatisfy({ $0.state == .ready }) {
+            delay = 1
+        }
         found = endpoints
         var places: [String: NWEndpoint] = [:]
         for endpoint in endpoints { if case .service(let text, _, _, _) = endpoint { places[text] = endpoint } }

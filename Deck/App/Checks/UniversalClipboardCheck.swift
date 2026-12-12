@@ -73,6 +73,12 @@ enum UniversalClipboardCheck {
         defer { beat.invalidate() }
 
         try await recording(manager)
+        try await duringRead(manager)
+        try await waiting(manager)
+        try await empty(manager)
+        try await fulfilledElsewhere(manager)
+        for stage in ResetStage.allCases { try await resetDuringRecheck(manager, at: stage) }
+        try await mixed()
         try await pasting()
         try await asking()
         try await discarding(manager)
@@ -109,12 +115,16 @@ enum UniversalClipboardCheck {
         lastBeat = ProcessInfo.processInfo.systemUptime
     }
 
-    /// A text that takes two seconds to arrive is recorded, and nothing waits for it meanwhile.
+    /// Text that has already arrived on this Mac still reaches history.
     private static func recording(_ manager: DeckSQLManager) async throws {
         let text = "From the other device \(UUID().uuidString)"
         service.changeCount = pasteboard.changeCount
         rest()
-        put(text, after: 2)
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data([1]), forType: .universalClipboard)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
         await service.checkForChanges()
         var isRecorded = false
         for _ in 0..<60 where !isRecorded {
@@ -123,6 +133,133 @@ enum UniversalClipboardCheck {
         }
         expect(isRecorded, "a text of another device was not recorded")
         expect(longestPause < 0.5, "the main thread waited \(longestPause) s for a text of another device")
+    }
+
+    /// Once the pasteboard is busy, even looking up its change count can make the main thread wait.
+    private static func duringRead(_ manager: DeckSQLManager) async throws {
+        let before = pasteboard.changeCount
+        let text = "Local copy \(UUID().uuidString)"
+        service.changeCount = before
+        service.universalClipboardFetch = (before, .underWay)
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "checked a busy pasteboard before the worker returned")
+        await service.checkForChangesIfPasteboardChanged()
+        await service.checkForChanges()
+        expect(service.changeCount == before, "polled while the worker was in the pasteboard")
+        service.universalClipboardFetch = (before, .givenUp)
+        await service.checkForChanges()
+        for _ in 0..<40 {
+            if await isRecorded(text, manager) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        expect(await isRecorded(text, manager), "a new local copy was lost during an earlier read")
+    }
+
+    /// Timing alone cannot tell whether an automatic read would make the system fetch the data.
+    private static func waiting(_ manager: DeckSQLManager) async throws {
+        let text = "Not here yet \(UUID().uuidString)"
+        service.changeCount = pasteboard.changeCount
+        let provider = put(text, after: 0.1)
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(3.5))
+        for _ in 0..<4 { await service.checkForChanges() }
+        expect(provider.requests == 0, "automatic capture requested a promised remote text")
+        expect(!(await isRecorded(text, manager)), "a remote promise reached history before it arrived")
+        expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "first paste did not wait for the remote text")
+        let arrived = await MemOptBenchmark.wait(4) { !ClipboardService.shouldAvoidSynchronousUniversalClipboardRead() }
+        expect(arrived && provider.requests == 1, "an explicit paste did not fetch exactly once")
+        try await Task.sleep(for: .milliseconds(500))
+        expect(await isRecorded(text, manager), "an explicitly fetched text did not reach history")
+    }
+
+    /// A provider can immediately refuse a request. The remote marker by itself is not a clip.
+    private static func empty(_ manager: DeckSQLManager) async throws {
+        let before = await manager.count()
+        service.changeCount = pasteboard.changeCount
+        let provider = put(nil, after: 0)
+        await service.checkForChanges()
+        _ = ClipboardService.shouldAvoidSynchronousUniversalClipboardRead()
+        try await Task.sleep(for: .seconds(3.5))
+        for _ in 0..<4 {
+            await service.checkForChanges()
+            expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "a fast refusal counted as local data")
+        }
+        expect(provider.requests == 1, "a refused promise was requested \(provider.requests) times")
+        expect(await manager.count() == before, "a marker with no payload made a history row")
+    }
+
+    /// Another app can fulfil a promise without replacing the clipboard.
+    private static func fulfilledElsewhere(_ manager: DeckSQLManager) async throws {
+        let text = "Local now \(UUID().uuidString)"
+        service.changeCount = pasteboard.changeCount
+        let provider = put(text, after: 0)
+        let count = pasteboard.changeCount
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(3.5))
+        expect(provider.requests == 0, "an untouched promise was read")
+        expect(pasteboard.string(forType: .string) == text && pasteboard.changeCount == count, "the test did not fulfil the same generation")
+        try await Task.sleep(for: .seconds(3.5))
+        expect(await isRecorded(text, manager), "locally fulfilled text was missed")
+        expect(provider.requests == 1, "fulfilment was requested more than once")
+    }
+
+    private enum ResetStage: CaseIterable { case deferred, inspecting, rechecking }
+
+    private static func resetDuringRecheck(_ manager: DeckSQLManager, at stage: ResetStage) async throws {
+        let text = "Before reset \(UUID().uuidString)"
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data([1]), forType: .universalClipboard)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+        let count = pasteboard.changeCount
+        service.changeCount = stage == .rechecking ? count : count - 1
+        service.universalClipboardUnrecorded = stage == .rechecking ? count : nil
+        if stage == .deferred {
+            await service.checkForChanges()
+        } else {
+            // Reset before the worker's result can reach the main actor.
+            _ = service.hasFetchedUniversalClipboard(changeCount: count)
+        }
+        DeckDataStore.shared.cancelInFlightTasksForReset()
+        expect(service.universalClipboardUnrecorded == nil, "a reset kept the pending remote copy")
+        if stage == .deferred {
+            try await Task.sleep(for: .seconds(3))
+            await service.checkForChangesIfPasteboardChanged()
+        }
+        let ended = await MemOptBenchmark.wait(3) { service.universalClipboardFetch?.state != .underWay }
+        try await Task.sleep(for: .milliseconds(500))
+        expect(ended && service.changeCount == count && service.universalClipboardUnrecorded == nil, "a reset left a remote copy pending")
+        expect(!(await isRecorded(text, manager)), "a remote copy returned to history after reset")
+    }
+
+    /// A slow first representation must never let a second promise through to the main thread.
+    private static func mixed() async throws {
+        let first = LateText("Slow text", after: 4.2)
+        let second = LateText("<b>text</b>", after: 0.1)
+        providers += [first, second]
+        let item = NSPasteboardItem()
+        item.setDataProvider(first, forTypes: [.string])
+        item.setDataProvider(second, forTypes: [.html])
+        item.setData(Data([1]), forType: .universalClipboard)
+        service.changeCount = pasteboard.changeCount
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+        await service.checkForChanges()
+        try await Task.sleep(for: .seconds(3.5))
+        expect(first.requests == 0 && second.requests == 0, "one of two promises was read automatically")
+        _ = ClipboardService.shouldAvoidSynchronousUniversalClipboardRead()
+        try await Task.sleep(for: .seconds(5))
+        expect(first.requests == 1 && second.requests == 0, "a second promise was read after a slow answer")
+        expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "an unresolved representation reached the main thread")
+        _ = await MemOptBenchmark.wait(3) { service.universalClipboardFetch?.state != .underWay }
+        expect(second.requests == 0, "a partial result requested another promise on retry")
+        let count = pasteboard.changeCount
+        expect(pasteboard.data(forType: .html) != nil && pasteboard.changeCount == count, "the second format was not fulfilled in place")
+        let ready = await MemOptBenchmark.wait(3) { !ClipboardService.shouldAvoidSynchronousUniversalClipboardRead() }
+        expect(ready && first.requests == 1 && second.requests == 1, "a partial result stayed blocked after both formats arrived")
+        DeckUserDefaults.universalClipboardPausedUntil = 0
     }
 
     /// The text of the other device is not here yet. A clip is pasted over it at once.
@@ -181,6 +318,7 @@ enum UniversalClipboardCheck {
         rest()
         let first = put(slow, after: 6)
         await service.checkForChanges()
+        _ = ClipboardService.shouldAvoidSynchronousUniversalClipboardRead()
         try await Task.sleep(for: .seconds(10))
         expect(first.requests == 1, "a slow text of another device was asked for \(first.requests) times")
         expect(await isRecorded(slow, manager), "a text of another device that came late was not recorded")
@@ -214,6 +352,7 @@ enum UniversalClipboardCheck {
         rest()
         let lost = put(nil, after: 4.5)
         await service.checkForChanges()
+        _ = ClipboardService.shouldAvoidSynchronousUniversalClipboardRead()
         try await Task.sleep(for: .seconds(7))
         expect(lost.requests == 1, "a text that never came was asked for \(lost.requests) times")
         expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "a text that never came may be read")

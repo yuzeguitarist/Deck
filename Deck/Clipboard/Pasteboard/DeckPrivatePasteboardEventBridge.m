@@ -294,6 +294,20 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     }
 }
 
++ (BOOL)hasLocalDataForType:(NSPasteboardType)type inItem:(NSPasteboardItem *)item {
+    // PasteboardGetItemFlavorFlags can say "not promised" even for an unfulfilled AppKit provider.
+    SEL selector = NSSelectorFromString(@"_isPromisedType:");
+    @try {
+        if (![item respondsToSelector:selector]) return NO;
+        NSMethodSignature *signature = [item methodSignatureForSelector:selector];
+        if (signature.numberOfArguments != 3 || strcmp(signature.methodReturnType, @encode(BOOL)) != 0 ||
+            strcmp([signature getArgumentTypeAtIndex:2], @encode(id)) != 0) return NO;
+        return !((BOOL (*)(id, SEL, id))objc_msgSend)(item, selector, type);
+    } @catch (__unused NSException *exception) {
+        return NO;
+    }
+}
+
 #pragma mark - pboard XPC invalidation transport
 
 - (BOOL)startPboardXPCTransportWithError:(NSError **)error {

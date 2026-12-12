@@ -162,12 +162,21 @@ struct DirectTests {
             let first = try await world.everything(0)
             for device in 1..<devices { #expect(try await world.everything(device) == first, "seed \(seed), device \(device)") }
 
-            // The next connection has nothing to say.
+            // The next connection confirms the prefix exactly once, with no documents.
             for line in world.lines where line.from < line.to {
                 world.disconnect(line.from, line.to)
                 try await world.connect(line.from, line.to)
             }
-            for line in world.lines { #expect(try await world.send(line) == false, "seed \(seed): \(line) begins again") }
+            for line in world.lines {
+                try #require(try await world.send(line))
+                guard case .documents(let entries, let place?) = world.wires[line]?.first else {
+                    Issue.record("seed \(seed): \(line) did not confirm")
+                    continue
+                }
+                #expect(entries.isEmpty && place.upTo == place.last)
+                #expect(try await world.replicas[line.from].lastSequence() == place.last)
+                #expect(try await world.send(line) == false, "seed \(seed): \(line) begins again")
+            }
         }
     }
 
