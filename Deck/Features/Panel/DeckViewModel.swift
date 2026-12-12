@@ -125,6 +125,7 @@ final class DeckViewModel {
     }
     private var lastSearchRequest: SearchRequest?
 
+    var searchKeyword: String { lastSearchRequest?.keyword ?? "" }
     var hasPendingSearch: Bool { searchTask != nil || dataStore.isSearchResultPending }
 
     /// Reset search state - call when panel opens
@@ -203,7 +204,7 @@ final class DeckViewModel {
     
     // MARK: - Search
     func onSearchChanged(debounceInput: Bool = true) {
-        let parsed = SearchRuleParser.parse(query)
+        let parsed = SearchRuleParser.parseUserQuery(query)
         let request = SearchRequest(
             keyword: parsed.keyword,
             ruleFilters: parsed.ruleFilters,

@@ -65,32 +65,8 @@ extension SearchRuleFilters {
             if inAny { return false }
         }
 
-        if !appNames.isEmpty {
-            let target = SearchRuleParser.normalizeAppName(item.appName)
-            let matches = appNames.contains { name in
-                let query = SearchRuleParser.normalizeAppQuery(name)
-                return (
-                    target.withSpaces == query.withSpaces ||
-                    target.noSpaces == query.noSpaces ||
-                    target.withSpaces.contains(query.withSpaces) ||
-                    target.noSpaces.contains(query.noSpaces)
-                )
-            }
-            if !matches { return false }
-        }
-
-        if !appNamesExclude.isEmpty {
-            let target = SearchRuleParser.normalizeAppName(item.appName)
-            let matches = appNamesExclude.contains { name in
-                let query = SearchRuleParser.normalizeAppQuery(name)
-                return (
-                    target.withSpaces == query.withSpaces ||
-                    target.noSpaces == query.noSpaces ||
-                    target.withSpaces.contains(query.withSpaces) ||
-                    target.noSpaces.contains(query.noSpaces)
-                )
-            }
-            if matches { return false }
+        if let appFilter, !appFilter.matches(appName: item.appName, appPath: item.appPath) {
+            return false
         }
 
         if !includeTypes.isEmpty {
@@ -118,6 +94,33 @@ extension SearchRuleFilters {
         }
 
         return true
+    }
+
+    var appFilter: AppFilter? {
+        guard !appNames.isEmpty || !appNamesExclude.isEmpty else { return nil }
+        return AppFilter(included: appNames, excluded: appNamesExclude)
+    }
+
+    nonisolated struct AppFilter: Sendable {
+        let included: [String]
+        let excluded: [String]
+
+        func matches(appName: String, appPath: String) -> Bool {
+            let bundleName = SearchQuery.appBundleName(from: appPath)
+            let name = SearchRuleParser.normalizeAppName(appName).noSpaces
+            let bundle = SearchRuleParser.normalizeAppName(bundleName).noSpaces
+
+            func matchesRule(_ raw: String) -> Bool {
+                let query = SearchRuleParser.normalizeAppQuery(raw).noSpaces
+                guard !query.isEmpty else { return false }
+                return SearchQueryMatcher.foldedContains(query, in: name)
+                    || (!bundle.isEmpty && SearchQueryMatcher.foldedContains(query, in: bundle))
+                    || SearchAppAliases.matches(query: raw, appName: appName, bundleName: bundleName)
+            }
+
+            return (included.isEmpty || included.contains(where: matchesRule))
+                && !excluded.contains(where: matchesRule)
+        }
     }
 
     private func matchesLanguage(_ item: ClipboardItem) -> Bool {

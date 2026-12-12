@@ -50,6 +50,12 @@ final class SemanticSearchService: @unchecked Sendable {
     private nonisolated let minScore = 0.08
     private nonisolated let minScoreMediumQuery = 0.12
     private nonisolated let minScoreShortQuery = 0.18
+    /// Stricter cosine floor for inferred-facet pre-filtered vector searches.
+    /// In narrow subsets (e.g. Finder items only), unrelated paths/filenames routinely score
+    /// 0.20–0.38 in 512D sentence space; requiring >= 0.39 keeps genuine semantic matches while
+    /// letting prose queries (e.g. "finder crash log") cleanly trigger full-query fallback.
+    nonisolated static let inferredFacetMinScore = 0.39
+    nonisolated static let inferredFacetMaxDistance = sqrt(2.0 * (1.0 - inferredFacetMinScore))
     private nonisolated let shortQueryLength = 2
     private nonisolated let mediumQueryLength = 4
     private nonisolated let matrixBlockSize = 256
@@ -105,6 +111,7 @@ final class SemanticSearchService: @unchecked Sendable {
         queryVector: [Float],
         candidates: [RankCandidate],
         limit: Int,
+        minScoreOverride: Double? = nil,
         loadEmbeddings: @Sendable ([Int64: String]) async -> [Int64: [Float]],
         isCurrent: @Sendable () -> Bool,
         storeEmbedding: @Sendable (Int64, String, [Float]) -> Void
@@ -118,7 +125,7 @@ final class SemanticSearchService: @unchecked Sendable {
         defer { scheduleEmbeddingRelease() }
 
         let queryStrategy = embeddingStrategy(for: normalizedQuery)
-        let scoreThreshold = minimumScore(for: normalizedQuery)
+        let scoreThreshold = max(minimumScore(for: normalizedQuery), minScoreOverride ?? -1.0)
         var prepared: [(candidate: RankCandidate, textHash: String)] = []
         prepared.reserveCapacity(candidates.count)
         var expectedHashes: [Int64: String] = [:]

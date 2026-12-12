@@ -6,12 +6,53 @@ import CryptoKit
 import os.lock
 
 extension DeckSQLManager {
+    /// Only eligible rows consume the ranking window. SQL cannot check encrypted
+    /// application names or file extensions, so resume from the last unfiltered row.
+    nonisolated func semanticWindow(
+        filter: SQLite.Expression<Bool>?, limit: Int, securityMode: Bool,
+        appFilter: SearchRuleFilters.AppFilter?, inferredFacets: [SearchQueryTerm] = [],
+        isCurrent: @Sendable () -> Bool
+    ) async -> ([Int64: Row], [SemanticSearchService.RankCandidate]) {
+        let needsPaging = appFilter != nil || inferredFacets.contains {
+            !$0.facetHints.pasteboardTypes.isEmpty || !$0.facetHints.fileExtensions.isEmpty
+        }
+        let pageSize = needsPaging ? min(500, max(64, limit)) : limit
+        var rowsByID: [Int64: Row] = [:]
+        var candidates: [SemanticSearchService.RankCandidate] = []
+        var cursor: RowCursor?
+        repeat {
+            guard !Task.isCancelled, isCurrent() else { return ([:], []) }
+            let page = await fetchListPage(filter: filter, limit: pageSize, cursor: cursor)
+            guard !page.isEmpty else { break }
+            let rows = if let appFilter { await EncryptedSearchCache.filterByApp(page, matching: appFilter) } else { page }
+            let eligible = await prepareSemanticCandidates(
+                in: rows, securityMode: securityMode, inferredFacets: inferredFacets, isCurrent: isCurrent
+            )
+            guard !Task.isCancelled, isCurrent() else { return ([:], []) }
+            let batch = Dictionary(uniqueKeysWithValues: rows.compactMap { row -> (Int64, Row)? in
+                (try? row.get(Col.id)).map { ($0, row) }
+            })
+            for candidate in eligible where rowsByID[candidate.id] == nil {
+                rowsByID[candidate.id] = batch[candidate.id]
+                candidates.append(candidate)
+                if candidates.count == limit { break }
+            }
+            guard needsPaging, page.count == pageSize else { break }
+            cursor = self.cursor(from: page.last)
+        } while candidates.count < limit && cursor != nil
+        return (rowsByID, candidates)
+    }
+
     @concurrent
     nonisolated func prepareSemanticCandidates(
         in rows: [Row], securityMode: Bool,
+        inferredFacets: [SearchQueryTerm] = [],
         isCurrent: @Sendable () -> Bool,
         loadKey: @Sendable () async -> SymmetricKey? = SecurityService.loadSearchKey
     ) async -> [SemanticSearchService.RankCandidate] {
+        let formats = inferredFacets.filter {
+            !$0.facetHints.pasteboardTypes.isEmpty || !$0.facetHints.fileExtensions.isEmpty
+        }.map(SearchQueryMatcher.PreparedTerm.init)
         var candidates: [SemanticSearchService.RankCandidate] = []
         candidates.reserveCapacity(rows.count)
         var key: SymmetricKey?
@@ -33,6 +74,16 @@ extension DeckSQLManager {
                     text = plaintext
                 }
             }
+            // The encrypted SQL prefilter cannot inspect file extensions. Verify them
+            // after decryption, before normalization can truncate or alter the path.
+            if fields.type == SearchQuery.fileURLPasteboardType, !formats.isEmpty {
+                let candidate = SearchCandidate(
+                    title: "", text: text, appName: "", appPath: fields.appPath,
+                    itemType: fields.itemType, pasteboardType: fields.type, tagId: fields.tagId,
+                    timestamp: fields.timestamp
+                )
+                guard SearchQueryMatcher.satisfiesAllInferredFacets(formats, against: candidate) else { continue }
+            }
             let normalized = SemanticSearchService.normalizedSemanticText(text)
             if !normalized.isEmpty {
                 candidates.append(.init(id: fields.id, timestamp: fields.timestamp, normalizedText: normalized))
@@ -49,9 +100,15 @@ extension DeckSQLManager {
 
     nonisolated struct HybridSearchEntry: Sendable {
         let id: Int64
+        let timestamp: Int64
         let text: String
         let appName: String
+        let appPath: String
         let title: String?
+        let itemType: String
+        let pasteboardType: String
+        let tagId: Int
+        let receivedFromLAN: Bool
     }
 
     nonisolated struct HybridSearchProjection: Sendable {
@@ -65,12 +122,23 @@ extension DeckSQLManager {
         ids: [Int64], filter: SQLite.Expression<Bool>?
     ) async -> HybridSearchProjection? {
         guard !ids.isEmpty, let generation = dbPathLock.withLock({ snapshotSearchGeneration }) else { return nil }
-        let query = Table("ClipboardHistory").select(Col.id, Col.searchText, Col.appName, Col.customTitle, Col.isEncrypted)
+        let query = Table("ClipboardHistory").select(
+            Col.id, Col.ts, Col.searchText, Col.appName, Col.appPath, Col.customTitle,
+            Col.itemType, Col.type, Col.tagId, Col.receivedFromLan, Col.isEncrypted
+        )
         let result = await readHybridSearchSnapshot(query, ids: ids, filter: filter, generation: generation) { row -> HybridSearchEntry? in
             guard try !row.get(Col.isEncrypted) else { return nil }
             return try HybridSearchEntry(
-                id: row.get(Col.id), text: row.get(Col.searchText), appName: row.get(Col.appName),
-                title: ClipboardItem.normalizedCustomTitle(row.get(Col.customTitle))
+                id: row.get(Col.id),
+                timestamp: row.get(Col.ts),
+                text: row.get(Col.searchText),
+                appName: row.get(Col.appName),
+                appPath: row.get(Col.appPath),
+                title: ClipboardItem.normalizedCustomTitle(row.get(Col.customTitle)),
+                itemType: row.get(Col.itemType),
+                pasteboardType: row.get(Col.type),
+                tagId: row.get(Col.tagId),
+                receivedFromLAN: (try? row.get(Col.receivedFromLan)) ?? false
             )
         }
         guard let (entries, dataVersion) = result else { return nil }
@@ -128,7 +196,7 @@ extension DeckSQLManager {
 
     /// Rank previews' metadata off queue, then hydrate only the matching rows if the reader is unchanged.
     nonisolated func fetchRankedSearchFallback(
-        query: String,
+        query: SearchQuery,
         mode: SearchMode,
         filter: SQLite.Expression<Bool>?,
         scanLimit: Int
@@ -180,7 +248,10 @@ extension DeckSQLManager {
               let dataVersion = try db.scalar("PRAGMA data_version") as? Int64 else { return nil }
 
         let table = Table("ClipboardHistory")
-        var rankedQuery = table.select(Col.id, Col.uniqueId, Col.ts, Col.searchText, Col.appName, Col.customTitle, Col.isEncrypted)
+        var rankedQuery = table.select(
+            Col.id, Col.uniqueId, Col.ts, Col.searchText, Col.appName, Col.appPath,
+            Col.customTitle, Col.itemType, Col.type, Col.tagId, Col.receivedFromLan, Col.isEncrypted
+        )
         if let filter { rankedQuery = rankedQuery.filter(filter) }
         let candidates = try db.prepareRowIterator(rankedQuery.order(Col.ts.desc, Col.id.desc).limit(scanLimit))
         var snapshots: [SearchSnapshot] = []
@@ -197,7 +268,12 @@ extension DeckSQLManager {
                 timestamp: row.get(Col.ts),
                 title: row.get(Col.customTitle)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
                 text: row.get(Col.searchText),
-                appName: row.get(Col.appName)
+                appName: row.get(Col.appName),
+                appPath: row.get(Col.appPath),
+                itemType: row.get(Col.itemType),
+                pasteboardType: row.get(Col.type),
+                tagId: row.get(Col.tagId),
+                receivedFromLAN: (try? row.get(Col.receivedFromLan)) ?? false
             ))
         }
 
