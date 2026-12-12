@@ -91,8 +91,10 @@ public actor NearbyLink: RelayChannel {
 
     private var ways: Set<NearbyWay>
     private var finders: [NearbyWay: any NearbyFinder] = [:]
+    private var revision = 0
     private var isRunning = false
     private var isResting = false
+    private var refreshes = 0
     private var vault = NearbyVault()
     /// The device that this one has joined with a code. For a while it also says which key of iCloud is the
     /// right one.
@@ -125,10 +127,11 @@ public actor NearbyLink: RelayChannel {
     ///   - original: Gives the data of a clip that is too large for its record, or nil when it is not here. A file is
     ///     read a slice at a time.
     ///   - partials: The folder in which downloads grow: see `blob(_:progress:)`. Nil for one in the temporary folder.
+    ///   - wake: A known device rang, even if the same channel is still open.
     public init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
         original: @escaping @Sendable (String) async throws -> Original? = { _ in nil }, partials: URL? = nil,
-        receive: @escaping @Sendable (Event) async -> Void
+        wake: @escaping @Sendable () async -> Void = {}, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.init(
             replica: replica, device: device, model: model, ways: ways, secrets: secrets, original: original, partials: partials, profile: .standard,
@@ -136,7 +139,7 @@ public actor NearbyLink: RelayChannel {
                 switch way {
                 case .network: NetworkFinder { [weak link] in await link?.serve($0, as: $1, met: $2) }
                 case .bluetooth:
-                    BluetoothFinder(CoreBluetoothRadio(), isHost: model == .mac, memory: .init(in: replica)) { [weak link] in
+                    BluetoothFinder(CoreBluetoothRadio(), isHost: model == .mac, memory: .init(in: replica), wake: wake) { [weak link] in
                         await link?.serve($0, as: $1, met: $2)
                     } report: { [weak link] in await link?.report($0) }
                 }
@@ -181,8 +184,27 @@ public actor NearbyLink: RelayChannel {
         isRunning = true
         await setResting(true)
         await replan()
-        for other in others.values { await other.routes[.network]?.connection.close() }
-        for _ in 0..<50 where !connections.isEmpty && isResting { try? await Task.sleep(for: .milliseconds(100)) }
+        // Give the last copy a chance on the network even when there is no Bluetooth route.
+        for _ in 0..<50 where !connections.isEmpty && isResting && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        for other in others.values where isResting && refreshes == 0 { await other.routes[.network]?.connection.close() }
+    }
+
+    /// During a background wake, look for devices briefly on both ways. The peer still knows
+    /// this app can be suspended. A concurrent start or stop always wins.
+    public func refresh() async {
+        guard isRunning, isResting, !keys.isEmpty, !Task.isCancelled else { return }
+        refreshes += 1
+        if refreshes == 1 { await replan() }
+        for other in others.values { await other.best?.connection.wake() }
+        // A path that is still coming back can take longer than an idle channel. Give discovery
+        // and the first exchange the same budget as a connection, but return early once caught up.
+        let deadline = ContinuousClock.now + .seconds(8)
+        try? await Task.sleep(for: Self.restingPatience)
+        while isRunning, isResting, !Task.isCancelled, .now < deadline, others.isEmpty || !isCaughtUp {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        refreshes -= 1
+        if refreshes == 0, isResting { await replan() }
     }
 
     public func stop() async {
@@ -207,7 +229,12 @@ public actor NearbyLink: RelayChannel {
         Task {
             while isResting, connections[ObjectIdentifier(connection)] != nil {
                 let end = await connection.lastActivity + Self.restingPatience
-                if end <= .now { return await connection.close() }
+                guard isResting else { return }
+                if end <= .now {
+                    if refreshes == 0 { return await connection.close() }
+                    try? await Task.sleep(for: .milliseconds(250))
+                    continue
+                }
                 try? await Task.sleep(until: end)
             }
         }
@@ -236,11 +263,12 @@ public actor NearbyLink: RelayChannel {
     /// Returns whether it is stored who may have the key.
     @discardableResult func setVault(_ vault: NearbyVault) async -> Bool {
         let old = keys
+        let previous = cloudKey?.id
         self.vault = vault
         var isStored = false
         if let grant = vault.grant, (try? load()) != nil, (try? known?.allow(grant.guests, grant.key)) != nil { isStored = true }
         let new = keys
-        guard old != new || vault.isHandedOn else { return isStored }
+        guard old != new || vault.isHandedOn || previous != cloudKey?.id else { return isStored }
         for key in old where !new.contains(key) { await closeRoutes(with: key.id) }
         // Those who may not have the new key are still connected with the old one.
         for (id, other) in others {
@@ -248,6 +276,7 @@ public actor NearbyLink: RelayChannel {
                 if let key = vault.former.first(where: { $0.id == route.key }), !mayConnect(id, with: key) { await route.connection.close() }
             }
         }
+        if previous != cloudKey?.id { await updateOtherWays() }
         if old != new { await replan() }
         for id in others.keys { await handOnKey(to: id) }
         return isStored
@@ -281,8 +310,12 @@ public actor NearbyLink: RelayChannel {
     public func setCloudWorks(_ works: Bool) async {
         guard works != cloudWorks else { return }
         cloudWorks = works
+        await updateOtherWays()
+    }
+
+    private func updateOtherWays() async {
         for other in others.values {
-            for route in other.routes.values { await route.exchange.setHasOtherWay(works && route.key == cloudKey?.id) }
+            for route in other.routes.values { await route.exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id) }
         }
     }
 
@@ -333,11 +366,17 @@ public actor NearbyLink: RelayChannel {
     /// Gives every finder what it needs to know. One that is not needed is not even made, so that the
     /// system does not ask for a permission.
     private func replan() async {
+        revision += 1
+        let mine = revision
+        let macs = (try? await knownMacs()) ?? []
+        guard mine == revision else { return }
         var plan = FinderPlan()
         if isRunning {
-            plan = FinderPlan(keys: keys, offered: offer?.code.secret, scanned: joining?.code.secret, isResting: isResting)
+            let refreshing = isResting && refreshes > 0
+            plan = FinderPlan(
+                keys: keys, offered: refreshing ? nil : offer?.code.secret, scanned: refreshing ? nil : joining?.code.secret,
+                isResting: isResting && !refreshing)
         }
-        let macs = (try? await knownMacs()) ?? []
         for way in NearbyWay.allCases {
             var plan = ways.contains(way) ? plan : FinderPlan()
             if plan.isEmpty, finders[way] == nil { continue }
@@ -346,6 +385,8 @@ public actor NearbyLink: RelayChannel {
             let finder = finders[way] ?? makeFinder(way, self)
             finders[way] = finder
             await finder.follow(plan)
+            // A stop or a return to the foreground can supersede a wake between the two finders.
+            guard mine == revision else { return }
         }
         if !ways.contains(.bluetooth) { finders[.bluetooth] = nil }
     }
@@ -456,8 +497,8 @@ public actor NearbyLink: RelayChannel {
     /// Uses a connection until it ends.
     private func stay(_ other: String, _ run: UInt64, _ route: Route) async {
         let (connection, exchange) = (route.connection, route.exchange)
-        await exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id)
         guard await enter(route, other, run) else { return await connection.close() }
+        await exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id)
         await connection.setSource { await exchange.next() }
         await choose(other)
         await handOnKey(to: other)
@@ -488,7 +529,10 @@ public actor NearbyLink: RelayChannel {
         // Only one side calls, so it has given up the one before.
         if let before = other.routes[way] { old.append(before) }
         other.routes[way] = route
-        if other.asked == way { other.asked = nil }
+        if other.asked == way {
+            other.asked = nil
+            other.isComplete = false
+        }
         if other.outlet == way { other.outlet = nil }
         others[id] = other
         for route in old { await route.connection.close() }
@@ -510,6 +554,7 @@ public actor NearbyLink: RelayChannel {
     private func choose(_ id: String) async {
         guard let best = others[id]?.routes.keys.max(), others[id]?.asked != best else { return }
         others[id]?.asked = best
+        others[id]?.isComplete = false
         let number = (numbers[id] ?? 0) + 1
         numbers[id] = number
         let place = try? await replica.seen(id)
@@ -530,15 +575,25 @@ public actor NearbyLink: RelayChannel {
     }
 
     private func handle(_ message: NearbyMessage, from id: String, _ exchange: Exchange, _ connection: NearbyConnection) async throws {
+        func isCurrent() -> Bool {
+            others[id]?.asked == connection.way && others[id]?.routes[connection.way]?.connection === connection
+        }
         switch message {
-        case .hello(_, _, let isResting): others[id]?.routes[connection.way]?.isResting = isResting
+        case .hello(_, _, let isResting):
+            if others[id]?.routes[connection.way]?.connection === connection {
+                others[id]?.routes[connection.way]?.isResting = isResting
+            }
         case .seen(let number, let place): try await tell(id, over: connection, number, after: place)
-        case .offer(let number, let digests): try await connection.post(.want(number: number, exchange.missing(digests)))
+        case .offer(let number, let digests):
+            if isCurrent() { others[id]?.isComplete = false }
+            try await connection.post(.want(number: number, exchange.missing(digests)))
         case .want(let number, let bits): await exchange.want(number, bits)
         case .documents(let documents, let place):
-            if let place { others[id]?.isComplete = place.upTo == place.last }
+            if isCurrent() { others[id]?.isComplete = false }
+            let changed = try await exchange.receive(documents, place: place)
+            if let place, isCurrent() { others[id]?.isComplete = place.upTo == place.last }
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
-            if try await exchange.receive(documents, place: place) { await push() }
+            if changed { await push() }
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
@@ -764,11 +819,16 @@ public actor NearbyLink: RelayChannel {
 
     /// Wakes the devices that are asleep although nothing is new here. One of them may have something: the app
     /// on an iPhone sends nothing while it does not run. Call it when the person is about to look at the clips.
-    public func wakeOthers() async { await ring() }
+    public func wakeOthers() async {
+        // The last hello can still say "in front" when the phone has already gone to sleep.
+        // An explicit check rings once even then. Ordinary pushes still leave awake devices alone.
+        guard isRunning else { return }
+        await finders[.bluetooth]?.ring(except: [])
+    }
 
     /// Wakes devices that are asleep.
     private func ring() async {
-        let awake = others.filter { $0.value.routes.contains { $0.key == .network || !$0.value.isResting } }
+        let awake = others.filter { $0.value.routes.values.contains { !$0.isResting } }
         await finders[.bluetooth]?.ring(except: Set(awake.keys))
     }
 
@@ -776,23 +836,41 @@ public actor NearbyLink: RelayChannel {
     /// of them has it. The caller moves the file away. Ask it before iCloud.
     ///
     /// A download that was cut goes on from where it was the next time that the same device gives it: another
-    /// device may give other bytes for the same copy of a clip.
+    /// device may give other bytes for the same copy of a clip. A failed network route can
+    /// continue over Bluetooth with the same device.
     ///
     /// - Parameter progress: How much of it is here, from 0 to 1.
-    public func blob(_ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL? {
+    /// - Parameter fromCloud: Fallback for originals. Above two MiB try it before Bluetooth.
+    public func blob(
+        _ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in },
+        fromCloud: (@Sendable () async throws -> URL?)? = nil
+    ) async throws -> URL? {
         guard let blob = try await replica.blob(of: id), let size = try await replica.size(of: blob) else { return nil }
-        let routes = others.compactMap { id, other in other.routes.max { $0.key < $1.key }.map { (id, $0.value) } }
+        let routes = others.flatMap { id, other in other.routes.values.map { (id, $0) } }
             .sorted { $0.1.connection.way > $1.1.connection.way }
         if !routes.isEmpty { await partials.sweep(replica) }
+        var cloud = fromCloud
         for (other, route) in routes {
-            let file = try partials.file(for: blob, .near(other))
+            try Task.checkCancellation()
+            guard size <= Exchange.Limits.of(route.connection.way).blob else { continue }
+            if route.connection.way == .bluetooth, size > 2 * 1024 * 1024, let fetch = cloud {
+                cloud = nil
+                if let file = try? await fetch() { return file }
+                try Task.checkCancellation()
+            }
+            guard try await replica.blob(of: id) == blob else { return nil }
+            let file: URL
+            do { file = try partials.file(for: blob, .near(other)) } catch {
+                if let cloud { return try await cloud() }
+                throw error
+            }
             if await route.exchange.ask(for: blob, size: size, into: file, progress: { progress(Double($0) / Double(size)) }) {
                 partials.complete(file, of: blob)
                 return file
             }
             try Task.checkCancellation()
         }
-        return nil
+        return try await cloud?()
     }
 
     // MARK: Messages

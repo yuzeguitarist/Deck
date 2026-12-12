@@ -35,6 +35,10 @@ one of them heard from a third. Each stores how far it has read the changes of t
 same transaction as the documents, and the next connection goes on from there. A file that was
 replaced by an older copy or a new one is noticed, and everything begins anew. When there is much to
 send, the other device first gets eight bytes for each version and picks those that it does not have.
+Even an empty catch-up ends with a place, committed with the last page. While a page is
+incomplete the receiver has no new place. On Bluetooth a large document can wait briefly
+for iCloud so small clips go first. If iCloud stops working, or after 1.5 seconds even if
+the sender still has service, the sender offers the missing range again (`Spec/CatchUp.tla`).
 
 | | Network | Bluetooth LE |
 |---|---|---|
@@ -42,16 +46,22 @@ send, the other device first gets eight bytes for each version and picks those t
 | Carried by | TCP | An L2CAP channel without pairing |
 | Who calls | Of two devices the one with the smaller random name | An iPhone or iPad calls Macs. Of two Macs the one with the smaller name |
 | One frame | 64 KB | 4 KB |
-| Largest original of a clip | 2 GB, as in iCloud | 2 MB |
+| Largest original of a clip | 2 GB, as in iCloud | 8 MiB |
 | An original that was cut off | Goes on from where it was, when the same device gives it again | The same |
-| Largest document while iCloud works | No limit | 16 KB |
+| Documents sent first while iCloud works | All | Up to 16 KiB |
+
+Above 2 MiB iCloud gets a chance before a slow Bluetooth download. The same device can
+continue a transfer from the last byte received over the local network.
 
 Names on the network and all ids over Bluetooth come from a shared secret and the day. Others see
 random letters that change every day.
 
 When both ways work, each device asks to be told over the network. Bluetooth stays connected and
-silent, and goes on at once when the network ends. In the background an iPhone app has no channel
-open. The Mac rings a doorbell, a characteristic with notifications, at most every ten seconds. A Mac searches for other Macs for ten seconds at a time with
+silent, and goes on at once when the network ends. The Mac rings a doorbell, a characteristic
+with notifications, at most every ten seconds until the phone answers. Once that connection
+ends, a new copy can ring at once. The iPhone checks the subscription separately
+from the data channel and closes quiet channels while in the background. During a wake it can
+look for known peers on both transports for up to eight seconds. A Mac searches for other Macs for ten seconds at a time with
 pauses of up to five minutes, and nobody searches when all known devices are connected.
 
 ## Beginning a connection

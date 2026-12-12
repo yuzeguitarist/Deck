@@ -3,12 +3,47 @@
 import Foundation
 import Network
 import Testing
+import os
 
 @testable import DeckSync
 
 /// Single connections over the loopback interface and over streams.
 @Suite(.timeLimit(.minutes(2)))
 struct NearbyTests {
+    /// Exercise the actual Network.framework callbacks without publishing anything on the LAN.
+    @Test func aFailedBrowserOrListenerIsReplacedWhileWaitingOnesSurvive() async throws {
+        let browsers = OSAllocatedUnfairLock(initialState: [NWBrowser]())
+        let listeners = OSAllocatedUnfairLock(initialState: [NWListener]())
+        let finder = NetworkFinder(
+            startBrowser: { browser in browsers.withLock { $0.append(browser) } },
+            startListener: { listener in listeners.withLock { $0.append(listener) } }
+        ) { _, _, _ in nil }
+        let plan = FinderPlan(keys: [VaultKey()])
+        await finder.follow(plan)
+        let browser = try #require(browsers.withLock { $0.first })
+        let listener = try #require(listeners.withLock { $0.first })
+        browser.stateUpdateHandler?(.waiting(.posix(.ENETDOWN)))
+        listener.stateUpdateHandler?(.waiting(.posix(.ENETDOWN)))
+        await finder.follow(plan)
+        #expect(browsers.withLock { $0.count } == 1 && listeners.withLock { $0.count } == 1)
+        browser.stateUpdateHandler?(.failed(.posix(.ENETDOWN)))
+        listener.stateUpdateHandler?(.failed(.posix(.ENETDOWN)))
+        try #require(try await eventually(.seconds(3)) {
+            browsers.withLock { $0.count } == 2 && listeners.withLock { $0.count } == 2
+        })
+        browser.stateUpdateHandler?(.failed(.posix(.ENETDOWN)))
+        listener.stateUpdateHandler?(.failed(.posix(.ENETDOWN)))
+        await finder.follow(plan)
+        #expect(browsers.withLock { $0.count } == 2 && listeners.withLock { $0.count } == 2)
+        await finder.follow(FinderPlan())
+    }
+
+    @Test func aBlackholedTCPConnectionCanGiveWayToBluetooth() throws {
+        let options = try #require(SocketChannel.parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options)
+        #expect(options.connectionDropTime > 0 && options.connectionDropTime <= 10)
+        #expect(options.persistTimeout > 0 && options.persistTimeout <= 15)
+    }
+
     /// Only this Mac can reach it, so the firewall does not ask.
     static func listener() throws -> NWListener {
         let parameters = NWParameters.tcp

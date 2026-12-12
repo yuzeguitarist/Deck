@@ -22,7 +22,7 @@ actor BluetoothFinder: NearbyFinder {
         var longestPause = Duration.seconds(300)
         /// How long one secret is advertised when there are several. One advertisement has room for one id.
         var turn = Duration.seconds(20)
-        /// The doorbell does not ring again within this time.
+        /// Space between rings until the other device has answered and gone back to sleep.
         var silence = Duration.seconds(10)
         var retry = Duration.seconds(3)
         /// How long a device in reach may take to connect, in front and in the background. The system would try
@@ -55,6 +55,8 @@ actor BluetoothFinder: NearbyFinder {
         /// The services that the radio was asked to connect for. It may still tell of a connection that it was asked
         /// for before, for other keys.
         var services: Set<UUID> = []
+        var service: UUID?
+        var isListening = false
         /// The name of the other device today, once it is connected.
         var name: String?
         var key: VaultKey?
@@ -77,6 +79,7 @@ actor BluetoothFinder: NearbyFinder {
     private let isHost: Bool
     private let timing: Timing
     private let serve: ServeChannel
+    private let wake: @Sendable () async -> Void
     private let report: @Sendable (BluetoothState) async -> Void
     private let memory: Memory
     private let logger = Logger(subsystem: "com.yuzeguitar.Deck", category: "nearby")
@@ -97,7 +100,7 @@ actor BluetoothFinder: NearbyFinder {
     /// Who the devices are that have called.
     private var callers: [UUID: String] = [:]
     private var lastRings: [UUID: ContinuousClock.Instant] = [:]
-    private var ringing: Set<UUID> = []
+    private var ringing: [UUID: ContinuousClock.Instant] = [:]
     private var called = 0
     private var events: Task<Void, Never>?
     private var search: Task<Void, Never>?
@@ -108,13 +111,15 @@ actor BluetoothFinder: NearbyFinder {
 
     /// - Parameter isHost: Whether this is a Mac.
     init(
-        _ radio: any BluetoothRadio, isHost: Bool, timing: Timing = Timing(), memory: Memory = Memory(), serve: @escaping ServeChannel,
+        _ radio: any BluetoothRadio, isHost: Bool, timing: Timing = Timing(), memory: Memory = Memory(),
+        wake: @escaping @Sendable () async -> Void = {}, serve: @escaping ServeChannel,
         report: @escaping @Sendable (BluetoothState) async -> Void
     ) {
         self.radio = radio
         self.isHost = isHost
         self.timing = timing
         self.memory = memory
+        self.wake = wake
         self.serve = serve
         self.report = report
     }
@@ -137,7 +142,12 @@ actor BluetoothFinder: NearbyFinder {
         }
         if old.announced != plan.announced || old.isResting != plan.isResting { advertise() }
         // An app that comes to the front wants its channels back.
-        if old.isResting, !plan.isResting { contacts.keys.forEach(open) }
+        if old.isResting, !plan.isResting {
+            for id in contacts.keys {
+                listen(id)
+                open(id)
+            }
+        }
         look(isNew: old.wanted != plan.wanted || old.sought != plan.sought || old.isResting != plan.isResting)
         await tell()
     }
@@ -163,7 +173,7 @@ actor BluetoothFinder: NearbyFinder {
         (events, search, turns, renewal) = (nil, nil, nil, nil)
         radio.stop()
         (isStarted, isScanning, power) = (false, false, nil)
-        (contacts, listeners, callers, lastRings, ringing) = ([:], [], [:], [:], [])
+        (contacts, listeners, callers, lastRings, ringing) = ([:], [], [:], [:], [:])
         (avoided, timers, linkedWithoutDeck) = ([:], [:], [])
         await tell()
     }
@@ -284,6 +294,7 @@ actor BluetoothFinder: NearbyFinder {
             } else {
                 timers.values.forEach { $0.cancel() }
                 (contacts, listeners, isScanning, avoided, timers, linkedWithoutDeck) = ([:], [], false, [:], [:], [])
+                (callers, lastRings, ringing) = ([:], [:], [:])
             }
         case .restored(let ids): for id in ids where contacts[id] == nil { connect(id) }
         case .found(let id):
@@ -300,6 +311,11 @@ actor BluetoothFinder: NearbyFinder {
             connect(id, isLinked: true)
             expect(id)
         case .connected(let id, let service, let name): meet(id, service, name)
+        case .subscription(let id, let service, let active):
+            guard let contact = contacts[id], contact.service == service else { return }
+            contacts[id]?.isListening = active
+            if active { timers.removeValue(forKey: id)?.cancel() }
+            if !active && contact.isListening { listen(id) }
         case .disconnected(let id): lose(id)
         case .hasNothing(let id):
             // It is found again when Deck is. The system says of a device that it is connected to that Deck is
@@ -312,16 +328,30 @@ actor BluetoothFinder: NearbyFinder {
                 avoid(id)
             }
             look(isNew: true)
-        case .rang(let id): open(id)
+        case .rang(let id):
+            guard let contact = contacts[id], contact.state == .connected else { return }
+            open(id)
+            // A second bell can arrive before the first channel has gone quiet.
+            if !isHost, contact.device != nil { await wake() }
         case .opened(let id, let channel): use(channel, to: id)
         case .called(let id, let channel):
             called += 1
             Task {
-                _ = await serve(channel, nil) { await self.know(id, isCaller: true, as: $0) }
+                let device = await serve(channel, nil) { await self.know(id, isCaller: true, as: $0) }
+                // An authenticated wake can finish before the silence ends. The next copy
+                // can ring at once, without increasing the rate for a phone that never answers.
+                if let device, callers[id] == device { lastRings[id] = nil }
                 called -= 1
                 await tell()
             }
-        case .listening(let id, let isListening): if isListening { listeners.insert(id) } else { listeners.remove(id) }
+        case .listening(let id, let isListening):
+            if isListening {
+                listeners.insert(id)
+            } else {
+                listeners.remove(id)
+                lastRings[id] = nil
+                ringing[id] = nil
+            }
         }
         await tell()
     }
@@ -391,11 +421,14 @@ actor BluetoothFinder: NearbyFinder {
             return radio.disconnect(id)
         }
         contacts[id]?.state = .connected
+        contacts[id]?.service = service
+        contacts[id]?.isListening = false
         contacts[id]?.name = name
         contacts[id]?.key = key
         timers.removeValue(forKey: id)?.cancel()
         avoided[id] = nil
         linkedWithoutDeck.remove(id)
+        listen(id)
         // In the background it opens one too: the app may have been away for long.
         open(id)
     }
@@ -465,6 +498,20 @@ actor BluetoothFinder: NearbyFinder {
 
     // MARK: The doorbell
 
+    /// A card can be read even when notifications fail. Keep the data channel usable while retrying.
+    private func listen(_ id: UUID) {
+        guard let contact = contacts[id], let service = contact.service, !contact.isListening, timers[id] == nil else { return }
+        radio.listen(id, service: service)
+        timers[id] = Task {
+            for delay in [timing.retry, timing.retry * 2] {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+                radio.listen(id, service: service)
+            }
+            timers[id] = nil
+        }
+    }
+
     func ring(except awake: Set<String>) async {
         for id in listeners where callers[id].map({ !awake.contains($0) }) ?? true { ring(id) }
     }
@@ -472,13 +519,16 @@ actor BluetoothFinder: NearbyFinder {
     /// A few changes usually come together. The first rings at once, the others once after the silence.
     private func ring(_ id: UUID) {
         guard let last = lastRings[id], last + timing.silence > .now else {
+            ringing[id] = nil
             lastRings[id] = .now
             return radio.ring(id)
         }
-        guard ringing.insert(id).inserted else { return }
+        guard ringing[id] == nil else { return }
+        ringing[id] = last
         Task {
             try? await Task.sleep(until: last + timing.silence)
-            guard ringing.remove(id) != nil, listeners.contains(id) else { return }
+            guard ringing[id] == last, listeners.contains(id) else { return }
+            ringing[id] = nil
             lastRings[id] = .now
             radio.ring(id)
         }
@@ -492,7 +542,7 @@ actor BluetoothFinder: NearbyFinder {
         case .off: return .off
         case .notAllowed: return .notAllowed
         case .unsupported: return .unsupported
-        case .on: return called > 0 || contacts.values.contains { $0.state == .connected } ? .connected : .searching
+        case .on: return called > 0 || contacts.values.contains { $0.state == .connected && (isHost || $0.isListening) } ? .connected : .searching
         }
     }
 

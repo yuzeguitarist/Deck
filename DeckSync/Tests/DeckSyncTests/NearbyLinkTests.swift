@@ -20,6 +20,34 @@ struct NearbyLinkTests {
 
     private func areSame(_ a: Device, _ b: Device) async throws -> Bool { try await a.everything == b.everything }
 
+    private static let paths: [Set<NearbyWay>] = [[], [.bluetooth], [.network], [.bluetooth, .network]]
+
+    /// What each end can actually use, independent of how its VPN or radio is configured.
+    @Test(arguments: paths, paths)
+    func copiesTravelBothWaysAfterEitherEndRecovers(macWays: Set<NearbyWay>, phoneWays: Set<NearbyWay>) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: macWays, paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: phoneWays, paired: key)
+        try await mac.copy(["desktop"])
+        try await phone.copy(["keyboard"])
+        try await start(mac, phone)
+        if let best = macWays.intersection(phoneWays).max() {
+            #expect(try await eventually { await mac.log.peers == ["phone": best] })
+            #expect(try await eventually { try await areSame(mac, phone) })
+        } else {
+            #expect(await room.calls.isEmpty)
+            #expect(try await mac.texts == ["desktop"])
+            #expect(try await phone.texts == ["keyboard"])
+        }
+        await mac.link.setWays(Set(NearbyWay.allCases))
+        await phone.link.setWays(Set(NearbyWay.allCases))
+        try await phone.copy(["another"])
+        #expect(try await eventually { await mac.log.peers == ["phone": .network] })
+        #expect(try await eventually { try await areSame(mac, phone) })
+        #expect(try await mac.texts == ["desktop", "keyboard", "another"])
+        await stop(mac, phone)
+    }
+
     /// Whether nothing is sent any more, in the end.
     private func isQuiet(_ room: Room, _ way: NearbyWay) async throws -> Bool {
         try await eventually {
@@ -158,6 +186,37 @@ struct NearbyLinkTests {
     }
 
     private struct NoFinder: NearbyFinder { func follow(_ plan: FinderPlan) async {} }
+
+    @Test func aStoppedRefreshCannotRestartDiscovery() async throws {
+        actor Finder: NearbyFinder {
+            let pauses: Bool
+            private(set) var starts = 0
+            private var pending: CheckedContinuation<Void, Never>?
+
+            init(pauses: Bool) { self.pauses = pauses }
+
+            func follow(_ plan: FinderPlan) async {
+                guard !plan.isEmpty, !plan.isResting else { return }
+                starts += 1
+                if pauses { await withCheckedContinuation { pending = $0 } }
+            }
+
+            func finish() { pending?.resume() }
+        }
+        let radio = Finder(pauses: true)
+        let network = Finder(pauses: false)
+        let phone = try Device("phone", 2, model: .phone, paired: key) { _, way, _ in
+            way == .bluetooth ? radio : network
+        }
+        try await phone.link.rest()
+        let waking = Task { await phone.link.refresh() }
+        try #require(try await eventually { await radio.starts == 1 })
+        await phone.link.stop()
+        waking.cancel()
+        await radio.finish()
+        await waking.value
+        #expect(await network.starts == 0)
+    }
 
     @Test func aNewConnectionOfTheSameKindReplacesTheOldOne() async throws {
         let keys = key
@@ -304,14 +363,58 @@ struct NearbyLinkTests {
         let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
         let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
         let limit = Exchange.Limits.of(.bluetooth).blob
-        try await picture(noise(limit), on: mac, id: "fits")
-        try await picture(noise(limit + 1), on: mac, id: "too large")
+        #expect(limit == 8 * 1024 * 1024)
+        try await picture(Data(repeating: 3, count: limit), on: mac, id: "fits")
+        try await picture(Data(repeating: 4, count: limit + 1), on: mac, id: "too large")
         try await start(mac, phone)
         #expect(try await eventually { try await phone.everything.count == 2 })
         #expect(try await download("fits", to: phone)?.count == limit)
         let before = await room.written(.bluetooth)
         #expect(try await download("too large", to: phone) == nil)
         #expect(await room.written(.bluetooth) == before)
+        await stop(mac, phone)
+    }
+
+    @Test func aPictureSavedByTheKeyboardFitsOnBluetooth() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
+        let data = Data(repeating: 5, count: 2 * 1024 * 1024 + 1)
+        try await picture(data, on: phone)
+        try await start(mac, phone)
+        try #require(try await eventually { try await mac.everything.count == 1 })
+        // A faster source wins, even while the Bluetooth connection works.
+        let cached = mac.partials.appending(path: "from-cloud")
+        try FileManager.default.createDirectory(at: mac.partials, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: mac.partials) }
+        try data.write(to: cached)
+        let first = try await mac.link.blob("picture", fromCloud: { cached })
+        #expect(first == cached)
+        // A refused or unreachable cloud cannot keep a paired device from sending it.
+        let file = try #require(try await mac.link.blob("picture", fromCloud: { throw ChannelError.closed }))
+        #expect(try Data(contentsOf: file) == data)
+        await stop(mac, phone)
+    }
+
+    @Test func aNetworkCutContinuesTheSameDownloadOverBluetooth() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, paired: key)
+        let data = Data(repeating: 7, count: 6 * 1024 * 1024)
+        try await picture(data, on: mac)
+        try await start(mac, phone)
+        try #require(try await eventually { try await phone.everything.count == 1 })
+        try #require(try await eventually { await phone.log.peers["mac"] == .network })
+        try #require(try await eventually { await room.written(.bluetooth) > 0 })
+        try #require(try await isQuiet(room, .bluetooth))
+        let before = await room.written(.bluetooth)
+        let file = try #require(try await phone.link.blob("picture") { progress in
+            if (0.1..<0.11).contains(progress) { Task { await room.setReach("mac", "phone", .network, false) } }
+        })
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try Data(contentsOf: file) == data)
+        let bytes = await room.written(.bluetooth) - before
+        #expect(bytes > 0 && bytes < data.count)
         await stop(mac, phone)
     }
 
@@ -338,6 +441,47 @@ struct NearbyLinkTests {
     }
 
     // MARK: Background
+
+    @Test func aWakeWithoutBluetoothExchangesBothWaysWhileTheAppRuns() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.network], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.network], paired: key)
+        try await mac.link.start()
+        try await phone.link.rest()
+        await room.setReach("mac", "phone", .network, false)
+        try await phone.copy(["keyboard"])
+        try await mac.copy(["desktop"])
+        let wake = Task { await phone.link.refresh() }
+        // A VPN switch can take longer than the silence that closes an idle connection.
+        try await Task.sleep(for: .milliseconds(3500))
+        #expect(await mac.log.peers.isEmpty)
+        await room.setReach("mac", "phone", .network, true)
+        await wake.value
+        #expect(try await phone.texts.contains("desktop"))
+        #expect(try await mac.texts.contains("keyboard"))
+        #expect(try await eventually { await mac.log.peers.isEmpty })
+        let calls = await room.calls.count
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await room.calls.count == calls)
+        await stop(mac, phone)
+    }
+
+    @Test func aCancelledRefreshDoesNotPutTheForegroundAppToSleep() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.network], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.network], paired: key)
+        try await mac.link.start()
+        try await phone.link.rest()
+        let wake = Task { await phone.link.refresh() }
+        try #require(try await eventually { await phone.log.peers["mac"] == .network })
+        try await phone.link.start()
+        wake.cancel()
+        await wake.value
+        try await mac.copy(["after"])
+        #expect(try await eventually { try await phone.texts.contains("after") })
+        #expect(await room.calls.count == 1)
+        await stop(mac, phone)
+    }
 
     @Test func anAppThatRestsTakesWhatThereIsAndGoesQuiet() async throws {
         let room = Room()
@@ -370,5 +514,62 @@ struct NearbyLinkTests {
         await mac.link.setWays([.network, .bluetooth])
         #expect(count.made == [.network, .bluetooth])
         await mac.link.stop()
+    }
+
+    /// CatchUp.tla: both devices lose iCloud, or only the receiver does. Bluetooth stays up.
+    @Test(arguments: [true, false])
+    func bluetoothReplaysTheGapWhenCloudStops(senderNotices: Bool) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth])
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth])
+        await mac.link.setVault(NearbyVault(current: key))
+        await phone.link.setVault(NearbyVault(current: key))
+        await mac.link.setCloudWorks(true)
+        try await mac.copy(["before"])
+        try await start(mac, phone)
+        try #require(try await eventually { try await phone.texts.contains("before") })
+        try #require(try await eventually { await phone.link.isCaughtUp })
+        let large = String(repeating: "a", count: 18_000)
+        try await mac.replica.edit { editor in
+            let content = Clip.Content(kind: .text, type: "public.utf8-plain-text", text: large, device: "mac")
+            try editor.write(Clip(id: "large", content: content, used: .now), copied: true)
+        }
+        await mac.link.push()
+        try await mac.copy(["after"])
+        try #require(try await eventually { try await phone.texts.contains("after") })
+        #expect(try await !phone.texts.contains(large))
+        #expect(await !phone.link.isCaughtUp)
+
+        let calls = await room.calls.count
+        if senderNotices { await mac.link.setCloudWorks(false) }
+        #expect(try await eventually(.seconds(3)) { try await phone.texts.contains(large) })
+        #expect(try await eventually(.seconds(1)) { await phone.link.isCaughtUp })
+        #expect(await room.calls.count == calls)
+        #expect(try await isQuiet(room, .bluetooth))
+        await stop(mac, phone)
+    }
+
+    /// The last page is empty after a reconnect with no changes or on a new, empty device.
+    @Test(arguments: [NearbyWay.network, .bluetooth])
+    func aQuietResumeConfirmsTheLastPage(way: NearbyWay) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [way], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [way], paired: key)
+        try await start(mac, phone)
+        try #require(try await eventually { await mac.log.peers["phone"] == way })
+        try #require(try await isQuiet(room, way))
+        #expect(await (mac.link.isCaughtUp, phone.link.isCaughtUp) == (true, true))
+        try await mac.copy(["one"])
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try #require(try await isQuiet(room, way))
+        await room.setReach("mac", "phone", way, false)
+        try #require(try await eventually { await (mac.log.peers.isEmpty, phone.log.peers.isEmpty) == (true, true) })
+        await room.setReach("mac", "phone", way, true)
+        try #require(try await eventually { await mac.log.peers["phone"] == way })
+        try #require(try await isQuiet(room, way))
+        #expect(await (mac.link.isCaughtUp, phone.link.isCaughtUp) == (true, true))
+        try await phone.copy(["two"])
+        #expect(try await eventually { try await areSame(mac, phone) })
+        await stop(mac, phone)
     }
 }

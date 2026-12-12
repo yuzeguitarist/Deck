@@ -34,8 +34,8 @@ actor Exchange {
         static func of(_ way: NearbyWay) -> Limits {
             switch way {
             case .network: Limits(message: 256 * 1024, document: .max, blob: CloudBlobs.sizeLimit, part: 60 * 1024)
-            // About a second, half a second, a minute and half a second at 30 KB/s.
-            case .bluetooth: Limits(message: 32 * 1024, document: 16 * 1024, blob: 2 * 1024 * 1024, part: 16 * 1024)
+            // The largest keyboard picture fits. Send half a second of it at a time at 30 KB/s.
+            case .bluetooth: Limits(message: 32 * 1024, document: 16 * 1024, blob: 8 * 1024 * 1024, part: 16 * 1024)
             }
         }
     }
@@ -60,7 +60,30 @@ actor Exchange {
         self.original = original
     }
 
-    func setHasOtherWay(_ hasOtherWay: Bool) { self.hasOtherWay = hasOtherWay }
+    func setHasOtherWay(_ hasOtherWay: Bool) async {
+        self.hasOtherWay = hasOtherWay
+        if !hasOtherWay { await replay() }
+    }
+
+    private func expire() async {
+        guard !Task.isCancelled else { return }
+        grace = nil
+        expired = true
+        await replay()
+    }
+
+    private func replay() async {
+        guard let skippedAfter, sent != nil else { return }
+        grace?.cancel()
+        grace = nil
+        // A live page can pass a deferred document. Re-offer from the last whole prefix,
+        // invalidating both the outstanding offer and a read that is still in flight.
+        beginnings += 1
+        sent = .whole(skippedAfter)
+        self.skippedAfter = nil
+        page = nil
+        await connection.wake()
+    }
 
     // MARK: Sending documents
 
@@ -93,19 +116,21 @@ actor Exchange {
     private var beginnings = 0
     /// Changes that came from the other device over this connection, in the version that it has.
     private var heard: Set<Int> = []
-    /// A document was too large for this way. The other device may not go on after it the next time.
-    private var isIncomplete = false
+    /// The last whole prefix before a page left something to iCloud.
+    private var skippedAfter: Int?
+    private var grace: Task<Void, Never>?
+    private var expired = false
+    private var needsConfirmation = false
 
     /// The other device wants to be told over this connection, beginning after this place.
     func begin(after place: Replica.Place?) async throws {
-        beginnings += 1
+        halt()
         let mine = beginnings
         let (start, last) = (try await replica.resume(place), try await replica.lastSequence())
         guard mine == beginnings else { return }
         let first = last - start > limits.longBacklog ? last - limits.newestCount : start
         sent = Sent(done: start, gap: first, live: first)
-        page = nil
-        isIncomplete = false
+        needsConfirmation = start == last
         await connection.wake()
     }
 
@@ -113,14 +138,27 @@ actor Exchange {
     func halt() {
         beginnings += 1
         (sent, page) = (nil, nil)
+        grace?.cancel()
+        grace = nil
+        expired = false
+        skippedAfter = nil
+        needsConfirmation = false
     }
 
     /// The other device has said which documents of the last offer it does not have.
     func want(_ number: UInt64, _ bits: Data) async {
         guard var page, page.number == number, !page.isReady, bits.count * 8 >= page.entries.count else { return }
         let wanted = page.entries.enumerated().filter { bits[bits.startIndex + $0.offset / 8] & 1 << ($0.offset % 8) != 0 }.map(\.element)
-        page.entries = hasOtherWay ? wanted.filter { $0.1.size <= limits.document } : wanted
-        if page.entries.count < wanted.count { isIncomplete = true }
+        page.entries = hasOtherWay && !expired ? wanted.filter { $0.1.size <= limits.document } : wanted
+        if page.entries.count < wanted.count, skippedAfter == nil {
+            skippedAfter = sent?.done
+            // Only our upload is known to work. Give small changes priority, then fill the gap
+            // before a resting phone closes a quiet connection (CatchUp.tla, Expire).
+            grace = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1500))
+                await self?.expire()
+            }
+        }
         page.isReady = true
         self.page = page
         await connection.wake()
@@ -134,6 +172,14 @@ actor Exchange {
             if page?.isLive != true {
                 let news = try await replica.news(after: now.live, limit: limits.pageCount, size: limits.pageSize)
                 guard mine == beginnings else { continue }
+                if needsConfirmation {
+                    needsConfirmation = false
+                    if news.end == now.live {
+                        // Even a never-written replica can confirm the empty prefix once.
+                        let place = news.place ?? Replica.Place(run: 0, last: 0, upTo: 0)
+                        return (.documents([], place: place), .live)
+                    }
+                }
                 if news.end > now.live {
                     let entries = news.entries.filter { !heard.contains($0.sequence) }.map { ($0.key, $0.document) }
                     // One question at a time. The answer wakes the connection.
@@ -141,7 +187,7 @@ actor Exchange {
                     heard.subtract(news.entries.map(\.sequence))
                     sent = now.isWhole ? .whole(news.end) : Sent(done: now.done, gap: now.gap, live: news.end)
                     if entries.isEmpty, !now.isWhole { continue }
-                    return (.documents(entries, place: now.isWhole && !isIncomplete ? news.place : nil), .live)
+                    return (.documents(entries, place: now.isWhole && skippedAfter == nil ? news.place : nil), .live)
                 }
             }
 
@@ -158,7 +204,7 @@ actor Exchange {
             let place = try await replica.place(upTo: now.live)
             guard mine == beginnings else { continue }
             sent = .whole(now.live)
-            if let place, !isIncomplete { return (.documents([], place: place), .bulk) }
+            if let place, skippedAfter == nil { return (.documents([], place: place), .bulk) }
         }
         return nil
     }
@@ -195,7 +241,7 @@ actor Exchange {
         sent = page.isLive
             ? before.isWhole ? .whole(page.end) : Sent(done: before.done, gap: before.gap, live: page.end)
             : Sent(done: page.end, gap: before.gap, live: before.live)
-        return (.documents(part, place: isWhole && !isIncomplete ? page.place : nil), lane)
+        return (.documents(part, place: isWhole && skippedAfter == nil ? page.place : nil), lane)
     }
 
     // MARK: Receiving documents
