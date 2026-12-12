@@ -240,10 +240,11 @@ extension ClipboardService {
         }
 
         var restoreSnapshot: [PasteboardRestoreSnapshotItem]?
+        var writeRevision: Int?
         func beginWrite() {
             guard restoreSnapshot == nil else { return }
             restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
-            pasteboard.clearContents()
+            writeRevision = pasteboard.clearContents()
         }
 
         func writeData(_ data: Data, forType type: NSPasteboard.PasteboardType) -> Bool {
@@ -364,11 +365,10 @@ extension ClipboardService {
             }
         }
 
-        if didWrite {
-            _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision) {
             lastPastedItem = item
             lastPastedAsText = recognizedText != nil
-            lastPastedChangeCount = pasteboard.changeCount
+            lastPastedChangeCount = writeRevision
             // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
             DeckDataStore.shared.recordPaste(item)
             if item.isTemporary && item.tagId != DeckTag.importantTagId {
@@ -379,12 +379,22 @@ extension ClipboardService {
         } else {
             lastPastedItem = nil
             lastPastedChangeCount = nil
-            if let restoreSnapshot, !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
+            // Never restore the old snapshot over a newer copy from another app.
+            if !didWrite, let restoreSnapshot, let writeRevision, pasteboard.changeCount == writeRevision,
+               !restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard) {
                 log.error("Paste failed and pasteboard snapshot restore failed")
             }
+            return false
         }
 
-        return didWrite
+        return true
+    }
+
+    /// The revision returned by clearContents belongs to this copy. A later sample may belong to another app.
+    func markPasteboardWrite(startedAt revision: Int) -> Bool {
+        guard pasteboard.changeCount == revision else { return false }
+        _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        return pasteboard.changeCount == revision
     }
 
     /// Splits items where an app has to take them separately: texts, files with images, and content that only its own

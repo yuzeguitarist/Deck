@@ -479,21 +479,20 @@ struct BluetoothTests {
     @Test func aLinkedDeviceWithoutDeckIsLeftAlone() async throws {
         let (key, other) = (VaultKey(), UUID())
         let radio = Script()
-        let finder = BluetoothFinder(radio, isHost: false, timing: Self.timing) { _, _, _ in nil } report: { _ in }
-        func connects() -> Int { radio.calls.count { if case .connect = $0 { true } else { false } } }
+        let finder = BluetoothFinder(radio, isHost: false, timing: .init()) { _, _, _ in nil } report: { _ in }
+        func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
         await finder.follow(FinderPlan(keys: [key], sought: nil))
         radio.send(.power(.on))
         radio.send(.linked(other))
-        #expect(try await eventually { connects() == 1 })
+        #expect(try await eventually { asks() == 1 })
         radio.send(.hasNothing(other))
         radio.send(.linked(other))
         #expect(try await eventually { radio.calls.contains(.disconnect(other)) })
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(connects() == 1)
+        try await radio.waitForEarlierEvents()
+        #expect(asks() == 1)
 
         // Somebody advertises Deck: it may run on that device now. It is asked once more, and once only.
         let advertiser = UUID()
-        func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
         for _ in 0..<2 {
             radio.send(.found(advertiser))
             radio.send(.linked(other))
@@ -501,7 +500,7 @@ struct BluetoothTests {
             radio.send(.hasNothing(other))
             #expect(try await eventually { radio.calls.count { $0 == .disconnect(other) } >= 2 })
         }
-        try await Task.sleep(for: .milliseconds(100))
+        try await radio.waitForEarlierEvents()
         #expect(asks() == 2)
         await finder.follow(FinderPlan())
     }
@@ -532,7 +531,7 @@ struct BluetoothTests {
     @Test func aDeviceThatTheRadioCannotConnectToIsLeftAlone() async throws {
         let (key, other) = (VaultKey(), UUID())
         let radio = Script()
-        let finder = BluetoothFinder(radio, isHost: false, timing: Self.timing) { _, _, _ in nil } report: { _ in }
+        let finder = BluetoothFinder(radio, isHost: false, timing: .init()) { _, _, _ in nil } report: { _ in }
         func asks() -> Int { radio.calls.count { if case .connect(other, _) = $0 { true } else { false } } }
         await finder.follow(FinderPlan(keys: [key], sought: nil))
         radio.send(.power(.on))
@@ -541,7 +540,7 @@ struct BluetoothTests {
         radio.send(.disconnected(other))
         #expect(try await eventually { radio.calls.contains(.disconnect(other)) })
         radio.send(.found(other))
-        try await Task.sleep(for: .milliseconds(100))
+        try await radio.waitForEarlierEvents()
         #expect(asks() == 1)
         await finder.follow(FinderPlan())
     }
@@ -767,6 +766,14 @@ struct BluetoothTests {
         var calls: [Call] { lock.withLock { made } }
 
         func send(_ event: RadioEvent) { lock.withLock { handle }?(event) }
+
+        /// The finder consumes events in order. A fresh device gives us an observable reply even
+        /// when the previous event should have been ignored.
+        func waitForEarlierEvents() async throws {
+            let marker = UUID()
+            send(.restored([marker]))
+            try #require(try await eventually { self.calls.contains { if case .connect(marker, _) = $0 { true } else { false } } })
+        }
 
         func start(_ handle: @escaping @Sendable (RadioEvent) -> Void) { lock.withLock { self.handle = handle } }
         func stop() { lock.withLock { handle = nil } }

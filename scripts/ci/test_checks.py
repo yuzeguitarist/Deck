@@ -90,6 +90,15 @@ class InputTests(unittest.TestCase):
                 self.assertTrue(checks.is_direct_input("ai-providers", path), f"{path} from {script} missing from ai-providers")
         self.assertNotIn("ai-providers", checks.select(["Deck/Features/AI/Chat/Window/AIChatWindowController.swift"]))
 
+    def test_orbit_bridge_runs_with_its_inputs_in_unit_tests(self):
+        script = "DeckTests/Integration/Orbit/run.sh"
+        self.assertIn(f"run: sh {script}", JOBS["unit-tests"])
+        self.assertTrue(any(checks.matches(pattern, script) for pattern in checks.CHOICE_CONTENT_INPUTS))
+        paths = re.findall(r"(?:Deck|DeckTests)/[\w./+-]+\.swift", (ROOT / script).read_text(encoding="utf-8"))
+        self.assertTrue(paths)
+        for path in (script, *paths):
+            self.assertTrue(checks.is_direct_input("unit-tests", path), path)
+
     def test_swift_fuzz_matches_every_file_in_run_script(self):
         text = (ROOT / "verification/swift-fuzz/run.sh").read_text(encoding="utf-8")
         patterns = re.findall(r"(?:Deck|verification)/[\w./*+-]+\.swift", text)
