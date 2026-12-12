@@ -466,6 +466,31 @@ struct NearbyLinkTests {
         await stop(mac, phone)
     }
 
+    /// The phone is up to date before the Mac has its copy. Suspension at the end of the wake
+    /// cannot leave that copy waiting for the cloud grace period.
+    @Test func aLateBluetoothWakeFinishesSendingEvenWhenThereIsNothingToReceive() async throws {
+        let room = Room()
+        await room.setReach("mac", "phone", .bluetooth, false)
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth])
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth])
+        await mac.link.setVault(NearbyVault(current: key))
+        await phone.link.setVault(NearbyVault(current: key))
+        await phone.link.setCloudWorks(true)
+        let text = String(repeating: "b", count: 18_000)
+        try await phone.replica.edit { editor in
+            let content = Clip.Content(kind: .text, type: "public.utf8-plain-text", text: text, device: "phone")
+            try editor.write(Clip(id: "keyboard", content: content, used: .now), copied: true)
+        }
+        try await mac.link.start()
+        try await phone.link.rest()
+        let wake = Task { await phone.link.refresh() }
+        try await Task.sleep(for: .milliseconds(2400))
+        await room.setReach("mac", "phone", .bluetooth, true)
+        await wake.value
+        #expect(try await mac.texts.contains(text))
+        await stop(mac, phone)
+    }
+
     @Test func aCancelledRefreshDoesNotPutTheForegroundAppToSleep() async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, ways: [.network], paired: key)

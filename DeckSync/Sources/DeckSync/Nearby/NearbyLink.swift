@@ -197,14 +197,24 @@ public actor NearbyLink: RelayChannel {
         if refreshes == 1 { await replan() }
         for other in others.values { await other.best?.connection.wake() }
         // A path that is still coming back can take longer than an idle channel. Give discovery
-        // and the first exchange the same budget as a connection, but return early once caught up.
+        // and the first exchange the same budget as a connection.
         let deadline = ContinuousClock.now + .seconds(8)
         try? await Task.sleep(for: Self.restingPatience)
-        while isRunning, isResting, !Task.isCancelled, .now < deadline, others.isEmpty || !isCaughtUp {
+        while isRunning, isResting, !Task.isCancelled, .now < deadline {
+            if await finishedRefreshing() { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
         refreshes -= 1
         if refreshes == 0, isResting { await replan() }
+    }
+
+    // Catch-up is about what came in. A connection made late in the wake can still be sending
+    // or waiting to replay an offer. Allow the same quiet interval from its last activity.
+    private func finishedRefreshing() async -> Bool {
+        for connection in connections.values {
+            guard await connection.isQuiet(for: Self.restingPatience) else { return false }
+        }
+        return !others.isEmpty && isCaughtUp
     }
 
     public func stop() async {
@@ -725,7 +735,7 @@ public actor NearbyLink: RelayChannel {
                 continue
             }
             let isBest = others[id]?.routes.keys.max() == connection.way
-            let isQuiet = await connection.isQuiet
+            let isQuiet = await connection.isQuiet()
             let isFree = connection.way == .network || (!isResting && isQuiet)
             if isBest, isFree, connection.isCaller, let keys = try? await Self.makeKeys(route.suite) {
                 others[id]?.routes[connection.way]?.freshKeys = keys

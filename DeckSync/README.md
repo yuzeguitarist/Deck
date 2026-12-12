@@ -61,7 +61,8 @@ silent, and goes on at once when the network ends. The Mac rings a doorbell, a c
 with notifications, at most every ten seconds until the phone answers. Once that connection
 ends, a new copy can ring at once. The iPhone checks the subscription separately
 from the data channel and closes quiet channels while in the background. During a wake it can
-look for known peers on both transports for up to eight seconds. A Mac searches for other Macs for ten seconds at a time with
+look for known peers on both transports for up to eight seconds. It returns early once it
+has caught up and both directions have gone quiet. A Mac searches for other Macs for ten seconds at a time with
 pauses of up to five minutes, and nobody searches when all known devices are connected.
 
 ## Beginning a connection
