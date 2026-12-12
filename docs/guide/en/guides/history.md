@@ -21,12 +21,26 @@ By default the panel sits at the bottom of the screen with cards in a row. To us
 
 Deck closes the panel when you change the layout. Open it again to see the new layout.
 
+In the vertical layout, turn on **Compact List** to show each item on one line.
+
 ## Keep items: Important and Temporary
 
 Right-click an item to change how Deck treats it:
 
 - **Mark as Important** keeps the item out of automatic cleanup and lists it under the **Important** chip. Choose **Remove Important** to undo it.
 - **Mark as Temporary** deletes the item right after you paste it. Choose **Remove Temporary** to undo it.
+
+## Select several items
+
+- **⌘-click** items to add or remove them one at a time.
+- **⇧-click** an item, or press **⇧** with an arrow key, to select everything from the last item you chose.
+- Press **⌘A** to select all items in the list.
+
+Numbers on the items show the order you chose them in, and the bar below the list shows how many are selected. **Return** pastes them all, **⌘C** copies them, and **⌫** deletes them after asking. Press **Esc** to end the selection.
+
+## Edit the text of an item
+
+Select a text item and press **⌘E**, or right-click it and choose **Edit Text…**. The panel stays open behind the editor. Press **⌘S** to save. The item keeps its place, title, and tag.
 
 ## Rename an item
 
@@ -47,9 +61,11 @@ Right-click a tag chip to choose **Edit**, change its color, or **Delete** it. D
 
 Press **Tab** and **⇧Tab** in the panel to move between chips.
 
+To see only the items copied from one app, right-click an item and choose **Show Items from “App”**. Press **Esc** to show all items again.
+
 ## Delete items
 
-Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Ask Before Deleting** in **Settings › General**.
+Select an item and press **⌫** to delete it. To ask for confirmation first, turn on **Ask Before Deleting** in **Settings › General**. Deck always asks before deleting several items.
 
 ## Keep history for a set time
 
