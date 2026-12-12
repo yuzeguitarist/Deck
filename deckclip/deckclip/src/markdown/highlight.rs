@@ -184,9 +184,9 @@ static SYNTAXES: &[Syntax] = &[
         quotes: &["\"\"\"", "'''", "\"", "'"],
         keywords: &[
             "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
-            "continue", "def", "del", "elif", "else", "except", "finally", "for", "from",
-            "global", "if", "import", "in", "is", "lambda", "match", "nonlocal", "not", "or",
-            "pass", "raise", "return", "self", "try", "while", "with", "yield",
+            "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+            "if", "import", "in", "is", "lambda", "match", "nonlocal", "not", "or", "pass",
+            "raise", "return", "self", "try", "while", "with", "yield",
         ],
         ..PLAIN
     },
@@ -431,7 +431,10 @@ impl Highlighter {
                     }
                 }
                 (end, NUMBER)
-            } else if b0.is_ascii_alphabetic() || b0 == b'_' || (b0 >= 0x80 && rest.chars().next().is_some_and(char::is_alphabetic)) {
+            } else if b0.is_ascii_alphabetic()
+                || b0 == b'_'
+                || (b0 >= 0x80 && rest.chars().next().is_some_and(char::is_alphabetic))
+            {
                 let length = word_length(rest);
                 let word = &rest[..length];
                 let is_keyword = is_keyword(syntax, word);
@@ -532,10 +535,9 @@ fn word_length(text: &str) -> usize {
         } else if b < 0x80 {
             return i;
         } else {
-            return i
-                + text[i..]
-                    .find(|c: char| !c.is_alphanumeric() && c != '_')
-                    .unwrap_or(text.len() - i);
+            return i + text[i..]
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(text.len() - i);
         }
     }
     bytes.len()

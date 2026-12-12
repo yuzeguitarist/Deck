@@ -277,6 +277,8 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         assetTask?.cancel()
         assetTask = nil
         finishInlineTitleEditing(commit: false)
+        mouseDownPoint = nil
+        didStartDrag = false
         isHovered = false
         currentItem = nil
         currentItemID = nil
@@ -594,17 +596,9 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
 
         MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
         if !DeckViewModel.shared.markedItemIDs.isEmpty { DeckViewModel.shared.markedItemIDs = [] }
-        let pasteboardItem = NSPasteboardItem()
-        if item.pasteboardType == .fileURL, let path = item.normalizedFilePaths.first {
-            pasteboardItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-        } else if !item.searchText.isEmpty {
-            pasteboardItem.setString(item.searchText, forType: .string)
-        } else {
-            return
-        }
-        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        draggingItem.setDraggingFrame(bounds, contents: nil)
-        beginDraggingSession(with: [draggingItem], event: event, source: self)
+        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: bounds)
+        guard !draggingItems.isEmpty else { return }
+        beginDraggingSession(with: draggingItems, event: event, source: self)
     }
 
     override func mouseUp(with event: NSEvent) {

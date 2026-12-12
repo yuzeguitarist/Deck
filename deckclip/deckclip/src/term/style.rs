@@ -401,7 +401,14 @@ impl Line {
     pub fn write(&self, out: &mut String, ink: Ink) {
         let mut current = Style::PLAIN;
         for span in &self.spans {
-            write_styled_span(out, &span.text, span.style, span.link.as_deref(), ink, &mut current);
+            write_styled_span(
+                out,
+                &span.text,
+                span.style,
+                span.link.as_deref(),
+                ink,
+                &mut current,
+            );
         }
         if current != Style::PLAIN || ink.paints {
             out.push_str("\x1b[0m");
@@ -497,7 +504,11 @@ impl Line {
             written += fit_cells;
 
             if full {
-                let missing = if fill { limit.saturating_sub(written + 1) } else { 0 };
+                let missing = if fill {
+                    limit.saturating_sub(written + 1)
+                } else {
+                    0
+                };
                 let merge_ellipsis = !prefix.is_empty() && span.link.is_none();
                 let merge_fill = missing > 0 && span.style == Style::PLAIN;
                 if merge_ellipsis {
@@ -600,9 +611,7 @@ fn write_styled_span(
     match link {
         // An address that could end the sequence early is not one to click.
         Some(link)
-            if ink.colors
-                && !link.starts_with("deck:")
-                && !link.chars().any(char::is_control) =>
+            if ink.colors && !link.starts_with("deck:") && !link.chars().any(char::is_control) =>
         {
             let _ = write!(out, "\x1b]8;;{link}\x1b\\{text}\x1b]8;;\x1b\\");
         }
@@ -1009,12 +1018,14 @@ mod tests {
                         let mut actual = String::new();
                         let actual_fills = line.write_truncated(&mut actual, limit, ink, fill);
                         assert_eq!(
-                            actual_fills, expected_fills,
+                            actual_fills,
+                            expected_fills,
                             "fills mismatch for {:?} limit={limit} fill={fill} ink={ink:?}",
                             line.text()
                         );
                         assert_eq!(
-                            actual, expected,
+                            actual,
+                            expected,
                             "output mismatch for {:?} limit={limit} fill={fill} ink={ink:?}",
                             line.text()
                         );

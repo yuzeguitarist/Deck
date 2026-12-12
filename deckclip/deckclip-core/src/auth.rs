@@ -103,8 +103,7 @@ pub struct FrameKey {
 
 impl FrameKey {
     fn new(key: [u8; MAC_SIZE]) -> Self {
-        let mac_template =
-            HmacSha256::new_from_slice(&key).expect("HMAC takes keys of any length");
+        let mac_template = HmacSha256::new_from_slice(&key).expect("HMAC takes keys of any length");
         Self {
             mac_template,
             count: 0,

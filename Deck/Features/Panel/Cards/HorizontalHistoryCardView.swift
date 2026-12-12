@@ -204,6 +204,8 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { false }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     var isDarkAppearance: Bool {
         effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
@@ -369,6 +371,8 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         imageSurfaceView.apply(lease: nil)
         imageSurfaceView.isHidden = true
         removeFallbackHostingView()
+        mouseDownPoint = nil
+        didStartDrag = false
         isSlotActive = false
     }
 
@@ -643,8 +647,13 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     // MARK: - Pointer, Drag & Context Menu
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let superview, cardRect.contains(convert(point, from: superview)) else { return nil }
-        return super.hitTest(point)
+        guard let superview, !isHidden, alphaValue > 0.01 else { return nil }
+        let local = convert(point, from: superview)
+        guard cardRect.contains(local) else { return nil }
+        if isEditingTitle, let field = titleField, let fieldHit = field.hitTest(local) {
+            return fieldHit
+        }
+        return self
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -706,19 +715,9 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if !DeckViewModel.shared.markedItemIDs.isEmpty {
             DeckViewModel.shared.markedItemIDs = []
         }
-        let pbItem = NSPasteboardItem()
-        if item.pasteboardType == .fileURL, let paths = item.filePaths, let first = paths.first {
-            pbItem.setString(URL(fileURLWithPath: first).absoluteString, forType: .fileURL)
-        } else if !item.searchText.isEmpty {
-            pbItem.setString(item.searchText, forType: .string)
-        } else if !item.data.isEmpty {
-            pbItem.setData(item.data, forType: item.pasteboardType)
-        } else {
-            pbItem.setString(item.displayDescription(), forType: .string)
-        }
-        let draggingItem = NSDraggingItem(pasteboardWriter: pbItem)
-        draggingItem.setDraggingFrame(cardRect, contents: nil)
-        beginDraggingSession(with: [draggingItem], event: event, source: self)
+        let draggingItems = ClipItemNativeDragHelper.makeDraggingItems(for: item, frame: cardRect)
+        guard !draggingItems.isEmpty else { return }
+        beginDraggingSession(with: draggingItems, event: event, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

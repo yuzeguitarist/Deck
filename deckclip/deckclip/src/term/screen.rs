@@ -128,7 +128,10 @@ impl<W: Write> Screen<W> {
             frame.push_str("\x1b[?25h");
         }
         frame.push_str("\x1b[?2026l");
-        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        let write_result = self
+            .out
+            .write_all(frame.as_bytes())
+            .and_then(|()| self.out.flush());
         self.frame = frame;
         write_result?;
         self.drawn = live;
@@ -153,7 +156,10 @@ impl<W: Write> Screen<W> {
         frame.push_str("\x1b[J");
         self.drawn.clear();
         self.cursor = None;
-        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        let write_result = self
+            .out
+            .write_all(frame.as_bytes())
+            .and_then(|()| self.out.flush());
         self.frame = frame;
         write_result
     }
@@ -166,7 +172,10 @@ impl<W: Write> Screen<W> {
         frame.push_str("\x1b[J\x1b[?25h");
         self.drawn.clear();
         self.cursor = None;
-        let write_result = self.out.write_all(frame.as_bytes()).and_then(|()| self.out.flush());
+        let write_result = self
+            .out
+            .write_all(frame.as_bytes())
+            .and_then(|()| self.out.flush());
         self.frame = frame;
         write_result
     }

@@ -47,6 +47,9 @@ final class CardImageSurfaceNSView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
+    /// Passive display surface: let clicks, drags, and context menus hit the enclosing card view.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
     private func setupLayers() {
         guard let root = layer else { return }
         root.contentsFormat = .RGBA8Uint

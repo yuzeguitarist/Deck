@@ -118,7 +118,8 @@ impl Reader {
             if let Some(length) = codec::length(unread, limit)? {
                 let frame_len = HEADER_SIZE + length;
                 if unread.len() >= frame_len {
-                    let frame = &self.buffer[self.read_pos + HEADER_SIZE..self.read_pos + frame_len];
+                    let frame =
+                        &self.buffer[self.read_pos + HEADER_SIZE..self.read_pos + frame_len];
                     let body = match &mut self.key {
                         None => frame,
                         Some(key) => match frame.split_at_checked(MAC_SIZE) {

@@ -162,9 +162,7 @@ impl MarkdownStream {
             return None;
         }
         let blocks = blocks(&self.tail);
-        let Some(last) = blocks.last() else {
-            return None;
-        };
+        let last = blocks.last()?;
         if blocks.len() > 1 {
             let before = &blocks[blocks.len() - 2];
             let gap = self.tail[..last.start].trim_end_matches([' ', '\t']);
@@ -360,7 +358,7 @@ fn closed(source: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     let unclosed_link = source.rfind("](").and_then(|start| {
-        if !source[start..].as_bytes().contains(&b')') {
+        if !source.as_bytes()[start..].contains(&b')') {
             source[..start].rfind('[').map(|text| (text, start))
         } else {
             None

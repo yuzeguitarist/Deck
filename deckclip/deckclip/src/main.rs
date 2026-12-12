@@ -101,7 +101,8 @@ fn fast_version_args() -> Option<bool> {
     if args.next().is_some() {
         return None;
     }
-    let is_version = |word: &std::ffi::OsStr| word == "-V" || word == "--version" || word == "version";
+    let is_version =
+        |word: &std::ffi::OsStr| word == "-V" || word == "--version" || word == "version";
     match second {
         None if is_version(&first) => Some(false),
         Some(second) if first == "--json" && is_version(&second) => Some(true),
