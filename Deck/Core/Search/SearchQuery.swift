@@ -125,6 +125,9 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         if terms.count == 1 {
             return terms[0].raw
         }
+        if let app = terms.first?.multiWordAppAlias, terms.allSatisfy({ $0.multiWordAppAlias == app }) {
+            return app
+        }
         return raw
     }
 
@@ -178,7 +181,9 @@ nonisolated struct SearchQuery: Sendable, Equatable {
 
         for token in tokenized {
             let lower = token.raw.lowercased()
-            let key = "\(token.isQuoted ? "q" : "u"):\(lower)"
+            // The type filter in "code vs code" does not consume the last word of the alias.
+            let scope = token.multiWordAppAlias?.lowercased() ?? (token.isQuoted ? "q" : "u")
+            let key = "\(scope):\(lower)"
             guard seen.insert(key).inserted else { continue }
             let noSpaces = Self.removingSpaces(lower)
             let hints = token.isQuoted || token.multiWordAppAlias != nil
@@ -294,7 +299,8 @@ nonisolated struct SearchQuery: Sendable, Equatable {
                 if let words = matchedWords {
                     let group = tokens[i..<(i + words.count)]
                     let combined = group.map(\.raw).joined(separator: " ")
-                    if tagNames.contains(words) {
+                    // Preserve the alias as one term if expanding its words would exhaust the query budget.
+                    if tagNames.contains(words) || tokens.count > Self.maxFacetedTerms {
                         merged.append(RawToken(raw: combined, isQuoted: false))
                     } else {
                         for word in group {

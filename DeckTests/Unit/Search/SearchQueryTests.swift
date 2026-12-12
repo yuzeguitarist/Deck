@@ -791,6 +791,13 @@ struct SearchQueryTests {
         let separated = SearchCandidate(title: "", text: "system display settings", appName: "Notes")
         let settings = SearchQueryMatcher.PreparedQuery(SearchQuery("system settings"))
         #expect(SearchQueryMatcher.evaluateLiteral(settings, against: separated)?.tier == 2)
+        // A standalone type word cannot replace a different word's role in an app alias.
+        let withType = SearchQueryMatcher.PreparedQuery(SearchQuery("code vs code"))
+        let unrelated = SearchCandidate(title: "", text: "left vs right", appName: "Notes", itemType: "code")
+        #expect(SearchQueryMatcher.evaluateLiteral(withType, against: unrelated) == nil)
+        #expect(SearchQuery("system  settings").contiguousPhrase == "system settings")
+        let long = SearchQuery("visual studio code one two three four five six seven eight nine ten")
+        #expect(long.isMultiTerm && long.terms.count <= SearchQuery.maxFacetedTerms)
         #expect(SearchAppAliases.sharesGroup("vscode", "visual studio code"))
         #expect(!SearchAppAliases.sharesGroup("vscode", "xcode"))
     }
