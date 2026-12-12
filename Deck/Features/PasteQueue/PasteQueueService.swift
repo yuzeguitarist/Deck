@@ -45,6 +45,7 @@ final class PasteQueueService: @unchecked Sendable {
     var keyDownRunLoopSource: CFRunLoopSource?
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
     var fallbackMonitor: Any?
+    @ObservationIgnored var inputMonitoringPermissionPolicy = InputMonitoringPermissionPolicy()
     @ObservationIgnored var typingPanicEventTap: CFMachPort?
     @ObservationIgnored var typingPanicRunLoopSource: CFRunLoopSource?
     @ObservationIgnored var typingPasteLifecycleObservers: [NSObjectProtocol] = []

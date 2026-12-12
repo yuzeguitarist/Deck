@@ -248,6 +248,8 @@ extension PasteQueueService {
     private func installKeyDownTapIfNeeded() {
         guard keyDownEventTap == nil else { return }
 
+        // Permission answers can keep their old value in this process after a permission changes.
+        // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -260,6 +262,26 @@ extension PasteQueueService {
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
             log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
+            let failureAction = inputMonitoringPermissionPolicy.keyDownTapCreationFailed(
+                accessibilityGranted: AXIsProcessTrusted(),
+                authorizationStatus: InputMonitoringPermission.authorizationStatus
+            )
+            switch failureAction {
+            case .none:
+                break
+            case .requestAccess:
+                log.info("Requesting Input Monitoring permission for Deck shortcuts")
+                DispatchQueue.main.async {
+                    _ = InputMonitoringPermission.requestAccess()
+                }
+            case .offerSettings:
+                log.warn("Input Monitoring permission was denied; queue-paste and typing-paste shortcuts cannot intercept keys")
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        InputMonitoringPermission.ask()
+                    }
+                }
+            }
             return
         }
 

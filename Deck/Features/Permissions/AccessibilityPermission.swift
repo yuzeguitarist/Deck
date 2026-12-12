@@ -18,7 +18,7 @@ enum AccessibilityPermission {
     /// What to do to get it, as a sentence.
     static var instruction: String {
         String(
-            format: NSLocalizedString("请在“系统设置”的“%@”中允许 Deck。", comment: "Accessibility permission: what to do; the name of the list"),
+            format: NSLocalizedString("请在“系统设置”的“%@”中允许 Deck。", comment: "Permission: what to do; the name of the list"),
             listName
         )
     }
@@ -58,6 +58,9 @@ enum AccessibilityPermission {
         alert.informativeText = instruction + "\n\n" + NSLocalizedString(
             "如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。",
             comment: "Accessibility permission: Deck is listed, but macOS does not recognize it after an update"
+        ) + "\n\n" + NSLocalizedString(
+            "如果 macOS 另外请求“输入监控”权限，请允许；Deck 用它识别队列粘贴和以键入方式粘贴的快捷键。",
+            comment: "Accessibility permission: Input Monitoring may also be needed for shortcuts"
         )
         alert.addButton(withTitle: NSLocalizedString("打开系统设置", comment: "Open System Settings"))
         alert.addButton(withTitle: NSLocalizedString("稍后设置", comment: "Set later"))
