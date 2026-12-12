@@ -115,6 +115,8 @@ final class DeckDataStore {
     }
     var lastSearchContext: SearchContext?
     var searchCacheCandidateLimit: Int = 0
+    @ObservationIgnored
+    var searchCacheCanExpand = false
     var searchCacheTask: Task<Void, Never>?
     @ObservationIgnored
     var searchMemoryTrimTask: Task<Void, Never>?

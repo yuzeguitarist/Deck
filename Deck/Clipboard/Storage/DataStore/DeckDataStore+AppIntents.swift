@@ -35,19 +35,40 @@ extension DeckDataStore {
     }
 
     func searchItems(keyword: String, limit: Int) async -> [ClipboardItem] {
-        let pattern = "%\(keyword)%"
-        let customTitleLike = Expression<String>("IFNULL(custom_title, '')").like(pattern)
-        let filter = Col.searchText.like(pattern) || Col.appName.like(pattern) || customTitleLike
-        let rows = await sqlManager.fetchListPage(filter: filter, limit: limit, cursor: nil)
-        return rows.compactMap { sqlManager.rowToClipboardItem($0, loadFullData: false) }
+        guard limit > 0 else { return [] }
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return await fetchRecent(count: limit)
+        }
+        let parsed = SearchRuleParser.parseUserQuery(trimmed)
+        guard !parsed.keyword.isEmpty || !parsed.ruleFilters.isEmpty else { return [] }
+        let result = await searchItemsForAI(
+            keyword: parsed.keyword,
+            typeFilter: nil,
+            tagId: -1,
+            ruleFilters: parsed.ruleFilters,
+            preferredMode: DeckUserDefaults.searchMode,
+            useAutoMode: false,
+            limit: limit
+        )
+        return result?.items ?? []
     }
 
     /// Fetches clipboard records by source app (for Shortcuts)
     func fetchByApp(appName: String, limit: Int) async -> [ClipboardItem] {
-        let pattern = "%\(appName)%"
-        let filter = Col.appName.like(pattern)
-        let rows = await sqlManager.fetchListPage(filter: filter, limit: limit, cursor: nil)
-        return rows.compactMap { sqlManager.rowToClipboardItem($0, loadFullData: false) }
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard limit > 0, !trimmed.isEmpty else { return [] }
+        let filters = SearchRuleFilters(appNames: [trimmed])
+        let result = await searchItemsForAI(
+            keyword: "",
+            typeFilter: nil,
+            tagId: -1,
+            ruleFilters: filters,
+            preferredMode: .exact,
+            useAutoMode: false,
+            limit: limit
+        )
+        return result?.items ?? []
     }
 
     func clearAll() async {

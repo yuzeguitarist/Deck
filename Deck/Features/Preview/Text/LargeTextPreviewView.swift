@@ -25,7 +25,7 @@ struct LargeTextPreviewView: View {
     }
 
     private var regexPattern: String? {
-        let trimmed = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = vm.searchKeyword
         guard !trimmed.isEmpty else { return nil }
 
         let isExplicitRegex = trimmed.hasPrefix("/") && trimmed.hasSuffix("/") && trimmed.count > 2

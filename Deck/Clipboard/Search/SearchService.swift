@@ -30,6 +30,51 @@ struct SearchSnapshot: Sendable {
     let title: String
     let text: String
     let appName: String
+    let appPath: String
+    let itemType: String
+    let pasteboardType: String
+    let tagId: Int
+    let receivedFromLAN: Bool
+
+    nonisolated init(
+        uniqueId: String,
+        rowId: Int64,
+        timestamp: Int64,
+        title: String,
+        text: String,
+        appName: String,
+        appPath: String = "",
+        itemType: String = "",
+        pasteboardType: String = "",
+        tagId: Int = -1,
+        receivedFromLAN: Bool = false
+    ) {
+        self.uniqueId = uniqueId
+        self.rowId = rowId
+        self.timestamp = timestamp
+        self.title = title
+        self.text = text
+        self.appName = appName
+        self.appPath = appPath
+        self.itemType = itemType
+        self.pasteboardType = pasteboardType
+        self.tagId = tagId
+        self.receivedFromLAN = receivedFromLAN
+    }
+
+    nonisolated var candidate: SearchCandidate {
+        SearchCandidate(
+            title: title,
+            text: text,
+            appName: appName,
+            appPath: appPath,
+            itemType: itemType,
+            pasteboardType: pasteboardType,
+            tagId: tagId,
+            receivedFromLAN: receivedFromLAN,
+            timestamp: timestamp
+        )
+    }
 }
 
 // MARK: - Search Service
@@ -128,20 +173,43 @@ nonisolated final class SearchService: @unchecked Sendable {
         query: String,
         within snapshots: [SearchSnapshot],
         mode: SearchMode,
+        tags: [SearchQueryTag] = [],
+        cachePreparedText: Bool = true
+    ) -> [String] {
+        searchUniqueIds(
+            query: SearchQuery(query, tags: tags), within: snapshots, mode: mode, cachePreparedText: cachePreparedText
+        )
+    }
+
+    nonisolated func searchUniqueIds(
+        query searchQuery: SearchQuery,
+        within snapshots: [SearchSnapshot],
+        mode: SearchMode,
         cachePreparedText: Bool = true
     ) -> [String] {
         guard !Task.isCancelled else { return [] }
+        let query = searchQuery.raw
         guard !query.isEmpty else { return snapshots.map { $0.uniqueId } }
 
         switch mode {
         case .exact:
-            return exactSearchIds(query: query, within: snapshots)
+            return exactSearchIds(query: query, searchQuery: searchQuery, within: snapshots)
         case .fuzzy:
-            return fuzzySearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+            return fuzzySearchIds(
+                query: query,
+                searchQuery: searchQuery,
+                within: snapshots,
+                cachePreparedText: cachePreparedText
+            )
         case .regex:
             return regexSearchIds(query: query, within: snapshots)
         case .mixed, .semantic:
-            return mixedSearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+            return mixedSearchIds(
+                query: query,
+                searchQuery: searchQuery,
+                within: snapshots,
+                cachePreparedText: cachePreparedText
+            )
         }
     }
 
@@ -165,7 +233,37 @@ nonisolated final class SearchService: @unchecked Sendable {
         }
     }
 
-    nonisolated private func exactSearchIds(query: String, within snapshots: [SearchSnapshot]) -> [String] {
+    nonisolated private func exactSearchIds(
+        query: String,
+        searchQuery: SearchQuery,
+        within snapshots: [SearchSnapshot]
+    ) -> [String] {
+        if searchQuery.usesFacetedSearch {
+            let prepared = SearchQueryMatcher.PreparedQuery(searchQuery)
+            var scored: [(snapshot: SearchSnapshot, score: SearchMatchScore)] = []
+            scored.reserveCapacity(min(snapshots.count, 64))
+
+            for snapshot in snapshots {
+                if Task.isCancelled { return [] }
+                if let match = SearchQueryMatcher.evaluateLiteral(prepared, against: snapshot.candidate) {
+                    scored.append((snapshot, match))
+                }
+            }
+
+            if Task.isCancelled { return [] }
+            scored.sort { lhs, rhs in
+                if lhs.score.tier != rhs.score.tier {
+                    return lhs.score.tier > rhs.score.tier
+                }
+                // Preserve pure recency order within contiguous exact-phrase / direct single-term hits.
+                if lhs.score.tier < 3 && lhs.score.totalScore != rhs.score.totalScore {
+                    return lhs.score.totalScore > rhs.score.totalScore
+                }
+                return Self.isMoreRecent(lhs.snapshot, than: rhs.snapshot)
+            }
+            return scored.map { $0.snapshot.uniqueId }
+        }
+
         var results: [SearchSnapshot] = []
         results.reserveCapacity(min(snapshots.count, 64))
 
@@ -174,17 +272,33 @@ nonisolated final class SearchService: @unchecked Sendable {
             guard !bytes.isEmpty else { return nil }
             return (bytes, Self.asciiFailureTable(bytes))
         }
+        let allowCompactApp = query.count >= 3 && !query.contains(where: \.isWhitespace)
         for snapshot in snapshots {
             if Task.isCancelled { return [] }
+            let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
             let matches: Bool
             if let preparedQuery {
                 matches = Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.title, query: query, options: options)
                     || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.appName, query: query, options: options)
+                    || (!bundleName.isEmpty && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: bundleName, query: query, options: options))
                     || Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: snapshot.text, query: query, options: options)
+                    || (allowCompactApp && (
+                        (snapshot.appName.contains(where: \.isWhitespace)
+                            && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: SearchQuery.removingSpaces(snapshot.appName), query: query, options: options))
+                        || (!bundleName.isEmpty && bundleName.contains(where: \.isWhitespace)
+                            && Self.containsExactPrepared(preparedQuery.bytes, table: preparedQuery.table, in: SearchQuery.removingSpaces(bundleName), query: query, options: options))
+                    ))
             } else {
                 matches = Self.containsExactQuery(query, in: snapshot.title, options: options)
                     || Self.containsExactQuery(query, in: snapshot.appName, options: options)
+                    || (!bundleName.isEmpty && Self.containsExactQuery(query, in: bundleName, options: options))
                     || Self.containsExactQuery(query, in: snapshot.text, options: options)
+                    || (allowCompactApp && (
+                        (snapshot.appName.contains(where: \.isWhitespace)
+                            && Self.containsExactQuery(query, in: SearchQuery.removingSpaces(snapshot.appName), options: options))
+                        || (!bundleName.isEmpty && bundleName.contains(where: \.isWhitespace)
+                            && Self.containsExactQuery(query, in: SearchQuery.removingSpaces(bundleName), options: options))
+                    ))
             }
             if matches {
                 results.append(snapshot)
@@ -325,9 +439,47 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private func fuzzySearchIds(
         query: String,
+        searchQuery: SearchQuery,
         within snapshots: [SearchSnapshot],
-        cachePreparedText: Bool
+        cachePreparedText: Bool,
+        allowMultipleFuzzyTerms: Bool = true
     ) -> [String] {
+        if searchQuery.usesFacetedSearch {
+            let prepared = SearchQueryMatcher.PreparedQuery(searchQuery)
+            let temporaryCache = cachePreparedText ? nil : Self.makePreparedTextCache()
+            let writeCache = temporaryCache ?? preparedLowercasedTextCache
+            var scored: [(snapshot: SearchSnapshot, score: SearchMatchScore)] = []
+            scored.reserveCapacity(min(snapshots.count, 64))
+
+            for snapshot in snapshots {
+                if Task.isCancelled { return [] }
+                let nsKey = Self.preparedTextCacheKey(snapshot.uniqueId, namespace: "snapshot")
+                let cachedLower = (temporaryCache?.object(forKey: nsKey) ?? preparedLowercasedTextCache.object(forKey: nsKey)) as String?
+                if let match = SearchQueryMatcher.evaluateFuzzy(
+                    prepared,
+                    against: snapshot.candidate,
+                    fuse: fuse,
+                    lowercasedText: cachedLower,
+                    allowMultipleFuzzyTerms: allowMultipleFuzzyTerms
+                ) {
+                    if cachedLower == nil && !snapshot.text.isEmpty {
+                        let lowered = fuse.prepareLowercasedText(snapshot.text)
+                        writeCache.setObject(lowered as NSString, forKey: nsKey, cost: lowered.utf16.count * 2)
+                    }
+                    scored.append((snapshot, match))
+                }
+            }
+
+            if Task.isCancelled { return [] }
+            scored.sort { lhs, rhs in
+                if lhs.score != rhs.score {
+                    return lhs.score > rhs.score
+                }
+                return Self.isMoreRecent(lhs.snapshot, than: rhs.snapshot)
+            }
+            return scored.map { $0.snapshot.uniqueId }
+        }
+
         var results: [(snapshot: SearchSnapshot, score: Double)] = []
         results.reserveCapacity(min(snapshots.count, 64))
         let pattern = FuseSearch.Pattern(lowercased: query.lowercased())
@@ -351,6 +503,15 @@ nonisolated final class SearchService: @unchecked Sendable {
                let r = fuse.searchLowercased(
                 pattern,
                 in: snapshot.appName.lowercased(),
+                includeRanges: false
+               ) {
+                bestScore = min(bestScore ?? r.score, r.score)
+            }
+            let bundleName = snapshot.appPath.isEmpty ? "" : SearchQuery.appBundleName(from: snapshot.appPath)
+            if bestScore != 0, !bundleName.isEmpty, bundleName != snapshot.appName,
+               let r = fuse.searchLowercased(
+                pattern,
+                in: bundleName.lowercased(),
                 includeRanges: false
                ) {
                 bestScore = min(bestScore ?? r.score, r.score)
@@ -492,16 +653,18 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     nonisolated private func mixedSearchIds(
         query: String,
+        searchQuery: SearchQuery,
         within snapshots: [SearchSnapshot],
         cachePreparedText: Bool
     ) -> [String] {
-        var results = exactSearchIds(query: query, within: snapshots)
+        var results = exactSearchIds(query: query, searchQuery: searchQuery, within: snapshots)
         if Task.isCancelled { return [] }
         if !results.isEmpty {
             return results
         }
 
-        if looksLikeRegex(query) {
+        // A filename extension such as ".png" contains a literal dot.
+        if searchQuery.filenameConstraint == nil, !searchQuery.terms.contains(where: \.isQuoted), looksLikeRegex(query) {
             results = regexSearchIds(query: query, within: snapshots)
             if Task.isCancelled { return [] }
             if !results.isEmpty {
@@ -509,7 +672,13 @@ nonisolated final class SearchService: @unchecked Sendable {
             }
         }
 
-        results = fuzzySearchIds(query: query, within: snapshots, cachePreparedText: cachePreparedText)
+        results = fuzzySearchIds(
+            query: query,
+            searchQuery: searchQuery,
+            within: snapshots,
+            cachePreparedText: cachePreparedText,
+            allowMultipleFuzzyTerms: false
+        )
         return results
     }
 

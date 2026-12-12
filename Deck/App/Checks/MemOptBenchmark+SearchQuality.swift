@@ -92,6 +92,26 @@ extension MemOptBenchmark {
             throw BenchError("semantic search did not return the title-only item in a tag without vectors")
         }
         print("MEMOPT_SEARCH_QUALITY_OK regex=regex-match tag=title-only")
+        try await checkFacetedSearch(manager: manager, dbPath: dbPath)
+    }
+
+    @MainActor
+    static func checkTypedSearchRules(store: DeckDataStore) async throws {
+        for raw in ["/type:bogus", "/app:+", "/date:"] {
+            let parsed = SearchRuleParser.parseUserQuery(raw)
+            guard parsed.keyword == raw, parsed.ruleFilters.isEmpty else {
+                throw BenchError("invalid typed rule consumed the keyword \(raw)")
+            }
+        }
+        let incomplete = "\(SearchRuleToken.marker)type:"
+        guard await store.searchItems(keyword: incomplete, limit: 3).isEmpty,
+              await store.fetchRecent(count: 3).count == 3 else {
+            throw BenchError("a malformed Shortcuts query fell back to recent history")
+        }
+        let cpp = SearchRuleParser.parseUserQuery("lang:c++|swift vector")
+        guard cpp.keyword == "vector", cpp.ruleFilters.includeLanguages == [.cpp, .swift] else {
+            throw BenchError("language rule split C++ at the list separator")
+        }
     }
 
     struct SearchRelevanceCorpus: Decodable {
@@ -377,6 +397,132 @@ extension MemOptBenchmark {
         guard revoked == nil, cache.revision(in: scope) == nil else {
             throw BenchError("revoked search returned matches")
         }
+
+        // Verify faceted multi-term matching over AES-GCM encrypted search_text / app_name / custom_title.
+        try db.run("""
+            CREATE TABLE faceted_fixture (
+                id INTEGER PRIMARY KEY,
+                timestamp INTEGER,
+                search_text TEXT,
+                app_name TEXT,
+                app_path TEXT,
+                custom_title TEXT,
+                item_type TEXT,
+                type TEXT,
+                tag_id INTEGER,
+                received_from_lan INTEGER
+            )
+            """)
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (10, 100, ?, ?, '/System/Library/CoreServices/Finder.app', NULL, 'image', 'public.file-url', -1, 0)",
+            seal("/Users/example/Downloads/a1234.png\na1234.png"), seal("Finder")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (11, 200, ?, ?, '/System/Library/CoreServices/Finder.app', NULL, 'image', 'public.file-url', -1, 0)",
+            seal("/Users/example/Downloads/b9999.png\nb9999.png"), seal("Finder")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (12, 150, ?, ?, '/System/Library/CoreServices/Finder.app', NULL, 'image', 'public.file-url', -1, 0)",
+            seal("/Users/me/Desktop/a8888.png\na8888.png"), seal("访达")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (13, 300, ?, ?, '/Applications/Safari.app', NULL, 'image', 'public.file-url', -1, 0)",
+            seal("/Users/me/Desktop/a1234.png\na1234.png"), seal("Safari")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (14, 310, ?, ?, '/System/Applications/Preview.app', NULL, 'image', 'public.png', -1, 0)",
+            seal(""), seal("Preview")
+        )
+        let facetedRows = Array(try db.prepare(Table("faceted_fixture").order(Col.ts.desc, Col.id.desc)))
+        let facetedCache = EncryptedSearchCache()
+        let fScope = facetedCache.scope
+        guard let fRev = facetedCache.revision(in: fScope) else { throw BenchError("missing faceted cache revision") }
+        let preparedFinder = SearchQueryMatcher.PreparedQuery(SearchQuery("image finder a png"))
+        guard let coldFaceted = await facetedCache.matchingFaceted(
+            in: facetedRows, prepared: preparedFinder, limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { pthread_main_np() == 0 ? key : nil }
+        ),
+        let warmFaceted = await facetedCache.matchingFaceted(
+            in: facetedRows, prepared: preparedFinder, limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ) else {
+            throw BenchError("encrypted faceted search failed on cold or warm cache pass")
+        }
+        let sortedCold = coldFaceted.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.timestamp > rhs.timestamp
+        }
+        let sortedWarm = warmFaceted.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.timestamp > rhs.timestamp
+        }
+        guard sortedCold.map(\.id) == [12, 10], sortedWarm.map(\.id) == [12, 10] else {
+            throw BenchError("encrypted faceted ranking expected [12, 10] (rejecting parent-path-only 11), got \(sortedCold.map(\.id)) / \(sortedWarm.map(\.id))")
+        }
+
+        let preparedPreview = SearchQueryMatcher.PreparedQuery(SearchQuery("png preview"))
+        guard let previewMatches = await facetedCache.matchingFaceted(
+            in: facetedRows, prepared: preparedPreview, limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), previewMatches.map(\.id) == [14] else {
+            throw BenchError("encrypted faceted search missed raw PNG screenshot")
+        }
+
+        // Single-term encrypted matchingIDs & faceted search must support bidirectional aliases
+        // ("访达" -> "Finder", "微信"/"wx" -> "WeChat", "vscode" -> "Code"), unspaced CJK compounds,
+        // localized `.app` bundles, and diacritics.
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (15, 320, ?, ?, '/Applications/Google Chrome.app/', ?, 'url', 'public.utf8-plain-text', -1, 0)",
+            seal("https://example.com"), seal("Google Chrome"), seal("Café Menu")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (16, 330, ?, ?, '/Applications/WeChat.app', NULL, 'text', 'public.utf8-plain-text', -1, 0)",
+            seal("差旅电子发票"), seal("WeChat")
+        )
+        try db.run(
+            "INSERT INTO faceted_fixture VALUES (17, 340, ?, ?, '/Applications/Visual Studio Code.app', NULL, 'code', 'public.utf8-plain-text', -1, 0)",
+            seal("struct EncryptedCheck {}"), seal("Code")
+        )
+        let extendedFacetedRows = Array(try db.prepare(Table("faceted_fixture").order(Col.ts.desc, Col.id.desc)))
+        guard let encFinderIDs = await facetedCache.matchingIDs(
+            in: extendedFacetedRows, keyword: "finder", limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { pthread_main_np() == 0 ? key : nil }
+        ), encFinderIDs.contains(12), encFinderIDs.contains(10) else {
+            throw BenchError("encrypted matchingIDs('finder') missed localized '访达'")
+        }
+        guard let encZhFinderIDs = await facetedCache.matchingIDs(
+            in: extendedFacetedRows, keyword: "访达", limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), encZhFinderIDs.contains(10), encZhFinderIDs.contains(12) else {
+            throw BenchError("encrypted matchingIDs('访达') missed English Finder")
+        }
+        guard let encVscodeIDs = await facetedCache.matchingIDs(
+            in: extendedFacetedRows, keyword: "vscode", limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), encVscodeIDs == [17] else {
+            throw BenchError("encrypted matchingIDs('vscode') failed")
+        }
+        guard let encWechatCompound = await facetedCache.matchingFaceted(
+            in: extendedFacetedRows,
+            prepared: SearchQueryMatcher.PreparedQuery(SearchQuery("微信发票")),
+            limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), encWechatCompound.map(\.id) == [16] else {
+            throw BenchError("encrypted faceted unspaced '微信发票' failed")
+        }
+        guard let encChromeIDs = await facetedCache.matchingIDs(
+            in: extendedFacetedRows, keyword: "googlechrome", limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), encChromeIDs == [15] else {
+            throw BenchError("encrypted matchingIDs('googlechrome') failed")
+        }
+        guard let encCafeIDs = await facetedCache.matchingIDs(
+            in: extendedFacetedRows, keyword: "cafe", limit: 10, scope: fScope, revision: fRev, firstRowIndex: 0,
+            loadKey: { nil }
+        ), encCafeIDs == [15] else {
+            throw BenchError("encrypted matchingIDs('cafe') missed diacritic 'Café Menu'")
+        }
+
         print("MEMOPT_ENCRYPTED_SEARCH_CACHE_OK")
     }
 }

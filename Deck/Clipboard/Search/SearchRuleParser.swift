@@ -63,16 +63,22 @@ enum SearchRuleParser {
         return ParsedSearchQuery(keyword: keyword, ruleFilters: filters)
     }
 
-    /// AI search input parsing:
-    /// 1) First support existing marker tokens (inserted by the UI)
-    /// 2) Then parse rules in plain text such as `/app:` `/date:` `/-type:`, with or without the slash
-    static func parseForAISearchText(_ query: String) -> ParsedSearchQuery {
+    /// User search-bar & AI/CLI query parsing:
+    /// 1) Parse UI marker tokens inserted via the `/` picker
+    /// 2) Unless the remaining keyword is an explicit `/regex/`, also parse typed rules
+    ///    such as `app:Safari`, `type:image`, `-app:Terminal`, `date:today`, or `/app:Safari`.
+    static func parseUserQuery(_ query: String) -> ParsedSearchQuery {
         let markerParsed = parse(query)
         let typedParsed = parseTypedRules(markerParsed.keyword)
         return ParsedSearchQuery(
             keyword: typedParsed.keyword,
             ruleFilters: markerParsed.ruleFilters.merged(with: typedParsed.ruleFilters)
         )
+    }
+
+    /// AI search input parsing (shares unified marker + typed rule parsing with the panel search bar).
+    static func parseForAISearchText(_ query: String) -> ParsedSearchQuery {
+        parseUserQuery(query)
     }
 
     /// Reused by AI structured-rule assembly: converts a single kind/value into filters.
@@ -90,8 +96,25 @@ enum SearchRuleParser {
 
         let chars = Array(query)
         var i = 0
+        var inQuotes = false
         while i < chars.count {
-            let hasBoundary = (i == 0 || chars[i - 1].isWhitespace)
+            if chars[i] == "\"" {
+                if inQuotes {
+                    inQuotes = false
+                } else if chars[(i + 1)...].contains("\"") {
+                    inQuotes = true
+                }
+                keywordChars.append(chars[i])
+                i += 1
+                continue
+            }
+
+            let hasBoundary = !inQuotes && (i == 0 || chars[i - 1].isWhitespace)
+            if hasBoundary, chars[i] == "/", let regexEnd = explicitRegexEndIndex(startingAt: i, in: chars) {
+                keywordChars.append(contentsOf: chars[i..<regexEnd])
+                i = regexEnd
+                continue
+            }
             let prefixStart = chars[i] == "/" ? i + 1 : i
             if hasBoundary, let match = matchPrefix(at: prefixStart, in: chars, requiresBoundary: false) {
                 let kind = match.kind
@@ -116,8 +139,9 @@ enum SearchRuleParser {
                     endIndex = extended.endIndex
                 }
 
-                if prefixStart > i || !self.filters(for: kind, value: value).isEmpty {
-                    apply(kind: kind, value: value, filters: &filters)
+                let parsedFilters = self.filters(for: kind, value: value)
+                if !parsedFilters.isEmpty {
+                    filters.merge(with: parsedFilters)
                     i = endIndex
                     continue
                 }
@@ -129,6 +153,37 @@ enum SearchRuleParser {
 
         let keyword = String(keywordChars).trimmingCharacters(in: .whitespacesAndNewlines)
         return ParsedSearchQuery(keyword: keyword, ruleFilters: filters)
+    }
+
+    /// Detects an explicit `/regex/` span starting at `start` so typed rules can coexist with
+    /// regexes whose pattern starts with a rule-like prefix (e.g. `type:text /app:.*bar/`).
+    private static func explicitRegexEndIndex(startingAt start: Int, in chars: [Character]) -> Int? {
+        guard start < chars.count, chars[start] == "/" else { return nil }
+
+        // A whole regex may contain unescaped path separators. A leading slash rule,
+        // however, can be followed by a separate regex (e.g. `/app:Finder /foo/`).
+        if chars.count - start > 2, chars.last == "/",
+           matchPrefix(at: start + 1, in: chars, requiresBoundary: false) == nil {
+            return chars.count
+        }
+
+        // Stop at the next slash-prefixed token so unsuccessful probes never rescan the suffix.
+        var index = start + 1
+        while index < chars.count {
+            if chars[index] == "\\" {
+                index += 2
+                continue
+            }
+            if chars[index] == "/" {
+                if index > start + 1, index + 1 == chars.count || chars[index + 1].isWhitespace {
+                    return index + 1
+                }
+                if chars[index - 1].isWhitespace { return nil }
+            }
+            index += 1
+        }
+
+        return nil
     }
 
     private static func matchPrefix(at index: Int, in chars: [Character], requiresBoundary: Bool = true) -> (kind: SearchRuleKind, length: Int)? {
@@ -151,13 +206,21 @@ enum SearchRuleParser {
 
         switch kind {
         case .app:
-            filters.appNames = parseAppNames(trimmed)
+            var extra = SearchRuleFilters()
+            extra.appNames = parseAppNames(trimmed)
+            filters.merge(with: extra)
         case .appExclude:
-            filters.appNamesExclude = parseAppNames(trimmed)
+            var extra = SearchRuleFilters()
+            extra.appNamesExclude = parseAppNames(trimmed)
+            filters.merge(with: extra)
         case .date:
-            filters.dateIntervals = parseDateIntervals(trimmed)
+            var extra = SearchRuleFilters()
+            extra.dateIntervals = parseDateIntervals(trimmed)
+            filters.merge(with: extra)
         case .dateExclude:
-            filters.dateIntervalsExclude = parseDateIntervals(trimmed)
+            var extra = SearchRuleFilters()
+            extra.dateIntervalsExclude = parseDateIntervals(trimmed)
+            filters.merge(with: extra)
         case .type:
             let types = parseContentTypes(trimmed)
             if !types.isEmpty {
@@ -244,10 +307,11 @@ enum SearchRuleParser {
             cursor = next.endIndex
         }
 
-        // Prefer the longest parseable candidate; fallback to initial.
-        for count in stride(from: tokens.count, to: 0, by: -1) {
+        // A valid first date in a '+' list must not absorb keywords after the last date.
+        for count in stride(from: tokens.count, through: 2, by: -1) {
             let candidate = tokens.prefix(count).joined(separator: " ")
-            if !parseDateIntervals(candidate).isEmpty {
+            let parts = candidate.split(separator: "+", omittingEmptySubsequences: false)
+            if parts.allSatisfy({ parseDateInterval(String($0)) != nil }) {
                 return (candidate, endIndexes[count - 1])
             }
         }
@@ -279,13 +343,21 @@ enum SearchRuleParser {
         return normalized.split(separator: "+").compactMap { part in
             let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
-            return SearchRuleContentType(rawValue: trimmed.lowercased())
+            let lower = trimmed.lowercased()
+            if let direct = SearchRuleContentType(rawValue: lower) {
+                return direct
+            }
+            if let alias = SearchQuery.contentTypeRuleName(for: lower) {
+                return SearchRuleContentType(rawValue: alias)
+            }
+            return nil
         }
     }
 
     private static func parseLanguages(_ value: String) -> [SmartTextService.CodeLanguage] {
         let normalized = value
             .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "c++", with: "cpp", options: .caseInsensitive)
             .replacingOccurrences(of: "|", with: "+")
         return normalized.split(separator: "+").compactMap { part in
             let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -489,14 +561,14 @@ enum SearchRuleParser {
     /// Query normalization for app rules:
     /// - `+` no longer stands for a space (`+` means multi-select)
     /// - Spaces may be omitted (GoogleChrome)
-    static func normalizeAppQuery(_ raw: String) -> (withSpaces: String, noSpaces: String) {
+    nonisolated static func normalizeAppQuery(_ raw: String) -> (withSpaces: String, noSpaces: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let withSpaces = trimmed.lowercased()
         let noSpaces = withSpaces.replacingOccurrences(of: " ", with: "")
         return (withSpaces, noSpaces)
     }
 
-    static func normalizeAppName(_ raw: String) -> (withSpaces: String, noSpaces: String) {
+    nonisolated static func normalizeAppName(_ raw: String) -> (withSpaces: String, noSpaces: String) {
         let withSpaces = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let noSpaces = withSpaces.replacingOccurrences(of: " ", with: "")
         return (withSpaces, noSpaces)

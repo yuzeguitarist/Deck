@@ -12,12 +12,17 @@ extension DeckDataStore {
         isSearchCacheActive = false
         lastSearchContext = nil
         searchCacheCandidateLimit = 0
+        searchCacheCanExpand = false
         searchCacheTask?.cancel()
         searchCacheTask = nil
     }
 
     var searchResultCount: Int {
         searchResultOrder.isEmpty ? searchResultsCache.count : searchResultOrder.count
+    }
+
+    var hasMoreSearchData: Bool {
+        items.count < searchResultCount || searchCacheCanExpand
     }
 
     /// Remember hit order and keep only `visible` objects alive.
@@ -192,7 +197,7 @@ extension DeckDataStore {
                 tagId: context.tagId,
                 ruleFilters: context.ruleFilters,
                 mode: context.mode,
-                candidateLimit: nextLimit
+                candidateLimit: min(nextLimit + 1, maxLimit)
             )
 
             guard !Task.isCancelled else { return }
@@ -204,7 +209,7 @@ extension DeckDataStore {
                 return
             }
 
-            let results = matches.items
+            let results = matches.items.prefix(nextLimit)
             guard results.count >= self.searchResultCount, results.count > currentOffset else {
                 self.hasMoreData = false
                 return
@@ -214,9 +219,10 @@ extension DeckDataStore {
             let newResults = results.filter { !visibleIDs.contains($0.uniqueId) }
             let nextItems = Array(newResults.prefix(Const.pageSize))
             self.searchCacheCandidateLimit = nextLimit
+            self.searchCacheCanExpand = matches.isCut && nextLimit < maxLimit
             self.items.append(contentsOf: nextItems)
             self.installSearchWindow(self.items + newResults.dropFirst(nextItems.count), visible: self.items)
-            self.hasMoreData = !nextItems.isEmpty && self.items.count < self.searchResultCount
+            self.hasMoreData = !nextItems.isEmpty && self.hasMoreSearchData
             if !nextItems.isEmpty {
                 self.currentPage += 1
             }
@@ -254,25 +260,25 @@ extension DeckDataStore {
             guard self.lastSearchContext == context else { return }
 
             self.paginationCursor = nextCursor
+            self.searchCacheCanExpand = nextCursor != nil && rows.count == scanLimit
             if !results.isEmpty {
                 self.searchResultsCache.append(contentsOf: results)
             }
 
             guard self.searchResultsCache.count > currentOffset else {
-                self.hasMoreData = nextCursor != nil && rows.count == scanLimit
+                self.hasMoreData = self.searchCacheCanExpand
                 return
             }
 
             let nextItems = Array(self.searchResultsCache.dropFirst(currentOffset).prefix(Const.pageSize))
             guard !nextItems.isEmpty else {
-                self.hasMoreData = nextCursor != nil && rows.count == scanLimit
+                self.hasMoreData = self.searchCacheCanExpand
                 return
             }
 
             self.currentPage += 1
             self.items.append(contentsOf: nextItems)
-            self.hasMoreData = self.items.count < self.searchResultsCache.count ||
-                (nextCursor != nil && rows.count == scanLimit)
+            self.hasMoreData = self.hasMoreSearchData
             self.lastChangeType = .loadMore
         }
     }
@@ -298,7 +304,7 @@ extension DeckDataStore {
     }
 
     func orderedUniqueIdsFromSearchSnapshots(
-        query: String,
+        query: SearchQuery,
         snapshots: [SearchSnapshot],
         mode: SearchMode
     ) async -> [String] {
@@ -328,7 +334,11 @@ extension DeckDataStore {
         return await mapRowsToItems(orderedRows)
     }
 
-    func runInMemorySearchRows(query: String, rows: [Row], mode: SearchMode) async -> [ClipboardItem] {
+    func runInMemorySearchRows(
+        query: SearchQuery,
+        rows: [Row],
+        mode: SearchMode
+    ) async -> [ClipboardItem] {
         guard !rows.isEmpty else { return [] }
         guard !Task.isCancelled else { return [] }
         let snapshots = mapRowsToSearchSnapshots(rows)

@@ -2,8 +2,22 @@
 
 import Foundation
 @preconcurrency import SQLite
+import SQLite3
 
 extension DeckSQLManager {
+    // Fullwidth punctuation (e.g. ， and ：) doesn't fold to ASCII with our compare
+    // options. Including it here would make most Chinese documents fallback candidates.
+    nonisolated static let foldedSearchRowsSQL: String = {
+        let pattern = "*[\u{0080}-\u{07ff}\u{1000}-\u{1fff}\u{f000}-\u{ff00}\u{ff61}-\u{ffff}]*"
+        // Comparing byte and scalar counts avoids a GLOB scan on long ASCII bodies.
+        return """
+            is_encrypted = 0 AND (
+                (length(CAST(search_text AS BLOB)) != length(search_text) AND search_text GLOB '\(pattern)')
+                OR custom_title GLOB '\(pattern)' OR app_name GLOB '\(pattern)'
+            )
+            """
+    }()
+
     // MARK: - Custom SQL Functions
 
     nonisolated func installRegexpFunction(on connection: Connection, role: String) {
@@ -26,17 +40,108 @@ extension DeckSQLManager {
         log.debug("Registered custom REGEXP function for SQLite \(role)")
     }
 
+    nonisolated func installAppBundleFunction(on connection: Connection, role: String) {
+        connection.createFunction("app_bundle", argumentCount: 1, deterministic: true) { args in
+            guard args.count == 1, let path = args[0] as? String else {
+                return ""
+            }
+            return SearchQuery.appBundleName(from: path)
+        }
+        log.debug("Registered custom app_bundle function for SQLite \(role)")
+    }
+
+    nonisolated func installFoldedContainsFunction(on connection: Connection, role: String) {
+        let flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC
+        let rc = sqlite3_create_function_v2(
+            connection.handle,
+            "folded_contains",
+            2,
+            flags,
+            nil,
+            { context, argc, argv in
+                guard argc == 2, let argv,
+                      let needlePtr = sqlite3_value_text(argv[0]),
+                      let hayPtr = sqlite3_value_text(argv[1]) else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let needleLen = Int(sqlite3_value_bytes(argv[0]))
+                let hayLen = Int(sqlite3_value_bytes(argv[1]))
+                guard needleLen > 0, hayLen > 0 else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let needleBuf = UnsafeBufferPointer(start: needlePtr, count: needleLen)
+                let hayBuf = UnsafeBufferPointer(start: hayPtr, count: hayLen)
+                let matched = SearchQueryMatcher.utf8FoldedContains(needle: needleBuf, in: hayBuf)
+                sqlite3_result_int(context, matched ? 1 : 0)
+            },
+            nil,
+            nil,
+            nil
+        )
+        if rc == SQLITE_OK {
+            log.debug("Registered custom folded_contains function for SQLite \(role)")
+        } else {
+            log.warn("Failed to register custom folded_contains function for SQLite \(role): rc=\(rc)")
+        }
+    }
+
+    nonisolated func installFoldedFileTextContainsFunction(on connection: Connection, role: String) {
+        let flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC
+        let rc = sqlite3_create_function_v2(
+            connection.handle,
+            "folded_file_text_contains",
+            2,
+            flags,
+            nil,
+            { context, argc, argv in
+                guard argc == 2, let argv,
+                      let needlePtr = sqlite3_value_text(argv[0]),
+                      let hayPtr = sqlite3_value_text(argv[1]) else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let needleLen = Int(sqlite3_value_bytes(argv[0]))
+                let hayLen = Int(sqlite3_value_bytes(argv[1]))
+                guard needleLen > 0, hayLen > 0 else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let needleBuf = UnsafeBufferPointer(start: needlePtr, count: needleLen)
+                let hayBuf = UnsafeBufferPointer(start: hayPtr, count: hayLen)
+                let matched = SearchQueryMatcher.utf8FoldedFileTextContains(needle: needleBuf, in: hayBuf)
+                sqlite3_result_int(context, matched ? 1 : 0)
+            },
+            nil,
+            nil,
+            nil
+        )
+        if rc == SQLITE_OK {
+            log.debug("Registered custom folded_file_text_contains function for SQLite \(role)")
+        } else {
+            log.warn("Failed to register custom folded_file_text_contains function for SQLite \(role): rc=\(rc)")
+        }
+    }
+
+    nonisolated func installSearchFunctions(on connection: Connection, role: String) {
+        installRegexpFunction(on: connection, role: role)
+        installAppBundleFunction(on: connection, role: role)
+        installFoldedContainsFunction(on: connection, role: role)
+        installFoldedFileTextContainsFunction(on: connection, role: role)
+    }
+
     /// - Returns: Whether registration completed on a valid writer; an unavailable reader is allowed to fall back to the writer read path.
     func registerCustomFunctions() -> Bool {
         let writerOK = syncOnDBQueue {
             guard let db = db else { return false }
-            installRegexpFunction(on: db, role: "writer")
+            installSearchFunctions(on: db, role: "writer")
             return true
         }
 
         let readerOK = syncOnDBReadQueue {
             guard let readerDb else { return true }
-            installRegexpFunction(on: readerDb, role: "reader")
+            installSearchFunctions(on: readerDb, role: "reader")
             return true
         }
 
@@ -107,6 +212,45 @@ extension DeckSQLManager {
                         """)
                 } catch {
                     log.debug("Failed to create idx_clipboardhistory_tag_ts_id: \(error.localizedDescription)")
+                }
+                do {
+                    try db.run("""
+                        CREATE INDEX IF NOT EXISTS idx_clipboardhistory_folded_search
+                        ON ClipboardHistory(id) WHERE \(Self.foldedSearchRowsSQL)
+                        """)
+                } catch {
+                    log.debug("Failed to create idx_clipboardhistory_folded_search: \(error.localizedDescription)")
+                }
+                // Partial covering index for DISTINCT (app_path, app_name) lookup on plaintext rows.
+                // Avoids scanning large BLOB-overflow table pages after every clipboard copy while
+                // keeping `is_encrypted` out of the index key so SQLite never hijacks recency queries
+                // (`WHERE is_encrypted = 0 ... ORDER BY timestamp DESC, id DESC LIMIT ?`) into a temp sort.
+                do {
+                    try db.run("""
+                        CREATE INDEX IF NOT EXISTS idx_clipboardhistory_plaintext_app_path_name
+                        ON ClipboardHistory(app_path, app_name)
+                        WHERE is_encrypted = 0
+                        """)
+                } catch {
+                    log.debug("Failed to create idx_clipboardhistory_plaintext_app_path_name: \(error.localizedDescription)")
+                }
+                // Composite indexes for fast app_path and pasteboard-type queries (plaintext & Security Mode)
+                // and sub-millisecond covering pre-filters in multi-term faceted search.
+                do {
+                    try db.run("""
+                        CREATE INDEX IF NOT EXISTS idx_clipboardhistory_app_path_ts_id
+                        ON ClipboardHistory(app_path, timestamp DESC, id DESC)
+                        """)
+                } catch {
+                    log.debug("Failed to create idx_clipboardhistory_app_path_ts_id: \(error.localizedDescription)")
+                }
+                do {
+                    try db.run("""
+                        CREATE INDEX IF NOT EXISTS idx_clipboardhistory_type_ts_id
+                        ON ClipboardHistory(type, timestamp DESC, id DESC)
+                        """)
+                } catch {
+                    log.debug("Failed to create idx_clipboardhistory_type_ts_id: \(error.localizedDescription)")
                 }
                 // Create a partial unique index for non-empty unique_id to avoid sync duplicates.
                 do {

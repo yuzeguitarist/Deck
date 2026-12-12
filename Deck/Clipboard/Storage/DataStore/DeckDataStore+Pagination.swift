@@ -29,7 +29,7 @@ extension DeckDataStore {
                 }
 
                 items.append(contentsOf: nextItems)
-                hasMoreData = items.count < searchResultsCache.count
+                hasMoreData = hasMoreSearchData
                 lastChangeType = .loadMore
                 return
             }
@@ -51,13 +51,13 @@ extension DeckDataStore {
                 let missingIDs = Set(ids).subtracting(loadedIDs)
                 self.searchResultOrder.removeAll { missingIDs.contains($0) }
                 guard !nextItems.isEmpty else {
-                    self.hasMoreData = self.items.count < self.searchResultOrder.count
+                    self.hasMoreData = self.hasMoreSearchData
                     return
                 }
                 self.currentPage += 1
                 self.items.append(contentsOf: nextItems)
                 self.searchResultsCache.append(contentsOf: nextItems)
-                self.hasMoreData = self.items.count < self.searchResultOrder.count
+                self.hasMoreData = self.hasMoreSearchData
                 self.lastChangeType = .loadMore
             }
             return
@@ -295,6 +295,7 @@ extension DeckDataStore {
 
             items = tail
             installSearchWindow(results, visible: tail)
+            searchCacheCanExpand = false
             hasMoreData = false
             hasNewerDataBeforeCurrentWindow = results.count > tail.count
             paginationCursor = nil
@@ -323,6 +324,7 @@ extension DeckDataStore {
         items = display
         if isSearchCacheActive {
             searchResultOrder = []
+            searchCacheCanExpand = false
             searchResultsCache = display
         }
         paginationCursor = slice.last.flatMap { sqlManager.cursor(from: $0) }
@@ -380,7 +382,7 @@ extension DeckDataStore {
                 tagId: ctx.tagId,
                 ruleFilters: ctx.ruleFilters,
                 mode: ctx.mode,
-                candidateLimit: cappedLimit
+                candidateLimit: min(cappedLimit + 1, searchMaxCap)
             ) else {
                 return false
             }
@@ -389,7 +391,7 @@ extension DeckDataStore {
                   sqlManager.currentStorageGeneration == storageGeneration,
                   sqlManager.isEncryptedSearchScopeCurrent(encryptedScope) else { return false }
 
-            let results = matches.items
+            let results = Array(matches.items.prefix(cappedLimit))
             let head: [ClipboardItem]
             if results.count > page {
                 head = Array(results.prefix(page))
@@ -399,7 +401,9 @@ extension DeckDataStore {
 
             items = head
             installSearchWindow(results, visible: head)
-            hasMoreData = results.count > head.count
+            searchCacheCandidateLimit = cappedLimit
+            searchCacheCanExpand = matches.isCut && cappedLimit < searchMaxCap
+            hasMoreData = hasMoreSearchData
             hasNewerDataBeforeCurrentWindow = false
             paginationCursor = nil
             currentPage = 0
@@ -434,6 +438,7 @@ extension DeckDataStore {
 
         if isSearchCacheActive {
             searchResultOrder = []
+            searchCacheCanExpand = false
             searchResultsCache = newItems
             hasMoreData = newItems.count > slice.count
             paginationCursor = nil
