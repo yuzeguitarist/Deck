@@ -58,8 +58,14 @@ struct CloudSyncSettingsView: View {
                 showDivider: service.isCloudOn
             )
             if service.isCloudOn {
-                SettingsRow(title: NSLocalizedString("状态", comment: "iCloud sync: status"), showDivider: showsMode) {
+                let details = service.status.uploadDetails(originals: service.remainingOriginals)
+                SettingsRow(
+                    title: NSLocalizedString("状态", comment: "iCloud sync: status"),
+                    subtitle: details,
+                    showDivider: showsMode
+                ) {
                     SettingsStatusLabel(state: service.status.labelState, text: service.status.summary)
+                        .fixedSize(horizontal: details != nil, vertical: false)
                 }
             }
             if showsMode {
@@ -214,10 +220,11 @@ extension CloudStatus {
 }
 
 extension CloudStatus {
-    fileprivate var labelState: SettingsStatusLabel.State {
+    var labelState: SettingsStatusLabel.State {
         switch self {
         case .off: .off
-        case .starting, .sending, .resealing: .working
+        case .starting, .resealing: .working
+        case .sending: isWaitingForNetwork ? .off : .working
         case .upToDate: .on
         case .problem: .warning
         }
@@ -227,7 +234,10 @@ extension CloudStatus {
         switch self {
         case .off: NSLocalizedString("已关闭", comment: "iCloud sync status: off")
         case .starting: NSLocalizedString("正在连接…", comment: "Connecting...")
-        case .sending: NSLocalizedString("正在上传…", comment: "iCloud sync status: uploading")
+        case .sending:
+            isWaitingForNetwork
+                ? NSLocalizedString("等待上传", comment: "iCloud sync status: upload deferred")
+                : NSLocalizedString("正在上传…", comment: "iCloud sync status: uploading")
         case .resealing: NSLocalizedString("正在使用新密钥重新加密…", comment: "iCloud sync status: sealing everything with a new key")
         case .upToDate(let date):
             String(
@@ -245,6 +255,27 @@ extension CloudStatus {
         case .problem(.accountChanged): NSLocalizedString("Apple 账户已更改", comment: "iCloud sync status: another account")
         case .problem(.dataDeleted): NSLocalizedString("iCloud 中的数据已删除", comment: "iCloud sync status: data deleted")
         }
+    }
+
+    func uploadDetails(originals: Int) -> String? {
+        guard case .sending(let documents, let bytes, let waiting) = self else { return nil }
+        var details: [String] = []
+        if documents > 0 {
+            details.append(String(
+                format: NSLocalizedString("待上传变更：%@", comment: "iCloud sync: pending record changes"),
+                documents.formatted()))
+        }
+        if bytes + waiting > 0 {
+            details.append(String(
+                format: NSLocalizedString("待上传原件：%@（%@）", comment: "iCloud sync: remaining originals and bytes, including deferred uploads"),
+                originals.formatted(), Int64(bytes + waiting).formatted(.byteCount(style: .file))))
+        }
+        if waiting > 0 {
+            details.append(String(
+                format: NSLocalizedString("低数据模式下暂缓上传 %@", comment: "iCloud sync: bytes deferred in Low Data Mode"),
+                Int64(waiting).formatted(.byteCount(style: .file))))
+        }
+        return details.joined(separator: "\n")
     }
 }
 

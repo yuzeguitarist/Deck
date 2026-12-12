@@ -153,14 +153,31 @@ enum SettingsWindowCheck {
         let problems: [CloudStatus.Problem] = [
             .noAccount, .restricted, .waitingForKey, .needsPairing, .claimChanged, .storageFull, .waitingForRoom, .offline, .unavailable, .accountChanged, .dataDeleted
         ]
-        let states: [(String, CloudStatus, [DeviceProfile])] = [
-            ("starting", .starting, []), ("sending", .sending(12), devices), ("resealing", .resealing(120), devices), ("up-to-date", .upToDate(now), devices)
-        ] + problems.map { ($0.rawValue, .problem($0), devices) }
-        return states.map { name, status, devices in
+        let states: [(String, CloudStatus, [DeviceProfile], Int)] = [
+            ("starting", .starting, [], 0), ("sending", .sending(12), devices, 0),
+            ("originals", .sending(0, bytes: 480_000_000), devices, 616),
+            ("mixed", .sending(12, bytes: 42_000_000, waiting: 438_000_000), devices, 47),
+            ("changes", .sending(12, waiting: 438_000_000), devices, 2),
+            ("waiting", .sending(0, waiting: 438_000_000), devices, 2),
+            ("resealing", .resealing(120), devices, 0), ("up-to-date", .upToDate(now), devices, 0)
+        ] + problems.map { ($0.rawValue, .problem($0), devices, 0) }
+        return states.map { name, status, devices, originals in
             ("cloudSync-\(name)", {
                 navigation.open(.general)
                 try await settle(milliseconds: 100)
-                CloudSyncService.shared.show(status, devices: devices, nearby: ["2": .network])
+                let service = CloudSyncService.shared
+                service.show(status, devices: devices, nearby: ["2": .network], remainingOriginals: originals)
+                if case .sending(let documents, let bytes, let waiting) = status {
+                    let active = name != "waiting"
+                    let total = Int64(bytes + waiting).formatted(.byteCount(style: .file))
+                    guard service.isBusy == active, (service.status.labelState == .working) == active,
+                          let details = service.status.uploadDetails(originals: service.remainingOriginals),
+                          documents == 0 || details.contains(documents.formatted()),
+                          originals == 0 || (details.contains(originals.formatted()) && details.contains(total)),
+                          waiting == 0 || details.contains(Int64(waiting).formatted(.byteCount(style: .file))) else {
+                        throw Failure(description: "\(name): incorrect sync activity or remaining uploads")
+                    }
+                }
                 navigation.open(.cloudSync)
             })
         } + [
