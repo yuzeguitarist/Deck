@@ -7,6 +7,8 @@ extension Notification.Name {
     static let databaseError = Notification.Name("databaseError")
     /// A clip is in the history now. The object is the ClipboardItem.
     static let clipboardItemSaved = Notification.Name("clipboardItemSaved")
+    /// Another device announced a copy. Its data may still be on that device.
+    static let remoteClipboardDetected = Notification.Name("remoteClipboardDetected")
     /// The history is in another folder now.
     static let historyStorageChanged = Notification.Name("historyStorageChanged")
     /// The person's tags or their order changed.

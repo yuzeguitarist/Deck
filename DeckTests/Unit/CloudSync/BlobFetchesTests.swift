@@ -42,4 +42,20 @@ struct BlobFetchesTests {
         #expect(fetches.nextTry(among: []) == nil)
         #expect(fetches.begin(among: ["a"], at: now) == ["a"])
     }
+
+    @Test("A phone that wakes briefly can supply an original even during a long wait")
+    func aNewSourceGetsOneTry() {
+        var fetches = BlobFetches()
+        let waiting = ["waiting", "running"]
+        _ = fetches.begin(among: waiting, at: now)
+        fetches.end("waiting", isHere: false, at: now)
+        #expect(fetches.begin(among: waiting, at: now).isEmpty)
+
+        fetches.sourceChanged()
+        #expect(fetches.begin(among: waiting, at: now) == ["waiting"])
+        fetches.end("running", isHere: false, at: now)
+        #expect(fetches.begin(among: waiting, at: now) == ["running"])
+        for id in waiting { fetches.end(id, isHere: false, at: now) }
+        #expect(fetches.begin(among: waiting, at: now).isEmpty)
+    }
 }

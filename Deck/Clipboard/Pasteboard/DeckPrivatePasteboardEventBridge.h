@@ -48,6 +48,10 @@ typedef NS_ENUM(NSInteger, DeckPrivatePasteboardEventSource) {
 /// Returns NO on older systems or if the selector is unavailable/fails.
 + (BOOL)generalPasteboardShouldExcludeFromHistory;
 
+/// Whether AppKit knows that this type is already present. Unknown means NO.
++ (BOOL)hasLocalDataForType:(NSPasteboardType)type inItem:(NSPasteboardItem *)item
+    NS_SWIFT_NAME(hasLocalData(for:in:));
+
 @end
 
 NS_ASSUME_NONNULL_END
