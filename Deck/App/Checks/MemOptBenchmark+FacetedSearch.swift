@@ -177,7 +177,7 @@ extension MemOptBenchmark {
                 customTitle: row.title,
                 searchText: row.text,
                 contentLength: payload.count,
-                tagId: -1,
+                tagId: row.id == "f-finder-apdf" ? 77 : -1,
                 receivedFromLAN: row.receivedFromLAN,
                 uniqueId: row.id,
                 itemType: row.itemType
@@ -207,6 +207,10 @@ extension MemOptBenchmark {
             return result?.items.map(\.uniqueId) ?? []
         }
 
+        try await checkAmbiguousSearchTerms(manager: manager)
+        guard await runQuery("vs code struct", mode: .exact).contains("f-vscode-struct") else {
+            throw BenchError("multiword app alias did not match the source application")
+        }
         try await checkTypedSearchRules(store: store)
         // Extending a prefix can introduce a match through German sharp S,
         // whether the previous search found a decoy or nothing at all.

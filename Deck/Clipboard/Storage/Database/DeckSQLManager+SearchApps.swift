@@ -188,11 +188,13 @@ extension DeckSQLManager {
         normalizedNoSpaces: String,
         isQuoted: Bool,
         allowAppSubstring: Bool = true,
+        multiWordAppAlias: String? = nil,
         hiddenOnly: Bool = false,
         in distinctApps: [CachedDistinctApp]
     ) -> TermAppMatch {
         let allowCompact = !isQuoted && normalizedNoSpaces.count >= 3 && !raw.contains(where: \.isWhitespace)
-        let allowAlias = !isQuoted && SearchAppAliases.hasAlias(forQuery: raw)
+        let alias = multiWordAppAlias ?? raw
+        let allowAlias = !isQuoted && SearchAppAliases.hasAlias(forQuery: alias)
         func matches(_ text: String, _ query: String) -> Bool {
             guard !text.isEmpty else { return false }
             return allowAppSubstring
@@ -215,13 +217,13 @@ extension DeckSQLManager {
             // match on the bundle itself justifies including every row for its path.
             if matches(app.bundleName, raw)
                 || (allowCompact && matches(app.compactBundleName, normalizedNoSpaces))
-                || (allowAlias && SearchAppAliases.matches(query: raw, appName: "", bundleName: app.bundleName)) {
+                || (allowAlias && SearchAppAliases.matches(query: alias, appName: "", bundleName: app.bundleName)) {
                 if seenPaths.insert(app.appPath).inserted {
                     appPaths.append(app.appPath)
                 }
             } else if directNameHit
                 || (allowCompact && matches(app.compactAppName, normalizedNoSpaces))
-                || (allowAlias && SearchAppAliases.matches(query: raw, appName: app.appName, bundleName: "")) {
+                || (allowAlias && SearchAppAliases.matches(query: alias, appName: app.appName, bundleName: "")) {
                 if !directNameHit { hasUnindexedHiddenAppName = true }
                 if seenNames.insert(app.appName).inserted {
                     appNames.append(app.appName)
@@ -337,6 +339,7 @@ extension DeckSQLManager {
                     normalizedNoSpaces: term.normalizedNoSpaces,
                     isQuoted: false,
                     allowAppSubstring: false,
+                    multiWordAppAlias: term.multiWordAppAlias,
                     in: distinctApps
                 )
                 if !match.appNames.isEmpty || !match.appPaths.isEmpty {

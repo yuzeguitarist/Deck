@@ -67,7 +67,7 @@ nonisolated enum SearchQueryMatcher {
 
         init(_ term: SearchQueryTerm) {
             self.term = term
-            self.aliasGroups = term.isQuoted ? [] : SearchAppAliases.groupIndices(forQuery: term.raw)
+            self.aliasGroups = term.isQuoted ? [] : SearchAppAliases.groupIndices(forQuery: term.multiWordAppAlias ?? term.raw)
             if let bytes = SearchQueryMatcher.loweredASCIIBytes(term.raw), !bytes.isEmpty {
                 self.asciiBytes = bytes
                 self.asciiTable = SearchQueryMatcher.kmpTable(bytes)

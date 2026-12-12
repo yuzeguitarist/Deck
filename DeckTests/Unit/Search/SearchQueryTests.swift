@@ -788,7 +788,9 @@ struct SearchQueryTests {
         let spaced = SearchQueryMatcher.PreparedQuery(SearchQuery("vs code struct"))
         #expect(SearchQueryMatcher.evaluateLiteral(spaced, against: vsCode) != nil)
         #expect(SearchQueryMatcher.evaluateLiteral(spaced, against: xcode) == nil)
-        #expect(SearchQuery("vs code").terms.map(\.raw) == ["vs code"])
+        let separated = SearchCandidate(title: "", text: "system display settings", appName: "Notes")
+        let settings = SearchQueryMatcher.PreparedQuery(SearchQuery("system settings"))
+        #expect(SearchQueryMatcher.evaluateLiteral(settings, against: separated)?.tier == 2)
         #expect(SearchAppAliases.sharesGroup("vscode", "visual studio code"))
         #expect(!SearchAppAliases.sharesGroup("vscode", "xcode"))
     }

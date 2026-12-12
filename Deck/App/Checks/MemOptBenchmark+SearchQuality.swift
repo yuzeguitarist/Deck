@@ -96,6 +96,25 @@ extension MemOptBenchmark {
     }
 
     @MainActor
+    static func checkAmbiguousSearchTerms(manager: DeckSQLManager) async throws {
+        let tagged = await manager.searchFacetedLiteralIds(
+            query: SearchQuery("jpeg", tags: [.init(id: 77, name: "jpeg")]), tagId: 77, limit: 1
+        )
+        let example = SearchSnapshot(uniqueId: "example", rowId: 1, timestamp: 0, title: "",
+                                     text: "ISSUE today 39281", appName: "Notes")
+        let regex = SearchService.shared.searchUniqueIds(query: "^ISSUE today [0-9]+$", within: [example], mode: .mixed)
+        let scattered = SearchSnapshot(uniqueId: "scattered", rowId: 2, timestamp: 0, title: "",
+                                       text: "system display settings", appName: "Notes")
+        let words = SearchService.shared.searchUniqueIds(query: "system settings", within: [scattered], mode: .exact)
+        guard tagged.count == 1, regex == ["example"], words == ["scattered"] else {
+            throw BenchError("format tag, mixed regex, scattered alias words: \(tagged) / \(regex) / \(words)")
+        }
+        guard SearchService.shared.searchUniqueIds(query: "\"system settings\"", within: [scattered], mode: .exact).isEmpty else {
+            throw BenchError("a quoted app name matched nonadjacent words")
+        }
+    }
+
+    @MainActor
     static func checkTypedSearchRules(store: DeckDataStore) async throws {
         let inline = SearchRuleParser.parseUserQuery("dense app:Finder phrase")
         let path = SearchRuleParser.parseUserQuery("/app: /tmp/report/")
@@ -496,14 +515,8 @@ extension MemOptBenchmark {
         ) else {
             throw BenchError("encrypted faceted search failed on cold or warm cache pass")
         }
-        let sortedCold = coldFaceted.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return lhs.timestamp > rhs.timestamp
-        }
-        let sortedWarm = warmFaceted.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return lhs.timestamp > rhs.timestamp
-        }
+        let sortedCold = coldFaceted.sorted(by: DeckSQLManager.FacetedMatch.ranksBefore)
+        let sortedWarm = warmFaceted.sorted(by: DeckSQLManager.FacetedMatch.ranksBefore)
         guard sortedCold.map(\.id) == [12, 10], sortedWarm.map(\.id) == [12, 10] else {
             throw BenchError("encrypted faceted ranking expected [12, 10] (rejecting parent-path-only 11), got \(sortedCold.map(\.id)) / \(sortedWarm.map(\.id))")
         }

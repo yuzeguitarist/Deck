@@ -49,6 +49,7 @@ nonisolated struct SearchQueryTerm: Sendable, Equatable {
     let normalizedNoSpaces: String
     let isQuoted: Bool
     let facetHints: SearchFacetHints
+    var multiWordAppAlias: String? = nil
 
     var hasFacetHints: Bool {
         !facetHints.isEmpty
@@ -180,7 +181,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
             let key = "\(token.isQuoted ? "q" : "u"):\(lower)"
             guard seen.insert(key).inserted else { continue }
             let noSpaces = Self.removingSpaces(lower)
-            let hints = token.isQuoted
+            let hints = token.isQuoted || token.multiWordAppAlias != nil
                 ? SearchFacetHints()
                 : Self.facetHints(for: lower, noSpaces: noSpaces, tags: tags, now: now, calendar: calendar)
             deduplicated.append(
@@ -189,7 +190,8 @@ nonisolated struct SearchQuery: Sendable, Equatable {
                     lowercased: lower,
                     normalizedNoSpaces: noSpaces,
                     isQuoted: token.isQuoted,
-                    facetHints: hints
+                    facetHints: hints,
+                    multiWordAppAlias: token.multiWordAppAlias
                 )
             )
         }
@@ -202,6 +204,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
     private struct RawToken {
         let raw: String
         let isQuoted: Bool
+        var multiWordAppAlias: String? = nil
     }
 
     private static func tokenize(_ text: String) -> [RawToken] {
@@ -247,11 +250,12 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         return result
     }
 
-    /// Keep adjacent words in a tag or app alias together, e.g. UI Design or VS Code.
+    /// Tags are atomic. An unquoted app alias also permits its words to occur separately in the text.
     private static func mergeMultiWordTokens(_ tokens: [RawToken], tags: [SearchQueryTag]) -> [RawToken] {
         guard tokens.count >= 2 else { return tokens }
 
         var multiWordNames = SearchAppAliases.multiWordAliases
+        var tagNames = Set<[String]>()
         for tag in tags {
             let words = tag.name
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,6 +264,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
                 .map(String.init)
             if words.count >= 2 && words.count <= 4 {
                 multiWordNames.append(words)
+                tagNames.insert(words)
             }
         }
         // Longest multi-word name first so specific tags win over shorter prefixes.
@@ -270,7 +275,7 @@ nonisolated struct SearchQuery: Sendable, Equatable {
         var i = 0
         while i < tokens.count {
             if !tokens[i].isQuoted {
-                var matchedLength: Int?
+                var matchedWords: [String]?
                 for words in multiWordNames {
                     let len = words.count
                     guard i + len <= tokens.count else { continue }
@@ -282,14 +287,21 @@ nonisolated struct SearchQuery: Sendable, Equatable {
                         }
                     }
                     if allMatch {
-                        matchedLength = len
+                        matchedWords = words
                         break
                     }
                 }
-                if let len = matchedLength {
-                    let combined = tokens[i..<(i + len)].map(\.raw).joined(separator: " ")
-                    merged.append(RawToken(raw: combined, isQuoted: false))
-                    i += len
+                if let words = matchedWords {
+                    let group = tokens[i..<(i + words.count)]
+                    let combined = group.map(\.raw).joined(separator: " ")
+                    if tagNames.contains(words) {
+                        merged.append(RawToken(raw: combined, isQuoted: false))
+                    } else {
+                        for word in group {
+                            merged.append(RawToken(raw: word.raw, isQuoted: false, multiWordAppAlias: combined))
+                        }
+                    }
+                    i += words.count
                     continue
                 }
             }

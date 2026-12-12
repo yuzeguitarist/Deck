@@ -684,8 +684,12 @@ nonisolated final class SearchService: @unchecked Sendable {
 
     /// Check if query looks like a regex pattern
     nonisolated private func shouldTryImplicitRegex(_ parsed: SearchQuery) -> Bool {
-        guard !parsed.terms.contains(where: { $0.isQuoted || $0.hasFacetHints }) else { return false }
+        guard !parsed.terms.contains(where: { $0.isQuoted }) else { return false }
         let query = parsed.raw
+        // A date or type word can be literal text inside a pattern. A lone dot in
+        // a filename or extension must not turn a facet into a regex wildcard.
+        if parsed.terms.contains(where: { $0.hasFacetHints }),
+           !query.contains(where: { "^$[](){}|\\+?".contains($0) }), !query.contains(".*") { return false }
         // Let filename matching handle stem wildcards. Explicit /regex/ still works.
         if query.contains("*."), let ext = query.split(separator: ".").last,
            ext.allSatisfy({ $0.isLetter || $0.isNumber }) { return false }

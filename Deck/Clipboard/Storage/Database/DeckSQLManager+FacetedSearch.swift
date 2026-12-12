@@ -199,7 +199,7 @@ extension DeckSQLManager {
                     filters.append("(\(facetClause.predicates.joined(separator: " OR ")))")
                     bindings.append(contentsOf: facetClause.sqliteBindings)
                     let verifyFormat = !term.facetHints.fileExtensions.isEmpty
-                    let columns = verifyFormat ? "id, type, search_text" : "id"
+                    let columns = verifyFormat ? "id, type, search_text, tag_id" : "id"
                     let sql = """
                         SELECT \(columns) FROM ClipboardHistory
                         WHERE \(filters.joined(separator: " AND "))
@@ -213,7 +213,8 @@ extension DeckSQLManager {
                         if verifyFormat, let type = row[1] as? String, type == SearchQuery.fileURLPasteboardType {
                             // A LIKE hit can be OCR rather than the actual extension.
                             let candidate = SearchCandidate(title: "", text: row[2] as? String ?? "",
-                                                            appName: "", pasteboardType: type)
+                                                            appName: "", pasteboardType: type,
+                                                            tagId: Int(self.bindingToInt64(row[3]) ?? -1))
                             guard SearchQueryMatcher.satisfiesAllInferredFacets([prepared], against: candidate) else { continue }
                         }
                         if let id = self.bindingToInt64(row[0]) { result.append(id) }
@@ -287,6 +288,7 @@ extension DeckSQLManager {
                                 normalizedNoSpaces: term.normalizedNoSpaces,
                                 isQuoted: term.isQuoted,
                                 allowAppSubstring: allowAppSubstring,
+                                multiWordAppAlias: term.multiWordAppAlias,
                                 in: $0
                             )
                         }
@@ -672,7 +674,7 @@ extension DeckSQLManager {
                 bindings.append(.string(term.normalizedNoSpaces))
             }
             if !term.isQuoted {
-                let aliasNames = SearchAppAliases.expandedMatchNames(forQuery: term.raw)
+                let aliasNames = SearchAppAliases.expandedMatchNames(forQuery: term.multiWordAppAlias ?? term.raw)
                 if !aliasNames.isEmpty {
                     let placeholders = Array(repeating: "?", count: aliasNames.count).joined(separator: ",")
                     predicates.append("LOWER(TRIM(app_name)) IN (\(placeholders))")
