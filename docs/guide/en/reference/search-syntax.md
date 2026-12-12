@@ -3,18 +3,6 @@ title: Search syntax
 description: Every search rule, its values, and how to combine them, plus regular expressions.
 ---
 
-## Combine keywords
-
-Separate keywords with spaces in any order to match across content, file names, app names, item types (`image`, `file`, `code`, `link` / `url`, `text`, `color`, `lan`), formats (`png`, `jpg` / `jpeg`, `pdf`, `gif`, `yml` / `yaml`), tags (`important` or your own tag names), and relative dates (`today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`, `lastmonth`).
-
-```text
-image finder a png
-safari github 248
-"file not found" terminal
-```
-
-Put a phrase in double quotes to require a contiguous literal match without type, app-alias, or format expansion. Common bilingual app names and shorthands (such as `Finder` / `访达`, `WeChat` / `微信` / `wx`, and `vscode`) match regardless of system language.
-
 ## Enter a rule
 
 1. Type `/` in the search field, at the start or after a space. The list of rules opens.
@@ -23,7 +11,7 @@ Put a phrase in double quotes to require a contiguous literal match without type
 4. Press the space bar to finish the rule.
 5. Type your keyword, or press `/` to add another rule.
 
-You can also type rules such as `app:Safari`, `type:image`, or `-app:Terminal` directly without opening the `/` list. The `/` picker inserts rules that can be removed as a unit with **⌫**. While the list is open, press `/` again to type a literal slash.
+The rule appears as a colored label in the field. Press **⌫** to remove a whole rule. While the list is open, press `/` again to type a literal slash.
 
 Rules and a keyword work together. `app:Xcode lang:swift error` finds Swift text from Xcode that contains "error".
 

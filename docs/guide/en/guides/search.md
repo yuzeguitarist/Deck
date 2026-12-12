@@ -9,12 +9,9 @@ Open the panel and start typing. Deck searches:
 
 - custom titles
 - the names of the apps items came from
-- item types, formats, tags, and dates (such as `image`, `file`, `link`, `code`, `color`, `png`, `today`)
 - the text of items
 - text recognized in images (OCR)
 - file names
-
-Type several words separated by spaces in any order to narrow results without leaving the search bar. For example, `image finder a png` finds PNG images copied from Finder whose name matches `a` and `png`. Put a phrase in double quotes, like `"file not found"`, to match those words literally together.
 
 Press **Return** to move from the search field to the results, and **Return** again to paste. Press **⌘F** to put the cursor in the search field from the list.
 
@@ -50,6 +47,6 @@ Rules narrow results by app, date, type, code language, or length.
 4. Press the space bar to finish the rule.
 5. Type your keyword after the space.
 
-For example, `app:Safari date:last week invoice` finds items containing "invoice" that you copied in Safari last week. You can also type rules like `app:Safari` or `type:image` directly without pressing `/`. While the list is open, press `/` again to type a literal slash. Press **Esc** to close the list.
+For example, `app:Safari date:last week invoice` finds items containing "invoice" that you copied in Safari last week. While the list is open, press `/` again to type a literal slash. Press **Esc** to close the list.
 
 See [Search syntax](../reference/search-syntax.md) for every rule, its values, and examples.
