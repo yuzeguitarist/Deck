@@ -10,17 +10,19 @@ extension MemOptBenchmark {
         let service = ClipboardService.shared
         let board = service.pasteboard
         let environment = ProcessInfo.processInfo.environment
-        guard let root = MemOptIsolation.storageRoot, board.name != .general,
+        guard let domain = Bundle.main.bundleIdentifier, domain != "com.yuzeguitar.Deck",
+              let root = MemOptIsolation.storageRoot, board.name != .general,
               environment["DECK_MEMOPT_PASTEBOARD"] == board.name.rawValue,
               environment["CFFIXED_USER_HOME"] != nil else {
-            throw BenchError("pasteboard fallback check requires isolated storage, home and pasteboard")
+            throw BenchError("pasteboard fallback check requires a separate bundle ID, storage, home and pasteboard")
         }
         let defaults = UserDefaults.standard
         let disabled = "DeckPrivatePasteboardEventsDisabled"
-        let original = defaults.object(forKey: disabled)
+        let original = defaults.persistentDomain(forName: domain)
         defer {
             service.stopListening()
-            defaults.set(original, forKey: disabled)
+            defaults.setPersistentDomain(original ?? [:], forName: domain)
+            CFPreferencesAppSynchronize(domain as CFString)
             board.releaseGlobally()
         }
         DeckUserDefaults.soundEnabled = false
