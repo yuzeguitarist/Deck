@@ -9,7 +9,7 @@ nonisolated protocol ClipBlobSource: Sendable {
     func blob(for clipID: String) async throws -> Original?
 }
 
-/// Asks devices nearby first, and iCloud when none of them has it.
+/// Asks nearby devices first, except for large originals on a slow Bluetooth connection.
 nonisolated struct RemoteBlobSource: ClipBlobSource {
     let nearby: NearbyLink?
     let cloud: CloudLink?
@@ -24,7 +24,8 @@ nonisolated struct RemoteBlobSource: ClipBlobSource {
     }
 
     func blob(for clipID: String) async throws -> Original? {
-        if let file = try? await nearby?.blob(clipID) { return .file(file) }
-        return try await cloud?.blob(clipID).map(Original.file)
+        let fetch: @Sendable () async throws -> URL? = { try await cloud?.blob(clipID) }
+        guard let nearby else { return try await fetch().map(Original.file) }
+        return try await nearby.blob(clipID, fromCloud: fetch).map(Original.file)
     }
 }

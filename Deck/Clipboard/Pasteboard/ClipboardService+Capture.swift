@@ -8,7 +8,8 @@ import CoreGraphics
 extension ClipboardService {
     @MainActor
     func checkForChanges() async {
-        guard !isHandedOver else { return }
+        // The worker checks for new copies when it returns. Even changeCount can block behind it.
+        guard !isHandedOver, universalClipboardFetch?.state != .underWay else { return }
         if isCheckingForChanges {
             hasPendingCheckForChanges = true
             return
@@ -20,7 +21,7 @@ extension ClipboardService {
         repeat {
             hasPendingCheckForChanges = false
             await checkForChangesInternal()
-        } while hasPendingCheckForChanges && !isHandedOver
+        } while hasPendingCheckForChanges && !isHandedOver && universalClipboardFetch?.state != .underWay
     }
 
     @MainActor
@@ -35,6 +36,7 @@ extension ClipboardService {
                 return
             }
 
+            guard universalClipboardFetch?.state != .underWay else { return }
             if isPaused || changeCount != trackedChangeCount || pasteboard.changeCount != pendingChangeCount ||
                 Self.pasteboardHasUniversalClipboardMarker(pasteboard) ||
                 pasteboard.pasteboardItems?.first?.types.isEmpty == false {

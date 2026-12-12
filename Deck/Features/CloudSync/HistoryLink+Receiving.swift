@@ -97,6 +97,12 @@ extension HistoryLink {
 
     // MARK: Data of clips
 
+    func sourceChanged() {
+        fetches.sourceChanged()
+        blobRetry?.cancel()
+        fetchBlobs()
+    }
+
     /// Fetches a few at a time beside the other steps, so that a large picture holds up nothing, and one whose parts
     /// are still on their way holds up none of the others.
     private func fetchBlobs() {

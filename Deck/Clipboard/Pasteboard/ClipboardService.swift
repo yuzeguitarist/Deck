@@ -106,7 +106,7 @@ final class ClipboardService: @unchecked Sendable {
     /// After such an answer Deck asks for nothing by itself for this long, or until the person pastes from another
     /// device in Deck and that works.
     let universalClipboardPause: TimeInterval = 7 * 24 * 3600
-    /// Handoff text normally lands locally quickly; after this window it is recorded as usual, otherwise content copied on an iPhone would never be recorded (#173).
+    /// First metadata check for Handoff text. Time alone never makes a promise safe to read.
     let universalClipboardTextCaptureGrace: TimeInterval = 2.5
     /// Event-driven, finite settle window for pboard daemon pushes. The first
     /// sample matches Spotlight's ~10ms debounce; the extra samples handle
@@ -181,6 +181,7 @@ final class ClipboardService: @unchecked Sendable {
         set {
             if newValue {
                 recordingPauseGeneration &+= 1
+                universalClipboardUnrecorded = nil
             }
             DeckUserDefaults.isPaused = newValue
             if !newValue {

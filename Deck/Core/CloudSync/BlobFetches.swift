@@ -9,9 +9,16 @@ nonisolated struct BlobFetches {
     let width: Int
     private(set) var running: Set<String> = []
     private var missing: [String: (attempts: Int, next: Instant)] = [:]
+    private var retryOnFailure: Set<String> = []
 
     init(width: Int = 3) {
         self.width = width
+    }
+
+    /// A phone may only be here for a few seconds. An old request still owns its partial file.
+    mutating func sourceChanged() {
+        missing.removeAll()
+        retryOnFailure = running
     }
 
     /// Those that begin now among the clips that wait for their data. Each runs until `end`.
@@ -26,7 +33,7 @@ nonisolated struct BlobFetches {
 
     mutating func end(_ id: String, isHere: Bool, at now: Instant = .now) {
         running.remove(id)
-        guard !isHere else { return missing[id] = nil }
+        guard retryOnFailure.remove(id) == nil, !isHere else { return missing[id] = nil }
         let attempts = (missing[id]?.attempts ?? 0) + 1
         missing[id] = (attempts, now + .seconds(min(1 << min(attempts, 12), 3600)))
     }
