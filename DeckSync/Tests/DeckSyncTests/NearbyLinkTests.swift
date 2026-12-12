@@ -375,7 +375,7 @@ struct NearbyLinkTests {
         await stop(mac, phone)
     }
 
-    @Test func aPictureSavedByTheKeyboardFitsOnBluetooth() async throws {
+    @Test(arguments: [false, true]) func aPictureSavedByTheKeyboardFitsOnBluetooth(restingPeer: Bool) async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
         let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
@@ -383,6 +383,11 @@ struct NearbyLinkTests {
         try await picture(data, on: phone)
         try await start(mac, phone)
         try #require(try await eventually { try await mac.everything.count == 1 })
+        // A third device can wake without having the picture. That does not slow down the other two.
+        let tablet = try Device("tablet", 3, in: room, model: .tablet, ways: [.bluetooth], paired: key)
+        if restingPeer { try await tablet.link.rest() }
+        let wake = Task { if restingPeer { await tablet.link.refresh() } }
+        if restingPeer { try #require(try await eventually { await mac.link.peers["tablet"] == .bluetooth }) }
         // A faster source wins, even while the Bluetooth connection works.
         let cached = mac.partials.appending(path: "from-cloud")
         try FileManager.default.createDirectory(at: mac.partials, withIntermediateDirectories: true)
@@ -393,6 +398,58 @@ struct NearbyLinkTests {
         // A refused or unreachable cloud cannot keep a paired device from sending it.
         let file = try #require(try await mac.link.blob("picture", fromCloud: { throw ChannelError.closed }))
         #expect(try Data(contentsOf: file) == data)
+        await wake.value
+        await stop(mac, phone, tablet)
+    }
+
+    /// An idle Bluetooth route closes in three seconds during a wake. The cloud may take longer.
+    @Test(arguments: [false, true])
+    func aBriefWakeUsesBluetoothBeforeWaitingForCloud(phoneSends: Bool) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
+        let (source, receiver) = phoneSends ? (phone, mac) : (mac, phone)
+        let data = Data(repeating: 3, count: 4 * 1024 * 1024)
+        try await picture(data, on: source)
+        try await phone.link.rest()
+        try await mac.link.start()
+        let wake = Task { await phone.link.refresh() }
+        try #require(try await eventually { try await receiver.everything.count == 1 })
+        let file = try await receiver.link.blob("picture", fromCloud: {
+            try await Task.sleep(for: .seconds(5))
+            return nil
+        })
+        if let file {
+            defer { try? FileManager.default.removeItem(at: file) }
+            #expect(try Data(contentsOf: file) == data)
+        } else {
+            Issue.record("Missed the available Bluetooth transfer during a wake")
+        }
+        await wake.value
+        await stop(mac, phone)
+    }
+
+    @Test func aCloudMissUsesTheCurrentBluetoothRoute() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
+        let data = Data(repeating: 2, count: 2 * 1024 * 1024 + 1)
+        try await picture(data, on: phone)
+        try await start(mac, phone)
+        try #require(try await eventually { try await mac.everything.count == 1 })
+        let file = try await mac.link.blob("picture", fromCloud: {
+            await room.setReach("mac", "phone", .bluetooth, false)
+            try #require(try await eventually { await mac.link.peers.isEmpty })
+            await room.setReach("mac", "phone", .bluetooth, true)
+            try #require(try await eventually { await mac.link.peers["phone"] == .bluetooth })
+            return nil
+        })
+        if let file {
+            defer { try? FileManager.default.removeItem(at: file) }
+            #expect(try Data(contentsOf: file) == data)
+        } else {
+            Issue.record("Tried a closed Bluetooth connection after the peer reconnected")
+        }
         await stop(mac, phone)
     }
 

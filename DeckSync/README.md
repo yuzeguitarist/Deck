@@ -50,8 +50,10 @@ the sender still has service, the sender offers the missing range again (`Spec/C
 | An original that was cut off | Goes on from where it was, when the same device gives it again | The same |
 | Documents sent first while iCloud works | All | Up to 16 KiB |
 
-Above 2 MiB iCloud gets a chance before a slow Bluetooth download. The same device can
-continue a transfer from the last byte received over the local network.
+Above 2 MiB iCloud gets a chance before a slow Bluetooth download while both apps are in
+the foreground. During a background wake the Bluetooth connection can close while iCloud
+answers, so it goes first. The same device can continue a transfer from the last byte
+received over the local network.
 
 Names on the network and all ids over Bluetooth come from a shared secret and the day. Others see
 random letters that change every day.
@@ -59,7 +61,8 @@ random letters that change every day.
 When both ways work, each device asks to be told over the network. Bluetooth stays connected and
 silent, and goes on at once when the network ends. The Mac rings a doorbell, a characteristic
 with notifications, at most every ten seconds until the phone answers. Once that connection
-ends, a new copy can ring at once. The iPhone checks the subscription separately
+ends, a new copy can ring at once. If the bell arrives just as the channel closes,
+the phone opens another one. The iPhone checks the subscription separately
 from the data channel and closes quiet channels while in the background. During a wake it can
 look for known peers on both transports for up to eight seconds. It returns early once it
 has caught up and both directions have gone quiet. A Mac searches for other Macs for ten seconds at a time with

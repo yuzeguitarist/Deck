@@ -63,6 +63,7 @@ actor BluetoothFinder: NearbyFinder {
         /// Its id among the documents, once it has said it.
         var device: String?
         var isOpen = false
+        var rangWhileOpen: ContinuousClock.Instant?
         var failures = 0
         /// The system was connected to it before this device asked.
         var isLinked = false
@@ -330,6 +331,7 @@ actor BluetoothFinder: NearbyFinder {
             look(isNew: true)
         case .rang(let id):
             guard let contact = contacts[id], contact.state == .connected else { return }
+            if contact.isOpen { contacts[id]?.rangWhileOpen = .now }
             open(id)
             // A second bell can arrive before the first channel has gone quiet.
             if !isHost, contact.device != nil { await wake() }
@@ -337,10 +339,7 @@ actor BluetoothFinder: NearbyFinder {
         case .called(let id, let channel):
             called += 1
             Task {
-                let device = await serve(channel, nil) { await self.know(id, isCaller: true, as: $0) }
-                // An authenticated wake can finish before the silence ends. The next copy
-                // can ring at once, without increasing the rate for a phone that never answers.
-                if let device, callers[id] == device { lastRings[id] = nil }
+                _ = await serve(channel, nil) { await self.know(id, isCaller: true, as: $0) }
                 called -= 1
                 await tell()
             }
@@ -487,9 +486,14 @@ actor BluetoothFinder: NearbyFinder {
 
     private func ended(_ id: UUID, hasMet: Bool) async {
         guard var contact = contacts[id] else { return }
+        let rang = contact.rangWhileOpen
+        contact.rangWhileOpen = nil
         contact.isOpen = false
         contact.failures = hasMet ? 0 : contact.failures + 1
         contacts[id] = contact
+        // The bell can arrive while a quiet channel is closing. Give it one new channel
+        // if the old one ended without even a full quiet interval since the bell.
+        if let rang, .now < rang + NearbyLink.restingPatience { return open(id) }
         guard !plan.isResting, contact.state == .connected else { return }
         let wait = timing.retry * (1 << min(contact.failures, 6))
         try? await Task.sleep(for: wait, tolerance: .seconds(1))
@@ -514,6 +518,12 @@ actor BluetoothFinder: NearbyFinder {
 
     func ring(except awake: Set<String>) async {
         for id in listeners where callers[id].map({ !awake.contains($0) }) ?? true { ring(id) }
+    }
+
+    func closed(_ device: String) async {
+        // Allow a new copy to ring immediately, even before serve returns. A phone that
+        // never answered is still subject to the usual silence.
+        for (id, caller) in callers where caller == device { lastRings[id] = nil }
     }
 
     /// A few changes usually come together. The first rings at once, the others once after the silence.

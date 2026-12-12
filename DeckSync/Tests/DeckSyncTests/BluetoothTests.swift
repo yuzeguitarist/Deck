@@ -26,7 +26,8 @@ struct BluetoothTests {
     }
 
     private func member(
-        _ name: String, _ number: UInt64, _ model: DeviceProfile.Model, _ ether: Ether, _ key: VaultKey?, timing: BluetoothFinder.Timing = timing
+        _ name: String, _ number: UInt64, _ model: DeviceProfile.Model, _ ether: Ether, _ key: VaultKey?, timing: BluetoothFinder.Timing = timing,
+        beforeEnding: @escaping @Sendable (Memory) async -> Void = { _ in }
     ) throws -> Member {
         let radio = ether.radio()
         let memory = Memory()
@@ -34,7 +35,11 @@ struct BluetoothTests {
             BluetoothFinder(
                 radio, isHost: model == .mac, timing: timing, memory: .init(load: { await memory.ids }, save: { await memory.save($0) }),
                 wake: { await memory.wake() }
-            ) { [weak link] in await link?.serve($0, as: $1, met: $2) } report: { [weak link] in await link?.report($0) }
+            ) { [weak link] in
+                let device = await link?.serve($0, as: $1, met: $2)
+                await beforeEnding(memory)
+                return device
+            } report: { [weak link] in await link?.report($0) }
         }
         return Member(device: device, radio: radio, memory: memory)
     }
@@ -308,10 +313,21 @@ struct BluetoothTests {
         await phone.device.link.stop()
     }
 
-    @Test func aNewCopyAfterAnAnsweredWakeDoesNotWaitForTheOldBell() async throws {
+    @Test(arguments: [nil, DeviceProfile.Model.phone, .mac]) func aNewCopyAfterAnAnsweredWakeDoesNotWaitForTheOldBell(
+        duringClose: DeviceProfile.Model?
+    ) async throws {
         let (ether, key) = (Ether(), VaultKey())
-        let mac = try member("mac", 1, .mac, ether, key, timing: .init())
-        let phone = try member("phone", 2, .phone, ether, key, timing: .init())
+        let phone = try member("phone", 2, .phone, ether, key, timing: .init()) { memory in
+            // The link has seen the channel close, but one finder has yet to hear about it.
+            if duringClose == .phone, await memory.wakes == 1 {
+                _ = try? await eventually(.seconds(3)) { await memory.wakes == 2 }
+            }
+        }
+        let mac = try member("mac", 1, .mac, ether, key, timing: .init()) { _ in
+            if duringClose == .mac, await phone.memory.wakes == 1 {
+                _ = try? await eventually(.seconds(3)) { await phone.memory.wakes == 2 }
+            }
+        }
         try await introduce([mac, phone])
         try await mac.device.link.start()
         try await phone.device.link.start()
@@ -323,6 +339,7 @@ struct BluetoothTests {
         try await mac.device.copy(["two"])
         #expect(try await eventually(.seconds(2)) { try await phone.device.texts.contains("two") })
         #expect(mac.radio.rings == 2)
+        #expect(await phone.memory.wakes == 2)
         await mac.device.link.stop()
         await phone.device.link.stop()
     }

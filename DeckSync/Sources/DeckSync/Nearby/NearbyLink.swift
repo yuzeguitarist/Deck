@@ -69,7 +69,7 @@ public actor NearbyLink: RelayChannel {
     /// How long two devices may take to join once they are connected.
     private static let joiningPatience = Duration.seconds(30)
     /// How long an app in the background keeps a connection on which nothing happens.
-    private static let restingPatience = Duration.seconds(3)
+    static let restingPatience = Duration.seconds(3)
     /// How long two devices may take to show who they are.
     private static let introductionPatience = Duration.seconds(60)
     /// Two devices agree on fresh secrets when the last ones are older.
@@ -556,6 +556,7 @@ public actor NearbyLink: RelayChannel {
         if other.asked == way { other.asked = nil }
         if other.outlet == way { other.outlet = nil }
         others[id] = other.routes.isEmpty ? nil : other
+        await finders[way]?.closed(id)
         await choose(id)
         await announce()
     }
@@ -850,25 +851,29 @@ public actor NearbyLink: RelayChannel {
     /// continue over Bluetooth with the same device.
     ///
     /// - Parameter progress: How much of it is here, from 0 to 1.
-    /// - Parameter fromCloud: Fallback for originals. Above two MiB try it before Bluetooth.
+    /// - Parameter fromCloud: Fallback for originals. Above two MiB try it before Bluetooth while both apps are awake.
     public func blob(
         _ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in },
         fromCloud: (@Sendable () async throws -> URL?)? = nil
     ) async throws -> URL? {
         guard let blob = try await replica.blob(of: id), let size = try await replica.size(of: blob) else { return nil }
-        let routes = others.flatMap { id, other in other.routes.values.map { (id, $0) } }
-            .sorted { $0.1.connection.way > $1.1.connection.way }
-        if !routes.isEmpty { await partials.sweep(replica) }
+        if !others.isEmpty { await partials.sweep(replica) }
+        let routes = others.flatMap { id, other in
+            other.routes.map { (id, way: $0.key, resting: $0.value.isResting) }
+        }.sorted { a, b in a.way != b.way ? a.way > b.way : a.resting && !b.resting }
         var cloud = fromCloud
-        for (other, route) in routes {
+        for (other, way, _) in routes {
             try Task.checkCancellation()
-            guard size <= Exchange.Limits.of(route.connection.way).blob else { continue }
-            if route.connection.way == .bluetooth, size > 2 * 1024 * 1024, let fetch = cloud {
+            guard size <= Exchange.Limits.of(way).blob else { continue }
+            // A resting phone can close an idle connection before iCloud answers (OriginalPaths.tla).
+            if way == .bluetooth, size > 2 * 1024 * 1024, let fetch = cloud, !isResting, others[other]?.routes[way]?.isResting == false {
                 cloud = nil
                 if let file = try? await fetch() { return file }
                 try Task.checkCancellation()
             }
             guard try await replica.blob(of: id) == blob else { return nil }
+            // The same device may have reconnected while another source was busy.
+            guard let route = others[other]?.routes[way] else { continue }
             let file: URL
             do { file = try partials.file(for: blob, .near(other)) } catch {
                 if let cloud { return try await cloud() }
