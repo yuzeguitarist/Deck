@@ -245,9 +245,51 @@ extension PasteQueueService {
         }
     }
 
+    func observeKeyDownTapPermissionRecovery() {
+        guard keyDownTapRecoveryObserver == nil else { return }
+        keyDownTapRecoveryObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self,
+                  eventTap != nil,
+                  keyDownEventTap == nil,
+                  requiresPersistentKeyDownTapForTypingPaste else {
+                return
+            }
+            installKeyDownTapIfNeeded()
+        }
+    }
+
+    // macOS has no public Input Monitoring change notification. A bare shortcut has no modifier press that can
+    // rearm the tap, so retry briefly while the one system prompt can still be awaiting an answer.
+    private func scheduleKeyDownTapPermissionRecovery(attemptsRemaining: Int = 30) {
+        guard attemptsRemaining > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self,
+                  eventTap != nil,
+                  keyDownEventTap == nil,
+                  requiresPersistentKeyDownTapForTypingPaste else {
+                return
+            }
+            switch InputMonitoringPermission.authorizationStatus {
+            case .unknown:
+                installKeyDownTapIfNeeded()
+                if keyDownEventTap == nil {
+                    scheduleKeyDownTapPermissionRecovery(attemptsRemaining: attemptsRemaining - 1)
+                }
+            case .granted, .denied:
+                installKeyDownTapIfNeeded()
+            }
+        }
+    }
+
     private func installKeyDownTapIfNeeded() {
         guard keyDownEventTap == nil else { return }
 
+        // Permission answers can keep their old value in this process after a permission changes.
+        // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -260,6 +302,27 @@ extension PasteQueueService {
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
             log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
+            let failureAction = inputMonitoringPermissionPolicy.keyDownTapCreationFailed(
+                accessibilityGranted: AXIsProcessTrusted(),
+                authorizationStatus: InputMonitoringPermission.authorizationStatus
+            )
+            switch failureAction {
+            case .none:
+                break
+            case .requestAccess:
+                log.info("Requesting Input Monitoring permission for Deck shortcuts")
+                DispatchQueue.main.async {
+                    _ = InputMonitoringPermission.requestAccess()
+                }
+                scheduleKeyDownTapPermissionRecovery()
+            case .offerSettings:
+                log.warn("Input Monitoring permission was denied; queue-paste and typing-paste shortcuts cannot intercept keys")
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        InputMonitoringPermission.ask()
+                    }
+                }
+            }
             return
         }
 

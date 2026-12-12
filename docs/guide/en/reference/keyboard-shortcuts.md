@@ -7,7 +7,7 @@ Shortcuts marked with an asterisk (*) need Accessibility permission. See [Instal
 
 ## Global shortcuts
 
-These work in any app.
+These work in any app. Queue-paste and typing-paste shortcuts can also require **Input Monitoring** to detect their keys while another app is active. On macOS versions that require it, macOS asks the first time they are used; if you deny it, turn Deck on in **System Settings › Privacy & Security › Input Monitoring**.
 
 | Shortcut | Action | Change it in |
 |---|---|---|

@@ -25645,6 +25645,53 @@
         }
       }
     },
+    "允许 Deck 识别快捷键" : {
+      "comment" : "Input Monitoring permission: alert title",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck das Erkennen von Kurzbefehlen erlauben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Deck to Detect Keyboard Shortcuts"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser Deck à détecter les raccourcis clavier"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck によるキーボードショートカットの検出を許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck의 단축키 인식 허용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 Deck 识别快捷键"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許 Deck 識別快速鍵"
+          }
+        }
+      }
+    },
     "允许在屏幕共享中显示" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -36047,6 +36094,53 @@
         }
       }
     },
+    "如果 Deck 已在列表中，请打开其开关。若 macOS 请求“输入监控”，请允许。" : {
+      "comment" : "Accessibility guide: Deck is in the list already, and Input Monitoring may also be needed for shortcuts",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck in der Liste? Schalten Sie es ein. Erlauben Sie später die Eingabeüberwachung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If Deck is already in the list, turn on its switch. If macOS asks for Input Monitoring, allow it."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si Deck est dans la liste, activez-le. Autorisez ensuite la surveillance des entrées."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リストにある場合はオンにしてください。入力モニタリングも許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 목록에 있으면 스위치를 켜세요. 입력 모니터링도 허용하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 Deck 已在列表中，请打开其开关。若 macOS 请求“输入监控”，请允许。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 Deck 已在列表中，請打開其開關。若 macOS 要求「輸入監控」，請允許。"
+          }
+        }
+      }
+    },
     "如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。" : {
       "comment" : "Accessibility permission: Deck is listed, but macOS does not recognize it after an update",
       "localizations" : {
@@ -36090,6 +36184,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "如果 Deck 已在列表中且開關已打開，請將其移除，然後重新加入。"
+          }
+        }
+      }
+    },
+    "如果 macOS 另外请求“输入监控”权限，请允许；Deck 用它识别队列粘贴和以键入方式粘贴的快捷键。" : {
+      "comment" : "Accessibility permission: Input Monitoring may also be needed for shortcuts",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn macOS zusätzlich nach der Eingabeüberwachung fragt, erlauben Sie dies; Deck verwendet sie, um die Kurzbefehle zum Einfügen aus der Warteschlange und durch Tippen zu erkennen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If macOS also asks for Input Monitoring, allow it; Deck uses it to detect the queue-paste and typing-paste shortcuts."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si macOS demande aussi la surveillance des entrées, autorisez-la ; Deck l’utilise pour détecter les raccourcis de collage en file d’attente et de collage par saisie."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS が入力モニタリングの権限も求めてきた場合は許可してください。Deck はキューからのペーストと入力によるペーストのショートカットを検出するために使用します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS가 입력 모니터링 권한도 요청하면 허용하세요. Deck은 대기열 붙여넣기와 입력으로 붙여넣기 단축키를 인식하는 데 사용합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 macOS 另外请求“输入监控”权限，请允许；Deck 用它识别队列粘贴和以键入方式粘贴的快捷键。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 macOS 另外要求「輸入監控」權限，請允許；Deck 用它識別佇列貼上和以鍵入方式貼上的快速鍵。"
           }
         }
       }
@@ -76076,7 +76217,7 @@
       }
     },
     "请在“系统设置”的“%@”中允许 Deck。" : {
-      "comment" : "Accessibility permission: what to do; the name of the list",
+      "comment" : "Permission: what to do; the name of the list",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -78474,6 +78615,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "輸入短語"
+          }
+        }
+      }
+    },
+    "输入监控" : {
+      "comment" : "Name of the Input Monitoring list in System Settings › Privacy & Security",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eingabeüberwachung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input Monitoring"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surveillance des entrées"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "入力モニタリング"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "입력 모니터링"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入监控"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入監控"
           }
         }
       }
@@ -82394,6 +82582,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "問卷調查"
+          }
+        }
+      }
+    },
+    "队列粘贴和以键入方式粘贴需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。" : {
+      "comment" : "Input Monitoring permission: why Deck needs it and what to do after granting it",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einfügen aus der Warteschlange und Einfügen durch Tippen benötigen diese Berechtigung, um ihre Tasten zu erkennen. Drücken Sie den Kurzbefehl nach dem Erlauben erneut; falls er weiterhin nicht funktioniert, starten Sie Deck neu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Queue paste and typing paste need this permission to detect their keys. After allowing it, press the shortcut again; if it still does not work, reopen Deck."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le collage en file d’attente et le collage par saisie nécessitent cette autorisation pour détecter leurs touches. Après l’avoir autorisée, appuyez à nouveau sur le raccourci ; s’il ne fonctionne toujours pas, rouvrez Deck."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キューからのペーストと入力によるペーストでは、キーを検出するためにこの権限が必要です。許可したらショートカットをもう一度押してください。それでも動作しない場合は Deck を開き直してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대기열 붙여넣기와 입력으로 붙여넣기는 키를 인식하기 위해 이 권한이 필요합니다. 허용한 후 단축키를 다시 누르세요. 그래도 작동하지 않으면 Deck을 다시 여세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "队列粘贴和以键入方式粘贴需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "佇列貼上和以鍵入方式貼上需要這項權限來識別按鍵。允許後請再按一次快速鍵；如果仍未生效，請重新打開 Deck。"
           }
         }
       }

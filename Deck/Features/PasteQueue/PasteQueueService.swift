@@ -45,6 +45,8 @@ final class PasteQueueService: @unchecked Sendable {
     var keyDownRunLoopSource: CFRunLoopSource?
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
     var fallbackMonitor: Any?
+    @ObservationIgnored var inputMonitoringPermissionPolicy = InputMonitoringPermissionPolicy()
+    @ObservationIgnored var keyDownTapRecoveryObserver: NSObjectProtocol?
     @ObservationIgnored var typingPanicEventTap: CFMachPort?
     @ObservationIgnored var typingPanicRunLoopSource: CFRunLoopSource?
     @ObservationIgnored var typingPasteLifecycleObservers: [NSObjectProtocol] = []
@@ -73,6 +75,7 @@ final class PasteQueueService: @unchecked Sendable {
         Self.existing = self
         refreshCachedHotkeySettings()
         observeUserDefaultsChanges()
+        observeKeyDownTapPermissionRecovery()
         setupGlobalHotkey()
     }
 
