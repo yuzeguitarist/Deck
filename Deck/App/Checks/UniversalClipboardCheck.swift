@@ -77,6 +77,7 @@ enum UniversalClipboardCheck {
         try await waiting(manager)
         try await empty(manager)
         try await fulfilledElsewhere(manager)
+        for stage in ResetStage.allCases { try await resetDuringRecheck(manager, at: stage) }
         try await mixed()
         try await pasting()
         try await asking()
@@ -203,6 +204,36 @@ enum UniversalClipboardCheck {
         expect(provider.requests == 1, "fulfilment was requested more than once")
     }
 
+    private enum ResetStage: CaseIterable { case deferred, inspecting, rechecking }
+
+    private static func resetDuringRecheck(_ manager: DeckSQLManager, at stage: ResetStage) async throws {
+        let text = "Before reset \(UUID().uuidString)"
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data([1]), forType: .universalClipboard)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+        let count = pasteboard.changeCount
+        service.changeCount = stage == .rechecking ? count : count - 1
+        service.universalClipboardUnrecorded = stage == .rechecking ? count : nil
+        if stage == .deferred {
+            await service.checkForChanges()
+        } else {
+            // Reset before the worker's result can reach the main actor.
+            _ = service.hasFetchedUniversalClipboard(changeCount: count)
+        }
+        DeckDataStore.shared.cancelInFlightTasksForReset()
+        expect(service.universalClipboardUnrecorded == nil, "a reset kept the pending remote copy")
+        if stage == .deferred {
+            try await Task.sleep(for: .seconds(3))
+            await service.checkForChangesIfPasteboardChanged()
+        }
+        let ended = await MemOptBenchmark.wait(3) { service.universalClipboardFetch?.state != .underWay }
+        try await Task.sleep(for: .milliseconds(500))
+        expect(ended && service.changeCount == count && service.universalClipboardUnrecorded == nil, "a reset left a remote copy pending")
+        expect(!(await isRecorded(text, manager)), "a remote copy returned to history after reset")
+    }
+
     /// A slow first representation must never let a second promise through to the main thread.
     private static func mixed() async throws {
         let first = LateText("Slow text", after: 4.2)
@@ -222,6 +253,12 @@ enum UniversalClipboardCheck {
         try await Task.sleep(for: .seconds(5))
         expect(first.requests == 1 && second.requests == 0, "a second promise was read after a slow answer")
         expect(ClipboardService.shouldAvoidSynchronousUniversalClipboardRead(), "an unresolved representation reached the main thread")
+        _ = await MemOptBenchmark.wait(3) { service.universalClipboardFetch?.state != .underWay }
+        expect(second.requests == 0, "a partial result requested another promise on retry")
+        let count = pasteboard.changeCount
+        expect(pasteboard.data(forType: .html) != nil && pasteboard.changeCount == count, "the second format was not fulfilled in place")
+        let ready = await MemOptBenchmark.wait(3) { !ClipboardService.shouldAvoidSynchronousUniversalClipboardRead() }
+        expect(ready && first.requests == 1 && second.requests == 1, "a partial result stayed blocked after both formats arrived")
         DeckUserDefaults.universalClipboardPausedUntil = 0
     }
 

@@ -208,10 +208,12 @@ extension ClipboardService {
         let previous = universalClipboardReadQuarantine
         // Do not renew for the same generation, or polling would keep the quarantine from ever expiring.
         guard previous?.changeCount != currentChangeCount else { return }
+        let reset = DeckDataStore.shared.historyResetSerial
         universalClipboardReadQuarantine = (
             changeCount: currentChangeCount,
             firstSeenUptime: now,
-            expiresAtUptime: now + universalClipboardReadQuarantineDuration
+            expiresAtUptime: now + universalClipboardReadQuarantineDuration,
+            reset: reset
         )
         // A phone can have saved this copy in its keyboard inbox. Ask over Deck's own channels
         // once per generation, without asking Continuity to bring the content.
@@ -221,7 +223,6 @@ extension ClipboardService {
         // Another app can fulfil a promise without changing the generation. Recheck only its
         // metadata, a bounded number of times, while this capture is still wanted.
         let pause = recordingPauseGeneration
-        let reset = DeckDataStore.shared.historyResetSerial
         for delay in [universalClipboardTextCaptureGrace, 6, universalClipboardReadQuarantineDuration, universalClipboardReadQuarantineDuration + 5] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.1) { [weak self] in
                 Task { @MainActor in
@@ -249,6 +250,13 @@ extension ClipboardService {
     /// Give Handoff time to settle before looking for data that is already here (#173).
     @MainActor
     func shouldDeferUniversalClipboardCapture(changeCount currentChangeCount: Int) -> Bool {
+        // A reset can also happen during the grace period, before the first worker starts.
+        if let quarantine = universalClipboardReadQuarantine, quarantine.changeCount == currentChangeCount,
+           quarantine.reset != DeckDataStore.shared.historyResetSerial {
+            unpopulatedPasteboardChangeCount = nil
+            changeCount = currentChangeCount
+            return true
+        }
         guard Self.pasteboardHasUniversalClipboardMarker(pasteboard) else { return false }
         if let fetch = universalClipboardFetch, fetch.changeCount == currentChangeCount, fetch.state == .here || fetch.state == .givenUp { return false }
         quarantineUniversalClipboardRead(changeCount: currentChangeCount)
@@ -267,7 +275,7 @@ extension ClipboardService {
     func clearUniversalClipboardReadQuarantineIfStale() {
         guard let quarantine = universalClipboardReadQuarantine else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if now >= quarantine.expiresAtUptime ||
+        if (now >= quarantine.expiresAtUptime && changeCount == quarantine.changeCount) ||
             pasteboard.changeCount != quarantine.changeCount ||
             !Self.pasteboardHasUniversalClipboardMarker(pasteboard) {
             universalClipboardReadQuarantine = nil
@@ -301,23 +309,27 @@ extension ClipboardService {
     /// - Parameter isAskedFor: The person pastes. Then it is asked for also within that week.
     @MainActor
     func hasFetchedUniversalClipboard(changeCount currentChangeCount: Int, isAskedFor: Bool = false) -> Bool {
-        if let fetch = universalClipboardFetch {
-            if fetch.changeCount == currentChangeCount, !(fetch.state == .notAsked && isAskedFor) { return fetch.state == .here }
-            guard fetch.state != .underWay else { return false }
+        guard universalClipboardFetch?.state != .underWay else { return false }
+        let previous = universalClipboardFetch?.changeCount == currentChangeCount ? universalClipboardFetch?.state : nil
+        if let previous, !isAskedFor || (previous != .notAsked && previous != .partial) {
+            return previous == .here
         }
         guard isAskedFor || Date().timeIntervalSince1970 >= DeckUserDefaults.universalClipboardPausedUntil else {
             universalClipboardFetch = (currentChangeCount, .notAsked)
             return false
         }
         universalClipboardFetch = (currentChangeCount, .underWay)
+        let reset = DeckDataStore.shared.historyResetSerial
+        let mayAsk = isAskedFor && previous != .partial
         let limit = universalClipboardAnswerLimit
         let pasteboardName = pasteboard.name
         let thread = Thread { [weak self] in
             guard self != nil else { return }
             let pasteboard = NSPasteboard(name: pasteboardName)
-            let (state, isSlow) = Self.inspectUniversalClipboard(pasteboard, currentChangeCount, isAskedFor, limit)
+            let (state, isSlow) = Self.inspectUniversalClipboard(pasteboard, currentChangeCount, mayAsk, limit)
             Task { @MainActor [weak self] in
-                await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, state: state, isSlow: isSlow)
+                let result: UniversalClipboardFetch = previous == .partial && state == .notAsked ? .partial : state
+                await self?.endUniversalClipboardFetch(changeCount: currentChangeCount, state: result, isSlow: isSlow, reset: reset)
             }
         }
         thread.name = "deck.universal-clipboard"
@@ -337,7 +349,7 @@ extension ClipboardService {
             for type in types.sorted(by: { $0 == .string && $1 != .string }) {
                 if DeckPrivatePasteboardEventBridge.hasLocalData(for: type, in: item) { continue }
                 // A slow first result does not mean that rich text or a second item is here too.
-                guard slow != true else { return (.givenUp, true) }
+                guard slow != true else { return (.partial, true) }
                 guard isAskedFor, pasteboard.changeCount == count else { return (.notAsked, nil) }
                 let start = ProcessInfo.processInfo.systemUptime
                 let data = item.data(forType: type)
@@ -350,18 +362,21 @@ extension ClipboardService {
 
     @MainActor
     /// - Parameter isSlow: Nil when nothing was asked for.
-    private func endUniversalClipboardFetch(changeCount fetched: Int, state: UniversalClipboardFetch, isSlow: Bool?) async {
-        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, state) }
+    private func endUniversalClipboardFetch(changeCount fetched: Int, state: UniversalClipboardFetch, isSlow: Bool?, reset: UInt64) async {
         if isSlow == true {
             DeckUserDefaults.universalClipboardPausedUntil = Date().timeIntervalSince1970 + universalClipboardPause
             await log.warn("The clipboard of another device took more than \(Int(universalClipboardAnswerLimit)) s. Deck asks for none by itself for a week.")
         } else if isSlow == false, state == .here {
             DeckUserDefaults.universalClipboardPausedUntil = 0
         }
+        if universalClipboardFetch?.changeCount == fetched { universalClipboardFetch = (fetched, state) }
         // Deck did not ask for it by itself and counted it as seen. The person pasted it, it is here, and it is
         // recorded like any other copy. What counts as seen for another reason, as a copy made while recording
         // was paused, stays out.
-        if state == .here, universalClipboardUnrecorded == fetched, changeCount == fetched, pasteboard.changeCount == fetched {
+        if DeckDataStore.shared.historyResetSerial != reset {
+            // A reset during the first inspection consumes this copy, never a newer one.
+            if pasteboard.changeCount == fetched { changeCount = fetched }
+        } else if state == .here, universalClipboardUnrecorded == fetched, changeCount == fetched, pasteboard.changeCount == fetched {
             (universalClipboardUnrecorded, changeCount) = (nil, fetched - 1)
         }
         await checkForChanges()
