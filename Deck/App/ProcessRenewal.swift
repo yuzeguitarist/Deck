@@ -137,7 +137,7 @@ final class ProcessRenewal {
         }
         if AIChatWindowController.existing?.isInUse == true { return "the chat is in use" }
         if let pasteQueue = PasteQueueService.existing,
-           pasteQueue.isQueueMode || !pasteQueue.queue.isEmpty || pasteQueue.isTypingPasteActive {
+           pasteQueue.isQueueMode || !pasteQueue.queue.isEmpty || pasteQueue.isTypingPasteActive || pasteQueue.isCollectingCopies {
             return "the paste queue is in use"
         }
         // A new process would compare the clipboard with a count from before the pause and record what was

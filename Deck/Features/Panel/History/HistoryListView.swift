@@ -178,6 +178,10 @@ struct HistoryListView: View {
             // Always select first item when panel appears to ensure focus ring is visible
             resetInitialSelection(force: interaction.appliedSearchPublication != dataStore.searchPublicationSerial)
             interaction.appliedSearchPublication = dataStore.searchPublicationSerial
+            vm.focusedHistoryItemID = selectedId ?? nil
+        }
+        .onChange(of: selectedId) { _, newId in
+            vm.focusedHistoryItemID = newId ?? nil
         }
         .onChange(of: dataStore.isPanelActive) { _, isActive in
             if isActive {
@@ -227,6 +231,7 @@ struct HistoryListView: View {
             }
             resetPreviewState()
             itemToDelete = nil
+            vm.focusedHistoryItemID = nil
             vm.isShowingDeleteConfirm = false
         }
     }

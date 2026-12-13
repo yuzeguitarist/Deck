@@ -15,7 +15,7 @@ extension ClipboardService {
     func getSourceApplication() -> NSRunningApplication? {
         let frontmost = NSWorkspace.shared.frontmostApplication
         if frontmost?.bundleIdentifier == Bundle.main.bundleIdentifier {
-            return MainWindowController.shared.preApp ?? frontmost
+            return MainWindowController.existing?.preApp ?? frontmost
         }
         return frontmost
     }
@@ -31,7 +31,8 @@ extension ClipboardService {
     private static let sensitiveMarkers: Set<String> = [
         "org.nspasteboard.ConcealedType",
         "com.apple.password",
-        "com.apple.securetext"
+        "com.apple.securetext",
+        "com.agilebits.onepassword"
     ]
 
     private static let skippedWindowTitleBundleIDs: Set<String> = [

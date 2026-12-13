@@ -6,6 +6,7 @@ import QuartzCore
 @Observable
 final class MainWindowController: NSWindowController, @unchecked Sendable {
     static let shared = MainWindowController()
+    private(set) static weak var existing: MainWindowController?
 
     #if DEBUG
     /// For checks: the panel stays behind the desktop picture and leaves the keyboard and the pointer alone.
@@ -69,6 +70,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private init() {
         let panel = DeckPanel(contentViewController: viewController)
         super.init(window: panel)
+        Self.existing = self
         setupWindow()
         layoutPanel()
     }

@@ -84,7 +84,13 @@ extension ClipboardService {
     }
 
     private func targetAppInfo() -> (bundleId: String, name: String) {
-        let app = MainWindowController.shared.preApp ?? NSWorkspace.shared.frontmostApplication
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let app: NSRunningApplication?
+        if frontmost?.bundleIdentifier == Bundle.main.bundleIdentifier {
+            app = MainWindowController.existing?.preApp ?? frontmost
+        } else {
+            app = frontmost
+        }
         let bundleId = app?.bundleIdentifier?.lowercased() ?? ""
         let name = app?.localizedName?.lowercased() ?? ""
         return (bundleId, name)
@@ -209,7 +215,7 @@ extension ClipboardService {
     }
     
     @discardableResult
-    func paste(_ item: ClipboardItem, asPlainText: Bool = false) -> Bool {
+    func paste(_ item: ClipboardItem, asPlainText: Bool = false, recordInHistory: Bool = true) -> Bool {
         // Never paste only the head of a long text whose full version could not be read.
         guard item.isSearchTextComplete else {
             log.error("Paste cancelled: the item's full text could not be loaded")
@@ -343,16 +349,24 @@ extension ClipboardService {
             }
         }
 
-        if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision) {
-            lastPastedItem = item
-            lastPastedAsText = recognizedText != nil
-            lastPastedChangeCount = writeRevision
-            // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
-            DeckDataStore.shared.recordPaste(item)
-            if item.isTemporary && item.tagId != DeckTag.importantTagId {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    DeckDataStore.shared.deleteItem(item)
+        if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) {
+            if recordInHistory {
+                lastPastedItem = item
+                lastPastedAsText = recognizedText != nil
+                lastPastedChangeCount = writeRevision
+                // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
+                DeckDataStore.shared.recordPaste(item)
+                if item.isTemporary && item.tagId != DeckTag.importantTagId {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        DeckDataStore.shared.deleteItem(item)
+                    }
                 }
+            } else {
+                // Zero-leak ephemeral replay: never retain the item, never touch recentItemsCache or SQLite.
+                lastPastedItem = nil
+                lastPastedAsText = false
+                lastPastedChangeCount = writeRevision
+                changeCount = writeRevision
             }
         } else {
             lastPastedItem = nil
@@ -369,10 +383,48 @@ extension ClipboardService {
     }
 
     /// The revision returned by clearContents belongs to this copy. A later sample may belong to another app.
-    func markPasteboardWrite(startedAt revision: Int) -> Bool {
+    func markPasteboardWrite(startedAt revision: Int, transient: Bool = false) -> Bool {
         guard pasteboard.changeCount == revision else { return false }
         _ = pasteboard.setData(Data([1]), forType: deckPasteboardType)
+        if transient {
+            _ = pasteboard.setData(Data(), forType: transientPasteboardType)
+        }
         return pasteboard.changeCount == revision
+    }
+
+    /// Writes newline-joined plain text for Paste Stack's "Paste All", honoring ephemeral privacy boundaries.
+    @discardableResult
+    func pasteJoinedPlainText(_ text: String, items: [ClipboardItem], recordInHistory: Bool) -> Bool {
+        guard items.allSatisfy(\.isSearchTextComplete) else {
+            log.error("Paste All cancelled: the full text of an item could not be loaded")
+            NSSound.beep()
+            return false
+        }
+        let restoreSnapshot = capturePasteboardSnapshotForRestore(pasteboard)
+        let writeRevision = pasteboard.clearContents()
+        guard pasteboard.setString(text, forType: .string),
+              markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) else {
+            if pasteboard.changeCount == writeRevision, !restoreSnapshot.isEmpty {
+                _ = restorePasteboardSnapshot(restoreSnapshot, pasteboard: pasteboard)
+            }
+            return false
+        }
+
+        lastPastedItem = nil
+        lastPastedAsText = false
+        lastPastedChangeCount = writeRevision
+        changeCount = writeRevision
+
+        if recordInHistory {
+            items.forEach(DeckDataStore.shared.recordPaste)
+            let temporary = items.filter { $0.isTemporary && $0.tagId != DeckTag.importantTagId }
+            if !temporary.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    temporary.forEach { DeckDataStore.shared.deleteItem($0) }
+                }
+            }
+        }
+        return true
     }
 
     /// Splits items where an app has to take them separately: texts, files with images, and content that only its own
@@ -497,7 +549,7 @@ extension ClipboardService {
         return didWrite
     }
 
-    private enum SimulatedPasteShortcut {
+    enum SimulatedPasteShortcut {
         case commandV
         case controlV
 
@@ -570,6 +622,8 @@ extension ClipboardService {
 
         keyDown.flags = shortcut.eventFlags
         keyUp.flags = shortcut.eventFlags
+        DeckSyntheticKeyboardEvent.mark(keyDown)
+        DeckSyntheticKeyboardEvent.mark(keyUp)
 
         // Final focus check immediately before posting Cmd+V to minimize focus-stealing race windows (CL-02).
         if let targetApplication,
@@ -584,17 +638,29 @@ extension ClipboardService {
         keyUp.post(tap: .cghidEventTap)
     }
 
+    func resolvedSimulatedPasteShortcut(
+        for item: ClipboardItem?,
+        asPlainText: Bool = false,
+        targetApplication: NSRunningApplication? = nil
+    ) -> SimulatedPasteShortcut {
+        guard let item, !asPlainText,
+              item.itemType == .image || item.isFileURLImage,
+              let resolvedApp = targetApplication ?? NSWorkspace.shared.frontmostApplication,
+              shouldUseControlVForClaudeImagePaste(targetApplication: resolvedApp) else {
+            return .commandV
+        }
+        return .controlV
+    }
+
     private func simulatedPasteShortcut(
         for item: ClipboardItem?,
         targetApplication: NSRunningApplication?
     ) -> SimulatedPasteShortcut {
-        guard let item, !lastPastedAsText,
-              item.itemType == .image || item.isFileURLImage,
-              let targetApplication,
-              shouldUseControlVForClaudeImagePaste(targetApplication: targetApplication) else {
-            return .commandV
-        }
-        return .controlV
+        resolvedSimulatedPasteShortcut(
+            for: item,
+            asPlainText: lastPastedAsText,
+            targetApplication: targetApplication
+        )
     }
 
     private func shouldUseControlVForClaudeImagePaste(targetApplication: NSRunningApplication) -> Bool {

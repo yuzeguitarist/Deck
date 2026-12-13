@@ -15,4 +15,31 @@ nonisolated enum PasteQueueHUDPlacement {
             }
             .min { hypot($0.x - origin.x, $0.y - origin.y) < hypot($1.x - origin.x, $1.y - origin.y) } ?? origin
     }
+
+    /// Default bottom-right placement inset from a screen's visible frame.
+    static func defaultOrigin(
+        for size: CGSize,
+        on visibleFrame: CGRect,
+        padding: CGFloat = PasteQueueHUDMetrics.screenEdgePadding
+    ) -> CGPoint {
+        CGPoint(
+            x: visibleFrame.maxX - size.width - padding,
+            y: visibleFrame.minY + padding
+        )
+    }
+
+    /// Bottom-anchored frame for `state` grown upward from `anchor` and clamped onto the closest screen.
+    ///
+    /// Keeping `anchor.y` constant while height increases naturally grows upward in AppKit's bottom-up
+    /// coordinates; near the top edge, clamping shifts the frame down to avoid the menu bar, and shrinking
+    /// restores the original `anchor.y` seamlessly without mutating the persisted anchor.
+    static func frame(
+        for state: PasteQueueHUDDisplayState,
+        anchoredAt anchor: CGPoint,
+        on screens: [CGRect]
+    ) -> CGRect {
+        let size = PasteQueueHUDMetrics.size(for: state)
+        let clampedOrigin = origin(closestTo: anchor, size: size, on: screens)
+        return CGRect(origin: clampedOrigin, size: size)
+    }
 }

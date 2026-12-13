@@ -3,4 +3,5 @@
 enum DeckPanelTooltipPlacement {
     case top
     case bottom
+    case leading
 }

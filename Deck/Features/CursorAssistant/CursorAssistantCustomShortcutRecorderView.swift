@@ -8,6 +8,7 @@ import SwiftUI
 struct CursorAssistantCustomShortcutRecorderView: View {
     @State private var shortcut: KeyboardShortcut
     @State private var isRecording = false
+    @State private var recordingToken: UUID?
 
     @Binding var value: KeyboardShortcut
     private let target: ShortcutRecorderTarget
@@ -44,16 +45,20 @@ struct CursorAssistantCustomShortcutRecorderView: View {
 
     private func startRecording() {
         guard !isRecording else { return }
-        HotKeyManager.shared.beginShortcutRecordingSession()
         isRecording = true
+        recordingToken = HotKeyManager.shared.beginShortcutRecordingSession {
+            stopRecording()
+        }
         installEventHandler()
     }
 
     private func stopRecording() {
         guard isRecording else { return }
         isRecording = false
+        let token = recordingToken
+        recordingToken = nil
         uninstallEventHandler()
-        HotKeyManager.shared.endShortcutRecordingSession()
+        HotKeyManager.shared.endShortcutRecordingSession(token: token)
     }
 
     private func clearShortcut() {

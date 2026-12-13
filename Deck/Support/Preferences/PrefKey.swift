@@ -113,6 +113,9 @@ enum PrefKey: String {
     case typingPasteShortcut
     // Queue paste (paste next / link card), default ⌘⇧V for existing installs
     case queuePasteShortcut
+    // Paste Stack
+    case pasteStackInterceptsCommandV
+    case pasteStackOrder
     // Quick Paste (Panel 1-9)
     case quickPasteNumberModifier
     case queueQuickSelectAnchor

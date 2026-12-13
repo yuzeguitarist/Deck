@@ -6,6 +6,7 @@ import AudioToolbox
 extension ClipboardService {
     @MainActor
     func shutdown() {
+        setPasteStackCollecting(false, onCapture: nil, onPrivateSkip: nil)
         stopListening()
         if let powerStateObserver {
             NotificationCenter.default.removeObserver(powerStateObserver)
@@ -124,6 +125,9 @@ extension ClipboardService {
         isPaused = true
         // No fallback polling or global key monitor is needed while paused; stopping them sharply cuts CPU wakeups.
         stopListening()
+        if isPasteStackCollecting {
+            startPausedPasteStackPollingIfNeeded()
+        }
         log.info("Clipboard recording paused")
     }
 
@@ -135,11 +139,15 @@ extension ClipboardService {
         isPaused = true
         schedulePauseTimer(until: endTime)
         stopListening()
+        if isPasteStackCollecting {
+            startPausedPasteStackPollingIfNeeded()
+        }
         log.info("Clipboard recording paused for \(Int(duration / 60)) minutes")
     }
 
     func resumeRecording() {
         // Align with the system pasteboard generation so copies made while paused are not recorded as new changes after resume.
+        stopPausedPasteStackPolling()
         changeCount = pasteboard.changeCount
         isPaused = false
         startListening()

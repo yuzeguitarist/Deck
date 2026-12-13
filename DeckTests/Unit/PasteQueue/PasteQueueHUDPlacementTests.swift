@@ -35,4 +35,68 @@ struct PasteQueueHUDPlacementTests {
         #expect(PasteQueueHUDPlacement.origin(closestTo: CGPoint(x: -1_500, y: 600), size: size, on: [main]) == CGPoint(x: 0, y: 600))
         #expect(PasteQueueHUDPlacement.origin(closestTo: CGPoint(x: 10, y: 20), size: size, on: []) == CGPoint(x: 10, y: 20))
     }
+
+    @Test("Bottom-anchored upward growth keeps origin.y constant from Ready through 50 items")
+    func upwardGrowthBottomAnchorStability() {
+        let anchor = PasteQueueHUDPlacement.defaultOrigin(
+            for: PasteQueueHUDMetrics.size(for: .emptyReady),
+            on: main
+        )
+        #expect(anchor == CGPoint(x: 1512 - 316 - 20, y: 20))
+
+        let states: [PasteQueueHUDDisplayState] = [
+            .emptyReady,
+            .items(count: 1),
+            .items(count: 3),
+            .items(count: 6),
+            .items(count: 7),
+            .items(count: 50),
+            .completedDone
+        ]
+
+        for state in states {
+            let rect = PasteQueueHUDPlacement.frame(for: state, anchoredAt: anchor, on: [main, left])
+            #expect(rect.origin == anchor)
+            #expect(rect.size == PasteQueueHUDMetrics.size(for: state))
+            #expect(main.contains(rect))
+        }
+    }
+
+    @Test("Top-edge upward growth clamps below menu bar and restores anchor on shrink")
+    func topEdgeClampingAndShrinkRestoration() {
+        // User parked a 1-item (102pt) HUD flush against the top edge of `main` (maxY = 949).
+        let oneItemHeight = PasteQueueHUDMetrics.height(for: .items(count: 1))
+        let maxScrollHeight = PasteQueueHUDMetrics.height(for: .items(count: 7))
+        let topAnchor = CGPoint(x: 1512 - 316 - 20, y: 949 - oneItemHeight)
+
+        let oneItem = PasteQueueHUDPlacement.frame(for: .items(count: 1), anchoredAt: topAnchor, on: [main])
+        #expect(oneItem.origin == topAnchor)
+        #expect(oneItem.maxY == main.maxY)
+
+        // Growing to 7 items (294pt) shifts origin.y downward so header never clips above menu bar.
+        let sevenItems = PasteQueueHUDPlacement.frame(for: .items(count: 7), anchoredAt: topAnchor, on: [main])
+        #expect(sevenItems.maxY == main.maxY)
+        #expect(sevenItems.origin.y == main.maxY - maxScrollHeight)
+        #expect(main.contains(sevenItems))
+
+        // 8 and 9 items keep bit-for-bit identical origin at top edge (PasteQueueCheck invariant).
+        let eightItems = PasteQueueHUDPlacement.frame(for: .items(count: 8), anchoredAt: topAnchor, on: [main])
+        let nineItems = PasteQueueHUDPlacement.frame(for: .items(count: 9), anchoredAt: topAnchor, on: [main])
+        #expect(eightItems.origin == sevenItems.origin)
+        #expect(nineItems.origin == sevenItems.origin)
+
+        // Shrinking back to 1 item restores the user's preferred top anchor seamlessly.
+        let shrunk = PasteQueueHUDPlacement.frame(for: .items(count: 1), anchoredAt: topAnchor, on: [main])
+        #expect(shrunk.origin == topAnchor)
+    }
+
+    @Test("Multi-monitor clamping keeps upward-growing HUD inside secondary display")
+    func multiMonitorUpwardGrowth() {
+        let oneItemHeight = PasteQueueHUDMetrics.height(for: .items(count: 1))
+        let secondaryTopAnchor = CGPoint(x: -1920 + 20, y: left.maxY - oneItemHeight)
+        let grown = PasteQueueHUDPlacement.frame(for: .items(count: 6), anchoredAt: secondaryTopAnchor, on: [main, left])
+        #expect(left.contains(grown))
+        #expect(grown.maxY == left.maxY)
+        #expect(grown.origin.x == secondaryTopAnchor.x)
+    }
 }

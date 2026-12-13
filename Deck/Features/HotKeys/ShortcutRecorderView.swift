@@ -9,6 +9,7 @@ struct ShortcutRecorderView: View {
     
     @State private var shortcut: KeyboardShortcut
     @State private var isRecording: Bool = false
+    @State private var recordingToken: UUID?
     
     @Binding var value: KeyboardShortcut
     
@@ -52,16 +53,20 @@ struct ShortcutRecorderView: View {
     
     private func startRecording() {
         guard !isRecording else { return }
-        HotKeyManager.shared.beginShortcutRecordingSession()
         isRecording = true
+        recordingToken = HotKeyManager.shared.beginShortcutRecordingSession {
+            stopRecording()
+        }
         installEventHandler()
     }
 
     private func stopRecording() {
         guard isRecording else { return }
         isRecording = false
+        let token = recordingToken
+        recordingToken = nil
         uninstallEventHandler()
-        HotKeyManager.shared.endShortcutRecordingSession()
+        HotKeyManager.shared.endShortcutRecordingSession(token: token)
     }
 
     private func clearShortcut() {
@@ -71,10 +76,14 @@ struct ShortcutRecorderView: View {
         onShortcutChanged?()
     }
     
+    private var handlerKey: String {
+        "shortcutRecorder.\(hotKeyId)"
+    }
+
     private func installEventHandler() {
         EventDispatcher.shared.registerHandler(
             matching: .keyDown,
-            key: "shortcutRecorder",
+            key: handlerKey,
             priority: 1000
         ) { [self] event in
             return handleKeyEvent(event)
@@ -82,7 +91,7 @@ struct ShortcutRecorderView: View {
     }
     
     private func uninstallEventHandler() {
-        EventDispatcher.shared.unregisterHandler("shortcutRecorder")
+        EventDispatcher.shared.unregisterHandler(handlerKey)
     }
     
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {

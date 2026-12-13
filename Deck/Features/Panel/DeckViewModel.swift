@@ -33,6 +33,8 @@ final class DeckViewModel {
     var markedItemIDs: [Int64] = [] {
         didSet { updateListPosition() }
     }
+    /// Currently focused single history item ID synced from `HistoryListView` (zero observation churn).
+    @ObservationIgnored var focusedHistoryItemID: Int64?
     /// The panel stays open while other apps are used. Set by `MainWindowController.setPinned`.
     var isPanelPinned: Bool = false {
         didSet { updateListPosition() }
@@ -639,6 +641,17 @@ final class DeckViewModel {
         guard !markedItemIDs.isEmpty else { return [] }
         let loaded = Dictionary(dataStore.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return markedItemIDs.compactMap { loaded[$0] }
+    }
+
+    var focusedHistoryItem: ClipboardItem? {
+        guard let id = focusedHistoryItemID else { return nil }
+        return dataStore.items.first { $0.id == id }
+    }
+
+    func clearMarks() {
+        if !markedItemIDs.isEmpty {
+            markedItemIDs = []
+        }
     }
 
     func pasteSelection(around item: ClipboardItem, asPlainText: Bool = false) {

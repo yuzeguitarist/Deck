@@ -23,11 +23,91 @@ extension ClipboardService {
     }
 
     @MainActor
+    func setPasteStackCollecting(
+        _ active: Bool,
+        onCapture: ((PasteStackCaptureEvent) -> Void)?,
+        onPrivateSkip: (() -> Void)? = nil
+    ) {
+        if active {
+            let currentPasteboardCount = pasteboard.changeCount
+            onPasteStackCapture = onCapture
+            onPasteStackPrivateSkip = onPrivateSkip
+            // Reject any pre-existing clipboard generation (e.g. Mimestream under 30s watchdog) so
+            // an empty Paste Stack never ingests a stale item copied before it opened.
+            pasteStackMinChangeCount = currentPasteboardCount
+            cachedPollBounds = nil
+            if isPaused {
+                // Sync before starting so anything copied while paused prior to Paste Stack is never ingested.
+                changeCount = currentPasteboardCount
+                startPausedPasteStackPollingIfNeeded()
+            } else {
+                stopPausedPasteStackPolling()
+                armFallbackPollingAndCopyMonitor()
+                adjustPollInterval(success: true)
+            }
+        } else {
+            onPasteStackCapture = nil
+            onPasteStackPrivateSkip = nil
+            pasteStackMinChangeCount = nil
+            stopPausedPasteStackPolling()
+            cachedPollBounds = nil
+            if isPaused {
+                // Keep changeCount aligned so ephemeral items copied while paused are never saved on resume.
+                changeCount = pasteboard.changeCount
+            } else {
+                adjustPollInterval(success: true)
+            }
+        }
+    }
+
+    @MainActor
+    func startPausedPasteStackPollingIfNeeded() {
+        guard isPaused, isPasteStackCollecting, !isSystemAsleep, !isHandedOver else { return }
+        guard pausedPasteStackPollTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: pollQueue)
+        let interval = pasteStackCollectPollInterval
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: timerLeeway(for: interval))
+        timer.setEventHandler(handler: Self.makePausedPasteStackPollHandler(for: self))
+        timer.resume()
+        pausedPasteStackPollTimer = timer
+    }
+
+    @MainActor
+    func stopPausedPasteStackPolling() {
+        guard let timer = pausedPasteStackPollTimer else { return }
+        pausedPasteStackPollTimer = nil
+        timer.setEventHandler(handler: Self.makeEmptyPollEventHandler())
+        timer.cancel()
+    }
+
+    private nonisolated static func makePausedPasteStackPollHandler(for service: ClipboardService) -> @Sendable () -> Void {
+        { [weak service] in
+            Task { @MainActor [weak service] in
+                guard let service else { return }
+                await service.handlePausedPasteStackPollFired()
+            }
+        }
+    }
+
+    @MainActor
+    private func handlePausedPasteStackPollFired() async {
+        guard pausedPasteStackPollTimer != nil,
+              isPaused,
+              isPasteStackCollecting,
+              !isSystemAsleep,
+              !isHandedOver,
+              universalClipboardFetch?.state != .underWay else {
+            return
+        }
+        await checkForChanges()
+    }
+
+    @MainActor
     func armFallbackPollingAndCopyMonitor() {
         guard !isPaused, !isSystemAsleep, !isHandedOver else { return }
         if pollTimer == nil {
             let bounds = effectivePollBounds()
-            pollInterval = bounds.min
+            pollInterval = isPasteStackCollecting ? pasteStackCollectPollInterval : bounds.min
             let timer = DispatchSource.makeTimerSource(queue: pollQueue)
             let leeway = timerLeeway(for: pollInterval)
             timer.schedule(deadline: .now(), repeating: pollInterval, leeway: leeway)
@@ -124,6 +204,12 @@ extension ClipboardService {
     private func handlePollTimerFired() async {
         guard universalClipboardFetch?.state != .underWay else { return }
         guard pollTimer != nil, !isSystemAsleep, !isPaused, !isHandedOver else { return }
+        // Fast Paste Stack polling intentionally races XPC delivery to catch mouse-driven excluded copies;
+        // do not penalize the XPC watchdog for changes caught by this temporary fast timer.
+        if isPasteStackCollecting {
+            await checkForChanges()
+            return
+        }
         // The watchdog only needs its own pasteboard sample while event delivery is active.
         guard privatePasteboardEventMode == .eventDriven else {
             await checkForChanges()
@@ -246,6 +332,9 @@ extension ClipboardService {
 
         let oldInterval = pollInterval
         let newInterval: TimeInterval = {
+            if isPasteStackCollecting {
+                return pasteStackCollectPollInterval
+            }
             if privatePasteboardEventMode == .eventDriven {
                 return min(bounds.max, currentPrivatePasteboardHealthInterval)
             }
@@ -378,7 +467,7 @@ extension ClipboardService {
     @MainActor
     func checkForChangesIfPasteboardChanged() async {
         guard universalClipboardFetch?.state != .underWay else { return }
-        guard !isPaused, pasteboard.changeCount != changeCount else {
+        guard (!isPaused || isPasteStackCollecting), pasteboard.changeCount != changeCount else {
             clearUniversalClipboardReadQuarantineIfStale()
             return
         }

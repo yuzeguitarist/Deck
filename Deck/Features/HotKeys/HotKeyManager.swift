@@ -51,6 +51,8 @@ final class HotKeyManager {
 
     /// Temporarily disables global hotkeys while a shortcut is being recorded, so the old shortcut cannot fire.
     private var recordingSuspendCount = 0
+    private var activeRecorderToken: UUID?
+    private var cancelActiveRecorder: (() -> Void)?
     var isHotKeyHandlingSuspended: Bool { recordingSuspendCount > 0 }
     
     private init() {
@@ -64,6 +66,10 @@ final class HotKeyManager {
         }
         handlers["ai_chat"] = {
             self.handleAIChatHotKey()
+        }
+        // Paste Stack is intentionally NOT in `builtInHotKeyKeys` so it stays unset by default (#184/#186).
+        handlers["paste_stack"] = {
+            self.handlePasteStackHotKey()
         }
     }
 
@@ -82,6 +88,10 @@ final class HotKeyManager {
             return
         }
         AIChatWindowController.shared.toggle()
+    }
+
+    private func handlePasteStackHotKey() {
+        PasteQueueService.shared.togglePasteStackFromHotKey()
     }
 
     private func defaultHotKeyInfo(for key: String) -> HotKeyInfo? {
@@ -297,13 +307,12 @@ final class HotKeyManager {
         }
         
         let info = HotKeyInfo(key: key, shortcut: shortcut, isEnabled: true)
+        guard registerSystemHotKey(info: info, handler: handler) else {
+            return nil
+        }
         hotKeyList.append(info)
         saveHotKeys(hotKeyList)
-        
-        if registerSystemHotKey(info: info, handler: handler) {
-            return info
-        }
-        return nil
+        return info
     }
     
     @discardableResult
@@ -436,16 +445,35 @@ final class HotKeyManager {
         saveHotKeys([])
     }
 
-    func beginShortcutRecordingSession() {
-        recordingSuspendCount += 1
-        guard recordingSuspendCount == 1 else { return }
+    @discardableResult
+    func beginShortcutRecordingSession(onCancel: (() -> Void)? = nil) -> UUID {
+        let previousCancel = cancelActiveRecorder
+        let token = UUID()
+        activeRecorderToken = token
+        cancelActiveRecorder = onCancel
 
-        unregisterAllHotKeys()
-        stopModifierTap()
-        log.debug("Hotkey handling suspended for shortcut recording")
+        recordingSuspendCount += 1
+        if recordingSuspendCount == 1 {
+            unregisterAllHotKeys()
+            stopModifierTap()
+            log.debug("Hotkey handling suspended for shortcut recording")
+        }
+
+        previousCancel?()
+        return token
     }
 
-    func endShortcutRecordingSession() {
+    func endShortcutRecordingSession(token: UUID? = nil) {
+        if let token {
+            if activeRecorderToken == token {
+                activeRecorderToken = nil
+                cancelActiveRecorder = nil
+            }
+        } else {
+            activeRecorderToken = nil
+            cancelActiveRecorder = nil
+        }
+
         guard recordingSuspendCount > 0 else { return }
         recordingSuspendCount -= 1
         guard recordingSuspendCount == 0 else { return }

@@ -63,4 +63,62 @@ enum KeyCode {
         }
         return characters?.uppercased() ?? ""
     }
+
+    /// Resolves the virtual key code that produces `letter` in the current ASCII-capable keyboard layout
+    /// (supporting Dvorak / Colemak while preserving QWERTY fast-path). Must be called on the main thread.
+    static func virtualKeyCode(forASCIILetter letter: Character, fallback: UInt16) -> UInt16 {
+        guard let targetScalar = letter.lowercased().unicodeScalars.first, targetScalar.isASCII else {
+            return fallback
+        }
+        guard let inputSource = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let rawLayoutData = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
+            return fallback
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(rawLayoutData).takeUnretainedValue()
+        guard let bytePtr = CFDataGetBytePtr(layoutData) else {
+            return fallback
+        }
+        let keyboardType = UInt32(LMGetKbdType())
+        let targetValue = UInt16(targetScalar.value)
+
+        return withExtendedLifetime(inputSource) {
+            withExtendedLifetime(layoutData) {
+                bytePtr.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layoutPtr in
+                    func matches(code: UInt16) -> Bool {
+                        var deadKeyState: UInt32 = 0
+                        var chars = [UniChar](repeating: 0, count: 4)
+                        var actualLength: Int = 0
+                        let status = UCKeyTranslate(
+                            layoutPtr,
+                            code,
+                            UInt16(kUCKeyActionDown),
+                            0,
+                            keyboardType,
+                            OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                            &deadKeyState,
+                            chars.count,
+                            &actualLength,
+                            &chars
+                        )
+                        guard status == noErr, actualLength == 1 else { return false }
+                        let translated = chars[0]
+                        // Normalize ASCII uppercase A-Z to lowercase a-z.
+                        let lower = (translated >= 65 && translated <= 90) ? (translated + 32) : translated
+                        return lower == targetValue
+                    }
+
+                    // O(1) fast path for QWERTY / AZERTY / QWERTZ / Russian / CJK layouts.
+                    if matches(code: fallback) {
+                        return fallback
+                    }
+                    for code: UInt16 in 0..<128 where code != fallback {
+                        if matches(code: code) {
+                            return code
+                        }
+                    }
+                    return fallback
+                }
+            }
+        }
+    }
 }
