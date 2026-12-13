@@ -40,12 +40,9 @@ jobs:
             const marker = '<!-- deck-cla -->';
             const owner = pr.user.id === pr.base.repo.owner.id;
             const canSign = !owner && pr.user.type === 'User';
-            const bot = pr.user.type === 'Bot';
-            // Trust devin-ai-integration[bot] only on branches in this repository.
-            const trustedDevin = bot && pr.user.id === 158243242 && pr.head.repo?.id === pr.base.repo.id;
+            const internalBot = pr.user.type === 'Bot' && pr.head.repo?.id === pr.base.repo.id;
             const exemption = owner ? 'The repository owner holds the copyright'
-              : bot && pr.user.login === 'dependabot[bot]' ? 'Dependabot is exempt from signing'
-              : trustedDevin ? 'Trusted automation is exempt from signing'
+              : internalBot ? 'Same-repository bot is exempt from signing'
               : undefined;
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
