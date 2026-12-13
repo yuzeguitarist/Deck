@@ -64,9 +64,17 @@ enum KeyCode {
         return characters?.uppercased() ?? ""
     }
 
+    /// Carbon `UCKeyTranslate` modifier state for Command-mapped shortcuts (resolves Dvorak–QWERTY ⌘ properly).
+    static let commandModifierKeyState: UInt32 = UInt32((cmdKey >> 8) & 0xFF)
+
     /// Resolves the virtual key code that produces `letter` in the current ASCII-capable keyboard layout
-    /// (supporting Dvorak / Colemak while preserving QWERTY fast-path). Must be called on the main thread.
-    static func virtualKeyCode(forASCIILetter letter: Character, fallback: UInt16) -> UInt16 {
+    /// under `modifierKeyState` (supporting Dvorak, Dvorak–QWERTY ⌘, and Colemak while preserving a QWERTY
+    /// fast-path). Must be called on the main thread.
+    static func virtualKeyCode(
+        forASCIILetter letter: Character,
+        modifierKeyState: UInt32 = 0,
+        fallback: UInt16
+    ) -> UInt16 {
         guard let targetScalar = letter.lowercased().unicodeScalars.first, targetScalar.isASCII else {
             return fallback
         }
@@ -92,7 +100,7 @@ enum KeyCode {
                             layoutPtr,
                             code,
                             UInt16(kUCKeyActionDown),
-                            0,
+                            modifierKeyState,
                             keyboardType,
                             OptionBits(kUCKeyTranslateNoDeadKeysBit),
                             &deadKeyState,

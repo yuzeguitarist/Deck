@@ -101,6 +101,12 @@ private struct RowReorderDragState: Equatable {
     var insertionIndex: Int?
 }
 
+/// Non-observable reference tracker recording which row actually entered a vertical lift,
+/// avoiding SwiftUI state mutation inside `.updating` while blocking diagonal swipes on `.onEnded`.
+private final class RowReorderLiftTracker {
+    var liftedEntryID: UUID?
+}
+
 struct PasteQueueHUDPillButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -144,6 +150,7 @@ struct PasteQueueHUDView: View {
 
     // P1 vertical drag-to-reorder state (GestureState auto-resets on any SwiftUI cancellation or row removal)
     @GestureState private var rowDrag = RowReorderDragState()
+    @State private var rowReorderLiftTracker = RowReorderLiftTracker()
 
     var body: some View {
         // Observe live shortcut changes directly at root so Settings edits reflect immediately on Row #1 & Footer.
@@ -206,6 +213,7 @@ struct PasteQueueHUDView: View {
                 hoveredEntryID = nil
                 NSCursor.closedHand.set()
             } else if oldID != nil && newID == nil {
+                rowReorderLiftTracker.liftedEntryID = nil
                 NSCursor.arrow.set()
             }
         }
@@ -291,6 +299,9 @@ struct PasteQueueHUDView: View {
             if viewModel.footerToast == .idleReminder {
                 idleCloseChip
             } else {
+                if viewModel.footerToast == nil && viewModel.canUndoLastPaste {
+                    readyUndoButton
+                }
                 closeHUDButton
             }
         }
@@ -770,6 +781,7 @@ struct PasteQueueHUDView: View {
         isIdleCloseHovered = false
         hasReportedScrollMetrics = false
         scrollEdgeFade = PasteQueueScrollEdgeFade()
+        rowReorderLiftTracker.liftedEntryID = nil
     }
 
     private func rowReorderGesture(for entry: PasteStackEntry<ClipboardItem>) -> some Gesture {
@@ -777,6 +789,7 @@ struct PasteQueueHUDView: View {
             .updating($rowDrag) { value, state, transaction in
                 guard viewModel.entries.count >= 2,
                       let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else {
+                    rowReorderLiftTracker.liftedEntryID = nil
                     state = RowReorderDragState()
                     return
                 }
@@ -784,6 +797,7 @@ struct PasteQueueHUDView: View {
                 if state.entryID == nil {
                     guard abs(dy) >= PasteQueueHUDMotion.rowReorderDeadZone,
                           abs(dy) > abs(value.translation.width) else { return }
+                    rowReorderLiftTracker.liftedEntryID = entry.id
                     transaction.animation = reduceMotion ? nil : PasteQueueHUDMotion.dragLift
                 }
                 guard state.entryID == nil || state.entryID == entry.id else { return }
@@ -800,11 +814,12 @@ struct PasteQueueHUDView: View {
                 )
             }
             .onEnded { value in
-                guard viewModel.entries.count >= 2,
+                let wasLifted = rowReorderLiftTracker.liftedEntryID == entry.id
+                rowReorderLiftTracker.liftedEntryID = nil
+                guard wasLifted,
+                      viewModel.entries.count >= 2,
                       let currentIndex = viewModel.entries.firstIndex(where: { $0.id == entry.id }) else { return }
                 let dy = value.translation.height
-                guard abs(dy) >= PasteQueueHUDMotion.rowReorderDeadZone,
-                      abs(dy) >= abs(value.translation.width) * 0.5 else { return }
                 let stride = PasteQueueHUDMetrics.rowHeight + PasteQueueHUDMetrics.rowSpacing
                 let minDY = -CGFloat(currentIndex) * stride
                 let maxDY = CGFloat(viewModel.entries.count - 1 - currentIndex) * stride

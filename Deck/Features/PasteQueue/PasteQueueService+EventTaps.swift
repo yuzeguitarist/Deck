@@ -140,21 +140,9 @@ extension PasteQueueService {
         let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
         if matchesTypingKey,
-           typingShortcut.matches(keyCode: keyCode, modifiers: modifiers) {
-            if service.isTypingPasteActiveSnapshot() {
-                _ = service.cancelTypingPasteIfActive(reason: .repeatedShortcut)
-                return nil
-            }
-            if service.shouldSuppressTypingPasteShortcutStart() {
-                return nil
-            }
-            // Without Accessibility permission, do not consume the event, so default behavior in other apps is unaffected.
-            guard service.canConsumeTypingPasteShortcut() else {
-                return Unmanaged.passUnretained(event)
-            }
-            DispatchQueue.main.async {
-                service.handleTypingPasteShortcut()
-            }
+           typingShortcut.matches(keyCode: keyCode, modifiers: modifiers),
+           service.isTypingPasteActiveSnapshot() {
+            _ = service.cancelTypingPasteIfActive(reason: .repeatedShortcut)
             return nil
         }
 
@@ -182,13 +170,30 @@ extension PasteQueueService {
                         return nil
                     }
                     let plainOverride: Bool? = isPlainTextPaste ? true : nil
+                    let recipientPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
                     service.dispatchNextPasteFromEventTap(
                         asPlainTextOverride: plainOverride,
-                        triggeredByChordedShortcut: isPlainTextPaste
+                        triggeredByChordedShortcut: isPlainTextPaste,
+                        expectedTargetPID: recipientPID
                     )
                     return nil
                 }
             }
+        }
+
+        if matchesTypingKey,
+           typingShortcut.matches(keyCode: keyCode, modifiers: modifiers) {
+            if service.shouldSuppressTypingPasteShortcutStart() {
+                return nil
+            }
+            // Without Accessibility permission, do not consume the event, so default behavior in other apps is unaffected.
+            guard service.canConsumeTypingPasteShortcut() else {
+                return Unmanaged.passUnretained(event)
+            }
+            DispatchQueue.main.async {
+                service.handleTypingPasteShortcut()
+            }
+            return nil
         }
 
         if matchesQueueKey,
@@ -198,7 +203,11 @@ extension PasteQueueService {
                     if isAutoRepeat {
                         return nil
                     }
-                    service.dispatchNextPasteFromEventTap(triggeredByChordedShortcut: true)
+                    let recipientPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    service.dispatchNextPasteFromEventTap(
+                        triggeredByChordedShortcut: true,
+                        expectedTargetPID: recipientPID
+                    )
                     // Returning nil consumes the event so other apps do not handle it.
                     return nil
                 }

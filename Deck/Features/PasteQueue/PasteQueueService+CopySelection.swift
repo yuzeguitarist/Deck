@@ -96,6 +96,11 @@ extension PasteQueueService {
         let worker = Task.detached(priority: .userInitiated) { () -> AXCopyLookupOutcome in
             let deadline = ProcessInfo.processInfo.systemUptime + axTotalBudgetSeconds
 
+            enum BudgetedAXResult<T> {
+                case value(T?)
+                case exhausted
+            }
+
             func remainingBudgetSeconds() -> TimeInterval {
                 deadline - ProcessInfo.processInfo.systemUptime
             }
@@ -109,11 +114,65 @@ extension PasteQueueService {
                 return true
             }
 
+            func budgetedValue(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<CFTypeRef> {
+                guard applyRemainingTimeout(to: element) else { return .exhausted }
+                return .value(axValue(element, attribute: attribute))
+            }
+
+            func budgetedElement(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<AXUIElement> {
+                switch budgetedValue(element, attribute: attribute) {
+                case .exhausted:
+                    return .exhausted
+                case .value(let raw):
+                    guard let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+                        return .value(nil)
+                    }
+                    return .value(unsafeDowncast(raw, to: AXUIElement.self))
+                }
+            }
+
+            func budgetedElements(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<[AXUIElement]> {
+                switch budgetedValue(element, attribute: attribute) {
+                case .exhausted:
+                    return .exhausted
+                case .value(let raw):
+                    return .value(raw as? [AXUIElement])
+                }
+            }
+
+            func budgetedString(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<String> {
+                switch budgetedValue(element, attribute: attribute) {
+                case .exhausted:
+                    return .exhausted
+                case .value(let raw):
+                    return .value(raw as? String)
+                }
+            }
+
+            func budgetedBool(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<Bool> {
+                switch budgetedValue(element, attribute: attribute) {
+                case .exhausted:
+                    return .exhausted
+                case .value(let raw):
+                    guard let raw else { return .value(nil) }
+                    if let boolValue = raw as? Bool { return .value(boolValue) }
+                    if let number = raw as? NSNumber { return .value(number.boolValue) }
+                    return .value(nil)
+                }
+            }
+
+            func budgetedInt(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<Int> {
+                switch budgetedValue(element, attribute: attribute) {
+                case .exhausted:
+                    return .exhausted
+                case .value(let raw):
+                    return .value((raw as? NSNumber)?.intValue)
+                }
+            }
+
             let axApp = AXUIElementCreateApplication(pid)
-            guard applyRemainingTimeout(to: axApp),
-                  let menuBar = axElement(axApp, attribute: kAXMenuBarAttribute),
-                  applyRemainingTimeout(to: menuBar),
-                  let topLevelItems = axElements(menuBar, attribute: kAXChildrenAttribute),
+            guard case .value(let menuBar?) = budgetedElement(axApp, attribute: kAXMenuBarAttribute),
+                  case .value(let topLevelItems?) = budgetedElements(menuBar, attribute: kAXChildrenAttribute),
                   !topLevelItems.isEmpty else {
                 return .unavailable
             }
@@ -129,27 +188,43 @@ extension PasteQueueService {
             }
 
             for index in orderedIndices {
-                guard !Task.isCancelled, remainingBudgetSeconds() > 0.01 else { return .unavailable }
                 let menuBarItem = topLevelItems[index]
-                guard applyRemainingTimeout(to: menuBarItem),
-                      let barItemChildren = axElements(menuBarItem, attribute: kAXChildrenAttribute),
-                      let menu = barItemChildren.first(where: { axString($0, attribute: kAXRoleAttribute) == kAXMenuRole })
-                        ?? barItemChildren.first else {
-                    continue
-                }
+                let barChildrenResult = budgetedElements(menuBarItem, attribute: kAXChildrenAttribute)
+                guard case .value(let barItemChildren) = barChildrenResult else { return .unavailable }
+                guard let barItemChildren, !barItemChildren.isEmpty else { continue }
 
-                guard applyRemainingTimeout(to: menu),
-                      let menuItems = axElements(menu, attribute: kAXChildrenAttribute) else {
-                    continue
+                var resolvedMenu: AXUIElement?
+                for child in barItemChildren {
+                    let roleResult = budgetedString(child, attribute: kAXRoleAttribute)
+                    guard case .value(let role) = roleResult else { return .unavailable }
+                    if role == kAXMenuRole {
+                        resolvedMenu = child
+                        break
+                    }
                 }
+                guard let menu = resolvedMenu ?? barItemChildren.first else { continue }
+
+                let menuItemsResult = budgetedElements(menu, attribute: kAXChildrenAttribute)
+                guard case .value(let menuItems) = menuItemsResult else { return .unavailable }
+                guard let menuItems else { continue }
 
                 // Inspect depth-1 menu items only (never recurse into submenus such as History/Bookmarks/Fonts).
                 for menuItem in menuItems {
-                    guard applyRemainingTimeout(to: menuItem) else { return .unavailable }
-                    guard isCommandCCopyMenuItem(menuItem) else { continue }
-                    guard let enabled = axBool(menuItem, attribute: kAXEnabledAttribute) else {
-                        return .unavailable
-                    }
+                    let cmdCharResult = budgetedString(menuItem, attribute: kAXMenuItemCmdCharAttribute)
+                    guard case .value(let cmdChar) = cmdCharResult else { return .unavailable }
+                    guard let cmdChar, cmdChar.uppercased() == "C" else { continue }
+
+                    let virtualKeyResult = budgetedValue(menuItem, attribute: kAXMenuItemCmdVirtualKeyAttribute)
+                    guard case .value(let virtualKey) = virtualKeyResult else { return .unavailable }
+                    if virtualKey != nil { continue }
+
+                    // In macOS AX, nil or 0 (`kMenuNoModifiers`) means Command-only (Shift=1, Option=2, Control=4, NoCmd=8).
+                    let modifiersResult = budgetedInt(menuItem, attribute: kAXMenuItemCmdModifiersAttribute)
+                    guard case .value(let modifiers) = modifiersResult else { return .unavailable }
+                    if let modifiers, modifiers != 0 { continue }
+
+                    let enabledResult = budgetedBool(menuItem, attribute: kAXEnabledAttribute)
+                    guard case .value(let enabled?) = enabledResult else { return .unavailable }
                     guard enabled else {
                         return .noSelection
                     }
@@ -180,53 +255,11 @@ extension PasteQueueService {
         }
     }
 
-    private nonisolated static func isCommandCCopyMenuItem(_ element: AXUIElement) -> Bool {
-        guard let cmdChar = axString(element, attribute: kAXMenuItemCmdCharAttribute),
-              cmdChar.uppercased() == "C" else {
-            return false
-        }
-        if axValue(element, attribute: kAXMenuItemCmdVirtualKeyAttribute) != nil {
-            return false
-        }
-        // In macOS AX, nil or 0 (`kMenuNoModifiers`) means Command-only (Shift=1, Option=2, Control=4, NoCmd=8).
-        if let modifiers = axInt(element, attribute: kAXMenuItemCmdModifiersAttribute), modifiers != 0 {
-            return false
-        }
-        return true
-    }
-
     private nonisolated static func axValue(_ element: AXUIElement, attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard status == .success else { return nil }
         return value
-    }
-
-    private nonisolated static func axElement(_ element: AXUIElement, attribute: String) -> AXUIElement? {
-        guard let value = axValue(element, attribute: attribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        return unsafeDowncast(value, to: AXUIElement.self)
-    }
-
-    private nonisolated static func axElements(_ element: AXUIElement, attribute: String) -> [AXUIElement]? {
-        axValue(element, attribute: attribute) as? [AXUIElement]
-    }
-
-    private nonisolated static func axString(_ element: AXUIElement, attribute: String) -> String? {
-        axValue(element, attribute: attribute) as? String
-    }
-
-    private nonisolated static func axBool(_ element: AXUIElement, attribute: String) -> Bool? {
-        guard let value = axValue(element, attribute: attribute) else { return nil }
-        if let boolValue = value as? Bool { return boolValue }
-        if let number = value as? NSNumber { return number.boolValue }
-        return nil
-    }
-
-    private nonisolated static func axInt(_ element: AXUIElement, attribute: String) -> Int? {
-        (axValue(element, attribute: attribute) as? NSNumber)?.intValue
     }
 
     // MARK: - Modifier-Safe Fallback Synthetic ⌘C & Bounded Settlement Wait

@@ -22,6 +22,7 @@ extension PasteQueueService {
         isCollectingCopies = true
         if !wasAlreadyQueueMode {
             forcePlainText = false
+            stackState.setOrder(DeckUserDefaults.pasteStackOrder)
         }
         footerToast = nil
         lastRemovedViaDiscard = false
@@ -47,10 +48,17 @@ extension PasteQueueService {
             let vm = DeckViewModel.shared
             let marked = vm.markedItems
             if !marked.isEmpty {
-                marked.forEach { addToQueue($0) }
-                vm.clearMarks()
+                var admittedIDs: Set<Int64> = []
+                for item in marked {
+                    if addToQueue(item), let id = item.id {
+                        admittedIDs.insert(id)
+                    }
+                }
+                if !admittedIDs.isEmpty {
+                    vm.markedItemIDs.removeAll { admittedIDs.contains($0) }
+                }
             } else if let focused = vm.focusedHistoryItem {
-                addToQueue(focused)
+                _ = addToQueue(focused)
             }
         }
     }
@@ -66,6 +74,7 @@ extension PasteQueueService {
         isCollectingCopies = true
         if !wasAlreadyQueueMode {
             forcePlainText = false
+            stackState.setOrder(DeckUserDefaults.pasteStackOrder)
         }
         footerToast = nil
         lastRemovedViaDiscard = false
@@ -84,8 +93,12 @@ extension PasteQueueService {
             guard ensureAccessibilityPermissionForPasteStack() else { return }
             _ = cancelTypingPasteIfActive(reason: .deckHotKey)
             cancelDoneConfirmationIfNeeded()
+            let wasAlreadyQueueMode = isQueueMode
             isQueueMode = true
             isCollectingCopies = true
+            if !wasAlreadyQueueMode {
+                stackState.setOrder(DeckUserDefaults.pasteStackOrder)
+            }
             footerToast = nil
             activatePasteStackCollection()
             PasteQueueHUDController.shared.show()
@@ -229,6 +242,7 @@ extension PasteQueueService {
     var shouldCloseOnSystemLifecycleEvent: Bool {
         isCollectingCopies
             || hasEphemeralContent
+            || isPasteDeliveryInFlight
             || (isQueueMode && DeckUserDefaults.securityModeEnabled)
     }
 

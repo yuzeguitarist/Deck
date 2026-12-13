@@ -143,8 +143,10 @@ enum PasteQueueHUDPreview {
         } else if display.lowercased().hasPrefix("http://") {
             display.removeFirst("http://".count)
         }
-        while display.hasSuffix("/") && display.count > 1 {
-            display.removeLast()
+        if let lastContent = display.lastIndex(where: { $0 != "/" }) {
+            display = String(display[...lastContent])
+        } else if !display.isEmpty {
+            display = "/"
         }
         return display.isEmpty ? raw : display
     }

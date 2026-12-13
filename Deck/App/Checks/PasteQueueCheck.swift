@@ -345,7 +345,9 @@ enum PasteQueueCheck {
                 capturedViewRep = rep
             }
         }
-        let viewRep = capturedViewRep
+        guard let viewRep = capturedViewRep else {
+            throw Failure(description: "bitmapImageRepForCachingDisplay returned nil for \(url.lastPathComponent)")
+        }
 
         guard let ctx = NSGraphicsContext(bitmapImageRep: canvasRep) else {
             throw Failure(description: "could not create graphics context")
@@ -379,18 +381,14 @@ enum PasteQueueCheck {
                 NSGraphicsContext.restoreGraphicsState()
             }
 
-            if let viewRep {
-                NSGraphicsContext.saveGraphicsState()
-                path.addClip()
-                viewRep.draw(in: windowRect)
-                NSGraphicsContext.restoreGraphicsState()
-            }
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            viewRep.draw(in: windowRect)
+            NSGraphicsContext.restoreGraphicsState()
         } else {
             (backdrop == .dark ? NSColor(srgbRed: 0.118, green: 0.118, blue: 0.125, alpha: 1) : NSColor(srgbRed: 0.965, green: 0.965, blue: 0.973, alpha: 1)).setFill()
             canvasRect.fill()
-            if let viewRep {
-                viewRep.draw(in: windowRect)
-            }
+            viewRep.draw(in: windowRect)
         }
         NSGraphicsContext.restoreGraphicsState()
 
@@ -448,6 +446,7 @@ enum PasteQueueCheck {
         )
 
         queue.startPasteStackFromMenuBar()
+        await ClipboardService.shared.checkForChanges()
         try await settle()
         expect(queue.isQueueMode && queue.isCollectingCopies, "Paste Stack did not enter collecting mode")
         expect(queue.entries.isEmpty, "Paste Stack opened non-empty from menu bar or swept stale pre-open clipboard")
@@ -458,6 +457,19 @@ enum PasteQueueCheck {
         )
         let anchoredOrigin = capsule.frame.origin
         try await pictureBothAppearances(capsule, "hud-ready", folder)
+
+        // 1d. Production ClipboardService capture path ingests a fresh post-open copy (CR-m17)
+        let liveCapturedText = "Live captured first clip \(UUID().uuidString)"
+        preOpenPasteboard.clearContents()
+        preOpenPasteboard.setString(liveCapturedText, forType: .string)
+        await ClipboardService.shared.checkForChanges()
+        try await settle()
+        expect(
+            queue.entries.count == 1 && queue.entries.first?.payload.listText == liveCapturedText,
+            "Production ClipboardService.checkForChanges did not capture fresh post-open copy into Paste Stack"
+        )
+        queue.clearQueue(keepCollectingOpen: true)
+        try await settle()
 
         // 1b. Empty Ready toast states (.skippedPrivate and .idleReminder) render inline at 316 x 40 (R1-SEC P1-9)
         queue.showFooterToast(.skippedPrivate)
@@ -571,18 +583,19 @@ enum PasteQueueCheck {
         expect(PasteQueueService.shouldPassThroughCommandVForDeckWindow(testPanel), "DeckPanel must pass through Cmd+V during Paste Stack")
         expect(PasteQueueService.shouldPassThroughCommandVForDeckWindow(testSettingsWindow), "Deck Settings window must pass through Cmd+V during Paste Stack")
 
+        let layoutVKeyCode = Int(queue.cachedVKeyCode)
         let countBeforeRepeat = queue.remainingCount
-        let repeatTaken = sendKeyEvent(code: kVK_ANSI_V, flags: .maskCommand, isAutorepeat: true)
+        let repeatTaken = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: true)
         try await settle()
         expect(repeatTaken, "Cmd+V autorepeat was not suppressed")
         expect(queue.remainingCount == countBeforeRepeat, "Cmd+V autorepeat popped an item unexpectedly")
 
-        let shiftCmdVTaken = sendKeyEvent(code: kVK_ANSI_V, flags: [.maskCommand, .maskShift], isAutorepeat: false)
+        let shiftCmdVTaken = sendKeyEvent(code: layoutVKeyCode, flags: [.maskCommand, .maskShift], isAutorepeat: false)
         try await settle()
         expect(!shiftCmdVTaken, "Shift+Cmd+V should pass through when queue shortcut is Ctrl+Cmd+V")
         expect(queue.remainingCount == countBeforeRepeat, "Shift+Cmd+V popped an item unexpectedly")
 
-        let cmdVTaken = sendKeyEvent(code: kVK_ANSI_V, flags: .maskCommand, isAutorepeat: false)
+        let cmdVTaken = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
         try await settle()
         expect(cmdVTaken, "Cmd+V was not intercepted during active Paste Stack")
         expect(queue.remainingCount == countBeforeRepeat - 1, "Cmd+V did not pop Row #1")
@@ -618,17 +631,41 @@ enum PasteQueueCheck {
         try await settle()
         expect(queue.order == .oldestFirst, "Second order toggle did not restore oldestFirst")
 
-        // 6. Plain-text toggle & Opt+Shift+Cmd+V plain-text interception
+        // 6. Plain-text toggle & Opt+Shift+Cmd+V rich-text stripping vs Cmd+V RTF preservation (CR-m18)
         queue.togglePlainText()
         expect(queue.forcePlainText, "Plain-text toggle did not enable forcePlainText")
         queue.togglePlainText()
         expect(!queue.forcePlainText, "Plain-text toggle did not disable forcePlainText")
 
+        let savedSmartPurePaste = DeckUserDefaults.smartPurePaste
+        DeckUserDefaults.smartPurePaste = false
+        defer { DeckUserDefaults.smartPurePaste = savedSmartPurePaste }
+
+        queue.clearQueue(keepCollectingOpen: true)
+        try await settle()
+        let plainRichText = "Formatted Deck Spec Plain"
+        let richPreserveText = "Formatted Deck Spec Rich"
+        queue.handlePasteStackCapture(
+            PasteStackCaptureEvent(item: makeRichTextItem(plainRichText), isEphemeral: false, changeCount: 150)
+        )
+        queue.handlePasteStackCapture(
+            PasteStackCaptureEvent(item: makeRichTextItem(richPreserveText), isEphemeral: false, changeCount: 151)
+        )
+        try await settle()
+
+        let richPB = ClipboardService.shared.pasteboard
         let countBeforePlain = queue.remainingCount
-        let optShiftCmdVTaken = sendKeyEvent(code: kVK_ANSI_V, flags: [.maskCommand, .maskAlternate, .maskShift], isAutorepeat: false)
+        let optShiftCmdVTaken = sendKeyEvent(code: layoutVKeyCode, flags: [.maskCommand, .maskAlternate, .maskShift], isAutorepeat: false)
         try await settle()
         expect(optShiftCmdVTaken, "Opt+Shift+Cmd+V was not intercepted during Paste Stack")
         expect(queue.remainingCount == countBeforePlain - 1, "Opt+Shift+Cmd+V did not pop Row #1")
+        expect(richPB.string(forType: .string) == plainRichText, "Opt+Shift+Cmd+V did not write expected plain text")
+        expect(richPB.data(forType: .rtf) == nil, "Opt+Shift+Cmd+V should strip RTF formatting when pasting as plain text")
+
+        let richCmdVTaken = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
+        try await settle()
+        expect(richCmdVTaken, "Cmd+V was not intercepted on rich-text control fixture")
+        expect(richPB.data(forType: .rtf) != nil, "Ordinary Cmd+V should preserve RTF formatting when smartPurePaste is off")
 
         // 7. Ephemeral item replay (recordInHistory: false + TransientType, zero DB writes)
         queue.closeQueue(style: .immediate)
@@ -641,7 +678,7 @@ enum PasteQueueCheck {
         try await settle()
 
         let historyCountBefore = await DeckSQLManager.shared.count()
-        let finalTaken = sendKeyEvent(code: kVK_ANSI_V, flags: .maskCommand, isAutorepeat: false)
+        let finalTaken = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
         try await settle()
         let historyCountAfter = await DeckSQLManager.shared.count()
         let pb = ClipboardService.shared.pasteboard
@@ -694,6 +731,28 @@ enum PasteQueueCheck {
             searchText: text,
             contentLength: text.count,
             itemType: .text
+        )
+    }
+
+    private static func makeRichTextItem(_ text: String) -> ClipboardItem {
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [.font: NSFont.boldSystemFont(ofSize: 14)]
+        )
+        let rtfData = (try? attributed.data(
+            from: NSRange(location: 0, length: attributed.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )) ?? Data()
+        return ClipboardItem(
+            pasteboardType: .rtf,
+            data: rtfData,
+            previewData: nil,
+            timestamp: Int64(Date().timeIntervalSince1970),
+            appPath: "/System/Applications/TextEdit.app",
+            appName: "TextEdit",
+            searchText: text,
+            contentLength: text.count,
+            itemType: .richText
         )
     }
 

@@ -343,8 +343,13 @@ extension ClipboardService {
                 }
 
             case .file:
-                if let filePaths = item.filePaths {
-                    didWrite = writeFileURLs(filePaths, beforeWrite: beginWrite) || didWrite
+                if let filePaths = item.filePaths, !filePaths.isEmpty {
+                    if asPlainText {
+                        let plainPaths = filePaths.map { normalizeFilePath($0) }.joined(separator: "\n")
+                        didWrite = writeText(plainPaths)
+                    } else {
+                        didWrite = writeFileURLs(filePaths, beforeWrite: beginWrite) || didWrite
+                    }
                 }
             }
         }

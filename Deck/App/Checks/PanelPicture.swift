@@ -120,7 +120,9 @@ enum PanelPicture {
         if let queued = scene.queued {
             let queue = PasteQueueService.shared
             queue.toggleQueueMode()
-            store.items.prefix(queued).forEach(queue.addToQueue)
+            for item in store.items.prefix(queued) {
+                queue.addToQueue(item)
+            }
             PasteQueueHUDController.shared.hide()
         }
 

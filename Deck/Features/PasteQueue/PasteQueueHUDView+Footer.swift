@@ -197,6 +197,28 @@ extension PasteQueueHUDView {
         .reportHUDInteractiveRect(in: Self.rootSpace)
     }
 
+    /// Compact circular Undo button used in the `40pt` Ready band when the last item was discarded
+    /// after an earlier paste (keeping the in-session undo slot reachable without crowding 7-locale text).
+    var readyUndoButton: some View {
+        Button {
+            PasteQueueService.shared.undoLastPaste()
+        } label: {
+            Image(systemName: "arrow.uturn.backward")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(isUndoHovered ? SettingsColors.textPrimary : PasteStackColors.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(
+                    Circle()
+                        .fill(isUndoHovered ? SettingsColors.controlPressed : SettingsColors.surfaceVariant)
+                )
+        }
+        .buttonStyle(PasteQueueHUDPillButtonStyle())
+        .onHover { isUndoHovered = $0 }
+        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .help(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
+        .accessibilityLabel(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
+    }
+
     private var undoFooterChip: some View {
         Button {
             PasteQueueService.shared.undoLastPaste()
@@ -254,6 +276,13 @@ extension PasteQueueHUDView {
             : NSLocalizedString("退出队列模式", comment: "Exit Queue Mode")
 
         if viewModel.entries.isEmpty {
+            if viewModel.canUndoLastPaste {
+                Button(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip")) {
+                    PasteQueueService.shared.undoLastPaste()
+                }
+                Divider()
+            }
+
             Button(closeTitle) {
                 PasteQueueService.shared.closeQueue(style: .earlyManual)
             }

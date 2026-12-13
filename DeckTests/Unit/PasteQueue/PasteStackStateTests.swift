@@ -336,4 +336,73 @@ struct PasteStackStateTests {
         #expect(stack.coalescingEntryID(for: "e2", now: 3.5) == latestID)
         #expect(stack.coalescingEntryID(for: "e2", now: 4.5) == nil)
     }
+
+    @Test("Reordering rows does not make separated copies falsely adjacent for coalesce (CR-m1)")
+    func reorderPreservesCaptureAdjacency() {
+        var stack = PasteStackState<String>(order: .oldestFirst)
+        guard case .inserted(let idA) = stack.enqueue(payload: "A", contentFingerprint: "A", now: 10.0) else {
+            Issue.record("Expected A insert")
+            return
+        }
+        guard case .inserted(let idB) = stack.enqueue(payload: "B", contentFingerprint: "B", now: 10.2) else {
+            Issue.record("Expected B insert")
+            return
+        }
+        #expect(stack.lastCapturedEntryID == idB)
+
+        // Drag A to the end so row order is [B, A]. A was NOT the most recently captured item.
+        let movedA = stack.moveEntry(fromIndex: 0, toIndex: 1)
+        #expect(movedA)
+        #expect(stack.entries.map(\.payload) == ["B", "A"])
+
+        // Copying A within 1.0s of A's original timestamp must NOT coalesce because B was captured after A.
+        let repeatA = stack.enqueue(payload: "A", contentFingerprint: "A", now: 10.5)
+        guard case .inserted(let idA2) = repeatA else {
+            Issue.record("Expected deliberate A repeat after reorder to insert, got \(repeatA)")
+            return
+        }
+        #expect(idA2 != idA)
+        #expect(stack.lastCapturedEntryID == idA2)
+
+        // Reorder newly captured A2 to index 0; double-copying A2 immediately STILL coalesces by capture ID.
+        let movedA2 = stack.moveEntry(fromIndex: 2, toIndex: 0)
+        #expect(movedA2)
+        let nervousA2 = stack.enqueue(payload: "A", contentFingerprint: "A", now: 10.7)
+        #expect(nervousA2 == .coalesced(existingID: idA2))
+
+        // Removing the most recently captured entry stops it from coalescing subsequent copies.
+        _ = stack.removeEntry(id: idA2)
+        let afterRemoveA = stack.enqueue(payload: "A", contentFingerprint: "A", now: 10.8)
+        guard case .inserted = afterRemoveA else {
+            Issue.record("Expected copy after removing lastCapturedEntryID to insert")
+            return
+        }
+
+        // Clearing resets lastCapturedEntryID.
+        stack.clear()
+        #expect(stack.lastCapturedEntryID == nil)
+    }
+
+    @Test("restoreToFront puts aborted paste entries back at Row #1 and preserves prior undo slot")
+    func restoreToFrontRollback() {
+        var stack = PasteStackState<String>(order: .oldestFirst)
+        stack.enqueue(payload: "A", contentFingerprint: "A", now: 1.0)
+        stack.enqueue(payload: "B", contentFingerprint: "B", now: 2.0)
+        stack.enqueue(payload: "C", contentFingerprint: "C", now: 3.0)
+
+        let poppedA = stack.popNext()
+        #expect(stack.lastPoppedForUndo?.payload == "A")
+
+        let priorUndo = stack.lastPoppedForUndo
+        guard let poppedB = stack.popNext() else {
+            Issue.record("Expected B pop")
+            return
+        }
+        #expect(stack.entries.map(\.payload) == ["C"])
+        #expect(stack.lastPoppedForUndo?.payload == "B")
+
+        stack.restoreToFront([poppedB], previousUndoSlot: priorUndo)
+        #expect(stack.entries.map(\.payload) == ["B", "C"])
+        #expect(stack.lastPoppedForUndo?.id == poppedA?.id)
+    }
 }

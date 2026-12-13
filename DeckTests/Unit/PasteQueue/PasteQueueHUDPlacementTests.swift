@@ -99,4 +99,20 @@ struct PasteQueueHUDPlacementTests {
         #expect(grown.maxY == left.maxY)
         #expect(grown.origin.x == secondaryTopAnchor.x)
     }
+
+    @Test("Vertically stacked monitors keep upward-growing HUD on the lower display")
+    func verticallyStackedMonitorsStayOnLowerDisplay() {
+        let lower = CGRect(x: 0, y: 0, width: 1440, height: 800)
+        let upper = CGRect(x: 0, y: 800, width: 1440, height: 800)
+        let anchor = CGPoint(x: 680, y: 698) // 102pt below top of lower display (exact 1-row fit)
+
+        let oneRow = PasteQueueHUDPlacement.frame(for: .items(count: 1), anchoredAt: anchor, on: [lower, upper])
+        #expect(oneRow.origin == anchor)
+        #expect(lower.contains(oneRow))
+
+        let sevenRows = PasteQueueHUDPlacement.frame(for: .items(count: 7), anchoredAt: anchor, on: [lower, upper])
+        #expect(lower.contains(sevenRows))
+        #expect(sevenRows.origin == CGPoint(x: 680, y: 800 - PasteQueueHUDMetrics.height(for: .items(count: 7))))
+        #expect(sevenRows.maxY == lower.maxY)
+    }
 }

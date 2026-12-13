@@ -52,8 +52,14 @@ extension AppDelegate: NSMenuDelegate {
            hotKey.isEnabled,
            !hotKey.shortcut.isEmpty,
            let keyEquivalent = Self.menuKeyEquivalent(for: hotKey.shortcut) {
-            item.keyEquivalent = keyEquivalent
-            item.keyEquivalentModifierMask = hotKey.shortcut.modifiers.intersection([.command, .option, .control, .shift])
+            let modifierMask = hotKey.shortcut.modifiers.intersection([.command, .option, .control, .shift])
+            if keyEquivalent == "q" && modifierMask == .command {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            } else {
+                item.keyEquivalent = keyEquivalent
+                item.keyEquivalentModifierMask = modifierMask
+            }
         } else {
             item.keyEquivalent = ""
             item.keyEquivalentModifierMask = []

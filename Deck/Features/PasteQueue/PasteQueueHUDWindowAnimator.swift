@@ -271,8 +271,8 @@ final class PasteQueueHUDWindowAnimator {
         anchorOrigin = origin
         cachedVisibleScreens = NSScreen.screens.map(\.visibleFrame)
         guard let window, window.isVisible, !isDismissing else { return }
-        if abs(currentHeight - targetHeight) > 0.5 {
-            if PasteQueueHUDMotion.shouldReduceMotion {
+        if abs(window.frame.height - targetHeight) > 0.5 || abs(currentHeight - targetHeight) > 0.5 {
+            if PasteQueueHUDMotion.shouldReduceMotion || abs(currentHeight - targetHeight) <= 0.5 {
                 snapFramePreservingAlpha(height: targetHeight)
             } else {
                 ensureDisplayLink()
@@ -415,7 +415,7 @@ final class PasteQueueHUDWindowAnimator {
         if !isUserDragging {
             let screens = cachedVisibleScreens.isEmpty ? NSScreen.screens.map(\.visibleFrame) : cachedVisibleScreens
             let size = CGSize(width: PasteQueueHUDMetrics.width, height: max(PasteQueueHUDMetrics.emptyReadyHeight, height.rounded()))
-            let clampedOrigin = PasteQueueHUDPlacement.origin(closestTo: anchorOrigin, size: size, on: screens)
+            let clampedOrigin = PasteQueueHUDPlacement.origin(anchoredAt: anchorOrigin, size: size, on: screens)
             let visualOrigin = CGPoint(x: clampedOrigin.x, y: (clampedOrigin.y + yOffset).rounded())
             let frame = NSRect(origin: visualOrigin, size: size)
 

@@ -107,8 +107,13 @@ extension AIToolService {
         guard await mayRun(call, risk: .changes) else { return denied(call) }
         let queue = PasteQueueService.shared
         if !queue.isQueueMode { queue.toggleQueueMode() }
-        items.forEach(queue.addToQueue)
-        return succeeded(call, ["queued": .number(Double(items.count)), "note": .string("The person pastes them one after another with the queue's shortcut.")])
+        let queuedCount = items.reduce(0) { count, item in
+            count + (queue.addToQueue(item) ? 1 : 0)
+        }
+        guard queuedCount > 0 else {
+            return failed(call, "The paste queue is full (maximum \(PasteStackState<ClipboardItem>.defaultCapacity) items).")
+        }
+        return succeeded(call, ["queued": .number(Double(queuedCount)), "note": .string("The person pastes them one after another with the queue's shortcut.")])
     }
 
     func executeStatistics(_ call: AIToolCall) async -> AIToolExecutionResult {

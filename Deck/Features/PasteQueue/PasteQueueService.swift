@@ -47,16 +47,17 @@ final class PasteQueueService: @unchecked Sendable {
         var suppressShortcutStartUntil: TimeInterval = 0
     }
 
-    private enum PendingPasteTarget {
+    enum PendingPasteTarget {
         case next
         case entry(UUID)
         case pasteAll
     }
 
-    private struct PendingPasteRequest {
+    struct PendingPasteRequest {
         let target: PendingPasteTarget
         let asPlainTextOverride: Bool?
         let triggeredByChordedShortcut: Bool
+        let expectedTargetPID: pid_t?
     }
 
     // MARK: - Unified Paste Stack / Queue State
@@ -116,7 +117,7 @@ final class PasteQueueService: @unchecked Sendable {
         }
     }
 
-    private var hasPendingPasteAll: Bool {
+    var hasPendingPasteAll: Bool {
         pendingPasteRequests.contains {
             if case .pasteAll = $0.target { return true }
             return false
@@ -137,10 +138,14 @@ final class PasteQueueService: @unchecked Sendable {
         isQueueMode && isCollectingCopies && cachedPasteStackInterceptsCommandV && hasUnclaimedEntriesForPaste
     }
 
-    /// Primary paste shortcut badge displayed on Row #1 (`⌘V` during Paste Stack, else `queuePasteShortcut`).
+    /// Primary paste shortcut badge displayed on Row #1 (`⌘V` strictly while Paste Stack intercepts `⌘V`,
+    /// empty when all remaining entries are already claimed, else `queuePasteShortcut`).
     var activePasteShortcutDisplayString: String {
-        if isCollectingCopies && cachedPasteStackInterceptsCommandV {
+        if isPasteStackInterceptingCommandV {
             return "⌘V"
+        }
+        if isCollectingCopies && cachedPasteStackInterceptsCommandV && !stackState.isEmpty {
+            return ""
         }
         return cachedQueuePasteShortcut.displayString
     }
@@ -165,11 +170,13 @@ final class PasteQueueService: @unchecked Sendable {
     @ObservationIgnored var footerToastWorkItem: DispatchWorkItem?
     @ObservationIgnored var staleSessionWorkItem: DispatchWorkItem?
     @ObservationIgnored var pasteStackLifecycleObservers: [NSObjectProtocol] = []
-    @ObservationIgnored private var isPasteDeliveryInFlight = false
-    @ObservationIgnored private var pendingPasteRequests: [PendingPasteRequest] = []
-    @ObservationIgnored private var pasteDeliveryGeneration: UInt64 = 0
-    @ObservationIgnored private var pasteSessionGeneration: UInt64 = 0
-    @ObservationIgnored private var dispatchedNextPasteCount: Int = 0
+    @ObservationIgnored var isPasteDeliveryInFlight = false
+    @ObservationIgnored var pendingPasteRequests: [PendingPasteRequest] = []
+    @ObservationIgnored var pasteDeliveryGeneration: UInt64 = 0
+    @ObservationIgnored var pasteSessionGeneration: UInt64 = 0
+    @ObservationIgnored var dispatchedNextPasteCount: Int = 0
+    @ObservationIgnored var inFlightPasteWorkItem: DispatchWorkItem?
+    @ObservationIgnored var inFlightPasteRollback: PasteDeliveryRollback?
     @ObservationIgnored var appleScriptPasteInFlightCount: Int = 0
     @ObservationIgnored var copyTriggerGeneration: UInt64 = 0
     @ObservationIgnored var copySelectionTask: Task<Void, Never>?
@@ -185,6 +192,7 @@ final class PasteQueueService: @unchecked Sendable {
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
     var fallbackMonitor: Any?
     @ObservationIgnored var cachedVKeyCode: UInt16 = KeyCode.v
+    @ObservationIgnored var cachedControlVKeyCode: UInt16 = KeyCode.v
     @ObservationIgnored var cachedCKeyCode: UInt16 = KeyCode.c
     @ObservationIgnored private var inputSourceObserver: NSObjectProtocol?
 
@@ -252,8 +260,17 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     func refreshKeyboardLayoutKeyCodes() {
-        cachedVKeyCode = KeyCode.virtualKeyCode(forASCIILetter: "v", fallback: KeyCode.v)
-        cachedCKeyCode = KeyCode.virtualKeyCode(forASCIILetter: "c", fallback: KeyCode.c)
+        cachedVKeyCode = KeyCode.virtualKeyCode(
+            forASCIILetter: "v",
+            modifierKeyState: KeyCode.commandModifierKeyState,
+            fallback: KeyCode.v
+        )
+        cachedControlVKeyCode = KeyCode.virtualKeyCode(forASCIILetter: "v", fallback: KeyCode.v)
+        cachedCKeyCode = KeyCode.virtualKeyCode(
+            forASCIILetter: "c",
+            modifierKeyState: KeyCode.commandModifierKeyState,
+            fallback: KeyCode.c
+        )
     }
 
     private func refreshCachedHotkeySettings() {
@@ -338,6 +355,8 @@ final class PasteQueueService: @unchecked Sendable {
         footerToast = nil
         lastRemovedViaDiscard = false
         stackState.clear()
+        // Ordinary Panel Queue Mode always starts in FIFO mark order without overwriting Paste Stack's saved preference.
+        stackState.setOrder(.oldestFirst)
         reconcilePasteStackLifecycleObservers()
         reconcileGlobalEventTap()
         notifyPasteStackStateChanged()
@@ -347,11 +366,13 @@ final class PasteQueueService: @unchecked Sendable {
     /// Immediately closes Paste Stack / Queue Mode, disarms taps, purges ephemeral RAM, and dismisses the HUD.
     func closeQueue(style: PasteQueueHUDDismissalStyle = .earlyManual) {
         let wasCollecting = isCollectingCopies
+        let hadEphemeralContent = hasEphemeralContent
         cancelDoneConfirmationIfNeeded()
         cancelFooterToastTimer()
         cancelIdleReminder()
         removePasteStackLifecycleObservers()
         cancelCopySelectionTask()
+        cancelInFlightPasteWorkItem()
 
         pasteSessionGeneration &+= 1
         pasteDeliveryGeneration &+= 1
@@ -374,15 +395,20 @@ final class PasteQueueService: @unchecked Sendable {
             ClipboardService.shared.setPasteStackCollecting(false, onCapture: nil, onPrivateSkip: nil)
         }
         reconcileGlobalEventTap()
-        PasteQueueHUDController.shared.hide(style: style)
+        // Purge ephemeral HUD ViewModel payloads synchronously on manual close so zero secrets linger during dismiss animations.
+        let effectiveStyle: PasteQueueHUDDismissalStyle = (hadEphemeralContent && style == .earlyManual)
+            ? .immediate
+            : style
+        PasteQueueHUDController.shared.hide(style: effectiveStyle)
         notifyPasteStackStateChanged()
-        log.info("Paste queue/stack closed (style: \(style))")
+        log.info("Paste queue/stack closed (style: \(effectiveStyle))")
     }
 
-    func addToQueue(_ item: ClipboardItem) {
-        guard isQueueMode else { return }
+    @discardableResult
+    func addToQueue(_ item: ClipboardItem) -> Bool {
+        guard isQueueMode else { return false }
         cancelDoneConfirmationIfNeeded()
-        guard !stackState.entries.contains(where: { $0.payload.uniqueId == item.uniqueId }) else { return }
+        guard !stackState.entries.contains(where: { $0.payload.uniqueId == item.uniqueId }) else { return true }
 
         clearIdleReminderToastIfNeeded()
         lastListPinAlignment = (order == .oldestFirst) ? .top : .bottom
@@ -406,21 +432,24 @@ final class PasteQueueService: @unchecked Sendable {
             log.debug("Added item to paste queue (total: \(stackState.count))")
             PasteQueueHUDController.shared.show()
             notifyPasteStackStateChanged()
+            return true
         case .coalesced(let existingID):
             coalescePulseEntryID = existingID
             coalescePulseEpoch &+= 1
             PasteQueueHUDController.shared.update()
+            return true
         case .full(let limit):
             showFooterToast(.stackFull(limit))
             if DeckUserDefaults.soundEnabled {
                 NSSound.beep()
             }
+            return false
         }
     }
 
     func removeFromQueue(_ item: ClipboardItem) {
-        // Remove only the most recent matching entry so Panel deselect preserves earlier deliberate duplicates.
-        guard let removed = stackState.removeLastEntry(where: { $0.payload.uniqueId == item.uniqueId }) else { return }
+        // Remove the same matching entry that queuePosition shows in the history panel.
+        guard let removed = stackState.removeFirstEntry(where: { $0.payload.uniqueId == item.uniqueId }) else { return }
         prunePendingPasteRequests(removedEntryID: removed.id)
 
         clearIdleReminderToastIfNeeded()
@@ -473,6 +502,7 @@ final class PasteQueueService: @unchecked Sendable {
         cancelDoneConfirmationIfNeeded()
         cancelFooterToastTimer()
         cancelCopySelectionTask()
+        cancelInFlightPasteWorkItem()
         pasteSessionGeneration &+= 1
         pasteDeliveryGeneration &+= 1
         dispatchedNextPasteCount = 0
@@ -576,7 +606,8 @@ final class PasteQueueService: @unchecked Sendable {
     /// so rapid bursts cannot swallow extra `⌘V` presses beyond the remaining stack count.
     func dispatchNextPasteFromEventTap(
         asPlainTextOverride: Bool? = nil,
-        triggeredByChordedShortcut: Bool
+        triggeredByChordedShortcut: Bool,
+        expectedTargetPID: pid_t? = nil
     ) {
         let sessionGen = pasteSessionGeneration
         dispatchedNextPasteCount += 1
@@ -585,7 +616,8 @@ final class PasteQueueService: @unchecked Sendable {
             self.dispatchedNextPasteCount = max(0, self.dispatchedNextPasteCount - 1)
             self.pasteNext(
                 asPlainTextOverride: asPlainTextOverride,
-                triggeredByChordedShortcut: triggeredByChordedShortcut
+                triggeredByChordedShortcut: triggeredByChordedShortcut,
+                expectedTargetPID: expectedTargetPID
             )
         }
     }
@@ -613,368 +645,6 @@ final class PasteQueueService: @unchecked Sendable {
                     excessNext -= 1
                 }
             }
-        }
-    }
-
-    private static func resolvedPastedAsText(for item: ClipboardItem, forcePlainText: Bool) -> Bool {
-        guard forcePlainText else { return false }
-        if item.itemType == .image || item.isFileURLImage {
-            return item.ocrTextForImage != nil
-        }
-        return true
-    }
-
-    // MARK: - Sequential & Out-of-Order Paste
-
-    /// Get next item in queue and remove it from the head.
-    func dequeueNext() -> ClipboardItem? {
-        let popped = stackState.popNext()
-        reconcileGlobalEventTap()
-        return popped?.payload
-    }
-
-    func pasteNext(asPlainTextOverride: Bool? = nil, triggeredByChordedShortcut: Bool = false) {
-        if isPasteDeliveryInFlight {
-            pendingPasteRequests.append(
-                PendingPasteRequest(
-                    target: .next,
-                    asPlainTextOverride: asPlainTextOverride,
-                    triggeredByChordedShortcut: triggeredByChordedShortcut
-                )
-            )
-            return
-        }
-
-        guard let entry = stackState.nextEntry else {
-            // Keep an actively collecting Ready Paste Stack open instead of tearing it down on an empty race.
-            if !isCollectingCopies {
-                closeQueue(style: .earlyManual)
-            }
-            return
-        }
-
-        let effectivePlainText = asPlainTextOverride ?? forcePlainText
-        let pastedAsText = Self.resolvedPastedAsText(for: entry.payload, forcePlainText: effectivePlainText)
-        let hadCompleteSearchText = entry.payload.isSearchTextComplete
-        guard ClipboardService.shared.paste(
-            entry.payload,
-            asPlainText: effectivePlainText,
-            recordInHistory: !entry.isEphemeral
-        ) else {
-            pendingPasteRequests.removeAll()
-            // ClipboardService.paste already beeps when search text is incomplete; avoid double beep.
-            if hadCompleteSearchText {
-                NSSound.beep()
-            }
-            return
-        }
-
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        _ = stackState.popNext()
-        resetIdleReminderIfCollecting()
-
-        deliverSyntheticPaste(
-            item: entry.payload,
-            asPlainText: pastedAsText,
-            triggeredByChordedShortcut: triggeredByChordedShortcut
-        )
-        finishMutationAfterPaste()
-    }
-
-    func pasteEntry(id: UUID, asPlainTextOverride: Bool? = nil) {
-        if isPasteDeliveryInFlight {
-            pendingPasteRequests.append(
-                PendingPasteRequest(
-                    target: .entry(id),
-                    asPlainTextOverride: asPlainTextOverride,
-                    triggeredByChordedShortcut: false
-                )
-            )
-            return
-        }
-
-        guard let entry = stackState.entries.first(where: { $0.id == id }) else { return }
-
-        let effectivePlainText = asPlainTextOverride ?? forcePlainText
-        let pastedAsText = Self.resolvedPastedAsText(for: entry.payload, forcePlainText: effectivePlainText)
-        let hadCompleteSearchText = entry.payload.isSearchTextComplete
-        guard ClipboardService.shared.paste(
-            entry.payload,
-            asPlainText: effectivePlainText,
-            recordInHistory: !entry.isEphemeral
-        ) else {
-            pendingPasteRequests.removeAll()
-            if hadCompleteSearchText {
-                NSSound.beep()
-            }
-            return
-        }
-
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        _ = stackState.popEntry(id: id)
-        resetIdleReminderIfCollecting()
-
-        deliverSyntheticPaste(
-            item: entry.payload,
-            asPlainText: pastedAsText,
-            triggeredByChordedShortcut: false
-        )
-        finishMutationAfterPaste()
-    }
-
-    /// Joins all remaining text-compatible items with `"\n"`, pastes once, and completes the session.
-    func pasteAllTextItems() {
-        guard canPasteAllText else { return }
-        if isPasteDeliveryInFlight {
-            if !hasPendingPasteAll {
-                pendingPasteRequests.append(
-                    PendingPasteRequest(
-                        target: .pasteAll,
-                        asPlainTextOverride: true,
-                        triggeredByChordedShortcut: false
-                    )
-                )
-            }
-            return
-        }
-
-        let allEntries = stackState.entries
-        let joined = allEntries.map(\.payload.searchText).joined(separator: "\n")
-        let anyEphemeral = allEntries.contains(where: \.isEphemeral)
-        let allComplete = allEntries.allSatisfy(\.payload.isSearchTextComplete)
-
-        guard ClipboardService.shared.pasteJoinedPlainText(
-            joined,
-            items: allEntries.map(\.payload),
-            recordInHistory: !anyEphemeral
-        ) else {
-            if allComplete {
-                NSSound.beep()
-            }
-            return
-        }
-
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        stackState.clear()
-
-        deliverSyntheticPaste(
-            item: nil,
-            asPlainText: true,
-            triggeredByChordedShortcut: false
-        )
-        completeSessionAfterFinalPaste()
-    }
-
-    // MARK: - Synthetic Paste Delivery
-
-    private func finishMutationAfterPaste() {
-        if stackState.isEmpty {
-            completeSessionAfterFinalPaste()
-        } else {
-            reconcilePasteStackLifecycleObservers()
-            reconcileGlobalEventTap()
-            PasteQueueHUDController.shared.update()
-            notifyPasteStackStateChanged()
-        }
-    }
-
-    /// Synchronously disarms taps & purges ephemeral RAM at `t = 0ms` on the final paste, then shows `"Done"`.
-    private func completeSessionAfterFinalPaste() {
-        let wasCollecting = isCollectingCopies
-        cancelIdleReminder()
-        cancelFooterToastTimer()
-        removePasteStackLifecycleObservers()
-        cancelCopySelectionTask()
-        pasteSessionGeneration &+= 1
-        dispatchedNextPasteCount = 0
-        pendingPasteRequests.removeAll()
-
-        isQueueMode = false
-        isCollectingCopies = false
-        forcePlainText = false
-        footerToast = nil
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        coalescePulseEntryID = nil
-        // Purge remaining state (including lastPoppedForUndo) immediately so ephemeral RAM never lingers.
-        stackState.clear()
-
-        if wasCollecting || ClipboardService.shared.isPasteStackCollecting {
-            ClipboardService.shared.setPasteStackCollecting(false, onCapture: nil, onPrivateSkip: nil)
-        }
-        reconcileGlobalEventTap()
-        notifyPasteStackStateChanged()
-
-        #if DEBUG
-        if MemOptIsolation.isActive {
-            isShowingDoneConfirmation = false
-            PasteQueueHUDController.shared.hide(style: .immediate)
-            return
-        }
-        #endif
-
-        isShowingDoneConfirmation = true
-        PasteQueueHUDController.shared.showCompletionAndHide()
-
-        let holdDuration: TimeInterval = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.18 : 0.28
-        cancelDoneConfirmationWorkItemOnly()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.isShowingDoneConfirmation else { return }
-            self.isShowingDoneConfirmation = false
-            self.doneConfirmationWorkItem = nil
-            PasteQueueHUDController.shared.hide(style: .completedDone)
-        }
-        doneConfirmationWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + holdDuration, execute: work)
-        log.info("Paste queue/stack exhausted; showing completion confirmation")
-    }
-
-    private func deliverSyntheticPaste(
-        item: ClipboardItem?,
-        asPlainText: Bool,
-        triggeredByChordedShortcut: Bool
-    ) {
-        isPasteDeliveryInFlight = true
-        let generation = pasteDeliveryGeneration
-        let shortcut = ClipboardService.shared.resolvedSimulatedPasteShortcut(
-            for: item,
-            asPlainText: asPlainText,
-            targetApplication: NSWorkspace.shared.frontmostApplication
-        )
-        // Bare Cmd+V / HUD click has no Shift/Option/Control held, so 25ms settle feels instantaneous;
-        // chorded shortcuts (Ctrl+Cmd+V / Opt+Shift+Cmd+V) keep 80ms for modifier release.
-        let prePostDelay: TimeInterval = triggeredByChordedShortcut ? 0.08 : 0.025
-
-        simulatePaste(shortcut: shortcut, prePostDelay: prePostDelay, generation: generation) { [weak self] in
-            guard let self, self.pasteDeliveryGeneration == generation else { return }
-            self.isPasteDeliveryInFlight = false
-            self.drainNextPendingPasteRequest()
-        }
-    }
-
-    private func drainNextPendingPasteRequest() {
-        guard isQueueMode else {
-            pendingPasteRequests.removeAll()
-            return
-        }
-        while !pendingPasteRequests.isEmpty && !isPasteDeliveryInFlight && isQueueMode {
-            let next = pendingPasteRequests.removeFirst()
-            switch next.target {
-            case .next:
-                guard !stackState.isEmpty else {
-                    pendingPasteRequests.removeAll()
-                    return
-                }
-                pasteNext(
-                    asPlainTextOverride: next.asPlainTextOverride,
-                    triggeredByChordedShortcut: next.triggeredByChordedShortcut
-                )
-            case .entry(let id):
-                guard stackState.entries.contains(where: { $0.id == id }) else {
-                    continue
-                }
-                pasteEntry(id: id, asPlainTextOverride: next.asPlainTextOverride)
-            case .pasteAll:
-                guard canPasteAllText else { continue }
-                pasteAllTextItems()
-            }
-        }
-    }
-
-    private func simulatePaste(
-        shortcut: ClipboardService.SimulatedPasteShortcut,
-        prePostDelay: TimeInterval,
-        generation: UInt64,
-        completion: @escaping @MainActor () -> Void
-    ) {
-        #if DEBUG
-        // An isolated run does not type into the person's apps.
-        if MemOptIsolation.isActive {
-            completion()
-            return
-        }
-        #endif
-
-        guard AXIsProcessTrusted() else {
-            guard pasteDeliveryGeneration == generation else { return }
-            executeAppleScriptPasteFallback(shortcut: shortcut, generation: generation, completion: completion)
-            return
-        }
-
-        let vKeyCode = CGKeyCode(cachedVKeyCode)
-
-        // Use a separate event source so events do not clash with user input.
-        // privateState keeps the events from mixing with the user's key state.
-        DispatchQueue.main.asyncAfter(deadline: .now() + prePostDelay) { [weak self] in
-            guard let self, self.pasteDeliveryGeneration == generation else { return }
-            let source = CGEventSource(stateID: .privateState)
-            source?.localEventsSuppressionInterval = 0.0
-
-            guard let source else {
-                self.executeAppleScriptPasteFallback(shortcut: shortcut, generation: generation, completion: completion)
-                return
-            }
-
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
-                self.executeAppleScriptPasteFallback(shortcut: shortcut, generation: generation, completion: completion)
-                return
-            }
-
-            keyDown.flags = shortcut.eventFlags
-            keyUp.flags = shortcut.eventFlags
-            DeckSyntheticKeyboardEvent.mark(keyDown)
-            DeckSyntheticKeyboardEvent.mark(keyUp)
-
-            keyDown.post(tap: .cghidEventTap)
-
-            // Delay keyUp slightly so the target app handles the keystroke correctly, then wait
-            // briefly before releasing the pasteboard for the next queued item.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                keyUp.post(tap: .cghidEventTap)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
-                    guard let self, self.pasteDeliveryGeneration == generation else { return }
-                    completion()
-                }
-            }
-        }
-    }
-
-    private func executeAppleScriptPasteFallback(
-        shortcut: ClipboardService.SimulatedPasteShortcut,
-        generation: UInt64,
-        completion: @escaping @MainActor () -> Void
-    ) {
-        appleScriptPasteInFlightCount += 1
-        runAppleScriptPaste(shortcut: shortcut)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self else { return }
-            self.appleScriptPasteInFlightCount = max(0, self.appleScriptPasteInFlightCount - 1)
-            guard self.pasteDeliveryGeneration == generation else { return }
-            completion()
-        }
-    }
-
-    private func runAppleScriptPaste(shortcut: ClipboardService.SimulatedPasteShortcut = .commandV) {
-        let script = "tell application \"System Events\" to keystroke \"v\" using \(shortcut.appleScriptModifier) down"
-        var error: NSDictionary?
-        if let appleScript = NSAppleScript(source: script) {
-            _ = appleScript.executeAndReturnError(&error)
-        }
-        if let error {
-            log.warn("AppleScript paste failed: \(error)")
         }
     }
 }
