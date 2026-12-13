@@ -167,6 +167,35 @@ extension PasteQueueCheck {
         expect(!freshAfterRelease, "Fresh Cmd+V after physical keyUp should pass through natively once stack is empty")
         queue.closeQueue(style: .immediate)
         try await settle()
+
+        // 9h. Queued single-item paste ahead of Paste All drains in FIFO order so mixed stack becomes eligible,
+        // while fresh single-row requests submitted behind Paste All are rejected.
+        DeckUserDefaults.pasteStackOrder = .oldestFirst
+        queue.startPasteStackFromMenuBar()
+        queue.handlePasteStackCapture(PasteStackCaptureEvent(item: makeImageItem(), isEphemeral: false, changeCount: 360))
+        queue.handlePasteStackCapture(PasteStackCaptureEvent(item: makeTextItem("Batch Line 1"), isEphemeral: false, changeCount: 361))
+        queue.handlePasteStackCapture(PasteStackCaptureEvent(item: makeTextItem("Batch Line 2"), isEphemeral: false, changeCount: 362))
+        expect(!queue.canPasteAllText, "Mixed stack with leading image should not yet offer Paste All")
+        queue.isPasteDeliveryInFlight = true
+        queue.pasteNext()
+        expect(queue.canPasteAllText, "Queued single-item paste of leading image should make remaining text rows eligible for Paste All")
+        queue.pasteAllTextItems()
+        expect(queue.hasPendingPasteAll, "Paste All was not queued behind single-item image request")
+        let pendingCountAfterPasteAll = queue.pendingPasteRequests.count
+        if let lastID = queue.entries.last?.id {
+            queue.pasteEntry(id: lastID)
+        }
+        expect(queue.pendingPasteRequests.count == pendingCountAfterPasteAll, "Fresh single-row request was admitted behind pending Paste All")
+        queue.isPasteDeliveryInFlight = false
+        queue.drainNextPendingPasteRequest()
+        try await settle()
+        expect(!queue.isQueueMode && queue.entries.isEmpty, "Draining queued image paste followed by Paste All did not complete the stack")
+        expect(
+            ClipboardService.shared.pasteboard.string(forType: .string) == "Batch Line 1\nBatch Line 2",
+            "Paste All after drained image paste did not write expected joined text"
+        )
+        queue.closeQueue(style: .immediate)
+        try await settle()
     }
 
     private static func sendSyntheticKeyEvent(code: Int, flags: CGEventFlags, keyDown: Bool) -> Bool {

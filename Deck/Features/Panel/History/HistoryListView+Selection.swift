@@ -73,11 +73,11 @@ extension HistoryListView {
             let anchorMissing = interaction.markAnchor.map { !currentMarkedSet.contains($0) } ?? false
             let baselinePruned = !interaction.marksBeforeAnchor.allSatisfy(currentMarkedSet.contains)
             if anchorMissing {
-                let newAnchor = marked.last
+                let survivingBaseline = interaction.marksBeforeAnchor.filter(currentMarkedSet.contains)
+                let baselineSet = Set(survivingBaseline)
+                let newAnchor = marked.first(where: { !baselineSet.contains($0) }) ?? marked.last
                 interaction.markAnchor = newAnchor
-                interaction.marksBeforeAnchor = interaction.marksBeforeAnchor.filter {
-                    currentMarkedSet.contains($0) && $0 != newAnchor
-                }
+                interaction.marksBeforeAnchor = survivingBaseline.filter { $0 != newAnchor }
             } else if baselinePruned {
                 interaction.marksBeforeAnchor = interaction.marksBeforeAnchor.filter(currentMarkedSet.contains)
             }

@@ -85,9 +85,10 @@ extension PasteQueueService {
     func pasteNext(
         asPlainTextOverride: Bool? = nil,
         triggeredByChordedShortcut: Bool = false,
-        expectedTargetPID: pid_t? = nil
+        expectedTargetPID: pid_t? = nil,
+        fromPendingDrain: Bool = false
     ) {
-        guard !hasPendingPasteAll else { return }
+        guard fromPendingDrain || !hasPendingPasteAll else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             pendingPasteRequests.append(
@@ -166,9 +167,10 @@ extension PasteQueueService {
     func pasteEntry(
         id: UUID,
         asPlainTextOverride: Bool? = nil,
-        expectedTargetPID: pid_t? = nil
+        expectedTargetPID: pid_t? = nil,
+        fromPendingDrain: Bool = false
     ) {
-        guard !hasPendingPasteAll else { return }
+        guard fromPendingDrain || !hasPendingPasteAll else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             let alreadyInFlight = inFlightPasteCommit?.referencesEntry(id: id) == true
@@ -533,7 +535,8 @@ extension PasteQueueService {
                 pasteNext(
                     asPlainTextOverride: next.asPlainTextOverride,
                     triggeredByChordedShortcut: next.triggeredByChordedShortcut,
-                    expectedTargetPID: next.expectedTargetPID
+                    expectedTargetPID: next.expectedTargetPID,
+                    fromPendingDrain: true
                 )
             case .entry(let id):
                 guard stackState.entries.contains(where: { $0.id == id }) else {
@@ -542,7 +545,8 @@ extension PasteQueueService {
                 pasteEntry(
                     id: id,
                     asPlainTextOverride: next.asPlainTextOverride,
-                    expectedTargetPID: next.expectedTargetPID
+                    expectedTargetPID: next.expectedTargetPID,
+                    fromPendingDrain: true
                 )
             case .pasteAll:
                 guard canPasteAllText else { continue }
