@@ -104,6 +104,14 @@ extension PasteQueueService {
             return Unmanaged.passUnretained(event)
         }
 
+        // Ignore Deck's own synthetic CGEvent/AppleScript keyDown and keyUp events before
+        // updating physical-key repeat suppression so synthetic V releases cannot clear a held Cmd+V.
+        if service.appleScriptPasteInFlightCount > 0
+            || DeckSyntheticKeyboardEvent.isFromDeck(event)
+            || Self.isSyntheticTypingPasteEvent(event) {
+            return Unmanaged.passUnretained(event)
+        }
+
         if type == .keyUp {
             if let consumed = service.consumedPhysicalPasteKey {
                 let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
@@ -118,12 +126,6 @@ extension PasteQueueService {
         }
 
         guard type == .keyDown else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        if service.appleScriptPasteInFlightCount > 0
-            || DeckSyntheticKeyboardEvent.isFromDeck(event)
-            || Self.isSyntheticTypingPasteEvent(event) {
             return Unmanaged.passUnretained(event)
         }
 

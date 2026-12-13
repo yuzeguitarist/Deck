@@ -109,36 +109,47 @@ extension AIToolService {
         if !queue.isQueueMode { queue.toggleQueueMode() }
 
         let existingUniqueIDs = Set(queue.entries.map(\.payload.uniqueId))
-        var seenUniqueIDs = existingUniqueIDs
-        var alreadyPresentCount = 0
-        var newItems: [ClipboardItem] = []
-        newItems.reserveCapacity(items.count)
+        var seenNewUniqueIDs: Set<String> = []
+        var alreadyInQueueBefore = 0
+        var uniqueNewItems: [ClipboardItem] = []
+        var duplicateNewItems: [ClipboardItem] = []
+        uniqueNewItems.reserveCapacity(items.count)
         for item in items {
-            if seenUniqueIDs.contains(item.uniqueId) {
-                alreadyPresentCount += 1
+            if existingUniqueIDs.contains(item.uniqueId) {
+                alreadyInQueueBefore += 1
+            } else if seenNewUniqueIDs.insert(item.uniqueId).inserted {
+                uniqueNewItems.append(item)
             } else {
-                seenUniqueIDs.insert(item.uniqueId)
-                newItems.append(item)
+                duplicateNewItems.append(item)
             }
         }
 
         let remainingCapacity = max(0, PasteStackState<ClipboardItem>.defaultCapacity - queue.entries.count)
-        let admittedNew = Array(newItems.prefix(remainingCapacity))
-        var rejectedCount = max(0, newItems.count - admittedNew.count)
+        let admittedNew = Array(uniqueNewItems.prefix(remainingCapacity))
+        var rejectedUniqueIDs = Set(uniqueNewItems.dropFirst(admittedNew.count).map(\.uniqueId))
         // Preserve requested paste order for the admitted subset when prepending into a Newest First stack.
         let orderedToInsert = queue.order == .newestFirst ? Array(admittedNew.reversed()) : admittedNew
 
         var insertedCount = 0
+        var admittedUniqueIDs: Set<String> = []
+        var alreadyPresentCount = alreadyInQueueBefore
         for item in orderedToInsert {
             switch queue.addToQueueWithOutcome(item) {
             case .inserted:
                 insertedCount += 1
+                admittedUniqueIDs.insert(item.uniqueId)
             case .alreadyPresent:
                 alreadyPresentCount += 1
+                admittedUniqueIDs.insert(item.uniqueId)
             case .full:
-                rejectedCount += 1
+                rejectedUniqueIDs.insert(item.uniqueId)
             }
         }
+        // Only count in-request duplicates as already queued when that item actually entered the queue.
+        for duplicate in duplicateNewItems where admittedUniqueIDs.contains(duplicate.uniqueId) {
+            alreadyPresentCount += 1
+        }
+        let rejectedCount = rejectedUniqueIDs.count
 
         if insertedCount == 0 && rejectedCount > 0 {
             return failed(call, "The paste queue is full (maximum \(PasteStackState<ClipboardItem>.defaultCapacity) items).")

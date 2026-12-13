@@ -54,6 +54,7 @@ extension PasteQueueService {
         inFlightPasteWorkItem = nil
         inFlightPasteCommit = nil
         releasePendingAppleScriptSettleIfNeeded()
+        notePasteClaimStateChanged()
     }
 
     func releasePendingAppleScriptSettleIfNeeded() {
@@ -96,6 +97,7 @@ extension PasteQueueService {
                     expectedTargetPID: resolvedTargetPID
                 )
             )
+            notePasteClaimStateChanged()
             return
         }
 
@@ -183,6 +185,7 @@ extension PasteQueueService {
                         expectedTargetPID: resolvedTargetPID
                     )
                 )
+                notePasteClaimStateChanged()
             }
             return
         }
@@ -255,6 +258,7 @@ extension PasteQueueService {
                         expectedTargetPID: resolvedTargetPID
                     )
                 )
+                notePasteClaimStateChanged()
             }
             return
         }
@@ -345,6 +349,7 @@ extension PasteQueueService {
               let commit = inFlightPasteCommit,
               commit.generation == generation else { return }
         inFlightPasteCommit = nil
+        notePasteClaimStateChanged()
 
         clearIdleReminderToastIfNeeded()
         lastArrivalEntryID = nil
@@ -397,6 +402,7 @@ extension PasteQueueService {
         pasteSessionGeneration &+= 1
         dispatchedNextPasteCount = 0
         pendingPasteRequests.removeAll()
+        notePasteClaimStateChanged()
 
         isQueueMode = false
         isCollectingCopies = false
@@ -451,6 +457,7 @@ extension PasteQueueService {
     ) {
         isPasteDeliveryInFlight = true
         inFlightPasteCommit = commit
+        notePasteClaimStateChanged()
         reconcilePasteStackLifecycleObservers()
         reconcileGlobalEventTap()
 
@@ -481,13 +488,18 @@ extension PasteQueueService {
 
             switch outcome {
             case .delivered:
+                self.notePasteClaimStateChanged()
                 self.reconcilePasteStackLifecycleObservers()
                 self.reconcileGlobalEventTap()
                 self.drainNextPendingPasteRequest()
             case .aborted(let shouldBeep):
                 self.pendingPasteRequests.removeAll()
+                self.notePasteClaimStateChanged()
                 self.reconcilePasteStackLifecycleObservers()
                 self.reconcileGlobalEventTap()
+                if self.shouldShowHUD {
+                    PasteQueueHUDController.shared.update()
+                }
                 if shouldBeep {
                     NSSound.beep()
                 }
@@ -503,6 +515,7 @@ extension PasteQueueService {
         }
         while !pendingPasteRequests.isEmpty && !isPasteDeliveryInFlight && isQueueMode {
             let next = pendingPasteRequests.removeFirst()
+            notePasteClaimStateChanged()
             switch next.target {
             case .next:
                 guard !stackState.isEmpty else {

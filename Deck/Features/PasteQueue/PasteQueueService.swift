@@ -85,6 +85,8 @@ final class PasteQueueService: @unchecked Sendable {
     var coalescePulseEpoch: Int = 0
     var lastListPinAlignment: PasteQueueListPinAlignment = .top
     var lastRemovedViaDiscard: Bool = false
+    /// Incremented whenever paste-claim availability changes so observed HUD badges & Paste All re-evaluate.
+    var pasteClaimEpoch: Int = 0
 
     var isTypingPasteActive: Bool = false
 
@@ -101,8 +103,41 @@ final class PasteQueueService: @unchecked Sendable {
             || stackState.lastPoppedForUndo?.isEphemeral == true
     }
 
+    /// Rows that will remain once already-accepted single-item pastes ahead of any Paste All complete.
+    var entriesRemainingBeforePasteAll: [PasteStackEntry<ClipboardItem>] {
+        _ = pasteClaimEpoch
+        var remaining = stackState.entries
+        if let commit = inFlightPasteCommit {
+            switch commit.kind {
+            case .single(let entryID, _, _, _, _):
+                remaining.removeAll { $0.id == entryID }
+            case .pasteAll:
+                return []
+            }
+        }
+        for request in pendingPasteRequests {
+            switch request.target {
+            case .pasteAll:
+                return remaining
+            case .entry(let id):
+                remaining.removeAll { $0.id == id }
+            case .next:
+                if !remaining.isEmpty {
+                    remaining.removeFirst()
+                }
+            }
+        }
+        for _ in 0..<dispatchedNextPasteCount where !remaining.isEmpty {
+            remaining.removeFirst()
+        }
+        return remaining
+    }
+
     var canPasteAllText: Bool {
-        stackState.count >= 2 && stackState.entries.allSatisfy { Self.isTextCompatibleForPasteAll($0.payload) }
+        _ = pasteClaimEpoch
+        guard !hasPendingPasteAll else { return false }
+        let remaining = entriesRemainingBeforePasteAll
+        return remaining.count >= 2 && remaining.allSatisfy { Self.isTextCompatibleForPasteAll($0.payload) }
     }
 
     private var pendingNextRequestCount: Int {
@@ -135,7 +170,8 @@ final class PasteQueueService: @unchecked Sendable {
 
     /// True when at least one entry remains unclaimed by queued/dispatched/in-flight pastes and no Paste All is queued.
     var hasUnclaimedEntriesForPaste: Bool {
-        PasteStackState<ClipboardItem>.canInterceptCommandV(
+        _ = pasteClaimEpoch
+        return PasteStackState<ClipboardItem>.canInterceptCommandV(
             entryCount: stackState.count,
             pendingNextCount: (inFlightPasteCommit?.claimedCount ?? 0) + pendingSinglePasteRequestCount + dispatchedNextPasteCount,
             hasPendingPasteAll: hasPendingPasteAll
@@ -486,7 +522,8 @@ final class PasteQueueService: @unchecked Sendable {
             if isCollectingCopies {
                 PasteQueueHUDController.shared.update()
             } else {
-                PasteQueueHUDController.shared.hide(style: .earlyManual)
+                let dismissStyle: PasteQueueHUDDismissalStyle = removed.isEphemeral ? .immediate : .earlyManual
+                PasteQueueHUDController.shared.hide(style: dismissStyle)
             }
         } else {
             PasteQueueHUDController.shared.update()
@@ -515,7 +552,8 @@ final class PasteQueueService: @unchecked Sendable {
             if isCollectingCopies {
                 PasteQueueHUDController.shared.update()
             } else {
-                PasteQueueHUDController.shared.hide(style: .earlyManual)
+                let dismissStyle: PasteQueueHUDDismissalStyle = removed.isEphemeral ? .immediate : .earlyManual
+                PasteQueueHUDController.shared.hide(style: dismissStyle)
             }
         } else {
             PasteQueueHUDController.shared.update()
@@ -638,6 +676,10 @@ final class PasteQueueService: @unchecked Sendable {
 
     /// Atomically reserves a `.next` paste slot synchronously inside the global event tap callback
     /// so rapid bursts cannot swallow extra `⌘V` presses beyond the remaining stack count.
+    func notePasteClaimStateChanged() {
+        pasteClaimEpoch &+= 1
+    }
+
     func dispatchNextPasteFromEventTap(
         asPlainTextOverride: Bool? = nil,
         triggeredByChordedShortcut: Bool,
@@ -645,9 +687,11 @@ final class PasteQueueService: @unchecked Sendable {
     ) {
         let sessionGen = pasteSessionGeneration
         dispatchedNextPasteCount += 1
+        notePasteClaimStateChanged()
         DispatchQueue.main.async { [weak self] in
             guard let self, self.pasteSessionGeneration == sessionGen else { return }
             self.dispatchedNextPasteCount = max(0, self.dispatchedNextPasteCount - 1)
+            self.notePasteClaimStateChanged()
             self.pasteNext(
                 asPlainTextOverride: asPlainTextOverride,
                 triggeredByChordedShortcut: triggeredByChordedShortcut,
@@ -665,7 +709,9 @@ final class PasteQueueService: @unchecked Sendable {
                 return false
             }
         }
-        if !canPasteAllText {
+        let remainingForPasteAll = entriesRemainingBeforePasteAll
+        if remainingForPasteAll.count < 2
+            || !remainingForPasteAll.allSatisfy({ Self.isTextCompatibleForPasteAll($0.payload) }) {
             pendingPasteRequests.removeAll { request in
                 if case .pasteAll = request.target { return true }
                 return false
@@ -681,5 +727,6 @@ final class PasteQueueService: @unchecked Sendable {
                 }
             }
         }
+        notePasteClaimStateChanged()
     }
 }

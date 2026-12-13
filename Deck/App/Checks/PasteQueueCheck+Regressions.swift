@@ -83,8 +83,8 @@ extension PasteQueueCheck {
             isTemporary: true,
             itemType: .text
         )
-        DeckDataStore.shared.addParsedItemWithRules(tempSingle)
-        DeckDataStore.shared.addParsedItemWithRules(tempAll)
+        DeckDataStore.shared.insertItem(tempSingle)
+        DeckDataStore.shared.insertItem(tempAll)
         try await settle()
         let persistedBefore = await DeckSQLManager.shared.fetchAll(limit: 50)
         guard let storedSingle = persistedBefore.first(where: { $0.searchText == tempTextSingle }),
@@ -150,19 +150,37 @@ extension PasteQueueCheck {
         expect(queue.footerToast == .skippedPrivate, "Concealed marker veto did not surface skippedPrivate toast")
         queue.closeQueue(style: .immediate)
 
-        // 9g. Auto-repeat of a consumed final Cmd+V is suppressed until keyUp, after which a new Cmd+V passes through.
+        // 9g. Auto-repeat of a consumed final Cmd+V survives Deck's own synthetic keyDown/keyUp until physical keyUp.
         queue.startPasteStackFromMenuBar()
         queue.handlePasteStackCapture(PasteStackCaptureEvent(item: makeTextItem("Final repeat test"), isEphemeral: false, changeCount: 350))
         let firstConsumed = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
         expect(firstConsumed, "Final Cmd+V keyDown was not consumed")
-        let repeatAfterFinal = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: true)
-        expect(repeatAfterFinal, "Auto-repeat of consumed final Cmd+V leaked through")
+        let syntheticDownPassed = !sendSyntheticKeyEvent(code: layoutVKeyCode, flags: .maskCommand, keyDown: true)
+        let syntheticUpPassed = !sendSyntheticKeyEvent(code: layoutVKeyCode, flags: .maskCommand, keyDown: false)
+        expect(syntheticDownPassed && syntheticUpPassed, "Deck synthetic V keyDown/keyUp should pass through untouched")
+        try await settle()
+        let repeatAfterSyntheticRelease = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: true)
+        expect(repeatAfterSyntheticRelease, "Auto-repeat of held final Cmd+V leaked after Deck synthetic keyUp")
         _ = sendKeyUpEvent(code: layoutVKeyCode, flags: .maskCommand)
         try await settle()
         let freshAfterRelease = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
-        expect(!freshAfterRelease, "Fresh Cmd+V after keyUp should pass through natively once stack is empty")
+        expect(!freshAfterRelease, "Fresh Cmd+V after physical keyUp should pass through natively once stack is empty")
         queue.closeQueue(style: .immediate)
         try await settle()
+    }
+
+    private static func sendSyntheticKeyEvent(code: Int, flags: CGEventFlags, keyDown: Bool) -> Bool {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: keyDown),
+              let proxy = CGEventTapProxy(bitPattern: 1) else { return false }
+        event.flags = flags
+        DeckSyntheticKeyboardEvent.mark(event)
+        let passed = PasteQueueService.handleEventTapCallback(
+            proxy: proxy,
+            type: keyDown ? .keyDown : .keyUp,
+            event: event,
+            refcon: Unmanaged.passUnretained(queue).toOpaque()
+        )
+        return passed == nil
     }
 
     private static func sendKeyUpEvent(code: Int, flags: CGEventFlags) -> Bool {

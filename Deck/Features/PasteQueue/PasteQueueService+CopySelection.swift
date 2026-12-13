@@ -99,7 +99,8 @@ extension PasteQueueService {
             enum BudgetedAXResult<T> {
                 case value(T)
                 case absent
-                case unavailable
+                case failed
+                case exhausted
             }
 
             func remainingBudgetSeconds() -> TimeInterval {
@@ -116,28 +117,30 @@ extension PasteQueueService {
             }
 
             func budgetedValue(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<CFTypeRef> {
-                guard applyRemainingTimeout(to: element) else { return .unavailable }
+                guard applyRemainingTimeout(to: element) else { return .exhausted }
                 switch axValue(element, attribute: attribute) {
                 case .value(let raw?):
                     return .value(raw)
                 case .value(nil):
-                    return .unavailable
+                    return .failed
                 case .absent:
                     return .absent
                 case .failed:
-                    return .unavailable
+                    return .failed
                 }
             }
 
             func budgetedElement(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<AXUIElement> {
                 switch budgetedValue(element, attribute: attribute) {
-                case .unavailable:
-                    return .unavailable
+                case .exhausted:
+                    return .exhausted
+                case .failed:
+                    return .failed
                 case .absent:
                     return .absent
                 case .value(let raw):
                     guard CFGetTypeID(raw) == AXUIElementGetTypeID() else {
-                        return .unavailable
+                        return .failed
                     }
                     return .value(unsafeDowncast(raw, to: AXUIElement.self))
                 }
@@ -145,49 +148,57 @@ extension PasteQueueService {
 
             func budgetedElements(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<[AXUIElement]> {
                 switch budgetedValue(element, attribute: attribute) {
-                case .unavailable:
-                    return .unavailable
+                case .exhausted:
+                    return .exhausted
+                case .failed:
+                    return .failed
                 case .absent:
                     return .absent
                 case .value(let raw):
-                    guard let elements = raw as? [AXUIElement] else { return .unavailable }
+                    guard let elements = raw as? [AXUIElement] else { return .failed }
                     return .value(elements)
                 }
             }
 
             func budgetedString(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<String> {
                 switch budgetedValue(element, attribute: attribute) {
-                case .unavailable:
-                    return .unavailable
+                case .exhausted:
+                    return .exhausted
+                case .failed:
+                    return .failed
                 case .absent:
                     return .absent
                 case .value(let raw):
-                    guard let string = raw as? String else { return .unavailable }
+                    guard let string = raw as? String else { return .failed }
                     return .value(string)
                 }
             }
 
             func budgetedBool(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<Bool> {
                 switch budgetedValue(element, attribute: attribute) {
-                case .unavailable:
-                    return .unavailable
+                case .exhausted:
+                    return .exhausted
+                case .failed:
+                    return .failed
                 case .absent:
                     return .absent
                 case .value(let raw):
                     if let boolValue = raw as? Bool { return .value(boolValue) }
                     if let number = raw as? NSNumber { return .value(number.boolValue) }
-                    return .unavailable
+                    return .failed
                 }
             }
 
             func budgetedInt(_ element: AXUIElement, attribute: String) -> BudgetedAXResult<Int> {
                 switch budgetedValue(element, attribute: attribute) {
-                case .unavailable:
-                    return .unavailable
+                case .exhausted:
+                    return .exhausted
+                case .failed:
+                    return .failed
                 case .absent:
                     return .absent
                 case .value(let raw):
-                    guard let number = raw as? NSNumber else { return .unavailable }
+                    guard let number = raw as? NSNumber else { return .failed }
                     return .value(number.intValue)
                 }
             }
@@ -215,9 +226,9 @@ extension PasteQueueService {
                 switch budgetedElements(menuBarItem, attribute: kAXChildrenAttribute) {
                 case .value(let children) where !children.isEmpty:
                     barItemChildren = children
-                case .value, .absent:
+                case .value, .absent, .failed:
                     continue
-                case .unavailable:
+                case .exhausted:
                     return .unavailable
                 }
 
@@ -226,9 +237,9 @@ extension PasteQueueService {
                     switch budgetedString(child, attribute: kAXRoleAttribute) {
                     case .value(let role) where role == kAXMenuRole:
                         resolvedMenu = child
-                    case .value, .absent:
+                    case .value, .absent, .failed:
                         break
-                    case .unavailable:
+                    case .exhausted:
                         return .unavailable
                     }
                     if resolvedMenu != nil { break }
@@ -239,9 +250,9 @@ extension PasteQueueService {
                 switch budgetedElements(menu, attribute: kAXChildrenAttribute) {
                 case .value(let children):
                     menuItems = children
-                case .absent:
+                case .absent, .failed:
                     continue
-                case .unavailable:
+                case .exhausted:
                     return .unavailable
                 }
 
@@ -251,9 +262,10 @@ extension PasteQueueService {
                     switch budgetedString(menuItem, attribute: kAXMenuItemCmdCharAttribute) {
                     case .value(let char):
                         cmdChar = char
-                    case .absent:
+                    case .absent, .failed:
+                        // Skip unreadable non-candidate menu items so a later Copy item can still be found.
                         continue
-                    case .unavailable:
+                    case .exhausted:
                         return .unavailable
                     }
                     guard cmdChar.uppercased() == "C" else { continue }
@@ -263,12 +275,12 @@ extension PasteQueueService {
                         break
                     case .value:
                         continue
-                    case .unavailable:
+                    case .failed, .exhausted:
                         return .unavailable
                     }
 
                     // In macOS AX, absent or 0 (`kMenuNoModifiers`) means Command-only (Shift=1, Option=2, Control=4, NoCmd=8).
-                    // Any AX read failure must fail closed rather than looking like Command-only.
+                    // Any AX read failure on a candidate must fail closed rather than looking like Command-only.
                     switch budgetedInt(menuItem, attribute: kAXMenuItemCmdModifiersAttribute) {
                     case .absent:
                         break
@@ -276,7 +288,7 @@ extension PasteQueueService {
                         break
                     case .value:
                         continue
-                    case .unavailable:
+                    case .failed, .exhausted:
                         return .unavailable
                     }
 
