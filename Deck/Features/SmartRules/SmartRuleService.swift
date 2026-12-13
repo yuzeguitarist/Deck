@@ -47,6 +47,23 @@ final class SmartRuleService {
     @ObservationIgnored private var enabledRuleEvaluationCache: [CompiledSmartRule] = []
     @ObservationIgnored private var enabledRulesContainIgnoreAction = false
     @ObservationIgnored private var enabledRulesContainRegexCondition = false
+    #if DEBUG
+    @ObservationIgnored private var _debugSuspendRuleEvaluation = false
+
+    /// In-memory test override that suspends Smart Rule evaluation without modifying `UserDefaults.standard`.
+    var debugSuspendRuleEvaluation: Bool {
+        get {
+            evaluationCacheLock.lock()
+            defer { evaluationCacheLock.unlock() }
+            return _debugSuspendRuleEvaluation
+        }
+        set {
+            evaluationCacheLock.lock()
+            _debugSuspendRuleEvaluation = newValue
+            evaluationCacheLock.unlock()
+        }
+    }
+    #endif
     
     private let rulesKey = "SmartRules"
     
@@ -72,6 +89,12 @@ final class SmartRuleService {
 
     private func ruleEvaluationSnapshot() -> RuleEvaluationSnapshot {
         evaluationCacheLock.lock()
+        #if DEBUG
+        if _debugSuspendRuleEvaluation {
+            evaluationCacheLock.unlock()
+            return RuleEvaluationSnapshot(rules: [], containsIgnoreAction: false, containsRegexCondition: false)
+        }
+        #endif
         let snapshot = RuleEvaluationSnapshot(
             rules: enabledRuleEvaluationCache,
             containsIgnoreAction: enabledRulesContainIgnoreAction,

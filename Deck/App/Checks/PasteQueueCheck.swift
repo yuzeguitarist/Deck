@@ -414,16 +414,10 @@ enum PasteQueueCheck {
             throw Failure(description: "there is no screen for Paste Stack check")
         }
 
-        // Isolate synthetic Paste Stack capture fixtures from user-configured Smart Rules in UserDefaults.standard.
-        let savedEnabledRuleIDs = SmartRuleService.shared.rules.filter(\.isEnabled).map(\.id)
-        for id in savedEnabledRuleIDs {
-            SmartRuleService.shared.toggleRule(id: id)
-        }
-        defer {
-            for id in savedEnabledRuleIDs {
-                SmartRuleService.shared.toggleRule(id: id)
-            }
-        }
+        // Isolate synthetic Paste Stack capture fixtures from user-configured Smart Rules strictly in memory
+        // so UserDefaults.standard is never modified even if the debug run terminates early.
+        SmartRuleService.shared.debugSuspendRuleEvaluation = true
+        defer { SmartRuleService.shared.debugSuspendRuleEvaluation = false }
 
         // Anchor safely near lower-middle so upward growth from 40pt -> 280pt never hits the top edge.
         let baseAnchor = NSPoint(
