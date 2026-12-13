@@ -59,6 +59,7 @@ nonisolated struct PasteStackState<Payload> {
     private(set) var order: PasteStackOrder
     private(set) var lastPoppedForUndo: PasteStackEntry<Payload>?
     private(set) var lastCapturedEntryID: UUID?
+    private(set) var lastCapturedAt: TimeInterval?
     private(set) var totalAddedCount: Int
 
     init(order: PasteStackOrder = .oldestFirst, capacity: Int = defaultCapacity) {
@@ -67,6 +68,7 @@ nonisolated struct PasteStackState<Payload> {
         self.entries = []
         self.lastPoppedForUndo = nil
         self.lastCapturedEntryID = nil
+        self.lastCapturedAt = nil
         self.totalAddedCount = 0
     }
 
@@ -77,14 +79,17 @@ nonisolated struct PasteStackState<Payload> {
 
     /// Returns the existing entry ID if an adjacent capture with `contentFingerprint` at `now`
     /// matches the most recently captured entry (tracked independently of row reordering)
-    /// within `duplicateCoalesceWindow`.
+    /// within `duplicateCoalesceWindow` of the latest identical capture.
     func coalescingEntryID(for contentFingerprint: String, now: TimeInterval) -> UUID? {
         guard !contentFingerprint.isEmpty,
               let lastCapturedEntryID,
               let recent = entries.first(where: { $0.id == lastCapturedEntryID }),
-              recent.contentFingerprint == contentFingerprint,
-              now >= recent.capturedAt,
-              now - recent.capturedAt <= Self.duplicateCoalesceWindow else {
+              recent.contentFingerprint == contentFingerprint else {
+            return nil
+        }
+        let referenceTime = lastCapturedAt ?? recent.capturedAt
+        guard now >= referenceTime,
+              now - referenceTime <= Self.duplicateCoalesceWindow else {
             return nil
         }
         return recent.id
@@ -105,6 +110,7 @@ nonisolated struct PasteStackState<Payload> {
     ) -> PasteStackCaptureResult {
         if allowAdjacentCoalesce,
            let existingID = coalescingEntryID(for: contentFingerprint, now: now) {
+            lastCapturedAt = now
             return .coalesced(existingID: existingID)
         }
 
@@ -127,6 +133,7 @@ nonisolated struct PasteStackState<Payload> {
             entries.insert(entry, at: 0)
         }
         lastCapturedEntryID = entry.id
+        lastCapturedAt = now
         totalAddedCount += 1
         return .inserted(id: entry.id)
     }
@@ -254,25 +261,12 @@ nonisolated struct PasteStackState<Payload> {
         return true
     }
 
-    /// Restores one or more entries back to the front of the stack (Row #1) when synthetic paste delivery aborts,
-    /// preserving the prior undo slot so the user can retry cleanly.
-    mutating func restoreToFront(
-        _ restoredEntries: [PasteStackEntry<Payload>],
-        previousUndoSlot: PasteStackEntry<Payload>?
-    ) {
-        guard !restoredEntries.isEmpty else { return }
-        let availableSlots = max(0, capacity - entries.count)
-        if availableSlots > 0 {
-            entries.insert(contentsOf: restoredEntries.prefix(availableSlots), at: 0)
-        }
-        lastPoppedForUndo = previousUndoSlot
-    }
-
     /// Clears all entries, the in-session undo slot, and the added counter.
     mutating func clear() {
         entries.removeAll()
         lastPoppedForUndo = nil
         lastCapturedEntryID = nil
+        lastCapturedAt = nil
         totalAddedCount = 0
     }
 }

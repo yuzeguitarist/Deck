@@ -4,13 +4,44 @@ import AppKit
 import Carbon
 
 extension PasteQueueService {
-    struct PasteDeliveryRollback {
-        let entriesToRestore: [PasteStackEntry<ClipboardItem>]
-        let wasFinalPaste: Bool
-        let wasCollectingCopies: Bool
-        let previousForcePlainText: Bool
-        let previousOrder: PasteStackOrder
-        let previousUndoSlot: PasteStackEntry<ClipboardItem>?
+    /// Two-phase commit payload held while synthetic paste delivery waits to verify focus/pasteboard and post.
+    /// Stack mutation, recency recording, and temporary-clip deletion execute only once keystroke replay dispatches.
+    struct PendingPasteCommit {
+        enum Kind {
+            case single(
+                entryID: UUID,
+                item: ClipboardItem,
+                pastedAsRecognizedText: Bool,
+                recordInHistory: Bool,
+                expectedChangeCount: Int?
+            )
+            case pasteAll(
+                entryIDs: [UUID],
+                items: [ClipboardItem],
+                recordInHistory: Bool
+            )
+        }
+
+        let kind: Kind
+        let generation: UInt64
+
+        var claimedCount: Int {
+            switch kind {
+            case .single:
+                return 1
+            case .pasteAll(let entryIDs, _, _):
+                return entryIDs.count
+            }
+        }
+
+        func referencesEntry(id: UUID) -> Bool {
+            switch kind {
+            case .single(let entryID, _, _, _, _):
+                return entryID == id
+            case .pasteAll(let entryIDs, _, _):
+                return entryIDs.contains(id)
+            }
+        }
     }
 
     enum PasteDeliveryOutcome {
@@ -21,7 +52,24 @@ extension PasteQueueService {
     func cancelInFlightPasteWorkItem() {
         inFlightPasteWorkItem?.cancel()
         inFlightPasteWorkItem = nil
-        inFlightPasteRollback = nil
+        inFlightPasteCommit = nil
+        releasePendingAppleScriptSettleIfNeeded()
+    }
+
+    func releasePendingAppleScriptSettleIfNeeded() {
+        guard hasPendingAppleScriptSettle else { return }
+        hasPendingAppleScriptSettle = false
+        appleScriptPasteInFlightCount = max(0, appleScriptPasteInFlightCount - 1)
+    }
+
+    func cancelInFlightPasteIfReferencing(entryID: UUID) -> Bool {
+        guard let commit = inFlightPasteCommit, commit.referencesEntry(id: entryID) else {
+            return false
+        }
+        cancelInFlightPasteWorkItem()
+        pasteDeliveryGeneration &+= 1
+        isPasteDeliveryInFlight = false
+        return true
     }
 
     // MARK: - Sequential & Out-of-Order Paste
@@ -67,12 +115,20 @@ extension PasteQueueService {
         }
 
         let effectivePlainText = asPlainTextOverride ?? forcePlainText
+        if effectivePlainText && !Self.hasPlainTextRepresentation(for: entry.payload) {
+            pendingPasteRequests.removeAll()
+            NSSound.beep()
+            return
+        }
+
         let pastedAsText = Self.resolvedPastedAsText(for: entry.payload, forcePlainText: effectivePlainText)
+        let pastedAsRecognizedText = effectivePlainText && entry.payload.ocrTextForImage != nil
         let hadCompleteSearchText = entry.payload.isSearchTextComplete
         guard ClipboardService.shared.paste(
             entry.payload,
             asPlainText: effectivePlainText,
-            recordInHistory: !entry.isEphemeral
+            recordInHistory: !entry.isEphemeral,
+            deferBookkeeping: true
         ) else {
             pendingPasteRequests.removeAll()
             // ClipboardService.paste already beeps when search text is incomplete; avoid double beep.
@@ -83,37 +139,24 @@ extension PasteQueueService {
         }
 
         let expectedChangeCount = ClipboardService.shared.lastPastedChangeCount
-        let wasCollecting = isCollectingCopies
-        let previousForcePlainText = forcePlainText
-        let previousOrder = stackState.order
-        let previousUndoSlot = stackState.lastPoppedForUndo
-
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        guard let poppedEntry = stackState.popNext() else { return }
-        resetIdleReminderIfCollecting()
-
-        let rollback = PasteDeliveryRollback(
-            entriesToRestore: [poppedEntry],
-            wasFinalPaste: stackState.isEmpty,
-            wasCollectingCopies: wasCollecting,
-            previousForcePlainText: previousForcePlainText,
-            previousOrder: previousOrder,
-            previousUndoSlot: previousUndoSlot
+        let commit = PendingPasteCommit(
+            kind: .single(
+                entryID: entry.id,
+                item: entry.payload,
+                pastedAsRecognizedText: pastedAsRecognizedText,
+                recordInHistory: !entry.isEphemeral,
+                expectedChangeCount: expectedChangeCount
+            ),
+            generation: pasteDeliveryGeneration
         )
 
-        isPasteDeliveryInFlight = true
-        finishMutationAfterPaste()
         deliverSyntheticPaste(
             item: entry.payload,
             asPlainText: pastedAsText,
             triggeredByChordedShortcut: triggeredByChordedShortcut,
             expectedTargetPID: resolvedTargetPID,
             expectedPasteboardChangeCount: expectedChangeCount,
-            rollback: rollback
+            commit: commit
         )
     }
 
@@ -124,13 +167,14 @@ extension PasteQueueService {
     ) {
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
+            let alreadyInFlight = inFlightPasteCommit?.referencesEntry(id: id) == true
             let alreadyQueued = pendingPasteRequests.contains { request in
                 if case .entry(let queuedID) = request.target {
                     return queuedID == id
                 }
                 return false
             }
-            if !alreadyQueued {
+            if !alreadyInFlight && !alreadyQueued {
                 pendingPasteRequests.append(
                     PendingPasteRequest(
                         target: .entry(id),
@@ -153,12 +197,20 @@ extension PasteQueueService {
         }
 
         let effectivePlainText = asPlainTextOverride ?? forcePlainText
+        if effectivePlainText && !Self.hasPlainTextRepresentation(for: entry.payload) {
+            pendingPasteRequests.removeAll()
+            NSSound.beep()
+            return
+        }
+
         let pastedAsText = Self.resolvedPastedAsText(for: entry.payload, forcePlainText: effectivePlainText)
+        let pastedAsRecognizedText = effectivePlainText && entry.payload.ocrTextForImage != nil
         let hadCompleteSearchText = entry.payload.isSearchTextComplete
         guard ClipboardService.shared.paste(
             entry.payload,
             asPlainText: effectivePlainText,
-            recordInHistory: !entry.isEphemeral
+            recordInHistory: !entry.isEphemeral,
+            deferBookkeeping: true
         ) else {
             pendingPasteRequests.removeAll()
             if hadCompleteSearchText {
@@ -168,37 +220,24 @@ extension PasteQueueService {
         }
 
         let expectedChangeCount = ClipboardService.shared.lastPastedChangeCount
-        let wasCollecting = isCollectingCopies
-        let previousForcePlainText = forcePlainText
-        let previousOrder = stackState.order
-        let previousUndoSlot = stackState.lastPoppedForUndo
-
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        guard let poppedEntry = stackState.popEntry(id: id) else { return }
-        resetIdleReminderIfCollecting()
-
-        let rollback = PasteDeliveryRollback(
-            entriesToRestore: [poppedEntry],
-            wasFinalPaste: stackState.isEmpty,
-            wasCollectingCopies: wasCollecting,
-            previousForcePlainText: previousForcePlainText,
-            previousOrder: previousOrder,
-            previousUndoSlot: previousUndoSlot
+        let commit = PendingPasteCommit(
+            kind: .single(
+                entryID: entry.id,
+                item: entry.payload,
+                pastedAsRecognizedText: pastedAsRecognizedText,
+                recordInHistory: !entry.isEphemeral,
+                expectedChangeCount: expectedChangeCount
+            ),
+            generation: pasteDeliveryGeneration
         )
 
-        isPasteDeliveryInFlight = true
-        finishMutationAfterPaste()
         deliverSyntheticPaste(
             item: entry.payload,
             asPlainText: pastedAsText,
             triggeredByChordedShortcut: false,
             expectedTargetPID: resolvedTargetPID,
             expectedPasteboardChangeCount: expectedChangeCount,
-            rollback: rollback
+            commit: commit
         )
     }
 
@@ -240,42 +279,35 @@ extension PasteQueueService {
         }
         let joined = parts.joined(separator: "\n")
         let anyEphemeral = allEntries.contains(where: \.isEphemeral)
+        let items = allEntries.map(\.payload)
 
         guard ClipboardService.shared.pasteJoinedPlainText(
             joined,
-            items: allEntries.map(\.payload),
-            recordInHistory: !anyEphemeral
+            items: items,
+            recordInHistory: !anyEphemeral,
+            deferBookkeeping: true
         ) else {
             NSSound.beep()
             return
         }
 
         let expectedChangeCount = ClipboardService.shared.lastPastedChangeCount
-        let rollback = PasteDeliveryRollback(
-            entriesToRestore: allEntries,
-            wasFinalPaste: true,
-            wasCollectingCopies: isCollectingCopies,
-            previousForcePlainText: forcePlainText,
-            previousOrder: stackState.order,
-            previousUndoSlot: stackState.lastPoppedForUndo
+        let commit = PendingPasteCommit(
+            kind: .pasteAll(
+                entryIDs: allEntries.map(\.id),
+                items: items,
+                recordInHistory: !anyEphemeral
+            ),
+            generation: pasteDeliveryGeneration
         )
 
-        clearIdleReminderToastIfNeeded()
-        lastArrivalEntryID = nil
-        lastArrivalWasUndo = false
-        lastListPinAlignment = .bottom
-        lastRemovedViaDiscard = false
-        stackState.clear()
-
-        isPasteDeliveryInFlight = true
-        completeSessionAfterFinalPaste()
         deliverSyntheticPaste(
             item: nil,
             asPlainText: true,
             triggeredByChordedShortcut: false,
             expectedTargetPID: resolvedTargetPID,
             expectedPasteboardChangeCount: expectedChangeCount,
-            rollback: rollback
+            commit: commit
         )
     }
 
@@ -287,6 +319,17 @@ extension PasteQueueService {
         #endif
     }
 
+    static func hasPlainTextRepresentation(for item: ClipboardItem) -> Bool {
+        guard !item.isUnsupported else { return false }
+        if item.itemType == .image || item.isFileURLImage {
+            return item.ocrTextForImage != nil
+        }
+        if item.itemType == .file {
+            return item.filePaths?.isEmpty == false
+        }
+        return true
+    }
+
     private static func resolvedPastedAsText(for item: ClipboardItem, forcePlainText: Bool) -> Bool {
         guard forcePlainText else { return false }
         if item.itemType == .image || item.isFileURLImage {
@@ -296,6 +339,42 @@ extension PasteQueueService {
     }
 
     // MARK: - Post-Paste State Finalization
+
+    private func commitInFlightPaste(generation: UInt64) {
+        guard pasteDeliveryGeneration == generation,
+              let commit = inFlightPasteCommit,
+              commit.generation == generation else { return }
+        inFlightPasteCommit = nil
+
+        clearIdleReminderToastIfNeeded()
+        lastArrivalEntryID = nil
+        lastArrivalWasUndo = false
+        lastListPinAlignment = .bottom
+        lastRemovedViaDiscard = false
+
+        switch commit.kind {
+        case .single(let entryID, let item, let pastedAsRecognizedText, let recordInHistory, let expectedChangeCount):
+            _ = stackState.popEntry(id: entryID)
+            resetIdleReminderIfCollecting()
+            ClipboardService.shared.commitQueuedPasteBookkeeping(
+                for: item,
+                pastedAsRecognizedText: pastedAsRecognizedText,
+                recordInHistory: recordInHistory,
+                expectedChangeCount: expectedChangeCount
+            )
+            finishMutationAfterPaste()
+
+        case .pasteAll(let entryIDs, let items, let recordInHistory):
+            let idSet = Set(entryIDs)
+            _ = stackState.removeEntries { idSet.contains($0.id) }
+            resetIdleReminderIfCollecting()
+            ClipboardService.shared.commitQueuedPasteAllBookkeeping(
+                for: items,
+                recordInHistory: recordInHistory
+            )
+            finishMutationAfterPaste()
+        }
+    }
 
     private func finishMutationAfterPaste() {
         if stackState.isEmpty {
@@ -309,7 +388,7 @@ extension PasteQueueService {
     }
 
     /// Synchronously disarms taps & purges ephemeral RAM at `t = 0ms` on the final paste, then shows `"Done"`.
-    /// Lifecycle observers remain armed while `isPasteDeliveryInFlight == true` so lock/sleep aborts the delayed keystroke.
+    /// Lifecycle observers remain armed while `isPasteDeliveryInFlight == true` so lock/sleep aborts the settle window.
     func completeSessionAfterFinalPaste() {
         let wasCollecting = isCollectingCopies
         cancelIdleReminder()
@@ -368,11 +447,14 @@ extension PasteQueueService {
         triggeredByChordedShortcut: Bool,
         expectedTargetPID: pid_t?,
         expectedPasteboardChangeCount: Int?,
-        rollback: PasteDeliveryRollback
+        commit: PendingPasteCommit
     ) {
         isPasteDeliveryInFlight = true
-        inFlightPasteRollback = rollback
-        let generation = pasteDeliveryGeneration
+        inFlightPasteCommit = commit
+        reconcilePasteStackLifecycleObservers()
+        reconcileGlobalEventTap()
+
+        let generation = commit.generation
         let targetApp = expectedTargetPID.flatMap { NSRunningApplication(processIdentifier: $0) }
             ?? NSWorkspace.shared.frontmostApplication
         let shortcut = ClipboardService.shared.resolvedSimulatedPasteShortcut(
@@ -387,27 +469,29 @@ extension PasteQueueService {
             expectedTargetPID: expectedTargetPID,
             expectedPasteboardChangeCount: expectedPasteboardChangeCount,
             prePostDelay: prePostDelay,
-            generation: generation
+            generation: generation,
+            onDispatched: { [weak self] in
+                self?.commitInFlightPaste(generation: generation)
+            }
         ) { [weak self] outcome in
             guard let self, self.pasteDeliveryGeneration == generation else { return }
-            let activeRollback = self.inFlightPasteRollback
-            self.inFlightPasteRollback = nil
+            self.inFlightPasteCommit = nil
             self.inFlightPasteWorkItem = nil
             self.isPasteDeliveryInFlight = false
 
             switch outcome {
             case .delivered:
                 self.reconcilePasteStackLifecycleObservers()
+                self.reconcileGlobalEventTap()
                 self.drainNextPendingPasteRequest()
             case .aborted(let shouldBeep):
-                if let activeRollback {
-                    self.restoreFailedPaste(activeRollback, beep: shouldBeep)
-                } else {
-                    self.reconcilePasteStackLifecycleObservers()
-                    if shouldBeep {
-                        NSSound.beep()
-                    }
+                self.pendingPasteRequests.removeAll()
+                self.reconcilePasteStackLifecycleObservers()
+                self.reconcileGlobalEventTap()
+                if shouldBeep {
+                    NSSound.beep()
                 }
+                log.warn("Aborted synthetic paste delivery before dispatch; kept Paste Stack intact")
             }
         }
     }
@@ -446,55 +530,18 @@ extension PasteQueueService {
         }
     }
 
-    private func restoreFailedPaste(_ rollback: PasteDeliveryRollback, beep: Bool) {
-        pendingPasteRequests.removeAll()
-
-        guard isQueueMode || rollback.wasFinalPaste else {
-            reconcilePasteStackLifecycleObservers()
-            if beep {
-                NSSound.beep()
-            }
-            return
-        }
-
-        cancelDoneConfirmationIfNeeded()
-        if rollback.wasFinalPaste {
-            isQueueMode = true
-            forcePlainText = rollback.previousForcePlainText
-            stackState.setOrder(rollback.previousOrder)
-        }
-
-        stackState.restoreToFront(
-            rollback.entriesToRestore,
-            previousUndoSlot: rollback.previousUndoSlot
-        )
-
-        if rollback.wasFinalPaste && rollback.wasCollectingCopies && !isCollectingCopies {
-            isCollectingCopies = true
-            activatePasteStackCollection()
-        } else {
-            reconcilePasteStackLifecycleObservers()
-            reconcileGlobalEventTap()
-        }
-
-        PasteQueueHUDController.shared.show()
-        notifyPasteStackStateChanged()
-        if beep {
-            NSSound.beep()
-        }
-        log.warn("Aborted synthetic paste delivery; restored \(rollback.entriesToRestore.count) item(s) to Paste Stack")
-    }
-
     private func simulatePaste(
         shortcut: ClipboardService.SimulatedPasteShortcut,
         expectedTargetPID: pid_t?,
         expectedPasteboardChangeCount: Int?,
         prePostDelay: TimeInterval,
         generation: UInt64,
+        onDispatched: @escaping @MainActor () -> Void,
         completion: @escaping @MainActor (PasteDeliveryOutcome) -> Void
     ) {
         #if DEBUG
         if MemOptIsolation.isActive {
+            onDispatched()
             completion(.delivered)
             return
         }
@@ -507,6 +554,7 @@ extension PasteQueueService {
                 expectedTargetPID: expectedTargetPID,
                 expectedPasteboardChangeCount: expectedPasteboardChangeCount,
                 generation: generation,
+                onDispatched: onDispatched,
                 completion: completion
             )
             return
@@ -541,6 +589,7 @@ extension PasteQueueService {
                     expectedTargetPID: expectedTargetPID,
                     expectedPasteboardChangeCount: expectedPasteboardChangeCount,
                     generation: generation,
+                    onDispatched: onDispatched,
                     completion: completion
                 )
                 return
@@ -551,6 +600,7 @@ extension PasteQueueService {
             DeckSyntheticKeyboardEvent.mark(keyDown)
             DeckSyntheticKeyboardEvent.mark(keyUp)
             keyDown.post(tap: .cghidEventTap)
+            onDispatched()
 
             // Always pair keyDown with keyUp; only the post-keyUp settle timer is cancellable.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
@@ -574,6 +624,7 @@ extension PasteQueueService {
         expectedTargetPID: pid_t?,
         expectedPasteboardChangeCount: Int?,
         generation: UInt64,
+        onDispatched: @escaping @MainActor () -> Void,
         completion: @escaping @MainActor (PasteDeliveryOutcome) -> Void
     ) {
         if let expectedTargetPID,
@@ -595,9 +646,12 @@ extension PasteQueueService {
             return
         }
 
+        hasPendingAppleScriptSettle = true
+        onDispatched()
+
         let settleWork = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.appleScriptPasteInFlightCount = max(0, self.appleScriptPasteInFlightCount - 1)
+            self.releasePendingAppleScriptSettleIfNeeded()
             guard self.pasteDeliveryGeneration == generation else { return }
             self.inFlightPasteWorkItem = nil
             completion(.delivered)

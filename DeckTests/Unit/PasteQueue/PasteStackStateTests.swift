@@ -383,26 +383,43 @@ struct PasteStackStateTests {
         #expect(stack.lastCapturedEntryID == nil)
     }
 
-    @Test("restoreToFront puts aborted paste entries back at Row #1 and preserves prior undo slot")
-    func restoreToFrontRollback() {
+    @Test("Sliding coalescing window measures from the latest identical copy without changing capturedAt")
+    func slidingCoalescingWindow() {
         var stack = PasteStackState<String>(order: .oldestFirst)
-        stack.enqueue(payload: "A", contentFingerprint: "A", now: 1.0)
-        stack.enqueue(payload: "B", contentFingerprint: "B", now: 2.0)
-        stack.enqueue(payload: "C", contentFingerprint: "C", now: 3.0)
-
-        let poppedA = stack.popNext()
-        #expect(stack.lastPoppedForUndo?.payload == "A")
-
-        let priorUndo = stack.lastPoppedForUndo
-        guard let poppedB = stack.popNext() else {
-            Issue.record("Expected B pop")
+        guard case .inserted(let id1) = stack.enqueue(payload: "USD", contentFingerprint: "usd", now: 0.0) else {
+            Issue.record("Expected initial insert")
             return
         }
-        #expect(stack.entries.map(\.payload) == ["C"])
-        #expect(stack.lastPoppedForUndo?.payload == "B")
+        #expect(stack.entries.first?.capturedAt == 0.0)
+        #expect(stack.lastCapturedAt == 0.0)
 
-        stack.restoreToFront([poppedB], previousUndoSlot: priorUndo)
-        #expect(stack.entries.map(\.payload) == ["B", "C"])
-        #expect(stack.lastPoppedForUndo?.id == poppedA?.id)
+        // Rapid repeats at 0.6s and 1.2s are each <=1.0s after the previous identical copy, so all coalesce.
+        #expect(stack.enqueue(payload: "USD", contentFingerprint: "usd", now: 0.6) == .coalesced(existingID: id1))
+        #expect(stack.lastCapturedAt == 0.6)
+        #expect(stack.enqueue(payload: "USD", contentFingerprint: "usd", now: 1.2) == .coalesced(existingID: id1))
+        #expect(stack.count == 1)
+        #expect(stack.entries.first?.id == id1)
+        #expect(stack.entries.first?.capturedAt == 0.0)
+        #expect(stack.lastCapturedAt == 1.2)
+
+        // Past 1.0s from the last coalesced copy (1.2 -> 2.3), a repeat becomes a distinct entry.
+        guard case .inserted(let id2) = stack.enqueue(payload: "USD", contentFingerprint: "usd", now: 2.3) else {
+            Issue.record("Expected insert past sliding window")
+            return
+        }
+        #expect(id2 != id1)
+        #expect(stack.count == 2)
+
+        // A distinct copy in between breaks coalescing even within 1.0s.
+        guard case .inserted = stack.enqueue(payload: "EUR", contentFingerprint: "eur", now: 2.5) else {
+            Issue.record("Expected distinct EUR insert")
+            return
+        }
+        guard case .inserted(let id3) = stack.enqueue(payload: "USD", contentFingerprint: "usd", now: 2.7) else {
+            Issue.record("Expected non-adjacent USD insert after EUR")
+            return
+        }
+        #expect(id3 != id2)
+        #expect(stack.count == 4)
     }
 }

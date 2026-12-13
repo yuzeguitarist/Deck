@@ -215,7 +215,12 @@ extension ClipboardService {
     }
     
     @discardableResult
-    func paste(_ item: ClipboardItem, asPlainText: Bool = false, recordInHistory: Bool = true) -> Bool {
+    func paste(
+        _ item: ClipboardItem,
+        asPlainText: Bool = false,
+        recordInHistory: Bool = true,
+        deferBookkeeping: Bool = false
+    ) -> Bool {
         // Never paste only the head of a long text whose full version could not be read.
         guard item.isSearchTextComplete else {
             log.error("Paste cancelled: the item's full text could not be loaded")
@@ -344,7 +349,7 @@ extension ClipboardService {
 
             case .file:
                 if let filePaths = item.filePaths, !filePaths.isEmpty {
-                    if asPlainText {
+                    if asPlainText && !item.isFileURLImage {
                         let plainPaths = filePaths.map { normalizeFilePath($0) }.joined(separator: "\n")
                         didWrite = writeText(plainPaths)
                     } else {
@@ -355,10 +360,11 @@ extension ClipboardService {
         }
 
         if didWrite, let writeRevision, markPasteboardWrite(startedAt: writeRevision, transient: !recordInHistory) {
-            if recordInHistory {
+            lastPastedChangeCount = writeRevision
+            changeCount = writeRevision
+            if recordInHistory && !deferBookkeeping {
                 lastPastedItem = item
                 lastPastedAsText = recognizedText != nil
-                lastPastedChangeCount = writeRevision
                 // Only record paste timestamp/recency after the pasteboard write succeeded (CL-01).
                 DeckDataStore.shared.recordPaste(item)
                 if item.isTemporary && item.tagId != DeckTag.importantTagId {
@@ -367,11 +373,9 @@ extension ClipboardService {
                     }
                 }
             } else {
-                // Zero-leak ephemeral replay: never retain the item, never touch recentItemsCache or SQLite.
+                // Zero-leak ephemeral replay or deferred queued staging: do not retain item or delete temporary clips yet.
                 lastPastedItem = nil
                 lastPastedAsText = false
-                lastPastedChangeCount = writeRevision
-                changeCount = writeRevision
             }
         } else {
             lastPastedItem = nil
@@ -399,7 +403,12 @@ extension ClipboardService {
 
     /// Writes newline-joined plain text for Paste Stack's "Paste All", honoring ephemeral privacy boundaries.
     @discardableResult
-    func pasteJoinedPlainText(_ text: String, items: [ClipboardItem], recordInHistory: Bool) -> Bool {
+    func pasteJoinedPlainText(
+        _ text: String,
+        items: [ClipboardItem],
+        recordInHistory: Bool,
+        deferBookkeeping: Bool = false
+    ) -> Bool {
         guard items.allSatisfy(\.isSearchTextComplete) else {
             log.error("Paste All cancelled: the full text of an item could not be loaded")
             NSSound.beep()
@@ -420,23 +429,56 @@ extension ClipboardService {
         lastPastedChangeCount = writeRevision
         changeCount = writeRevision
 
-        if recordInHistory {
-            items.forEach(DeckDataStore.shared.recordPaste)
-            let temporary = items.filter { $0.isTemporary && $0.tagId != DeckTag.importantTagId }
-            if !temporary.isEmpty {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    temporary.forEach { DeckDataStore.shared.deleteItem($0) }
-                }
-            }
+        if recordInHistory && !deferBookkeeping {
+            commitQueuedPasteAllBookkeeping(for: items, recordInHistory: true)
         }
         return true
+    }
+
+    /// Commits recency and temporary-clip deletion for a deferred single-item queued paste once delivery dispatches.
+    func commitQueuedPasteBookkeeping(
+        for item: ClipboardItem,
+        pastedAsRecognizedText: Bool,
+        recordInHistory: Bool,
+        expectedChangeCount: Int?
+    ) {
+        guard recordInHistory else { return }
+        if let expectedChangeCount, pasteboard.changeCount == expectedChangeCount {
+            lastPastedItem = item
+            lastPastedAsText = pastedAsRecognizedText
+        }
+        DeckDataStore.shared.recordPaste(item)
+        if item.isTemporary && item.tagId != DeckTag.importantTagId {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                DeckDataStore.shared.deleteItem(item)
+            }
+        }
+    }
+
+    /// Commits recency and temporary-clip deletion for a deferred Paste All once delivery dispatches.
+    func commitQueuedPasteAllBookkeeping(for items: [ClipboardItem], recordInHistory: Bool) {
+        guard recordInHistory else { return }
+        items.forEach(DeckDataStore.shared.recordPaste)
+        let temporary = items.filter { $0.isTemporary && $0.tagId != DeckTag.importantTagId }
+        if !temporary.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                temporary.forEach { DeckDataStore.shared.deleteItem($0) }
+            }
+        }
     }
 
     /// Splits items where an app has to take them separately: texts, files with images, and content that only its own
     /// app can read. Neighbors of one kind stay together.
     func groupsForPaste(_ items: [ClipboardItem], asPlainText: Bool) -> [[ClipboardItem]] {
         func holdsFiles(_ item: ClipboardItem) -> Bool {
-            guard item.itemType == .image || item.itemType == .file else { return false }
+            if item.itemType == .file {
+                guard !item.isFileURLImage else {
+                    return !asPlainText || item.ocrTextForImage == nil
+                }
+                guard let filePaths = item.filePaths, !filePaths.isEmpty else { return true }
+                return !asPlainText
+            }
+            guard item.itemType == .image else { return false }
             return !asPlainText || item.ocrTextForImage == nil
         }
         return items.reduce(into: []) { groups, item in
@@ -449,7 +491,7 @@ extension ClipboardService {
     }
 
     /// Writes several items at once: their texts as one, a line break between them, and their files and images
-    /// as files. As plain text, an image is its recognized text.
+    /// as files. As plain text, an image is its recognized text and non-image files become newline-joined paths.
     func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
         if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
         guard items.allSatisfy(\.isSearchTextComplete) else {
@@ -465,6 +507,9 @@ extension ClipboardService {
             let part: NSAttributedString
             if asPlainText, let recognized = item.ocrTextForImage {
                 part = NSAttributedString(string: recognized)
+            } else if asPlainText, item.itemType == .file, !item.isFileURLImage,
+                      let filePaths = item.filePaths, !filePaths.isEmpty {
+                part = NSAttributedString(string: filePaths.map { normalizeFilePath($0) }.joined(separator: "\n"))
             } else if item.itemType == .image || item.itemType == .file {
                 files += item.filesForPaste()
                 continue

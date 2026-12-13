@@ -53,6 +53,12 @@ final class PasteQueueService: @unchecked Sendable {
         case pasteAll
     }
 
+    enum QueueAdditionOutcome: Equatable {
+        case inserted
+        case alreadyPresent
+        case full
+    }
+
     struct PendingPasteRequest {
         let target: PendingPasteTarget
         let asPlainTextOverride: Bool?
@@ -118,17 +124,20 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     var hasPendingPasteAll: Bool {
-        pendingPasteRequests.contains {
+        if case .pasteAll = inFlightPasteCommit?.kind {
+            return true
+        }
+        return pendingPasteRequests.contains {
             if case .pasteAll = $0.target { return true }
             return false
         }
     }
 
-    /// True when at least one entry remains unclaimed by queued/dispatched pastes and no Paste All is queued.
+    /// True when at least one entry remains unclaimed by queued/dispatched/in-flight pastes and no Paste All is queued.
     var hasUnclaimedEntriesForPaste: Bool {
         PasteStackState<ClipboardItem>.canInterceptCommandV(
             entryCount: stackState.count,
-            pendingNextCount: pendingSinglePasteRequestCount + dispatchedNextPasteCount,
+            pendingNextCount: (inFlightPasteCommit?.claimedCount ?? 0) + pendingSinglePasteRequestCount + dispatchedNextPasteCount,
             hasPendingPasteAll: hasPendingPasteAll
         )
     }
@@ -176,8 +185,10 @@ final class PasteQueueService: @unchecked Sendable {
     @ObservationIgnored var pasteSessionGeneration: UInt64 = 0
     @ObservationIgnored var dispatchedNextPasteCount: Int = 0
     @ObservationIgnored var inFlightPasteWorkItem: DispatchWorkItem?
-    @ObservationIgnored var inFlightPasteRollback: PasteDeliveryRollback?
+    @ObservationIgnored var inFlightPasteCommit: PendingPasteCommit?
+    @ObservationIgnored var hasPendingAppleScriptSettle = false
     @ObservationIgnored var appleScriptPasteInFlightCount: Int = 0
+    @ObservationIgnored var consumedPhysicalPasteKey: (keyCode: UInt16, modifiers: NSEvent.ModifierFlags)?
     @ObservationIgnored var copyTriggerGeneration: UInt64 = 0
     @ObservationIgnored var copySelectionTask: Task<Void, Never>?
     @ObservationIgnored var hasLoggedKeyDownTapCreationFailure = false
@@ -349,6 +360,10 @@ final class PasteQueueService: @unchecked Sendable {
         }
 
         cancelDoneConfirmationIfNeeded()
+        cancelInFlightPasteWorkItem()
+        pasteDeliveryGeneration &+= 1
+        isPasteDeliveryInFlight = false
+        pendingPasteRequests.removeAll()
         isQueueMode = true
         isCollectingCopies = false
         forcePlainText = false
@@ -406,9 +421,14 @@ final class PasteQueueService: @unchecked Sendable {
 
     @discardableResult
     func addToQueue(_ item: ClipboardItem) -> Bool {
-        guard isQueueMode else { return false }
+        addToQueueWithOutcome(item) != .full
+    }
+
+    @discardableResult
+    func addToQueueWithOutcome(_ item: ClipboardItem) -> QueueAdditionOutcome {
+        guard isQueueMode else { return .full }
         cancelDoneConfirmationIfNeeded()
-        guard !stackState.entries.contains(where: { $0.payload.uniqueId == item.uniqueId }) else { return true }
+        guard !stackState.entries.contains(where: { $0.payload.uniqueId == item.uniqueId }) else { return .alreadyPresent }
 
         clearIdleReminderToastIfNeeded()
         lastListPinAlignment = (order == .oldestFirst) ? .top : .bottom
@@ -432,24 +452,25 @@ final class PasteQueueService: @unchecked Sendable {
             log.debug("Added item to paste queue (total: \(stackState.count))")
             PasteQueueHUDController.shared.show()
             notifyPasteStackStateChanged()
-            return true
+            return .inserted
         case .coalesced(let existingID):
             coalescePulseEntryID = existingID
             coalescePulseEpoch &+= 1
             PasteQueueHUDController.shared.update()
-            return true
+            return .alreadyPresent
         case .full(let limit):
             showFooterToast(.stackFull(limit))
             if DeckUserDefaults.soundEnabled {
                 NSSound.beep()
             }
-            return false
+            return .full
         }
     }
 
     func removeFromQueue(_ item: ClipboardItem) {
         // Remove the same matching entry that queuePosition shows in the history panel.
         guard let removed = stackState.removeFirstEntry(where: { $0.payload.uniqueId == item.uniqueId }) else { return }
+        let cancelledInFlight = cancelInFlightPasteIfReferencing(entryID: removed.id)
         prunePendingPasteRequests(removedEntryID: removed.id)
 
         clearIdleReminderToastIfNeeded()
@@ -471,12 +492,16 @@ final class PasteQueueService: @unchecked Sendable {
             PasteQueueHUDController.shared.update()
         }
         notifyPasteStackStateChanged()
+        if cancelledInFlight {
+            drainNextPendingPasteRequest()
+        }
     }
 
     func removeEntry(id: UUID) {
         lastListPinAlignment = .bottom
         lastRemovedViaDiscard = true
         guard let removed = stackState.removeEntry(id: id) else { return }
+        let cancelledInFlight = cancelInFlightPasteIfReferencing(entryID: removed.id)
         prunePendingPasteRequests(removedEntryID: removed.id)
 
         clearIdleReminderToastIfNeeded()
@@ -496,9 +521,13 @@ final class PasteQueueService: @unchecked Sendable {
             PasteQueueHUDController.shared.update()
         }
         notifyPasteStackStateChanged()
+        if cancelledInFlight {
+            drainNextPendingPasteRequest()
+        }
     }
 
     func clearQueue(keepCollectingOpen: Bool = false) {
+        let hadEphemeralContent = hasEphemeralContent
         cancelDoneConfirmationIfNeeded()
         cancelFooterToastTimer()
         cancelCopySelectionTask()
@@ -522,13 +551,14 @@ final class PasteQueueService: @unchecked Sendable {
             resetIdleReminderIfCollecting()
             PasteQueueHUDController.shared.show()
         } else {
-            PasteQueueHUDController.shared.hide(style: .earlyManual)
+            let dismissStyle: PasteQueueHUDDismissalStyle = hadEphemeralContent ? .immediate : .earlyManual
+            PasteQueueHUDController.shared.hide(style: dismissStyle)
         }
         notifyPasteStackStateChanged()
     }
 
     func undoLastPaste() {
-        guard stackState.canUndoLastPop else { return }
+        guard !isPasteDeliveryInFlight, stackState.canUndoLastPop else { return }
         clearIdleReminderToastIfNeeded()
         lastListPinAlignment = .bottom
         lastRemovedViaDiscard = false
@@ -554,7 +584,9 @@ final class PasteQueueService: @unchecked Sendable {
     func toggleOrder() {
         clearIdleReminderToastIfNeeded()
         stackState.toggleOrder()
-        DeckUserDefaults.pasteStackOrder = stackState.order
+        if isCollectingCopies {
+            DeckUserDefaults.pasteStackOrder = stackState.order
+        }
         resetIdleReminderIfCollecting()
         PasteQueueHUDController.shared.update()
     }
@@ -563,7 +595,9 @@ final class PasteQueueService: @unchecked Sendable {
         guard newOrder != stackState.order else { return }
         clearIdleReminderToastIfNeeded()
         stackState.setOrder(newOrder)
-        DeckUserDefaults.pasteStackOrder = stackState.order
+        if isCollectingCopies {
+            DeckUserDefaults.pasteStackOrder = stackState.order
+        }
         resetIdleReminderIfCollecting()
         PasteQueueHUDController.shared.update()
     }
@@ -637,7 +671,8 @@ final class PasteQueueService: @unchecked Sendable {
                 return false
             }
         }
-        var excessNext = pendingNextRequestCount - stackState.count
+        let availableForPendingNext = max(0, stackState.count - (inFlightPasteCommit?.claimedCount ?? 0))
+        var excessNext = pendingNextRequestCount - availableForPendingNext
         if excessNext > 0 {
             for index in pendingPasteRequests.indices.reversed() where excessNext > 0 {
                 if case .next = pendingPasteRequests[index].target {

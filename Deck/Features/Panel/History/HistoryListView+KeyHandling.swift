@@ -241,7 +241,14 @@ extension HistoryListView {
                     }
                 }
                 if !admittedIDs.isEmpty {
-                    vm.markedItemIDs.removeAll { admittedIDs.contains($0) }
+                    let remaining = vm.markedItemIDs.filter { !admittedIDs.contains($0) }
+                    if remaining.isEmpty {
+                        clearMarks()
+                    } else {
+                        vm.markedItemIDs = remaining
+                        interaction.markAnchor = remaining.last
+                        interaction.marksBeforeAnchor = Array(remaining.dropLast())
+                    }
                 }
             } else {
                 clearMarks()

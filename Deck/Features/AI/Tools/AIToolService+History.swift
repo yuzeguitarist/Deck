@@ -107,13 +107,57 @@ extension AIToolService {
         guard await mayRun(call, risk: .changes) else { return denied(call) }
         let queue = PasteQueueService.shared
         if !queue.isQueueMode { queue.toggleQueueMode() }
-        let queuedCount = items.reduce(0) { count, item in
-            count + (queue.addToQueue(item) ? 1 : 0)
+
+        let existingUniqueIDs = Set(queue.entries.map(\.payload.uniqueId))
+        var seenUniqueIDs = existingUniqueIDs
+        var alreadyPresentCount = 0
+        var newItems: [ClipboardItem] = []
+        newItems.reserveCapacity(items.count)
+        for item in items {
+            if seenUniqueIDs.contains(item.uniqueId) {
+                alreadyPresentCount += 1
+            } else {
+                seenUniqueIDs.insert(item.uniqueId)
+                newItems.append(item)
+            }
         }
-        guard queuedCount > 0 else {
+
+        let remainingCapacity = max(0, PasteStackState<ClipboardItem>.defaultCapacity - queue.entries.count)
+        let admittedNew = Array(newItems.prefix(remainingCapacity))
+        var rejectedCount = max(0, newItems.count - admittedNew.count)
+        // Preserve requested paste order for the admitted subset when prepending into a Newest First stack.
+        let orderedToInsert = queue.order == .newestFirst ? Array(admittedNew.reversed()) : admittedNew
+
+        var insertedCount = 0
+        for item in orderedToInsert {
+            switch queue.addToQueueWithOutcome(item) {
+            case .inserted:
+                insertedCount += 1
+            case .alreadyPresent:
+                alreadyPresentCount += 1
+            case .full:
+                rejectedCount += 1
+            }
+        }
+
+        if insertedCount == 0 && rejectedCount > 0 {
             return failed(call, "The paste queue is full (maximum \(PasteStackState<ClipboardItem>.defaultCapacity) items).")
         }
-        return succeeded(call, ["queued": .number(Double(queuedCount)), "note": .string("The person pastes them one after another with the queue's shortcut.")])
+        var payload: [String: AIJSONValue] = [
+            "queued": .number(Double(insertedCount)),
+            "note": .string(
+                insertedCount > 0
+                    ? "The person pastes them one after another with the queue's shortcut."
+                    : "The requested clips are already in the paste queue."
+            )
+        ]
+        if alreadyPresentCount > 0 {
+            payload["already_queued"] = .number(Double(alreadyPresentCount))
+        }
+        if rejectedCount > 0 {
+            payload["skipped_capacity"] = .number(Double(rejectedCount))
+        }
+        return succeeded(call, payload)
     }
 
     func executeStatistics(_ call: AIToolCall) async -> AIToolExecutionResult {

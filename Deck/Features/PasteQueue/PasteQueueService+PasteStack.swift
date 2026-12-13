@@ -18,10 +18,18 @@ extension PasteQueueService {
 
         let frontmost = NSWorkspace.shared.frontmostApplication
         let wasAlreadyQueueMode = isQueueMode
+        if !wasAlreadyQueueMode {
+            cancelInFlightPasteWorkItem()
+            pasteDeliveryGeneration &+= 1
+            isPasteDeliveryInFlight = false
+            pendingPasteRequests.removeAll()
+        }
         isQueueMode = true
         isCollectingCopies = true
         if !wasAlreadyQueueMode {
             forcePlainText = false
+        }
+        if !wasAlreadyQueueMode || stackState.isEmpty {
             stackState.setOrder(DeckUserDefaults.pasteStackOrder)
         }
         footerToast = nil
@@ -70,10 +78,18 @@ extension PasteQueueService {
         cancelDoneConfirmationIfNeeded()
 
         let wasAlreadyQueueMode = isQueueMode
+        if !wasAlreadyQueueMode {
+            cancelInFlightPasteWorkItem()
+            pasteDeliveryGeneration &+= 1
+            isPasteDeliveryInFlight = false
+            pendingPasteRequests.removeAll()
+        }
         isQueueMode = true
         isCollectingCopies = true
         if !wasAlreadyQueueMode {
             forcePlainText = false
+        }
+        if !wasAlreadyQueueMode || stackState.isEmpty {
             stackState.setOrder(DeckUserDefaults.pasteStackOrder)
         }
         footerToast = nil
@@ -94,9 +110,15 @@ extension PasteQueueService {
             _ = cancelTypingPasteIfActive(reason: .deckHotKey)
             cancelDoneConfirmationIfNeeded()
             let wasAlreadyQueueMode = isQueueMode
+            if !wasAlreadyQueueMode {
+                cancelInFlightPasteWorkItem()
+                pasteDeliveryGeneration &+= 1
+                isPasteDeliveryInFlight = false
+                pendingPasteRequests.removeAll()
+            }
             isQueueMode = true
             isCollectingCopies = true
-            if !wasAlreadyQueueMode {
+            if !wasAlreadyQueueMode || stackState.isEmpty {
                 stackState.setOrder(DeckUserDefaults.pasteStackOrder)
             }
             footerToast = nil

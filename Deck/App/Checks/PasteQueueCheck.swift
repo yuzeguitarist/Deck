@@ -19,7 +19,7 @@ enum PasteQueueCheck {
         var description: String
     }
 
-    private static let queue = PasteQueueService.shared
+    static let queue = PasteQueueService.shared
     private static var problems: [String] = []
 
     static func run(output: String) async throws {
@@ -50,7 +50,7 @@ enum PasteQueueCheck {
         guard problems.isEmpty else { throw Failure(description: "\(problems.count) problems") }
     }
 
-    private static func expect(_ condition: Bool, _ problem: String) {
+    static func expect(_ condition: Bool, _ problem: String) {
         if !condition { problems.append(problem) }
     }
 
@@ -60,7 +60,7 @@ enum PasteQueueCheck {
         window.ignoresMouseEvents = true
     }
 
-    private static func settle() async throws {
+    static func settle() async throws {
         try await Task.sleep(for: .milliseconds(250))
     }
 
@@ -421,6 +421,7 @@ enum PasteQueueCheck {
         )
         DeckUserDefaults.pasteQueueHUDPosition = baseAnchor
         DeckUserDefaults.pasteStackInterceptsCommandV = true
+        DeckUserDefaults.pasteStackOrder = .oldestFirst
         queue.setOrder(.oldestFirst)
         DeckUserDefaults.queuePasteShortcut = KeyboardShortcut(
             modifiersRawValue: NSEvent.ModifierFlags([.control, .command]).rawValue,
@@ -458,7 +459,15 @@ enum PasteQueueCheck {
         let anchoredOrigin = capsule.frame.origin
         try await pictureBothAppearances(capsule, "hud-ready", folder)
 
-        // 1d. Production ClipboardService capture path ingests a fresh post-open copy (CR-m17)
+        // 1d. Production ClipboardService capture path ingests a fresh post-open copy (CR-m17 / CR-R2-m1)
+        let savedIgnoredApps = DeckUserDefaults.ignoredApps
+        let savedSmartWindowTitle = DeckUserDefaults.smartWindowTitleDetection
+        DeckUserDefaults.ignoredApps = []
+        DeckUserDefaults.smartWindowTitleDetection = false
+        defer {
+            DeckUserDefaults.ignoredApps = savedIgnoredApps
+            DeckUserDefaults.smartWindowTitleDetection = savedSmartWindowTitle
+        }
         let liveCapturedText = "Live captured first clip \(UUID().uuidString)"
         preOpenPasteboard.clearContents()
         preOpenPasteboard.setString(liveCapturedText, forType: .string)
@@ -703,9 +712,12 @@ enum PasteQueueCheck {
 
         queue.closeQueue(style: .immediate)
         try await settle()
+
+        // 9. Round-2 regression checks in PasteQueueCheck+Regressions.swift
+        try await pasteStackRoundTwoRegressions(layoutVKeyCode: layoutVKeyCode)
     }
 
-    private static func sendKeyEvent(code: Int, flags: CGEventFlags, isAutorepeat: Bool) -> Bool {
+    static func sendKeyEvent(code: Int, flags: CGEventFlags, isAutorepeat: Bool) -> Bool {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
               let proxy = CGEventTapProxy(bitPattern: 1) else { return false }
         event.flags = flags
@@ -720,7 +732,7 @@ enum PasteQueueCheck {
         return passed == nil
     }
 
-    private static func makeTextItem(_ text: String) -> ClipboardItem {
+    static func makeTextItem(_ text: String) -> ClipboardItem {
         ClipboardItem(
             pasteboardType: .string,
             data: Data(text.utf8),
@@ -798,7 +810,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeFileItem(_ path: String) -> ClipboardItem {
+    static func makeFileItem(_ path: String) -> ClipboardItem {
         let data = Data(path.utf8)
         return ClipboardItem(
             pasteboardType: .fileURL,
@@ -813,7 +825,7 @@ enum PasteQueueCheck {
         )
     }
 
-    private static func makeImageItem() -> ClipboardItem {
+    static func makeImageItem() -> ClipboardItem {
         let width = 160
         let height = 120
         let rep = NSBitmapImageRep(
