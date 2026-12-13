@@ -87,6 +87,7 @@ extension PasteQueueService {
         triggeredByChordedShortcut: Bool = false,
         expectedTargetPID: pid_t? = nil
     ) {
+        guard !hasPendingPasteAll else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             pendingPasteRequests.append(
@@ -112,13 +113,13 @@ extension PasteQueueService {
         if Self.shouldEnforceRecipientFocusCheck,
            let expectedTargetPID,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedTargetPID {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             return
         }
 
         let effectivePlainText = asPlainTextOverride ?? forcePlainText
         if effectivePlainText && !Self.hasPlainTextRepresentation(for: entry.payload) {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             NSSound.beep()
             return
         }
@@ -132,7 +133,7 @@ extension PasteQueueService {
             recordInHistory: !entry.isEphemeral,
             deferBookkeeping: true
         ) else {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             // ClipboardService.paste already beeps when search text is incomplete; avoid double beep.
             if hadCompleteSearchText {
                 NSSound.beep()
@@ -167,6 +168,7 @@ extension PasteQueueService {
         asPlainTextOverride: Bool? = nil,
         expectedTargetPID: pid_t? = nil
     ) {
+        guard !hasPendingPasteAll else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             let alreadyInFlight = inFlightPasteCommit?.referencesEntry(id: id) == true
@@ -195,13 +197,13 @@ extension PasteQueueService {
         if Self.shouldEnforceRecipientFocusCheck,
            let expectedTargetPID,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedTargetPID {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             return
         }
 
         let effectivePlainText = asPlainTextOverride ?? forcePlainText
         if effectivePlainText && !Self.hasPlainTextRepresentation(for: entry.payload) {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             NSSound.beep()
             return
         }
@@ -215,7 +217,7 @@ extension PasteQueueService {
             recordInHistory: !entry.isEphemeral,
             deferBookkeeping: true
         ) else {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             if hadCompleteSearchText {
                 NSSound.beep()
             }
@@ -266,7 +268,7 @@ extension PasteQueueService {
         if Self.shouldEnforceRecipientFocusCheck,
            let expectedTargetPID,
            NSWorkspace.shared.frontmostApplication?.processIdentifier != expectedTargetPID {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             return
         }
 
@@ -508,9 +510,15 @@ extension PasteQueueService {
         }
     }
 
+    private func clearPendingPasteRequests() {
+        guard !pendingPasteRequests.isEmpty else { return }
+        pendingPasteRequests.removeAll()
+        notePasteClaimStateChanged()
+    }
+
     func drainNextPendingPasteRequest() {
         guard isQueueMode else {
-            pendingPasteRequests.removeAll()
+            clearPendingPasteRequests()
             return
         }
         while !pendingPasteRequests.isEmpty && !isPasteDeliveryInFlight && isQueueMode {
@@ -519,7 +527,7 @@ extension PasteQueueService {
             switch next.target {
             case .next:
                 guard !stackState.isEmpty else {
-                    pendingPasteRequests.removeAll()
+                    clearPendingPasteRequests()
                     return
                 }
                 pasteNext(

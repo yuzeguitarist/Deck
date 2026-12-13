@@ -678,6 +678,7 @@ final class PasteQueueService: @unchecked Sendable {
     /// so rapid bursts cannot swallow extra `⌘V` presses beyond the remaining stack count.
     func notePasteClaimStateChanged() {
         pasteClaimEpoch &+= 1
+        PasteQueueHUDController.existing?.syncPasteClaimEligibility()
     }
 
     func dispatchNextPasteFromEventTap(

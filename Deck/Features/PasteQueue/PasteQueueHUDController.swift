@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class PasteQueueHUDController: NSObject {
     static let shared = PasteQueueHUDController()
+    private(set) static weak var existing: PasteQueueHUDController?
     /// Tracks the active row peek tooltip owned by the HUD so `hide()` dismisses it synchronously.
     static var activeTooltipOwnerID: UUID?
 
@@ -44,6 +45,16 @@ final class PasteQueueHUDController: NSObject {
 
     private override init() {
         super.init()
+        Self.existing = self
+    }
+
+    /// Synchronizes live Paste All eligibility into the HUD view model whenever paste claims change.
+    func syncPasteClaimEligibility() {
+        guard window != nil else { return }
+        let canPasteAll = PasteQueueService.shared.canPasteAllText
+        if viewModel.canPasteAllText != canPasteAll {
+            viewModel.canPasteAllText = canPasteAll
+        }
     }
 
     func show() {
