@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import Foundation
+import os
 
 /// A pair of streams, which is what CoreBluetooth gives for an L2CAP channel.
 ///
@@ -137,30 +138,94 @@ final class StreamChannel: NSObject, ByteChannel, StreamDelegate, @unchecked Sen
 
 /// The thread that all streams are scheduled on. Streams need a run loop, and the main one belongs
 /// to the interface.
-private final class StreamLoop: @unchecked Sendable {
+final class StreamLoop: Sendable {
     static let shared = StreamLoop()
 
-    private let loop: CFRunLoop
+    private struct Handle: @unchecked Sendable {
+        let loop: CFRunLoop
+    }
 
-    private init() {
-        nonisolated(unsafe) var started: CFRunLoop?
-        let ready = DispatchSemaphore(value: 0)
+    private enum State: Sendable {
+        case starting([@Sendable () -> Void])
+        case running(Handle)
+        case stopped
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State.starting([]))
+
+    init() {
+        let state = self.state
         let thread = Thread {
             // A loop without a source ends at once.
             RunLoop.current.add(NSMachPort(), forMode: .default)
-            started = CFRunLoopGetCurrent()
-            ready.signal()
-            while true { CFRunLoopRun() }
+            // Drain startup work in an inner scope so closures queued before the loop started
+            // are released before entering the infinite run loop.
+            do {
+                let current = Handle(loop: CFRunLoopGetCurrent())
+                let pending: [@Sendable () -> Void]? = state.withLock { state in
+                    guard case .starting(let queued) = state else { return nil }
+                    state = .running(current)
+                    return queued
+                }
+                guard let pending else { return }
+                for work in pending {
+                    autoreleasepool { work() }
+                }
+            }
+            while state.withLock({
+                if case .running = $0 { return true }
+                return false
+            }) {
+                CFRunLoopRun()
+            }
         }
         thread.name = "deck.streams"
-        thread.qualityOfService = .userInitiated
+        // Opening a socket-backed stream (such as a CoreBluetooth L2CAP channel) initializes
+        // CFNetwork's internal loader thread at default QoS and waits on it synchronously.
+        // Running at default QoS avoids a priority inversion there, and queuing early work avoids
+        // blocking higher-QoS callers while this thread starts.
+        thread.qualityOfService = .default
         thread.start()
-        ready.wait()
-        loop = started!
     }
 
     func perform(_ work: @escaping @Sendable () -> Void) {
-        CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue, work)
-        CFRunLoopWakeUp(loop)
+        let handle: Handle? = state.withLock { state in
+            switch state {
+            case .starting(var queued):
+                state = .starting([])
+                queued.append(work)
+                state = .starting(queued)
+                return nil
+            case .running(let handle):
+                return handle
+            case .stopped:
+                return nil
+            }
+        }
+        if let handle {
+            CFRunLoopPerformBlock(handle.loop, CFRunLoopMode.defaultMode.rawValue, work)
+            CFRunLoopWakeUp(handle.loop)
+        }
+    }
+
+    func stop() {
+        let (handle, _): (Handle?, [@Sendable () -> Void]) = state.withLock { state in
+            switch state {
+            case .starting(let queued):
+                state = .stopped
+                return (nil, queued)
+            case .running(let handle):
+                state = .stopped
+                return (handle, [])
+            case .stopped:
+                return (nil, [])
+            }
+        }
+        if let handle {
+            CFRunLoopPerformBlock(handle.loop, CFRunLoopMode.defaultMode.rawValue) {
+                CFRunLoopStop(CFRunLoopGetCurrent())
+            }
+            CFRunLoopWakeUp(handle.loop)
+        }
     }
 }
