@@ -10,7 +10,7 @@ extension PasteQueueService {
             || consumedPhysicalPasteKey != nil
     }
 
-    func setupGlobalHotkey() {
+    func setupGlobalHotkey(allowPermissionPrompt: Bool = false) {
         #if DEBUG
         // An isolated run leaves the person's keys alone.
         if MemOptIsolation.isActive { return }
@@ -19,9 +19,17 @@ extension PasteQueueService {
             removeEventTap()
             return
         }
-        guard eventTap == nil else {
-            reconcileKeyDownTapForCurrentShortcut()
-            return
+        if let existingTap = eventTap {
+            if !CGEvent.tapIsEnabled(tap: existingTap) {
+                CGEvent.tapEnable(tap: existingTap, enable: true)
+            }
+            if CGEvent.tapIsEnabled(tap: existingTap) {
+                reconcileKeyDownTapForCurrentShortcut()
+                return
+            }
+            // WindowServer kept the existing tap disabled (e.g. created before permissions were granted);
+            // tear down the dead port and recreate it cleanly.
+            removeEventTap()
         }
 
         // A CGEvent tap is more reliable than NSEvent.addGlobalMonitorForEvents and works in more apps.
@@ -38,8 +46,14 @@ extension PasteQueueService {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            log.warn("Failed to create CGEvent flagsChanged tap; Deck paste queue and typing paste shortcuts are disabled")
+            if !hasLoggedEventTapCreationFailure {
+                hasLoggedEventTapCreationFailure = true
+                log.warn("Failed to create CGEvent flagsChanged tap; Deck paste queue and typing paste shortcuts are disabled")
+            }
             setupFallbackMonitor()
+            if allowPermissionPrompt {
+                handleKeyDownTapCreationFailure()
+            }
             return
         }
 
@@ -49,8 +63,25 @@ extension PasteQueueService {
         if let source = runLoopSource {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
+            guard CGEvent.tapIsEnabled(tap: tap) else {
+                // On macOS 27, a listenOnly flagsChanged tap can be returned by tapCreate yet remain disabled
+                // while permissions are missing. Do not keep a zombie enabled=false port that blocks recovery.
+                if !hasLoggedEventTapCreationFailure {
+                    hasLoggedEventTapCreationFailure = true
+                    log.warn("CGEvent flagsChanged tap remained disabled after enable; waiting for permissions")
+                }
+                removeEventTap()
+                setupFallbackMonitor()
+                if allowPermissionPrompt {
+                    handleKeyDownTapCreationFailure()
+                }
+                return
+            }
+            hasLoggedEventTapCreationFailure = false
             log.info("CGEvent flagsChanged tap installed for Deck shortcuts")
             reconcileKeyDownTapForCurrentShortcut()
+        } else {
+            removeEventTap()
         }
     }
 
@@ -363,8 +394,15 @@ extension PasteQueueService {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self,
-                  eventTap != nil,
+            guard let self, needsGlobalEventTap else { return }
+            if let existingTap = eventTap {
+                if !CGEvent.tapIsEnabled(tap: existingTap) {
+                    setupGlobalHotkey(allowPermissionPrompt: false)
+                }
+            } else {
+                setupGlobalHotkey(allowPermissionPrompt: false)
+            }
+            guard eventTap != nil,
                   keyDownEventTap == nil,
                   requiresPersistentKeyDownTapForTypingPaste else {
                 return
@@ -432,13 +470,26 @@ extension PasteQueueService {
             return
         }
 
-        hasLoggedKeyDownTapCreationFailure = false
-        cancelKeyDownTapPermissionRecovery()
         keyDownEventTap = tap
         keyDownRunLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         if let source = keyDownRunLoopSource {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
+            guard CGEvent.tapIsEnabled(tap: tap) else {
+                removeKeyDownTap(force: true)
+                if !hasLoggedKeyDownTapCreationFailure {
+                    hasLoggedKeyDownTapCreationFailure = true
+                    log.warn("Temporary keyDown tap remained disabled after enable")
+                }
+                if allowPermissionPrompt {
+                    handleKeyDownTapCreationFailure()
+                }
+                return
+            }
+            hasLoggedKeyDownTapCreationFailure = false
+            cancelKeyDownTapPermissionRecovery()
+        } else {
+            removeKeyDownTap(force: true)
         }
     }
 

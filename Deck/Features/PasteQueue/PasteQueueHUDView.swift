@@ -401,7 +401,7 @@ struct PasteQueueHUDView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text("· \(viewModel.entries.count)")
+                Text(verbatim: "· \(viewModel.entries.count)")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .contentTransition(.numericText(value: Double(viewModel.entries.count)))
                     .foregroundStyle(PasteStackColors.textSecondary)

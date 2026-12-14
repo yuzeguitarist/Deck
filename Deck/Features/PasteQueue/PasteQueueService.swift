@@ -227,6 +227,7 @@ final class PasteQueueService: @unchecked Sendable {
     @ObservationIgnored var consumedPhysicalPasteKey: (keyCode: UInt16, modifiers: NSEvent.ModifierFlags)?
     @ObservationIgnored var copyTriggerGeneration: UInt64 = 0
     @ObservationIgnored var copySelectionTask: Task<Void, Never>?
+    @ObservationIgnored var hasLoggedEventTapCreationFailure = false
     @ObservationIgnored var hasLoggedKeyDownTapCreationFailure = false
 
     // Uses a CGEvent tap instead of an NSEvent monitor, which is more reliable.
@@ -379,13 +380,9 @@ final class PasteQueueService: @unchecked Sendable {
         return shortcut
     }
 
-    func reconcileGlobalEventTap() {
+    func reconcileGlobalEventTap(allowPermissionPrompt: Bool = false) {
         if needsGlobalEventTap {
-            if eventTap == nil {
-                setupGlobalHotkey()
-            } else {
-                reconcileKeyDownTapForCurrentShortcut()
-            }
+            setupGlobalHotkey(allowPermissionPrompt: allowPermissionPrompt)
         } else {
             removeEventTap()
         }
@@ -413,7 +410,7 @@ final class PasteQueueService: @unchecked Sendable {
         // Ordinary Panel Queue Mode always starts in FIFO mark order without overwriting Paste Stack's saved preference.
         stackState.setOrder(.oldestFirst)
         reconcilePasteStackLifecycleObservers()
-        reconcileGlobalEventTap()
+        reconcileGlobalEventTap(allowPermissionPrompt: true)
         notifyPasteStackStateChanged()
         log.info("Paste queue mode: ON")
     }
@@ -488,7 +485,7 @@ final class PasteQueueService: @unchecked Sendable {
             lastArrivalWasUndo = false
             resetIdleReminderIfCollecting()
             reconcilePasteStackLifecycleObservers()
-            reconcileGlobalEventTap()
+            reconcileGlobalEventTap(allowPermissionPrompt: true)
             log.debug("Added item to paste queue (total: \(stackState.count))")
             PasteQueueHUDController.shared.show()
             notifyPasteStackStateChanged()
