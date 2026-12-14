@@ -37,3 +37,32 @@ Check the guide before opening a pull request:
 ```sh
 python3 scripts/check_docs.py
 ```
+
+## Release-coupled publishing
+
+Edit code and `docs/guide/` in the same pull request against `main`. The live website
+([deckclip.app/docs](https://deckclip.app/docs)) and the [GitHub wiki](https://github.com/yuzeguitarist/Deck/wiki)
+publish from the `docs-live` branch, not from unreleased `main`.
+
+When a pull request touches `docs/guide/`, `.github/workflows/docs.yml` runs
+`scripts/docs_publish.py` and comments with its delivery plan:
+
+- **Held until the next release (automatic):** any change that also modifies app, CLI, sync,
+  or release-note files; mentions an unreleased version or unreleased code PR/issue; adds a new
+  page to `nav.json`; documents UI labels added since the latest release tag; or depends on
+  unreleased guide edits when dry-run merged onto `docs-live`.
+- **Published immediately (automatic):** guide-only (or legal/press-coupled) fixes with no
+  unreleased signals that apply cleanly to `docs-live` and pass `scripts/check_docs.py`. On
+  merge to `main`, `docs.yml` applies only the `docs/guide/` diff to `docs-live` via 3-way
+  merge, rebuilds the wiki, and triggers a website deploy.
+- **Explicit overrides:** add the `docs: publish now` or `docs: next release` PR label (or a
+  `Docs-Release: live` / `Docs-Release: next` commit trailer for direct pushes).
+- **On release:** `announce-release.yml` advances `docs-live` append-only to the published
+  release tag, rebuilds the wiki from `docs-live`, and then redeploys the website so the new
+  release and its user guide go live together.
+
+Check which guide edits on `main` are waiting for the next release:
+
+```sh
+python3 scripts/docs_publish.py status
+```

@@ -25,8 +25,7 @@ on:
   release:
     types: [published]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: announce-${{ inputs.tag || github.event.release.tag_name }}
@@ -44,6 +43,8 @@ jobs:
     name: Find the release
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.release.outputs.version }}
       sha256: ${{ steps.release.outputs.sha256 }}
@@ -100,11 +101,55 @@ jobs:
           echo "::error::Neither update proxy address served $TAG with the published Deck.dmg digest"
           exit 1
 
-  website:
-    name: Website
+  docs:
+    name: Publish the user guide and wiki
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: docs-live-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Advance docs-live to this release
+        run: |
+          git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+          git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+          python3 scripts/docs_publish.py promote-release --tag "$TAG" --push
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+      - name: Update the wiki from docs-live
+        run: |
+          live_dir="$RUNNER_TEMP/live-guide"
+          git worktree add --detach --quiet "$live_dir" refs/heads/docs-live
+          trap 'git worktree remove --force "$live_dir" >/dev/null 2>&1 || true' EXIT
+
+          python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
+
+          cd wiki
+          git add --all
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet --message "Update from docs-live for ${TAG}"
+            git push
+          fi
+          echo "- User guide (\`docs-live\`) and [wiki]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki) updated for $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  website:
+    name: Website
+    needs: [release, docs]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions: {}
     steps:
       - name: Ask for a new build
         env:

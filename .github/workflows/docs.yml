@@ -1,74 +1,401 @@
-# The user guide in docs/guide: checked on every pull request that touches it, and after a change
-# reaches main the website (yuzeguitarist/DeckWebsite) is asked to redeploy, since it reads the
-# guide from this repository at build time, and the wiki is written again from the English pages.
+# The user guide in docs/guide:
+# - On pull requests targeting main: validates the guide, tests the delivery engine, classifies
+#   whether the guide edits publish immediately to docs-live or wait for the next release, and
+#   posts a single sticky delivery summary on same-repo PRs.
+# - On pushes to main: holds unreleased feature docs on main until announce-release.yml promotes
+#   the release tag to docs-live; automatically promotes live-safe doc fixes to docs-live, updates
+#   the wiki from docs-live, and asks yuzeguitarist/DeckWebsite to redeploy.
+# - On pushes to docs-live (or manual workflow_dispatch): updates the wiki and redeploys the site.
 
 name: Docs
 
 on:
   pull_request:
-    paths: ['docs/**', 'scripts/check_docs.py', 'scripts/build_wiki.py', '.github/workflows/docs.yml']
+    branches: [main, docs-live]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
+    paths:
+      - 'docs/**'
+      - 'scripts/check_docs.py'
+      - 'scripts/build_wiki.py'
+      - 'scripts/docs_publish.py'
+      - 'scripts/test_docs_publish.py'
+      - '.github/workflows/docs.yml'
   push:
-    branches: [main]
-    paths: ['docs/**', 'scripts/check_docs.py', 'scripts/build_wiki.py', '.github/workflows/docs.yml']
+    branches: [main, docs-live]
+    paths:
+      - 'docs/**'
+      - 'scripts/check_docs.py'
+      - 'scripts/build_wiki.py'
+      - 'scripts/docs_publish.py'
+      - 'scripts/test_docs_publish.py'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
+    inputs:
+      action:
+        description: Action to run
+        type: choice
+        default: sync
+        options:
+          - sync
+          - promote-commit
+          - promote-release
+          - bootstrap
+      ref:
+        description: Commit SHA (promote-commit), tag (promote-release), or optional guide ref (bootstrap)
+        type: string
+        default: ''
 
-permissions:
-  contents: read
+permissions: {}
 
-concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
 
 jobs:
   check:
     name: Check the user guide
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: docs-check-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    outputs:
+      has-comment: ${{ steps.classify.outputs.has-comment }}
+      pr-number: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Check pages, navigation and links
         run: python3 scripts/check_docs.py
+      - name: Test the docs publishing engine
+        run: python3 -m unittest scripts/test_docs_publish.py
+      - name: Plan docs delivery for this pull request
+        id: classify
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+          git fetch --tags --force origin
+          git fetch --no-tags origin "$PR_BASE_SHA" "$PR_HEAD_SHA" 2>/dev/null || true
 
-  redeploy:
-    name: Redeploy the website
+          merge_base="$(git merge-base "$PR_BASE_SHA" "$PR_HEAD_SHA")"
+          release_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+
+          mkdir -p "$RUNNER_TEMP/docs-delivery"
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/docs-delivery/pr-body.md"
+
+          args=(
+            classify
+            --base "$merge_base"
+            --head "$PR_HEAD_SHA"
+            --target-ref refs/remotes/origin/main
+            --labels-json "$LABELS_JSON"
+            --pr-number "$PR_NUMBER"
+            --pr-title "$PR_TITLE"
+            --pr-body-file "$RUNNER_TEMP/docs-delivery/pr-body.md"
+            --head-branch "$HEAD_BRANCH"
+            --json-out "$RUNNER_TEMP/docs-delivery/plan.json"
+            --markdown-out "$RUNNER_TEMP/docs-delivery/comment.md"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [[ -n "$release_tag" ]]; then
+            args+=(--release-tag "$release_tag")
+          fi
+
+          set +e
+          python3 scripts/docs_publish.py "${args[@]}"
+          status=$?
+          set -e
+
+          cat "$RUNNER_TEMP/docs-delivery/comment.md" >> "$GITHUB_STEP_SUMMARY"
+          decision="$(jq -r '.decision' "$RUNNER_TEMP/docs-delivery/plan.json")"
+          if [[ "$decision" != none ]]; then
+            echo "has-comment=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-comment=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$status" -ne 0 || "$decision" == conflict ]]; then
+            echo "::error::Docs delivery check reported $decision. See the summary or PR comment."
+            echo "failed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload docs delivery summary for PR annotation
+        if: >-
+          always() &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.classify.outputs.has-comment == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-delivery-comment
+          path: ${{ runner.temp }}/docs-delivery/comment.md
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Fail if docs delivery settings conflict
+        if: steps.classify.outputs.failed == 'true'
+        run: exit 1
+
+  annotate-pr:
+    name: Comment docs delivery plan
     needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.check.outputs.has-comment == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: write
     steps:
-      - name: Ask DeckWebsite to rebuild with the new guide
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-delivery-comment
+          path: ${{ runner.temp }}/docs-delivery
+      - name: Post or update sticky delivery comment
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            const body = fs.readFileSync(`${process.env.RUNNER_TEMP}/docs-delivery/comment.md`, 'utf8').trim();
+            const marker = '<!-- deck-docs-delivery -->';
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker)
+            );
+            if (existing) {
+              if (existing.body.trim() !== body) {
+                await github.rest.issues.updateComment({
+                  ...context.repo,
+                  comment_id: existing.id,
+                  body,
+                });
+              }
+            } else {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number,
+                body,
+              });
+            }
+
+  publish:
+    name: Publish live guide, wiki and website
+    needs: check
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/docs-live'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: docs-live-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Decide and update docs-live
+        id: deliver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          DISPATCH_ACTION: ${{ inputs.action }}
+          DISPATCH_REF: ${{ inputs.ref }}
+        run: |
+          git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+          git fetch --tags --force origin
+          release_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          should_deploy=false
+
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            case "$DISPATCH_ACTION" in
+              sync)
+                if ! git rev-parse --verify --quiet "refs/remotes/origin/docs-live^{commit}" >/dev/null; then
+                  boot_args=(bootstrap --push)
+                  if [[ -n "$release_tag" ]]; then
+                    boot_args+=(--release-tag "$release_tag")
+                  fi
+                  python3 scripts/docs_publish.py "${boot_args[@]}"
+                fi
+                should_deploy=true
+                ;;
+              bootstrap)
+                boot_args=(bootstrap --push)
+                if [[ -n "$release_tag" ]]; then
+                  boot_args+=(--release-tag "$release_tag")
+                fi
+                if [[ -n "$DISPATCH_REF" ]]; then
+                  boot_args+=(--guide-ref "$DISPATCH_REF")
+                fi
+                python3 scripts/docs_publish.py "${boot_args[@]}"
+                should_deploy=true
+                ;;
+              promote-release)
+                target_tag="${DISPATCH_REF:-$release_tag}"
+                if [[ -z "$target_tag" ]]; then
+                  echo "::error::Provide a release tag in ref (or publish a GitHub release first)"
+                  exit 1
+                fi
+                python3 scripts/docs_publish.py promote-release --tag "$target_tag" --push
+                should_deploy=true
+                ;;
+              promote-commit)
+                if [[ -z "$DISPATCH_REF" ]]; then
+                  echo "::error::Provide a commit SHA in ref for promote-commit"
+                  exit 1
+                fi
+                live_args=(promote-live --base "${DISPATCH_REF}~1" --head "$DISPATCH_REF" --push)
+                if [[ -n "$release_tag" ]]; then
+                  live_args+=(--release-tag "$release_tag")
+                fi
+                python3 scripts/docs_publish.py "${live_args[@]}"
+                should_deploy=true
+                ;;
+              *)
+                echo "::error::Unknown action: $DISPATCH_ACTION"
+                exit 1
+                ;;
+            esac
+          elif [[ "$REF_NAME" == refs/heads/docs-live ]]; then
+            should_deploy=true
+          elif [[ "$REF_NAME" == refs/heads/main ]]; then
+            base_sha="$BEFORE_SHA"
+            if [[ -z "$base_sha" || "$base_sha" =~ ^0+$ ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              base_sha="${HEAD_SHA}~1"
+            fi
+
+            mkdir -p "$RUNNER_TEMP/docs-delivery"
+            pr_json="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" \
+              --jq '[.[] | select(.base.ref == "main" and .merged_at != null)] | sort_by(.merged_at) | last // {}' \
+              2>/dev/null || echo '{}')"
+            pr_number="$(jq -r '.number // empty' <<<"$pr_json")"
+            pr_title="$(jq -r '.title // ""' <<<"$pr_json")"
+            head_branch="$(jq -r '.head.ref // ""' <<<"$pr_json")"
+            labels_json="$(jq -c '[(.labels // [])[].name]' <<<"$pr_json")"
+            jq -r '.body // ""' <<<"$pr_json" > "$RUNNER_TEMP/docs-delivery/pr-body.md"
+
+            cls_args=(
+              classify
+              --base "$base_sha"
+              --head "$HEAD_SHA"
+              --target-ref "$HEAD_SHA"
+              --labels-json "$labels_json"
+              --pr-title "$pr_title"
+              --pr-body-file "$RUNNER_TEMP/docs-delivery/pr-body.md"
+              --head-branch "$head_branch"
+              --json-out "$RUNNER_TEMP/docs-delivery/plan.json"
+              --markdown-out "$RUNNER_TEMP/docs-delivery/summary.md"
+            )
+            if [[ -n "$release_tag" ]]; then
+              cls_args+=(--release-tag "$release_tag")
+            fi
+            if [[ -n "$pr_number" ]]; then
+              cls_args+=(--pr-number "$pr_number")
+            fi
+            python3 scripts/docs_publish.py "${cls_args[@]}"
+
+            cat "$RUNNER_TEMP/docs-delivery/summary.md" >> "$GITHUB_STEP_SUMMARY"
+            decision="$(jq -r '.decision' "$RUNNER_TEMP/docs-delivery/plan.json")"
+
+            if [[ "$decision" == publish-now ]]; then
+              live_args=(
+                promote-live
+                --base "$base_sha"
+                --head "$HEAD_SHA"
+                --push
+                --github-output "$RUNNER_TEMP/docs-delivery/promote.out"
+              )
+              if [[ -n "$release_tag" ]]; then
+                live_args+=(--release-tag "$release_tag")
+              fi
+              python3 scripts/docs_publish.py "${live_args[@]}"
+              if grep -qx 'updated=true' "$RUNNER_TEMP/docs-delivery/promote.out"; then
+                should_deploy=true
+              fi
+            elif [[ "$decision" == conflict ]]; then
+              if [[ -n "$pr_number" ]]; then
+                gh pr comment "$pr_number" --body-file "$RUNNER_TEMP/docs-delivery/summary.md" || true
+              fi
+              echo "::error::Explicit immediate publish conflicted with docs-live. Merge a manual backport PR into docs-live or wait for the next release."
+              exit 1
+            elif [[ "$decision" == hold ]]; then
+              status_args=(status --head "$HEAD_SHA")
+              if [[ -n "$release_tag" ]]; then
+                status_args+=(--release-tag "$release_tag")
+              fi
+              {
+                echo ""
+                echo "#### Queued unreleased guide status"
+                echo '```'
+                python3 scripts/docs_publish.py "${status_args[@]}"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+          echo "should-deploy=$should_deploy" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout wiki repository
+        if: steps.deliver.outputs.should-deploy == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+
+      - name: Update the wiki from docs-live
+        if: steps.deliver.outputs.should-deploy == 'true'
+        run: |
+          live_ref="refs/remotes/origin/docs-live"
+          if ! git rev-parse --verify --quiet "$live_ref^{commit}" >/dev/null; then
+            live_ref="refs/heads/docs-live"
+          fi
+          live_dir="$RUNNER_TEMP/live-guide"
+          git worktree add --detach --quiet "$live_dir" "$live_ref"
+          trap 'git worktree remove --force "$live_dir" >/dev/null 2>&1 || true' EXIT
+
+          python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
+          live_sha="$(git rev-parse --short "$live_ref")"
+
+          cd wiki
+          git add --all
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet --message "Update from docs-live at ${live_sha}"
+          git push
+
+      - name: Ask DeckWebsite to rebuild with the live guide
+        if: steps.deliver.outputs.should-deploy == 'true'
         env:
           GH_TOKEN: ${{ secrets.WEBSITE_DEPLOY_TOKEN }}
         run: |
           gh api repos/yuzeguitarist/DeckWebsite/dispatches \
             -f event_type=deck-docs-updated
-
-  wiki:
-    name: Update the wiki
-    needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          repository: ${{ github.repository }}.wiki
-          path: wiki
-      - name: Write the pages
-        run: python3 scripts/build_wiki.py wiki
-      - name: Push what changed
-        working-directory: wiki
-        run: |
-          git add --all
-          git diff --cached --quiet && exit 0
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --quiet --message "Update from docs/guide at ${GITHUB_SHA::7}"
-          git push

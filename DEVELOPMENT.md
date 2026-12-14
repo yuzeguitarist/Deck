@@ -294,7 +294,7 @@ points, the same ones in both languages.
 | Check that the version is ready | The notes are complete and in the changelogs, the version is new, and every check of the commit passed. |
 | Build, sign and notarize | `scripts/release/package.sh` makes `Deck.dmg`, with the secrets of the environment `release`. |
 | Publish | Creates the GitHub release from the notes, with the image, checksums and the encrypted debug symbols. |
-| Announce | Waits until updates in the app and the website have the release. `announce-release.yml` can run again for a tag. |
+| Announce | Advances `docs-live` and the wiki to the tag, then waits until updates in the app and the website have the release. `announce-release.yml` can run again for a tag. |
 
 With **Publish** switched off, the workflow only makes the image and keeps it with the run.
 `gh attestation verify Deck.dmg --repo yuzeguitarist/Deck` names the run that an image comes from.
@@ -311,8 +311,10 @@ With **Publish** switched off, the workflow only makes the image and keeps it wi
 ## Tools
 
 - `scripts/check_layout.py`: checks the source layout rules above.
-- `scripts/build_wiki.py`: writes the English user guide as wiki pages. `docs.yml` runs it on every
-  change to the guide on `main`.
+- `scripts/build_wiki.py`: writes the English user guide as wiki pages from `docs-live`. `docs.yml`
+  and `announce-release.yml` run it whenever the live guide changes.
+- `scripts/docs_publish.py`: decides whether `docs/guide/` changes on `main` publish immediately
+  to `docs-live` or wait for the next release, and advances `docs-live` on release.
 - `scripts/check_move_only.py`: proves a file split only moved code.
 - `scripts/check_comment_only_changes.py`: proves an edit touched comments only
   (code tokens and string literals unchanged); `--han` lists non-English comments.
