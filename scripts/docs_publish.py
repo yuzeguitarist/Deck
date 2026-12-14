@@ -6,11 +6,14 @@ The website (deckclip.app/docs) and the GitHub wiki publish from `docs-live`, wh
 the latest published release plus approved live-doc fixes, and advances atomically to each
 new release tag when `announce-release.yml` runs.
 
+To remain pushable with `GITHUB_TOKEN` (which has no `workflows` permission), commits pushed
+to `docs-live` only ever modify `docs/guide/**` and `.docs-live.json`.
+
 Commands:
     python3 scripts/docs_publish.py classify ...         Decide hold vs publish-now for a diff
     python3 scripts/docs_publish.py promote-live ...     Apply docs/guide/ diff onto docs-live
     python3 scripts/docs_publish.py promote-release ...  Advance docs-live to a release tag
-    python3 scripts/docs_publish.py bootstrap ...        Initialize docs-live from a release tag
+    python3 scripts/docs_publish.py bootstrap ...        Initialize docs-live from main + guide ref
     python3 scripts/docs_publish.py status               Show unreleased guide changes on main
 """
 
@@ -24,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -31,6 +35,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import check_docs  # noqa: E402
 
 LIVE_BRANCH = "docs-live"
+LIVE_METADATA_FILE = ".docs-live.json"
 GUIDE_PREFIX = "docs/guide/"
 COMMENT_MARKER = "<!-- deck-docs-delivery -->"
 
@@ -86,6 +91,7 @@ UNRELEASED_TEXT_RE = re.compile(
 
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+PUSH_MAX_ATTEMPTS = 5
 
 
 class PublishError(Exception):
@@ -192,14 +198,32 @@ def is_guide_path(path):
     return path.startswith(GUIDE_PREFIX)
 
 
+def read_live_metadata(cwd, ref):
+    raw = git_show_text(ref, LIVE_METADATA_FILE, cwd=cwd) if ref and ref_exists(ref, cwd=cwd) else None
+    if not raw:
+        return {"release_tag": None, "promoted_tags": []}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {"release_tag": None, "promoted_tags": []}
+    tag = data.get("release_tag") if isinstance(data.get("release_tag"), str) else None
+    tags = [str(t) for t in data.get("promoted_tags", []) if isinstance(t, str)]
+    if tag and tag not in tags:
+        tags.append(tag)
+    return {"release_tag": tag, "promoted_tags": tags}
+
+
+def format_live_metadata(release_tag, promoted_tags):
+    ordered = sorted(
+        set(promoted_tags) | ({release_tag} if release_tag else set()),
+        key=lambda t: parse_version(t) or (0, 0, 0),
+    )
+    return json.dumps({"release_tag": release_tag, "promoted_tags": ordered}, indent=2) + "\n"
+
+
 def resolve_latest_release_tag(cwd=ROOT, explicit_tag=None):
     if explicit_tag:
-        tag = explicit_tag.strip()
-        if ref_exists(tag, cwd=cwd):
-            return tag
-        if ref_exists(f"refs/tags/{tag}", cwd=cwd):
-            return tag
-        return tag
+        return explicit_tag.strip()
     out = git_stdout("tag", "--list", "v*", cwd=cwd)
     best = None
     best_num = None
@@ -214,10 +238,10 @@ def resolve_latest_release_tag(cwd=ROOT, explicit_tag=None):
     return best
 
 
-def resolve_live_ref(cwd=ROOT, live_ref=None, release_tag=None):
+def resolve_live_ref(cwd=ROOT, live_ref=None, release_tag=None, remote="origin", live_branch=LIVE_BRANCH):
     if live_ref and ref_exists(live_ref, cwd=cwd):
         return live_ref, "docs-live"
-    for candidate in (f"refs/remotes/origin/{LIVE_BRANCH}", f"refs/heads/{LIVE_BRANCH}"):
+    for candidate in (f"refs/remotes/{remote}/{live_branch}", f"refs/heads/{live_branch}"):
         if ref_exists(candidate, cwd=cwd):
             return candidate, "docs-live"
     if release_tag and ref_exists(release_tag, cwd=cwd):
@@ -676,7 +700,7 @@ def classify(
                 release_tag=resolved_tag,
                 next_version=next_version,
                 dry_run=dry_run,
-                override_hint="Switch to `docs: next release` if this depends on unreleased docs, or resolve the backport PR targeting `docs-live` after merge.",
+                override_hint="Switch to `docs: next release` if this depends on unreleased docs, or resolve a backport PR targeting `docs-live` after merge.",
             )
         return Classification(
             decision="publish-now",
@@ -717,10 +741,10 @@ def classify(
     if (head_branch and UNRELEASED_BRANCH_RE.search(head_branch)) or UNRELEASED_TEXT_RE.search(metadata_text):
         hold_reasons.append("Branch name, title, or commit message marks this guide update for a future release.")
 
-    # Signal D: References an unreleased shipped-code PR or issue merged since latest release
+    # Signal D: References an unreleased shipped-code PR or issue (in metadata OR added guide text)
     unreleased_refs = extract_unreleased_code_refs(cwd, resolved_tag, base_ref, target_ref)
     if unreleased_refs:
-        mentioned_refs = set(ISSUE_REF_RE.findall(metadata_text))
+        mentioned_refs = set(ISSUE_REF_RE.findall(metadata_text)) | set(ISSUE_REF_RE.findall(added_text))
         if pr_number is not None:
             mentioned_refs.discard(str(pr_number))
         matched_refs = sorted(mentioned_refs & unreleased_refs, key=int)
@@ -848,8 +872,65 @@ def _git_identity_env():
     return env
 
 
-def _ensure_local_branch(cwd, branch, start_ref):
-    run_git("branch", "-f", branch, start_ref, cwd=cwd)
+def _fetch_live_branch(cwd, remote, live_branch):
+    run_git(
+        "fetch",
+        "--no-tags",
+        remote,
+        f"{live_branch}:refs/remotes/{remote}/{live_branch}",
+        cwd=cwd,
+        check=False,
+    )
+
+
+def _push_live_branch(cwd, remote, live_branch):
+    return run_git(
+        "push",
+        remote,
+        f"refs/heads/{live_branch}:refs/heads/{live_branch}",
+        cwd=cwd,
+        check=False,
+    )
+
+
+def _seed_live_base_if_missing(cwd, release_tag, guide_ref, live_branch, base_ref):
+    """Build an initial commit on top of base_ref (e.g. main) carrying live docs/guide + .docs-live.json.
+
+    Starting from `main` ensures `docs-live` carries the current docs.yml and check_git_hygiene.py
+    while never introducing workflow diffs in the commit itself (keeping GITHUB_TOKEN pushes valid).
+    """
+    if not ref_exists(base_ref, cwd=cwd):
+        raise PublishError(f"Base ref `{base_ref}` does not exist.")
+    base_commit = rev_parse(base_ref, cwd=cwd)
+    source_guide_ref = guide_ref or release_tag
+    if not source_guide_ref or not ref_exists(source_guide_ref, cwd=cwd):
+        raise PublishError(f"Guide source ref `{source_guide_ref}` does not exist.")
+    source_guide_sha = rev_parse(source_guide_ref, cwd=cwd)
+
+    worktree = Path(tempfile.mkdtemp(prefix="deck-docs-seed-"))
+    try:
+        run_git("worktree", "add", "--detach", "--quiet", str(worktree), base_commit, cwd=cwd)
+        shutil.rmtree(worktree / "docs" / "guide", ignore_errors=True)
+        run_git("checkout", source_guide_sha, "--", "docs/guide", cwd=worktree)
+        problems, _, _ = check_docs.check_guide(worktree / "docs" / "guide")
+        if problems:
+            raise PublishError(f"Guide at `{source_guide_ref}` failed check_docs.py:\n" + "\n".join(problems[:10]))
+
+        meta_path = worktree / LIVE_METADATA_FILE
+        meta_path.write_text(
+            format_live_metadata(release_tag, [release_tag] if release_tag else []),
+            encoding="utf-8",
+        )
+        run_git("add", "-A", "--", "docs/guide", LIVE_METADATA_FILE, cwd=worktree)
+        msg = (
+            f"docs: initialize {live_branch} for {release_tag or 'current release'} "
+            f"with guide from {source_guide_sha[:7]}\n"
+        )
+        run_git("commit", "--quiet", "-m", msg, cwd=worktree, env=_git_identity_env())
+        return rev_parse("HEAD", cwd=worktree)
+    finally:
+        run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
+        shutil.rmtree(worktree, ignore_errors=True)
 
 
 def promote_live(
@@ -864,46 +945,74 @@ def promote_live(
     source_label=None,
 ):
     resolved_tag = resolve_latest_release_tag(cwd=cwd, explicit_tag=release_tag)
-    live_ref, live_source = resolve_live_ref(cwd=cwd, release_tag=resolved_tag)
-    if not live_ref:
-        raise PublishError(f"Cannot resolve `{live_branch}` or a release tag baseline.")
-
-    live_sha = rev_parse(live_ref, cwd=cwd)
     head_sha = rev_parse(head_ref, cwd=cwd)
     subject = source_label or git_stdout("log", "-1", "--format=%s", head_sha, cwd=cwd).strip()
 
-    worktree = Path(tempfile.mkdtemp(prefix="deck-docs-live-"))
-    try:
-        run_git("worktree", "add", "--detach", "--quiet", str(worktree), live_sha, cwd=cwd)
-        result = _apply_guide_diff_to_worktree(
-            cwd,
-            base_ref,
-            head_sha,
-            live_sha,
-            worktree,
-            live_label=live_branch,
+    for attempt in range(1, PUSH_MAX_ATTEMPTS + 1):
+        if push and attempt > 1:
+            _fetch_live_branch(cwd, remote, live_branch)
+
+        live_ref, live_source = resolve_live_ref(
+            cwd=cwd,
+            release_tag=resolved_tag,
+            remote=remote,
+            live_branch=live_branch,
         )
-        if not result.applicable:
-            return {"updated": False, "conflict": True, "dry_run": result, "live_sha": live_sha}
+        if not live_ref:
+            raise PublishError(f"Cannot resolve `{live_branch}` or a release tag baseline.")
 
-        if not result.changed_on_live:
-            if live_source == "release-tag":
-                _ensure_local_branch(cwd, live_branch, live_sha)
-                if push:
-                    run_git("push", remote, f"refs/heads/{live_branch}:refs/heads/{live_branch}", cwd=cwd)
-            return {"updated": False, "conflict": False, "dry_run": result, "live_sha": live_sha}
+        if live_source == "release-tag":
+            # Bootstrap from head_ref (so workflows/scripts match main) with release_tag's docs/guide.
+            live_sha = _seed_live_base_if_missing(cwd, resolved_tag, resolved_tag, live_branch, head_sha)
+        else:
+            live_sha = rev_parse(live_ref, cwd=cwd)
 
-        run_git("add", "-A", "--", "docs/guide", cwd=worktree)
-        msg = f"docs: publish guide update from {head_sha[:7]}\n\n{subject}\n\nSource-Commit: {head_sha}\n"
-        run_git("commit", "--quiet", "-m", msg, cwd=worktree, env=_git_identity_env())
-        new_sha = rev_parse("HEAD", cwd=worktree)
-        run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
-        if push:
-            run_git("push", remote, f"refs/heads/{live_branch}:refs/heads/{live_branch}", cwd=cwd)
-        return {"updated": True, "conflict": False, "dry_run": result, "live_sha": new_sha}
-    finally:
-        run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
-        shutil.rmtree(worktree, ignore_errors=True)
+        worktree = Path(tempfile.mkdtemp(prefix="deck-docs-live-"))
+        try:
+            run_git("worktree", "add", "--detach", "--quiet", str(worktree), live_sha, cwd=cwd)
+            result = _apply_guide_diff_to_worktree(
+                cwd,
+                base_ref,
+                head_sha,
+                live_sha,
+                worktree,
+                live_label=live_branch,
+            )
+            if not result.applicable:
+                return {"updated": False, "conflict": True, "dry_run": result, "live_sha": live_sha}
+
+            if not result.changed_on_live:
+                run_git("update-ref", f"refs/heads/{live_branch}", live_sha, cwd=cwd)
+                if push and live_source == "release-tag":
+                    proc = _push_live_branch(cwd, remote, live_branch)
+                    if proc.returncode != 0:
+                        if attempt < PUSH_MAX_ATTEMPTS:
+                            time.sleep(min(2 * attempt, 6))
+                            continue
+                        raise PublishError(f"Failed to push `{live_branch}`: {proc.stderr.strip()}")
+                return {"updated": False, "conflict": False, "dry_run": result, "live_sha": live_sha}
+
+            run_git("add", "-A", "--", "docs/guide", cwd=worktree)
+            msg = f"docs: publish guide update from {head_sha[:7]}\n\n{subject}\n\nSource-Commit: {head_sha}\n"
+            run_git("commit", "--quiet", "-m", msg, cwd=worktree, env=_git_identity_env())
+            new_sha = rev_parse("HEAD", cwd=worktree)
+            run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
+        finally:
+            run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
+            shutil.rmtree(worktree, ignore_errors=True)
+
+        if not push:
+            return {"updated": True, "conflict": False, "dry_run": result, "live_sha": new_sha}
+
+        proc = _push_live_branch(cwd, remote, live_branch)
+        if proc.returncode == 0:
+            return {"updated": True, "conflict": False, "dry_run": result, "live_sha": new_sha}
+        if attempt < PUSH_MAX_ATTEMPTS:
+            time.sleep(min(2 * attempt, 6))
+            continue
+        raise PublishError(f"Failed to push `{live_branch}` after {PUSH_MAX_ATTEMPTS} attempts: {proc.stderr.strip()}")
+
+    raise PublishError(f"Exhausted retries promoting live guide to `{live_branch}`.")
 
 
 def promote_release(
@@ -913,67 +1022,104 @@ def promote_release(
     live_branch=LIVE_BRANCH,
     push=False,
     remote="origin",
+    force=False,
+    base_ref="HEAD",
 ):
     if not ref_exists(tag, cwd=cwd):
         raise PublishError(f"Release tag `{tag}` does not exist locally.")
     tag_commit = rev_parse(tag, cwd=cwd)
-    tag_tree = git_stdout("rev-parse", f"{tag_commit}^{{tree}}", cwd=cwd).strip()
+    tag_num = parse_version(tag)
 
     # Validate docs/guide at the released tag before promoting.
-    worktree = Path(tempfile.mkdtemp(prefix="deck-docs-release-"))
+    check_wt = Path(tempfile.mkdtemp(prefix="deck-docs-release-check-"))
     try:
-        run_git("worktree", "add", "--detach", "--quiet", str(worktree), tag_commit, cwd=cwd)
-        problems, _, _ = check_docs.check_guide(worktree / "docs" / "guide")
+        run_git("worktree", "add", "--detach", "--quiet", str(check_wt), tag_commit, cwd=cwd)
+        problems, _, _ = check_docs.check_guide(check_wt / "docs" / "guide")
         if problems:
             raise PublishError(f"`{tag}` failed check_docs.py:\n" + "\n".join(problems[:10]))
     finally:
-        run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
-        shutil.rmtree(worktree, ignore_errors=True)
+        run_git("worktree", "remove", "--force", str(check_wt), cwd=cwd, check=False)
+        shutil.rmtree(check_wt, ignore_errors=True)
 
-    existing_live = None
-    for candidate in (f"refs/remotes/{remote}/{live_branch}", f"refs/heads/{live_branch}"):
-        if ref_exists(candidate, cwd=cwd):
-            existing_live = rev_parse(candidate, cwd=cwd)
-            break
+    for attempt in range(1, PUSH_MAX_ATTEMPTS + 1):
+        if push and attempt > 1:
+            _fetch_live_branch(cwd, remote, live_branch)
 
-    if existing_live is None:
-        new_sha = tag_commit
-        updated = True
-    elif existing_live == tag_commit:
-        new_sha = existing_live
-        updated = False
-    elif run_git("merge-base", "--is-ancestor", existing_live, tag_commit, cwd=cwd, check=False).returncode == 0:
-        new_sha = tag_commit
-        updated = True
-    else:
-        existing_tree = git_stdout("rev-parse", f"{existing_live}^{{tree}}", cwd=cwd).strip()
-        if (
-            existing_tree == tag_tree
-            and run_git("merge-base", "--is-ancestor", tag_commit, existing_live, cwd=cwd, check=False).returncode == 0
-        ):
-            new_sha = existing_live
-            updated = False
-        else:
-            # Append-only merge commit whose tree is byte-for-byte identical to the released tag.
-            proc = run_git(
-                "commit-tree",
-                tag_tree,
-                "-p",
-                existing_live,
-                "-p",
-                tag_commit,
-                "-m",
-                f"docs: publish guide for {tag}",
-                cwd=cwd,
-                env=_git_identity_env(),
-            )
-            new_sha = proc.stdout.strip()
+        existing_live = None
+        for candidate in (f"refs/remotes/{remote}/{live_branch}", f"refs/heads/{live_branch}"):
+            if ref_exists(candidate, cwd=cwd):
+                existing_live = rev_parse(candidate, cwd=cwd)
+                break
+
+        if existing_live is None:
+            seed_base = base_ref if ref_exists(base_ref, cwd=cwd) else tag_commit
+            new_sha = _seed_live_base_if_missing(cwd, tag, tag_commit, live_branch, seed_base)
+            run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
             updated = True
+        else:
+            meta = read_live_metadata(cwd, existing_live)
+            current_tag = meta["release_tag"]
+            promoted_tags = list(meta["promoted_tags"])
+            current_num = parse_version(current_tag)
+            already_promoted = (
+                tag in promoted_tags
+                or (tag_num is not None and current_num is not None and tag_num <= current_num)
+            )
+            if already_promoted and not force:
+                run_git("update-ref", f"refs/heads/{live_branch}", existing_live, cwd=cwd)
+                return {"updated": False, "live_sha": existing_live, "tag": tag, "tag_commit": tag_commit}
 
-    run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
-    if push and updated:
-        run_git("push", remote, f"refs/heads/{live_branch}:refs/heads/{live_branch}", cwd=cwd)
-    return {"updated": updated, "live_sha": new_sha, "tag": tag, "tag_commit": tag_commit}
+            # Update ONLY docs/guide/** and .docs-live.json on top of existing_live so
+            # .github/workflows/** is never modified and GITHUB_TOKEN can always push.
+            worktree = Path(tempfile.mkdtemp(prefix="deck-docs-release-"))
+            try:
+                run_git("worktree", "add", "--detach", "--quiet", str(worktree), existing_live, cwd=cwd)
+                shutil.rmtree(worktree / "docs" / "guide", ignore_errors=True)
+                run_git("checkout", tag_commit, "--", "docs/guide", cwd=worktree)
+                problems, _, _ = check_docs.check_guide(worktree / "docs" / "guide")
+                if problems:
+                    raise PublishError(f"`{tag}` failed check_docs.py:\n" + "\n".join(problems[:10]))
+
+                next_release_tag = tag
+                if current_num and tag_num and current_num > tag_num and not force:
+                    next_release_tag = current_tag
+                promoted_tags.append(tag)
+                (worktree / LIVE_METADATA_FILE).write_text(
+                    format_live_metadata(next_release_tag, promoted_tags),
+                    encoding="utf-8",
+                )
+                run_git("add", "-A", "--", "docs/guide", LIVE_METADATA_FILE, cwd=worktree)
+                if run_git("diff", "--cached", "--quiet", cwd=worktree, check=False).returncode == 0:
+                    new_sha = existing_live
+                    updated = False
+                else:
+                    run_git(
+                        "commit",
+                        "--quiet",
+                        "-m",
+                        f"docs: publish guide for {tag}\n\nRelease-Commit: {tag_commit}\n",
+                        cwd=worktree,
+                        env=_git_identity_env(),
+                    )
+                    new_sha = rev_parse("HEAD", cwd=worktree)
+                    updated = True
+                run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
+            finally:
+                run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
+                shutil.rmtree(worktree, ignore_errors=True)
+
+        if not push or not updated:
+            return {"updated": updated, "live_sha": new_sha, "tag": tag, "tag_commit": tag_commit}
+
+        proc = _push_live_branch(cwd, remote, live_branch)
+        if proc.returncode == 0:
+            return {"updated": True, "live_sha": new_sha, "tag": tag, "tag_commit": tag_commit}
+        if attempt < PUSH_MAX_ATTEMPTS:
+            time.sleep(min(2 * attempt, 6))
+            continue
+        raise PublishError(f"Failed to push `{live_branch}` after {PUSH_MAX_ATTEMPTS} attempts: {proc.stderr.strip()}")
+
+    raise PublishError(f"Exhausted retries promoting release `{tag}` to `{live_branch}`.")
 
 
 def bootstrap(
@@ -981,6 +1127,7 @@ def bootstrap(
     cwd=ROOT,
     release_tag=None,
     guide_ref=None,
+    base_ref="HEAD",
     live_branch=LIVE_BRANCH,
     push=False,
     remote="origin",
@@ -995,39 +1142,16 @@ def bootstrap(
             existing = rev_parse(candidate, cwd=cwd)
             break
     if existing:
+        run_git("update-ref", f"refs/heads/{live_branch}", existing, cwd=cwd)
         return {"created": False, "live_sha": existing, "release_tag": resolved_tag}
 
-    base_commit = rev_parse(resolved_tag, cwd=cwd)
-    worktree = Path(tempfile.mkdtemp(prefix="deck-docs-bootstrap-"))
-    try:
-        run_git("worktree", "add", "--detach", "--quiet", str(worktree), base_commit, cwd=cwd)
-        if guide_ref and ref_exists(guide_ref, cwd=cwd):
-            guide_sha = rev_parse(guide_ref, cwd=cwd)
-            diff_check = run_git("diff", "--quiet", base_commit, guide_sha, "--", "docs/guide", cwd=cwd, check=False)
-            if diff_check.returncode != 0:
-                shutil.rmtree(worktree / "docs" / "guide", ignore_errors=True)
-                run_git("checkout", guide_sha, "--", "docs/guide", cwd=worktree)
-                problems, _, _ = check_docs.check_guide(worktree / "docs" / "guide")
-                if problems:
-                    raise PublishError("Bootstrapped docs/guide failed check_docs.py:\n" + "\n".join(problems[:10]))
-                run_git("add", "-A", "--", "docs/guide", cwd=worktree)
-                msg = f"docs: initialize {live_branch} from {resolved_tag} with live guide from {guide_sha[:7]}\n"
-                run_git("commit", "--quiet", "-m", msg, cwd=worktree, env=_git_identity_env())
-                new_sha = rev_parse("HEAD", cwd=worktree)
-            else:
-                new_sha = base_commit
-        else:
-            problems, _, _ = check_docs.check_guide(worktree / "docs" / "guide")
-            if problems:
-                raise PublishError(f"`{resolved_tag}` failed check_docs.py:\n" + "\n".join(problems[:10]))
-            new_sha = base_commit
-    finally:
-        run_git("worktree", "remove", "--force", str(worktree), cwd=cwd, check=False)
-        shutil.rmtree(worktree, ignore_errors=True)
-
+    seed_base = base_ref if ref_exists(base_ref, cwd=cwd) else resolved_tag
+    new_sha = _seed_live_base_if_missing(cwd, resolved_tag, guide_ref or resolved_tag, live_branch, seed_base)
     run_git("update-ref", f"refs/heads/{live_branch}", new_sha, cwd=cwd)
     if push:
-        run_git("push", remote, f"refs/heads/{live_branch}:refs/heads/{live_branch}", cwd=cwd)
+        proc = _push_live_branch(cwd, remote, live_branch)
+        if proc.returncode != 0:
+            raise PublishError(f"Failed to push `{live_branch}`: {proc.stderr.strip()}")
     return {"created": True, "live_sha": new_sha, "release_tag": resolved_tag}
 
 
@@ -1041,23 +1165,29 @@ def pending_status(*, cwd=ROOT, head_ref="HEAD", live_ref=None, release_tag=None
             "marketing_version": mv,
             "live_ref": None,
             "live_source": live_source,
+            "live_release_tag": None,
             "pending_files": [],
             "pending_commits": [],
         }
+    meta = read_live_metadata(cwd, resolved_live)
+    live_release_tag = meta["release_tag"] or resolved_tag
     files = changed_files_between(cwd, resolved_live, head_ref)
     guide_files = [p for p in files if is_guide_path(p)]
-    commits = [
-        line.strip()
-        for line in git_stdout(
-            "log", "--oneline", f"{resolved_live}..{head_ref}", "--", "docs/guide", cwd=cwd
-        ).splitlines()
-        if line.strip()
-    ]
+    commits = []
+    if guide_files and live_release_tag and ref_exists(live_release_tag, cwd=cwd):
+        commits = [
+            line.strip()
+            for line in git_stdout(
+                "log", "--oneline", f"{live_release_tag}..{head_ref}", "--", *guide_files, cwd=cwd
+            ).splitlines()
+            if line.strip()
+        ]
     return {
         "release_tag": resolved_tag,
         "marketing_version": mv,
         "live_ref": rev_parse(resolved_live, cwd=cwd),
         "live_source": live_source,
+        "live_release_tag": live_release_tag,
         "pending_files": guide_files,
         "pending_commits": commits,
     }
@@ -1102,13 +1232,16 @@ def main(argv=None):
     p_rel = sub.add_parser("promote-release", help="Advance docs-live to a published release tag")
     p_rel.add_argument("--tag", required=True)
     p_rel.add_argument("--live-branch", default=LIVE_BRANCH)
+    p_rel.add_argument("--base-ref", default="HEAD")
+    p_rel.add_argument("--force", action="store_true", help="Re-apply tag even if already promoted")
     p_rel.add_argument("--push", action="store_true")
     p_rel.add_argument("--remote", default="origin")
     p_rel.add_argument("--github-output", type=Path, default=None)
 
-    p_boot = sub.add_parser("bootstrap", help="Initialize docs-live from the latest release tag")
+    p_boot = sub.add_parser("bootstrap", help="Initialize docs-live from current main workflows and a live guide ref")
     p_boot.add_argument("--release-tag", default=None)
-    p_boot.add_argument("--guide-ref", default=None, help="Optional ref whose docs/guide/ is already live")
+    p_boot.add_argument("--guide-ref", default=None, help="Ref whose docs/guide/ is currently live (defaults to release tag)")
+    p_boot.add_argument("--base-ref", default="HEAD", help="Branch base carrying current docs workflow (default: HEAD)")
     p_boot.add_argument("--live-branch", default=LIVE_BRANCH)
     p_boot.add_argument("--push", action="store_true")
     p_boot.add_argument("--remote", default="origin")
@@ -1196,6 +1329,8 @@ def main(argv=None):
         out = promote_release(
             tag=args.tag,
             live_branch=args.live_branch,
+            base_ref=args.base_ref,
+            force=args.force,
             push=args.push,
             remote=args.remote,
         )
@@ -1214,6 +1349,7 @@ def main(argv=None):
         out = bootstrap(
             release_tag=args.release_tag,
             guide_ref=args.guide_ref,
+            base_ref=args.base_ref,
             live_branch=args.live_branch,
             push=args.push,
             remote=args.remote,
@@ -1236,6 +1372,7 @@ def main(argv=None):
             print(json.dumps(info, indent=2, ensure_ascii=False))
         else:
             print(f"Latest release:    {info['release_tag'] or 'none'}")
+            print(f"Live release tag:  {info['live_release_tag'] or 'none'}")
             print(f"MARKETING_VERSION: {info['marketing_version'] or 'unknown'}")
             print(f"Live baseline:     {info['live_source']} ({(info['live_ref'] or 'none')[:12]})")
             print(f"Pending files:     {len(info['pending_files'])}")

@@ -210,9 +210,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    concurrency:
-      group: docs-live-publish
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -238,21 +235,19 @@ jobs:
             case "$DISPATCH_ACTION" in
               sync)
                 if ! git rev-parse --verify --quiet "refs/remotes/origin/docs-live^{commit}" >/dev/null; then
-                  boot_args=(bootstrap --push)
-                  if [[ -n "$release_tag" ]]; then
-                    boot_args+=(--release-tag "$release_tag")
-                  fi
-                  python3 scripts/docs_publish.py "${boot_args[@]}"
+                  echo "::error::docs-live does not exist yet. Run workflow_dispatch with action=bootstrap and ref=<live-guide-ref> first so live fixes are preserved."
+                  exit 1
                 fi
                 should_deploy=true
                 ;;
               bootstrap)
-                boot_args=(bootstrap --push)
+                if [[ -z "$DISPATCH_REF" ]]; then
+                  echo "::error::Provide ref (e.g. main or a release tag) when running bootstrap so the initial live guide snapshot is explicit."
+                  exit 1
+                fi
+                boot_args=(bootstrap --base-ref HEAD --guide-ref "$DISPATCH_REF" --push)
                 if [[ -n "$release_tag" ]]; then
                   boot_args+=(--release-tag "$release_tag")
-                fi
-                if [[ -n "$DISPATCH_REF" ]]; then
-                  boot_args+=(--guide-ref "$DISPATCH_REF")
                 fi
                 python3 scripts/docs_publish.py "${boot_args[@]}"
                 should_deploy=true
@@ -336,9 +331,9 @@ jobs:
                 live_args+=(--release-tag "$release_tag")
               fi
               python3 scripts/docs_publish.py "${live_args[@]}"
-              if grep -qx 'updated=true' "$RUNNER_TEMP/docs-delivery/promote.out"; then
-                should_deploy=true
-              fi
+              # Always run downstream idempotent wiki/website sync after publish-now so reruns
+              # of failed wiki/website steps still complete deployment even if docs-live is already updated.
+              should_deploy=true
             elif [[ "$decision" == conflict ]]; then
               if [[ -n "$pr_number" ]]; then
                 gh pr comment "$pr_number" --body-file "$RUNNER_TEMP/docs-delivery/summary.md" || true
@@ -373,24 +368,39 @@ jobs:
       - name: Update the wiki from docs-live
         if: steps.deliver.outputs.should-deploy == 'true'
         run: |
-          live_ref="refs/remotes/origin/docs-live"
-          if ! git rev-parse --verify --quiet "$live_ref^{commit}" >/dev/null; then
-            live_ref="refs/heads/docs-live"
-          fi
           live_dir="$RUNNER_TEMP/live-guide"
-          git worktree add --detach --quiet "$live_dir" "$live_ref"
           trap 'git worktree remove --force "$live_dir" >/dev/null 2>&1 || true' EXIT
 
-          python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
-          live_sha="$(git rev-parse --short "$live_ref")"
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+            live_ref="refs/remotes/origin/docs-live"
+            if ! git rev-parse --verify --quiet "${live_ref}^{commit}" >/dev/null; then
+              live_ref="refs/heads/docs-live"
+            fi
+            git worktree remove --force "$live_dir" >/dev/null 2>&1 || true
+            git worktree add --detach --quiet "$live_dir" "$live_ref"
+            live_sha="$(git rev-parse --short "$live_ref")"
 
-          cd wiki
-          git add --all
-          git diff --cached --quiet && exit 0
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --quiet --message "Update from docs-live at ${live_sha}"
-          git push
+            if (( attempt > 1 )); then
+              git -C wiki fetch origin
+              git -C wiki reset --hard FETCH_HEAD
+            fi
+            python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
+
+            git -C wiki add --all
+            if git -C wiki diff --cached --quiet; then
+              exit 0
+            fi
+            git -C wiki -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet --message "Update from docs-live at ${live_sha}"
+            if git -C wiki push; then
+              exit 0
+            fi
+            sleep $(( attempt * 2 ))
+          done
+          echo "::error::Failed to push wiki updates after retries"
+          exit 1
 
       - name: Ask DeckWebsite to rebuild with the live guide
         if: steps.deliver.outputs.should-deploy == 'true'

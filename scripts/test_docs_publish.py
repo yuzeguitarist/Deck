@@ -134,20 +134,23 @@ class SyntheticRepoMixin:
         _write(repo, "Deck/Resources/Localizable.xcstrings", _xcstrings({"Accessibility": ("Accessibility", "辅助功能")}))
         _write(repo, "Deck.xcodeproj/project.pbxproj", _pbxproj("1.4.7"))
         _write(repo, "legal/PRIVACY.md", "# Privacy\n")
+        _write(repo, ".github/workflows/docs.yml", "name: Docs\non:\n  push:\n    branches: [main]\n")
 
         _git(repo, "add", "-A")
         _git(repo, "commit", "--quiet", "-m", "Release v1.4.7")
         _git(repo, "tag", "v1.4.7")
-        _git(repo, "branch", "docs-live", "v1.4.7")
-        _git(repo, "push", "--quiet", "origin", "main", "docs-live", "v1.4.7")
 
-        # Start next cycle 1.4.8 on main.
+        # Start next cycle 1.4.8 on main (including workflow update).
         _write(repo, "Deck.xcodeproj/project.pbxproj", _pbxproj("1.4.8"))
         _write(repo, "releases/1.4.8/en.md", "# \n\n### New\n")
         _write(repo, "releases/1.4.8/zh-cn.md", "# \n\n### 新增\n")
+        _write(repo, ".github/workflows/docs.yml", "name: Docs\non:\n  push:\n    branches: [main, docs-live]\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "--quiet", "-m", "Start 1.4.8")
-        _git(repo, "push", "--quiet", "origin", "main")
+        _git(repo, "push", "--quiet", "origin", "main", "v1.4.7")
+
+        dp.bootstrap(cwd=repo, release_tag="v1.4.7", guide_ref="v1.4.7", base_ref="main", push=True)
+        _git(repo, "fetch", "--quiet", "origin", "docs-live:refs/remotes/origin/docs-live")
         return repo, remote
 
 
@@ -235,6 +238,27 @@ class ClassificationTests(SyntheticRepoMixin, unittest.TestCase):
         )
         _git(repo, "add", "-A")
         _git(repo, "commit", "--quiet", "-m", "Document combined search for #248")
+        head = _git(repo, "rev-parse", "HEAD")
+
+        res = dp.classify(cwd=repo, base_ref=base, head_ref=head, target_ref=base, release_tag="v1.4.7")
+        self.assertEqual(res.decision, "hold")
+        self.assertTrue(any("#248" in r for r in res.reasons))
+
+    def test_docs_body_only_unreleased_issue_reference_holds(self):
+        repo, _ = self.make_repo()
+        _write(repo, "Deck/Search.swift", "struct Search {}\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Add faceted search (#248)")
+        base = _git(repo, "rev-parse", "HEAD")
+
+        # Commit message is generic, but guide prose itself references #248.
+        _write(
+            repo,
+            "docs/guide/en/index.md",
+            _page("Overview", "About Deck.", "## Basics\n\nSee #248 and [Installation](get-started/installation.md)."),
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Update overview")
         head = _git(repo, "rev-parse", "HEAD")
 
         res = dp.classify(cwd=repo, base_ref=base, head_ref=head, target_ref=base, release_tag="v1.4.7")
@@ -478,27 +502,101 @@ class PromotionAndReleaseTests(SyntheticRepoMixin, unittest.TestCase):
         status = dp.pending_status(cwd=repo, head_ref="main", release_tag="v1.4.7")
         self.assertEqual(status["pending_files"], ["docs/guide/en/get-started/installation.md"])
 
-        # 3. Release v1.4.8 -> append-only merge advances docs-live cleanly without force push!
+        # 3. Release v1.4.8 also edits a workflow file; promote_release must NEVER touch .github/workflows!
+        _write(repo, ".github/workflows/ci.yml", "name: CI\n# changed in 1.4.8\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Update CI workflow for 1.4.8")
+        release_head = _git(repo, "rev-parse", "HEAD")
         live_before_release = _git(repo, "rev-parse", "docs-live")
-        _git(repo, "tag", "v1.4.8", fix_head)
+        _git(repo, "tag", "v1.4.8", release_head)
         rel = dp.promote_release(cwd=repo, tag="v1.4.8", push=True)
         self.assertTrue(rel["updated"])
 
-        # Strictly fast-forward over previous docs-live AND exact tree match with v1.4.8.
+        # Strictly fast-forward over previous docs-live, zero workflow diffs, exact docs/guide match.
         _git(repo, "merge-base", "--is-ancestor", live_before_release, "docs-live")
-        self.assertEqual(_git(repo, "rev-parse", "docs-live^{tree}"), _git(repo, "rev-parse", "v1.4.8^{tree}"))
+        diff_files = _git(repo, "diff", "--name-only", live_before_release, "docs-live").splitlines()
+        self.assertTrue(all(f.startswith("docs/guide/") or f == dp.LIVE_METADATA_FILE for f in diff_files), diff_files)
+        self.assertEqual(
+            _git(repo, "rev-parse", "docs-live:docs/guide"),
+            _git(repo, "rev-parse", "v1.4.8:docs/guide"),
+        )
         live_after_release = dp.git_show_text("docs-live", "docs/guide/en/get-started/installation.md", cwd=repo)
         self.assertIn("**⇧⌘V**", live_after_release)
         self.assertIn("yuzeguitarist-deck", live_after_release)
 
-        # Idempotent second run.
-        rel2 = dp.promote_release(cwd=repo, tag="v1.4.8", push=True)
-        self.assertFalse(rel2["updated"])
+        # 4. A live guide fix lands AFTER v1.4.8; rerunning promote_release(v1.4.8) must NOT revert it!
+        post_base = _git(repo, "rev-parse", "HEAD")
+        _write(
+            repo,
+            "docs/guide/en/get-started/installation.md",
+            _page(
+                "Installation",
+                "Install Deck.",
+                "## Install\n\nRun `brew install --cask yuzeguitarist-deck` (macOS 14+).\n\n## Permissions\n\nGrant **Accessibility**.\n\n## Shortcuts\n\nOpen Deck with **⇧⌘V**.",
+            ),
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Clarify macOS 14+ install requirement")
+        post_head = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "fetch", "--quiet", "origin", "docs-live:refs/remotes/origin/docs-live")
+        post_live = dp.promote_live(cwd=repo, base_ref=post_base, head_ref=post_head, release_tag="v1.4.8", push=True)
+        self.assertTrue(post_live["updated"])
+        _git(repo, "fetch", "--quiet", "origin", "docs-live:refs/remotes/origin/docs-live")
 
-    def test_bootstrap_initializes_docs_live_from_release_and_live_guide(self):
+        rerun = dp.promote_release(cwd=repo, tag="v1.4.8", push=True)
+        self.assertFalse(rerun["updated"])
+        still_live = dp.git_show_text("docs-live", "docs/guide/en/get-started/installation.md", cwd=repo)
+        self.assertIn("(macOS 14+)", still_live)
+
+    def test_concurrent_promote_live_retries_on_non_fast_forward_without_dropping_fixes(self):
+        repo, remote = self.make_repo()
+        # Clone a second working copy to simulate a concurrent GitHub Actions runner pushing first.
+        other = repo.parent / "other"
+        _git(repo.parent, "clone", "--quiet", str(remote), str(other))
+        _git(other, "fetch", "--quiet", "origin", "docs-live:refs/remotes/origin/docs-live")
+
+        # Runner A changes installation.md on main.
+        base_a = _git(repo, "rev-parse", "HEAD")
+        _write(
+            repo,
+            "docs/guide/en/get-started/installation.md",
+            _page(
+                "Installation",
+                "Install Deck.",
+                "## Install\n\nRun `brew install --cask yuzeguitarist-deck`.\n\n## Permissions\n\nGrant **Accessibility**.\n\n## Shortcuts\n\nOpen Deck with **⌘⇧V**.",
+            ),
+        )
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "--quiet", "-m", "Fix brew command")
+        head_a = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "push", "--quiet", "origin", "main")
+
+        # Runner B changes index.md on main and pushes to docs-live FIRST.
+        _git(other, "pull", "--quiet", "origin", "main")
+        base_b = _git(other, "rev-parse", "HEAD")
+        _write(
+            other,
+            "docs/guide/en/index.md",
+            _page("Overview", "About Deck.", "## Basics\n\nFast clipboard manager; see [Installation](get-started/installation.md)."),
+        )
+        _git(other, "add", "-A")
+        _git(other, "commit", "--quiet", "-m", "Clarify overview")
+        head_b = _git(other, "rev-parse", "HEAD")
+        res_b = dp.promote_live(cwd=other, base_ref=base_b, head_ref=head_b, release_tag="v1.4.7", push=True)
+        self.assertTrue(res_b["updated"])
+
+        # Now Runner A (whose local origin/docs-live is stale!) runs promote_live --push.
+        # It must fetch, retry, preserve Runner B's index.md edit AND add Runner A's installation.md fix!
+        res_a = dp.promote_live(cwd=repo, base_ref=base_a, head_ref=head_a, release_tag="v1.4.7", push=True)
+        self.assertTrue(res_a["updated"])
+        self.assertIn("yuzeguitarist-deck", dp.git_show_text("docs-live", "docs/guide/en/get-started/installation.md", cwd=repo))
+        self.assertIn("Fast clipboard manager", dp.git_show_text("docs-live", "docs/guide/en/index.md", cwd=repo))
+
+    def test_bootstrap_initializes_docs_live_with_current_workflows_and_live_guide(self):
         repo, _ = self.make_repo()
         # Simulate fresh repository before docs-live exists.
         _git(repo, "push", "--quiet", "origin", "--delete", "docs-live")
+        _git(repo, "update-ref", "-d", "refs/remotes/origin/docs-live")
         _git(repo, "branch", "-D", "docs-live")
 
         _write(
@@ -513,12 +611,17 @@ class PromotionAndReleaseTests(SyntheticRepoMixin, unittest.TestCase):
         _git(repo, "add", "-A")
         _git(repo, "commit", "--quiet", "-m", "Update brew cask")
 
-        boot = dp.bootstrap(cwd=repo, release_tag="v1.4.7", guide_ref="main", push=True)
+        boot = dp.bootstrap(cwd=repo, release_tag="v1.4.7", guide_ref="main", base_ref="main", push=True)
         self.assertTrue(boot["created"])
         live_text = dp.git_show_text("docs-live", "docs/guide/en/get-started/installation.md", cwd=repo)
         self.assertIn("yuzeguitarist-deck", live_text)
-        # Non-guide files (like MARKETING_VERSION) remain at v1.4.7 on docs-live.
-        self.assertEqual(dp.marketing_version_at(cwd=repo, ref="docs-live"), "1.4.7")
+        # docs-live inherits main's docs.yml (so backport PRs into docs-live trigger deployment)
+        # and records v1.4.7 in .docs-live.json.
+        wf = dp.git_show_text("docs-live", ".github/workflows/docs.yml", cwd=repo)
+        self.assertIn("docs-live", wf)
+        meta = dp.read_live_metadata(repo, "docs-live")
+        self.assertEqual(meta["release_tag"], "v1.4.7")
+        self.assertIn("v1.4.7", meta["promoted_tags"])
 
     def test_build_wiki_respects_custom_ref_and_guide_path(self):
         repo, _ = self.make_repo()

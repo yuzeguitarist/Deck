@@ -108,9 +108,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-    concurrency:
-      group: docs-live-publish
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -129,24 +126,45 @@ jobs:
       - name: Update the wiki from docs-live
         run: |
           live_dir="$RUNNER_TEMP/live-guide"
-          git worktree add --detach --quiet "$live_dir" refs/heads/docs-live
           trap 'git worktree remove --force "$live_dir" >/dev/null 2>&1 || true' EXIT
 
-          python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags origin docs-live:refs/remotes/origin/docs-live 2>/dev/null || true
+            live_ref="refs/remotes/origin/docs-live"
+            if ! git rev-parse --verify --quiet "${live_ref}^{commit}" >/dev/null; then
+              live_ref="refs/heads/docs-live"
+            fi
+            git worktree remove --force "$live_dir" >/dev/null 2>&1 || true
+            git worktree add --detach --quiet "$live_dir" "$live_ref"
 
-          cd wiki
-          git add --all
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' \
+            if (( attempt > 1 )); then
+              git -C wiki fetch origin
+              git -C wiki reset --hard FETCH_HEAD
+            fi
+            python3 scripts/build_wiki.py --guide "$live_dir/docs/guide" --ref docs-live wiki
+
+            git -C wiki add --all
+            if git -C wiki diff --cached --quiet; then
+              break
+            fi
+            git -C wiki -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit --quiet --message "Update from docs-live for ${TAG}"
-            git push
-          fi
+            if git -C wiki push; then
+              break
+            fi
+            if (( attempt == 5 )); then
+              echo "::error::Failed to push wiki updates after retries"
+              exit 1
+            fi
+            sleep $(( attempt * 2 ))
+          done
           echo "- User guide (\`docs-live\`) and [wiki]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki) updated for $TAG" >> "$GITHUB_STEP_SUMMARY"
 
   website:
     name: Website
     needs: [release, docs]
+    if: always() && needs.release.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: {}
