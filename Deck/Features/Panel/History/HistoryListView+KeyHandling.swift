@@ -231,10 +231,28 @@ extension HistoryListView {
         if keyModifiers == .option, event.shortcutLetter == "q" {
             // The selected items go into the queue in the order they were chosen.
             let marked = vm.markedItems
-            clearMarks()
             let queue = PasteQueueService.shared
             queue.toggleQueueMode()
-            if queue.isQueueMode { marked.forEach(queue.addToQueue) }
+            if queue.isQueueMode {
+                var admittedIDs: Set<Int64> = []
+                for item in marked where queue.addToQueue(item) {
+                    if let id = item.id {
+                        admittedIDs.insert(id)
+                    }
+                }
+                if !admittedIDs.isEmpty {
+                    let remaining = vm.markedItemIDs.filter { !admittedIDs.contains($0) }
+                    if remaining.isEmpty {
+                        clearMarks()
+                    } else {
+                        vm.markedItemIDs = remaining
+                        interaction.markAnchor = remaining.last
+                        interaction.marksBeforeAnchor = Array(remaining.dropLast())
+                    }
+                }
+            } else {
+                clearMarks()
+            }
             return nil
         }
 

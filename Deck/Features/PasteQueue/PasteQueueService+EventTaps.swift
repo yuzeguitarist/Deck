@@ -6,6 +6,8 @@ extension PasteQueueService {
     var needsGlobalEventTap: Bool {
         (cachedTypingPasteEnabled && !cachedTypingPasteShortcut.isEmpty)
             || !cachedQueuePasteShortcut.isEmpty
+            || isPasteStackInterceptingCommandV
+            || consumedPhysicalPasteKey != nil
     }
 
     func setupGlobalHotkey() {
@@ -60,16 +62,19 @@ extension PasteQueueService {
             NSEvent.removeMonitor(monitor)
             fallbackMonitor = nil
         }
-        if let tap = eventTap {
+        let tap = eventTap
+        let source = runLoopSource
+        eventTap = nil
+        runLoopSource = nil
+
+        if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
         }
-        if let source = runLoopSource {
+        if let source {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             CFRunLoopSourceInvalidate(source)
         }
-        eventTap = nil
-        runLoopSource = nil
     }
 
     static func handleEventTapCallback(
@@ -99,11 +104,28 @@ extension PasteQueueService {
             return Unmanaged.passUnretained(event)
         }
 
-        guard type == .keyDown else {
+        // Ignore Deck's own synthetic CGEvent/AppleScript keyDown and keyUp events before
+        // updating physical-key repeat suppression so synthetic V releases cannot clear a held Cmd+V.
+        if service.appleScriptPasteInFlightCount > 0
+            || DeckSyntheticKeyboardEvent.isFromDeck(event)
+            || Self.isSyntheticTypingPasteEvent(event) {
             return Unmanaged.passUnretained(event)
         }
 
-        if Self.isSyntheticTypingPasteEvent(event) {
+        if type == .keyUp {
+            if let consumed = service.consumedPhysicalPasteKey {
+                let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                if keyCode == consumed.keyCode {
+                    service.consumedPhysicalPasteKey = nil
+                    DispatchQueue.main.async { [weak service] in
+                        service?.reconcileGlobalEventTap()
+                    }
+                }
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard type == .keyDown else {
             return Unmanaged.passUnretained(event)
         }
 
@@ -113,27 +135,81 @@ extension PasteQueueService {
         }
 
         let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let flags = event.flags
+        let modifiers = modifierFlags(from: flags)
+        let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        // Suppress key-repeats of a consumed physical paste press even after the final stack item is claimed,
+        // until the key or its modifiers are released so a new press after release performs native paste.
+        if let consumed = service.consumedPhysicalPasteKey {
+            if isAutoRepeat, keyCode == consumed.keyCode, modifiers == consumed.modifiers {
+                return nil
+            }
+            if !isAutoRepeat {
+                service.consumedPhysicalPasteKey = nil
+            }
+        }
 
         // Fast path: most keyDown events are unrelated to Deck.
         // Only these matter:
-        // 1) Queue / link-card paste shortcut (default Cmd+Shift+V; customizable or disabled)
-        // 2) Custom Typing Paste shortcut
+        // 1) Active Paste Stack Cmd+V / Opt+Shift+Cmd+V interception
+        // 2) Queue / link-card paste shortcut (default Ctrl+Cmd+V or legacy Cmd+Shift+V; customizable or disabled)
+        // 3) Custom Typing Paste shortcut
+        let vKeyCode = service.cachedVKeyCode
+        let matchesPasteStackV = service.isPasteStackInterceptingCommandV && keyCode == vKeyCode
         let typingShortcut = service.cachedTypingPasteShortcut
         let queueShortcut = service.cachedQueuePasteShortcut
         let matchesQueueKey = !queueShortcut.isEmpty && keyCode == queueShortcut.keyCode
-        if !matchesQueueKey && (!service.cachedTypingPasteEnabled || keyCode != typingShortcut.keyCode) {
+        let matchesTypingKey = service.cachedTypingPasteEnabled && keyCode == typingShortcut.keyCode
+        if !matchesPasteStackV && !matchesQueueKey && !matchesTypingKey {
             return Unmanaged.passUnretained(event)
         }
 
-        let flags = event.flags
+        if matchesTypingKey,
+           typingShortcut.matches(keyCode: keyCode, modifiers: modifiers),
+           service.isTypingPasteActiveSnapshot() {
+            _ = service.cancelTypingPasteIfActive(reason: .repeatedShortcut)
+            return nil
+        }
 
-        if service.cachedTypingPasteEnabled,
-           keyCode == typingShortcut.keyCode,
-           typingShortcut.matches(keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
-            if service.isTypingPasteActiveSnapshot() {
-                _ = service.cancelTypingPasteIfActive(reason: .repeatedShortcut)
-                return nil
+        if matchesPasteStackV {
+            let isNormalPaste = modifiers == .command
+            let isPlainTextPaste = modifiers == [.command, .option, .shift]
+            if isNormalPaste || isPlainTextPaste {
+                let canConsume: Bool = {
+                    #if DEBUG
+                    if MemOptIsolation.isActive { return true }
+                    #endif
+                    return AXIsProcessTrusted()
+                }()
+                if canConsume {
+                    // Pass through Cmd+V / Opt+Shift+Cmd+V for Deck's own non-editor windows
+                    // (including `.nonactivatingPanel` key windows such as DeckPanel/OrbitPanel, plus
+                    // Settings, Preview, QRCode, Welcome, UpdatePrompt, alerts/sheets), while still
+                    // allowing Paste Stack pastes into Deck AI Chat and Clip Text Editor.
+                    let deckKeyWindow: NSWindow? = NSApp.keyWindow ?? (NSApp.isActive ? NSApp.mainWindow : nil)
+                    if let deckKeyWindow, Self.shouldPassThroughCommandVForDeckWindow(deckKeyWindow) {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    // Holding Cmd+V past repeat delay must never dump multiple stack items.
+                    if isAutoRepeat {
+                        return nil
+                    }
+                    let plainOverride: Bool? = isPlainTextPaste ? true : nil
+                    let recipientPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    service.consumedPhysicalPasteKey = (keyCode: keyCode, modifiers: modifiers)
+                    service.dispatchNextPasteFromEventTap(
+                        asPlainTextOverride: plainOverride,
+                        triggeredByChordedShortcut: isPlainTextPaste,
+                        expectedTargetPID: recipientPID
+                    )
+                    return nil
+                }
             }
+        }
+
+        if matchesTypingKey,
+           typingShortcut.matches(keyCode: keyCode, modifiers: modifiers) {
             if service.shouldSuppressTypingPasteShortcutStart() {
                 return nil
             }
@@ -148,19 +224,28 @@ extension PasteQueueService {
         }
 
         if matchesQueueKey,
-           queueShortcut.matches(keyCode: keyCode, modifiers: modifierFlags(from: flags)) {
+           queueShortcut.matches(keyCode: keyCode, modifiers: modifiers) {
             if service.isQueueMode {
-                if !service.queue.isEmpty {
-                    DispatchQueue.main.async {
-                        service.pasteNext()
+                if service.hasUnclaimedEntriesForPaste {
+                    if isAutoRepeat {
+                        return nil
                     }
-            // Returning nil consumes the event so other apps do not handle it.
+                    let recipientPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                    service.consumedPhysicalPasteKey = (keyCode: keyCode, modifiers: modifiers)
+                    service.dispatchNextPasteFromEventTap(
+                        triggeredByChordedShortcut: true,
+                        expectedTargetPID: recipientPID
+                    )
+                    // Returning nil consumes the event so other apps do not handle it.
                     return nil
                 }
                 return Unmanaged.passUnretained(event)
             }
 
             if LinkCardPasteService.shared.canHandlePasteShortcut() {
+                if isAutoRepeat {
+                    return nil
+                }
                 DispatchQueue.main.async {
                     LinkCardPasteService.shared.handlePasteShortcut()
                 }
@@ -173,13 +258,22 @@ extension PasteQueueService {
 
     private func handleFlagsChanged(event: CGEvent) {
         let modifiers = Self.modifierFlags(from: event.flags)
+        if let consumed = consumedPhysicalPasteKey,
+           !consumed.modifiers.isSubset(of: modifiers) {
+            consumedPhysicalPasteKey = nil
+        }
         if shouldArmKeyDownTap(for: modifiers) {
             installKeyDownTapIfNeeded()
-            if !requiresPersistentKeyDownTapForTypingPaste {
+            if keyDownEventTap != nil, !requiresPersistentKeyDownTapForTypingPaste {
                 scheduleKeyDownTapAutoRemoval()
             }
         } else {
             removeKeyDownTap()
+            if !needsGlobalEventTap {
+                DispatchQueue.main.async { [weak self] in
+                    self?.reconcileGlobalEventTap()
+                }
+            }
         }
     }
 
@@ -205,6 +299,17 @@ extension PasteQueueService {
         }
 
         let filtered = modifiers.intersection([.command, .option, .control, .shift])
+
+        // Keep tap armed until a consumed physical paste key is released so key-repeats cannot slip through.
+        if let consumed = consumedPhysicalPasteKey,
+           consumed.modifiers.isEmpty || consumed.modifiers.isSubset(of: filtered) {
+            return true
+        }
+
+        // Arm while Command is held ONLY when Paste Stack is actively open, non-empty, and Cmd+V override is ON.
+        if isPasteStackInterceptingCommandV, filtered.contains(.command) {
+            return true
+        }
 
         // Arm on the queue-paste chord itself so state changes between modifier-down and
         // key-down cannot make Deck miss a valid paste-queue or link-card shortcut.
@@ -239,7 +344,9 @@ extension PasteQueueService {
         let modifiers = Self.modifierFlags(from: CGEventSource.flagsState(.combinedSessionState))
         if shouldArmKeyDownTap(for: modifiers) {
             installKeyDownTapIfNeeded()
-            scheduleKeyDownTapAutoRemoval()
+            if keyDownEventTap != nil {
+                scheduleKeyDownTapAutoRemoval()
+            }
         } else {
             removeKeyDownTap(force: true)
         }
@@ -248,7 +355,7 @@ extension PasteQueueService {
     private func installKeyDownTapIfNeeded() {
         guard keyDownEventTap == nil else { return }
 
-        let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
+        let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -259,10 +366,14 @@ extension PasteQueueService {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
+            if !hasLoggedKeyDownTapCreationFailure {
+                hasLoggedKeyDownTapCreationFailure = true
+                log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
+            }
             return
         }
 
+        hasLoggedKeyDownTapCreationFailure = false
         keyDownEventTap = tap
         keyDownRunLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         if let source = keyDownRunLoopSource {
@@ -295,17 +406,34 @@ extension PasteQueueService {
 
         keyDownTapAutoRemoveWorkItem?.cancel()
         keyDownTapAutoRemoveWorkItem = nil
+        consumedPhysicalPasteKey = nil
 
-        if let tap = keyDownEventTap {
+        let tap = keyDownEventTap
+        let source = keyDownRunLoopSource
+        keyDownEventTap = nil
+        keyDownRunLoopSource = nil
+
+        if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
         }
-        if let source = keyDownRunLoopSource {
+        if let source {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             CFRunLoopSourceInvalidate(source)
         }
-        keyDownEventTap = nil
-        keyDownRunLoopSource = nil
+    }
+
+    static func shouldPassThroughCommandVForDeckWindow(_ keyWindow: NSWindow) -> Bool {
+        // Sheets and alerts attached to any Deck window always receive native Cmd+V.
+        if keyWindow.sheetParent != nil {
+            return true
+        }
+        // Preserve Paste Stack pasting inside Deck's AI Chat composer and Clip Text Editor.
+        if keyWindow is AIChatPanel || keyWindow.delegate is TextEditorWindow {
+            return false
+        }
+        // Pass through for DeckPanel (search/browsing), Settings, Preview, QRCode, Welcome, UpdatePrompt, etc.
+        return true
     }
 
     static func modifierFlags(from flags: CGEventFlags) -> NSEvent.ModifierFlags {

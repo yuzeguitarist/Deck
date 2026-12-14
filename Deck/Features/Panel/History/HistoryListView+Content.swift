@@ -187,20 +187,34 @@ extension HistoryListView {
     }
 
     var verticalQueueStatusBar: some View {
-        HStack(spacing: Const.space8) {
+        let isCollecting = pasteQueue.isCollectingCopies
+        let modeTitle = isCollecting
+            ? NSLocalizedString("粘贴栈", comment: "Paste Stack")
+            : NSLocalizedString("队列", comment: "Queue compact HUD header")
+        let countSuffix = pasteQueue.entries.isEmpty ? "" : " · \(pasteQueue.entries.count)"
+
+        return HStack(spacing: Const.space8) {
             HStack(spacing: 6) {
-                Image(systemName: "list.number")
-                Text(NSLocalizedString("队列模式", comment: "Queue mode"))
+                Image(systemName: isCollecting ? "square.stack.3d.up.fill" : "list.number")
+                    .font(.system(size: 12, weight: .medium))
+                Text(modeTitle + countSuffix)
                     .fontWeight(.medium)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
-            .foregroundStyle(.orange)
+            .foregroundStyle(PasteStackColors.accentInk)
             .padding(.leading, Const.space12)
 
             Spacer(minLength: 0)
 
             HStack(spacing: Const.space4) {
+                CollectCopiesPillButton(isCollecting: isCollecting, compact: true) {
+                    pasteQueue.setCollectingCopies(!isCollecting)
+                }
+
                 OverlayToolbarTextButton(title: NSLocalizedString("清空", comment: "Clear")) {
-                    pasteQueue.clearQueue()
+                    pasteQueue.clearQueue(keepCollectingOpen: isCollecting)
                 }
 
                 OverlayToolbarTextButton(title: NSLocalizedString("退出", comment: "Exit")) {
@@ -215,20 +229,26 @@ extension HistoryListView {
     }
 
     var queueStatusBar: some View {
-        HStack(spacing: Const.space12) {
-            HStack(spacing: Const.space12) {
+        let isCollecting = pasteQueue.isCollectingCopies
+
+        return HStack(spacing: Const.space12) {
+            HStack(spacing: Const.space8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "list.number")
-                    Text(NSLocalizedString("队列模式", comment: "Queue mode"))
+                    Image(systemName: isCollecting ? "square.stack.3d.up.fill" : "list.number")
+                    Text(isCollecting ? NSLocalizedString("粘贴栈", comment: "Paste Stack") : NSLocalizedString("队列模式", comment: "Queue mode"))
                         .fontWeight(.medium)
                 }
-                .foregroundStyle(.orange)
+                .foregroundStyle(PasteStackColors.accentInk)
 
                 Divider()
                     .frame(height: 14)
 
-                Text(queueSelectedCountText)
+                Text(queueBarStatusCountText)
                     .foregroundStyle(.secondary)
+
+                CollectCopiesPillButton(isCollecting: isCollecting, compact: false) {
+                    pasteQueue.setCollectingCopies(!isCollecting)
+                }
             }
             .offset(x: 8)
             
@@ -239,18 +259,18 @@ extension HistoryListView {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
 
-                let queuePasteShortcut = pasteQueue.cachedQueuePasteShortcut
-                if !queuePasteShortcut.isEmpty {
+                let activePasteShortcut = pasteQueue.activePasteShortcutDisplayString
+                if !activePasteShortcut.isEmpty {
                     Text(String(
                         format: NSLocalizedString("%@ 依次粘贴", comment: "Sequential paste hotkey hint"),
-                        queuePasteShortcut.displayString
+                        activePasteShortcut
                     ))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                 }
 
                 Button {
-                    pasteQueue.clearQueue()
+                    pasteQueue.clearQueue(keepCollectingOpen: isCollecting)
                 } label: {
                     Text(NSLocalizedString("清空", comment: "Clear"))
                         .font(.caption)
@@ -272,6 +292,19 @@ extension HistoryListView {
         .font(.system(size: 12))
         .padding(.horizontal, Const.space12)
         .frame(height: Const.horizontalQueueBarHeight)
+    }
+
+    private var queueBarStatusCountText: String {
+        if pasteQueue.isCollectingCopies {
+            if pasteQueue.entries.isEmpty {
+                return NSLocalizedString("待命", comment: "Paste Stack ready status")
+            }
+            return String.localizedStringWithFormat(
+                NSLocalizedString("%lld 项", comment: "Stack item count"),
+                Int64(pasteQueue.entries.count)
+            )
+        }
+        return queueSelectedCountText
     }
 
     var verticalActionBar: some View {
@@ -297,5 +330,67 @@ extension HistoryListView {
                 handleSelectionScrollUpdate(from: old, to: update, proxy: proxy)
             }
         }
+    }
+}
+
+private struct CollectCopiesPillButton: View {
+    let isCollecting: Bool
+    let compact: Bool
+    let action: () -> Void
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var isHovered = false
+
+    private var fillColor: Color {
+        if isCollecting {
+            return isHovered ? PasteStackColors.rowActiveHoverFill : PasteStackColors.rowActiveFill
+        }
+        return isHovered ? SettingsColors.controlPressed : SettingsColors.surfaceVariant
+    }
+
+    private var foregroundColor: Color {
+        if isCollecting {
+            return PasteStackColors.accentInk
+        }
+        return isHovered ? SettingsColors.textPrimary : Color.secondary
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if compact {
+                    Image(systemName: isCollecting ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 26, height: 22)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: isCollecting ? "checkmark.circle.fill" : "plus.circle")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(NSLocalizedString("收集复制", comment: "Collect copies toggle pill"))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                }
+            }
+            .foregroundStyle(foregroundColor)
+            .background(Capsule().fill(fillColor))
+            .overlay {
+                if isCollecting {
+                    Capsule()
+                        .strokeBorder(PasteStackColors.rowActiveStroke, lineWidth: contrast == .increased ? 1.0 : 0.5)
+                } else if contrast == .increased {
+                    Capsule()
+                        .strokeBorder(PasteStackColors.outerHighContrastStroke, lineWidth: 1.0)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(NSLocalizedString("自动收集复制的内容", comment: "Collect copies automatically tooltip"))
+        .accessibilityLabel(NSLocalizedString("自动收集复制的内容", comment: "Collect copies automatically tooltip"))
+        .accessibilityValue(isCollecting ? NSLocalizedString("已开启", comment: "Accessibility state On") : NSLocalizedString("已关闭", comment: "Accessibility state Off"))
     }
 }

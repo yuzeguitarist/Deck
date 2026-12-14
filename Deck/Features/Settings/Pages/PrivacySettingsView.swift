@@ -27,6 +27,7 @@ struct PrivacySettingsView: View {
                     MainWindowController.shared.configureWindowSharing()
                     PreviewWindowController.shared.configureWindowSharing()
                     PasteQueueHUDController.shared.configureWindowSharing()
+                    DeckPanelTooltipController.configureWindowSharingIfInitialized(newValue ? .readOnly : .none)
                     CursorAssistantController.shared.configureWindowSharing()
                     QRCodeWindowController.shared.configureWindowSharing()
                     OrbitWindowController.shared.configureWindowSharing()

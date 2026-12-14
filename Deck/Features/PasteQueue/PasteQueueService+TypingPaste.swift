@@ -440,11 +440,11 @@ extension PasteQueueService {
     }
 
     private nonisolated static func markSyntheticTypingPasteEvent(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: typingPasteSyntheticEventMarker)
+        DeckSyntheticKeyboardEvent.mark(event)
     }
 
     nonisolated static func isSyntheticTypingPasteEvent(_ event: CGEvent) -> Bool {
-        if event.getIntegerValueField(.eventSourceUserData) == typingPasteSyntheticEventMarker {
+        if DeckSyntheticKeyboardEvent.isFromDeck(event) {
             return true
         }
 

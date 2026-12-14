@@ -2,7 +2,123 @@
 
 import AppKit
 
-extension AppDelegate {
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusMenu {
+            updatePasteStackMenuItem()
+        }
+    }
+
+    func updatePasteStackIndicator() {
+        let service = PasteQueueService.existing
+        let isActive = service?.isCollectingCopies == true
+        let remaining = service?.remainingCount ?? 0
+        statusBarIcon?.isPasteStackActive = isActive
+        if let button = menuBarItem?.button {
+            if isActive {
+                let title = NSLocalizedString("粘贴栈", comment: "Paste Stack")
+                let description = remaining > 0 ? "\(title) · \(remaining)" : title
+                button.toolTip = description
+                button.setAccessibilityLabel("Deck — \(description)")
+            } else {
+                button.toolTip = nil
+                button.setAccessibilityLabel("Deck")
+            }
+        }
+    }
+
+    func updatePasteStackMenuItem() {
+        guard let item = pasteStackMenuItem else { return }
+        let service = PasteQueueService.existing
+        let isCollecting = service?.isCollectingCopies == true
+        let remaining = service?.remainingCount ?? 0
+
+        if isCollecting {
+            if remaining > 0 {
+                item.title = String.localizedStringWithFormat(
+                    NSLocalizedString("关闭粘贴栈 (%lld)", comment: "Menu bar: Close Paste Stack with count"),
+                    Int64(remaining)
+                )
+            } else {
+                item.title = NSLocalizedString("关闭粘贴栈", comment: "Menu bar: Close Paste Stack")
+            }
+            item.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
+        } else {
+            item.title = NSLocalizedString("启动粘贴栈", comment: "Menu bar: Start Paste Stack")
+            item.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
+        }
+
+        if let hotKey = HotKeyManager.shared.getHotKey(key: "paste_stack"),
+           hotKey.isEnabled,
+           !hotKey.shortcut.isEmpty,
+           let keyEquivalent = Self.menuKeyEquivalent(for: hotKey.shortcut) {
+            let modifierMask = hotKey.shortcut.modifiers.intersection([.command, .option, .control, .shift])
+            if keyEquivalent == "q" && modifierMask == .command {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            } else {
+                item.keyEquivalent = keyEquivalent
+                item.keyEquivalentModifierMask = modifierMask
+            }
+        } else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
+        }
+
+        updatePasteStackIndicator()
+    }
+
+    private static func menuKeyEquivalent(for shortcut: KeyboardShortcut) -> String? {
+        switch shortcut.keyCode {
+        case KeyCode.space:
+            return " "
+        case KeyCode.return, KeyCode.keypadEnter:
+            return "\r"
+        case KeyCode.tab:
+            return "\t"
+        case KeyCode.delete:
+            return "\u{08}"
+        case KeyCode.forwardDelete:
+            return UnicodeScalar(NSDeleteFunctionKey).map(String.init)
+        case KeyCode.leftArrow:
+            return UnicodeScalar(NSLeftArrowFunctionKey).map(String.init)
+        case KeyCode.rightArrow:
+            return UnicodeScalar(NSRightArrowFunctionKey).map(String.init)
+        case KeyCode.upArrow:
+            return UnicodeScalar(NSUpArrowFunctionKey).map(String.init)
+        case KeyCode.downArrow:
+            return UnicodeScalar(NSDownArrowFunctionKey).map(String.init)
+        case 0x7A: return UnicodeScalar(NSF1FunctionKey).map(String.init)
+        case 0x78: return UnicodeScalar(NSF2FunctionKey).map(String.init)
+        case 0x63: return UnicodeScalar(NSF3FunctionKey).map(String.init)
+        case 0x76: return UnicodeScalar(NSF4FunctionKey).map(String.init)
+        case 0x60: return UnicodeScalar(NSF5FunctionKey).map(String.init)
+        case 0x61: return UnicodeScalar(NSF6FunctionKey).map(String.init)
+        case 0x62: return UnicodeScalar(NSF7FunctionKey).map(String.init)
+        case 0x64: return UnicodeScalar(NSF8FunctionKey).map(String.init)
+        case 0x65: return UnicodeScalar(NSF9FunctionKey).map(String.init)
+        case 0x6D: return UnicodeScalar(NSF10FunctionKey).map(String.init)
+        case 0x67: return UnicodeScalar(NSF11FunctionKey).map(String.init)
+        case 0x6F: return UnicodeScalar(NSF12FunctionKey).map(String.init)
+        default:
+            break
+        }
+        guard shortcut.displayKey.count == 1,
+              let scalar = shortcut.displayKey.unicodeScalars.first,
+              scalar.isASCII else {
+            return nil
+        }
+        return shortcut.displayKey.lowercased()
+    }
+
+    @objc func togglePasteStackFromMenu() {
+        if PasteQueueService.shared.isCollectingCopies {
+            PasteQueueService.shared.closeQueue(style: .earlyManual)
+        } else {
+            PasteQueueService.shared.startPasteStackFromMenuBar()
+        }
+    }
+
     func buildPauseSubmenu() -> NSMenu {
         let submenu = NSMenu()
 
@@ -88,6 +204,7 @@ extension AppDelegate {
 
         guard menuBarItem == nil else {
             updateMenuBarIcon(paused: ClipboardService.shared.isPaused)
+            updatePasteStackIndicator()
             return
         }
 
@@ -117,6 +234,7 @@ extension AppDelegate {
         menuBarItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         updateMenuBarIcon(paused: ClipboardService.shared.isPaused)
+        updatePasteStackIndicator()
     }
 
     private func removeMenuBarItem() {
@@ -142,6 +260,7 @@ extension AppDelegate {
             ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
             mainWindowController.toggleWindow()
         } else if event.type == .rightMouseUp {
+            updatePasteStackMenuItem()
             menuBarItem?.menu = statusMenu
             sender.performClick(nil)
             menuBarItem?.menu = nil

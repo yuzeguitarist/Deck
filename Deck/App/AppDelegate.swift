@@ -11,15 +11,18 @@ final class AppDelegate: NSObject {
 
     var menuBarItem: NSStatusItem?
     var statusBarIcon: StatusBarIcon?
+    var pasteStackMenuItem: NSMenuItem?
     var pauseMenuItem: NSMenuItem?
     private var pauseSubmenu: NSMenu?
     private var pauseStateObserver: NSObjectProtocol?
+    private var pasteStackStateObserver: NSObjectProtocol?
     private var databaseErrorObserver: NSObjectProtocol?
     private var agentTermSignalSource: DispatchSourceSignal?
     private var hasShownAccessibilityPermissionAlert = false
 
     lazy var statusMenu: NSMenu = {
         let menu = NSMenu(title: "Deck")
+        menu.delegate = self
 
         let showItem = NSMenuItem(
             title: NSLocalizedString("显示 Deck", comment: "Menu bar: Show Deck"),
@@ -30,6 +33,14 @@ final class AppDelegate: NSObject {
         menu.addItem(showItem)
 
         menu.addItem(NSMenuItem.separator())
+
+        pasteStackMenuItem = NSMenuItem(
+            title: NSLocalizedString("启动粘贴栈", comment: "Menu bar: Start Paste Stack"),
+            action: #selector(togglePasteStackFromMenu),
+            keyEquivalent: ""
+        )
+        pasteStackMenuItem?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
+        if let pasteStackMenuItem { menu.addItem(pasteStackMenuItem) }
 
         pauseMenuItem = NSMenuItem(
             title: NSLocalizedString("暂停记录", comment: "Menu bar: Pause recording"),
@@ -170,6 +181,7 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        PasteQueueService.existing?.closeQueue(style: .immediate)
         if DeckUserDefaults.lanSharingEnabled {
             LANSharingAlertController.shared.dismissPendingReceive()
         }
@@ -183,6 +195,9 @@ extension AppDelegate: NSApplicationDelegate {
         AgentProcess.stopAll()
         if let pauseStateObserver {
             NotificationCenter.default.removeObserver(pauseStateObserver)
+        }
+        if let pasteStackStateObserver {
+            NotificationCenter.default.removeObserver(pasteStackStateObserver)
         }
         if let databaseErrorObserver {
             NotificationCenter.default.removeObserver(databaseErrorObserver)
@@ -199,6 +214,7 @@ extension AppDelegate: NSApplicationDelegate {
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated {
+                PasteQueueService.existing?.closeQueue(style: .immediate)
                 ClipboardService.shared.shutdown()
                 ProcessRenewal.releaseAgentLeaseIfNeeded(changeCount: ClipboardService.shared.changeCount)
                 NSApp.terminate(nil)
@@ -331,6 +347,17 @@ extension AppDelegate: NSApplicationDelegate {
             }
         }
         updatePauseState()
+
+        pasteStackStateObserver = NotificationCenter.default.addObserver(
+            forName: .pasteStackStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.updatePasteStackIndicator()
+            }
+        }
+        updatePasteStackIndicator()
 
         databaseErrorObserver = NotificationCenter.default.addObserver(
             forName: .databaseError,

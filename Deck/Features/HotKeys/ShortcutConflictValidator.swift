@@ -16,6 +16,8 @@ enum ShortcutRecorderTarget: Equatable {
                 return NSLocalizedString("显示/隐藏 Deck", comment: "Shortcut target: show or hide Deck")
             case "ai_chat":
                 return NSLocalizedString("AI 聊天窗口", comment: "Shortcut target: AI chat window")
+            case "paste_stack":
+                return NSLocalizedString("粘贴栈", comment: "Shortcut target: Paste Stack")
             default:
                 return key
             }
@@ -32,6 +34,58 @@ enum ShortcutRecorderTarget: Equatable {
 enum ShortcutConflictValidator {
     static func validate(_ shortcut: KeyboardShortcut, for target: ShortcutRecorderTarget) -> String? {
         guard !shortcut.isEmpty else { return nil }
+
+        let normalizedModifiers = shortcut.modifiers.intersection([.command, .option, .control, .shift])
+        let commandCKeyCode = KeyCode.virtualKeyCode(
+            forASCIILetter: "c",
+            modifierKeyState: KeyCode.commandModifierKeyState,
+            fallback: KeyCode.c
+        )
+        let commandVKeyCode = KeyCode.virtualKeyCode(
+            forASCIILetter: "v",
+            modifierKeyState: KeyCode.commandModifierKeyState,
+            fallback: KeyCode.v
+        )
+        let commandQKeyCode = KeyCode.virtualKeyCode(
+            forASCIILetter: "q",
+            modifierKeyState: KeyCode.commandModifierKeyState,
+            fallback: KeyCode.q
+        )
+
+        if target == .globalHotKey("paste_stack") || target == .typingPaste {
+            if shortcut.keyCode == commandCKeyCode && normalizedModifiers == .command {
+                return String(
+                    format: NSLocalizedString("“%@” 已保留给 %@，请选择其他快捷键。", comment: "Shortcut conflict with reserved system Copy"),
+                    shortcut.displayString,
+                    NSLocalizedString("复制", comment: "Reserved action: Copy")
+                )
+            }
+            if shortcut.keyCode == commandVKeyCode && normalizedModifiers == .command {
+                return String(
+                    format: NSLocalizedString("“%@” 已保留给 %@，请选择其他快捷键。", comment: "Shortcut conflict with reserved system Paste"),
+                    shortcut.displayString,
+                    NSLocalizedString("粘贴", comment: "Reserved action: Paste")
+                )
+            }
+        }
+
+        if target == .globalHotKey("paste_stack"),
+           shortcut.keyCode == commandQKeyCode && normalizedModifiers == .command {
+            return String(
+                format: NSLocalizedString("“%@” 已保留给 %@，请选择其他快捷键。", comment: "Shortcut conflict with reserved Quit Deck"),
+                shortcut.displayString,
+                NSLocalizedString("退出 Deck", comment: "Reserved action: Quit Deck")
+            )
+        }
+
+        if (target == .globalHotKey("paste_stack") || target == .queuePaste || target == .typingPaste),
+           shortcut.keyCode == commandVKeyCode && normalizedModifiers == [.command, .option, .shift] {
+            return String(
+                format: NSLocalizedString("“%@” 已保留给 %@，请选择其他快捷键。", comment: "Shortcut conflict with reserved Paste Stack plain-text paste"),
+                shortcut.displayString,
+                NSLocalizedString("以纯文本粘贴", comment: "Reserved action: Paste as Plain Text")
+            )
+        }
 
         if target != .queuePaste, DeckUserDefaults.queuePasteShortcut == shortcut {
             return String(

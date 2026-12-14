@@ -36,6 +36,22 @@ final class DeckPanelTooltipController {
         shared.releaseResources()
     }
 
+    static func configureWindowSharingIfInitialized(_ sharingType: NSWindow.SharingType) {
+        guard isInitialized else { return }
+        if let panel = shared.panel {
+            panel.sharingType = sharingType
+            // macOS WindowServer permanently latches a window once set to `.none`; recreate lazily if re-enabled.
+            if sharingType != .none && panel.sharingType == .none && !panel.isVisible {
+                shared.releaseResources()
+            }
+        }
+    }
+
+    #if DEBUG
+    var debugPanelSharingType: NSWindow.SharingType? { panel?.sharingType }
+    var debugCurrentBubbleText: String? { hostingView?.rootView.text }
+    #endif
+
     private func ensurePanel() -> (DeckPanelTooltipPanel, DeckPanelTooltipHostingView<DeckPanelTooltipBubbleView>) {
         if let panel, let hostingView {
             return (panel, hostingView)
@@ -71,10 +87,15 @@ final class DeckPanelTooltipController {
     }
 
     func show(text: String, placement: DeckPanelTooltipPlacement, ownerID: UUID, relativeTo anchorView: NSView) {
-        guard let anchorWindow = anchorView.window, !text.isEmpty else { return }
+        guard let anchorWindow = anchorView.window, anchorWindow.isVisible, !text.isEmpty else { return }
 
         let (panel, hostingView) = ensurePanel()
-        hostingView.rootView = DeckPanelTooltipBubbleView(text: text)
+        let isPeekTooltip = placement == .leading
+        hostingView.rootView = DeckPanelTooltipBubbleView(
+            text: text,
+            alignment: isPeekTooltip ? .leading : .center,
+            maxLines: isPeekTooltip ? 6 : 4
+        )
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
         hostingView.setFrameSize(size)
@@ -85,6 +106,7 @@ final class DeckPanelTooltipController {
             parentWindow = anchorWindow
         }
 
+        panel.sharingType = anchorWindow.sharingType
         panel.level = NSWindow.Level(rawValue: anchorWindow.level.rawValue + 1)
         panel.collectionBehavior = anchorWindow.collectionBehavior
         panel.setFrame(
@@ -101,7 +123,12 @@ final class DeckPanelTooltipController {
     }
 
     func releaseResources() {
+        // Keep the tooltip panel alive if another visible window (e.g. Paste Queue HUD) is currently showing it.
+        if let parentWindow, parentWindow.isVisible, panel?.isVisible == true {
+            return
+        }
         currentOwnerID = nil
+        hostingView?.rootView = DeckPanelTooltipBubbleView(text: "")
         if let panel {
             panel.orderOut(nil)
             parentWindow?.removeChildWindow(panel)
@@ -115,6 +142,7 @@ final class DeckPanelTooltipController {
 
     private func hide() {
         currentOwnerID = nil
+        hostingView?.rootView = DeckPanelTooltipBubbleView(text: "")
         if let panel {
             panel.orderOut(nil)
             parentWindow?.removeChildWindow(panel)
@@ -134,27 +162,38 @@ final class DeckPanelTooltipController {
             ?? NSScreen.screens.first(where: { $0.frame.intersects(anchorRectOnScreen) })
             ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? anchorRectOnScreen.insetBy(dx: -400, dy: -400)
-        let gap: CGFloat = 4
+        let gap: CGFloat = 6
         let margin: CGFloat = 8
 
-        var origin = NSPoint(
-            x: anchorRectOnScreen.midX - size.width / 2,
-            y: placement == .top
-                ? anchorRectOnScreen.maxY + gap
-                : anchorRectOnScreen.minY - size.height - gap
-        )
-
-        let canShowAbove = anchorRectOnScreen.maxY + gap + size.height <= visibleFrame.maxY - margin
-        let canShowBelow = anchorRectOnScreen.minY - gap - size.height >= visibleFrame.minY + margin
-
+        var origin: NSPoint
         switch placement {
+        case .leading:
+            let leftX = anchorWindow.frame.minX - size.width - gap
+            let rightX = anchorWindow.frame.maxX + gap
+            let preferredX = (leftX >= visibleFrame.minX + margin) ? leftX : rightX
+            origin = NSPoint(
+                x: preferredX,
+                y: anchorRectOnScreen.midY - size.height / 2
+            )
         case .top:
+            origin = NSPoint(
+                x: anchorRectOnScreen.midX - size.width / 2,
+                y: anchorRectOnScreen.maxY + 4
+            )
+            let canShowAbove = anchorRectOnScreen.maxY + 4 + size.height <= visibleFrame.maxY - margin
+            let canShowBelow = anchorRectOnScreen.minY - 4 - size.height >= visibleFrame.minY + margin
             if !canShowAbove && canShowBelow {
-                origin.y = anchorRectOnScreen.minY - size.height - gap
+                origin.y = anchorRectOnScreen.minY - size.height - 4
             }
         case .bottom:
+            origin = NSPoint(
+                x: anchorRectOnScreen.midX - size.width / 2,
+                y: anchorRectOnScreen.minY - size.height - 4
+            )
+            let canShowAbove = anchorRectOnScreen.maxY + 4 + size.height <= visibleFrame.maxY - margin
+            let canShowBelow = anchorRectOnScreen.minY - 4 - size.height >= visibleFrame.minY + margin
             if !canShowBelow && canShowAbove {
-                origin.y = anchorRectOnScreen.maxY + gap
+                origin.y = anchorRectOnScreen.maxY + 4
             }
         }
 

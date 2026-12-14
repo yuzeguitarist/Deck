@@ -17,10 +17,19 @@ final class StatusBarIcon: NSView {
         didSet { if isPaused != oldValue { needsDisplay = true } }
     }
 
+    /// Static warm-orange dot shown ONLY while Paste Stack is actively collecting (zero idle redraws).
+    var isPasteStackActive = false {
+        didSet {
+            guard isPasteStackActive != oldValue else { return }
+            pasteStackDot.isHidden = !isPasteStackActive
+        }
+    }
+
     private let still = CALayer()
     /// The colour of the symbol, cut out by the frames while it bounces.
     private let ink = CALayer()
     private let frames = CALayer()
+    private let pasteStackDot = CALayer()
 
     private static let sharedGrayColorSpace = CGColorSpaceCreateDeviceGray()
 
@@ -28,13 +37,18 @@ final class StatusBarIcon: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
-        for layer in [still, ink, frames] {
+        for layer in [still, ink, frames, pasteStackDot] {
             layer.actions = ["contents": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
         }
         ink.mask = frames
         ink.isHidden = true
+        pasteStackDot.cornerRadius = 2.25
+        pasteStackDot.frame = CGRect(x: 16.0, y: 2.5, width: 4.5, height: 4.5)
+        pasteStackDot.isHidden = true
+        updatePasteStackDotColor()
         layer?.addSublayer(still)
         layer?.addSublayer(ink)
+        layer?.addSublayer(pasteStackDot)
         needsDisplay = true
     }
 
@@ -72,7 +86,17 @@ final class StatusBarIcon: NSView {
             layer.frame = bounds
             layer.contentsScale = scale
         }
+        pasteStackDot.contentsScale = scale
+        updatePasteStackDotColor()
         still.contents = picture
+    }
+
+    private func updatePasteStackDotColor() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let color = isDark
+            ? NSColor(srgbRed: 1.0, green: 0.624, blue: 0.039, alpha: 1.0) // #FF9F0A
+            : NSColor(srgbRed: 0.851, green: 0.384, blue: 0.0, alpha: 1.0) // #D96200 (WCAG contrast on Light menu bar)
+        pasteStackDot.backgroundColor = color.cgColor
     }
 
     func bounce() {

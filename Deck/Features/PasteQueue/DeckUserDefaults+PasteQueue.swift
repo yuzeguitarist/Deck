@@ -41,6 +41,24 @@ extension DeckUserDefaults {
         }
     }
 
+    /// Whether Cmd+V (and Option+Shift+Cmd+V for plain text) pastes from an active non-empty Paste Stack.
+    @UserDefault(key: PrefKey.pasteStackInterceptsCommandV.rawValue, defaultValue: true)
+    static var pasteStackInterceptsCommandV: Bool
+
+    /// Persisted Paste Stack ordering (`oldestFirst` FIFO by default, or `newestFirst` LIFO).
+    static var pasteStackOrder: PasteStackOrder {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: PrefKey.pasteStackOrder.rawValue),
+                  let order = PasteStackOrder(rawValue: raw) else {
+                return .oldestFirst
+            }
+            return order
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.pasteStackOrder.rawValue)
+        }
+    }
+
     /// Where the capsule was put, or nil. Left of the main screen and below it the numbers are negative.
     static var pasteQueueHUDPosition: CGPoint? {
         get {

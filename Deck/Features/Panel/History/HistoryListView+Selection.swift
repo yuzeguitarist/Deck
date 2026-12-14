@@ -68,6 +68,19 @@ extension HistoryListView {
         }
 
         if asRange {
+            // Re-sync anchor/baseline if `vm.markedItemIDs` was pruned externally (e.g., partial queue admission).
+            let currentMarkedSet = Set(marked)
+            let anchorMissing = interaction.markAnchor.map { !currentMarkedSet.contains($0) } ?? false
+            let baselinePruned = !interaction.marksBeforeAnchor.allSatisfy(currentMarkedSet.contains)
+            if anchorMissing {
+                let survivingBaseline = interaction.marksBeforeAnchor.filter(currentMarkedSet.contains)
+                let baselineSet = Set(survivingBaseline)
+                let newAnchor = marked.first(where: { !baselineSet.contains($0) }) ?? marked.last
+                interaction.markAnchor = newAnchor
+                interaction.marksBeforeAnchor = survivingBaseline.filter { $0 != newAnchor }
+            } else if baselinePruned {
+                interaction.marksBeforeAnchor = interaction.marksBeforeAnchor.filter(currentMarkedSet.contains)
+            }
             let ids = displayItems.compactMap(\.id)
             guard let anchor = interaction.markAnchor, let start = ids.firstIndex(of: anchor), let end = ids.firstIndex(of: id) else { return }
             let range = start <= end ? Array(ids[start...end]) : ids[end...start].reversed()

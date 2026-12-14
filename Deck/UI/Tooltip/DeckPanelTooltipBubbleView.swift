@@ -11,6 +11,8 @@ struct DeckPanelTooltipBubbleView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     let text: String
+    var alignment: TextAlignment = .center
+    var maxLines: Int = 4
 
     var body: some View {
         tooltipContent
@@ -29,12 +31,13 @@ struct DeckPanelTooltipBubbleView: View {
     @ViewBuilder
     private var tooltipContent: some View {
         if shouldWrapTooltipText {
+            let contentWidth = min(maxTooltipWidth, max(1, measuredMaxLineWidth)) - tooltipHorizontalPadding * 2
             Text(text)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.primary)
-                .lineLimit(4)
-                .multilineTextAlignment(.center)
-                .frame(width: maxTooltipWidth - tooltipHorizontalPadding * 2)
+                .lineLimit(maxLines)
+                .multilineTextAlignment(alignment)
+                .frame(width: contentWidth, alignment: alignment == .leading ? .leading : .center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, tooltipHorizontalPadding)
                 .padding(.vertical, tooltipVerticalPadding)
@@ -43,7 +46,7 @@ struct DeckPanelTooltipBubbleView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(alignment)
                 .padding(.horizontal, tooltipHorizontalPadding)
                 .padding(.vertical, tooltipVerticalPadding)
                 .fixedSize()
@@ -65,12 +68,15 @@ struct DeckPanelTooltipBubbleView: View {
     }
 
     private var shouldWrapTooltipText: Bool {
-        measuredSingleLineTooltipWidth > maxTooltipWidth
+        text.contains("\n") || measuredMaxLineWidth > maxTooltipWidth
     }
 
-    private var measuredSingleLineTooltipWidth: CGFloat {
+    private var measuredMaxLineWidth: CGFloat {
         let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        let width = (text as NSString).size(withAttributes: [.font: font]).width
-        return ceil(width) + tooltipHorizontalPadding * 2
+        let widest = text
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { ceil((String($0) as NSString).size(withAttributes: [.font: font]).width) }
+            .max() ?? 0
+        return widest + tooltipHorizontalPadding * 2
     }
 }

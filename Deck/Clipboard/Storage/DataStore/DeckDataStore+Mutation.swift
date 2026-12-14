@@ -471,10 +471,10 @@ extension DeckDataStore {
     }
 
     func recordPaste(_ item: ClipboardItem) {
+        // Never mutate history caches or timestamps for unpersisted/ephemeral/Smart-Rule-ignored items.
+        guard let id = item.id, id > 0 else { return }
         item.updateTimestamp()
-        if let id = item.id, id > 0 {
-            sqlManager.recordPasteTimestamp(id: id, uniqueId: item.uniqueId, timestamp: item.timestamp)
-        }
+        sqlManager.recordPasteTimestamp(id: id, uniqueId: item.uniqueId, timestamp: item.timestamp)
         moveItemToFirst(item)
     }
 

@@ -11,9 +11,18 @@ struct KeyboardSettingsView: View {
     @State private var doubleCommandToggle = DeckUserDefaults.doubleCommandToToggle
     @State private var typingPasteEnabled = DeckUserDefaults.typingPasteEnabled
     @State private var typingPasteShortcut = DeckUserDefaults.typingPasteShortcut
+    @State private var pasteStackShortcut: KeyboardShortcut = HotKeyManager.shared.getHotKey(key: "paste_stack")?.shortcut ?? .empty
+    @State private var pasteStackInterceptsCommandV = DeckUserDefaults.pasteStackInterceptsCommandV
+    @State private var hasAccessibilityPermission = AccessibilityPermission.isGranted
     @State private var queuePasteShortcut = DeckUserDefaults.queuePasteShortcut
     @State private var quickPasteNumberModifier = DeckUserDefaults.quickPasteNumberModifier
     @State private var queueQuickSelectAnchor = DeckUserDefaults.queueQuickSelectAnchor
+
+    private var pasteStackSubtitle: String {
+        let base = NSLocalizedString("边复制边收集，按顺序粘贴", comment: "Paste Stack shortcut subtitle")
+        guard !hasAccessibilityPermission else { return base }
+        return "\(base)\n\(AccessibilityPermission.requirement)"
+    }
 
     private var typingPasteShortcutText: String {
         let display = typingPasteShortcut.displayString
@@ -138,8 +147,25 @@ struct KeyboardSettingsView: View {
 
             SettingsSection(
                 NSLocalizedString("队列模式", comment: "Settings section: Queue Mode"),
-                footer: NSLocalizedString("在队列模式中，你可以选择多条记录并按顺序粘贴。", comment: "Queue mode hint")
+                footer: NSLocalizedString("在面板中挑选多条记录，或通过粘贴栈边复制边收集。粘贴栈推荐快捷键：⌃⌘C（低冲突）或 ⇧⌘C。", comment: "Queue mode and Paste Stack hint")
             ) {
+                SettingsRow(
+                    title: NSLocalizedString("粘贴栈", comment: "Paste Stack shortcut title"),
+                    subtitle: pasteStackSubtitle
+                ) {
+                    ShortcutRecorderView("paste_stack", binding: $pasteStackShortcut)
+                        .accessibilityIdentifier("paste-stack-shortcut-recorder")
+                }
+
+                SettingsToggleRow(
+                    title: NSLocalizedString("打开粘贴栈时使用 ⌘V 粘贴", comment: "Use Cmd+V while Paste Stack is open"),
+                    subtitle: NSLocalizedString("按 ⌥⇧⌘V 以纯文本粘贴。关闭后，改用下方的「按顺序粘贴」快捷键。", comment: "Use Cmd+V while Paste Stack is open subtitle"),
+                    isOn: $pasteStackInterceptsCommandV
+                )
+                .onChange(of: pasteStackInterceptsCommandV) { _, newValue in
+                    DeckUserDefaults.pasteStackInterceptsCommandV = newValue
+                }
+
                 SettingsKeysRow(title: NSLocalizedString("打开或关闭", comment: "Queue mode: toggle"), keys: ["⌥Q"])
                 SettingsKeysRow(
                     title: NSLocalizedString("选择/取消", comment: "Queue mode: select"),
@@ -162,6 +188,7 @@ struct KeyboardSettingsView: View {
                     showDivider: false
                 ) {
                     CursorAssistantCustomShortcutRecorderView(binding: $queuePasteShortcut, target: .queuePaste)
+                        .accessibilityIdentifier("queue-paste-shortcut-recorder")
                 }
                 .onChange(of: queuePasteShortcut) { _, newValue in
                     DeckUserDefaults.queuePasteShortcut = newValue
@@ -213,6 +240,21 @@ struct KeyboardSettingsView: View {
                     SettingsKeysRow(title: NSLocalizedString("删除", comment: "Vim: delete"), keys: ["x"])
                     SettingsKeysRow(title: NSLocalizedString("复制置顶", comment: "Vim: yank"), keys: ["y"], showDivider: false)
                 }
+            }
+        }
+        .onAppear {
+            hasAccessibilityPermission = AccessibilityPermission.isGranted
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            hasAccessibilityPermission = AccessibilityPermission.isGranted
+        }
+        .onReceive(
+            DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))
+        ) { _ in
+            hasAccessibilityPermission = AccessibilityPermission.isGranted
+            // TCC propagation can lag slightly behind the distributed notification.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                hasAccessibilityPermission = AccessibilityPermission.isGranted
             }
         }
     }

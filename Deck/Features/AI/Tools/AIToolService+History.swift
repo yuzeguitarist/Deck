@@ -107,8 +107,68 @@ extension AIToolService {
         guard await mayRun(call, risk: .changes) else { return denied(call) }
         let queue = PasteQueueService.shared
         if !queue.isQueueMode { queue.toggleQueueMode() }
-        items.forEach(queue.addToQueue)
-        return succeeded(call, ["queued": .number(Double(items.count)), "note": .string("The person pastes them one after another with the queue's shortcut.")])
+
+        let existingUniqueIDs = Set(queue.entries.map(\.payload.uniqueId))
+        var seenNewUniqueIDs: Set<String> = []
+        var alreadyInQueueBefore = 0
+        var uniqueNewItems: [ClipboardItem] = []
+        var duplicateNewItems: [ClipboardItem] = []
+        uniqueNewItems.reserveCapacity(items.count)
+        for item in items {
+            if existingUniqueIDs.contains(item.uniqueId) {
+                alreadyInQueueBefore += 1
+            } else if seenNewUniqueIDs.insert(item.uniqueId).inserted {
+                uniqueNewItems.append(item)
+            } else {
+                duplicateNewItems.append(item)
+            }
+        }
+
+        let remainingCapacity = max(0, PasteStackState<ClipboardItem>.defaultCapacity - queue.entries.count)
+        let admittedNew = Array(uniqueNewItems.prefix(remainingCapacity))
+        var rejectedUniqueIDs = Set(uniqueNewItems.dropFirst(admittedNew.count).map(\.uniqueId))
+        // Preserve requested paste order for the admitted subset when prepending into a Newest First stack.
+        let orderedToInsert = queue.order == .newestFirst ? Array(admittedNew.reversed()) : admittedNew
+
+        var insertedCount = 0
+        var admittedUniqueIDs: Set<String> = []
+        var alreadyPresentCount = alreadyInQueueBefore
+        for item in orderedToInsert {
+            switch queue.addToQueueWithOutcome(item) {
+            case .inserted:
+                insertedCount += 1
+                admittedUniqueIDs.insert(item.uniqueId)
+            case .alreadyPresent:
+                alreadyPresentCount += 1
+                admittedUniqueIDs.insert(item.uniqueId)
+            case .full:
+                rejectedUniqueIDs.insert(item.uniqueId)
+            }
+        }
+        // Only count in-request duplicates as already queued when that item actually entered the queue.
+        for duplicate in duplicateNewItems where admittedUniqueIDs.contains(duplicate.uniqueId) {
+            alreadyPresentCount += 1
+        }
+        let rejectedCount = rejectedUniqueIDs.count
+
+        if insertedCount == 0 && rejectedCount > 0 {
+            return failed(call, "The paste queue is full (maximum \(PasteStackState<ClipboardItem>.defaultCapacity) items).")
+        }
+        var payload: [String: AIJSONValue] = [
+            "queued": .number(Double(insertedCount)),
+            "note": .string(
+                insertedCount > 0
+                    ? "The person pastes them one after another with the queue's shortcut."
+                    : "The requested clips are already in the paste queue."
+            )
+        ]
+        if alreadyPresentCount > 0 {
+            payload["already_queued"] = .number(Double(alreadyPresentCount))
+        }
+        if rejectedCount > 0 {
+            payload["skipped_capacity"] = .number(Double(rejectedCount))
+        }
+        return succeeded(call, payload)
     }
 
     func executeStatistics(_ call: AIToolCall) async -> AIToolExecutionResult {
