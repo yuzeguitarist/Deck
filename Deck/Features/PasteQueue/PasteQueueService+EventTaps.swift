@@ -55,6 +55,7 @@ extension PasteQueueService {
     }
 
     func removeEventTap() {
+        cancelKeyDownTapPermissionRecovery()
         removeKeyDownTap(force: true)
         removeTypingPanicEventTap()
 
@@ -352,9 +353,64 @@ extension PasteQueueService {
         }
     }
 
-    private func installKeyDownTapIfNeeded() {
+    func observeKeyDownTapPermissionRecovery() {
+        #if DEBUG
+        if MemOptIsolation.isActive { return }
+        #endif
+        guard keyDownTapRecoveryObserver == nil else { return }
+        keyDownTapRecoveryObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self,
+                  eventTap != nil,
+                  keyDownEventTap == nil,
+                  requiresPersistentKeyDownTapForTypingPaste else {
+                return
+            }
+            installKeyDownTapIfNeeded(allowPermissionPrompt: false)
+        }
+    }
+
+    // macOS has no public Input Monitoring change notification. A bare shortcut has no modifier press that can
+    // rearm the tap, so retry silently while the system prompt or System Settings toggle can still be in progress.
+    private func scheduleKeyDownTapPermissionRecovery(attemptsRemaining: Int = 30) {
+        guard attemptsRemaining > 0, requiresPersistentKeyDownTapForTypingPaste else {
+            cancelKeyDownTapPermissionRecovery()
+            return
+        }
+        cancelKeyDownTapPermissionRecovery()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.keyDownTapRecoveryWorkItem = nil
+            guard self.eventTap != nil,
+                  self.keyDownEventTap == nil,
+                  self.requiresPersistentKeyDownTapForTypingPaste else {
+                return
+            }
+            self.installKeyDownTapIfNeeded(allowPermissionPrompt: false)
+            if self.keyDownEventTap == nil {
+                self.scheduleKeyDownTapPermissionRecovery(attemptsRemaining: attemptsRemaining - 1)
+            }
+        }
+        keyDownTapRecoveryWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: workItem)
+    }
+
+    private func cancelKeyDownTapPermissionRecovery() {
+        keyDownTapRecoveryWorkItem?.cancel()
+        keyDownTapRecoveryWorkItem = nil
+    }
+
+    private func installKeyDownTapIfNeeded(allowPermissionPrompt: Bool = true) {
+        #if DEBUG
+        if MemOptIsolation.isActive { return }
+        #endif
         guard keyDownEventTap == nil else { return }
 
+        // Permission answers can keep their old value in this process after a permission changes.
+        // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -370,15 +426,45 @@ extension PasteQueueService {
                 hasLoggedKeyDownTapCreationFailure = true
                 log.warn("Failed to create temporary keyDown tap for Deck shortcuts")
             }
+            if allowPermissionPrompt {
+                handleKeyDownTapCreationFailure()
+            }
             return
         }
 
         hasLoggedKeyDownTapCreationFailure = false
+        cancelKeyDownTapPermissionRecovery()
         keyDownEventTap = tap
         keyDownRunLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         if let source = keyDownRunLoopSource {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
             CGEvent.tapEnable(tap: tap, enable: true)
+        }
+    }
+
+    private func handleKeyDownTapCreationFailure() {
+        let failureAction = inputMonitoringPermissionPolicy.keyDownTapCreationFailed(
+            accessibilityGranted: AXIsProcessTrusted(),
+            authorizationStatus: InputMonitoringPermission.authorizationStatus
+        )
+        switch failureAction {
+        case .none:
+            break
+        case .requestAccess:
+            log.info("Requesting Input Monitoring permission for Deck shortcuts")
+            DispatchQueue.main.async {
+                _ = InputMonitoringPermission.requestAccess()
+            }
+            if requiresPersistentKeyDownTapForTypingPaste {
+                scheduleKeyDownTapPermissionRecovery()
+            }
+        case .offerSettings:
+            log.warn("Input Monitoring permission was denied; paste shortcuts cannot intercept keys")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    InputMonitoringPermission.ask()
+                }
+            }
         }
     }
 
@@ -404,6 +490,9 @@ extension PasteQueueService {
     private func removeKeyDownTap(force: Bool = false) {
         guard force || !requiresPersistentKeyDownTapForTypingPaste else { return }
 
+        if force {
+            cancelKeyDownTapPermissionRecovery()
+        }
         keyDownTapAutoRemoveWorkItem?.cancel()
         keyDownTapAutoRemoveWorkItem = nil
         consumedPhysicalPasteKey = nil

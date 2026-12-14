@@ -81,7 +81,10 @@ struct AccessibilityGuideView: View {
     private var detail: String {
         model.wasInVain
             ? NSLocalizedString("已移除旧版本的 Deck 留下的权限。", comment: "Accessibility guide: the entry of a Deck with another signature was removed")
-            : NSLocalizedString("如果 Deck 已在列表中，请打开其开关。", comment: "Accessibility guide: Deck is in the list already")
+            : NSLocalizedString(
+                "如果 Deck 已在列表中，请打开其开关。若 macOS 请求“输入监控”，请允许。",
+                comment: "Accessibility guide: Deck is in the list already, and Input Monitoring may also be needed for shortcuts"
+            )
     }
 
     private var arrow: some View {
