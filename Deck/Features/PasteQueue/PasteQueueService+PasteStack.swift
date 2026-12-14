@@ -238,7 +238,7 @@ extension PasteQueueService {
         )
         reconcilePasteStackLifecycleObservers()
         resetIdleReminderIfCollecting()
-        reconcileGlobalEventTap()
+        reconcileGlobalEventTap(allowPermissionPrompt: true)
     }
 
     func deactivatePasteStackCollection() {
