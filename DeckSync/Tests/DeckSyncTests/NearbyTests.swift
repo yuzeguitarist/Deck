@@ -1,5 +1,6 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import Darwin
 import Foundation
 import Network
 import Testing
@@ -75,6 +76,99 @@ struct NearbyTests {
     private static func noise(_ count: Int) -> Data {
         var dice = Dice(count)
         return Data((0..<count).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
+    }
+
+    /// Opening a socket-backed stream (such as a CoreBluetooth L2CAP channel) initializes CFNetwork's
+    /// internal loader thread at default QoS and waits for it synchronously. The stream loop must stay
+    /// at default QoS so opening streams does not invert priority, and work queued before the loop
+    /// starts must run in order and release its captures once drained.
+    @Test func streamsRunAtDefaultQoSAndWorkOverSockets() async throws {
+        final class Token: Sendable {}
+
+        let loop = StreamLoop()
+        defer { loop.stop() }
+        let order = OSAllocatedUnfairLock(initialState: [Int]())
+        weak var weakToken: Token?
+        do {
+            let token = Token()
+            weakToken = token
+            loop.perform {
+                _ = token
+                order.withLock { $0.append(0) }
+            }
+        }
+        for index in 1..<20 {
+            loop.perform { order.withLock { $0.append(index) } }
+        }
+        let info = await withCheckedContinuation { (continuation: CheckedContinuation<(name: String?, qos: QualityOfService, rawQoS: qos_class_t), Never>) in
+            loop.perform {
+                continuation.resume(returning: (Thread.current.name, Thread.current.qualityOfService, qos_class_self()))
+            }
+        }
+        #expect(info.name == "deck.streams")
+        #expect(info.qos == .default)
+        #expect(info.rawQoS == QOS_CLASS_DEFAULT)
+        #expect(order.withLock { $0 } == Array(0..<20))
+        // A second turn runs via CFRunLoopPerformBlock, strictly after the startup drain scope exits.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            loop.perform { continuation.resume() }
+        }
+        #expect(weakToken == nil)
+
+        var fds: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        let (fd0, fd1) = (fds[0], fds[1])
+        @Sendable func channel(for fd: Int32) throws -> StreamChannel {
+            var readStream: Unmanaged<CFReadStream>?
+            var writeStream: Unmanaged<CFWriteStream>?
+            CFStreamCreatePairWithSocket(nil, fd, &readStream, &writeStream)
+            let maybeRead = readStream?.takeRetainedValue()
+            let maybeWrite = writeStream?.takeRetainedValue()
+            guard let read = maybeRead, let write = maybeWrite else {
+                Darwin.close(fd)
+                throw ChannelError.closed
+            }
+            CFReadStreamSetProperty(read, CFStreamPropertyKey(kCFStreamPropertyShouldCloseNativeSocket), kCFBooleanTrue)
+            return StreamChannel(read as InputStream, write as OutputStream, way: .bluetooth, patience: 1)
+        }
+        let (a, b) = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(StreamChannel, StreamChannel), any Error>) in
+            DispatchQueue(label: "deck.test.bluetooth", qos: .userInitiated).async {
+                do {
+                    let first: StreamChannel
+                    do {
+                        first = try channel(for: fd0)
+                    } catch {
+                        Darwin.close(fd1)
+                        throw error
+                    }
+                    do {
+                        let second = try channel(for: fd1)
+                        continuation.resume(returning: (first, second))
+                    } catch {
+                        first.close()
+                        throw error
+                    }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        defer {
+            a.close()
+            b.close()
+        }
+        let payload = Self.noise(64 * 1024)
+        for (from, to) in [(a, b), (b, a)] {
+            async let sent: Void = from.write(payload)
+            let received = try await to.read(payload.count)
+            try await sent
+            #expect(received == payload)
+        }
+        a.close()
+        b.close()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            StreamLoop.shared.perform { continuation.resume() }
+        }
     }
 
     @Test func streamsCarryBytesInBothDirections() async throws {
