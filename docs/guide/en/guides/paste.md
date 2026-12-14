@@ -1,6 +1,6 @@
 ---
 title: Paste
-description: Paste items as they are or as plain text, and use quick paste, queue mode, paste by typing, and Cursor Assistant.
+description: Paste items as they are or as plain text, and use quick paste, queue mode, Paste Stack, paste by typing, and Cursor Assistant.
 ---
 
 ## Paste an item
@@ -67,6 +67,21 @@ In **Settings › Shortcuts**, under **Queue Mode**, you can:
 - set **Number From** to **Leftmost card** or **Focused card**, so the numbers start from the first card or from the selected one
 
 If you upgraded from 1.4.5 or earlier, the sequential paste shortcut is **⇧⌘V**.
+
+## Paste Stack
+
+Paste Stack collects items as you copy them and pastes them out in order.
+
+1. Start Paste Stack from the menu bar (**Start Paste Stack**), by clicking **Collect Copies** in the queue bar, or with a global shortcut you set in **Settings › Shortcuts** under **Queue Mode** (for example, **⌃⌘C** or **⇧⌘C**).
+2. If text or a file is selected when you press the Paste Stack shortcut, Deck copies it into the stack right away. Otherwise the floating stack opens ready to collect.
+3. Keep copying with **⌘C** or cutting with **⌘X** in any app. Each copy appends to the floating stack (up to 50 items).
+4. Switch to your destination app and press **⌘V** to paste the top item, or **⌥⇧⌘V** to paste it as plain text. Click any row in the floating stack to paste that item out of order, drag a row to reorder it, or use **Oldest / Newest**, **Aa** (plain text), **Undo**, and **Paste All** (when every item is text) right in the stack.
+
+When you paste the last item, Paste Stack closes automatically and restores normal **⌘V**. To close early, press your Paste Stack shortcut again, click **×**, or choose **Close Paste Stack** from the menu bar; right-click the floating stack to **Clear Stack** while keeping it open.
+
+Sensitive content from password managers and ignored apps is skipped automatically. Items excluded from history stay in memory only while the stack is open, are never written to your clipboard history, and are cleared immediately when the stack closes or the screen locks.
+
+To keep **⌘V** unchanged while Paste Stack is open and paste with **Paste in Order** instead, turn off **Paste with ⌘V while Paste Stack is open** in **Settings › Shortcuts**. Paste Stack needs Accessibility permission.
 
 ## Paste by typing
 
