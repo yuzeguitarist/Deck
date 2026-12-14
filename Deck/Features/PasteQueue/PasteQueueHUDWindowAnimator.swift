@@ -293,7 +293,7 @@ final class PasteQueueHUDWindowAnimator {
     /// Pauses animator frame writes while the pointer is actively dragging the HUD window.
     func beginUserDrag() {
         isUserDragging = true
-        if isStageExpanded {
+        if isStageExpanded && !isDismissing {
             // Collapse the padded transition stage immediately so window dragging tracks exact capsule bounds.
             let liveAlpha = window.map { currentLiveAlpha(window: $0) } ?? 1.0
             stopDisplayLink()

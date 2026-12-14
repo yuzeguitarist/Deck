@@ -305,6 +305,9 @@ final class PasteQueueHUDController: NSObject {
             guard let origin = panel?.frame.origin else { return }
             windowAnimator?.endUserDrag(origin: origin)
         }
+        panel.isDismissingProvider = { [weak windowAnimator] in
+            windowAnimator?.isDismissing == true
+        }
         panel.onHoverChanged = { [weak self] hovering in
             guard let self else { return }
             if self.viewModel.isHUDHovered != hovering {
@@ -340,7 +343,11 @@ final class PasteQueueHUDController: NSObject {
             viewModel.chromeMode = nextChromeMode
         }
         let pin: PasteQueueListPinAlignment = (viewModel.listPinAlignment == .bottom) ? .bottom : .top
-        surfaceView?.configureContentMode(state: state, listPinAlignment: pin)
+        surfaceView?.configureContentMode(
+            state: state,
+            isCollectingCopies: viewModel.isCollectingCopies,
+            listPinAlignment: pin
+        )
     }
 
     // MARK: - ViewModel Synchronization & VoiceOver
@@ -653,6 +660,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     var onDragMove: ((NSPoint) -> Void)?
     var onDragEnd: ((NSPoint) -> Void)?
     var onDragCancel: (() -> Void)?
+    var isDismissingProvider: (() -> Bool)?
     var onHoverChanged: ((Bool) -> Void)?
     var displayState: PasteQueueHUDDisplayState = .emptyReady
     weak var surfaceView: PasteQueueHUDSurfaceView?
@@ -807,6 +815,9 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     /// True ONLY for draggable chrome (Header/Footer non-button areas, outer 6pt margins, Ready/Done bands).
     /// Interactive buttons (`↓ Oldest`, `Aa`, `×`, `↩ Undo`, `Paste All`, `Close`) and list rows return `false`.
     private func isDraggablePoint(_ point: NSPoint) -> Bool {
+        if isDismissingProvider?() == true {
+            return false
+        }
         let localPoint: NSPoint
         let size: CGSize
         if let surfaceView {

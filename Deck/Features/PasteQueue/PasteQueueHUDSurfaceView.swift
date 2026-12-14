@@ -93,8 +93,10 @@ final class PasteQueueHUDSurfaceView: NSView {
         contentContainer.layer?.addSublayer(borderLayer)
 
         addSubview(contentContainer)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         rebuildBacking()
-        configureContentMode(state: .emptyReady, listPinAlignment: .top)
+        configureContentMode(state: .emptyReady, isCollectingCopies: false, listPinAlignment: .top)
 
         accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
@@ -118,20 +120,38 @@ final class PasteQueueHUDSurfaceView: NSView {
         }
     }
 
-    /// Updates which fixed-size SwiftUI regions are mounted/visible and sets `listView`'s target
-    /// height ONCE per state mutation (never on 120Hz animation frames).
-    func configureContentMode(state: PasteQueueHUDDisplayState, listPinAlignment: PasteQueueListPinAlignment) {
+    /// Updates which fixed-size SwiftUI regions are mounted/visible and refreshes container accessibility
+    /// metadata ONCE per state mutation (never on 120Hz animation frames).
+    func configureContentMode(
+        state: PasteQueueHUDDisplayState,
+        isCollectingCopies: Bool,
+        listPinAlignment: PasteQueueListPinAlignment
+    ) {
         self.activeDisplayState = state
         self.listPinAlignment = listPinAlignment
 
+        let accessibilityTitle = isCollectingCopies
+            ? NSLocalizedString("粘贴栈", comment: "Paste Stack")
+            : NSLocalizedString("队列模式", comment: "Queue mode")
+        let accessibilityValue: String
         let isPopulated: Bool
         switch state {
-        case .emptyReady, .completedDone:
+        case .emptyReady:
             isPopulated = false
+            accessibilityValue = NSLocalizedString("按 ⌘C 复制", comment: "Copy with Cmd+C hint")
+        case .completedDone:
+            isPopulated = false
+            accessibilityValue = NSLocalizedString("完成", comment: "Done")
         case .items(let count):
             isPopulated = true
             self.targetListHeight = max(PasteQueueHUDMetrics.rowHeight, PasteQueueHUDMetrics.listHeight(for: count))
+            accessibilityValue = String.localizedStringWithFormat(
+                NSLocalizedString("%lld 项", comment: "Stack item count"),
+                Int64(count)
+            )
         }
+        setAccessibilityLabel(accessibilityTitle)
+        setAccessibilityValue(accessibilityValue)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

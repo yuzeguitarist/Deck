@@ -794,27 +794,7 @@ struct PasteQueueHUDView: View {
         return .asymmetric(insertion: insertion, removal: removal)
     }
 
-    // MARK: - Accessibility & Math Helpers
-
-    private var hudAccessibilityTitle: String {
-        viewModel.isCollectingCopies
-            ? NSLocalizedString("粘贴栈", comment: "Paste Stack")
-            : NSLocalizedString("队列模式", comment: "Queue mode")
-    }
-
-    private var hudAccessibilityValue: String {
-        switch viewModel.displayState {
-        case .emptyReady:
-            return NSLocalizedString("按 ⌘C 复制", comment: "Copy with Cmd+C hint")
-        case .completedDone:
-            return NSLocalizedString("完成", comment: "Done")
-        case .items(let count):
-            return String.localizedStringWithFormat(
-                NSLocalizedString("%lld 项", comment: "Stack item count"),
-                Int64(count)
-            )
-        }
-    }
+    // MARK: - Math Helpers
 
     private func smoothstep(_ x: CGFloat) -> CGFloat {
         let t = min(1, max(0, x))
