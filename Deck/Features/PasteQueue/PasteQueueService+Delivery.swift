@@ -624,12 +624,15 @@ extension PasteQueueService {
             keyUp.flags = shortcut.eventFlags
             DeckSyntheticKeyboardEvent.mark(keyDown)
             DeckSyntheticKeyboardEvent.mark(keyUp)
-            keyDown.post(tap: .cghidEventTap)
+            // Post at the session tap instead of `.cghidEventTap` so replaying `Cmd+V` with a private
+            // event source does not overwrite hardware HID modifier state (e.g. stripping held Shift
+            // during consecutive `Cmd+Shift+V` queue pastes).
+            keyDown.post(tap: .cgSessionEventTap)
             onDispatched()
 
             // Always pair keyDown with keyUp; only the post-keyUp settle timer is cancellable.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                keyUp.post(tap: .cghidEventTap)
+                keyUp.post(tap: .cgSessionEventTap)
                 guard let self, self.pasteDeliveryGeneration == generation else { return }
                 let settleWork = DispatchWorkItem { [weak self] in
                     guard let self, self.pasteDeliveryGeneration == generation else { return }

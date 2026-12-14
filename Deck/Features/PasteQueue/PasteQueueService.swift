@@ -229,6 +229,7 @@ final class PasteQueueService: @unchecked Sendable {
     @ObservationIgnored var copySelectionTask: Task<Void, Never>?
     @ObservationIgnored var hasLoggedEventTapCreationFailure = false
     @ObservationIgnored var hasLoggedKeyDownTapCreationFailure = false
+    @ObservationIgnored var lastObservedPhysicalModifiers: NSEvent.ModifierFlags = []
 
     // Uses a CGEvent tap instead of an NSEvent monitor, which is more reliable.
     // A low-frequency flagsChanged tap stays resident; a keyDown tap is attached only when a Deck shortcut might match,
@@ -278,7 +279,7 @@ final class PasteQueueService: @unchecked Sendable {
         Self.existing = self
         refreshKeyboardLayoutKeyCodes()
         observeKeyboardInputSourceChanges()
-        refreshCachedHotkeySettings()
+        refreshCachedHotkeySettings(reconcileEventTap: false)
         observeUserDefaultsChanges()
         observeKeyDownTapPermissionRecovery()
         setupGlobalHotkey()
@@ -325,7 +326,7 @@ final class PasteQueueService: @unchecked Sendable {
         )
     }
 
-    private func refreshCachedHotkeySettings() {
+    private func refreshCachedHotkeySettings(reconcileEventTap: Bool = true) {
         let newTypingEnabled = readTypingPasteEnabledFromUserDefaults()
         let newTypingData = UserDefaults.standard.data(forKey: PrefKey.typingPasteShortcut.rawValue)
         let newQueueData = UserDefaults.standard.data(forKey: PrefKey.queuePasteShortcut.rawValue)
@@ -340,6 +341,10 @@ final class PasteQueueService: @unchecked Sendable {
             return
         }
 
+        let isUserShortcutChange = hasSyncedHotkeyDefaults
+            && (newTypingEnabled != cachedTypingPasteEnabled
+                || newTypingData != lastTypingPasteShortcutData
+                || newQueueData != lastQueuePasteShortcutData)
         let interceptsChanged = cachedPasteStackInterceptsCommandV != newInterceptsCommandV
         hasSyncedHotkeyDefaults = true
         lastTypingPasteShortcutData = newTypingData
@@ -349,7 +354,11 @@ final class PasteQueueService: @unchecked Sendable {
         cachedTypingPasteShortcut = decodeTypingPasteShortcut(from: newTypingData)
         cachedQueuePasteShortcut = DeckUserDefaults.queuePasteShortcut
         cachedPasteStackInterceptsCommandV = newInterceptsCommandV
-        reconcileGlobalEventTap()
+        if reconcileEventTap {
+            reconcileGlobalEventTap(
+                allowPermissionPrompt: isUserShortcutChange && requiresPersistentKeyDownTapForTypingPaste
+            )
+        }
         if interceptsChanged && shouldShowHUD {
             PasteQueueHUDController.shared.update()
         }
