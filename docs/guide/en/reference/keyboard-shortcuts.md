@@ -13,7 +13,6 @@ These work in any app.
 |---|---|---|
 | **⌘⇧V** | Show or hide the panel. On installs upgraded from 1.4.5 or earlier it is **⌘P**. | **Settings › Shortcuts**, **Show/Hide Deck** |
 | Double-tap **⌥** or **⌘** * | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
-| Unset by default * | Start or close Paste Stack. | **Settings › Shortcuts**, **Paste Stack** |
 | **⌃⌘V** | Paste the next item in queue mode. **⌘⇧V** on upgraded installs. | **Settings › Shortcuts**, **Paste in Order** |
 | **⌘⌥V** * | Paste by typing. | **Settings › Shortcuts**, **Paste by Typing** |
 | **⇧** three times * | Open Cursor Assistant. Off by default. | **Settings › Cursor Assistant** |
@@ -50,7 +49,6 @@ Typing a letter or number while the list has focus starts a search. Number short
 | **⌥Q** | Turn queue mode on or off. |
 | **⌘1** to **⌘9** | Add or remove an item. |
 | **⌃⌘V** * | Paste the next item. |
-| **⌘V** / **⌥⇧⌘V** * | Paste the next item (or plain text) while Paste Stack is open. |
 
 ## Vim mode
 
