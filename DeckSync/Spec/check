@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION=1.8.0
-SHA256=f2f243b0a8207e164e7291ef14d0c1fae7be9c7ff00f3b613a72fc407ac4e22a
+SHA256=a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
 CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
 JAR="$CACHE/tla2tools-$VERSION-$SHA256.jar"
 
