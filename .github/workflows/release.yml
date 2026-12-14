@@ -259,7 +259,7 @@ jobs:
     needs: [check, publish]
     uses: ./.github/workflows/announce-release.yml
     permissions:
-      contents: read
+      contents: write
     with:
       tag: ${{ needs.check.outputs.tag }}
     secrets:
