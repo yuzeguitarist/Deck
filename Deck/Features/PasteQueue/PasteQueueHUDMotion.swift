@@ -57,11 +57,93 @@ nonisolated enum PasteQueueHUDMotion {
     static let windowDragDeadZone: CGFloat = 4.0
     static let rowReorderDeadZone: CGFloat = 6.0
 
+    #if DEBUG
+    /// Opt-in flag for isolated motion benchmarks so `MemOptIsolation` still exercises full 120Hz animation paths.
+    nonisolated(unsafe) static var debugBypassMemOptSnap = false
+    #endif
+
     @MainActor
     static var shouldReduceMotion: Bool {
         #if DEBUG
-        if MemOptIsolation.isActive { return true }
+        if MemOptIsolation.isActive && !debugBypassMemOptSnap { return true }
         #endif
         return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
+
+#if DEBUG
+@MainActor
+final class PasteQueueHUDMotionTelemetry {
+    static let shared = PasteQueueHUDMotionTelemetry()
+
+    private(set) var rawFrameDtMs: [Double] = []
+    private(set) var stepWorkMs: [Double] = []
+    private(set) var frameCommitMs: [Double] = []
+    var setFrameCalls: Int = 0
+    private(set) var rootBodyEvals: Int = 0
+    private(set) var rowBodyEvals: Int = 0
+
+    private var activeFrameStartNs: UInt64 = 0
+    private var beforeWaitingObserver: CFRunLoopObserver?
+
+    func reset() {
+        rawFrameDtMs.removeAll(keepingCapacity: true)
+        stepWorkMs.removeAll(keepingCapacity: true)
+        frameCommitMs.removeAll(keepingCapacity: true)
+        setFrameCalls = 0
+        rootBodyEvals = 0
+        rowBodyEvals = 0
+        activeFrameStartNs = 0
+    }
+
+    func startCommitObserver() {
+        guard beforeWaitingObserver == nil else { return }
+        // Order 3_000_000 runs AFTER Core Animation's CATransaction commit observer (order 2_000_000),
+        // capturing the full main-thread cost of step() + SwiftUI layout + CA display/commit.
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault,
+            CFRunLoopActivity.beforeWaiting.rawValue,
+            true,
+            3_000_000
+        ) { _, _ in
+            MainActor.assumeIsolated {
+                let telemetry = PasteQueueHUDMotionTelemetry.shared
+                guard telemetry.activeFrameStartNs != 0 else { return }
+                let endNs = DispatchTime.now().uptimeNanoseconds
+                telemetry.frameCommitMs.append(Double(endNs - telemetry.activeFrameStartNs) / 1_000_000.0)
+                telemetry.activeFrameStartNs = 0
+            }
+        }
+        if let observer {
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            beforeWaitingObserver = observer
+        }
+    }
+
+    func stopCommitObserver() {
+        if let observer = beforeWaitingObserver {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+            beforeWaitingObserver = nil
+        }
+        activeFrameStartNs = 0
+    }
+
+    func recordTick(timestamp: CFTimeInterval, rawDtMs: Double, stepStartNs: UInt64, stepWorkMs workMs: Double) {
+        _ = timestamp
+        // Skip first tick after displayLink restart if rawDt is tiny (< 1ms) or a multi-second idle gap.
+        if rawDtMs > 1.0 && rawDtMs < 100.0 {
+            rawFrameDtMs.append(rawDtMs)
+        }
+        stepWorkMs.append(workMs)
+        activeFrameStartNs = stepStartNs
+    }
+
+    func noteRootBodyEval() {
+        rootBodyEvals += 1
+    }
+
+    func noteRowBodyEval() {
+        rowBodyEvals += 1
+    }
+}
+#endif

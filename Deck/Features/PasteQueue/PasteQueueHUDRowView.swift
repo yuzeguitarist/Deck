@@ -4,8 +4,10 @@ import AppKit
 import SwiftUI
 
 /// Single fixed-height (`32 pt`) row in the Paste Stack / Queue Mode HUD.
-struct PasteQueueHUDRowView: View {
-    let entry: PasteStackEntry<ClipboardItem>
+struct PasteQueueHUDRowView: View, Equatable {
+    private static let accessibilityListFormatter = ListFormatter()
+
+    let snapshot: PasteQueueHUDRowSnapshot
     let position: Int
     let totalCount: Int
     let isNext: Bool
@@ -16,9 +18,22 @@ struct PasteQueueHUDRowView: View {
     let arrivalToken: UUID?
     let arrivalIsUndo: Bool
     let coalesceEpoch: Int
-    let onPaste: () -> Void
-    let onRemove: () -> Void
-    let onHoverChanged: (Bool) -> Void
+    let actions: PasteQueueHUDRowActions
+
+    static func == (lhs: PasteQueueHUDRowView, rhs: PasteQueueHUDRowView) -> Bool {
+        lhs.snapshot == rhs.snapshot
+            && lhs.position == rhs.position
+            && lhs.totalCount == rhs.totalCount
+            && lhs.isNext == rhs.isNext
+            && lhs.isCollectingCopies == rhs.isCollectingCopies
+            && lhs.activeShortcutText == rhs.activeShortcutText
+            && lhs.isHovered == rhs.isHovered
+            && lhs.isDragging == rhs.isDragging
+            && lhs.arrivalToken == rhs.arrivalToken
+            && lhs.arrivalIsUndo == rhs.arrivalIsUndo
+            && lhs.coalesceEpoch == rhs.coalesceEpoch
+            && lhs.actions === rhs.actions
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -31,10 +46,14 @@ struct PasteQueueHUDRowView: View {
     @State private var tooltipAnchorView: NSView?
     @State private var tooltipOwnerID = UUID()
 
-    private var item: ClipboardItem { entry.payload }
+    private var entry: PasteStackEntry<ClipboardItem> { snapshot.entry }
+    private var item: ClipboardItem { snapshot.entry.payload }
 
     private var primaryText: String {
-        PasteQueueHUDPreview.primaryText(for: item, imageDimensions: imageDimensions)
+        if let imageDimensions, item.itemType == .image {
+            return PasteQueueHUDPreview.imageLabel(dimensions: imageDimensions)
+        }
+        return snapshot.primaryText
     }
 
     private var rowBackgroundColor: Color {
@@ -69,7 +88,7 @@ struct PasteQueueHUDRowView: View {
         if entry.isEphemeral {
             parts.append(NSLocalizedString("不保存到剪贴板历史", comment: "Ephemeral item tooltip"))
         }
-        return ListFormatter.localizedString(byJoining: parts)
+        return Self.accessibilityListFormatter.string(from: parts) ?? parts.joined(separator: ", ")
     }
 
     private var removeActionTitle: String {
@@ -86,15 +105,17 @@ struct PasteQueueHUDRowView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = PasteQueueHUDMotion.debugBypassMemOptSnap ? PasteQueueHUDMotionTelemetry.shared.noteRowBodyEval() : ()
+        #endif
         let shape = RoundedRectangle(cornerRadius: PasteQueueHUDMetrics.rowCornerRadius, style: .continuous)
         let strokeWidth: CGFloat = (contrast == .increased || differentiateWithoutColor) ? 1.0 : 0.5
 
         HStack(spacing: 0) {
             // Leading paste-tap region: isolated from trailing remove button so corner clicks on × never paste.
             HStack(spacing: 6) {
-                Text("\(position)")
+                Text(verbatim: "\(position)")
                     .font(.system(size: 11, weight: isNext ? .semibold : .medium).monospacedDigit())
-                    .contentTransition(.numericText(value: Double(position)))
                     .foregroundStyle(isNext ? PasteStackColors.accentInk : PasteStackColors.textMuted)
                     .frame(width: 16, alignment: .center)
                     .fixedSize()
@@ -109,13 +130,14 @@ struct PasteQueueHUDRowView: View {
                     .layoutPriority(0)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .transaction { $0.animation = nil }
             .padding(.leading, 8)
             .padding(.trailing, showsTrailingSlot ? 6 : 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
                 cancelPeekTooltip()
-                onPaste()
+                actions.onPaste(entry.id)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(rowAccessibilityLabel)
@@ -123,16 +145,20 @@ struct PasteQueueHUDRowView: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
                 cancelPeekTooltip()
-                onPaste()
+                actions.onPaste(entry.id)
             }
             .accessibilityAction(named: removeActionTitle) {
                 cancelPeekTooltip()
-                onRemove()
+                actions.onRemove(entry.id)
             }
 
             if showsTrailingSlot {
                 trailingSlot
                     .padding(.trailing, 8)
+                    .animation(
+                        reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : (isHovered ? PasteQueueHUDMotion.hoverIn : PasteQueueHUDMotion.hoverOut),
+                        value: isHovered
+                    )
             }
         }
         .frame(height: PasteQueueHUDMetrics.rowHeight)
@@ -159,6 +185,14 @@ struct PasteQueueHUDRowView: View {
                     }
                 }
             }
+            .animation(
+                reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.rowPromote,
+                value: isNext
+            )
+            .animation(
+                reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : (isHovered ? PasteQueueHUDMotion.hoverIn : PasteQueueHUDMotion.hoverOut),
+                value: isHovered
+            )
         }
         .overlay {
             PasteStackRowArrivalOverlay(
@@ -167,12 +201,16 @@ struct PasteQueueHUDRowView: View {
                 coalesceEpoch: coalesceEpoch
             )
         }
-        .background(DeckTooltipAnchorView(anchorView: $tooltipAnchorView))
+        .background {
+            if isHovered && !isDragging {
+                DeckTooltipAnchorView(anchorView: $tooltipAnchorView)
+            }
+        }
         .scaleEffect(coalesceScale)
         .contentShape(shape)
         .accessibilityElement(children: .contain)
         .onHover { hovering in
-            onHoverChanged(hovering)
+            actions.onHoverChanged(entry.id, hovering)
         }
         .onDisappear {
             cancelPeekTooltip()
@@ -210,14 +248,6 @@ struct PasteQueueHUDRowView: View {
                 relativeTo: anchorView
             )
         }
-        .animation(
-            reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.rowPromote,
-            value: isNext
-        )
-        .animation(
-            reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : (isHovered ? PasteQueueHUDMotion.hoverIn : PasteQueueHUDMotion.hoverOut),
-            value: isHovered
-        )
         .task(id: entry.id) {
             guard item.itemType == .image, !item.isUnsupported, !item.isFigmaClipboard else { return }
             let result = await item.loadHistoryImageThumbnail(maxPixelSize: 88)
@@ -294,7 +324,7 @@ struct PasteQueueHUDRowView: View {
                 .overlay(thumbShape.strokeBorder(SettingsColors.menuHairline, lineWidth: 0.5))
 
             case .file:
-                if let icon = PasteQueueHUDPreview.fileIcon(for: item) {
+                if let icon = snapshot.fileIcon {
                     Image(nsImage: icon)
                         .resizable()
                         .scaledToFit()
@@ -396,7 +426,7 @@ struct PasteQueueHUDRowView: View {
     private var removeRowButton: some View {
         Button {
             cancelPeekTooltip()
-            onRemove()
+            actions.onRemove(entry.id)
         } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 8.5, weight: .semibold))
@@ -444,6 +474,9 @@ struct PasteStackRowArrivalOverlay: View {
     @State private var pulseOpacity: Double = 0
 
     var body: some View {
+        #if DEBUG
+        let _ = PasteQueueHUDMotion.debugBypassMemOptSnap ? PasteQueueHUDMotionTelemetry.shared.noteRowBodyEval() : ()
+        #endif
         let shape = RoundedRectangle(cornerRadius: PasteQueueHUDMetrics.rowCornerRadius, style: .continuous)
         let basePeak: Double = (colorScheme == .dark ? 0.28 : 0.24) + (contrast == .increased ? 0.08 : 0)
         let peakFill: Double = arrivalIsUndo ? (basePeak * 0.65) : basePeak
@@ -453,21 +486,20 @@ struct PasteStackRowArrivalOverlay: View {
                 .fill(PasteStackColors.accentDot.opacity(peakFill * sweepOpacity))
 
             if !reduceMotion && !arrivalIsUndo && sweepOpacity > 0.001 {
-                GeometryReader { proxy in
-                    let width = proxy.size.width
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: PasteStackColors.accentDot.opacity(colorScheme == .dark ? 0.34 : 0.24), location: 0.45),
-                            .init(color: Color.white.opacity(colorScheme == .dark ? 0.14 : 0.22), location: 0.55),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: width * 0.65)
-                    .offset(x: sheenProgress * width)
-                }
+                let rowWidth = PasteQueueHUDMetrics.width - PasteQueueHUDMetrics.horizontalInset * 2
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: PasteStackColors.accentDot.opacity(colorScheme == .dark ? 0.34 : 0.24), location: 0.45),
+                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.14 : 0.22), location: 0.55),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: rowWidth * 0.65)
+                .offset(x: sheenProgress * rowWidth)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .clipShape(shape)
                 .opacity(sweepOpacity)
             }
@@ -486,7 +518,7 @@ struct PasteStackRowArrivalOverlay: View {
                 return
             }
             #if DEBUG
-            if MemOptIsolation.isActive { return }
+            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
             #endif
             defer {
                 if Task.isCancelled {
@@ -537,7 +569,7 @@ struct PasteStackRowArrivalOverlay: View {
                 return
             }
             #if DEBUG
-            if MemOptIsolation.isActive { return }
+            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
             #endif
             defer {
                 if Task.isCancelled {

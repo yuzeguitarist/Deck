@@ -345,6 +345,7 @@ final class PasteQueueService: @unchecked Sendable {
             && (newTypingEnabled != cachedTypingPasteEnabled
                 || newTypingData != lastTypingPasteShortcutData
                 || newQueueData != lastQueuePasteShortcutData)
+        let queueShortcutChanged = newQueueData != lastQueuePasteShortcutData
         let interceptsChanged = cachedPasteStackInterceptsCommandV != newInterceptsCommandV
         hasSyncedHotkeyDefaults = true
         lastTypingPasteShortcutData = newTypingData
@@ -359,8 +360,8 @@ final class PasteQueueService: @unchecked Sendable {
                 allowPermissionPrompt: isUserShortcutChange && requiresPersistentKeyDownTapForTypingPaste
             )
         }
-        if interceptsChanged && shouldShowHUD {
-            PasteQueueHUDController.shared.update()
+        if (interceptsChanged || queueShortcutChanged) && shouldShowHUD {
+            PasteQueueHUDController.existing?.syncShortcutDisplay(from: self)
         }
     }
 

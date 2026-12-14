@@ -3,78 +3,6 @@
 import AppKit
 import SwiftUI
 
-/// Isolated scale carrier so 120Hz entrance/dismissal scale ticks never invalidate `PasteQueueHUDView`'s row list.
-@Observable
-final class PasteQueueHUDScaleState {
-    var scale: CGFloat = 1.0
-}
-
-private struct PasteQueueHUDScaleEffectModifier: ViewModifier {
-    let scaleState: PasteQueueHUDScaleState
-
-    func body(content: Content) -> some View {
-        content.scaleEffect(scaleState.scale, anchor: .bottom)
-    }
-}
-
-/// Snapshot view model driving `PasteQueueHUDView` without per-row observation of global service state.
-@Observable
-final class PasteQueueHUDViewModel {
-    var entries: [PasteStackEntry<ClipboardItem>] = []
-    var isCollectingCopies: Bool = false
-    var order: PasteStackOrder = .oldestFirst
-    var forcePlainText: Bool = false
-    var canUndoLastPaste: Bool = false
-    var canPasteAllText: Bool = false
-    var footerToast: PasteQueueFooterToast?
-    var isShowingDoneConfirmation: Bool = false
-    var lastArrivalEntryID: UUID?
-    var lastArrivalIsUndo: Bool = false
-    var coalescePulseEntryID: UUID?
-    var coalescePulseEpoch: Int = 0
-    var listPinAlignment: Alignment = .top
-    var lastRemovedViaDiscard: Bool = false
-    var isRapidFire: Bool = false
-    var openEpoch: Int = 0
-    /// Driven 1:1 by `PasteQueueHUDWindowAnimator` inside an isolated `@Observable` carrier so
-    /// 120Hz entrance/dismissal scale ticks never re-evaluate the HUD row list.
-    @ObservationIgnored let scaleState = PasteQueueHUDScaleState()
-
-    var displayState: PasteQueueHUDDisplayState {
-        if isShowingDoneConfirmation {
-            return .completedDone
-        }
-        if !entries.isEmpty {
-            return .items(count: entries.count)
-        }
-        return .emptyReady
-    }
-
-    /// Synchronously releases all `ClipboardItem` references and transient state from RAM.
-    func clearImmediately() {
-        entries.removeAll()
-        footerToast = nil
-        isShowingDoneConfirmation = false
-        lastArrivalEntryID = nil
-        lastArrivalIsUndo = false
-        coalescePulseEntryID = nil
-        canUndoLastPaste = false
-        canPasteAllText = false
-        lastRemovedViaDiscard = false
-        isRapidFire = false
-        scaleState.scale = 1.0
-    }
-}
-
-// MARK: - Coordinate & Scroll Preference Keys
-
-struct PasteQueueHUDInteractiveRectsKey: PreferenceKey {
-    static var defaultValue: [CGRect] { [] }
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
 private struct PasteQueueScrollMetrics: Equatable {
     var minY: CGFloat = 0
     var contentHeight: CGFloat = 0
@@ -117,21 +45,33 @@ struct PasteQueueHUDPillButtonStyle: ButtonStyle {
     }
 }
 
+enum PasteQueueHUDRegion {
+    case band
+    case header
+    case list
+    case footer
+}
+
 // MARK: - Unified Paste Stack / Queue Mode HUD View
 
 struct PasteQueueHUDView: View {
     static let rootSpace = "pasteQueueHUDRoot"
+    static let headerSpace = "pasteQueueHUDHeader"
+    static let footerSpace = "pasteQueueHUDFooter"
+    static let readySpace = "pasteQueueHUDReady"
     private static let scrollSpace = "pasteQueueHUDScroll"
 
     @Bindable var viewModel: PasteQueueHUDViewModel
-    var onInteractiveRectsChanged: (([CGRect]) -> Void)?
+    let region: PasteQueueHUDRegion
+    var onHeaderInteractiveRectsChanged: (([CGRect]) -> Void)?
+    var onFooterInteractiveRectsChanged: (([CGRect]) -> Void)?
+    var onReadyInteractiveRectsChanged: (([CGRect]) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var hoveredEntryID: UUID?
-    @State var isHUDHovered = false
     @State private var isOrderHovered = false
     @State private var isPlainTextHovered = false
     @State private var isCloseHovered = false
@@ -151,78 +91,107 @@ struct PasteQueueHUDView: View {
     // P1 vertical drag-to-reorder state (GestureState auto-resets on any SwiftUI cancellation or row removal)
     @GestureState private var rowDrag = RowReorderDragState()
     @State private var rowReorderLiftTracker = RowReorderLiftTracker()
+    @State private var rowActions = PasteQueueHUDRowActions(
+        onPaste: { PasteQueueService.shared.pasteEntry(id: $0) },
+        onRemove: { _ in },
+        onHoverChanged: { _, _ in }
+    )
 
     var body: some View {
-        // Observe live shortcut changes directly at root so Settings edits reflect immediately on Row #1 & Footer.
-        let service = PasteQueueService.shared
-        let activeShortcutText = service.activePasteShortcutDisplayString
-        let queueShortcutText = service.cachedQueuePasteShortcut.displayString
-        let isInterceptingCmdV = service.isPasteStackInterceptingCommandV
-        let displayState = viewModel.displayState
-        let shape = RoundedRectangle(cornerRadius: PasteQueueHUDMetrics.outerCornerRadius, style: .continuous)
+        #if DEBUG
+        let _ = PasteQueueHUDMotion.debugBypassMemOptSnap ? PasteQueueHUDMotionTelemetry.shared.noteRootBodyEval() : ()
+        #endif
+        let chromeMode = viewModel.chromeMode
 
         Group {
-            switch displayState {
-            case .completedDone:
-                doneConfirmationBand
-                    .transition(.opacity)
-            case .emptyReady:
-                emptyReadyBand
+            switch region {
+            case .band:
+                switch chromeMode {
+                case .completedDone:
+                    doneConfirmationBand
+                case .emptyReady:
+                    emptyReadyBand
+                        .contextMenu {
+                            hudContextMenuItems
+                        }
+                case .populated:
+                    EmptyView()
+                }
+            case .header:
+                if chromeMode == .populated {
+                    headerBar
+                        .contextMenu {
+                            hudContextMenuItems
+                        }
+                }
+            case .list:
+                if chromeMode == .populated {
+                    listViewport(activeShortcutText: viewModel.activeShortcutText)
+                        .contextMenu {
+                            hudContextMenuItems
+                        }
+                        .onAppear {
+                            wireRowActions()
+                        }
+                        .onChange(of: rowDrag.entryID) { oldID, newID in
+                            if oldID == nil && newID != nil {
+                                hoveredEntryID = nil
+                                NSCursor.closedHand.set()
+                            } else if oldID != nil && newID == nil {
+                                rowReorderLiftTracker.liftedEntryID = nil
+                                NSCursor.arrow.set()
+                            }
+                        }
+                }
+            case .footer:
+                if chromeMode == .populated {
+                    footerBar(
+                        queueShortcutText: viewModel.queueShortcutText,
+                        isInterceptingCmdV: viewModel.isInterceptingCmdV
+                    )
                     .contextMenu {
                         hudContextMenuItems
                     }
-                    .transition(.opacity)
-            case .items:
-                populatedStackBody(
-                    activeShortcutText: activeShortcutText,
-                    queueShortcutText: queueShortcutText,
-                    isInterceptingCmdV: isInterceptingCmdV
-                )
-                .contextMenu {
-                    hudContextMenuItems
                 }
-                .transition(.opacity)
             }
         }
         .frame(width: PasteQueueHUDMetrics.width)
         .frame(maxHeight: .infinity, alignment: .top)
         .coordinateSpace(name: Self.rootSpace)
-        .modifier(PopupGlass(cornerRadius: PasteQueueHUDMetrics.outerCornerRadius))
-        .overlay {
-            if contrast == .increased {
-                shape.strokeBorder(PasteStackColors.outerHighContrastStroke, lineWidth: 1.0)
-            }
-        }
-        .modifier(PasteQueueHUDScaleEffectModifier(scaleState: viewModel.scaleState))
-        .onPreferenceChange(PasteQueueHUDInteractiveRectsKey.self) { rects in
-            onInteractiveRectsChanged?(rects)
-        }
-        .onHover { hovering in
-            isHUDHovered = hovering
-            if hovering {
-                PasteQueueService.shared.noteHUDInteraction()
-            } else {
-                hoveredEntryID = nil
-            }
-        }
         .onChange(of: viewModel.openEpoch) { _, _ in
             resetTransientInteractionState()
         }
-        .onChange(of: rowDrag.entryID) { oldID, newID in
-            if oldID == nil && newID != nil {
+        .onChange(of: viewModel.isHUDHovered) { _, hovering in
+            if !hovering {
                 hoveredEntryID = nil
-                NSCursor.closedHand.set()
-            } else if oldID != nil && newID == nil {
-                rowReorderLiftTracker.liftedEntryID = nil
-                NSCursor.arrow.set()
             }
         }
         .onDisappear {
             resetTransientInteractionState()
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(hudAccessibilityTitle)
-        .accessibilityValue(hudAccessibilityValue)
+    }
+
+    private func wireRowActions() {
+        rowActions.onPaste = { id in
+            PasteQueueService.shared.pasteEntry(id: id)
+        }
+        rowActions.onRemove = { id in
+            let animation = reduceMotion
+                ? PasteQueueHUDMotion.reduceMotionCrossfade
+                : (viewModel.isRapidFire ? PasteQueueHUDMotion.rowExitRapid : PasteQueueHUDMotion.rowExit)
+            withAnimation(animation) {
+                PasteQueueService.shared.removeEntry(id: id)
+            }
+        }
+        rowActions.onHoverChanged = { id, hovering in
+            if hovering {
+                if hoveredEntryID != id {
+                    hoveredEntryID = id
+                }
+            } else if hoveredEntryID == id {
+                hoveredEntryID = nil
+            }
+        }
     }
 
     // MARK: - State A: Empty Ready Band (40 pt)
@@ -297,17 +266,21 @@ struct PasteQueueHUDView: View {
             Spacer(minLength: 4)
 
             if viewModel.footerToast == .idleReminder {
-                idleCloseChip
+                idleCloseChip(zone: .ready)
             } else {
                 if viewModel.footerToast == nil && viewModel.canUndoLastPaste {
                     readyUndoButton
                 }
-                closeHUDButton
+                closeHUDButton(zone: .ready)
             }
         }
         .padding(.leading, 14)
         .padding(.trailing, 9)
         .frame(minHeight: PasteQueueHUDMetrics.emptyReadyHeight, maxHeight: .infinity, alignment: .center)
+        .coordinateSpace(name: Self.readySpace)
+        .onPreferenceChange(PasteQueueHUDReadyRectsKey.self) { rects in
+            onReadyInteractiveRectsChanged?(rects)
+        }
         .animation(
             reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.toastSwap,
             value: readyStateID
@@ -319,7 +292,7 @@ struct PasteQueueHUDView: View {
                 return
             }
             #if DEBUG
-            if MemOptIsolation.isActive { return }
+            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
             #endif
             readyDotScale = 0.85
             readyDotOpacity = 0.45
@@ -357,7 +330,7 @@ struct PasteQueueHUDView: View {
                 return
             }
             #if DEBUG
-            if MemOptIsolation.isActive { return }
+            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
             #endif
             doneCheckScale = 0.78
             doneCheckOpacity = 0.0
@@ -368,22 +341,7 @@ struct PasteQueueHUDView: View {
         }
     }
 
-    // MARK: - States B / C / D: Populated Stack Body (102..294 pt)
-
-    private func populatedStackBody(
-        activeShortcutText: String,
-        queueShortcutText: String,
-        isInterceptingCmdV: Bool
-    ) -> some View {
-        VStack(spacing: 0) {
-            headerBar
-            listViewport(activeShortcutText: activeShortcutText)
-            footerBar(
-                queueShortcutText: queueShortcutText,
-                isInterceptingCmdV: isInterceptingCmdV
-            )
-        }
-    }
+    // MARK: - States B / C / D: Header, List Viewport & Footer Regions (102..294 pt)
 
     // MARK: - Header (36 pt)
 
@@ -403,7 +361,6 @@ struct PasteQueueHUDView: View {
 
                 Text(verbatim: "· \(viewModel.entries.count)")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .contentTransition(.numericText(value: Double(viewModel.entries.count)))
                     .foregroundStyle(PasteStackColors.textSecondary)
                     .fixedSize()
             }
@@ -413,7 +370,7 @@ struct PasteQueueHUDView: View {
             HStack(spacing: Const.space4) {
                 orderTogglePill
                 plainTextTogglePill
-                closeHUDButton
+                closeHUDButton(zone: .header)
             }
         }
         .padding(.top, 7)
@@ -421,6 +378,10 @@ struct PasteQueueHUDView: View {
         .padding(.leading, 14)
         .padding(.trailing, 7)
         .frame(height: PasteQueueHUDMetrics.headerHeight)
+        .coordinateSpace(name: Self.headerSpace)
+        .onPreferenceChange(PasteQueueHUDHeaderRectsKey.self) { rects in
+            onHeaderInteractiveRectsChanged?(rects)
+        }
     }
 
     private var headerTitle: String {
@@ -448,7 +409,6 @@ struct PasteQueueHUDView: View {
 
                 Text(labelText)
                     .font(.system(size: 10.5, weight: .medium))
-                    .contentTransition(.opacity)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -462,7 +422,7 @@ struct PasteQueueHUDView: View {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isOrderHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: .header)
         .help(NSLocalizedString("切换粘贴顺序", comment: "Reverse paste order tooltip"))
         .accessibilityLabel(NSLocalizedString("粘贴顺序", comment: "Paste order accessibility label"))
         .accessibilityValue(labelText)
@@ -507,13 +467,13 @@ struct PasteQueueHUDView: View {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isPlainTextHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: .header)
         .help(NSLocalizedString("纯文本模式", comment: "Plain text mode tooltip"))
         .accessibilityLabel(NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"))
         .accessibilityValue(isOn ? NSLocalizedString("已开启", comment: "Accessibility state On") : NSLocalizedString("已关闭", comment: "Accessibility state Off"))
     }
 
-    private var closeHUDButton: some View {
+    private func closeHUDButton(zone: PasteQueueHUDInteractiveZone) -> some View {
         let tooltip = viewModel.isCollectingCopies
             ? NSLocalizedString("关闭粘贴栈", comment: "Close Paste Stack")
             : NSLocalizedString("退出队列模式", comment: "Exit Queue Mode")
@@ -533,37 +493,36 @@ struct PasteQueueHUDView: View {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isCloseHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: zone)
         .help(tooltip)
         .accessibilityLabel(tooltip)
     }
 
-    // MARK: - List Viewport (32..224 pt, Persistent ScrollView + Dynamic Pin Alignment + Overflow Peek Mask)
+    // MARK: - List Viewport (32..224 pt, Persistent ScrollView + Dynamic Pin Alignment + Conditional Overflow Mask)
 
     private func listViewport(activeShortcutText: String) -> some View {
-        let count = viewModel.entries.count
+        let count = viewModel.rowSnapshots.count
         let isScrollable = count > PasteQueueHUDMetrics.maxVisibleRows
         let unclampedContentHeight = CGFloat(count) * PasteQueueHUDMetrics.rowHeight
             + CGFloat(max(0, count - 1)) * PasteQueueHUDMetrics.rowSpacing
+        let targetViewportHeight = max(1, PasteQueueHUDMetrics.listHeight(for: count))
         let sixRowsHeight = CGFloat(PasteQueueHUDMetrics.maxVisibleRows) * PasteQueueHUDMetrics.rowHeight
             + CGFloat(PasteQueueHUDMetrics.maxVisibleRows - 1) * PasteQueueHUDMetrics.rowSpacing
+        let defaultBottomProgress: CGFloat = (isScrollable && unclampedContentHeight > targetViewportHeight + 2) ? 1.0 : 0.0
+        let topProgress: CGFloat = isScrollable ? scrollEdgeFade.topProgress : 0.0
+        let bottomProgress: CGFloat = isScrollable
+            ? (hasReportedScrollMetrics ? scrollEdgeFade.bottomProgress : defaultBottomProgress)
+            : 0.0
+        let topStop = min(0.30, 14.0 / targetViewportHeight)
+        let bottomStop = min(0.95, max(0.70, sixRowsHeight / targetViewportHeight))
+        let midBottomStop = min(0.985, bottomStop + (1.0 - bottomStop) * 0.62)
 
-        return GeometryReader { viewportProxy in
-            let liveViewportHeight = max(1, viewportProxy.size.height)
-            let defaultBottomProgress: CGFloat = (isScrollable && unclampedContentHeight > liveViewportHeight + 2) ? 1.0 : 0.0
-            let topProgress: CGFloat = isScrollable ? scrollEdgeFade.topProgress : 0.0
-            let bottomProgress: CGFloat = isScrollable
-                ? (hasReportedScrollMetrics ? scrollEdgeFade.bottomProgress : defaultBottomProgress)
-                : 0.0
-            let topStop = min(0.30, 14.0 / liveViewportHeight)
-            let bottomStop = min(0.95, max(0.70, sixRowsHeight / liveViewportHeight))
-            let midBottomStop = min(0.985, bottomStop + (1.0 - bottomStop) * 0.62)
-
-            ScrollViewReader { proxy in
-                ZStack(alignment: .bottom) {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        rowsStack(activeShortcutText: activeShortcutText)
-                            .background(
+        return ScrollViewReader { proxy in
+            ZStack(alignment: .bottom) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    rowsStack(activeShortcutText: activeShortcutText)
+                        .background {
+                            if isScrollable {
                                 GeometryReader { geo in
                                     Color.clear.preference(
                                         key: PasteQueueScrollMetricsKey.self,
@@ -573,161 +532,146 @@ struct PasteQueueHUDView: View {
                                         )
                                     )
                                 }
-                            )
-                            .frame(
-                                maxWidth: .infinity,
-                                minHeight: liveViewportHeight,
-                                alignment: isScrollable ? .top : viewModel.listPinAlignment
-                            )
-                    }
-                    .scrollDisabled(!isScrollable)
-                    .coordinateSpace(name: Self.scrollSpace)
-                    .onPreferenceChange(PasteQueueScrollMetricsKey.self) { metrics in
-                        // Read live viewModel state instead of closure-captured locals (SwiftUI may reuse
-                        // preference closures mounted while count <= maxVisibleRows).
-                        let liveCount = viewModel.entries.count
-                        let liveScrollable = liveCount > PasteQueueHUDMetrics.maxVisibleRows
-                        let liveUnclampedHeight = CGFloat(liveCount) * PasteQueueHUDMetrics.rowHeight
-                            + CGFloat(max(0, liveCount - 1)) * PasteQueueHUDMetrics.rowSpacing
-                        let liveTargetViewport = max(1, PasteQueueHUDMetrics.listHeight(for: liveCount))
-                        let measuredContentHeight = metrics.contentHeight > 0 ? metrics.contentHeight : liveUnclampedHeight
-                        let scrollOffset = liveScrollable ? max(0, -metrics.minY) : 0
-                        let maxOffset = liveScrollable ? max(0, measuredContentHeight - liveTargetViewport) : 0
-                        let rawTop: CGFloat = liveScrollable ? smoothstep((scrollOffset - 2) / 12) : 0
-                        let rawBottom: CGFloat = (liveScrollable && maxOffset > 2) ? smoothstep((maxOffset - scrollOffset) / 12) : 0
-                        let quantized = PasteQueueScrollEdgeFade(
-                            topBucket: Int((rawTop * 50).rounded()),
-                            bottomBucket: Int((rawBottom * 50).rounded())
-                        )
-                        if !hasReportedScrollMetrics {
-                            hasReportedScrollMetrics = true
+                            }
                         }
-                        if quantized != scrollEdgeFade {
-                            scrollEdgeFade = quantized
-                        }
+                }
+                .scrollDisabled(!isScrollable)
+                .frame(height: isScrollable ? nil : unclampedContentHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .coordinateSpace(name: Self.scrollSpace)
+                .onPreferenceChange(PasteQueueScrollMetricsKey.self) { metrics in
+                    let liveCount = viewModel.rowSnapshots.count
+                    let liveScrollable = liveCount > PasteQueueHUDMetrics.maxVisibleRows
+                    guard liveScrollable else { return }
+                    let liveUnclampedHeight = CGFloat(liveCount) * PasteQueueHUDMetrics.rowHeight
+                        + CGFloat(max(0, liveCount - 1)) * PasteQueueHUDMetrics.rowSpacing
+                    let liveTargetViewport = max(1, PasteQueueHUDMetrics.listHeight(for: liveCount))
+                    let measuredContentHeight = metrics.contentHeight > 0 ? metrics.contentHeight : liveUnclampedHeight
+                    let scrollOffset = max(0, -metrics.minY)
+                    let maxOffset = max(0, measuredContentHeight - liveTargetViewport)
+                    let rawTop: CGFloat = smoothstep((scrollOffset - 2) / 12)
+                    let rawBottom: CGFloat = maxOffset > 2 ? smoothstep((maxOffset - scrollOffset) / 12) : 0
+                    let quantized = PasteQueueScrollEdgeFade(
+                        topBucket: Int((rawTop * 50).rounded()),
+                        bottomBucket: Int((rawBottom * 50).rounded())
+                    )
+                    if !hasReportedScrollMetrics {
+                        hasReportedScrollMetrics = true
                     }
-                    .onChange(of: isScrollable) { _, nowScrollable in
-                        hasReportedScrollMetrics = false
-                        if !nowScrollable && scrollEdgeFade != PasteQueueScrollEdgeFade() {
-                            scrollEdgeFade = PasteQueueScrollEdgeFade()
-                        }
-                    }
-                    .mask {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .black.opacity(1.0 - topProgress), location: 0.0),
-                                .init(color: .black, location: topStop),
-                                .init(color: .black, location: bottomStop),
-                                .init(color: .black.opacity(1.0 - bottomProgress * 0.42), location: midBottomStop),
-                                .init(color: .black.opacity(1.0 - bottomProgress), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                    .onChange(of: viewModel.order) { _, _ in
-                        guard let firstID = viewModel.entries.first?.id else { return }
-                        withAnimation(reduceMotion ? nil : PasteQueueHUDMotion.orderReverse) {
-                            proxy.scrollTo(firstID, anchor: .top)
-                        }
-                    }
-                    .onChange(of: viewModel.lastArrivalEntryID) { _, newID in
-                        guard let newID,
-                              viewModel.entries.count > PasteQueueHUDMetrics.maxVisibleRows,
-                              viewModel.order == .newestFirst || viewModel.lastArrivalIsUndo else { return }
-                        withAnimation(reduceMotion ? nil : PasteQueueHUDMotion.rowInsert) {
-                            proxy.scrollTo(newID, anchor: .top)
-                        }
-                    }
-
-                    // Peripheral confirmation flash at bottom overflow edge when capturing offscreen in Oldest First
-                    if overflowFlashOpacity > 0.001 {
-                        LinearGradient(
-                            colors: [.clear, PasteStackColors.accentDot.opacity(overflowFlashOpacity)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 18)
-                        .allowsHitTesting(false)
+                    if quantized != scrollEdgeFade {
+                        scrollEdgeFade = quantized
                     }
                 }
-                .task(id: viewModel.lastArrivalEntryID) {
-                    guard viewModel.lastArrivalEntryID != nil,
-                          viewModel.entries.count > PasteQueueHUDMetrics.maxVisibleRows,
-                          viewModel.order == .oldestFirst,
-                          !viewModel.lastArrivalIsUndo else {
-                        if overflowFlashOpacity > 0 {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                overflowFlashOpacity = 0.0
-                            }
+                .onChange(of: isScrollable) { _, nowScrollable in
+                    hasReportedScrollMetrics = false
+                    if !nowScrollable && scrollEdgeFade != PasteQueueScrollEdgeFade() {
+                        scrollEdgeFade = PasteQueueScrollEdgeFade()
+                    }
+                }
+                .modifier(
+                    ConditionalScrollEdgeMask(
+                        isEnabled: isScrollable && (topProgress > 0.001 || bottomProgress > 0.001),
+                        topProgress: topProgress,
+                        bottomProgress: bottomProgress,
+                        topStop: topStop,
+                        bottomStop: bottomStop,
+                        midBottomStop: midBottomStop
+                    )
+                )
+                .onChange(of: viewModel.order) { _, _ in
+                    guard let firstID = viewModel.rowSnapshots.first?.id else { return }
+                    withAnimation(reduceMotion ? nil : PasteQueueHUDMotion.orderReverse) {
+                        proxy.scrollTo(firstID, anchor: .top)
+                    }
+                }
+                .onChange(of: viewModel.lastArrivalEntryID) { _, newID in
+                    guard let newID,
+                          viewModel.rowSnapshots.count > PasteQueueHUDMetrics.maxVisibleRows,
+                          viewModel.order == .newestFirst || viewModel.lastArrivalIsUndo else { return }
+                    withAnimation(reduceMotion ? nil : PasteQueueHUDMotion.rowInsert) {
+                        proxy.scrollTo(newID, anchor: .top)
+                    }
+                }
+
+                // Peripheral confirmation flash at bottom overflow edge when capturing offscreen in Oldest First
+                if overflowFlashOpacity > 0.001 {
+                    LinearGradient(
+                        colors: [.clear, PasteStackColors.accentDot.opacity(overflowFlashOpacity)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
+            }
+            .task(id: viewModel.lastArrivalEntryID) {
+                guard viewModel.lastArrivalEntryID != nil,
+                      viewModel.rowSnapshots.count > PasteQueueHUDMetrics.maxVisibleRows,
+                      viewModel.order == .oldestFirst,
+                      !viewModel.lastArrivalIsUndo else {
+                    if overflowFlashOpacity > 0 {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            overflowFlashOpacity = 0.0
                         }
-                        return
                     }
-                    #if DEBUG
-                    if MemOptIsolation.isActive { return }
-                    #endif
-                    defer {
-                        if Task.isCancelled {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                overflowFlashOpacity = 0.0
-                            }
+                    return
+                }
+                #if DEBUG
+                if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
+                #endif
+                defer {
+                    if Task.isCancelled {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            overflowFlashOpacity = 0.0
                         }
                     }
-                    withAnimation(.easeOut(duration: 0.08)) {
-                        overflowFlashOpacity = 0.22
-                    }
-                    do {
-                        try await Task.sleep(for: .milliseconds(80))
-                    } catch {
-                        return
-                    }
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        overflowFlashOpacity = 0.0
-                    }
+                }
+                withAnimation(.easeOut(duration: 0.08)) {
+                    overflowFlashOpacity = 0.22
+                }
+                do {
+                    try await Task.sleep(for: .milliseconds(80))
+                } catch {
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.18)) {
+                    overflowFlashOpacity = 0.0
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: viewModel.listPinAlignment)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .clipped()
     }
 
     private func rowsStack(activeShortcutText: String) -> some View {
-        let count = viewModel.entries.count
+        let snapshots = viewModel.rowSnapshots
+        let count = snapshots.count
+        let activeDragID = rowDrag.entryID
+        let dragInsertionIndex = rowDrag.insertionIndex
+        let dragSourceIndex = draggingSourceIndex
         return VStack(spacing: PasteQueueHUDMetrics.rowSpacing) {
-            ForEach(Array(viewModel.entries.enumerated()), id: \.element.id) { index, entry in
-                let isDraggingThisRow = rowDrag.entryID == entry.id
-                let showInsertionAbove = rowDrag.insertionIndex == index && rowDrag.entryID != nil && !isDraggingThisRow && (draggingSourceIndex ?? index) > index
-                let showInsertionBelow = rowDrag.insertionIndex == index && rowDrag.entryID != nil && !isDraggingThisRow && (draggingSourceIndex ?? index) < index
+            ForEach(snapshots) { snapshot in
+                let index = snapshot.position - 1
+                let entry = snapshot.entry
+                let isDraggingThisRow = activeDragID == entry.id
+                let showInsertionAbove = dragInsertionIndex == index && activeDragID != nil && !isDraggingThisRow && (dragSourceIndex ?? index) > index
+                let showInsertionBelow = dragInsertionIndex == index && activeDragID != nil && !isDraggingThisRow && (dragSourceIndex ?? index) < index
 
                 PasteQueueHUDRowView(
-                    entry: entry,
-                    position: index + 1,
+                    snapshot: snapshot,
+                    position: snapshot.position,
                     totalCount: count,
                     isNext: index == 0,
                     isCollectingCopies: viewModel.isCollectingCopies,
                     activeShortcutText: index == 0 ? activeShortcutText : "",
-                    isHovered: hoveredEntryID == entry.id && rowDrag.entryID == nil,
+                    isHovered: hoveredEntryID == entry.id && activeDragID == nil,
                     isDragging: isDraggingThisRow,
                     arrivalToken: viewModel.lastArrivalEntryID == entry.id ? entry.id : nil,
                     arrivalIsUndo: viewModel.lastArrivalIsUndo,
                     coalesceEpoch: viewModel.coalescePulseEntryID == entry.id ? viewModel.coalescePulseEpoch : 0,
-                    onPaste: {
-                        PasteQueueService.shared.pasteEntry(id: entry.id)
-                    },
-                    onRemove: {
-                        withAnimation(rowExitAnimation) {
-                            PasteQueueService.shared.removeEntry(id: entry.id)
-                        }
-                    },
-                    onHoverChanged: { hovering in
-                        if hovering {
-                            hoveredEntryID = entry.id
-                        } else if hoveredEntryID == entry.id {
-                            hoveredEntryID = nil
-                        }
-                    }
+                    actions: rowActions
                 )
-                .id(entry.id)
+                .equatable()
                 .scaleEffect((isDraggingThisRow && !reduceMotion) ? 1.015 : 1.0)
                 .shadow(
                     color: isDraggingThisRow ? Color.black.opacity(0.18) : .clear,
@@ -761,7 +705,7 @@ struct PasteQueueHUDView: View {
         .padding(.horizontal, PasteQueueHUDMetrics.horizontalInset)
         .animation(
             reduceMotion ? PasteQueueHUDMotion.reduceMotionCrossfade : PasteQueueHUDMotion.rowInsert,
-            value: viewModel.entries.map(\.id)
+            value: viewModel.entryIDs
         )
     }
 
@@ -772,7 +716,6 @@ struct PasteQueueHUDView: View {
 
     private func resetTransientInteractionState() {
         hoveredEntryID = nil
-        isHUDHovered = false
         isOrderHovered = false
         isPlainTextHovered = false
         isCloseHovered = false
@@ -879,15 +822,66 @@ struct PasteQueueHUDView: View {
     }
 }
 
-extension View {
-    func reportHUDInteractiveRect(in spaceName: String) -> some View {
-        background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: PasteQueueHUDInteractiveRectsKey.self,
-                    value: [proxy.frame(in: .named(spaceName))]
+private struct ConditionalScrollEdgeMask: ViewModifier {
+    let isEnabled: Bool
+    let topProgress: CGFloat
+    let bottomProgress: CGFloat
+    let topStop: CGFloat
+    let bottomStop: CGFloat
+    let midBottomStop: CGFloat
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(1.0 - topProgress), location: 0.0),
+                        .init(color: .black, location: topStop),
+                        .init(color: .black, location: bottomStop),
+                        .init(color: .black.opacity(1.0 - bottomProgress * 0.42), location: midBottomStop),
+                        .init(color: .black.opacity(1.0 - bottomProgress), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
             }
-        )
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func reportHUDInteractiveRect(in zone: PasteQueueHUDInteractiveZone) -> some View {
+        switch zone {
+        case .header:
+            background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PasteQueueHUDHeaderRectsKey.self,
+                        value: [proxy.frame(in: .named(zone.coordinateSpaceName))]
+                    )
+                }
+            )
+        case .footer:
+            background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PasteQueueHUDFooterRectsKey.self,
+                        value: [proxy.frame(in: .named(zone.coordinateSpaceName))]
+                    )
+                }
+            )
+        case .ready:
+            background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PasteQueueHUDReadyRectsKey.self,
+                        value: [proxy.frame(in: .named(zone.coordinateSpaceName))]
+                    )
+                }
+            )
+        }
     }
 }

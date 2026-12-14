@@ -85,6 +85,8 @@ enum MemOptBenchmark {
             try await CloudSyncCheck.run()
         case "paste-queue":
             try await PasteQueueCheck.run(output: active.output)
+        case "paste-queue-motion":
+            try await PasteQueueMotionCheck.run()
         case "pasteboard-fallback":
             try await checkPasteboardFallback(manager: manager)
         case "universal-clipboard":

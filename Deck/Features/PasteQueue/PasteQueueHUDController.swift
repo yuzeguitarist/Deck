@@ -15,9 +15,14 @@ final class PasteQueueHUDController: NSObject {
     private(set) var window: NSWindow?
     private var hudPanel: DraggableHUDPanel?
     private var rootContainer: NSView?
-    private var hostingView: NSHostingView<PasteQueueHUDView>?
+    private var surfaceView: PasteQueueHUDSurfaceView?
+    private var bandHostingView: NSHostingView<PasteQueueHUDView>?
+    private var headerHostingView: NSHostingView<PasteQueueHUDView>?
+    private var listHostingView: NSHostingView<PasteQueueHUDView>?
+    private var footerHostingView: NSHostingView<PasteQueueHUDView>?
     private var animator: PasteQueueHUDWindowAnimator?
     private var viewModel = PasteQueueHUDViewModel()
+    private var rowPreviewCache: [UUID: (primaryText: String, fileIcon: NSImage?)] = [:]
     private var windowReleaseWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
 
@@ -48,12 +53,31 @@ final class PasteQueueHUDController: NSObject {
         Self.existing = self
     }
 
-    /// Synchronizes live Paste All eligibility into the HUD view model whenever paste claims change.
+    /// Synchronizes live Paste All eligibility and active shortcut display into the HUD view model
+    /// whenever paste claims or shortcut preferences change, without observing `PasteQueueService` in SwiftUI `body`.
     func syncPasteClaimEligibility() {
         guard window != nil else { return }
-        let canPasteAll = PasteQueueService.shared.canPasteAllText
+        let service = PasteQueueService.shared
+        let canPasteAll = service.canPasteAllText
         if viewModel.canPasteAllText != canPasteAll {
             viewModel.canPasteAllText = canPasteAll
+        }
+        syncShortcutDisplay(from: service)
+    }
+
+    func syncShortcutDisplay(from service: PasteQueueService = PasteQueueService.shared) {
+        guard window != nil else { return }
+        let activeShortcut = service.activePasteShortcutDisplayString
+        if viewModel.activeShortcutText != activeShortcut {
+            viewModel.activeShortcutText = activeShortcut
+        }
+        let queueShortcut = service.cachedQueuePasteShortcut.displayString
+        if viewModel.queueShortcutText != queueShortcut {
+            viewModel.queueShortcutText = queueShortcut
+        }
+        let intercepting = service.isPasteStackInterceptingCommandV
+        if viewModel.isInterceptingCmdV != intercepting {
+            viewModel.isInterceptingCmdV = intercepting
         }
     }
 
@@ -76,6 +100,7 @@ final class PasteQueueHUDController: NSObject {
 
         configureWindowSharing()
         hudPanel?.displayState = viewModel.displayState
+        syncSurfaceContentMode()
 
         if !wasVisible {
             let anchor = resolvedAnchorOrigin(for: viewModel.displayState)
@@ -97,9 +122,13 @@ final class PasteQueueHUDController: NSObject {
         hudPanel?.cancelDrag()
 
         if style == .immediate {
+            rowPreviewCache.removeAll()
             viewModel.clearImmediately()
         } else if style == .completedDone {
+            rowPreviewCache.removeAll()
             viewModel.entries.removeAll()
+            viewModel.rowSnapshots.removeAll()
+            viewModel.entryIDs.removeAll()
         }
 
         previousEntryCount = 0
@@ -110,6 +139,7 @@ final class PasteQueueHUDController: NSObject {
 
         guard let animator else {
             window?.orderOut(nil)
+            rowPreviewCache.removeAll()
             viewModel.clearImmediately()
             scheduleWindowTeardown()
             return
@@ -117,9 +147,13 @@ final class PasteQueueHUDController: NSObject {
 
         animator.dismiss(style: style) { [weak self] in
             guard let self else { return }
+            self.rowPreviewCache.removeAll()
             self.viewModel.clearImmediately()
             self.hudPanel?.displayState = .emptyReady
-            self.hudPanel?.interactiveRectsInTopDownSpace = []
+            self.hudPanel?.headerInteractiveRects = []
+            self.hudPanel?.footerInteractiveRects = []
+            self.hudPanel?.readyInteractiveRects = []
+            self.syncSurfaceContentMode()
             self.scheduleWindowTeardown()
         }
     }
@@ -138,6 +172,7 @@ final class PasteQueueHUDController: NSObject {
         }
         configureWindowSharing()
         hudPanel?.displayState = .completedDone
+        syncSurfaceContentMode()
 
         if window?.isVisible != true || animator?.isDismissing == true {
             let anchor = resolvedAnchorOrigin(for: .completedDone)
@@ -168,6 +203,7 @@ final class PasteQueueHUDController: NSObject {
 
         syncViewModel(from: service, isFreshOpen: false)
         hudPanel?.displayState = viewModel.displayState
+        syncSurfaceContentMode()
         animator?.resize(to: viewModel.displayState)
     }
 
@@ -206,24 +242,53 @@ final class PasteQueueHUDController: NSObject {
         root.layer?.backgroundColor = NSColor.clear.cgColor
         root.autoresizingMask = [.width, .height]
 
-        let hudView = PasteQueueHUDView(
-            viewModel: viewModel,
-            onInteractiveRectsChanged: { [weak panel] rects in
-                panel?.interactiveRectsInTopDownSpace = rects
-            }
-        )
-        let hosting = NSHostingView(rootView: hudView)
-        hosting.sizingOptions = []
-        hosting.safeAreaRegions = []
-        hosting.frame = NSRect(origin: .zero, size: initialSize)
-        hosting.autoresizingMask = [.width, .height]
+        func makeRegionHostingView(
+            region: PasteQueueHUDRegion,
+            initialHeight: CGFloat
+        ) -> NSHostingView<PasteQueueHUDView> {
+            let hudView = PasteQueueHUDView(
+                viewModel: viewModel,
+                region: region,
+                onHeaderInteractiveRectsChanged: region == .header ? { [weak panel] rects in
+                    panel?.headerInteractiveRects = rects
+                } : nil,
+                onFooterInteractiveRectsChanged: region == .footer ? { [weak panel] rects in
+                    panel?.footerInteractiveRects = rects
+                } : nil,
+                onReadyInteractiveRectsChanged: region == .band ? { [weak panel] rects in
+                    panel?.readyInteractiveRects = rects
+                } : nil
+            )
+            let hosting = NSHostingView(rootView: hudView)
+            hosting.sizingOptions = []
+            hosting.safeAreaRegions = []
+            hosting.frame = NSRect(x: 0, y: 0, width: PasteQueueHUDMetrics.width, height: initialHeight)
+            hosting.autoresizingMask = []
+            return hosting
+        }
 
-        root.addSubview(hosting)
+        let bandHosting = makeRegionHostingView(region: .band, initialHeight: PasteQueueHUDMetrics.emptyReadyHeight)
+        let headerHosting = makeRegionHostingView(region: .header, initialHeight: PasteQueueHUDMetrics.headerHeight)
+        let listHosting = makeRegionHostingView(region: .list, initialHeight: PasteQueueHUDMetrics.maxListHeight)
+        let footerHosting = makeRegionHostingView(region: .footer, initialHeight: PasteQueueHUDMetrics.footerHeight)
+
+        let surface = PasteQueueHUDSurfaceView(
+            bandView: bandHosting,
+            headerView: headerHosting,
+            listView: listHosting,
+            footerView: footerHosting
+        )
+        surface.frame = NSRect(origin: .zero, size: initialSize)
+        root.addSubview(surface)
+        panel.surfaceView = surface
         panel.contentView = root
         panel.installPointerTracking()
 
-        let windowAnimator = PasteQueueHUDWindowAnimator(window: panel) { [weak self] scale in
-            self?.viewModel.scaleState.scale = scale
+        let windowAnimator = PasteQueueHUDWindowAnimator(
+            window: panel,
+            surfaceView: surface
+        ) { [weak panel] expanded in
+            panel?.isStageExpanded = expanded
         }
         panel.onDragStart = { [weak self, weak windowAnimator] in
             self?.dismissActiveTooltip()
@@ -240,17 +305,42 @@ final class PasteQueueHUDController: NSObject {
             guard let origin = panel?.frame.origin else { return }
             windowAnimator?.endUserDrag(origin: origin)
         }
-        panel.onHoverInteraction = {
-            PasteQueueService.shared.noteHUDInteraction()
+        panel.onHoverChanged = { [weak self] hovering in
+            guard let self else { return }
+            if self.viewModel.isHUDHovered != hovering {
+                self.viewModel.isHUDHovered = hovering
+            }
+            if hovering {
+                PasteQueueService.shared.noteHUDInteraction()
+            }
         }
 
         self.hudPanel = panel
         self.rootContainer = root
-        self.hostingView = hosting
+        self.surfaceView = surface
+        self.bandHostingView = bandHosting
+        self.headerHostingView = headerHosting
+        self.listHostingView = listHosting
+        self.footerHostingView = footerHosting
         self.animator = windowAnimator
         self.window = panel
 
+        syncSurfaceContentMode()
         installScreenObserver()
+    }
+
+    private func syncSurfaceContentMode() {
+        let state = viewModel.displayState
+        let nextChromeMode: PasteQueueHUDChromeMode = switch state {
+        case .emptyReady: .emptyReady
+        case .items: .populated
+        case .completedDone: .completedDone
+        }
+        if viewModel.chromeMode != nextChromeMode {
+            viewModel.chromeMode = nextChromeMode
+        }
+        let pin: PasteQueueListPinAlignment = (viewModel.listPinAlignment == .bottom) ? .bottom : .top
+        surfaceView?.configureContentMode(state: state, listPinAlignment: pin)
     }
 
     // MARK: - ViewModel Synchronization & VoiceOver
@@ -272,30 +362,104 @@ final class PasteQueueHUDController: NSObject {
             && service.lastArrivalEntryID != oldArrivalID
 
         // Detect rapid-fire paste cadence to tighten row exit curves (90ms vs 140ms).
+        let nextRapidFire: Bool
         if newCount < oldCount && !service.lastRemovedViaDiscard {
             let now = CACurrentMediaTime()
             recentPopTimestamps = recentPopTimestamps.filter { now - $0 < 0.30 }
             recentPopTimestamps.append(now)
-            viewModel.isRapidFire = recentPopTimestamps.count >= 2
+            nextRapidFire = recentPopTimestamps.count >= 2
         } else {
-            viewModel.isRapidFire = false
+            nextRapidFire = false
+        }
+        if viewModel.isRapidFire != nextRapidFire {
+            viewModel.isRapidFire = nextRapidFire
         }
 
         // Set listPinAlignment synchronously BEFORE mutating `entries` so SwiftUI eliminates vertical boomerang.
-        viewModel.listPinAlignment = service.lastListPinAlignment == .bottom ? .bottom : .top
-        viewModel.lastRemovedViaDiscard = service.lastRemovedViaDiscard
-        viewModel.isCollectingCopies = service.isCollectingCopies
-        viewModel.order = service.order
-        viewModel.forcePlainText = service.forcePlainText
-        viewModel.canUndoLastPaste = service.canUndoLastPaste
-        viewModel.canPasteAllText = service.canPasteAllText
-        viewModel.footerToast = service.footerToast
-        viewModel.isShowingDoneConfirmation = service.isShowingDoneConfirmation
-        viewModel.lastArrivalEntryID = service.lastArrivalEntryID
-        viewModel.lastArrivalIsUndo = isUndoArrival
-        viewModel.coalescePulseEntryID = service.coalescePulseEntryID
-        viewModel.coalescePulseEpoch = service.coalescePulseEpoch
-        viewModel.entries = newEntries
+        let nextPinAlignment: Alignment = service.lastListPinAlignment == .bottom ? .bottom : .top
+        if viewModel.listPinAlignment != nextPinAlignment {
+            viewModel.listPinAlignment = nextPinAlignment
+        }
+        if viewModel.lastRemovedViaDiscard != service.lastRemovedViaDiscard {
+            viewModel.lastRemovedViaDiscard = service.lastRemovedViaDiscard
+        }
+        if viewModel.isCollectingCopies != service.isCollectingCopies {
+            viewModel.isCollectingCopies = service.isCollectingCopies
+        }
+        if viewModel.order != service.order {
+            viewModel.order = service.order
+        }
+        if viewModel.forcePlainText != service.forcePlainText {
+            viewModel.forcePlainText = service.forcePlainText
+        }
+        if viewModel.canUndoLastPaste != service.canUndoLastPaste {
+            viewModel.canUndoLastPaste = service.canUndoLastPaste
+        }
+        if viewModel.canPasteAllText != service.canPasteAllText {
+            viewModel.canPasteAllText = service.canPasteAllText
+        }
+        if viewModel.footerToast != service.footerToast {
+            viewModel.footerToast = service.footerToast
+        }
+        if viewModel.isShowingDoneConfirmation != service.isShowingDoneConfirmation {
+            viewModel.isShowingDoneConfirmation = service.isShowingDoneConfirmation
+        }
+        if viewModel.lastArrivalEntryID != service.lastArrivalEntryID {
+            viewModel.lastArrivalEntryID = service.lastArrivalEntryID
+        }
+        if viewModel.lastArrivalIsUndo != isUndoArrival {
+            viewModel.lastArrivalIsUndo = isUndoArrival
+        }
+        if viewModel.coalescePulseEntryID != service.coalescePulseEntryID {
+            viewModel.coalescePulseEntryID = service.coalescePulseEntryID
+        }
+        if viewModel.coalescePulseEpoch != service.coalescePulseEpoch {
+            viewModel.coalescePulseEpoch = service.coalescePulseEpoch
+        }
+
+        let activeShortcut = service.activePasteShortcutDisplayString
+        if viewModel.activeShortcutText != activeShortcut {
+            viewModel.activeShortcutText = activeShortcut
+        }
+        let queueShortcut = service.cachedQueuePasteShortcut.displayString
+        if viewModel.queueShortcutText != queueShortcut {
+            viewModel.queueShortcutText = queueShortcut
+        }
+        let intercepting = service.isPasteStackInterceptingCommandV
+        if viewModel.isInterceptingCmdV != intercepting {
+            viewModel.isInterceptingCmdV = intercepting
+        }
+
+        let newIDs = newEntries.map(\.id)
+        if viewModel.entryIDs != newIDs {
+            var nextCache: [UUID: (primaryText: String, fileIcon: NSImage?)] = Dictionary(minimumCapacity: newEntries.count)
+            var nextSnapshots: [PasteQueueHUDRowSnapshot] = []
+            nextSnapshots.reserveCapacity(newEntries.count)
+            for (index, entry) in newEntries.enumerated() {
+                let preview: (primaryText: String, fileIcon: NSImage?)
+                if let cached = rowPreviewCache[entry.id] {
+                    preview = cached
+                } else {
+                    preview = (
+                        primaryText: PasteQueueHUDPreview.primaryText(for: entry.payload, imageDimensions: nil),
+                        fileIcon: entry.payload.itemType == .file ? PasteQueueHUDPreview.fileIcon(for: entry.payload) : nil
+                    )
+                }
+                nextCache[entry.id] = preview
+                nextSnapshots.append(
+                    PasteQueueHUDRowSnapshot(
+                        entry: entry,
+                        position: index + 1,
+                        primaryText: preview.primaryText,
+                        fileIcon: preview.fileIcon
+                    )
+                )
+            }
+            rowPreviewCache = nextCache
+            viewModel.entries = newEntries
+            viewModel.rowSnapshots = nextSnapshots
+            viewModel.entryIDs = newIDs
+        }
         if isFreshOpen {
             viewModel.openEpoch &+= 1
         }
@@ -423,10 +587,15 @@ final class PasteQueueHUDController: NSObject {
             window.contentView = nil
             window.close()
             self.animator = nil
-            self.hostingView = nil
+            self.bandHostingView = nil
+            self.headerHostingView = nil
+            self.listHostingView = nil
+            self.footerHostingView = nil
+            self.surfaceView = nil
             self.rootContainer = nil
             self.hudPanel = nil
             self.window = nil
+            self.rowPreviewCache.removeAll()
             malloc_zone_pressure_relief(nil, 0)
         }
         windowReleaseWork = work
@@ -484,10 +653,14 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     var onDragMove: ((NSPoint) -> Void)?
     var onDragEnd: ((NSPoint) -> Void)?
     var onDragCancel: (() -> Void)?
-    var onHoverInteraction: (() -> Void)?
+    var onHoverChanged: ((Bool) -> Void)?
     var displayState: PasteQueueHUDDisplayState = .emptyReady
-    /// Interactive control rects in top-down SwiftUI root coordinates, converted lazily with live `frame.size.height`.
-    var interactiveRectsInTopDownSpace: [CGRect] = []
+    weak var surfaceView: PasteQueueHUDSurfaceView?
+    var isStageExpanded = false
+    /// Interactive control rects in zone-local top-down coordinates (constant across height resizes).
+    var headerInteractiveRects: [CGRect] = []
+    var footerInteractiveRects: [CGRect] = []
+    var readyInteractiveRects: [CGRect] = []
 
     private var grip: NSPoint?
     private var downScreenPoint: CGPoint?
@@ -497,6 +670,10 @@ private final class DraggableHUDPanel: ClearGlassPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        isStageExpanded ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
 
     func installPointerTracking() {
         removePointerTracking()
@@ -544,7 +721,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         guard isVisible else { return }
-        onHoverInteraction?()
+        onHoverChanged?(true)
         updateCursor(forWindowPoint: event.locationInWindow)
     }
 
@@ -556,6 +733,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
+        onHoverChanged?(false)
         if !isDragging {
             applyCursor(.arrow)
         }
@@ -566,7 +744,8 @@ private final class DraggableHUDPanel: ClearGlassPanel {
         case .leftMouseDown:
             let point = event.locationInWindow
             if isDraggablePoint(point) {
-                grip = point
+                let surfacePoint = surfaceView.map { $0.convert(point, from: nil) } ?? point
+                grip = surfacePoint
                 downScreenPoint = screenPointerLocation(from: event)
                 isDragging = false
             } else {
@@ -628,13 +807,17 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     /// True ONLY for draggable chrome (Header/Footer non-button areas, outer 6pt margins, Ready/Done bands).
     /// Interactive buttons (`↓ Oldest`, `Aa`, `×`, `↩ Undo`, `Paste All`, `Close`) and list rows return `false`.
     private func isDraggablePoint(_ point: NSPoint) -> Bool {
-        let size = frame.size
-        guard point.x >= 0, point.x <= size.width, point.y >= 0, point.y <= size.height else {
-            return false
+        let localPoint: NSPoint
+        let size: CGSize
+        if let surfaceView {
+            localPoint = surfaceView.convert(point, from: nil)
+            size = surfaceView.bounds.size
+        } else {
+            localPoint = point
+            size = frame.size
         }
 
-        let swiftUIPoint = CGPoint(x: point.x, y: size.height - point.y)
-        if interactiveRectsInTopDownSpace.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(swiftUIPoint) }) {
+        guard localPoint.x >= 0, localPoint.x <= size.width, localPoint.y >= 0, localPoint.y <= size.height else {
             return false
         }
 
@@ -642,19 +825,32 @@ private final class DraggableHUDPanel: ClearGlassPanel {
         case .completedDone:
             return true
         case .emptyReady:
+            let readyPoint = CGPoint(x: localPoint.x, y: size.height - localPoint.y)
+            if readyInteractiveRects.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(readyPoint) }) {
+                return false
+            }
             // Protect trailing Close button even before SwiftUI preference rects report on frame 0.
-            return point.x < size.width - 36
+            return localPoint.x < size.width - 36
         case .items:
+            // Header band [H - headerHeight, H]
+            if localPoint.y >= size.height - PasteQueueHUDMetrics.headerHeight {
+                let headerPoint = CGPoint(x: localPoint.x, y: size.height - localPoint.y)
+                if headerInteractiveRects.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(headerPoint) }) {
+                    return false
+                }
+                return true
+            }
+            // Footer band [0, footerHeight]
+            if localPoint.y <= PasteQueueHUDMetrics.footerHeight {
+                let footerPoint = CGPoint(x: localPoint.x, y: PasteQueueHUDMetrics.footerHeight - localPoint.y)
+                if footerInteractiveRects.contains(where: { $0.insetBy(dx: -2, dy: -2).contains(footerPoint) }) {
+                    return false
+                }
+                return true
+            }
             // Outer 6pt horizontal margins remain draggable.
-            if point.x <= PasteQueueHUDMetrics.horizontalInset
-                || point.x >= size.width - PasteQueueHUDMetrics.horizontalInset {
-                return true
-            }
-            // Footer band [0, footerHeight] and Header band [H - headerHeight, H] are draggable outside interactive controls.
-            if point.y <= PasteQueueHUDMetrics.footerHeight {
-                return true
-            }
-            if point.y >= size.height - PasteQueueHUDMetrics.headerHeight {
+            if localPoint.x <= PasteQueueHUDMetrics.horizontalInset
+                || localPoint.x >= size.width - PasteQueueHUDMetrics.horizontalInset {
                 return true
             }
             // List rows zone: handles click-to-paste, hover ×, scroll, and vertical drag-to-reorder.
