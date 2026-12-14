@@ -238,6 +238,9 @@ final class PasteQueueService: @unchecked Sendable {
     var keyDownRunLoopSource: CFRunLoopSource?
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
     var fallbackMonitor: Any?
+    @ObservationIgnored var inputMonitoringPermissionPolicy = InputMonitoringPermissionPolicy()
+    @ObservationIgnored var keyDownTapRecoveryObserver: NSObjectProtocol?
+    @ObservationIgnored var keyDownTapRecoveryWorkItem: DispatchWorkItem?
     @ObservationIgnored var cachedVKeyCode: UInt16 = KeyCode.v
     @ObservationIgnored var cachedControlVKeyCode: UInt16 = KeyCode.v
     @ObservationIgnored var cachedCKeyCode: UInt16 = KeyCode.c
@@ -276,6 +279,7 @@ final class PasteQueueService: @unchecked Sendable {
         observeKeyboardInputSourceChanges()
         refreshCachedHotkeySettings()
         observeUserDefaultsChanges()
+        observeKeyDownTapPermissionRecovery()
         setupGlobalHotkey()
     }
 
