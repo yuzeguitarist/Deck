@@ -423,7 +423,7 @@ extension PasteQueueService {
                   requiresPersistentKeyDownTapForTypingPaste else {
                 return
             }
-            installKeyDownTapIfNeeded()
+            installKeyDownTapIfNeeded(allowPermissionPrompt: false)
         }
     }
 

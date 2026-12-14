@@ -39,6 +39,9 @@ nonisolated enum PasteQueueHUDMetrics {
     static let footerHeight: CGFloat = 34
     static let screenEdgePadding: CGFloat = 20
 
+    /// Maximum list viewport height (6 visible rows + bottom overflow peek = 224 pt).
+    static let maxListHeight: CGFloat = listHeight(for: maxVisibleRows + 1)
+
     static func listHeight(for itemCount: Int) -> CGFloat {
         guard itemCount > 0 else { return 0 }
         let visible = min(itemCount, maxVisibleRows)

@@ -44,6 +44,10 @@ extension PasteQueueHUDView {
             .frame(height: 28.5)
         }
         .frame(height: PasteQueueHUDMetrics.footerHeight)
+        .coordinateSpace(name: Self.footerSpace)
+        .onPreferenceChange(PasteQueueHUDFooterRectsKey.self) { rects in
+            onFooterInteractiveRectsChanged?(rects)
+        }
     }
 
     private var isStackFullToast: Bool {
@@ -157,10 +161,10 @@ extension PasteQueueHUDView {
 
     @ViewBuilder
     private var footerTrailingControls: some View {
-        let showPasteAll = isHUDHovered && viewModel.canPasteAllText && !viewModel.canUndoLastPaste
+        let showPasteAll = viewModel.isHUDHovered && viewModel.canPasteAllText && !viewModel.canUndoLastPaste
 
         if viewModel.footerToast == .idleReminder {
-            idleCloseChip
+            idleCloseChip(zone: .footer)
         } else {
             // Keep [↩ Undo] permanently anchored at bottom-right (never shove it left on hover).
             // Paste All appears inline on hover only when Undo is absent, and remains in the context menu.
@@ -178,7 +182,7 @@ extension PasteQueueHUDView {
         }
     }
 
-    var idleCloseChip: some View {
+    func idleCloseChip(zone: PasteQueueHUDInteractiveZone) -> some View {
         Button {
             PasteQueueService.shared.closeQueue(style: .earlyManual)
         } label: {
@@ -194,7 +198,7 @@ extension PasteQueueHUDView {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isIdleCloseHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: zone)
     }
 
     /// Compact circular Undo button used in the `40pt` Ready band when the last item was discarded
@@ -214,7 +218,7 @@ extension PasteQueueHUDView {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isUndoHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: .ready)
         .help(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
         .accessibilityLabel(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
     }
@@ -241,7 +245,7 @@ extension PasteQueueHUDView {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isUndoHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: .footer)
         .help(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
         .accessibilityLabel(NSLocalizedString("撤销上次粘贴", comment: "Undo last paste tooltip"))
     }
@@ -264,7 +268,7 @@ extension PasteQueueHUDView {
         }
         .buttonStyle(PasteQueueHUDPillButtonStyle())
         .onHover { isPasteAllHovered = $0 }
-        .reportHUDInteractiveRect(in: Self.rootSpace)
+        .reportHUDInteractiveRect(in: .footer)
     }
 
     // MARK: - Right-Click Context Menu

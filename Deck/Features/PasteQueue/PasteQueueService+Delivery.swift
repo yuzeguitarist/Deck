@@ -426,7 +426,7 @@ extension PasteQueueService {
         notifyPasteStackStateChanged()
 
         #if DEBUG
-        if MemOptIsolation.isActive {
+        if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap {
             isShowingDoneConfirmation = false
             PasteQueueHUDController.shared.hide(style: .immediate)
             return
