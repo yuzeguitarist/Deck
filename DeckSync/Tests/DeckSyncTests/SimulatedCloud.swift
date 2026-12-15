@@ -45,6 +45,7 @@ actor MemoryBlobStore: BlobStore {
     /// Names whose save fails.
     private var failingSaves: [String: CKError] = [:]
     private var nextBatch: (@Sendable () async throws -> Void)?
+    private var nextSuites: (@Sendable () async throws -> Void)?
     /// How many parts were saved, and how many fetched.
     private(set) var saves = 0
     private(set) var requests: [Int] = []
@@ -81,6 +82,8 @@ actor MemoryBlobStore: BlobStore {
 
     func onNextBatch(_ action: @escaping @Sendable () async throws -> Void) { nextBatch = action }
 
+    func onNextSuites(_ action: @escaping @Sendable () async throws -> Void) { nextSuites = action }
+
     func dates(of names: [String]) -> [String: Date] {
         names.reduce(into: [:]) { dates, name in dates[name] = parts[name]?.saved }
     }
@@ -101,7 +104,10 @@ actor MemoryBlobStore: BlobStore {
         for name in names { parts[name] = nil }
     }
 
-    func suites(of names: [String]) throws -> [String: SuiteID?] {
+    func suites(of names: [String]) async throws -> [String: SuiteID?] {
+        let action = nextSuites
+        nextSuites = nil
+        try await action?()
         guard failing.isDisjoint(with: names) else { throw CKError(.serviceUnavailable) }
         return Dictionary(uniqueKeysWithValues: names.compactMap { name in parts[name].map { (name, $0.suite) } })
     }

@@ -119,7 +119,7 @@ actor NearbyConnection {
                 isTrusted = true
                 lastActivity = .now
                 guard let packed = try inbox.take(plain, limit: Self.messageLimit) else { continue }
-                guard let message = Padding.unpack(packed) else { throw WireError.malformed }
+                guard let message = Padding.unpack(packed, maxLength: Self.messageLimit) else { throw WireError.malformed }
                 if let message = try NearbyMessage(decoding: message) { return message }
             }
         } catch {

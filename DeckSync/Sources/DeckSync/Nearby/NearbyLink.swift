@@ -655,7 +655,7 @@ public actor NearbyLink: RelayChannel {
         else { throw HandshakeError.rejected }
         let identity = IdentityFingerprint(of: card, with: opened.suite.derivation)
         switch purpose {
-        case .sync: try await checkPin(other, card, connection)
+        case .sync: try await checkPin(other, card, identity: identity, connection)
         case .host: break
         case .guest(let code): guard code.isFromHost(card) else { throw HandshakeError.rejected }
         }
@@ -678,9 +678,13 @@ public actor NearbyLink: RelayChannel {
     }
 
     /// A device that was met before has the same keys, or new ones that the old ones have signed.
-    private func checkPin(_ other: String, _ card: IdentityCard, _ connection: NearbyConnection) async throws {
+    private func checkPin(_ other: String, _ card: IdentityCard, identity: IdentityFingerprint, _ connection: NearbyConnection) async throws {
         guard let pin = known?[other]?.identity else { return }
-        guard let derivation = profile.known.lazy.compactMap({ self.profile[$0]?.derivation }).first(where: { $0.id == pin.derivation }) else { return }
+        guard let derivation = profile.known.lazy.compactMap({ self.profile[$0]?.derivation }).first(where: { $0.id == pin.derivation }) else {
+            // Fail closed when the pinned hash algorithm is unavailable; require explicit `forget` to re-trust.
+            if refused.insert(identity).inserted { await receive(.identityChanged(other)) }
+            throw HandshakeError.rejected
+        }
         guard IdentityFingerprint(of: card, with: derivation) != pin else { return }
         try await connection.post(.askForSuccession(pin))
         if case .succession(let successions) = try await nextOfIntroduction(connection), let first = successions.first, let last = successions.last,
@@ -856,8 +860,11 @@ public actor NearbyLink: RelayChannel {
         _ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in },
         fromCloud: (@Sendable () async throws -> URL?)? = nil
     ) async throws -> URL? {
-        guard let blob = try await replica.blob(of: id), let size = try await replica.size(of: blob) else { return nil }
+        guard let blob = try await replica.blob(of: id), let layout = try await replica.layout(of: blob), layout.size > 0 else { return nil }
+        let size = layout.size
         if !others.isEmpty { await partials.sweep(replica) }
+        // Try resting peers before awake peers on the same transport so a sleeping peer is asked before
+        // an iCloud fetch lets its idle Bluetooth connection close (OriginalPaths.tla).
         let routes = others.flatMap { id, other in
             other.routes.map { (id, way: $0.key, resting: $0.value.isResting) }
         }.sorted { a, b in a.way != b.way ? a.way > b.way : a.resting && !b.resting }
@@ -879,7 +886,9 @@ public actor NearbyLink: RelayChannel {
                 if let cloud { return try await cloud() }
                 throw error
             }
-            if await route.exchange.ask(for: blob, size: size, into: file, progress: { progress(Double($0) / Double(size)) }) {
+            if await route.exchange.ask(
+                for: blob, size: size, digest: layout.digest, into: file, progress: { progress(Double($0) / Double(size)) }
+            ) {
                 partials.complete(file, of: blob)
                 return file
             }

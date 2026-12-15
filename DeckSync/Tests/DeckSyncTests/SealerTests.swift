@@ -47,7 +47,41 @@ struct SealerTests {
     @Test func compressionIsReversible() throws {
         for length in [0, 1, 255, 256, 5_000, 200_000] {
             let plain = Data(String(repeating: "Deck 剪贴板 ", count: length / 8 + 1).utf8.prefix(length))
-            #expect(Padding.unpack(Padding.pack(plain)) == plain)
+            #expect(Padding.unpack(Padding.pack(plain), maxLength: plain.count) == plain)
+        }
+    }
+
+    @Test func compressedPayloadsAboveTheLimitAreRefused() throws {
+        // 5 MiB of zeros compresses to a few KB under LZFSE, exceeding the 4 MiB `.records` limit.
+        let bomb = Data(repeating: 0, count: 5 * 1024 * 1024)
+        let packed = Padding.pack(bomb, compressing: true)
+        #expect(packed.count < 64 * 1024)
+        #expect(Padding.unpack(packed, maxLength: 64 * 1024) == nil)
+        #expect(Padding.unpack(packed, maxLength: bomb.count) == bomb)
+        #expect(Padding.unpack(packed, maxLength: bomb.count - 1) == nil)
+
+        // Uncompressed payloads above maxLength are also rejected.
+        let rawPacked = Padding.pack(Data(repeating: 7, count: 1024), compressing: false)
+        #expect(Padding.unpack(rawPacked, maxLength: 512) == nil)
+        #expect(Padding.unpack(rawPacked, maxLength: 1024) == Data(repeating: 7, count: 1024))
+
+        // Sealer enforces purpose-specific plaintext limits.
+        let sealedRecord = try sealer.seal(bomb, as: "bomb", for: .records, compressing: true)
+        #expect(throws: SealError.rejected) { try sealer.open(sealedRecord, as: "bomb", for: .records) }
+        // Same size fits inside `.blobs` (64 MiB limit).
+        let sealedBlob = try sealer.seal(bomb, as: "bomb", for: .blobs, compressing: true)
+        #expect(try sealer.open(sealedBlob, as: "bomb", for: .blobs) == bomb)
+
+        // Trailing bytes after a valid LZFSE stream (including a second `bvx$` end marker) are rejected.
+        var reader = ByteReader(packed)
+        let flag = try reader.byte()
+        #expect(flag == 1)
+        let compressed = try reader.bytes()
+        for trailer in [Data([0xAA]), Data([0xAA, 0xBB]), Data("bvx$".utf8), Data([1, 2, 3]) + Data("bvx$".utf8)] {
+            var writer = ByteWriter()
+            writer.byte(1)
+            writer.bytes(compressed + trailer)
+            #expect(Padding.unpack(writer.data, maxLength: bomb.count) == nil)
         }
     }
 }

@@ -54,6 +54,46 @@ struct DocumentTests {
         #expect(first < second && second < third && third.milliseconds == 5000)
     }
 
+    @Test func theClockRejectsFarFutureRemoteStamps() {
+        var clock = HybridClock(device: 1)
+        let now: UInt64 = 1_760_000_000_000
+        let withinDrift = Stamp(time: (now + HybridClock.maxDriftMilliseconds) << 16, device: 2)
+        let beyondDrift = Stamp(time: (now + HybridClock.maxDriftMilliseconds + 1) << 16, device: 2)
+        let year3000 = Stamp(time: 32_503_680_000_000 << 16, device: 2)
+
+        let rejectedBeyond = clock.observe(beyondDrift, now: now)
+        let rejectedYear3000 = clock.observe(year3000, now: now)
+        let rejectedMax = clock.observe(Stamp(time: .max, device: 2), now: now)
+        #expect(!rejectedBeyond)
+        #expect(!rejectedYear3000)
+        #expect(!rejectedMax)
+        #expect(clock.last == 0)
+
+        let acceptedWithin = clock.observe(withinDrift, now: now)
+        #expect(acceptedWithin)
+        #expect(clock.last == withinDrift.time)
+    }
+
+    @Test func blobDigestRoundTripsAndRejectsMalformedLength() throws {
+        let digest = Data(repeating: 0xAB, count: Clip.Blob.digestLength)
+        let withDigest = Clip.Content(
+            kind: .image, type: "public.png", text: "", length: 1024,
+            blob: Clip.Blob(size: 1024, name: "a.png", part: 4096, digest: digest))
+        let decoded = try Clip.Content(decoding: withDigest.encoded())
+        #expect(decoded == withDigest)
+        #expect(decoded.blob?.digest == digest)
+
+        // Legacy blobs without digest still decode cleanly.
+        let legacy = Clip.Content(kind: .image, type: "public.png", text: "", length: 1024, blob: Clip.Blob(size: 1024))
+        #expect(try Clip.Content(decoding: legacy.encoded()).blob?.digest == nil)
+
+        // Truncated digest is rejected as malformed.
+        let bad = Clip.Content(
+            kind: .image, type: "public.png", text: "", length: 1024,
+            blob: Clip.Blob(size: 1024, digest: Data([1, 2, 3])))
+        #expect(throws: WireError.malformed) { _ = try Clip.Content(decoding: bad.encoded()) }
+    }
+
     @Test func damagedBytesAreRefused() throws {
         var dice = Dice(2)
         for _ in 0..<5_000 {

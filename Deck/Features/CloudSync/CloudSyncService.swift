@@ -218,7 +218,8 @@ final class CloudSyncService {
                 : nil
             let history = HistoryLink(
                 replica: replica, identity: identity, device: device, remoteBlobs: RemoteBlobSource(nearby: links.nearby, cloud: cloud),
-                devicesChanged: { Task { @MainActor in await CloudSyncService.shared.loadDevices() } })
+                devicesChanged: { Task { @MainActor in await CloudSyncService.shared.loadDevices() } },
+                originalReceived: { id in await cloud?.originalAvailable(id) })
             let listener = Task(priority: .utility) {
                 for await changes in commits {
                     // Whoever made the change, a third device may hear it only from here.
@@ -378,8 +379,7 @@ final class CloudSyncService {
             }
             guard !Task.isCancelled else { return }
             if let cloud = connection.cloud, lastPrune.timeIntervalSinceNow < -Self.pruneInterval {
-                lastPrune = Date()
-                await cloud.prune()
+                if await cloud.prune() { lastPrune = Date() }
                 await connection.links.sweep()
             }
         }

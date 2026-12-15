@@ -23,8 +23,16 @@ struct TransferTests {
         }
 
         /// - Parameter limits: Those of both sides.
-        init(from replica: Replica, limits: Exchange.Limits? = nil, original: @escaping @Sendable (String) async throws -> Original?) async throws {
-            let (left, right) = try await NearbyTests.sockets()
+        /// - Parameter speed: Optional paced channel speed in bytes/second (uses an in-memory `Pipe` instead of TCP).
+        init(
+            from replica: Replica, limits: Exchange.Limits? = nil, speed: Double? = nil,
+            original: @escaping @Sendable (String) async throws -> Original?
+        ) async throws {
+            let (left, right): (any ByteChannel, any ByteChannel) = if let speed {
+                Pipe.pair(.network, speed: speed)
+            } else {
+                try await NearbyTests.sockets()
+            }
             let key = VaultKey()
             let (caller, host) = (NearbyConnection(left, profile: .quick, isCaller: true), NearbyConnection(right, profile: .quick))
             async let opened = caller.open(as: .caller(key))
@@ -209,16 +217,16 @@ struct TransferTests {
     @Test func aRequestBehindALongOneWaitsForItsTurn() async throws {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let (long, short) = (200_000_000, 100_000)
+        let (long, short) = (2_000_000, 100_000)
         let (video, picture) = (try Self.original(long, seed: 6, in: folder), try Self.original(short, seed: 7, in: folder))
         let replica = try Replica(path: ":memory:", device: 1)
         try await Self.copy(size: long, on: replica, at: Date(), id: "video")
         try await Self.copy(size: short, on: replica, at: Date(), id: "picture")
         let (first, second) = (try #require(try await replica.blob(of: "video")), try #require(try await replica.blob(of: "picture")))
-        // Small parts, so that the long one takes a while.
+        // Paced pipe keeps part delivery steady (~16 ms/part) well inside patience while exceeding 2x patience overall.
         var limits = Exchange.Limits.of(.network)
-        (limits.part, limits.patience) = (8 * 1024, .milliseconds(300))
-        let line = try await Line(from: replica, limits: limits) { $0 == "video" ? .file(video) : .file(picture) }
+        (limits.part, limits.patience) = (32 * 1024, .milliseconds(400))
+        let line = try await Line(from: replica, limits: limits, speed: 2_000_000) { $0 == "video" ? .file(video) : .file(picture) }
         let start = ContinuousClock.now
         async let isLong = line.taker.ask(for: first, size: long, into: folder.appending(path: "first"))
         try await Task.sleep(for: .milliseconds(50))
@@ -244,5 +252,43 @@ struct TransferTests {
         #expect(await !line.taker.ask(for: blob, size: size, into: file))
         #expect(!FileManager.default.fileExists(atPath: file.path))
         await line.cut()
+    }
+
+    @Test func corruptPartialAndSameLengthSenderMutationAreRejectedByDigest() async throws {
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let size = 256 * 1024
+        let original = try Self.original(size, seed: 8, in: folder)
+        let digest = try Original.file(original).digest()
+        let replica = try Replica(path: ":memory:", device: 1)
+        let date = Date()
+        let content = Clip.Content(
+            kind: .file, type: "public.mpeg-4", text: "", length: size,
+            blob: .init(size: size, name: "Video.mp4", digest: digest))
+        try await replica.edit(at: date) { try $0.write(Clip(id: Self.id, content: content, used: date), copied: true) }
+        let blob = try #require(try await replica.blob(of: Self.id))
+
+        let line = try await Line(from: replica) { _ in .file(original) }
+
+        // 1) Corrupted partial prefix on taker fails digest verification and is discarded.
+        let file = folder.appending(path: "partial")
+        try Data(repeating: 0xAA, count: 64 * 1024).write(to: file)
+        #expect(await !line.taker.ask(for: blob, size: size, digest: digest, into: file))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+
+        // 2) Pre-existing corrupt file of exact full length is re-downloaded cleanly.
+        try Data(repeating: 0xBB, count: size).write(to: file)
+        #expect(await line.taker.ask(for: blob, size: size, digest: digest, into: file))
+        #expect(try Self.isSame(file, original))
+
+        // 3) Sender file modified in place to the same size with different content is refused.
+        let mutated = try Self.original(size, seed: 9, in: folder)
+        let badLine = try await Line(from: replica) { _ in .file(mutated) }
+        let clean = folder.appending(path: "clean")
+        #expect(await !badLine.taker.ask(for: blob, size: size, digest: digest, into: clean))
+        #expect(!FileManager.default.fileExists(atPath: clean.path))
+
+        await line.cut()
+        await badLine.cut()
     }
 }

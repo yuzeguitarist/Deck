@@ -56,22 +56,28 @@ extension Clip {
         let content: Content
         switch kind {
         case .image:
-            guard let image = try await source.content(of: record), let size = try? image.original.size(), size <= CloudBlobs.sizeLimit,
+            guard let image = try await source.content(of: record),
+                  let measured = try? image.original.measureAndDigest(maxSize: CloudBlobs.sizeLimit),
                   let thumbnail = ClipThumbnail(of: image.original) else { return nil }
             content = Content(
                 kind: kind, type: image.type, text: "", thumbnail: thumbnail.data, width: thumbnail.width, height: thumbnail.height,
-                length: size, blob: Blob(size: size, name: image.fileName), app: app, device: device)
+                length: measured.size, blob: Blob(size: measured.size, name: image.fileName, digest: measured.digest), app: app, device: device)
         case .file:
-            guard let file = try await source.content(of: record), let size = try? file.original.size(), size <= CloudBlobs.sizeLimit,
+            guard let file = try await source.content(of: record),
+                  let measured = try? file.original.measureAndDigest(maxSize: CloudBlobs.sizeLimit),
                   let name = file.fileName else { return nil }
-            content = Content(kind: kind, type: file.type, text: name, length: size, blob: Blob(size: size, name: name), app: app, device: device)
+            content = Content(
+                kind: kind, type: file.type, text: name, length: measured.size,
+                blob: Blob(size: measured.size, name: name, digest: measured.digest), app: app, device: device)
         default:
             let text = ClipText(record.text)
             let isPlain = record.type == PasteboardType.string.rawValue
             var blob: Blob?
             if record.hasArchive || !isPlain || !text.isWhole {
-                guard let size = try await source.content(of: record).flatMap({ try? $0.original.size() }) else { return nil }
-                if size <= CloudBlobs.sizeLimit { blob = Blob(size: size) }
+                guard let original = try await source.content(of: record)?.original else { return nil }
+                let measured: (size: Int, digest: Data)?
+                do { measured = try original.measureAndDigest(maxSize: CloudBlobs.sizeLimit) } catch { return nil }
+                if let measured { blob = Blob(size: measured.size, digest: measured.digest) }
             }
             guard blob != nil || (isPlain && text.isWhole && !record.text.isEmpty) else { return nil }
             content = Content(

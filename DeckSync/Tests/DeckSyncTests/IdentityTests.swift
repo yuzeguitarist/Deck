@@ -105,6 +105,35 @@ struct IdentityTests {
         await phone.link.stop()
     }
 
+    @Test func anUnknownPinDerivationIsRefusedUntilForgotten() async throws {
+        let key = VaultKey()
+        let secrets = (SecretBox(), SecretBox())
+        var (_, mac, phone) = try pair(key, .quick, secrets)
+        try await meet(mac, phone)
+        await mac.link.stop()
+        await phone.link.stop()
+
+        // Replace the stored pin on the Mac with an unknown derivation id and clear session secrets so introduction runs.
+        var entries = try KnownDevices(secrets.0, .quick).entries
+        entries["phone"]?.identity = IdentityFingerprint(derivation: 0xFE, hash: Data(repeating: 0x42, count: 48))
+        entries["phone"]?.secrets = []
+        secrets.0.all["devices"] = try PropertyListEncoder.binary.encode(entries)
+
+        (_, mac, phone) = try pair(key, .quick, secrets)
+        try await mac.copy(["protected"])
+        try await mac.link.start()
+        try await phone.link.start()
+        #expect(try await eventually { await mac.log.changed == ["phone"] })
+        #expect(await mac.log.peers.isEmpty)
+        #expect(try await phone.texts.isEmpty)
+
+        // Only after explicit forget does the connection succeed.
+        try await mac.link.forget("phone")
+        #expect(try await eventually { try await phone.texts == ["protected"] })
+        await mac.link.stop()
+        await phone.link.stop()
+    }
+
     @Test func aDeviceWithNewKeysIsFollowed() async throws {
         let key = VaultKey()
         let secrets = (SecretBox(), SecretBox())

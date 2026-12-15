@@ -23,6 +23,13 @@ public actor Replica {
     /// Tombstones are removed from the cloud after this time. A device that was away for longer
     /// hears only that the record is gone.
     public static let tombstoneLifetime: TimeInterval = 90 * 24 * 3600
+    /// Maximum drift ahead of the local wall clock accepted on remote stamps.
+    public static let maxClockDrift: TimeInterval = TimeInterval(HybridClock.maxDriftMilliseconds) / 1000
+
+    /// Whether all stamps in `document` are within the allowed future drift of `now`.
+    public static func isAcceptable(_ document: Document, now: Date = Date()) -> Bool {
+        HybridClock.isWithinDrift(document.newest, now: milliseconds(now))
+    }
 
     /// Keeps tables of the app in step with the documents, in the same transaction.
     public typealias Projection = @Sendable (Database, [Change]) throws -> Void
@@ -345,12 +352,14 @@ public actor Replica {
     /// Takes in versions from the cloud. `state` is stored with them, so that a crash leaves
     /// both or none.
     @discardableResult
-    public func merge(_ incoming: [Incoming], state: (key: String, value: Data)? = nil) throws -> [Change] {
-        try commit(origin: .sync) { changes in
+    public func merge(_ incoming: [Incoming], state: (key: String, value: Data)? = nil, now: Date = Date()) throws -> [Change] {
+        let nowMilliseconds = Self.milliseconds(now)
+        return try commit(origin: .sync) { changes in
             for item in incoming {
+                guard HybridClock.isWithinDrift(item.document.newest, now: nowMilliseconds) else { continue }
                 let entry = try stored(item.key)
                 let merged = (try known(item.key, entry) ?? Document()).joined(with: item.document)
-                observe(item.document)
+                clock.observe(item.document.newest, now: nowMilliseconds)
                 try write(
                     item.key, merged, isNews: merged != entry?.document, unsent: merged != item.document ? .now : item.isOutdated ? .whenever : nil,
                     copied: merged != item.document && entry?.copied == true, name: item.name, base: .some(item.base))
@@ -366,9 +375,9 @@ public actor Replica {
 
     /// The cloud refused a save because it had a newer version.
     @discardableResult
-    public func resolve(_ sent: Outgoing, with incoming: Incoming) throws -> [Change] {
+    public func resolve(_ sent: Outgoing, with incoming: Incoming, now: Date = Date()) throws -> [Change] {
         guard let entry = try stored(sent.key), entry.baseRevision == sent.baseRevision else { return [] }
-        return try merge([incoming])
+        return try merge([incoming], now: now)
     }
 
     /// Takes in documents that another device handed over directly.
@@ -383,14 +392,20 @@ public actor Replica {
     func receive(
         _ documents: [(DocumentKey, Document)], upTo: (device: String, place: Place)?, now: Date = Date()
     ) throws -> (changes: [Change], heard: [Int]) {
+        let nowMilliseconds = Self.milliseconds(now)
         let horizon = Self.horizon(now)
         var heard: [Int] = []
         let changes = try commit(origin: .sync) { changes in
+            var anyRejected = false
             for (key, document) in documents {
+                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds) else {
+                    anyRejected = true
+                    continue
+                }
                 let entry = try stored(key)
                 let known = try known(key, entry) ?? Document()
                 let merged = known.joined(with: document)
-                observe(document)
+                clock.observe(document.newest, now: nowMilliseconds)
                 guard merged != known else { continue }
                 if entry == nil, merged.fields.isEmpty, merged.floor.milliseconds <= horizon {
                     // An old delete of something that is not here has no record any more.
@@ -403,7 +418,7 @@ public actor Replica {
                 }
                 if merged == document { heard.append(try lastSequence()) }
             }
-            if let upTo { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
+            if let upTo, !anyRejected { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
         }
         return (changes, heard)
     }
@@ -435,18 +450,35 @@ public actor Replica {
     /// back with that.
     private func bury(_ key: DocumentKey, floor: Stamp) throws {
         try database.run("DELETE FROM sync_documents WHERE kind = ? AND id = ?", Int(key.kind.rawValue), key.id)
-        if key.kind == .clip { try database.run("UPDATE sync_blobs SET action = 2, round = round + 1 WHERE id = ? AND action = ?", key.id, Self.sent) }
+        if key.kind == .clip {
+            try database.run(
+                "UPDATE sync_blobs SET action = 2, round = round + 1 WHERE id = ? AND (action = ? OR (action = ? AND done > 0))",
+                key.id, Self.sent, Self.missing)
+            try database.run("DELETE FROM sync_blobs WHERE id = ? AND action = ? AND done = 0", key.id, Self.missing)
+        }
         let (time, device) = Self.columns(of: floor)
         try database.run(
             "INSERT OR REPLACE INTO sync_graves(kind, id, time, device, sequence) VALUES(?, ?, ?, ?, ?)",
             Int(key.kind.rawValue), key.id, time, device, nextSequence())
     }
 
+    /// Record names that this replica believes exist in the cloud, including parked records.
+    func syncedRecordNames() throws -> Set<String> {
+        let synced = try database.query("SELECT name FROM sync_documents WHERE base IS NOT NULL AND name IS NOT NULL") { $0.string(0) }
+        let parked = try database.query("SELECT name FROM sync_parked") { $0.string(0) }
+        return Set(synced + parked)
+    }
+
     /// Records of deleted documents that every device has had time to see.
+    /// Excludes any record with a newer unreadable or future-dated server version parked in `sync_parked`.
     public func expiredTombstones(before date: Date, limit: Int) throws -> [String] {
         let horizon = Self.milliseconds(date)
         let expired = try database.query(
-            "SELECT name, body FROM sync_documents WHERE alive = 0 AND unsent = 0 AND base IS NOT NULL AND name IS NOT NULL"
+            """
+            SELECT name, body FROM sync_documents
+            WHERE alive = 0 AND unsent = 0 AND base IS NOT NULL AND name IS NOT NULL
+              AND name NOT IN (SELECT name FROM sync_parked)
+            """
         ) { row -> String? in
             let document = try decode(row.data(1))
             return !document.isAlive && document.newest.milliseconds < horizon ? row.string(0) : nil
@@ -501,10 +533,12 @@ public actor Replica {
         }
     }
 
-    /// A row of `sync_blobs` that is no task: all parts of a copy that belongs to the clip were sent, or there was
-    /// nothing to send. The device keeps it until the copy loses, and then deletes the parts. So data that this
-    /// device sent again to an empty cloud does not stay behind when the clip changes.
+    /// A row of `sync_blobs` that is no task: all parts of a copy that belongs to the clip were sent or confirmed
+    /// in iCloud. The device keeps it until the copy loses, and then deletes the parts.
     private static let sent = 3
+    /// A row of `sync_blobs` deferred because neither this device nor iCloud has the remaining parts yet.
+    /// Promoted back to `.upload` once the original becomes available locally.
+    private static let missing = 4
 
     /// The data that belongs to the clip now.
     public func blob(of id: String) throws -> Blob? {
@@ -536,6 +570,13 @@ public actor Replica {
             BlobTask(
                 blob: Blob(id: row.string(0), stamp: Self.stamp(row.int(1), row.int(2))), action: BlobTask.Action(rawValue: row.int(3)) ?? .upload,
                 parts: row.int(4), done: row.int(5), size: row.int(6), round: row.int(7))
+        }
+    }
+
+    /// Copies whose originals iCloud does not have yet, including those deferred while waiting for a local file.
+    public func unsentBlobs() throws -> [Blob] {
+        try database.query("SELECT id, time, device FROM sync_blobs WHERE action IN (1, ?)", Self.missing) { row in
+            Blob(id: row.string(0), stamp: Self.stamp(row.int(1), row.int(2)))
         }
     }
 
@@ -595,6 +636,41 @@ public actor Replica {
         }
     }
 
+    /// Defers an upload when neither this device nor iCloud has the remaining parts yet. Unlike `finish`, this
+    /// does not mark the copy as sent and can be resumed once the original becomes available locally.
+    func deferMissing(_ task: BlobTask) throws {
+        try Task.checkCancellation()
+        guard task.action == .upload else { return }
+        try database.transaction {
+            let (time, device) = Self.columns(of: task.blob.stamp)
+            let row = "id = ? AND time = ? AND device = ?"
+            if try blob(of: task.blob.id) == task.blob {
+                try database.run(
+                    "UPDATE sync_blobs SET action = ? WHERE \(row) AND action = 1 AND round = ?",
+                    Self.missing, task.blob.id, time, device, task.round)
+            } else {
+                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 1", task.blob.id, time, device)
+                try queue(task.blob, .delete, parts: task.parts, size: task.size)
+            }
+        }
+    }
+
+    /// Moves a previously deferred missing-source upload for the current clip back to the upload queue.
+    @discardableResult
+    func promoteMissingBlob(_ id: String) throws -> Bool {
+        guard let current = try blob(of: id) else { return false }
+        let (time, device) = Self.columns(of: current.stamp)
+        let changed = try database.run(
+            "UPDATE sync_blobs SET action = 1, round = round + 1 WHERE id = ? AND time = ? AND device = ? AND action = ?",
+            current.id, time, device, Self.missing)
+        return changed > 0
+    }
+
+    /// Clip ids whose uploads are waiting for their original to appear locally.
+    func missingBlobIDs() throws -> [String] {
+        try database.query("SELECT DISTINCT id FROM sync_blobs WHERE action = ?", Self.missing) { $0.string(0) }
+    }
+
     private func queue(_ blob: Blob, _ action: BlobTask.Action, _ layout: Clip.Blob?) throws {
         try queue(blob, action, parts: layout?.parts ?? 0, size: layout?.size ?? 0)
     }
@@ -620,14 +696,19 @@ public actor Replica {
         guard key.kind == .clip, let stamp = old?.field(Document.content)?.stamp, stamp != merged.field(Document.content)?.stamp,
             let old, let blob = Blob(of: key, old)
         else { return }
-        guard try always || stamp.device == device || hasSent(blob) else { return }
-        try queue(blob, .delete, Self.layout(key, old))
+        if try always || stamp.device == device || hasSent(blob) {
+            try queue(blob, .delete, Self.layout(key, old))
+        } else {
+            let (time, device) = Self.columns(of: blob.stamp)
+            try database.run("DELETE FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ? AND done = 0", blob.id, time, device, Self.missing)
+        }
     }
 
     private func hasSent(_ blob: Blob) throws -> Bool {
         let (time, device) = Self.columns(of: blob.stamp)
         return try database.first(
-            "SELECT 1 FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ?", blob.id, time, device, Self.sent) { _ in true } ?? false
+            "SELECT 1 FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND (action = ? OR (action = ? AND done > 0))",
+            blob.id, time, device, Self.sent, Self.missing) { _ in true } ?? false
     }
 
     /// All large data that belongs to a clip now.
@@ -672,10 +753,17 @@ public actor Replica {
     private func queueAllBlobs() throws {
         let current = try blobs()
         let wanted = Set(current.map(\.blob))
-        let rows = try database.query("SELECT id, time, device, parts, size FROM sync_blobs") {
-            (blob: Blob(id: $0.string(0), stamp: Self.stamp($0.int(1), $0.int(2))), parts: $0.int(3), size: $0.int(4))
+        let rows = try database.query("SELECT id, time, device, parts, size, action, done FROM sync_blobs") {
+            (blob: Blob(id: $0.string(0), stamp: Self.stamp($0.int(1), $0.int(2))), parts: $0.int(3), size: $0.int(4), action: $0.int(5), done: $0.int(6))
         }
-        for row in rows where !wanted.contains(row.blob) { try queue(row.blob, .delete, parts: row.parts, size: row.size) }
+        for row in rows where !wanted.contains(row.blob) {
+            if row.action == Self.missing && row.done == 0 {
+                let (time, device) = Self.columns(of: row.blob.stamp)
+                try database.run("DELETE FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ? AND done = 0", row.blob.id, time, device, Self.missing)
+            } else {
+                try queue(row.blob, .delete, parts: row.parts, size: row.size)
+            }
+        }
         for (blob, layout) in current { try queue(blob, .upload, layout) }
     }
 
@@ -717,10 +805,14 @@ public actor Replica {
     }
 
     /// Keeps a record that cannot be read yet, for when its key or a newer Deck is here.
+    /// Bumps `base_revision` on any matching local row so a stale in-flight conflict `resolve` cannot overwrite it.
     public func park(_ name: String, body: Data, base: Data) throws {
-        try database.run(
-            "INSERT INTO sync_parked(name, body, base) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body, base = excluded.base",
-            name, body, base)
+        try database.transaction {
+            try database.run(
+                "INSERT INTO sync_parked(name, body, base) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body, base = excluded.base",
+                name, body, base)
+            try database.run("UPDATE sync_documents SET base_revision = base_revision + 1 WHERE name = ?", name)
+        }
     }
 
     public func parked() throws -> [(name: String, body: Data, base: Data)] {
@@ -729,6 +821,11 @@ public actor Replica {
 
     public func unpark(_ name: String) throws {
         try database.run("DELETE FROM sync_parked WHERE name = ?", name)
+    }
+
+    /// Removes a parked record only if it still holds the exact `body` that was opened, preserving newer parked versions.
+    func unpark(_ name: String, ifBodyEquals body: Data) throws {
+        try database.run("DELETE FROM sync_parked WHERE name = ? AND body = ?", name, body)
     }
 
     /// Forgets what is known of the cloud, after its zone was deleted or the account changed.
@@ -875,10 +972,6 @@ public actor Replica {
 
     private func decode(_ body: Data) throws -> Document {
         try Document(decoding: try protection?.open(body) ?? body)
-    }
-
-    private func observe(_ document: Document) {
-        clock.observe(document.newest)
     }
 
     /// - Parameters:

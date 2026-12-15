@@ -42,6 +42,7 @@ extension HistoryLink {
         let (identities, oldest) = await MainActor.run { (DeckUserDefaults.tagIdentities, Self.oldestKept()) }
 
         var writes: [DeckSQLManager.SyncWrite] = []
+        var receivedOriginals: [String] = []
         for (id, document) in documents {
             let clip = Clip(id: id, document)
             let tag = try await tag(of: document, identities, orNone: withoutUnknownTags)
@@ -64,6 +65,7 @@ extension HistoryLink {
             case .insert:
                 if let item = await clip?.item(payload: payload, file: arrival?.file, tagId: tag.local) {
                     add(.insert(item), waits: wantsBlob)
+                    if arrival != nil { receivedOriginals.append(id) }
                 } else {
                     add(.nothing, waits: arrival == nil && clip?.needsBlob == true)
                 }
@@ -72,9 +74,11 @@ extension HistoryLink {
                 let isPlain = rows[id] != nil && clip?.content.kind != .image && clip?.needsBlob == false
                 if isPlain, rows[id]?.hasArchive == false { update.archive = payload?.usableArchive }
                 add(update.isEmpty ? .nothing : .update(update), waits: isPlain && wantsBlob)
+                if arrival != nil, update.archive != nil { receivedOriginals.append(id) }
             }
         }
         let result = try await store.applySync(writes, from: place, to: sequence)
+        for id in receivedOriginals { await originalReceived(id) }
         await DeckDataStore.shared.showSynced(result)
         fetchBlobs()
     }

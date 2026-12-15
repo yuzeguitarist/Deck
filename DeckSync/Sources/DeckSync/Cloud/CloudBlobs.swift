@@ -84,12 +84,23 @@ public struct CloudBlobs: Sendable {
             FileManager.default.createFile(atPath: file.path, contents: nil)
         }
         let handle = try FileHandle(forUpdating: file)
-        defer { try? handle.close() }
-        let length = Int(try handle.seekToEnd())
-        guard length != layout.size else { return true }
+        var isClosed = false
+        defer { if !isClosed { try? handle.close() } }
+        var length = Int(try handle.seekToEnd())
+        if length == layout.size {
+            if let expected = layout.digest {
+                if (try? Original.digest(of: handle, size: layout.size)) == expected { return true }
+                // Pre-existing file of matching length is corrupt; re-fetch from part 0.
+                try handle.truncate(atOffset: 0)
+                length = 0
+            } else {
+                return true
+            }
+        }
         // A part that was cut off while it was written is fetched again.
         let first = length > layout.size ? 0 : length / layout.part
         try handle.truncate(atOffset: UInt64(first * layout.part))
+        _ = try handle.seekToEnd()
         progress(first * layout.part)
         for index in first..<layout.parts {
             let range = layout.range(of: index)
@@ -100,6 +111,15 @@ public struct CloudBlobs: Sendable {
             try handle.write(contentsOf: plain)
             try handle.synchronize()
             progress(range.upperBound)
+        }
+        if let expected = layout.digest {
+            let actual = try Original.digest(of: handle, size: layout.size)
+            guard actual == expected else {
+                try? handle.close()
+                isClosed = true
+                try? FileManager.default.removeItem(at: file)
+                throw SealError.rejected
+            }
         }
         return true
     }

@@ -83,10 +83,28 @@ struct CloudBlobStore: BlobStore {
 
     func fetch(_ name: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Data? {
         let operation = CKFetchRecordsOperation(recordIDs: [recordID(name)])
-        let record: CKRecord? = try await withTaskCancellationHandler {
+        return try await Self.fetch(run: { onRecord, onFinish in
+            operation.perRecordProgressBlock = { _, fraction in progress(fraction) }
+            operation.perRecordResultBlock = { _, result in onRecord(result) }
+            operation.fetchRecordsResultBlock = onFinish
+            database.add(operation)
+        }, onCancel: {
+            operation.cancel()
+        })
+    }
+
+    /// Reads the fetched asset immediately inside `onRecord`, before CloudKit can purge its backing file.
+    static func fetch(
+        run: (
+            _ onRecord: @escaping @Sendable (Result<CKRecord, any Error>) -> Void,
+            _ onFinish: @escaping @Sendable (Result<Void, any Error>) -> Void
+        ) -> Void,
+        onCancel: @escaping @Sendable () -> Void = {}
+    ) async throws -> Data? {
+        try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let answer = OSAllocatedUnfairLock(initialState: false)
-                let resume = { @Sendable (result: Result<CKRecord?, any Error>) in
+                let resume = { @Sendable (result: Result<Data?, any Error>) in
                     guard answer.withLock({ wasGiven in
                         defer { wasGiven = true }
                         return !wasGiven
@@ -94,28 +112,29 @@ struct CloudBlobStore: BlobStore {
                     else { return }
                     continuation.resume(with: result)
                 }
-                operation.perRecordProgressBlock = { _, fraction in progress(fraction) }
-                operation.perRecordResultBlock = { _, result in
+                run({ result in
                     switch result {
-                    case .success(let record): resume(.success(record))
+                    case .success(let record): resume(Result { try Self.readAsset(from: record) })
                     case .failure(let error as CKError) where error.code == .unknownItem || error.code == .zoneNotFound: resume(.success(nil))
                     case .failure(let error): resume(.failure(error))
                     }
-                }
-                operation.fetchRecordsResultBlock = { result in
+                }, { result in
                     switch result {
                     case .success: resume(.success(nil))
                     case .failure(let error as CKError) where error.code == .zoneNotFound: resume(.success(nil))
                     case .failure(let error): resume(.failure(error))
                     }
-                }
-                database.add(operation)
+                })
             }
         } onCancel: {
-            operation.cancel()
+            onCancel()
         }
-        guard let url = (record?["body"] as? CKAsset)?.fileURL else { return nil }
-        return try Data(contentsOf: url, options: .mappedIfSafe)
+    }
+
+    /// Copies the asset bytes out of CloudKit's temporary file while the fetch callback still owns it.
+    static func readAsset(from record: CKRecord) throws -> Data? {
+        guard let url = (record["body"] as? CKAsset)?.fileURL else { return nil }
+        return try Data(contentsOf: url)
     }
 
     func delete(_ names: [String]) async throws {

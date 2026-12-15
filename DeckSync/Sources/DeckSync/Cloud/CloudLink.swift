@@ -60,6 +60,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     private var retryTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
     private var pullTask: Task<Void, Never>?
+    private let pullQueue = PullQueue()
     private var network: CloudOriginals.Network?
     private var tidyTask: Task<Void, Never>?
     private var resealTask: Task<Void, Never>?
@@ -290,6 +291,7 @@ public actor CloudLink: CKSyncEngineDelegate {
                     pullTask?.cancel()
                     pullTask = nil
                     if status.allowsKey { status = .problem(.offline) }
+                    await pullQueue.cancelAll()
                 } else if previous == .offline {
                     retry()
                     startPull()
@@ -314,6 +316,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         trust.doubt()
         network = nil
         (remainingOriginals, blobBytes) = (0, nil)
+        await pullQueue.cancelAll()
         await originals.stop()
         (movingCount, needsZone) = (nil, false)
         flights = [:]
@@ -528,6 +531,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         (refusals, originalsHaveNoRoom) = (Refusals(), false)
         Task {
             await originals.retry()
+            await originals.retryMissing()
             push(after: .zero)
         }
     }
@@ -569,26 +573,74 @@ public actor CloudLink: CKSyncEngineDelegate {
         }
     }
 
+    /// One page of CloudKit zone changes, decoupled from `CKDatabase` for testing.
+    struct ZonePage {
+        let modifications: [CKRecord.ID: Result<CKRecord, any Error>]
+        let deletions: [CKRecord.ID]
+        let token: Data
+        let moreComing: Bool
+    }
+
+    /// Serializes overlapping `pull()` calls so an older fetch cannot race with a newer change token.
+    actor PullQueue {
+        private var tail: Task<Bool, Never>?
+        private var active: [Int: Task<Bool, Never>] = [:]
+        private var generation = 0
+
+        func run(_ operation: @escaping @Sendable () async -> Bool) async -> Bool {
+            let previous = tail
+            generation += 1
+            let mine = generation
+            let next = Task {
+                _ = await previous?.value
+                guard !Task.isCancelled else { return false }
+                return await operation()
+            }
+            tail = next
+            active[mine] = next
+            return await withTaskCancellationHandler {
+                let ok = await next.value
+                active.removeValue(forKey: mine)
+                if generation == mine { tail = nil }
+                return ok
+            } onCancel: {
+                next.cancel()
+            }
+        }
+
+        func cancelAll() {
+            for task in active.values { task.cancel() }
+        }
+    }
+
     /// Reads what is new right now. An engine that was restored from a saved state asks the
     /// server only after a push or when the app comes to the front.
     @discardableResult
     public func pull() async -> Bool {
-        guard let engine else { return false }
+        guard let engine, trust.sealer != nil else { return false }
+        return await pullQueue.run { [weak self] in
+            guard let self else { return false }
+            return await self.performPull(for: engine)
+        }
+    }
+
+    private func performPull(for engine: CKSyncEngine) async -> Bool {
+        guard !Task.isCancelled, self.engine === engine, let sealer = trust.sealer else { return false }
+        let zone = zoneID
         do {
-            var token = try await replica.state(StateKey.token).flatMap {
-                try NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
-            }
-            var more = true
-            while more {
-                guard !Task.isCancelled, self.engine === engine else { return false }
-                let page = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
-                guard !Task.isCancelled, self.engine === engine else { return false }
-                let records = page.modificationResultsByID.values.compactMap { try? $0.get().record }
-                let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-                try await absorb(records, deleted: page.deletions.map(\.recordID), state: (StateKey.token, archived))
-                token = page.changeToken
-                more = page.moreComing
-            }
+            try await Self.pullPages(
+                in: zone, replica: replica, sealer: sealer, logger: logger,
+                isCurrent: { self.engine === engine },
+                decodeToken: { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) },
+                fetch: { token in
+                    let page = try await self.database.recordZoneChanges(inZoneWith: zone, since: token)
+                    let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+                    return ZonePage(
+                        modifications: page.modificationResultsByID.mapValues { $0.map(\.record) },
+                        deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
+                })
+            guard !Task.isCancelled, self.engine === engine else { return false }
+            try? await Self.openParked(with: sealer, in: replica, isCurrent: { self.engine === engine })
             guard !Task.isCancelled, self.engine === engine else { return false }
             if status == .problem(.offline) { retry() }
             // What is left is counted once at the start, also originals that wait and so send nothing that would count.
@@ -596,6 +648,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             guard !Task.isCancelled, self.engine === engine else { return false }
             if !isVerified { Task { await verify() } }
             checkBlobs()
+            Task { await originals.retryMissing() }
             sendLate()
             reseal()
             return true
@@ -614,6 +667,83 @@ public actor CloudLink: CKSyncEngineDelegate {
             }
             return false
         }
+    }
+
+    /// Pulls incremental or full zone changes, retrying once immediately on `.changeTokenExpired` and
+    /// reconciling missing records after a complete full fetch before committing the new token.
+    static func pullPages<Token: Sendable>(
+        in zoneID: CKRecordZone.ID,
+        replica: Replica,
+        sealer: Sealer,
+        logger: Logger,
+        now: Date = Date(),
+        isolation: isolated (any Actor)? = #isolation,
+        isCurrent: () -> Bool = { true },
+        decodeToken: (Data) -> Token?,
+        fetch: (_ token: Token?) async throws -> ZonePage
+    ) async throws {
+        var tokenData = try await replica.state(StateKey.token)
+        var retriedExpired = false
+        while true {
+            guard !Task.isCancelled, isCurrent() else { return }
+            var cursor = tokenData.flatMap(decodeToken)
+            let isFull = cursor == nil
+            // Capture already-synced names before page 1 so records confirmed concurrently are not treated as gone.
+            let expected = isFull ? try await replica.syncedRecordNames() : []
+            var seen: Set<String> = []
+            var lastToken: Data?
+            var more = true
+            do {
+                while more {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    let page = try await fetch(cursor)
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    let records = try Self.modifiedRecords(from: page.modifications)
+                    if isFull {
+                        for record in records where record.recordID.zoneID == zoneID && record.recordType == Self.recordType {
+                            seen.insert(record.recordID.recordName)
+                        }
+                    }
+                    let pageState: (key: String, value: Data)? = isFull ? nil : (StateKey.token, page.token)
+                    try await Self.absorb(
+                        records, deleted: page.deletions, in: zoneID, replica: replica, sealer: sealer,
+                        logger: logger, now: now, isolation: isolation, isCurrent: isCurrent, state: pageState)
+                    cursor = decodeToken(page.token)
+                    lastToken = page.token
+                    more = page.moreComing
+                }
+                if isFull, let lastToken {
+                    guard !Task.isCancelled, isCurrent() else { return }
+                    let missing = Array(expected.subtracting(seen))
+                    if missing.isEmpty {
+                        try await replica.setState(StateKey.token, lastToken)
+                    } else {
+                        try await replica.gone(missing, state: (StateKey.token, lastToken), now: now)
+                    }
+                }
+                return
+            } catch let error as CKError where error.code == .changeTokenExpired && !isFull && !retriedExpired {
+                guard !Task.isCancelled, isCurrent() else { return }
+                retriedExpired = true
+                tokenData = nil
+                try await replica.setState(StateKey.token, nil)
+            }
+        }
+    }
+
+    /// Extracts modified records from a page, ignoring only `.unknownItem` and throwing any other per-record error
+    /// so the change token never advances past a transient fetch failure.
+    static func modifiedRecords(from results: [CKRecord.ID: Result<CKRecord, any Error>]) throws -> [CKRecord] {
+        var records: [CKRecord] = []
+        records.reserveCapacity(results.count)
+        for result in results.values {
+            do {
+                records.append(try result.get())
+            } catch let error as CKError where error.code == .unknownItem {
+                continue
+            }
+        }
+        return records
     }
 
     /// What came from a device nearby is sent from here too, when that device has not done it
@@ -656,32 +786,69 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Only records of the zone of documents count. The other zones have their own readers.
     private func absorb(_ records: [CKRecord], deleted: [CKRecord.ID], state: (key: String, value: Data)? = nil) async throws {
         guard let engine, let sealer = trust.sealer else { return }
+        try await Self.absorb(
+            records, deleted: deleted, in: zoneID, replica: replica, sealer: sealer, logger: logger,
+            isCurrent: { self.engine === engine }, state: state)
+    }
+
+    private static func absorb(
+        _ records: [CKRecord], deleted: [CKRecord.ID], in zoneID: CKRecordZone.ID, replica: Replica, sealer: Sealer,
+        logger: Logger, now: Date = Date(), isolation: isolated (any Actor)? = #isolation, isCurrent: () -> Bool,
+        state: (key: String, value: Data)? = nil
+    ) async throws {
         let deleted = deleted.filter { $0.zoneID == zoneID }
         var incoming: [Replica.Incoming] = []
         incoming.reserveCapacity(records.count)
         for record in records where record.recordID.zoneID == zoneID && record.recordType == Self.recordType {
-            guard let body = record["body"] as? Data else { continue }
+            guard let body = record["body"] as? Data else {
+                logger.error("A record had no body")
+                continue
+            }
             let name = record.recordID.recordName
+            let opened: (DocumentKey, Document)
             do {
-                let (key, document) = try SealedDocument.open(body, as: name, with: sealer)
-                incoming.append(.init(name: name, key: key, document: document, base: record.systemFields, isOutdated: sealer.isOutdated(body)))
+                opened = try SealedDocument.open(body, as: name, with: sealer)
             } catch SealError.unknownKey, SealError.unknownVersion, SealError.unknownSuite, SealError.refusedSuite, WireError.unsupported {
+                guard isCurrent() else { return }
                 try await replica.park(name, body: body, base: record.systemFields)
+                continue
             } catch {
                 logger.error("A record could not be opened: \(String(describing: error), privacy: .public)")
+                continue
             }
+            let (key, document) = opened
+            guard Replica.isAcceptable(document, now: now) else {
+                logger.error("A record with a far-future timestamp was parked")
+                guard isCurrent() else { return }
+                try await replica.park(name, body: body, base: record.systemFields)
+                continue
+            }
+            incoming.append(.init(name: name, key: key, document: document, base: record.systemFields, isOutdated: sealer.isOutdated(body)))
         }
-        guard self.engine === engine else { return }
-        try await replica.merge(incoming, state: deleted.isEmpty ? state : nil)
-        guard self.engine === engine else { return }
-        if !deleted.isEmpty { try await replica.gone(deleted.map(\.recordName), state: state) }
+        guard isCurrent() else { return }
+        try await replica.merge(incoming, state: deleted.isEmpty ? state : nil, now: now)
+        guard isCurrent() else { return }
+        if !deleted.isEmpty { try await replica.gone(deleted.map(\.recordName), state: state, now: now) }
     }
 
     private func openParked(with sealer: Sealer) async throws {
-        for item in try await replica.parked() {
-            guard let (key, document) = try? SealedDocument.open(item.body, as: item.name, with: sealer) else { continue }
-            try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)])
-            try await replica.unpark(item.name)
+        try await Self.openParked(with: sealer, in: replica)
+    }
+
+    static func openParked(
+        with sealer: Sealer, in replica: Replica, now: Date = Date(),
+        isolation: isolated (any Actor)? = #isolation, isCurrent: () -> Bool = { true }
+    ) async throws {
+        let items = try await replica.parked()
+        for item in items {
+            guard !Task.isCancelled, isCurrent() else { return }
+            guard let (key, document) = try? SealedDocument.open(item.body, as: item.name, with: sealer),
+                Replica.isAcceptable(document, now: now)
+            else { continue }
+            guard !Task.isCancelled, isCurrent() else { return }
+            try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)], now: now)
+            guard !Task.isCancelled, isCurrent() else { return }
+            try await replica.unpark(item.name, ifBodyEquals: item.body)
         }
     }
 
@@ -707,6 +874,11 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Whether parts of originals over 100 MB may be sent. Not in Low Data Mode, so they wait for another network.
     public func setLargeDataAllowed(_ isAllowed: Bool) async {
         await originals.setLargeDataAllowed(isAllowed)
+    }
+
+    /// Tells iCloud sync that the original of clip `id` is now on this device so a deferred upload can resume.
+    public func originalAvailable(_ id: String) async {
+        await originals.originalAvailable(id)
     }
 
     private func moveBlobs() {
@@ -836,12 +1008,17 @@ public actor CloudLink: CKSyncEngineDelegate {
         try await queueUnsent()
     }
 
-    /// Returns false when the record was written by a newer Deck and has to stay as it is.
+    /// Returns false when the record was written by a newer Deck or carries a far-future timestamp and has to stay as it is.
     private func resolve(_ flight: Replica.Outgoing, with server: CKRecord) async throws -> Bool {
         guard let sealer = trust.sealer else { return false }
         do {
             guard let body = server["body"] as? Data else { throw SealError.malformed }
             let (key, document) = try SealedDocument.open(body, as: flight.name, with: sealer)
+            guard Replica.isAcceptable(document) else {
+                logger.error("A record with a far-future timestamp was parked")
+                try await replica.park(flight.name, body: body, base: server.systemFields)
+                return false
+            }
             try await replica.resolve(flight, with: .init(name: flight.name, key: key, document: document, base: server.systemFields))
         } catch SealError.unknownVersion, SealError.unknownSuite, WireError.unsupported {
             return false
@@ -894,17 +1071,69 @@ public actor CloudLink: CKSyncEngineDelegate {
     // MARK: Upkeep
 
     /// Removes tombstones that all devices have had time to see. Once a day is enough.
-    public func prune(now: Date = Date()) async {
-        guard let names = try? await replica.expiredTombstones(before: now.addingTimeInterval(-Replica.tombstoneLifetime), limit: 200),
-            !names.isEmpty
-        else { return }
+    /// Verifies the account/key and pulls fresh server state first so pruning obeys `Replica.tla`.
+    @discardableResult
+    public func prune(now: Date = Date()) async -> Bool {
+        guard let engine, await verified(), await pull(), !Task.isCancelled, self.engine === engine, isVerified else { return false }
+        let zone = zoneID
+        let database = self.database
         do {
-            let (_, results) = try await database.modifyRecords(saving: [], deleting: names.map(recordID))
-            let deleted = results.filter { (try? $0.value.get()) != nil }.map(\.key.recordName)
-            try await replica.gone(deleted, now: now)
+            try await Self.prune(
+                replica: replica,
+                inFlight: { Set(self.flights.keys) },
+                isCurrent: { !Task.isCancelled && self.engine === engine && self.isVerified },
+                now: now,
+                delete: { names in
+                    let ids = names.map { CKRecord.ID(recordName: $0, zoneID: zone) }
+                    let (_, results) = try await database.modifyRecords(saving: [], deleting: ids, atomically: false)
+                    return Dictionary(uniqueKeysWithValues: results.map { ($0.key.recordName, $0.value) })
+                })
+            return !Task.isCancelled && self.engine === engine && isVerified
         } catch {
-            fail(error)
+            if !Task.isCancelled, self.engine === engine { fail(error) }
+            return false
         }
+    }
+
+    static func prune(
+        replica: Replica,
+        inFlight: () -> Set<String>,
+        isCurrent: () -> Bool = { true },
+        now: Date = Date(),
+        isolation: isolated (any Actor)? = #isolation,
+        delete: ([String]) async throws -> [String: Result<Void, any Error>]
+    ) async throws {
+        let candidates = try await replica.expiredTombstones(
+            before: now.addingTimeInterval(-Replica.tombstoneLifetime), limit: 200)
+        guard isCurrent() else { return }
+        let pending = inFlight()
+        let names = candidates.filter { !pending.contains($0) }
+        guard !names.isEmpty else { return }
+        let results: [String: Result<Void, any Error>]
+        do {
+            results = try await delete(names)
+        } catch let error as CKError where error.code == .zoneNotFound {
+            return
+        }
+        var deleted: [String] = []
+        var firstFailure: (any Error)?
+        for name in names {
+            guard let result = results[name] else {
+                if firstFailure == nil { firstFailure = CKError(.internalError) }
+                continue
+            }
+            do {
+                try result.get()
+                deleted.append(name)
+            } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
+                deleted.append(name)
+            } catch {
+                if firstFailure == nil { firstFailure = error }
+            }
+        }
+        guard isCurrent() else { return }
+        if !deleted.isEmpty { try await replica.gone(deleted, now: now) }
+        if let firstFailure { throw firstFailure }
     }
 
     private func fail(_ error: any Error) {

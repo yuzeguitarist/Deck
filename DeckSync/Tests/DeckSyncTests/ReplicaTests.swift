@@ -399,4 +399,98 @@ struct ReplicaTests {
         try await bring(Clip(id: "picture", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()))
         #expect(try await mac.hasLateBlobs())
     }
+
+    /// A remote device whose clock is far in the future cannot overwrite clips, poison the local persistent
+    /// hybrid clock, or create tombstones that never expire.
+    @Test func farFutureRemoteDocumentsAreIgnoredAndCannotPoisonTheClock() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let year2100 = Date(timeIntervalSince1970: 4_102_444_800)
+        let sealer = Sealer(key: VaultKey())
+        let (healthy, broken) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await healthy.adopt(sealer)
+        let key = DocumentKey(.clip, "important")
+        let token = Data("tok-1".utf8)
+
+        // Healthy device writes valid content at real time.
+        try await healthy.edit(at: now) { try $0.set(key, Document.content, to: Data("real".utf8), again: true) }
+        let beforeClock = try #require(try await healthy.document(key)?.newest)
+
+        // Broken-clock device writes and deletes in year 2100.
+        try await broken.edit(at: year2100) { try $0.set(key, Document.content, to: Data("future".utf8), again: true) }
+        let futureWrite = try #require(try await broken.document(key))
+        try await broken.edit(at: year2100.addingTimeInterval(10)) { try $0.delete(key) }
+        let futureDelete = try #require(try await broken.document(key))
+
+        // Nearby `receive` ignores both and keeps healthy content & clock intact.
+        #expect(try await healthy.receive([(key, futureWrite)], now: now).isEmpty)
+        #expect(try await healthy.receive([(key, futureDelete)], now: now).isEmpty)
+        #expect(try await healthy.document(key)?[Document.content] == Data("real".utf8))
+
+        // Cloud `merge` ignores both while still committing the sync state (change token) so pull progresses.
+        let merged = try await healthy.merge(
+            [.init(name: sealer.name(of: key), key: key, document: futureDelete, base: Data([9]))],
+            state: ("cloud.token", token), now: now)
+        #expect(merged.isEmpty)
+        #expect(try await healthy.state("cloud.token") == token)
+        #expect(try await healthy.document(key)?[Document.content] == Data("real".utf8))
+
+        // Subsequent local edit uses real time rather than year 2100.
+        try await healthy.edit(at: now.addingTimeInterval(5)) { try $0.set(key, Clip.Field.title, to: Data("renamed".utf8)) }
+        let afterClock = try #require(try await healthy.document(key)?.newest)
+        #expect(afterClock > beforeClock)
+        #expect(afterClock.milliseconds < UInt64(now.addingTimeInterval(60).timeIntervalSince1970 * 1000))
+
+        // A slight skew within tolerance (+1 hour) is still accepted and observed.
+        let slightlyAhead = try Replica(path: ":memory:", device: 3)
+        let aheadTime = now.addingTimeInterval(3600)
+        try await slightlyAhead.edit(at: aheadTime) { try $0.set(key, Clip.Field.title, to: Data("ahead".utf8)) }
+        let aheadDoc = try #require(try await slightlyAhead.document(key))
+        #expect(try await !healthy.receive([(key, aheadDoc)], now: now).isEmpty)
+        #expect(try await healthy.document(key)?[Clip.Field.title] == Data("ahead".utf8))
+    }
+
+    /// When a nearby page contains a document rejected for clock drift, `seen.<peer>` must not advance past it
+    /// so correcting the local clock and reconnecting recovers the missed update.
+    @Test func nearbyCheckpointDoesNotAdvancePastClockRejectedDocuments() async throws {
+        let laggingNow = Date(timeIntervalSince1970: 1_760_000_000)
+        let realNow = laggingNow.addingTimeInterval(48 * 3600)
+        let (lagging, peer) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        let key = DocumentKey(.clip, "missed-until-ntp")
+        try await peer.edit(at: realNow) { try $0.set(key, Document.content, to: Data("hello".utf8), again: true) }
+        let doc = try #require(try await peer.document(key))
+        let place = try #require(try await peer.place(upTo: peer.lastSequence()))
+
+        // While clock is 48h behind, the doc is rejected and the peer checkpoint does NOT advance.
+        let rejected = try await lagging.receive([(key, doc)], upTo: ("peer", place), now: laggingNow)
+        #expect(rejected.changes.isEmpty)
+        #expect(try await lagging.seen("peer") == nil)
+        #expect(try await lagging.document(key) == nil)
+
+        // After the clock is corrected, replaying the same page applies the clip and advances the checkpoint.
+        let accepted = try await lagging.receive([(key, doc)], upTo: ("peer", place), now: realNow)
+        #expect(!accepted.changes.isEmpty)
+        #expect(try await lagging.seen("peer") == place)
+        #expect(try await lagging.document(key)?[Document.content] == Data("hello".utf8))
+
+        // Split pages / backlog catch-up: rejecting a future doc in chunk 1 (place == nil) must latch on `Exchange`
+        // so a trailing empty `place` confirmation or later acceptable chunk does not advance `seen.<peer>`.
+        let lagging2 = try Replica(path: ":memory:", device: 3)
+        let (pipeA, _) = Pipe.pair(.network)
+        let connection = NearbyConnection(pipeA, profile: .quick)
+        let exchange = Exchange(lagging2, with: "peer", over: connection, original: { _ in nil })
+        _ = try await exchange.missing([Replica.digest(key, doc)])
+        _ = try await exchange.receive([(key, doc)], place: nil, now: laggingNow)
+        _ = try await exchange.receive([], place: place, now: laggingNow)
+        #expect(try await lagging2.seen("peer") == nil)
+        #expect(try await lagging2.document(key) == nil)
+        // Rejected digest was not cached as known, so an offer on the same connection still asks for it.
+        #expect(try await exchange.missing([Replica.digest(key, doc)]) == Data([1]))
+
+        // Reconnecting with a corrected clock applies the document and advances `seen.<peer>`.
+        let exchange2 = Exchange(lagging2, with: "peer", over: connection, original: { _ in nil })
+        _ = try await exchange2.receive([(key, doc)], place: nil, now: realNow)
+        _ = try await exchange2.receive([], place: place, now: realNow)
+        #expect(try await lagging2.seen("peer") == place)
+        #expect(try await lagging2.document(key)?[Document.content] == Data("hello".utf8))
+    }
 }

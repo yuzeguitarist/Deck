@@ -23,7 +23,17 @@ public enum SealError: Error, Equatable {
 /// reader knows what it needs. Then come a random nonce and the encrypted content. All of that and
 /// the name are authenticated.
 public struct Sealer: Sendable {
-    public enum Purpose: String, Sendable { case records, blobs, relay }
+    public enum Purpose: String, Sendable {
+        case records, blobs, relay
+
+        /// Hard cap on unpacked plaintext bytes per purpose.
+        var maxPlaintextLength: Int {
+            switch self {
+            case .records, .relay: 4 * 1024 * 1024
+            case .blobs: Clip.Blob.partSizes.upperBound
+            }
+        }
+    }
 
     private static let version: UInt8 = 2
     private static let keyIDLength = 32
@@ -108,7 +118,7 @@ public struct Sealer: Sendable {
         guard let packed = try? suite.cipher.openSlice(
                 body[nonceEnd..<body.endIndex], recordKey(purpose, suite, name),
                 nonce: body[body.startIndex..<nonceEnd], authenticating: aad),
-              let plain = Padding.unpack(packed)
+              let plain = Padding.unpack(packed, maxLength: purpose.maxPlaintextLength)
         else { throw .rejected }
         return plain
     }

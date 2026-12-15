@@ -101,9 +101,9 @@ public actor CloudRelay: RelayChannel {
             var more = true
             while more {
                 let page = try await database.recordZoneChanges(inZoneWith: zoneID, since: token)
+                let records = try CloudLink.modifiedRecords(from: page.modificationResultsByID.mapValues { $0.map(\.record) })
                 token = page.changeToken
                 more = page.moreComing
-                let records = page.modificationResultsByID.values.compactMap { try? $0.get().record }
                 for message in records.compactMap(open).sorted(by: { $0.sent < $1.sent }) where filter.isNew(message) {
                     await receive(message)
                 }

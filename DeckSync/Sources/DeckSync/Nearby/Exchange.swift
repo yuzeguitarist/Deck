@@ -247,6 +247,8 @@ actor Exchange {
     // MARK: Receiving documents
 
     private var known: Set<UInt64>?
+    /// Latched once any document on this connection is rejected for clock drift so later messages never advance `seen`.
+    private var hasRejectedFuture = false
 
     /// Answers an offer.
     func missing(_ digests: [UInt64]) async throws -> Data {
@@ -257,10 +259,16 @@ actor Exchange {
     }
 
     /// Returns whether something changed.
-    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?) async throws -> Bool {
-        let result = try await replica.receive(documents, upTo: place.map { (device, $0) })
+    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date()) async throws -> Bool {
+        if documents.contains(where: { !Replica.isAcceptable($0.1, now: now) }) { hasRejectedFuture = true }
+        let upTo = hasRejectedFuture ? nil : place.map { (device, $0) }
+        let result = try await replica.receive(documents, upTo: upTo, now: now)
         heard.formUnion(result.heard)
-        if known != nil { for (key, document) in documents { known?.insert(Replica.digest(key, document)) } }
+        if known != nil {
+            for (key, document) in documents where Replica.isAcceptable(document, now: now) {
+                known?.insert(Replica.digest(key, document))
+            }
+        }
         return !result.changes.isEmpty || !result.heard.isEmpty
     }
 
@@ -277,6 +285,7 @@ actor Exchange {
         let file: URL
         var length: Int
         let size: Int
+        let digest: Data?
         let continuation: CheckedContinuation<Bool, Never>
         let progress: @Sendable (Int) -> Void
         /// When it was asked for, or when a part of it came last.
@@ -287,33 +296,57 @@ actor Exchange {
 
     private var requests: [(number: UInt64, blob: Replica.Blob, offset: Int)] = []
     private var delivery: Delivery?
+    /// Request number currently verifying its original off-actor so `drop(_:)` can cancel starting it.
+    private var preparing: UInt64?
     private var wasPart = false
     private var downloads: [UInt64: Download] = [:]
     private var downloadCount: UInt64 = 0
     /// When a part of any download came last.
     private var lastPart = ContinuousClock.now
     private var isOver = false
+    /// File stamps already verified against their clip's digest during this connection.
+    private var verifiedSources: [Replica.Blob: Original.FileStamp] = [:]
 
     /// Asks the other device for the large data of a clip and appends it to `file`, from what the file has. The file
     /// keeps what came when the connection ends, and the next request goes on from there.
     ///
     /// - Parameters:
     ///   - size: What the clip says about it. Anything else is not taken.
+    ///   - digest: Optional whole-content SHA-256 to verify once the file is complete.
     ///   - progress: Bytes that are in the file.
     /// - Returns: Whether the file is complete. Not when the other device does not have the data, when that is too
     ///   much for this way, or when the connection ends.
-    func ask(for blob: Replica.Blob, size: Int, into file: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }) async -> Bool {
-        guard !isOver, size > 0, size <= limits.blob, let (handle, length) = try? Self.open(file, size: size) else { return false }
-        guard length < size else {
-            try? handle.close()
-            return true
+    func ask(
+        for blob: Replica.Blob, size: Int, digest: Data? = nil, into file: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
+    ) async -> Bool {
+        guard !isOver, size > 0, size <= limits.blob, let (openedHandle, openedLength) = try? Self.open(file, size: size) else { return false }
+        var handle = openedHandle
+        var length = openedLength
+        if length == size {
+            if let digest {
+                try? handle.close()
+                let verified = await Original.verifyDigest(ofFile: file, size: size, expected: digest)
+                if verified == true { return true }
+                guard verified == false else { return false }
+                // Pre-existing file of matching length is corrupt; remove and re-fetch from byte 0.
+                try? FileManager.default.removeItem(at: file)
+                guard !isOver, !Task.isCancelled, let (freshHandle, freshLength) = try? Self.open(file, size: size), freshLength == 0 else {
+                    return false
+                }
+                handle = freshHandle
+                length = 0
+            } else {
+                try? handle.close()
+                return true
+            }
         }
         progress(length)
         downloadCount += 1
         let number = downloadCount
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                downloads[number] = Download(handle: handle, file: file, length: length, size: size, continuation: continuation, progress: progress)
+                downloads[number] = Download(
+                    handle: handle, file: file, length: length, size: size, digest: digest, continuation: continuation, progress: progress)
                 Task {
                     do { try await connection.post(.askForBlob(number: number, blob, from: length)) } catch { finish(number, false) }
                     while let mine = downloads[number]?.lastPart {
@@ -374,7 +407,23 @@ actor Exchange {
         download.lastPart = .now
         downloads[number] = download
         download.progress(download.length)
-        if download.length == download.size { finish(number, true) }
+        if download.length == download.size {
+            if let expected = download.digest {
+                guard let finished = downloads.removeValue(forKey: number) else { return }
+                try? finished.handle.synchronize()
+                try? finished.handle.close()
+                let file = finished.file
+                let size = finished.size
+                let continuation = finished.continuation
+                Task {
+                    let verified = await Original.verifyDigest(ofFile: file, size: size, expected: expected)
+                    if verified == false { try? FileManager.default.removeItem(at: file) }
+                    continuation.resume(returning: verified == true)
+                }
+                return
+            }
+            finish(number, true)
+        }
     }
 
     /// The other device asks, from `offset` on.
@@ -386,18 +435,19 @@ actor Exchange {
     func drop(_ number: UInt64) {
         requests.removeAll { $0.number == number }
         if delivery?.number == number { delivery = nil }
+        if preparing == number { preparing = nil }
     }
 
     /// One slice at a time is in memory.
     private func nextPart() async -> NearbyMessage? {
-        if delivery == nil, !requests.isEmpty {
+        while delivery == nil, !requests.isEmpty {
+            guard !isOver else { return nil }
             let request = requests.removeFirst()
-            var reader: OriginalReader?
-            if let size = try? await replica.size(of: request.blob), size <= limits.blob, let original = try? await original(request.blob.id),
-                let opened = try? OriginalReader(original), opened.size == size
-            {
-                reader = opened
-            }
+            preparing = request.number
+            let reader = await openVerifiedReader(for: request.blob)
+            let stillWanted = preparing == request.number && !isOver
+            if preparing == request.number { preparing = nil }
+            guard stillWanted else { continue }
             guard let reader, (0..<reader.size).contains(request.offset) else { return .blob(number: request.number, Data()) }
             delivery = Delivery(number: request.number, reader: reader, offset: request.offset)
         }
@@ -411,6 +461,36 @@ actor Exchange {
         current.offset = end
         delivery = end == current.reader.size ? nil : current
         return .blob(number: current.number, part)
+    }
+
+    private func openVerifiedReader(for blob: Replica.Blob) async -> OriginalReader? {
+        guard let layout = try? await replica.layout(of: blob), layout.size <= limits.blob,
+            let original = try? await original(blob.id)
+        else { return nil }
+        enum Check { case ready(OriginalReader), wrongSize, needsHash }
+        let check: Check = {
+            guard let opened = try? OriginalReader(original), opened.size == layout.size else { return .wrongSize }
+            guard layout.digest != nil else { return .ready(opened) }
+            if let stamp = opened.fileStamp, verifiedSources[blob] == stamp { return .ready(opened) }
+            return .needsHash
+        }()
+        switch check {
+        case .ready(let reader): return reader
+        case .wrongSize: return nil
+        case .needsHash: break
+        }
+        guard let expected = layout.digest else { return nil }
+        guard case .matched(let stamp) = try? await Original.verifyDigest(of: original, expectedSize: layout.size, expected: expected),
+            let reopened = try? OriginalReader(original), reopened.size == layout.size, reopened.fileStamp == stamp
+        else {
+            verifiedSources.removeValue(forKey: blob)
+            return nil
+        }
+        if let stamp {
+            if verifiedSources.count >= 64 { verifiedSources.removeAll(keepingCapacity: true) }
+            verifiedSources[blob] = stamp
+        }
+        return reopened
     }
 
     // MARK: Both
@@ -432,6 +512,7 @@ actor Exchange {
         halt()
         for number in Array(downloads.keys) { finish(number, false) }
         delivery = nil
+        preparing = nil
     }
 }
 
