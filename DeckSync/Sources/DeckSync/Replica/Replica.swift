@@ -363,6 +363,7 @@ public actor Replica {
                 try write(
                     item.key, merged, isNews: merged != entry?.document, unsent: merged != item.document ? .now : item.isOutdated ? .whenever : nil,
                     copied: merged != item.document && entry?.copied == true, name: item.name, base: .some(item.base))
+                try database.run("DELETE FROM sync_parked WHERE name = ?", item.name)
                 try clearBlob(item.key, of: entry?.document, replacedIn: merged)
                 try clearBlob(item.key, of: item.document, replacedIn: merged, always: true)
                 if merged != entry?.document {
@@ -396,8 +397,12 @@ public actor Replica {
         let horizon = Self.horizon(now)
         var heard: [Int] = []
         let changes = try commit(origin: .sync) { changes in
+            var anyRejected = false
             for (key, document) in documents {
-                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds) else { continue }
+                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds) else {
+                    anyRejected = true
+                    continue
+                }
                 let entry = try stored(key)
                 let known = try known(key, entry) ?? Document()
                 let merged = known.joined(with: document)
@@ -414,7 +419,7 @@ public actor Replica {
                 }
                 if merged == document { heard.append(try lastSequence()) }
             }
-            if let upTo { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
+            if let upTo, !anyRejected { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
         }
         return (changes, heard)
     }
@@ -466,10 +471,15 @@ public actor Replica {
     }
 
     /// Records of deleted documents that every device has had time to see.
+    /// Excludes any record with a newer unreadable or future-dated server version parked in `sync_parked`.
     public func expiredTombstones(before date: Date, limit: Int) throws -> [String] {
         let horizon = Self.milliseconds(date)
         let expired = try database.query(
-            "SELECT name, body FROM sync_documents WHERE alive = 0 AND unsent = 0 AND base IS NOT NULL AND name IS NOT NULL"
+            """
+            SELECT name, body FROM sync_documents
+            WHERE alive = 0 AND unsent = 0 AND base IS NOT NULL AND name IS NOT NULL
+              AND name NOT IN (SELECT name FROM sync_parked)
+            """
         ) { row -> String? in
             let document = try decode(row.data(1))
             return !document.isAlive && document.newest.milliseconds < horizon ? row.string(0) : nil

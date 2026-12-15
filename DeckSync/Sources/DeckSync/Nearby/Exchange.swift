@@ -247,6 +247,8 @@ actor Exchange {
     // MARK: Receiving documents
 
     private var known: Set<UInt64>?
+    /// Latched once any document on this connection is rejected for clock drift so later messages never advance `seen`.
+    private var hasRejectedFuture = false
 
     /// Answers an offer.
     func missing(_ digests: [UInt64]) async throws -> Data {
@@ -257,10 +259,16 @@ actor Exchange {
     }
 
     /// Returns whether something changed.
-    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?) async throws -> Bool {
-        let result = try await replica.receive(documents, upTo: place.map { (device, $0) })
+    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date()) async throws -> Bool {
+        if documents.contains(where: { !Replica.isAcceptable($0.1, now: now) }) { hasRejectedFuture = true }
+        let upTo = hasRejectedFuture ? nil : place.map { (device, $0) }
+        let result = try await replica.receive(documents, upTo: upTo, now: now)
         heard.formUnion(result.heard)
-        if known != nil { for (key, document) in documents { known?.insert(Replica.digest(key, document)) } }
+        if known != nil {
+            for (key, document) in documents where Replica.isAcceptable(document, now: now) {
+                known?.insert(Replica.digest(key, document))
+            }
+        }
         return !result.changes.isEmpty || !result.heard.isEmpty
     }
 

@@ -318,4 +318,69 @@ struct CloudLinkPullPruneTests {
         #expect(await log.events == ["p1-expired", "p1-full", "p2-tok-1"])
         #expect(try await replica.state(CloudLink.StateKey.token) == Data("tok-2".utf8))
     }
+
+    /// A revived record that looks >24h in the future on a behind-clock device is parked instead of dropped,
+    /// excluded from `prune()` so the live iCloud record is never deleted, and replayed once the clock catches up.
+    @Test func futureRevivedRecordIsParkedNeverPrunedAndRecoversAfterClockCatchUp() async throws {
+        let sealer = Sealer(key: VaultKey())
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.adopt(sealer)
+
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let expiredDate = now.addingTimeInterval(-120 * 86_400)
+        let key = DocumentKey(.clip, "revived")
+        try await replica.edit(at: expiredDate) { editor in
+            try editor.set(key, Document.content, to: Data("old".utf8), again: true)
+            try editor.delete(key)
+        }
+        let name = sealer.name(of: key)
+        try await replica.confirm(try #require(try await replica.outgoing(name)), base: Data([1]))
+
+        // Another device (48 hours ahead of this device's lagging clock) revives the same clip.
+        let realNow = now.addingTimeInterval(48 * 3600)
+        let other = try Replica(path: ":memory:", device: 2)
+        try await other.edit(at: realNow) { try $0.set(key, Document.content, to: Data("revived".utf8), again: true) }
+        let revivedDoc = try #require(try await other.document(key))
+        let revivedRecord = try record(for: key, document: revivedDoc, sealer: sealer)
+
+        try await CloudLink.pullPages(
+            in: zoneID, replica: replica, sealer: sealer, logger: logger, now: now,
+            decodeToken: { $0 },
+            fetch: { _ in
+                CloudLink.ZonePage(
+                    modifications: [revivedRecord.recordID: .success(revivedRecord)],
+                    deletions: [], token: Data("tok-revived".utf8), moreComing: false)
+            })
+
+        // Record is parked rather than applied; local tombstone stays, and token advances.
+        #expect(try await replica.parked().map(\.name) == [name])
+        #expect(try await replica.document(key)?.isAlive == false)
+        #expect(try await replica.state(CloudLink.StateKey.token) == Data("tok-revived".utf8))
+
+        // Prune must NOT delete the live iCloud record while a parked server version exists.
+        var deleteCalled = false
+        try await CloudLink.prune(
+            replica: replica, inFlight: { [] }, now: now,
+            delete: { _ in
+                deleteCalled = true
+                return [:]
+            })
+        #expect(!deleteCalled)
+
+        // Once this device's clock catches up, `openParked` replays and unparks the revived clip.
+        try await CloudLink.openParked(with: sealer, in: replica, now: realNow)
+        #expect(try await replica.parked().isEmpty)
+        #expect(try await replica.document(key)?.isAlive == true)
+        #expect(try await replica.document(key)?[Document.content] == Data("revived".utf8))
+
+        // If `isCurrent()` turns false before merging a parked record (e.g. after key rotation), `openParked` aborts.
+        let key2 = DocumentKey(.clip, "stale-parked")
+        let doc2 = try await makeDocument(text: "stale", at: realNow, device: 2)
+        let name2 = sealer.name(of: key2)
+        let body2 = try SealedDocument.seal(key2, doc2, as: name2, with: sealer)
+        try await replica.park(name2, body: body2, base: Data([2]))
+        try await CloudLink.openParked(with: sealer, in: replica, now: realNow, isCurrent: { false })
+        #expect(try await replica.parked().map(\.name) == [name2])
+        #expect(try await replica.document(key2) == nil)
+    }
 }

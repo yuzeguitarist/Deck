@@ -640,6 +640,8 @@ public actor CloudLink: CKSyncEngineDelegate {
                         deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
                 })
             guard !Task.isCancelled, self.engine === engine else { return false }
+            try? await Self.openParked(with: sealer, in: replica, isCurrent: { self.engine === engine })
+            guard !Task.isCancelled, self.engine === engine else { return false }
             if status == .problem(.offline) { retry() }
             // What is left is counted once at the start, also originals that wait and so send nothing that would count.
             if status == .problem(.offline) || status == .starting || blobBytes == nil { await countMoving() }
@@ -805,8 +807,15 @@ public actor CloudLink: CKSyncEngineDelegate {
             let name = record.recordID.recordName
             do {
                 let (key, document) = try SealedDocument.open(body, as: name, with: sealer)
+                guard Replica.isAcceptable(document, now: now) else {
+                    logger.error("A record with a far-future timestamp was parked")
+                    guard isCurrent() else { return }
+                    try await replica.park(name, body: body, base: record.systemFields)
+                    continue
+                }
                 incoming.append(.init(name: name, key: key, document: document, base: record.systemFields, isOutdated: sealer.isOutdated(body)))
             } catch SealError.unknownKey, SealError.unknownVersion, SealError.unknownSuite, SealError.refusedSuite, WireError.unsupported {
+                guard isCurrent() else { return }
                 try await replica.park(name, body: body, base: record.systemFields)
             } catch {
                 logger.error("A record could not be opened: \(String(describing: error), privacy: .public)")
@@ -819,10 +828,22 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func openParked(with sealer: Sealer) async throws {
-        for item in try await replica.parked() {
-            guard let (key, document) = try? SealedDocument.open(item.body, as: item.name, with: sealer) else { continue }
-            try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)])
-            try await replica.unpark(item.name)
+        try await Self.openParked(with: sealer, in: replica)
+    }
+
+    static func openParked(
+        with sealer: Sealer, in replica: Replica, now: Date = Date(),
+        isolation: isolated (any Actor)? = #isolation, isCurrent: () -> Bool = { true }
+    ) async throws {
+        let items = try await replica.parked()
+        for item in items {
+            guard !Task.isCancelled, isCurrent() else { return }
+            guard let (key, document) = try? SealedDocument.open(item.body, as: item.name, with: sealer),
+                Replica.isAcceptable(document, now: now)
+            else { continue }
+            guard !Task.isCancelled, isCurrent() else { return }
+            // `Replica.merge` deletes the matching `sync_parked` row atomically in the same transaction.
+            try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)], now: now)
         }
     }
 
@@ -989,7 +1010,8 @@ public actor CloudLink: CKSyncEngineDelegate {
             guard let body = server["body"] as? Data else { throw SealError.malformed }
             let (key, document) = try SealedDocument.open(body, as: flight.name, with: sealer)
             guard Replica.isAcceptable(document) else {
-                logger.error("A record with a far-future timestamp was ignored")
+                logger.error("A record with a far-future timestamp was parked")
+                try await replica.park(flight.name, body: body, base: server.systemFields)
                 return false
             }
             try await replica.resolve(flight, with: .init(name: flight.name, key: key, document: document, base: server.systemFields))
