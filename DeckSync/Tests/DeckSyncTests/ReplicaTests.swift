@@ -399,4 +399,53 @@ struct ReplicaTests {
         try await bring(Clip(id: "picture", content: .init(kind: .image, type: "", text: "", blob: .init(size: 1)), used: Date()))
         #expect(try await mac.hasLateBlobs())
     }
+
+    /// A remote device whose clock is far in the future cannot overwrite clips, poison the local persistent
+    /// hybrid clock, or create tombstones that never expire.
+    @Test func farFutureRemoteDocumentsAreIgnoredAndCannotPoisonTheClock() async throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let year2100 = Date(timeIntervalSince1970: 4_102_444_800)
+        let sealer = Sealer(key: VaultKey())
+        let (healthy, broken) = (try Replica(path: ":memory:", device: 1), try Replica(path: ":memory:", device: 2))
+        try await healthy.adopt(sealer)
+        let key = DocumentKey(.clip, "important")
+        let token = Data("tok-1".utf8)
+
+        // Healthy device writes valid content at real time.
+        try await healthy.edit(at: now) { try $0.set(key, Document.content, to: Data("real".utf8), again: true) }
+        let beforeClock = try #require(try await healthy.document(key)?.newest)
+
+        // Broken-clock device writes and deletes in year 2100.
+        try await broken.edit(at: year2100) { try $0.set(key, Document.content, to: Data("future".utf8), again: true) }
+        let futureWrite = try #require(try await broken.document(key))
+        try await broken.edit(at: year2100.addingTimeInterval(10)) { try $0.delete(key) }
+        let futureDelete = try #require(try await broken.document(key))
+
+        // Nearby `receive` ignores both and keeps healthy content & clock intact.
+        #expect(try await healthy.receive([(key, futureWrite)], now: now).isEmpty)
+        #expect(try await healthy.receive([(key, futureDelete)], now: now).isEmpty)
+        #expect(try await healthy.document(key)?[Document.content] == Data("real".utf8))
+
+        // Cloud `merge` ignores both while still committing the sync state (change token) so pull progresses.
+        let merged = try await healthy.merge(
+            [.init(name: sealer.name(of: key), key: key, document: futureDelete, base: Data([9]))],
+            state: ("cloud.token", token), now: now)
+        #expect(merged.isEmpty)
+        #expect(try await healthy.state("cloud.token") == token)
+        #expect(try await healthy.document(key)?[Document.content] == Data("real".utf8))
+
+        // Subsequent local edit uses real time rather than year 2100.
+        try await healthy.edit(at: now.addingTimeInterval(5)) { try $0.set(key, Clip.Field.title, to: Data("renamed".utf8)) }
+        let afterClock = try #require(try await healthy.document(key)?.newest)
+        #expect(afterClock > beforeClock)
+        #expect(afterClock.milliseconds < UInt64(now.addingTimeInterval(60).timeIntervalSince1970 * 1000))
+
+        // A slight skew within tolerance (+1 hour) is still accepted and observed.
+        let slightlyAhead = try Replica(path: ":memory:", device: 3)
+        let aheadTime = now.addingTimeInterval(3600)
+        try await slightlyAhead.edit(at: aheadTime) { try $0.set(key, Clip.Field.title, to: Data("ahead".utf8)) }
+        let aheadDoc = try #require(try await slightlyAhead.document(key))
+        #expect(try await !healthy.receive([(key, aheadDoc)], now: now).isEmpty)
+        #expect(try await healthy.document(key)?[Clip.Field.title] == Data("ahead".utf8))
+    }
 }

@@ -568,4 +568,145 @@ struct CloudOriginalsTests {
         #expect(status(moving: 9000, originalsFull: true) == .problem(.waitingForRoom))
         #expect(status(documents: 3, documentsFull: true, originalsFull: true) == .problem(.storageFull))
     }
+
+    /// A clip received nearby before its original arrives locally must not be permanently marked sent when
+    /// `check()` discovers iCloud lacks its parts. Once the original arrives locally, it uploads cleanly.
+    @Test func aMissingSourceDefersWithoutMarkingSentAndUploadsOnceAvailable() async throws {
+        let data = Self.bytes(2600, seed: 21)
+        let digest = try Original.data(data).digest()
+        actor LocalBox {
+            var files: [String: Data] = [:]
+            func get(_ id: String) -> Original? { files[id].map(Original.data) }
+            func put(_ id: String, _ data: Data) { files[id] = data }
+        }
+        let local = LocalBox()
+        let replica = try Replica(path: ":memory:", device: 2)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let store = MemoryBlobStore()
+        let partials = Partials(folder: FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: partials.folder) }
+        let originals = CloudOriginals(
+            replica: replica, original: { await local.get($0) }, partials: partials,
+            stores: { _ in store }, sealer: { sealer }, verified: { true }, oldKeys: { [] }, patience: .milliseconds(10))
+        await originals.setNetwork(.standard)
+
+        // Device 1 (nearby-only, no iCloud) created the clip and sent only the document so far.
+        let sender = try Replica(path: ":memory:", device: 1)
+        let content = Clip.Content(
+            kind: .file, type: "public.mpeg-4", text: "", length: data.count,
+            blob: .init(size: data.count, part: 1024, digest: digest))
+        try await sender.edit { try $0.write(Clip(id: "video", content: content, used: Date()), copied: true) }
+        let doc = try #require(try await sender.document(DocumentKey(.clip, "video")))
+        try await replica.receive([(DocumentKey(.clip, "video"), doc)])
+
+        // Missing-blob check runs before the nearby download finishes.
+        let missing = try await CloudBlobs(store: store, sealer: sealer).missing(replica.blobs().map { ($0.blob, $0.layout.parts) })
+        try await replica.sendAgain(missing)
+        await originals.moveAll()
+
+        // Active queue is empty (status settles), nothing uploaded yet, and row is deferred as missing (not sent).
+        #expect(try await replica.blobTasks().isEmpty)
+        #expect(await store.saves == 0)
+        #expect(try await replica.missingBlobIDs() == ["video"])
+
+        // Later the nearby download finishes and saves the original locally.
+        await local.put("video", data)
+        await originals.originalAvailable("video")
+        await originals.moveAll()
+
+        #expect(try await replica.blobTasks().isEmpty)
+        #expect(try await replica.missingBlobIDs().isEmpty)
+        #expect(await store.saves == 3)
+        let file = try #require(try await originals.blob("video", progress: { _ in }))
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try Data(contentsOf: file) == data)
+    }
+
+    /// A local file replaced with different same-length bytes does not upload corrupted parts under the old digest,
+    /// and resumes once the matching bytes are present again via `retryMissing()`.
+    @Test func aMutatedLocalFileIsRefusedUntilMatchingBytesReturn() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "photo.png")
+        let expected = Self.bytes(2600, seed: 31)
+        let wrong = Self.bytes(2600, seed: 32)
+        let digest = try Original.data(expected).digest()
+        try wrong.write(to: file)
+
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let store = MemoryBlobStore()
+        let partials = Partials(folder: folder.appending(path: "Partials"))
+        let originals = CloudOriginals(
+            replica: replica, original: { _ in .file(file) }, partials: partials,
+            stores: { _ in store }, sealer: { sealer }, verified: { true }, oldKeys: { [] }, patience: .milliseconds(10))
+        await originals.setNetwork(.standard)
+
+        let content = Clip.Content(
+            kind: .image, type: "public.png", text: "", length: expected.count,
+            blob: .init(size: expected.count, part: 1024, digest: digest))
+        try await replica.edit { try $0.write(Clip(id: "photo", content: content, used: Date()), copied: true) }
+
+        await originals.moveAll()
+        #expect(await store.saves == 0)
+        #expect(try await replica.missingBlobIDs() == ["photo"])
+
+        // Restoring the real bytes and retrying picks the upload back up cleanly.
+        try expected.write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: file.path)
+        await originals.retryMissing()
+        await originals.moveAll()
+        #expect(await store.saves == 3)
+        #expect(try await replica.missingBlobIDs().isEmpty)
+    }
+
+    /// If `originalAvailable` fires while `step()` is mid-flight checking CloudKit for missing parts, the upload
+    /// must not be stranded in the deferred `missing` state.
+    @Test func originalAvailableDuringInFlightMissingCheckRetriesWithoutGettingStuck() async throws {
+        let data = Self.bytes(2600, seed: 41)
+        let digest = try Original.data(data).digest()
+        actor LocalBox {
+            var files: [String: Data] = [:]
+            func get(_ id: String) -> Original? { files[id].map(Original.data) }
+            func put(_ id: String, _ data: Data) { files[id] = data }
+        }
+        let local = LocalBox()
+        let replica = try Replica(path: ":memory:", device: 2)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let store = MemoryBlobStore()
+        let partials = Partials(folder: FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)"))
+        defer { try? FileManager.default.removeItem(at: partials.folder) }
+        let originals = CloudOriginals(
+            replica: replica, original: { await local.get($0) }, partials: partials,
+            stores: { _ in store }, sealer: { sealer }, verified: { true }, oldKeys: { [] }, patience: .milliseconds(10))
+        await originals.setNetwork(.standard)
+
+        let sender = try Replica(path: ":memory:", device: 1)
+        let content = Clip.Content(
+            kind: .file, type: "public.mpeg-4", text: "", length: data.count,
+            blob: .init(size: data.count, part: 1024, digest: digest))
+        try await sender.edit { try $0.write(Clip(id: "video", content: content, used: Date()), copied: true) }
+        let doc = try #require(try await sender.document(DocumentKey(.clip, "video")))
+        try await replica.receive([(DocumentKey(.clip, "video"), doc)])
+        let blob = try #require(try await replica.blob(of: "video"))
+        try await replica.sendAgain([(blob, 0)])
+
+        // While `step()` is suspended in `blobs.present` (before `deferMissing`), the original arrives locally.
+        await store.onNextSuites {
+            await local.put("video", data)
+            await originals.originalAvailable("video")
+        }
+
+        await originals.moveAll()
+        #expect(try await replica.blobTasks().isEmpty)
+        #expect(try await replica.missingBlobIDs().isEmpty)
+        #expect(await store.saves == 3)
+        let file = try #require(try await originals.blob("video", progress: { _ in }))
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(try Data(contentsOf: file) == data)
+    }
 }

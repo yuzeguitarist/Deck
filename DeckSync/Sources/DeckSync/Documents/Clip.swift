@@ -53,7 +53,11 @@ public struct Clip: Hashable, Sendable, Identifiable {
         /// Bytes in each part of it in iCloud, chosen by the device that copied it. Every other device takes
         /// this value, so a later Deck may choose another one.
         public var part: Int
+        /// Whole-content SHA-256 of the original bytes, when known. Nil for clips written by older versions.
+        public var digest: Data?
 
+        /// Length of a SHA-256 content digest in bytes.
+        public static let digestLength = 32
         /// With the flag and the length of `Padding`, a full part packs to 16,777,157 bytes, which Padmé
         /// rounds to 16 MiB.
         public static let partSize = 16 * 1024 * 1024 - 64
@@ -61,10 +65,11 @@ public struct Clip: Hashable, Sendable, Identifiable {
         /// memory.
         static let partSizes = 1024...(64 * 1024 * 1024)
 
-        public init(size: Int, name: String? = nil, part: Int = Blob.partSize) {
+        public init(size: Int, name: String? = nil, part: Int = Blob.partSize, digest: Data? = nil) {
             self.size = size
             self.name = name
             self.part = part
+            self.digest = digest
         }
 
         /// How many parts it has in iCloud: at least one. Zero when this Deck cannot read them.

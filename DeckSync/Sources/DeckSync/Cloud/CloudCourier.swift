@@ -60,8 +60,12 @@ public struct CloudCourier: Sendable {
         let blobs = CloudBlobs(database: database, sealer: sealer)
         for task in try await replica.blobTasks(limit: limit) where Self.takes(task) {
             // The size comes from the file system first. Nothing larger is read.
-            guard let original = await original(task.blob.id), (try? original.size()) == task.size else { continue }
-            let data = try OriginalReader(original).read(0..<task.size)
+            guard let layout = try await replica.layout(of: task.blob), layout.size == task.size,
+                let original = await original(task.blob.id), (try? original.size()) == task.size
+            else { continue }
+            let reader = try OriginalReader(original)
+            guard reader.size == task.size, try reader.matches(digest: layout.digest) else { continue }
+            let data = try reader.read(0..<task.size)
             try await blobs.upload(data, part: 0, of: task.blob, parts: 1)
             if let counted = try await replica.saved(task, through: 1) { try await replica.finish(counted) }
         }

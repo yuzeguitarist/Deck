@@ -459,4 +459,104 @@ struct BlobTests {
         #expect(!CloudCourier.takes(task(size: 1000, .delete)))
         #expect(!CloudCourier.takes(task(size: Clip.Blob.partSize + 1)))
     }
+
+    @Test func originalReaderDetectsSameLengthInPlaceModification() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "live.bin")
+        let v1 = Data(repeating: 0x11, count: 4096)
+        let v2 = Data(repeating: 0x22, count: 4096)
+        try v1.write(to: file)
+
+        let reader = try OriginalReader(.file(file))
+        #expect(try reader.read(0..<2048) == Data(repeating: 0x11, count: 2048))
+
+        // Overwrite in place with the exact same byte count and bump modification time.
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.seek(toOffset: 0)
+        try writer.write(contentsOf: v2)
+        try writer.synchronize()
+        try writer.close()
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date().addingTimeInterval(2)], ofItemAtPath: file.path)
+
+        #expect(throws: CocoaError.self) { _ = try reader.read(2048..<4096) }
+    }
+
+    @Test func cloudBlobsRejectsCorruptResumedPartialAndHealsCorruptFullFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = MemoryBlobStore()
+        let sealer = Sealer(key: VaultKey())
+        let blobs = CloudBlobs(store: store, sealer: sealer)
+        let data = Data((0..<2600).map { UInt8(($0 * 37) & 0xFF) })
+        let digest = try Original.data(data).digest()
+        let layout = Clip.Blob(size: data.count, part: 1024, digest: digest)
+        let blob = Replica.Blob(id: "img", stamp: Stamp(time: 10, device: 1))
+        for index in 0..<layout.parts {
+            try await blobs.upload(data.subdata(in: layout.range(of: index)), part: index, of: blob, parts: layout.parts)
+        }
+
+        // 1) Corrupted first part already on disk: resume appends valid remaining parts, fails whole digest, deletes corrupt file.
+        let partial = folder.appending(path: "partial")
+        try Data(repeating: 0xFF, count: 1024).write(to: partial)
+        await #expect(throws: SealError.rejected) {
+            _ = try await blobs.download(blob, layout, into: partial)
+        }
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+        // Next download starts clean from part 0 and succeeds.
+        #expect(try await blobs.download(blob, layout, into: partial))
+        #expect(try Data(contentsOf: partial) == data)
+
+        // 2) Pre-existing file of exact full length with wrong bytes is detected and re-fetched cleanly.
+        try Data(repeating: 0xEE, count: data.count).write(to: partial)
+        #expect(try await blobs.download(blob, layout, into: partial))
+        #expect(try Data(contentsOf: partial) == data)
+    }
+
+    @Test func unsentBlobsIncludesUploadAndDeferredMissingRowsOnly() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        @Sendable func makeClip(_ id: String, at step: Int) -> Clip {
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", length: 1024, blob: .init(size: 1024, part: 1024))
+            return Clip(id: id, content: content, used: Self.date(step))
+        }
+        try await replica.edit { editor in
+            try editor.write(makeClip("queued", at: 1), copied: true)
+            try editor.write(makeClip("deferred", at: 2), copied: true)
+            try editor.write(makeClip("sent", at: 3), copied: true)
+            try editor.write(makeClip("deleted", at: 4), copied: true)
+        }
+        let tasks = Dictionary(uniqueKeysWithValues: try await replica.blobTasks().map { ($0.blob.id, $0) })
+        try await replica.deferMissing(try #require(tasks["deferred"]))
+        let sentTask = try #require(tasks["sent"])
+        let sentCounted = try #require(try await replica.saved(sentTask, through: 1))
+        try await replica.finish(sentCounted)
+        try await replica.edit { try $0.delete(DocumentKey(.clip, "deleted")) }
+
+        let unsent = Set(try await replica.unsentBlobs().map(\.id))
+        #expect(unsent == ["queued", "deferred"])
+    }
+
+    @Test func measureAndDigestUsesSingleDescriptorAndRespectsMaxSize() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let file = folder.appending(path: "sample.bin")
+        let bytes = Data((0..<4096).map { UInt8($0 & 0xFF) })
+        try bytes.write(to: file)
+
+        let measured = try #require(try Original.file(file).measureAndDigest(maxSize: 4096))
+        #expect(measured.size == 4096)
+        #expect(measured.digest == (try Original.data(bytes).digest()))
+        #expect(try Original.file(file).measureAndDigest(maxSize: 4095) == nil)
+
+        let empty = folder.appending(path: "empty.bin")
+        try Data().write(to: empty)
+        let measuredEmpty = try #require(try Original.file(empty).measureAndDigest(maxSize: 1024))
+        #expect(measuredEmpty.size == 0)
+        #expect(measuredEmpty.digest == (try Original.data(Data()).digest()))
+    }
 }

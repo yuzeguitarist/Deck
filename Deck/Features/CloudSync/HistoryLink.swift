@@ -20,6 +20,7 @@ actor HistoryLink {
     /// Where data comes from that clips of other devices do not have in their record.
     let remoteBlobs: (any ClipBlobSource)?
     let devicesChanged: @Sendable () -> Void
+    let originalReceived: @Sendable (String) async -> Void
 
     private(set) var isRunning = false
     private var isWanted = false
@@ -46,13 +47,15 @@ actor HistoryLink {
 
     init(
         replica: Replica, identity: String, device: String, remoteBlobs: (any ClipBlobSource)? = nil,
-        devicesChanged: @escaping @Sendable () -> Void = {}
+        devicesChanged: @escaping @Sendable () -> Void = {},
+        originalReceived: @escaping @Sendable (String) async -> Void = { _ in }
     ) {
         self.replica = replica
         self.identity = identity
         self.device = device
         self.remoteBlobs = remoteBlobs
         self.devicesChanged = devicesChanged
+        self.originalReceived = originalReceived
     }
 
     /// Whether the history has met this replica. Before that nothing is exchanged.

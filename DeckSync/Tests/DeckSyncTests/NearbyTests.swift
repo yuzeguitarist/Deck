@@ -503,4 +503,37 @@ struct NearbyTests {
         #expect(ends.allSatisfy { $0 < .seconds(9) })
         await mac.link.stop()
     }
+
+    /// A small compressed frame that expands past `NearbyConnection.messageLimit` must be rejected by `next()`.
+    @Test func compressedFrameExpandingPastMessageLimitIsRejected() async throws {
+        let key = VaultKey()
+        let (callerPipe, hostPipe) = Pipe.pair(.network)
+        let host = NearbyConnection(hostPipe, profile: .quick)
+        async let hostOpened = host.open(as: .host([key]))
+
+        let caller = try NearbyHandshake.Caller(key: key, profile: .quick)
+        try await callerPipe.write(caller.call)
+        let start = try await callerPipe.read(NearbyHandshake.startLength)
+        let rest = try await callerPipe.read(NearbyHandshake.length(start))
+        guard case .agree(let agreeing) = try caller.take(start + rest) else {
+            Issue.record("expected fresh handshake")
+            return
+        }
+        try await callerPipe.write(agreeing.offer)
+        let callerOpened = try agreeing.finish(try await callerPipe.read(agreeing.suite.acceptedLength))
+        _ = try await hostOpened
+
+        // 9 MiB of zeros compresses under LZFSE to well under one 64 KB frame, but exceeds `messageLimit` (8 MiB).
+        let bomb = Data(repeating: 0, count: NearbyConnection.messageLimit + 1024 * 1024)
+        let packed = Padding.pack(bomb, compressing: true)
+        #expect(packed.count < 64 * 1024)
+        var session = callerOpened.session
+        let frame = try session.seal(Data([0x80]) + packed)
+        let framed = withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) } + frame
+        try await callerPipe.write(framed)
+
+        await #expect(throws: WireError.malformed) {
+            _ = try await host.next()
+        }
+    }
 }

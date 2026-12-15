@@ -70,6 +70,10 @@ actor CloudOriginals {
     }
     /// Grows when the link stops, so that what was begun before does not count.
     private var generation = 0
+    /// File stamps already verified against their clip's digest, so multi-part uploads hash each file once.
+    private var verifiedSources: [Replica.Blob: Original.FileStamp] = [:]
+    /// Monotonic counter per clip id bumped by `originalAvailable` so an in-flight `step` cannot miss a wakeup.
+    private var availability: [String: UInt64] = [:]
 
     /// - Parameters:
     ///   - stores: Where the parts are that are sealed with a key.
@@ -105,6 +109,8 @@ actor CloudOriginals {
         network = nil
         batchRejected = false
         refusals = Refusals()
+        verifiedSources = [:]
+        availability = [:]
         wants = false
         generation += 1
     }
@@ -112,6 +118,27 @@ actor CloudOriginals {
     /// Tries again what iCloud refused.
     func retry() {
         refusals.retry()
+    }
+
+    /// Re-queues a deferred upload once the original is present on this device.
+    func originalAvailable(_ id: String) async {
+        availability[id, default: 0] += 1
+        guard (try? await replica.promoteMissingBlob(id)) == true else { return }
+        await report(.wantsToMove)
+    }
+
+    /// Re-checks deferred missing-source uploads locally (no network I/O) and promotes any that now exist.
+    func retryMissing() async {
+        guard let ids = try? await replica.missingBlobIDs(), !ids.isEmpty else { return }
+        var promoted = false
+        for id in ids {
+            guard !Task.isCancelled else { return }
+            guard let blob = try? await replica.blob(of: id), let layout = try? await replica.layout(of: blob),
+                (try? await verifiedReader(for: blob, layout: layout)) != nil
+            else { continue }
+            if (try? await replica.promoteMissingBlob(id)) == true { promoted = true }
+        }
+        if promoted { await report(.wantsToMove) }
     }
 
     // MARK: Downloads
@@ -220,8 +247,8 @@ actor CloudOriginals {
         for task in tasks {
             guard !Task.isCancelled, path == policy else { return true }
             guard let layout = try? await replica.layout(of: task.blob), layout.parts == 1, layout.size == task.size,
-                let source = try? await original(task.blob.id), (try? source.size()) == task.size,
-                let bytes = try? OriginalReader(source).read(0..<task.size)
+                let reader = try? await verifiedReader(for: task.blob, layout: layout),
+                let bytes = try? reader.read(0..<task.size)
             else { break }
             data[task.blob] = bytes
         }
@@ -234,7 +261,10 @@ actor CloudOriginals {
             do {
                 guard let result = results[task.blob] else { throw CKError(.internalError) }
                 try result.get()
-                if let counted = try await replica.saved(task, through: 1) { try await replica.finish(counted) }
+                if let counted = try await replica.saved(task, through: 1) {
+                    verifiedSources.removeValue(forKey: task.blob)
+                    try await replica.finish(counted)
+                }
                 guard !Task.isCancelled else { return true }
                 refusals.accept(task.blob.id)
             } catch {
@@ -356,11 +386,24 @@ actor CloudOriginals {
             return true
         }
         guard task.done < task.parts, task.size <= CloudBlobs.sizeLimit, let layout = try await replica.layout(of: task.blob),
-            layout.parts == task.parts, let source = try await source(of: task, layout, blobs)
+            layout.parts == task.parts
         else {
-            // There is nothing to send from here: the clip has changed, or the data is not on this device.
+            // The clip has changed or its layout is not uploadable here.
+            verifiedSources.removeValue(forKey: task.blob)
             try await replica.finish(task)
             return true
+        }
+        let mark = availability[task.blob.id, default: 0]
+        let source = try await source(of: task, layout, blobs)
+        switch source {
+        case .complete:
+            verifiedSources.removeValue(forKey: task.blob)
+            try await replica.finish(task)
+            return true
+        case .missing:
+            return try await deferOrRetry(task, mark: mark)
+        case .original, .older:
+            break
         }
         // The parts of this step: those to send, and before and between them those that iCloud has already.
         let present = if case .older(_, let current, _) = source { current } else { Set<Int>() }
@@ -376,11 +419,11 @@ actor CloudOriginals {
             case .original(let reader): try reader.read(layout.range(of: index))
             case .older(let older, _, let outdated):
                 try await Self.part(index, of: task.blob, from: outdated.contains(index) ? [blobs] + older : older)
+            case .complete, .missing: nil
             }
-            // Not even iCloud has it.
+            // Neither this device nor iCloud has the remaining part yet; defer instead of marking sent.
             guard let part else {
-                try await replica.finish(task)
-                return true
+                return try await deferOrRetry(task, mark: mark)
             }
             parts[index] = part
         }
@@ -400,6 +443,7 @@ actor CloudOriginals {
         }
         let saved = indices.prefix { present.contains($0) || (try? results[$0]?.get()) != nil }.count
         if saved > 0, let counted = try await replica.saved(task, through: task.done + saved), counted.done == counted.parts {
+            verifiedSources.removeValue(forKey: task.blob)
             try await replica.finish(counted)
         }
         // A later part can carry a longer server delay even if the first part failed.
@@ -418,6 +462,8 @@ actor CloudOriginals {
 
     /// Where the parts of an upload come from.
     private enum Source {
+        case complete
+        case missing
         case original(OriginalReader)
         /// With no local original, look under earlier keys. Only outdated parts also need a read under the current key.
         case older([CloudBlobs], current: Set<Int>, outdated: Set<Int>)
@@ -431,14 +477,59 @@ actor CloudOriginals {
         return nil
     }
 
-    private func source(of task: Replica.BlobTask, _ layout: Clip.Blob, _ blobs: CloudBlobs) async throws -> Source? {
-        if let original = try await original(task.blob.id), try original.size() == layout.size {
-            return .original(try OriginalReader(original))
+    /// Defers an upload unless `originalAvailable` arrived while this step was checking or deferring.
+    private func deferOrRetry(_ task: Replica.BlobTask, mark: UInt64) async throws -> Bool {
+        verifiedSources.removeValue(forKey: task.blob)
+        if availability[task.blob.id, default: 0] != mark { return false }
+        try await replica.deferMissing(task)
+        if availability[task.blob.id, default: 0] != mark {
+            _ = try? await replica.promoteMissingBlob(task.blob.id)
+            return false
+        }
+        return true
+    }
+
+    private func verifiedReader(for blob: Replica.Blob, layout: Clip.Blob) async throws -> OriginalReader? {
+        guard let original = try await original(blob.id) else { return nil }
+        enum Check { case ready(OriginalReader), wrongSize, needsHash }
+        let check: Check = try {
+            let reader = try OriginalReader(original)
+            guard reader.size == layout.size else { return .wrongSize }
+            guard layout.digest != nil else { return .ready(reader) }
+            if let stamp = reader.fileStamp, verifiedSources[blob] == stamp { return .ready(reader) }
+            return .needsHash
+        }()
+        switch check {
+        case .ready(let reader): return reader
+        case .wrongSize: return nil
+        case .needsHash: break
+        }
+        guard let expected = layout.digest else { return nil }
+        guard case .matched(let stamp) = try await Original.verifyDigest(of: original, expectedSize: layout.size, expected: expected) else {
+            verifiedSources.removeValue(forKey: blob)
+            return nil
+        }
+        let reopened = try OriginalReader(original)
+        guard reopened.size == layout.size, reopened.fileStamp == stamp else {
+            verifiedSources.removeValue(forKey: blob)
+            return nil
+        }
+        if let stamp {
+            if verifiedSources.count >= 256 { verifiedSources.removeAll(keepingCapacity: true) }
+            verifiedSources[blob] = stamp
+        }
+        return reopened
+    }
+
+    private func source(of task: Replica.BlobTask, _ layout: Clip.Blob, _ blobs: CloudBlobs) async throws -> Source {
+        if let reader = try await verifiedReader(for: task.blob, layout: layout) {
+            return .original(reader)
         }
         // When iCloud has every part as it should be, there is nothing to do.
         let present = try await blobs.present(task.blob, parts: task.parts)
-        guard present.current.count < task.parts else { return nil }
+        guard present.current.count < task.parts else { return .complete }
         let older = try await oldKeys().map { self.blobs(Sealer(key: $0)) }
+        if older.isEmpty && present.outdated.isEmpty { return .missing }
         return .older(older, current: present.current, outdated: present.outdated)
     }
 }

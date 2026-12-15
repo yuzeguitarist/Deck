@@ -92,4 +92,44 @@ struct BlobBatchTests {
         #expect(throws: CancellationError.self) { try cancelled.get() }
         #expect(await store.requests.isEmpty)
     }
+
+    @Test func fetchedAssetBytesSurviveImmediateTempFileRemoval() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "asset.bin")
+        let payload = Data((0..<8192).map { UInt8($0 & 0xFF) })
+        try payload.write(to: file)
+
+        let fetched = try await CloudBlobStore.fetch { onRecord, onFinish in
+            let record = Self.record("part0")
+            record["body"] = CKAsset(fileURL: file)
+            onRecord(.success(record))
+            // Simulate CloudKit immediately purging its temporary asset cache when perRecordResultBlock returns.
+            try? FileManager.default.removeItem(at: file)
+            onFinish(.success(()))
+        }
+        #expect(fetched == payload)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+
+        // Unknown item, missing zone, and missing asset return nil; transient errors throw.
+        for code in [CKError.Code.unknownItem, .zoneNotFound] {
+            let missing = try await CloudBlobStore.fetch { onRecord, onFinish in
+                onRecord(.failure(CKError(code)))
+                onFinish(.success(()))
+            }
+            #expect(missing == nil)
+        }
+        let noAsset = try await CloudBlobStore.fetch { onRecord, onFinish in
+            onRecord(.success(Self.record("empty")))
+            onFinish(.success(()))
+        }
+        #expect(noAsset == nil)
+        await #expect(throws: CKError.self) {
+            _ = try await CloudBlobStore.fetch { onRecord, onFinish in
+                onRecord(.failure(CKError(.serviceUnavailable)))
+                onFinish(.failure(CKError(.serviceUnavailable)))
+            }
+        }
+    }
 }
