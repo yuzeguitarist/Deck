@@ -363,7 +363,6 @@ public actor Replica {
                 try write(
                     item.key, merged, isNews: merged != entry?.document, unsent: merged != item.document ? .now : item.isOutdated ? .whenever : nil,
                     copied: merged != item.document && entry?.copied == true, name: item.name, base: .some(item.base))
-                try database.run("DELETE FROM sync_parked WHERE name = ?", item.name)
                 try clearBlob(item.key, of: entry?.document, replacedIn: merged)
                 try clearBlob(item.key, of: item.document, replacedIn: merged, always: true)
                 if merged != entry?.document {
@@ -806,10 +805,14 @@ public actor Replica {
     }
 
     /// Keeps a record that cannot be read yet, for when its key or a newer Deck is here.
+    /// Bumps `base_revision` on any matching local row so a stale in-flight conflict `resolve` cannot overwrite it.
     public func park(_ name: String, body: Data, base: Data) throws {
-        try database.run(
-            "INSERT INTO sync_parked(name, body, base) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body, base = excluded.base",
-            name, body, base)
+        try database.transaction {
+            try database.run(
+                "INSERT INTO sync_parked(name, body, base) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET body = excluded.body, base = excluded.base",
+                name, body, base)
+            try database.run("UPDATE sync_documents SET base_revision = base_revision + 1 WHERE name = ?", name)
+        }
     }
 
     public func parked() throws -> [(name: String, body: Data, base: Data)] {
@@ -818,6 +821,11 @@ public actor Replica {
 
     public func unpark(_ name: String) throws {
         try database.run("DELETE FROM sync_parked WHERE name = ?", name)
+    }
+
+    /// Removes a parked record only if it still holds the exact `body` that was opened, preserving newer parked versions.
+    func unpark(_ name: String, ifBodyEquals body: Data) throws {
+        try database.run("DELETE FROM sync_parked WHERE name = ? AND body = ?", name, body)
     }
 
     /// Forgets what is known of the cloud, after its zone was deleted or the account changed.

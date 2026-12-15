@@ -382,5 +382,23 @@ struct CloudLinkPullPruneTests {
         try await CloudLink.openParked(with: sealer, in: replica, now: realNow, isCurrent: { false })
         #expect(try await replica.parked().map(\.name) == [name2])
         #expect(try await replica.document(key2) == nil)
+
+        // Parking bumps `base_revision` so a stale in-flight conflict `resolve` cannot overwrite or erase a parked version,
+        // and `unpark(ifBodyEquals:)` preserves a newer parked body.
+        let key3 = DocumentKey(.clip, "conflict-then-park")
+        try await replica.edit(at: now) { try $0.set(key3, Document.content, to: Data("local".utf8), again: true) }
+        let name3 = sealer.name(of: key3)
+        let flight = try #require(try await replica.outgoing(name3))
+        let newerBody = Data([9, 0, 1])
+        try await replica.park(name3, body: newerBody, base: Data([5]))
+        let staleServer = try await makeDocument(text: "older-server", at: now.addingTimeInterval(1), device: 2)
+        let resolved = try await replica.resolve(
+            flight, with: .init(name: name3, key: key3, document: staleServer, base: Data([4])), now: now)
+        #expect(resolved.isEmpty)
+        #expect(try await replica.parked().first(where: { $0.name == name3 })?.body == newerBody)
+        try await replica.unpark(name3, ifBodyEquals: Data([1, 2, 3]))
+        #expect(try await replica.parked().first(where: { $0.name == name3 })?.body == newerBody)
+        try await replica.unpark(name3, ifBodyEquals: newerBody)
+        #expect(try await replica.parked().first(where: { $0.name == name3 }) == nil)
     }
 }

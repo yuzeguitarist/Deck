@@ -805,21 +805,25 @@ public actor CloudLink: CKSyncEngineDelegate {
                 continue
             }
             let name = record.recordID.recordName
+            let opened: (DocumentKey, Document)
             do {
-                let (key, document) = try SealedDocument.open(body, as: name, with: sealer)
-                guard Replica.isAcceptable(document, now: now) else {
-                    logger.error("A record with a far-future timestamp was parked")
-                    guard isCurrent() else { return }
-                    try await replica.park(name, body: body, base: record.systemFields)
-                    continue
-                }
-                incoming.append(.init(name: name, key: key, document: document, base: record.systemFields, isOutdated: sealer.isOutdated(body)))
+                opened = try SealedDocument.open(body, as: name, with: sealer)
             } catch SealError.unknownKey, SealError.unknownVersion, SealError.unknownSuite, SealError.refusedSuite, WireError.unsupported {
                 guard isCurrent() else { return }
                 try await replica.park(name, body: body, base: record.systemFields)
+                continue
             } catch {
                 logger.error("A record could not be opened: \(String(describing: error), privacy: .public)")
+                continue
             }
+            let (key, document) = opened
+            guard Replica.isAcceptable(document, now: now) else {
+                logger.error("A record with a far-future timestamp was parked")
+                guard isCurrent() else { return }
+                try await replica.park(name, body: body, base: record.systemFields)
+                continue
+            }
+            incoming.append(.init(name: name, key: key, document: document, base: record.systemFields, isOutdated: sealer.isOutdated(body)))
         }
         guard isCurrent() else { return }
         try await replica.merge(incoming, state: deleted.isEmpty ? state : nil, now: now)
@@ -842,8 +846,9 @@ public actor CloudLink: CKSyncEngineDelegate {
                 Replica.isAcceptable(document, now: now)
             else { continue }
             guard !Task.isCancelled, isCurrent() else { return }
-            // `Replica.merge` deletes the matching `sync_parked` row atomically in the same transaction.
             try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)], now: now)
+            guard !Task.isCancelled, isCurrent() else { return }
+            try await replica.unpark(item.name, ifBodyEquals: item.body)
         }
     }
 
