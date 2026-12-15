@@ -88,6 +88,9 @@ extension DeckSQLManager {
             ("SyncOutbox_insert", "INSERT", "NEW.unique_id <> ''", .copy),
             // Of all updates only the upsert of a clip that is copied again sets the app.
             ("SyncOutbox_copy", "UPDATE OF app_path, unique_id", "NEW.unique_id <> ''", .copy),
+            // Replacing a row's content changes its unique_id; the previous clip is gone from this Mac.
+            ("SyncOutbox_replace", "UPDATE OF unique_id",
+             "OLD.unique_id <> '' AND OLD.unique_id <> NEW.unique_id AND NOT \(staysHere("OLD"))", .delete),
             ("SyncOutbox_use", "UPDATE OF timestamp", "NEW.timestamp <> OLD.timestamp", .use),
             ("SyncOutbox_title", "UPDATE OF custom_title", "NEW.custom_title IS NOT OLD.custom_title AND \(sameEncryption)", .title),
             ("SyncOutbox_tag", "UPDATE OF tag_id", "NEW.tag_id <> OLD.tag_id", .tag),

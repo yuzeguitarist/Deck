@@ -160,6 +160,7 @@ final class CloudSyncCheck {
         try await settle()
         try await expect(try await phoneClip(id)?.title == "", "a name that was taken back is still on the phone")
         try await expect(try await phoneClip(id)?.tag == Tag.important, "the important tag has another id")
+        try await editingText(tag: work)
 
         let image = try await save(picture: Self.png(side: 64), age: 12)
         try await settle()
