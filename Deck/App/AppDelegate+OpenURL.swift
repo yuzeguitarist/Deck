@@ -230,14 +230,3 @@ extension AppDelegate {
         alert.runModal()
     }
 }
-
-extension PairingError {
-    fileprivate var advice: String {
-        switch self {
-        case .malformed: NSLocalizedString("链接格式无效或已损坏。", comment: "Smart rule link is invalid")
-        case .newer: NSLocalizedString("更新此 Mac 上的 Deck，然后重试。", comment: "Pairing: the code is from a newer Deck")
-        case .expired, .used: NSLocalizedString("此配对码已失效。在另一台设备上显示新的配对码，然后重试。", comment: "Pairing: the code was used or is too old")
-        case .notFound: NSLocalizedString("找不到显示配对码的设备。让两台设备彼此靠近，并保持配对码可见，然后重试。", comment: "Pairing: the other device was not found")
-        }
-    }
-}

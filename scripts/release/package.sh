@@ -18,7 +18,10 @@
 #
 # SIGN_IDENTITY   The certificate to sign with. Default: the Developer ID Application certificate of
 #                 the project's team. "-" signs ad hoc, for a test on this Mac: such an image is not
-#                 notarized, and other Macs refuse it.
+#                 notarized, has no iCloud entitlements, and other Macs refuse it.
+# PROVISIONING_PROFILE
+#                 Developer ID provisioning profile for com.yuzeguitar.Deck with Production CloudKit.
+#                 When unset, the script searches Xcode's installed Provisioning Profiles folder.
 # NOTARY_PROFILE  notarytool's keychain profile. Default: deck-notary.
 # NOTARY_KEY_FILE, NOTARY_KEY_ID, NOTARY_ISSUER_ID
 #                 An App Store Connect API key, used instead of the profile when set.
@@ -124,7 +127,23 @@ sign() {
   codesign_code --options runtime "$APP/Contents/Resources/deckclip"
   codesign_code --options runtime "$APP/Contents/Helpers/DeckAgent"
   codesign_code --options runtime --entitlements Config/DeckPluginRunner.entitlements "$APP/Contents/Helpers/DeckPluginRunner"
-  codesign_code --options runtime --entitlements "$WORK/Deck.entitlements" "$APP"
+  if is_test; then
+    rm -f "$APP/Contents/embedded.provisionprofile"
+    codesign_code --options runtime --entitlements "$WORK/Deck.entitlements" "$APP"
+  else
+    local profile="${PROVISIONING_PROFILE:-}"
+    if [[ -z "$profile" ]]; then
+      profile="$(python3 scripts/release/icloud.py find --team "$TEAM" --identity "$SIGN_IDENTITY")"
+    else
+      python3 scripts/release/icloud.py validate --profile "$profile" --team "$TEAM" --identity "$SIGN_IDENTITY"
+    fi
+    echo "Embedding provisioning profile: $profile"
+    install -m 0644 "$profile" "$APP/Contents/embedded.provisionprofile"
+    python3 scripts/release/icloud.py render \
+      --template Config/Deck-iCloud.entitlements --base "$WORK/Deck.entitlements" \
+      --output "$WORK/Deck-iCloud.entitlements" --team "$TEAM"
+    codesign_code --options runtime --generate-entitlement-der --entitlements "$WORK/Deck-iCloud.entitlements" "$APP"
+  fi
 }
 
 image() {
@@ -189,6 +208,13 @@ verify() {
     xcrun stapler validate "$DMG"
     spctl --assess --type open --context context:primary-signature --verbose "$DMG"
     spctl --assess --type execute --verbose "$app"
+    [[ -f "$app/Contents/embedded.provisionprofile" ]] || fail "the signed app has no embedded.provisionprofile"
+    codesign -d --entitlements "$WORK/verify-deck.entitlements" --xml "$app" 2>/dev/null
+    python3 scripts/release/icloud.py verify \
+      --entitlements "$WORK/verify-deck.entitlements" \
+      --profile "$app/Contents/embedded.provisionprofile" \
+      --team "$TEAM"
+    echo "Deck: Production iCloud entitlements and provisioning profile verified"
   fi
   codesign -d --entitlements "$WORK/plugin-runner.entitlements" --xml "$runner" 2>/dev/null
   python3 - "$runner" "$WORK/plugin-runner.entitlements" <<'PY'

@@ -1,11 +1,18 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import AppKit
 import DeckSync
 import SwiftUI
 
 /// Sync without the internet, and the code for another device.
 struct NearbySyncSettingsSection: View {
     @State private var service = CloudSyncService.shared
+    @State private var isEnteringLink = false
+    @State private var linkText = ""
+    @State private var isJoining = false
+    @State private var joinError: String?
+    @State private var joinTask: Task<Void, Never>?
+    @State private var joinGeneration = 0
 
     var body: some View {
         SettingsSection(
@@ -20,20 +27,85 @@ struct NearbySyncSettingsSection: View {
             if service.isNearbyOn {
                 SettingsRow(
                     title: NSLocalizedString("添加设备", comment: "Nearby sync: add a device"),
-                    subtitle: NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device"),
-                    showDivider: false
+                    subtitle: NSLocalizedString("在另一台设备上打开 Deck，扫描二维码或粘贴配对链接", comment: "Nearby sync: how to add a device"),
+                    showDivider: isEnteringLink
                 ) {
-                    Button(NSLocalizedString("显示二维码", comment: "Nearby sync: button that shows the code")) { service.showCode() }
+                    HStack(spacing: 8) {
+                        Button(NSLocalizedString("输入链接", comment: "Nearby sync: button that opens the pairing link field")) {
+                            service.hideCode()
+                            isEnteringLink.toggle()
+                            if !isEnteringLink { cancelJoin() }
+                        }
                         .buttonStyle(SettingsButtonStyle())
                         .fixedSize()
-                        // Closes when the other device has joined, or when no code can be made.
-                        .popover(isPresented: Binding { service.isShowingCode } set: { if !$0 { service.hideCode() } }, arrowEdge: .top) {
-                            PairingCodeView(code: service.pairingCode)
+                        .disabled(isJoining)
+
+                        Button(NSLocalizedString("显示二维码", comment: "Nearby sync: button that shows the code")) {
+                            if isEnteringLink {
+                                isEnteringLink = false
+                                cancelJoin()
+                            }
+                            service.showCode()
                         }
+                        .buttonStyle(SettingsButtonStyle())
+                        .fixedSize()
+                        .disabled(isJoining)
+                    }
+                }
+                if isEnteringLink {
+                    HStack(spacing: 8) {
+                        SettingsTextField(
+                            placeholder: NSLocalizedString("粘贴另一台设备的配对链接", comment: "Nearby sync: placeholder for pasting a pairing link"),
+                            text: $linkText,
+                            monospaced: true,
+                            onSubmit: joinWithLink
+                        )
+                        .disabled(isJoining)
+
+                        if isJoining {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+
+                        Button(NSLocalizedString("取消", comment: "Cancel")) {
+                            isEnteringLink = false
+                            cancelJoin()
+                        }
+                        .buttonStyle(SettingsButtonStyle())
+                        .fixedSize()
+
+                        Button(NSLocalizedString("连接", comment: "Connect"), action: joinWithLink)
+                            .buttonStyle(SettingsButtonStyle(role: .primary))
+                            .fixedSize()
+                            .disabled(isJoining || linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                    .padding(.vertical, 10)
                 }
             }
         }
-        .onDisappear { service.hideCode() }
+        // Sheet rather than a transient popover so switching apps to send the pairing link does not cancel the offer.
+        .sheet(isPresented: Binding { service.isShowingCode } set: { if !$0 { service.hideCode() } }) {
+            PairingCodeView(code: service.pairingCode) { service.hideCode() }
+        }
+        .onDisappear {
+            service.hideCode()
+            cancelJoin()
+        }
+        .onChange(of: service.isNearbyOn) { _, isOn in
+            if !isOn {
+                isEnteringLink = false
+                cancelJoin()
+            }
+        }
+        .alert(
+            NSLocalizedString("无法添加设备", comment: "Pairing link: failed"),
+            isPresented: Binding { joinError != nil } set: { if !$0 { joinError = nil } }
+        ) {
+            Button(NSLocalizedString("好", comment: "OK")) {}
+        } message: {
+            Text(joinError ?? "")
+        }
 
         if service.isNearbyOn, let advice = service.bluetooth.advice {
             SettingsBanner(.warning, message: advice) {
@@ -43,6 +115,48 @@ struct NearbySyncSettingsSection: View {
         }
     }
 
+    private func joinWithLink() {
+        let text = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isJoining else { return }
+        let code: PairingCode
+        do {
+            code = try PairingCode(text)
+        } catch {
+            joinError = error.advice
+            return
+        }
+        joinGeneration &+= 1
+        let generation = joinGeneration
+        isJoining = true
+        joinTask = Task {
+            defer {
+                if joinGeneration == generation {
+                    isJoining = false
+                    joinTask = nil
+                }
+            }
+            do {
+                try await service.join(code)
+                guard !Task.isCancelled, joinGeneration == generation else { return }
+                linkText = ""
+                isEnteringLink = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, joinGeneration == generation else { return }
+                joinError = (error as? PairingError ?? .notFound).advice
+            }
+        }
+    }
+
+    private func cancelJoin() {
+        joinGeneration &+= 1
+        joinTask?.cancel()
+        joinTask = nil
+        isJoining = false
+        linkText = ""
+    }
+
     private func openBluetoothSettings() {
         let pane = service.bluetooth == .notAllowed
             ? "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth" : "x-apple.systempreferences:com.apple.BluetoothSettings"
@@ -50,16 +164,20 @@ struct NearbySyncSettingsSection: View {
     }
 }
 
-/// The code that another device scans.
+/// The code that another device scans or opens as a link.
 struct PairingCodeView: View {
     let code: PairingCode?
+    var onClose: (() -> Void)?
+
+    @State private var copied = false
+    @State private var resetTask: Task<Void, Never>?
 
     private static let side: CGFloat = 240
     /// A camera needs a white edge of four modules.
     private static let edge: CGFloat = 18
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             Group {
                 if let image = code.flatMap({ QRCodeViewModel.generateQRCode(from: $0.text) }) {
                     Image(nsImage: image)
@@ -75,14 +193,72 @@ struct PairingCodeView: View {
             .frame(width: Self.side, height: Self.side)
             .background(.white, in: RoundedRectangle(cornerRadius: SettingsMetrics.groupRadius, style: .continuous))
 
-            Text(NSLocalizedString("此二维码只能使用一次，并在 5 分钟后更新。请勿分享。", comment: "Nearby sync: about the code"))
+            Text(NSLocalizedString("此二维码和配对链接只能使用一次，并在 5 分钟后更新。请勿分享。", comment: "Nearby sync: about the code"))
                 .font(.system(size: SettingsMetrics.subtitleFontSize))
                 .foregroundStyle(SettingsColors.textSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    guard let text = code?.text else { return }
+                    copyLink(text)
+                } label: {
+                    Label(
+                        copied
+                            ? NSLocalizedString("已复制", comment: "Copied")
+                            : NSLocalizedString("复制配对链接", comment: "Nearby sync: copy the pairing link for another Mac"),
+                        systemImage: copied ? "checkmark" : "doc.on.doc"
+                    )
+                }
+                .buttonStyle(SettingsButtonStyle())
+                .disabled(code == nil)
+
+                if let onClose {
+                    Button(NSLocalizedString("完成", comment: "Done"), action: onClose)
+                        .buttonStyle(SettingsButtonStyle(role: .primary))
+                        .keyboardShortcut(.cancelAction)
+                }
+            }
         }
-        .frame(width: Self.side)
-        .padding(16)
+        .frame(width: Self.side + 32)
+        .padding(20)
+        .onChange(of: code?.text) { _, _ in
+            copied = false
+            resetTask?.cancel()
+            resetTask = nil
+        }
+        .onDisappear { resetTask?.cancel() }
+    }
+
+    private func copyLink(_ value: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(value, forType: .string)
+        // Conceal the one-time pairing secret so clipboard history does not capture or sync it.
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
+        pasteboard.writeObjects([item])
+        copied = true
+        resetTask?.cancel()
+        resetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            copied = false
+        }
+    }
+}
+
+extension PairingError {
+    var advice: String {
+        switch self {
+        case .malformed: NSLocalizedString("链接格式无效或已损坏。", comment: "Smart rule link is invalid")
+        case .newer: NSLocalizedString("更新此 Mac 上的 Deck，然后重试。", comment: "Pairing: the code is from a newer Deck")
+        case .expired, .used: NSLocalizedString("此配对码已失效。在另一台设备上显示新的配对码，然后重试。", comment: "Pairing: the code was used or is too old")
+        case .notFound: NSLocalizedString("找不到显示配对码的设备。让两台设备彼此靠近，并保持配对码可见，然后重试。", comment: "Pairing: the other device was not found")
+        }
     }
 }
 

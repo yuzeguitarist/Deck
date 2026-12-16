@@ -34950,49 +34950,49 @@
         }
       }
     },
-    "在另一台设备上打开 Deck，然后扫描二维码" : {
+    "在另一台设备上打开 Deck，扫描二维码或粘贴配对链接" : {
       "comment" : "Nearby sync: how to add a device",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffnen Sie Deck auf dem anderen Gerät und scannen Sie den QR-Code"
+            "value" : "Öffnen Sie Deck auf dem anderen Gerät und scannen Sie den QR-Code oder setzen Sie den Kopplungslink ein"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Deck on your other device, then scan the QR code"
+            "value" : "Open Deck on your other device, then scan the QR code or paste the pairing link"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez Deck sur l’autre appareil, puis scannez le code QR"
+            "value" : "Ouvrez Deck sur l’autre appareil, puis scannez le code QR ou collez le lien de jumelage"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "もう一方のデバイスで Deck を開き、QR コードをスキャンします"
+            "value" : "もう一方のデバイスで Deck を開き、QR コードをスキャンするかペアリングリンクをペーストします"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 기기에서 Deck을 열고 QR 코드를 스캔하십시오"
+            "value" : "다른 기기에서 Deck을 열고 QR 코드를 스캔하거나 페어링 링크를 붙여넣으십시오"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在另一台设备上打开 Deck，然后扫描二维码"
+            "value" : "在另一台设备上打开 Deck，扫描二维码或粘贴配对链接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在另一部裝置上打開 Deck，然後掃描 QR 碼"
+            "value" : "在另一部裝置上打開 Deck，掃描 QR 碼或貼上配對連結"
           }
         }
       }
@@ -63955,49 +63955,49 @@
         }
       }
     },
-    "此二维码只能使用一次，并在 5 分钟后更新。请勿分享。" : {
+    "此二维码和配对链接只能使用一次，并在 5 分钟后更新。请勿分享。" : {
       "comment" : "Nearby sync: about the code",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser QR-Code kann nur einmal verwendet werden und wird nach 5 Minuten erneuert. Teilen Sie ihn nicht."
+            "value" : "Dieser QR-Code und der Kopplungslink können nur einmal verwendet werden und werden nach 5 Minuten erneuert. Teilen Sie sie nicht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This QR code works once and is replaced after 5 minutes. Don’t share it."
+            "value" : "This QR code and pairing link work once and are replaced after 5 minutes. Don’t share them."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce code QR ne peut être utilisé qu’une fois et est remplacé au bout de 5 minutes. Ne le partagez pas."
+            "value" : "Ce code QR et ce lien de jumelage ne peuvent être utilisés qu’une fois et sont remplacés au bout de 5 minutes. Ne les partagez pas."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この QR コードは 1 回だけ使用でき、5 分後に更新されます。共有しないでください。"
+            "value" : "この QR コードとペアリングリンクは 1 回だけ使用でき、5 分後に更新されます。共有しないでください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 QR 코드는 한 번만 사용할 수 있으며 5분 후에 바뀝니다. 공유하지 마십시오."
+            "value" : "이 QR 코드와 페어링 링크는 한 번만 사용할 수 있으며 5분 후에 바뀝니다. 공유하지 마십시오."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此二维码只能使用一次，并在 5 分钟后更新。请勿分享。"
+            "value" : "此二维码和配对链接只能使用一次，并在 5 分钟后更新。请勿分享。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此 QR 碼只能使用一次，並會在 5 分鐘後更新。請勿分享。"
+            "value" : "此 QR 碼和配對連結只能使用一次，並會在 5 分鐘後更新。請勿分享。"
           }
         }
       }
@@ -87630,6 +87630,147 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設進入插入模式"
+          }
+        }
+      }
+    },
+    "输入链接" : {
+      "comment" : "Nearby sync: button that opens the pairing link field",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link eingeben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter Link"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisir le lien"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンクを入力"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "링크 입력"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輸入連結"
+          }
+        }
+      }
+    },
+    "复制配对链接" : {
+      "comment" : "Nearby sync: copy the pairing link for another Mac",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopplungslink kopieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Pairing Link"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copier le lien de jumelage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングリンクをコピー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 링크 복사"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制配对链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製配對連結"
+          }
+        }
+      }
+    },
+    "粘贴另一台设备的配对链接" : {
+      "comment" : "Nearby sync: placeholder for pasting a pairing link",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopplungslink des anderen Geräts einsetzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste pairing link from another device"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coller le lien de jumelage de l’autre appareil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのデバイスのペアリングリンクをペースト"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기의 페어링 링크 붙여넣기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴另一台设备的配对链接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上另一部裝置的配對連結"
           }
         }
       }

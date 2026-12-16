@@ -8,6 +8,8 @@ DECK_ENTITLEMENTS_YES = Config/Deck-iCloud.entitlements
 CODE_SIGN_ENTITLEMENTS = $(DECK_ENTITLEMENTS_$(DECK_ICLOUD))
 DECK_APS_ENVIRONMENT = production
 DECK_APS_ENVIRONMENT[config=Debug] = development
+DECK_ICLOUD_ENVIRONMENT = Production
+DECK_ICLOUD_ENVIRONMENT[config=Debug] = Development
 
 // Debug code signing defaults. Override locally in Config/Secrets.xcconfig if needed.
 CODE_SIGN_STYLE[config=Debug] = Automatic
