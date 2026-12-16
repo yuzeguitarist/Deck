@@ -2,6 +2,7 @@
 
 #include "DeckLexicalNEON.h"
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #include <stdlib.h>
 #include <string.h>
@@ -462,3 +463,4 @@ int32_t deck_lexical_ci_contains_ascii_neon(const uint8_t *hay, size_t hay_len,
     if (checked_end < hay_len && !is_ascii_inline(hay + checked_end, hay_len - checked_end)) return -1;
     return found;
 }
+#endif

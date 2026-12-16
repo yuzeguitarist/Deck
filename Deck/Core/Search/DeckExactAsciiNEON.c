@@ -2,6 +2,7 @@
 
 #include "DeckExactAsciiNEON.h"
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #include <stdlib.h>
 
@@ -339,3 +340,4 @@ int32_t deck_exact_ascii_contains_neon(const uint8_t *hay, size_t hay_len,
     if (__builtin_expect(!ok, 0)) return -1;
     return exact_ascii_contains_core(hay, hay_len, query, query_len, 0);
 }
+#endif

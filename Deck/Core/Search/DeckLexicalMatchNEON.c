@@ -2,6 +2,7 @@
 
 #include "DeckLexicalNEON.h"
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #include <stdlib.h>
 #include <string.h>
@@ -672,3 +673,4 @@ int32_t deck_lexical_match_strength_raw_neon(const uint8_t *text, size_t text_le
                                                 qkey, qkey_len, qkey_char_count, qkey_is_ascii,
                                                 raw_query, raw_query_len);
 }
+#endif
