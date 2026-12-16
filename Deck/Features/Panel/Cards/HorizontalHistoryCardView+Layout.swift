@@ -66,13 +66,16 @@ extension HorizontalHistoryCardView {
         cardContainerLayer.masksToBounds = true
         root.addSublayer(cardContainerLayer)
 
-        // Header
+        // Header (text surface underneath icon overlays so it can render with an opaque backing
+        // and native CoreGraphics font smoothing)
         headerLayer.masksToBounds = true
         cardContainerLayer.addSublayer(headerLayer)
 
+        headerTextSurfaceLayer.isOpaque = true
+        headerLayer.addSublayer(headerTextSurfaceLayer)
+
         appIconLayer.contentsGravity = .resizeAspect
         headerLayer.addSublayer(appIconLayer)
-        headerLayer.addSublayer(headerTextSurfaceLayer)
 
         typeIconLayer.contentsGravity = .center
         headerLayer.addSublayer(typeIconLayer)
@@ -137,10 +140,10 @@ extension HorizontalHistoryCardView {
     // MARK: - Colors & Non-Text Graphics
 
     private static var cachedLabelColors: [Bool: (primary: NSColor, secondary: NSColor, tertiary: NSColor)] = [:]
-    private static let darkHeaderBgCG = NSColor(red: 0.27, green: 0.27, blue: 0.285, alpha: 1.0).cgColor
-    private static let lightHeaderBgCG = NSColor(red: 0.955, green: 0.955, blue: 0.97, alpha: 1.0).cgColor
-    private static let darkContentBgCG = NSColor(red: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
-    private static let lightContentBgCG = NSColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0).cgColor
+    static let darkHeaderBgCG = NSColor(srgbRed: 0.27, green: 0.27, blue: 0.285, alpha: 1.0).cgColor
+    static let lightHeaderBgCG = NSColor(srgbRed: 0.955, green: 0.955, blue: 0.97, alpha: 1.0).cgColor
+    static let darkContentBgCG = NSColor(srgbRed: 0.215, green: 0.215, blue: 0.23, alpha: 1.0).cgColor
+    static let lightContentBgCG = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0).cgColor
     private static let blackCG = NSColor.black.cgColor
     private static let clearCG = NSColor.clear.cgColor
     private static let darkBorderCG = NSColor.white.withAlphaComponent(0.5).cgColor
@@ -153,15 +156,22 @@ extension HorizontalHistoryCardView {
         if let hit = Self.cachedLabelColors[dark] {
             return hit
         }
-        var primaryColor: NSColor = NSColor.labelColor
-        var secondaryColor: NSColor = NSColor.secondaryLabelColor
-        var tertiaryColor: NSColor = NSColor.tertiaryLabelColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            primaryColor = NSColor.labelColor.usingColorSpace(.sRGB) ?? NSColor.labelColor
-            secondaryColor = NSColor.secondaryLabelColor.usingColorSpace(.sRGB) ?? NSColor.secondaryLabelColor
-            tertiaryColor = NSColor.tertiaryLabelColor.usingColorSpace(.sRGB) ?? NSColor.tertiaryLabelColor
+        // Solid opaque ink colors on opaque card surfaces keep light-mode text and code crisp
+        // instead of washing out through translucent label alpha.
+        let resolved: (primary: NSColor, secondary: NSColor, tertiary: NSColor)
+        if dark {
+            resolved = (
+                NSColor(srgbRed: 0.93, green: 0.93, blue: 0.95, alpha: 1.0),
+                NSColor(srgbRed: 0.62, green: 0.62, blue: 0.66, alpha: 1.0),
+                NSColor(srgbRed: 0.45, green: 0.45, blue: 0.49, alpha: 1.0)
+            )
+        } else {
+            resolved = (
+                NSColor(srgbRed: 0.07, green: 0.07, blue: 0.08, alpha: 1.0),
+                NSColor(srgbRed: 0.40, green: 0.40, blue: 0.44, alpha: 1.0),
+                NSColor(srgbRed: 0.56, green: 0.56, blue: 0.60, alpha: 1.0)
+            )
         }
-        let resolved = (primaryColor, secondaryColor, tertiaryColor)
         Self.cachedLabelColors[dark] = resolved
         return resolved
     }
@@ -325,11 +335,12 @@ extension HorizontalHistoryCardView {
 
         switch item.itemType {
         case .image:
-            if let lease = imageSurfaceLease {
+            if let lease = imageSurfaceLease, lease.itemID == item.uniqueId {
                 imageSurfaceView.isHidden = false
-                imageSurfaceView.apply(lease: lease)
+                imageSurfaceView.apply(lease: lease, expectedItemID: item.uniqueId)
                 imagePlaceholderLayer.isHidden = true
             } else {
+                imageSurfaceView.apply(lease: nil)
                 imageSurfaceView.isHidden = true
                 imagePlaceholderLayer.isHidden = false
             }
@@ -419,7 +430,10 @@ extension HorizontalHistoryCardView {
 
     // MARK: - Geometry Layout & Pooled Text Surface Rendering
 
-    func layoutCardLayers(for item: ClipboardItem) {
+    func layoutCardLayers(
+        for item: ClipboardItem,
+        allowDeferredText: Bool = CardTextSurfacePool.shared.isActivelyScrolling
+    ) {
         let m = HistoryStripView.margin
         let size = cardSize
         let cardBox = CGRect(x: m, y: m, width: size, height: size)
@@ -516,9 +530,11 @@ extension HorizontalHistoryCardView {
             }
         }
 
-        renderHeaderTextSurface(for: item, allowDeferred: true)
-        renderContentTextSurface(for: item, allowDeferred: true)
-        renderBadgeSurface(cardBox: cardBox, allowDeferred: true)
+        // Render immediately when stationary (panel open, new clip, tag filter, appearance flip)
+        // so cards never commit a blank frame; coalesce pre-commit only during active 120 Hz scroll.
+        renderHeaderTextSurface(for: item, allowDeferred: allowDeferredText)
+        renderContentTextSurface(for: item, allowDeferred: allowDeferredText)
+        renderBadgeSurface(cardBox: cardBox, allowDeferred: allowDeferredText)
     }
 
 

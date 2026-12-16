@@ -40,6 +40,7 @@ struct ClipItemCardView: View {
     @Environment(\.displayScale) var displayScale
 
     // Thumbnail (pooled BGRA8 IOSurface rendered on CPU; zero retained CGImage or CA duplicate copy)
+    @State var imageBindingGeneration: UInt64 = 0
     @State var imageSurfaceLease: CardSurfacePool.SurfaceLease?
     @State var imageSurfaceRequestSize: CGSize?
     @State var imageThumbnailLoadID: UUID?
@@ -65,10 +66,13 @@ struct ClipItemCardView: View {
     }
 
     var activeImageSurfaceLease: CardSurfacePool.SurfaceLease? {
-        if imageStateItemID == item.uniqueId, let lease = imageSurfaceLease {
+        if imageStateItemID == item.uniqueId, let lease = imageSurfaceLease, lease.itemID == item.uniqueId {
             return lease
         }
-        return warmSurfaceLease
+        if let warm = warmSurfaceLease, warm.itemID == item.uniqueId {
+            return warm
+        }
+        return nil
     }
 
     var smartTaskID: SmartAnalysisTaskKey {
@@ -243,9 +247,12 @@ struct ClipItemCardView: View {
                 vm.isEditingItemTitle = false
             }
             .onDisappear {
-                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
+                imageBindingGeneration &+= 1
+                imageStateItemID = nil
+                imageThumbnailLoadID = nil
                 imageSurfaceLease = nil
                 imageSurfaceRequestSize = nil
+                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
                 if isEditingTitle {
                     titleDraft = item.displayTitle ?? ""
                     isEditingTitle = false

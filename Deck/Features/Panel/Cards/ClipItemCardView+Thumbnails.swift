@@ -60,10 +60,14 @@ extension ClipItemCardView {
     @MainActor
     func resetImageStateIfNeeded() {
         guard imageStateItemID != item.uniqueId else { return }
+        imageBindingGeneration &+= 1
+        let bindingGen = imageBindingGeneration
         imageStateItemID = item.uniqueId
-        imageSurfaceLease = warmSurfaceLease
-        imageSurfaceRequestSize = warmSurfaceLease.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
-        imageDimensionText = Self.formatPixelSize(warmSurfaceLease?.sourceSize ?? item.cachedHistoryImageDimensions)
+        CardSurfacePool.shared.bindCard(cardID: effectiveSurfaceCardID, itemID: item.uniqueId, generation: bindingGen)
+        let matchingWarm = warmSurfaceLease?.itemID == item.uniqueId ? warmSurfaceLease : nil
+        imageSurfaceLease = matchingWarm
+        imageSurfaceRequestSize = matchingWarm.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
+        imageDimensionText = Self.formatPixelSize(matchingWarm?.sourceSize ?? item.cachedHistoryImageDimensions)
         imageThumbnailLoadID = nil
         imageFileSizeText = nil
         isImageFileSizeLoading = false
@@ -175,13 +179,35 @@ extension ClipItemCardView {
 
         let itemID = item.uniqueId
         let cardID = effectiveSurfaceCardID
+        if imageStateItemID != itemID || imageBindingGeneration == 0 {
+            resetImageStateIfNeeded()
+        } else if let currentLease = imageSurfaceLease, currentLease.itemID == itemID {
+            imageBindingGeneration &+= 1
+            CardSurfacePool.shared.bindCard(
+                cardID: cardID,
+                itemID: itemID,
+                generation: imageBindingGeneration,
+                keepingSlotID: currentLease.slotID
+            )
+        }
+        let bindingGen = imageBindingGeneration
 
-        // Fast path: reuse warm IOSurface already in the fixed-capacity pool (O(1), zero decode).
-        if let warm = warmSurfaceLease ?? CardSurfacePool.shared.lookupWarmSurface(
+        // Fast path: reuse warm IOSurface already in the pool (O(1), zero decode).
+        if let matchingWarm = warmSurfaceLease, matchingWarm.itemID == itemID {
+            imageSurfaceLease = matchingWarm
+            imageSurfaceRequestSize = pixelBounds
+            if let sourceSize = matchingWarm.sourceSize ?? item.cachedHistoryImageDimensions {
+                imageDimensionText = Self.formatPixelSize(sourceSize)
+            }
+            return
+        }
+        if let warm = CardSurfacePool.shared.lookupWarmSurface(
             for: itemID,
             cardID: cardID,
+            bindingGeneration: bindingGen,
             targetPixelSize: pixelBounds
-        ) {
+        ), warm.itemID == itemID, warm.bindingGeneration == bindingGen,
+           CardSurfacePool.shared.activateLease(warm, cardID: cardID) {
             imageSurfaceLease = warm
             imageSurfaceRequestSize = pixelBounds
             if let sourceSize = warm.sourceSize ?? item.cachedHistoryImageDimensions {
@@ -204,11 +230,11 @@ extension ClipItemCardView {
 
         guard await gate.acquire() else { return }
         defer { gate.release() }
-        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID else { return }
+        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, imageBindingGeneration == bindingGen else { return }
 
         let currentItem = item
         let thumbnail = await currentItem.loadHistoryImageThumbnail(fitting: pixelBounds)
-        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, let thumbnail else { return }
+        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, imageBindingGeneration == bindingGen, let thumbnail else { return }
 
         let sourceSize = thumbnail.sourceSize ?? currentItem.cachedHistoryImageDimensions
         let decodedImage = thumbnail.image
@@ -219,12 +245,23 @@ extension ClipItemCardView {
                     sourceSize: sourceSize,
                     for: itemID,
                     cardID: cardID,
+                    bindingGeneration: bindingGen,
                     targetPixelSize: pixelBounds
                 )
             }
         }.value
 
-        guard !Task.isCancelled, isSlotActive, imageThumbnailLoadID == loadID, let lease else { return }
+        guard let lease else { return }
+        guard !Task.isCancelled,
+              isSlotActive,
+              imageThumbnailLoadID == loadID,
+              imageBindingGeneration == bindingGen,
+              lease.itemID == itemID,
+              lease.bindingGeneration == bindingGen else {
+            CardSurfacePool.shared.discardUnappliedLease(lease, cardID: cardID)
+            return
+        }
+        guard CardSurfacePool.shared.activateLease(lease, cardID: cardID) else { return }
         imageSurfaceLease = lease
         imageSurfaceRequestSize = thumbnail.satisfiesRequest ? pixelBounds : nil
         if let sourceSize {

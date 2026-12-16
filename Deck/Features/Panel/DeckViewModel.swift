@@ -92,7 +92,7 @@ final class DeckViewModel {
         // Reserve room for the taller queue bar so toggling it keeps card sizes stable.
         let overhead = Const.horizontalToolbarInset + Const.horizontalToolbarHeight
             + Const.horizontalToolbarListSpacing + Const.space4 * 2 + Const.horizontalQueueBarHeight
-        return max(horizontalPanelHeight - overhead, Const.cardSize)
+        return max(horizontalPanelHeight - overhead, Const.cardSize).rounded()
     }
 
     var selectedTag: DeckTag? {

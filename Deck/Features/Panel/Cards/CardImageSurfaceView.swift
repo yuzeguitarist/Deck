@@ -9,15 +9,16 @@ import SwiftUI
 /// `Image` or triggering `CABackingStoreUpdate_` / `CA::CG::AccelRenderer` GPU rasterization.
 struct CardImageSurfaceView: NSViewRepresentable {
     let lease: CardSurfacePool.SurfaceLease?
+    var expectedItemID: String? = nil
 
     func makeNSView(context: Context) -> CardImageSurfaceNSView {
         let view = CardImageSurfaceNSView()
-        view.apply(lease: lease)
+        view.apply(lease: lease, expectedItemID: expectedItemID)
         return view
     }
 
     func updateNSView(_ nsView: CardImageSurfaceNSView, context: Context) {
-        nsView.apply(lease: lease)
+        nsView.apply(lease: lease, expectedItemID: expectedItemID)
     }
 
     static func dismantleNSView(_ nsView: CardImageSurfaceNSView, coordinator: ()) {
@@ -47,6 +48,20 @@ final class CardImageSurfaceNSView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
+    #if DEBUG
+    var debugDisplayedSurface: IOSurfaceRef? {
+        guard let contents = imageLayer.contents,
+              CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() else {
+            return nil
+        }
+        return (contents as! IOSurfaceRef)
+    }
+
+    var debugDisplayedLeaseItemID: String? {
+        currentLease?.itemID
+    }
+    #endif
+
     /// Passive display surface: let clicks, drags, and context menus hit the enclosing card view.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -74,9 +89,15 @@ final class CardImageSurfaceNSView: NSView {
         layoutImageLayer()
     }
 
-    func apply(lease: CardSurfacePool.SurfaceLease?) {
-        currentLease = lease
-        guard let lease else {
+    func apply(lease: CardSurfacePool.SurfaceLease?, expectedItemID: String? = nil) {
+        let verifiedLease: CardSurfacePool.SurfaceLease?
+        if let lease, let expectedItemID, lease.itemID != expectedItemID {
+            verifiedLease = nil
+        } else {
+            verifiedLease = lease
+        }
+        currentLease = verifiedLease
+        guard let lease = verifiedLease else {
             if displayedSlotID != -1 || imageLayer.contents != nil {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)

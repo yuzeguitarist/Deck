@@ -26,13 +26,12 @@ extension VerticalHistoryRowView {
     }
 
     func refreshTextLayers(for item: ClipboardItem) {
-        renderOrScheduleTextSurface(for: item, allowDeferred: true)
+        renderOrScheduleTextSurface(for: item, allowDeferred: CardTextSurfacePool.shared.isActivelyScrolling)
     }
 
     func flushDeferredTextSurfaces() {
-        guard needsTextSurfaceRender else { return }
+        guard needsTextSurfaceRender, !isHidden, superview != nil, window != nil, let item = currentItem else { return }
         needsTextSurfaceRender = false
-        guard !isHidden, superview != nil, window != nil, let item = currentItem else { return }
         renderOrScheduleTextSurface(for: item, allowDeferred: false)
     }
 

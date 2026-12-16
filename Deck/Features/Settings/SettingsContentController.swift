@@ -31,6 +31,37 @@ private final class SettingsContentCanvasController: NSViewController, NSToolbar
         }
     }
 
+    private final class DarkDetailTintView: NSView {
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            updateTint()
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            updateTint()
+        }
+
+        private func updateTint() {
+            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            // In dark mode `.contentBackground` nearly matches the left sidebar glass (~RGB 38 vs 40).
+            // A uniform subtle light fill inside the clipped detail view gives dark mode the same
+            // grayer-left / lighter-right separation as light mode while preserving the 20pt continuous corners.
+            layer?.backgroundColor = isDark
+                ? NSColor.white.withAlphaComponent(0.085).cgColor
+                : NSColor.clear.cgColor
+        }
+    }
+
     private final class DetailBackgroundView: NSVisualEffectView {
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -135,6 +166,10 @@ private final class SettingsContentCanvasController: NSViewController, NSToolbar
         sidebarHostingController.sizingOptions = []
         sidebarHostingController.view.additionalSafeAreaInsets.top = 46
         pin(sidebarHostingController.view, to: sidebarController.view)
+
+        let darkDetailTint = DarkDetailTintView(frame: detailController.view.bounds)
+        detailController.view.addSubview(darkDetailTint)
+        pin(darkDetailTint, to: detailController.view)
 
         detailController.addChild(detailHostingController)
         detailController.view.addSubview(detailHostingController.view)

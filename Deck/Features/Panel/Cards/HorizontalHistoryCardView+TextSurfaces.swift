@@ -54,16 +54,42 @@ extension HorizontalHistoryCardView {
         return font
     }
 
+    /// Maps semantic translucent label colors inside rendered Markdown (`NSColor.labelColor` /
+    /// `secondaryLabelColor`) onto the card's solid ink tokens so Markdown cards match plain text
+    /// and code cards in stroke weight and contrast, while preserving link/syntax-highlight hues.
+    private static func crispCardAttributed(
+        _ source: NSAttributedString,
+        primaryColor: NSColor,
+        secondaryColor: NSColor
+    ) -> NSAttributedString {
+        let mutable = NSMutableAttributedString(attributedString: source)
+        let fullRange = NSRange(location: 0, length: mutable.length)
+        mutable.enumerateAttribute(.foregroundColor, in: fullRange, options: []) { value, range, _ in
+            guard let color = value as? NSColor else {
+                mutable.addAttribute(.foregroundColor, value: primaryColor, range: range)
+                return
+            }
+            if color == NSColor.labelColor || color == NSColor.textColor {
+                mutable.addAttribute(.foregroundColor, value: primaryColor, range: range)
+            } else if color == NSColor.secondaryLabelColor {
+                mutable.addAttribute(.foregroundColor, value: secondaryColor, range: range)
+            }
+        }
+        return mutable
+    }
+
     // MARK: - Deferred Pre-Commit Flush
 
     func flushDeferredTextSurfaces() {
+        // Keep dirty flags sticky if the cell is not yet attached to a window;
+        // `viewDidMoveToWindow()` flushes them immediately on attachment (`DeferredTextFlush` invariant).
+        guard isSlotActive, !isHidden, superview != nil, window != nil, let item else { return }
         let doHeader = needsHeaderRender
         let doContent = needsContentRender
         let doBadge = needsBadgeRender
         needsHeaderRender = false
         needsContentRender = false
         needsBadgeRender = false
-        guard isSlotActive, !isHidden, superview != nil, window != nil, let item else { return }
         if doHeader {
             renderHeaderTextSurface(for: item, allowDeferred: false)
         }
@@ -126,7 +152,8 @@ extension HorizontalHistoryCardView {
             cacheKey: cacheKey,
             pointSize: CGSize(width: size, height: headerH),
             scale: scale,
-            appearance: effectiveAppearance
+            appearance: effectiveAppearance,
+            opaqueBackground: dark ? Self.darkHeaderBgCG : Self.lightHeaderBgCG
         ) { _ in
             if !customTitle.isEmpty {
                 let h = ceil(titleSz * 1.25)
@@ -228,6 +255,7 @@ extension HorizontalHistoryCardView {
 
         // Tier A shared immutable minimal strip for image cards (~244 x 15 pt = 58 KB shared across all identical cards!).
         if item.itemType == .image && !item.isMissingFile && !item.isUnsupported {
+            contentTextSurfaceLayer.isOpaque = false
             let stripW = max(1, size - Const.space8 * 2)
             let stripH: CGFloat = 15
             let metaText = formattedImageMetaText()
@@ -276,10 +304,13 @@ extension HorizontalHistoryCardView {
         }
 
         // Tier B mutable size-class ring for unique full body text cards.
+        let useOpaqueBody = !(item.itemType == .image || item.isFileURLImage)
+        contentTextSurfaceLayer.isOpaque = useOpaqueBody
+        let bodyBgCG: CGColor? = useOpaqueBody ? (dark ? Self.darkContentBgCG : Self.lightContentBgCG) : nil
         let activeSmart = smartItemID == item.uniqueId ? smartState : SmartContentState()
         let hasMD = markdownItemID == item.uniqueId && markdownAttributed != nil
         let calcStr = (!activeSmart.isMarkdown ? activeSmart.calculationResult?.formattedResult : nil) ?? ""
-        let cacheKey = "hb|\(item.uniqueId)|\(Int(size.rounded()))x\(Int(contentH.rounded()))@\(Int(scale.rounded()))|\(dark ? 1 : 0)|\(item.isMissingFile ? 1 : 0)|\(item.isUnsupported ? 1 : 0)|\(hasMD ? 1 : 0)|\(calcStr)"
+        let cacheKey = "hb|\(item.uniqueId)|\(Int(size.rounded()))x\(Int(contentH.rounded()))@\(Int(scale.rounded()))|\(dark ? 1 : 0)|\(useOpaqueBody ? 1 : 0)|\(item.isMissingFile ? 1 : 0)|\(item.isUnsupported ? 1 : 0)|\(hasMD ? 1 : 0)|\(calcStr)"
         if cacheKey == lastContentCacheKey && contentTextSurfaceLayer.contents != nil {
             needsContentRender = false
             return
@@ -315,7 +346,8 @@ extension HorizontalHistoryCardView {
             ownerID: contentTextOwnerID,
             pointSize: bodySize,
             scale: scale,
-            appearance: effectiveAppearance
+            appearance: effectiveAppearance,
+            opaqueBackground: bodyBgCG
         ) { ctx in
             if item.isMissingFile {
                 let iconSz: CGFloat = 26
@@ -417,13 +449,19 @@ extension HorizontalHistoryCardView {
                         )
                     } else if item.isMarkdownFile {
                         if let mdAttr {
-                            CardTextSurfacePool.drawWrapped(mdAttr, in: textRect)
+                            CardTextSurfacePool.drawWrapped(
+                                Self.crispCardAttributed(mdAttr, primaryColor: primaryColor, secondaryColor: secondaryColor),
+                                in: textRect
+                            )
                         } else {
                             let fallback = item.firstMarkdownPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? item.displayDescription()
                             CardTextSurfacePool.drawWrappedPlain(fallback, font: Self.fallbackBodyFont12, color: primaryColor, in: textRect)
                         }
                     } else if activeSmart.isMarkdown, let mdAttr {
-                        CardTextSurfacePool.drawWrapped(mdAttr, in: textRect)
+                        CardTextSurfacePool.drawWrapped(
+                            Self.crispCardAttributed(mdAttr, primaryColor: primaryColor, secondaryColor: secondaryColor),
+                            in: textRect
+                        )
                     } else {
                         CardTextSurfacePool.drawWrappedPlain(
                             String(item.listText.prefix(textMax)),

@@ -174,13 +174,36 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         CATransaction.commit()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !isHidden, currentItem != nil else { return }
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        if abs(textSurfaceLayer.contentsScale - scale) > 0.01 {
+            textSurfaceLayer.contentsScale = scale
+            lastTextCacheKey = ""
+            needsTextSurfaceRender = true
+        }
+        if textSurfaceLayer.contents == nil {
+            needsTextSurfaceRender = true
+        }
+        if needsTextSurfaceRender {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            flushDeferredTextSurfaces()
+            CATransaction.commit()
+        }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         updateAppearanceColors()
         if let item = currentItem {
-            refreshTextLayers(for: item)
+            renderOrScheduleTextSurface(for: item, allowDeferred: false)
             refreshTypeSymbol(for: item)
         }
+        CATransaction.commit()
     }
 
     override func viewDidChangeBackingProperties() {
