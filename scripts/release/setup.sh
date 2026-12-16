@@ -9,6 +9,7 @@
 # It creates the environment "release", which only workflows on main can use, and stores these secrets there:
 #
 #   DEVELOPER_ID_CERTIFICATE, DEVELOPER_ID_PASSWORD   the Developer ID Application certificate with its key
+#   DEVELOPER_ID_PROVISIONING_PROFILE                 the Developer ID provisioning profile for iCloud sync
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER_ID       an App Store Connect API key
 #   SYMBOLS_PASSWORD                                  encrypts the debug symbols; symbols.sh reads it from the keychain
 #   DECK_DIAGNOSTICS_UPLOAD_TOKEN                     the token in Config/Secrets.xcconfig
@@ -55,16 +56,32 @@ create_environment() {
   [[ "$allowed" == "branch main" ]] || fail "only the branch main may use the environment release, but its settings allow: $allowed"
 }
 
-store_certificate() {
-  local team identity password certificate
+store_signing_credentials() {
+  local team matches cert_hash identity file password certificate
   team="$(python3 scripts/release/project.py team)"
-  identity="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($team)\)\".*/\1/p" | head -1)"
-  [[ -n "$identity" ]] || fail "this Mac has no Developer ID Application certificate of team $team"
+  matches="$(security find-identity -v -p codesigning | sed -n "s/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*\"\(Developer ID Application: .* ($team)\)\".*/\1	\2/p")"
+  [[ -n "$matches" ]] || fail "this Mac has no Developer ID Application certificate of team $team"
+  if [[ "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" -ne 1 ]]; then
+    fail "multiple Developer ID Application certificates of team $team found; keep only one in the keychain"
+  fi
+  IFS=$'\t' read -r cert_hash identity <<<"$matches"
+  file="$(python3 scripts/release/icloud.py find --team "$team" --identity "$cert_hash" 2>/dev/null || true)"
+  if [[ -n "$file" ]]; then
+    echo "Found matching Developer ID provisioning profile: $file"
+  else
+    echo "Download the Developer ID (macOS Direct Distribution) provisioning profile for com.yuzeguitar.Deck"
+    echo "with CloudKit (iCloud.app.deckclip.Deck) and Push Notifications enabled from Apple Developer."
+    read -r -e -p "The downloaded file, *.provisionprofile: " file
+    file="${file/#\~/$HOME}"
+  fi
+  # Validate the profile against the exact selected certificate before storing either secret.
+  python3 scripts/release/icloud.py validate --profile "$file" --team "$team" --identity "$cert_hash"
   echo "macOS now asks for your login password to export the key of this certificate: $identity"
   password="$(openssl rand -hex 24)"
   certificate="$(swift scripts/release/identity.swift "$identity" <<<"$password")"
   printf '%s' "$certificate" | store DEVELOPER_ID_CERTIFICATE
   printf '%s' "$password" | store DEVELOPER_ID_PASSWORD
+  base64 <"$file" | tr -d '\n' | store DEVELOPER_ID_PROVISIONING_PROFILE
 }
 
 store_notary_key() {
@@ -121,7 +138,7 @@ store_update_signing_key() {
 
 confirm "Create the environment release in $REPOSITORY?" || exit 1
 create_environment
-if confirm "Store the Developer ID certificate of this Mac?"; then store_certificate; fi
+if confirm "Store the Developer ID certificate and iCloud provisioning profile of this Mac?"; then store_signing_credentials; fi
 if confirm "Store an App Store Connect API key for notarization?"; then store_notary_key; fi
 if confirm "Store a password for the debug symbols, and keep it in this Mac's keychain?"; then store_symbols_password; fi
 if confirm "Store the diagnostics token of Config/Secrets.xcconfig?"; then store_diagnostics_token; fi

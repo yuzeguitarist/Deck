@@ -54,6 +54,8 @@ final class CloudSyncService {
     private(set) var pairingCode: PairingCode?
     /// Whether a code is shown or on its way.
     private(set) var isShowingCode = false
+    /// Whether this Mac currently holds a nearby pairing key.
+    private(set) var isPaired = false
 
     /// Whether a sync transfer, key change or device pairing is under way.
     var isBusy: Bool {
@@ -237,6 +239,9 @@ final class CloudSyncService {
                 await updateProfile(in: replica)
                 await start(links)
                 await cloud?.share(with: links.nearby)
+                isPaired = (try? await links.nearby?.isPaired) ?? false
+            } else {
+                isPaired = (try? NearbyLink.hasPairing(in: DeviceSecrets.store)) ?? false
             }
             // What was not sent before the app ended goes first, so that it is older than news.
             runHistory()
@@ -449,6 +454,7 @@ final class CloudSyncService {
             }
             bluetooth = state
         case .joined(let device):
+            isPaired = true
             changedDevices.remove(device)
             hideCode()
         case .identityChanged(let device): changedDevices.insert(device)
@@ -492,12 +498,26 @@ final class CloudSyncService {
         if let nearby = connection?.links.nearby { Task { await nearby.cancelOffer() } }
     }
 
+    /// Whether this Mac already has a nearby pairing key that joining another device's code would replace.
+    func hasNearbyPairing() async -> Bool {
+        await settle()
+        if let nearby = connection?.links.nearby {
+            let paired = (try? await nearby.isPaired) ?? isPaired
+            isPaired = paired
+            return paired
+        }
+        let paired = (try? NearbyLink.hasPairing(in: DeviceSecrets.store)) ?? isPaired
+        isPaired = paired
+        return paired
+    }
+
     /// Joins the device that shows the code.
     func join(_ code: PairingCode) async throws {
         setNearbyOn(true)
         await settle()
         guard let nearby = connection?.links.nearby else { throw PairingError.notFound }
         _ = try await nearby.join(code)
+        isPaired = true
     }
 
     /// Whether the other paired devices have to be added again when this one is removed.
@@ -509,6 +529,7 @@ final class CloudSyncService {
         if let nearby = connection.links.nearby {
             if await nearby.isPaired(with: device) { try await nearby.forgetPairing() }
             try await nearby.forget(device)
+            isPaired = (try? await nearby.isPaired) ?? false
         }
         try await connection.replica.edit { try $0.delete(DocumentKey(.device, device)) }
         changedDevices.remove(device)

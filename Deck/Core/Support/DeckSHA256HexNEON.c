@@ -2,6 +2,7 @@
 
 #include "DeckSHA256HexNEON.h"
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 
 #define DECK_ALIGN64 __attribute__((aligned(64)))
@@ -70,3 +71,4 @@ void deck_hex_encode_lower_neon(const uint8_t *src,
         out_hex[i * 2 + 1] = kHexDigits[b & 0x0Fu];
     }
 }
+#endif

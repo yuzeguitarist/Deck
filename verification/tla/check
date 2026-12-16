@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 VERSION=1.8.0
-SHA256=a44d1d017b5f3c3c3e55434793e4ab35e740d08f3da2327b4733a184f90ed8b6
+SHA256=b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7
 CACHE="${DECK_TOOLS:-$HOME/Library/Caches/deck-tools}"
 JAR="$CACHE/tla2tools-$VERSION-$SHA256.jar"
 
@@ -19,10 +19,17 @@ else
 fi
 
 mkdir -p "$CACHE"
+if [ -f "$JAR" ] && ! echo "$SHA256  $JAR" | shasum -a 256 -c --quiet 2>/dev/null; then
+    rm -f "$JAR"
+fi
 if [ ! -f "$JAR" ]; then
-    curl -fsSL --retry 3 -o "$JAR.part" \
+    tmp="$(mktemp "$CACHE/tla2tools-$VERSION.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL --retry 3 -o "$tmp" \
         "https://github.com/tlaplus/tlaplus/releases/download/v$VERSION/tla2tools.jar"
-    mv "$JAR.part" "$JAR"
+    echo "$SHA256  $tmp" | shasum -a 256 -c --quiet
+    mv -f "$tmp" "$JAR"
+    trap - EXIT
 fi
 echo "$SHA256  $JAR" | shasum -a 256 -c --quiet
 

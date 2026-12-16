@@ -81,11 +81,15 @@ private struct SettingsPlainTextField: NSViewRepresentable {
         textField.cell?.usesSingleLineMode = true
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        textField.isEnabled = context.environment.isEnabled
         return textField
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         context.coordinator.parent = self
+        if nsView.isEnabled != context.environment.isEnabled {
+            nsView.isEnabled = context.environment.isEnabled
+        }
         if nsView.stringValue != text {
             nsView.stringValue = text
         }
@@ -144,11 +148,15 @@ private struct SettingsPlainNumberField: NSViewRepresentable {
         textField.font = .monospacedDigitSystemFont(ofSize: SettingsMetrics.titleFontSize, weight: .regular)
         textField.textColor = .labelColor
         textField.alignment = .center
+        textField.isEnabled = context.environment.isEnabled
         return textField
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
         context.coordinator.parent = self
+        if nsView.isEnabled != context.environment.isEnabled {
+            nsView.isEnabled = context.environment.isEnabled
+        }
         if nsView.stringValue != "\(value)" {
             nsView.stringValue = "\(value)"
         }

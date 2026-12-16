@@ -652,6 +652,61 @@ struct PairingTests {
         #expect(try await eventually(.seconds(30)) { await phone.log.peers["mac"] == .bluetooth })
         for device in [mac, phone] { await device.link.stop() }
     }
+
+    /// Adding a third device from an already-paired host keeps the existing group; joining a host with a
+    /// different key replaces the local pairing and drops the earlier nearby-only peer.
+    @Test func threeDeviceGroupPreservesOrReplacesPairingKey() async throws {
+        let room = Room()
+        let macA = try Device("mac-a", 1, in: room)
+        let macB = try Device("mac-b", 2, in: room)
+        let macC = try Device("mac-c", 3, in: room)
+        let macD = try Device("mac-d", 4, in: room)
+        for device in [macA, macB, macC, macD] { try await device.link.start() }
+
+        #expect(try !NearbyLink.hasPairing(in: macA.secrets))
+        #expect(try await macB.link.join(macA.link.makeOffer()) == "mac-a")
+        #expect(try NearbyLink.hasPairing(in: macA.secrets))
+        #expect(try NearbyLink.hasPairing(in: macB.secrets))
+        #expect(try await eventually { await macA.log.peers["mac-b"] != nil })
+        let groupAB = try #require(macA.secrets.pairedKey)
+
+        // Showing a code on an already-paired device adds a third device without replacing the shared key.
+        #expect(try await macC.link.join(macA.link.makeOffer()) == "mac-a")
+        #expect(macC.secrets.pairedKey == groupAB)
+        try await macC.copy(["from-c"])
+        #expect(try await eventually { try await macB.texts.contains("from-c") })
+
+        // Joining a host that holds a different pairing key replaces macA's key and disconnects macB and macC.
+        #expect(try await macA.link.join(macD.link.makeOffer()) == "mac-d")
+        let groupAD = try #require(macD.secrets.pairedKey)
+        #expect(groupAD != groupAB)
+        #expect(macA.secrets.pairedKey == groupAD)
+        #expect(try await eventually {
+            let peers = await macA.log.peers
+            return peers["mac-d"] != nil && peers["mac-b"] == nil && peers["mac-c"] == nil
+        })
+        for device in [macA, macB, macC, macD] { await device.link.stop() }
+    }
+
+    /// Cancelling one join must not cancel a newer join that starts right after it.
+    @Test func cancellingAJoinDoesNotCancelANewerJoin() async throws {
+        let room = Room()
+        let host = try Device("host", 1, in: room)
+        let guest = try Device("guest", 2, in: room)
+        try await host.link.start()
+        try await guest.link.start()
+        let unreachable = PairingOffer(host: IdentityCard(keys: [.init(algorithm: 1, publicKey: Data([9, 9, 9]))]), lasting: .seconds(60)).code
+
+        for _ in 0..<8 {
+            let first = Task { try await guest.link.join(unreachable, within: .seconds(10)) }
+            try await Task.sleep(for: .milliseconds(5))
+            first.cancel()
+            let offer = try await host.link.makeOffer()
+            #expect(try await guest.link.join(offer, within: .seconds(10)) == "host")
+            _ = await first.result
+        }
+        for device in [host, guest] { await device.link.stop() }
+    }
 }
 
 extension DeviceIdentity {

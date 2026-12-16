@@ -60,7 +60,7 @@ public actor NearbyLink: RelayChannel {
     private struct Joining {
         let code: PairingCode
         /// Says to the host that it is the same guest, when the first connection ended too early.
-        let guest = VaultKey().bytes.prefix(16)
+        let guest: Data
         let continuation: CheckedContinuation<String, any Error>
     }
 
@@ -928,6 +928,11 @@ public actor NearbyLink: RelayChannel {
 
     // MARK: Pairing
 
+    /// Whether `secrets` already hold the key that paired devices share.
+    public static func hasPairing(in secrets: any SecretStore) throws -> Bool {
+        try secrets.read(SecretName.pairedKey) != nil
+    }
+
     /// Whether this device has the key that paired devices share. Showing a code alone does not make it so. The first
     /// guest that takes the code does, also when the key does not arrive there: see `makeOffer`.
     public var isPaired: Bool {
@@ -1019,19 +1024,25 @@ public actor NearbyLink: RelayChannel {
     /// - Returns: The id of that device.
     public func join(_ code: PairingCode, within time: Duration = .seconds(60)) async throws -> String {
         fail(CancellationError())
+        try Task.checkCancellation()
+        let guest = VaultKey().bytes.prefix(16)
         let deadline = Task {
             try await Task.sleep(for: time)
-            if joining?.code == code { fail(PairingError.notFound) }
+            fail(PairingError.notFound, for: guest)
         }
         defer { deadline.cancel() }
         do {
-            let host = try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { continuation in
-                    joining = Joining(code: code, continuation: continuation)
+            let host: String = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, any Error>) in
+                    if Task.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    joining = Joining(code: code, guest: guest, continuation: continuation)
                     Task { await replan() }
                 }
             } onCancel: {
-                Task { await fail(CancellationError()) }
+                Task { await fail(CancellationError(), for: guest) }
             }
             await replan()
             return host
@@ -1041,10 +1052,10 @@ public actor NearbyLink: RelayChannel {
         }
     }
 
-    private func fail(_ error: any Error) {
-        let failed = joining
+    private func fail(_ error: any Error, for guest: Data? = nil) {
+        guard let failed = joining, guest == nil || failed.guest == guest else { return }
         joining = nil
-        failed?.continuation.resume(throwing: error)
+        failed.continuation.resume(throwing: error)
     }
 
     /// Whether the person still waits for this join. They may have given up or scanned another code, and another
@@ -1095,7 +1106,7 @@ public actor NearbyLink: RelayChannel {
             joining.continuation.resume(returning: host.device)
             return host.device
         case .refusal:
-            if isWanted(joining) { fail(PairingError.used) }
+            if isWanted(joining) { fail(PairingError.used, for: joining.guest) }
             throw ChannelError.closed
         default: throw ChannelError.closed
         }

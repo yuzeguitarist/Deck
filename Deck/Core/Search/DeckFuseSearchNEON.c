@@ -6,6 +6,7 @@
 // Swift's strict IEEE-754 unfused multiply/add to 0 ULP across -O0..-O3.
 #pragma STDC FP_CONTRACT OFF
 
+#if defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #include <math.h>
 #include <string.h>
@@ -792,3 +793,4 @@ double deck_fuse_score_ci_ascii_neon(const uint8_t *hay, size_t hay_len,
     double score = 1.0 - (consecutive_bonus * 0.5 + start_bonus * 0.3 + coverage_ratio * 0.2);
     return (score <= threshold) ? score : -1.0;
 }
+#endif

@@ -124,6 +124,7 @@ jobs:
         env:
           FOUND: >-
             ${{ secrets.DEVELOPER_ID_CERTIFICATE != '' && secrets.DEVELOPER_ID_PASSWORD != ''
+            && secrets.DEVELOPER_ID_PROVISIONING_PROFILE != ''
             && secrets.NOTARY_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != ''
             && secrets.SYMBOLS_PASSWORD != '' && secrets.DECK_UPDATE_SIGNING_KEY != '' }}
         run: |
@@ -156,11 +157,16 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain"
       - name: Sign the app and build the disk image
-        run: scripts/release/package.sh sign image
+        env:
+          PROVISIONING_PROFILE_B64: ${{ secrets.DEVELOPER_ID_PROVISIONING_PROFILE }}
+        run: |
+          export PROVISIONING_PROFILE="$RUNNER_TEMP/Deck.provisionprofile"
+          base64 --decode <<<"$PROVISIONING_PROFILE_B64" > "$PROVISIONING_PROFILE"
+          scripts/release/package.sh sign image
       - name: Delete the certificate
         if: always()
         run: |
-          rm -f "$RUNNER_TEMP/certificate.p12"
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/Deck.provisionprofile"
           security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
       - name: Notarize
         env:

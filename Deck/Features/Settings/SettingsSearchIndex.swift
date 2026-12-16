@@ -227,7 +227,7 @@ enum SettingsSearchIndex {
             .init(.cloudSync, NSLocalizedString("与附近的设备同步", comment: "Nearby sync: switch"),
                   NSLocalizedString("使用局域网和蓝牙，无需互联网", comment: "Nearby sync: how it works")),
             .init(.cloudSync, NSLocalizedString("添加设备", comment: "Nearby sync: add a device"),
-                  NSLocalizedString("在另一台设备上打开 Deck，然后扫描二维码", comment: "Nearby sync: how to add a device")),
+                  NSLocalizedString("在另一台设备上打开 Deck，扫描二维码或粘贴配对链接", comment: "Nearby sync: how to add a device")),
             .init(.cloudSync, NSLocalizedString("设备", comment: "LAN sharing: devices section")),
             .init(.cloudSync, NSLocalizedString("在 iPhone 上使用 Deck AI", comment: "AI on iPhone: switch")),
 
