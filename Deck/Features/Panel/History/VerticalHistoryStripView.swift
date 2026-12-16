@@ -49,11 +49,16 @@ final class VerticalHistoryStripView: NSView {
     private var pendingVisibilityDelivery = false
     private var pendingAppearedIndices: [Int] = []
     private var pendingVisibleRange: ClosedRange<Int>?
+    private var lastDeliveredItemCount = 0
     private var hoverTrackingArea: NSTrackingArea?
     private var hoveredRowIndex: Int?
 
     var onAppear: ((Int) -> Void)?
     var onVisibleChange: ((ClosedRange<Int>?) -> Void)?
+
+    var currentVisibleRange: ClosedRange<Int>? { visibleRange }
+    var currentContentExtent: Double { Double(contentHeight) }
+    var currentViewportExtent: Double { Double(scrollView.contentView.bounds.height) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -335,6 +340,7 @@ final class VerticalHistoryStripView: NSView {
             for row in rows.values { retire(row) }
             rows.removeAll()
             visibleRange = nil
+            lastDeliveredItemCount = 0
             return
         }
 
@@ -368,15 +374,21 @@ final class VerticalHistoryStripView: NSView {
         let visUpper = max(visLower, min(count - 1, Int(floor((clipBounds.maxY - 1 - originY) / pitch))))
         let inSight = visLower...visUpper
         let changed = inSight != visibleRange
+        let itemCountChanged = count != lastDeliveredItemCount
         visibleRange = inSight
 
-        guard !appeared.isEmpty || changed else { return }
+        guard HistoryViewportPagingPolicy.shouldDeliverVisibilityUpdate(
+            appearedCount: appeared.count,
+            visibleRangeChanged: changed,
+            itemCountChanged: itemCountChanged,
+            contentExtent: Double(contentHeight),
+            viewportExtent: Double(clipBounds.height)
+        ) else { return }
+        lastDeliveredItemCount = count
         if !appeared.isEmpty {
             pendingAppearedIndices.append(contentsOf: appeared)
         }
-        if changed {
-            pendingVisibleRange = inSight
-        }
+        pendingVisibleRange = inSight
         guard !pendingVisibilityDelivery else { return }
         pendingVisibilityDelivery = true
         DispatchQueue.main.async { [weak self] in
@@ -386,8 +398,8 @@ final class VerticalHistoryStripView: NSView {
             let batchVisible = self.pendingVisibleRange
             self.pendingAppearedIndices.removeAll(keepingCapacity: true)
             self.pendingVisibleRange = nil
-            for idx in batchAppeared { self.onAppear?(idx) }
             if let batchVisible { self.onVisibleChange?(batchVisible) }
+            for idx in batchAppeared { self.onAppear?(idx) }
         }
     }
 

@@ -22,6 +22,7 @@ enum ClipItemNativeContextMenu {
     static func makeMenu(for context: Context) -> NSMenu {
         let menu = NSMenu()
         let proxy = MenuActionProxy()
+        menu.delegate = proxy
         objc_setAssociatedObject(menu, &associatedProxyKey, proxy, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 
         if context.isMultiSelected {
@@ -549,6 +550,14 @@ private final class MenuActionProxy: NSObject, NSMenuDelegate {
         guard let token = sender.representedObject as? NSNumber,
               let action = actions[token.intValue] else { return }
         action()
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        MainWindowController.shared.beginContextMenuOverlay()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        MainWindowController.shared.endContextMenuOverlay()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

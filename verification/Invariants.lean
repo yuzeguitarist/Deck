@@ -3936,4 +3936,349 @@ theorem step_idempotent (mode : Mode) (cur : Option Bool) (sys : Bool) (luma : O
 
 end BackdropAppearanceHysteresis
 
+namespace AdaptiveViewportPaging
+
+/-!
+Formal invariants for `HistoryViewportPagingPolicy`:
+1. Adaptive initial presentation page size stays within `[minPage, maxPage]` and strictly fills
+   the viewport whenever the viewport demand fits within `maxPage`.
+2. Automatic paging never fires while inactive or loading, and immediately triggers once active
+   and idle whenever the viewport is under-filled and `hasMore = true`.
+3. Warm presentation cache `hasMoreData` remains `true` for exact initial-page caches.
+4. Constructive counterexamples prove why fixed `pageSize = 24` and `cachedCount == 50` caused
+   compact vertical sidebar empty gaps and stranded scrolling.
+-/
+
+def ceilDiv (n d : Nat) : Nat :=
+  if d = 0 then 0 else (n + d - 1) / d
+
+def adaptiveInitialPageSize (viewport pitch insets minPage maxPage overscan margin : Nat) : Nat :=
+  let lo := max 1 minPage
+  let hi := max lo maxPage
+  if pitch = 0 ∨ viewport ≤ insets then
+    lo
+  else
+    let usable := viewport - insets
+    let slots := ceilDiv usable pitch
+    let desired := slots + max 1 overscan + margin
+    min hi (max lo desired)
+
+inductive PagingDecision where
+  | none
+  | deferUntilActiveOrIdle
+  | loadNextPage
+  deriving DecidableEq
+
+def isUnderfilled (content viewport : Nat) : Bool :=
+  viewport > 0 && content ≤ viewport
+
+def evalPaging (isActive isLoading hasMore pubReady : Bool)
+    (itemCount content viewport : Nat) : PagingDecision :=
+  if !hasMore || itemCount = 0 || !pubReady then
+    .none
+  else if !isUnderfilled content viewport then
+    .none
+  else if !isActive || isLoading then
+    .deferUntilActiveOrIdle
+  else
+    .loadNextPage
+
+def cachedHasMore (totalCount cachedCount expectedPageSize : Nat) : Bool :=
+  totalCount > cachedCount || (expectedPageSize > 0 && cachedCount ≥ expectedPageSize)
+
+def buggyCachedHasMore (totalCount cachedCount : Nat) : Bool :=
+  totalCount > cachedCount || cachedCount = 50
+
+theorem ceilDiv_mul_ge (n d : Nat) (hd : d > 0) : ceilDiv n d * d ≥ n := by
+  simp only [ceilDiv, Nat.ne_of_gt hd, ite_false]
+  have hMod : (n + d - 1) % d < d := Nat.mod_lt _ hd
+  have hDiv := Nat.div_add_mod (n + d - 1) d
+  rw [Nat.mul_comm] at hDiv
+  omega
+
+theorem adaptive_within_bounds (viewport pitch insets minPage maxPage overscan margin : Nat)
+    (hMin : 1 ≤ minPage) (hOrder : minPage ≤ maxPage) :
+    let size := adaptiveInitialPageSize viewport pitch insets minPage maxPage overscan margin
+    minPage ≤ size ∧ size ≤ maxPage := by
+  simp only [adaptiveInitialPageSize]
+  have hLo : max 1 minPage = minPage := by omega
+  have hHi : max minPage maxPage = maxPage := by omega
+  rw [hLo, hHi]
+  split
+  · exact ⟨Nat.le_refl _, hOrder⟩
+  · omega
+
+theorem adaptive_fills_viewport (viewport pitch insets minPage maxPage overscan margin : Nat)
+    (hPitch : pitch > 0) (hView : viewport > insets) (hMin : 1 ≤ minPage) (hOrder : minPage ≤ maxPage)
+    (hBudget : viewport ≤ maxPage * pitch + insets) :
+    adaptiveInitialPageSize viewport pitch insets minPage maxPage overscan margin * pitch + insets ≥ viewport := by
+  simp only [adaptiveInitialPageSize]
+  have hNotGuard : ¬ (pitch = 0 ∨ viewport ≤ insets) := by omega
+  simp only [hNotGuard, ite_false]
+  have hLo : max 1 minPage = minPage := by omega
+  have hHi : max minPage maxPage = maxPage := by omega
+  rw [hLo, hHi]
+  have hSlots : ceilDiv (viewport - insets) pitch * pitch ≥ viewport - insets :=
+    ceilDiv_mul_ge (viewport - insets) pitch hPitch
+  let desired := ceilDiv (viewport - insets) pitch + max 1 overscan + margin
+  by_cases hCap : max minPage desired ≤ maxPage
+  · have hMinEq : min maxPage (max minPage desired) = max minPage desired := by omega
+    rw [hMinEq]
+    have hGeSlots : ceilDiv (viewport - insets) pitch ≤ max minPage desired := by omega
+    have hMul := Nat.mul_le_mul_right pitch hGeSlots
+    omega
+  · have hMinEq : min maxPage (max minPage desired) = maxPage := by omega
+    rw [hMinEq]
+    exact hBudget
+
+theorem underfilled_active_idle_triggers_load (itemCount content viewport : Nat)
+    (hItems : itemCount > 0) (hView : viewport > 0) (hUnder : content ≤ viewport) :
+    evalPaging true false true true itemCount content viewport = .loadNextPage := by
+  have hItemNe : itemCount ≠ 0 := Nat.ne_of_gt hItems
+  simp [evalPaging, isUnderfilled, hItemNe, hView, hUnder]
+
+theorem inactive_never_loads (isLoading hasMore pubReady : Bool) (itemCount content viewport : Nat) :
+    evalPaging false isLoading hasMore pubReady itemCount content viewport ≠ .loadNextPage := by
+  unfold evalPaging
+  by_cases h1 : (!hasMore || decide (itemCount = 0) || !pubReady) = true
+  · simp [h1]
+  · simp only [h1, Bool.false_eq_true, ite_false]
+    by_cases h2 : (!isUnderfilled content viewport) = true
+    · simp [h2]
+    · simp [h2]
+
+theorem loading_never_double_loads (isActive hasMore pubReady : Bool) (itemCount content viewport : Nat) :
+    evalPaging isActive true hasMore pubReady itemCount content viewport ≠ .loadNextPage := by
+  unfold evalPaging
+  by_cases h1 : (!hasMore || decide (itemCount = 0) || !pubReady) = true
+  · simp [h1]
+  · simp only [h1, Bool.false_eq_true, ite_false]
+    by_cases h2 : (!isUnderfilled content viewport) = true
+    · simp [h2]
+    · simp [h2]
+
+theorem deferred_wakes_on_activation (itemCount content viewport : Nat)
+    (hItems : itemCount > 0) (hView : viewport > 0) (hUnder : content ≤ viewport) :
+    evalPaging false false true true itemCount content viewport = .deferUntilActiveOrIdle ∧
+    evalPaging true false true true itemCount content viewport = .loadNextPage := by
+  have hItemNe : itemCount ≠ 0 := Nat.ne_of_gt hItems
+  simp [evalPaging, isUnderfilled, hItemNe, hView, hUnder]
+
+theorem cachedHasMore_exact_page_keeps_more (pageSize : Nat) (hPos : pageSize > 0) :
+    cachedHasMore 0 pageSize pageSize = true := by
+  simp [cachedHasMore, hPos]
+
+/-- Constructive counterexample: fixed 24 compact rows (pitch 35pt, insets 150pt) leave a 210pt
+    empty bottom gap on a 1200pt sidebar viewport (`24 * 35 + 150 = 990 < 1200`), whereas adaptive
+    sizing computes 41 rows (`41 * 35 + 150 = 1585 > 1200`). -/
+theorem buggyFixed24_strands_compact_sidebar :
+    24 * 35 + 150 < 1200 ∧
+    adaptiveInitialPageSize 1200 35 150 24 96 6 5 = 41 ∧
+    41 * 35 + 150 > 1200 := by
+  decide
+
+/-- Constructive counterexample: pre-fix `recentItemsCache.count == 50` falsely reports
+    `hasMoreData = false` for a 24-item presentation cache before `totalCount` loads. -/
+theorem buggyCachedHasMore_drops_history :
+    buggyCachedHasMore 0 24 = false ∧ cachedHasMore 0 24 24 = true := by
+  decide
+
+end AdaptiveViewportPaging
+
+namespace PanelMenuAndPasteActivation
+
+/-!
+Formal invariants for `PasteDeliveryGuardCore`:
+1. Any open panel context menu (`menuCount > 0`) strictly blocks both outside-click dismiss
+   and resign-key dismiss so clicking "Paste" in a menu outside the narrow sidebar frame can
+   never cancel the menu action.
+2. Returning focus for paste delivery while Deck is active or frontmost ALWAYS selects
+   `yieldThenActivate`, even if another Deck window (such as Settings) became key on panel close.
+3. Reopening the panel while Deck is frontmost preserves the last valid external target app
+   and never yields Deck or a terminated app.
+4. Conflicting held physical modifiers (such as Shift from Shift+Enter) are always disjoint
+   from the desired paste shortcut flags.
+-/
+
+structure OverlayGuard where
+  externalOverlay : Bool
+  menuCount : Nat
+  deriving DecidableEq
+
+def beginMenu (g : OverlayGuard) : OverlayGuard :=
+  { g with menuCount := g.menuCount + 1 }
+
+def endMenu (g : OverlayGuard) : OverlayGuard :=
+  { g with menuCount := g.menuCount - 1 }
+
+def allowOutsideClick (g : OverlayGuard) (panelVisible auth justAuth pinned deleteConfirm
+    insidePanel insidePreview textEditor insideEditor canClose : Bool) : Bool :=
+  if !panelVisible || auth || justAuth || pinned || deleteConfirm || g.menuCount > 0 then
+    false
+  else if insidePanel || insidePreview then
+    false
+  else if textEditor then
+    !insideEditor && canClose
+  else
+    !g.externalOverlay
+
+def buggyOutsideClickNoMenuGuard (g : OverlayGuard) (panelVisible insidePanel : Bool) : Bool :=
+  panelVisible && !insidePanel && !g.externalOverlay
+
+inductive ActivationStep where
+  | skip
+  | yieldThenActivate
+  | activateDirectly
+  deriving DecidableEq
+
+def planActivation (targetValid alreadyFrontmost deckIsActive frontmostIsDeck
+    otherDeckKey forPaste : Bool) : ActivationStep :=
+  if !targetValid || alreadyFrontmost then
+    .skip
+  else if !forPaste && otherDeckKey then
+    .skip
+  else if deckIsActive || frontmostIsDeck then
+    .yieldThenActivate
+  else
+    .activateDirectly
+
+def buggyPlanActivationNoYield (targetValid alreadyFrontmost otherDeckKey : Bool) : ActivationStep :=
+  if !targetValid || alreadyFrontmost || otherDeckKey then .skip else .activateDirectly
+
+structure ModifierFlags where
+  shift : Bool
+  ctrl : Bool
+  opt : Bool
+  cmd : Bool
+  deriving DecidableEq
+
+def conflictingModifiers (hw desired mask : ModifierFlags) : ModifierFlags :=
+  { shift := hw.shift && mask.shift && !desired.shift
+    ctrl  := hw.ctrl  && mask.ctrl  && !desired.ctrl
+    opt   := hw.opt   && mask.opt   && !desired.opt
+    cmd   := hw.cmd   && mask.cmd   && !desired.cmd }
+
+def flagsOverlap (a b : ModifierFlags) : Bool :=
+  (a.shift && b.shift) || (a.ctrl && b.ctrl) || (a.opt && b.opt) || (a.cmd && b.cmd)
+
+theorem menu_open_blocks_outside_click_dismiss (g : OverlayGuard)
+    (panelVisible auth justAuth pinned deleteConfirm insidePanel insidePreview
+     textEditor insideEditor canClose : Bool)
+    (hMenu : g.menuCount > 0) :
+    allowOutsideClick g panelVisible auth justAuth pinned deleteConfirm
+      insidePanel insidePreview textEditor insideEditor canClose = false := by
+  simp [allowOutsideClick, hMenu]
+
+theorem nested_menu_close_preserves_outer_guard (g : OverlayGuard) :
+    (endMenu (beginMenu (beginMenu g))).menuCount > 0 := by
+  simp [beginMenu, endMenu]
+
+theorem paste_activation_yields_when_deck_active (frontmostIsDeck otherDeckKey : Bool) :
+    planActivation true false true frontmostIsDeck otherDeckKey true = .yieldThenActivate := by
+  simp [planActivation]
+
+theorem plain_dismiss_respects_other_deck_key_window (deckIsActive frontmostIsDeck : Bool) :
+    planActivation true false deckIsActive frontmostIsDeck true false = .skip := by
+  simp [planActivation]
+
+theorem conflicting_modifiers_disjoint_from_desired (hw desired mask : ModifierFlags) :
+    flagsOverlap (conflictingModifiers hw desired mask) desired = false := by
+  cases hw with | mk s1 c1 o1 m1 =>
+  cases desired with | mk s2 c2 o2 m2 =>
+  cases mask with | mk s3 c3 o3 m3 =>
+  cases s1 <;> cases c1 <;> cases o1 <;> cases m1 <;>
+  cases s2 <;> cases c2 <;> cases o2 <;> cases m2 <;>
+  cases s3 <;> cases c3 <;> cases o3 <;> cases m3 <;>
+  rfl
+
+/-- Constructive counterexample: without the menu overlay guard, clicking a menu item located
+    outside the sidebar frame triggers immediate panel dismissal before NSMenu dispatches. -/
+theorem buggyNoMenuGuard_cancels_right_click_paste :
+    let g : OverlayGuard := { externalOverlay := false, menuCount := 1 }
+    buggyOutsideClickNoMenuGuard g true false = true ∧
+    allowOutsideClick g true false false false false false false false false false = false := by
+  decide
+
+/-- Constructive counterexample: without cooperative yield and paste override, having Settings
+    open skips returning focus to the target editor, whereas `planActivation` yields and activates. -/
+theorem buggyNoYield_blocks_paste_when_settings_open :
+    buggyPlanActivationNoYield true false true = .skip ∧
+    planActivation true false true true true true = .yieldThenActivate := by
+  decide
+
+/-- Constructive counterexample: Shift+Enter leaves Shift held while target paste is Cmd+V. -/
+theorem shiftEnter_detects_held_shift_conflict :
+    let shiftOnly : ModifierFlags := { shift := true, ctrl := false, opt := false, cmd := false }
+    let cmdOnly   : ModifierFlags := { shift := false, ctrl := false, opt := false, cmd := true }
+    let allMask   : ModifierFlags := { shift := true, ctrl := true, opt := true, cmd := true }
+    (conflictingModifiers shiftOnly cmdOnly allMask).shift = true ∧
+    (conflictingModifiers shiftOnly cmdOnly allMask).cmd = false := by
+  decide
+
+end PanelMenuAndPasteActivation
+
+namespace AppearanceKeyedIconCache
+
+/-!
+Formal invariants for `AppIconAppearanceResolver`:
+1. Every cache hit preserves the requested `Variant` (`light` vs `dark`) and pixel bucket.
+2. Storing a light icon never satisfies a dark lookup.
+3. Constructive counterexample proves why a single static `cachedIcon: NSImage?` leaked the
+   light icon into Dark Mode on the Settings About page.
+-/
+
+inductive Variant where
+  | light
+  | dark
+  deriving DecidableEq
+
+structure IconEntry where
+  variant : Variant
+  pixelSize : Nat
+  iconId : Nat
+  deriving DecidableEq
+
+def lookup : List IconEntry → Variant → Nat → Option IconEntry
+  | [], _, _ => none
+  | e :: rest, v, px => if e.variant = v ∧ e.pixelSize = px then some e else lookup rest v px
+
+def store (cache : List IconEntry) (entry : IconEntry) : List IconEntry :=
+  entry :: cache.filter (fun e => !(e.variant = entry.variant && e.pixelSize = entry.pixelSize))
+
+def buggySingleCacheLookup (cached : Option IconEntry) (_v : Variant) : Option IconEntry :=
+  cached
+
+theorem lookup_preserves_variant (cache : List IconEntry) (v : Variant) (px : Nat) (e : IconEntry)
+    (hHit : lookup cache v px = some e) :
+    e.variant = v ∧ e.pixelSize = px := by
+  induction cache with
+  | nil => simp [lookup] at hHit
+  | cons head tail ih =>
+      simp only [lookup] at hHit
+      split at hHit
+      · rename_i hMatch
+        cases hHit
+        exact hMatch
+      · exact ih hHit
+
+theorem store_light_never_hits_dark (px id : Nat) :
+    lookup (store [] { variant := .light, pixelSize := px, iconId := id }) .dark px = none := by
+  simp [store, lookup]
+
+theorem light_and_dark_never_alias (px lightId darkId : Nat) (hDiff : lightId ≠ darkId) :
+    let c1 := store [] { variant := .light, pixelSize := px, iconId := lightId }
+    let c2 := store c1 { variant := .dark, pixelSize := px, iconId := darkId }
+    lookup c2 .light px ≠ lookup c2 .dark px := by
+  simp [store, lookup, hDiff]
+
+/-- Constructive counterexample: a single static `cachedIcon` populated in light mode returns the
+    light icon when Settings switches to Dark Mode. -/
+theorem buggySingleCache_serves_light_icon_in_dark_mode :
+    let lightIcon : IconEntry := { variant := .light, pixelSize := 256, iconId := 1 }
+    buggySingleCacheLookup (some lightIcon) .dark = some lightIcon ∧
+    lookup (store [] lightIcon) .dark 256 = none := by
+  decide
+
+end AppearanceKeyedIconCache
+
 end DeckVerification

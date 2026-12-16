@@ -3,6 +3,17 @@
 import Foundation
 
 struct DeckUserDefaults {
+    /// Backing defaults store. Uses an ephemeral per-run suite under `MemOptIsolation` so headless
+    /// Debug checks never mutate or corrupt the user's live `com.yuzeguitar.Deck` preferences.
+    nonisolated static var storage: UserDefaults {
+        #if DEBUG
+        if let isolated = MemOptIsolation.isolatedDefaults {
+            return isolated
+        }
+        #endif
+        return UserDefaults.standard
+    }
+
     @UserDefault(key: PrefKey.historyRetentionDays.rawValue, defaultValue: 30)
     static var historyRetentionDays: Int
 
@@ -29,10 +40,10 @@ struct DeckUserDefaults {
             #if DEBUG
             if MemOptIsolation.isActive { return MemOptIsolation.isRecoveryBackupEnabled }
             #endif
-            return UserDefaults.standard.object(forKey: PrefKey.databaseAutoBackupEnabled.rawValue) as? Bool ?? true
+            return storage.object(forKey: PrefKey.databaseAutoBackupEnabled.rawValue) as? Bool ?? true
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: PrefKey.databaseAutoBackupEnabled.rawValue)
+            storage.set(newValue, forKey: PrefKey.databaseAutoBackupEnabled.rawValue)
         }
     }
 
@@ -47,10 +58,10 @@ struct DeckUserDefaults {
             #if DEBUG
             if MemOptIsolation.isActive { return MemOptIsolation.isProtected }
             #endif
-            return UserDefaults.standard.object(forKey: PrefKey.securityModeEnabled.rawValue) as? Bool ?? false
+            return storage.object(forKey: PrefKey.securityModeEnabled.rawValue) as? Bool ?? false
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: PrefKey.securityModeEnabled.rawValue)
+            storage.set(newValue, forKey: PrefKey.securityModeEnabled.rawValue)
         }
     }
 
@@ -111,23 +122,23 @@ struct DeckUserDefaults {
 
     static var pauseEndTime: Date? {
         get {
-            guard let timestamp = UserDefaults.standard.object(forKey: PrefKey.pauseEndTime.rawValue) as? Double else {
+            guard let timestamp = storage.object(forKey: PrefKey.pauseEndTime.rawValue) as? Double else {
                 return nil
             }
             return Date(timeIntervalSince1970: timestamp)
         }
         set {
             if let date = newValue {
-                UserDefaults.standard.set(date.timeIntervalSince1970, forKey: PrefKey.pauseEndTime.rawValue)
+                storage.set(date.timeIntervalSince1970, forKey: PrefKey.pauseEndTime.rawValue)
             } else {
-                UserDefaults.standard.removeObject(forKey: PrefKey.pauseEndTime.rawValue)
+                storage.removeObject(forKey: PrefKey.pauseEndTime.rawValue)
             }
         }
     }
 
     static var ignoredApps: [IgnoredAppInfo] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.ignoredApps.rawValue),
+            guard let data = storage.data(forKey: PrefKey.ignoredApps.rawValue),
                   let apps = try? JSONDecoder().decode([IgnoredAppInfo].self, from: data) else {
                 // Default ignored apps (password managers)
                 return [
@@ -147,34 +158,34 @@ struct DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.ignoredApps.rawValue)
+                storage.set(data, forKey: PrefKey.ignoredApps.rawValue)
             }
         }
     }
 
     nonisolated static var customStoragePath: String? {
-        get { UserDefaults.standard.string(forKey: PrefKey.customStoragePath.rawValue) }
-        set { UserDefaults.standard.set(newValue, forKey: PrefKey.customStoragePath.rawValue) }
+        get { storage.string(forKey: PrefKey.customStoragePath.rawValue) }
+        set { storage.set(newValue, forKey: PrefKey.customStoragePath.rawValue) }
     }
 
     nonisolated static var storageBookmark: Data? {
-        get { UserDefaults.standard.data(forKey: PrefKey.storageBookmark.rawValue) }
-        set { UserDefaults.standard.set(newValue, forKey: PrefKey.storageBookmark.rawValue) }
+        get { storage.data(forKey: PrefKey.storageBookmark.rawValue) }
+        set { storage.set(newValue, forKey: PrefKey.storageBookmark.rawValue) }
     }
 
     static var appColorCache: [String: String] {
         get {
-            UserDefaults.standard.dictionary(forKey: PrefKey.appColorCache.rawValue) as? [String: String] ?? [:]
+            storage.dictionary(forKey: PrefKey.appColorCache.rawValue) as? [String: String] ?? [:]
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: PrefKey.appColorCache.rawValue)
+            storage.set(newValue, forKey: PrefKey.appColorCache.rawValue)
         }
     }
 
     /// User overrides of per-app type preferences (take precedence over built-in config)
     static var userAppTypePreferences: [String: [String]] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.userAppTypePreferences.rawValue),
+            guard let data = storage.data(forKey: PrefKey.userAppTypePreferences.rawValue),
                   let prefs = try? JSONDecoder().decode([String: [String]].self, from: data) else {
                 return [:]
             }
@@ -182,7 +193,7 @@ struct DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.userAppTypePreferences.rawValue)
+                storage.set(data, forKey: PrefKey.userAppTypePreferences.rawValue)
             }
         }
     }
@@ -200,7 +211,7 @@ extension DeckUserDefaults {
     private static let contextAwareKey = "contextAwareEnabled"
 
     static var contextAwareEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: contextAwareKey) }
-        set { UserDefaults.standard.set(newValue, forKey: contextAwareKey) }
+        get { storage.bool(forKey: contextAwareKey) }
+        set { storage.set(newValue, forKey: contextAwareKey) }
     }
 }

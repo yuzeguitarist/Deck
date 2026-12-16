@@ -36,7 +36,8 @@ final class IconFlight: NSObject {
         let view = NSView(frame: CGRect(origin: .zero, size: window.frame.size))
         view.wantsLayer = true
         window.contentView = view
-        icon.contents = AppIconView.loadImage()
+        let isDark = guide.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        icon.contents = AppIconView.loadImage(isDark: isDark)
         icon.contentsGravity = .resizeAspect
         icon.minificationFilter = .trilinear
         icon.shadowColor = .black

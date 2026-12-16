@@ -228,6 +228,7 @@
 				C4F3C93E2EDD839E0085AD91 /* Sources */,
 				C4F3C93F2EDD839E0085AD91 /* Frameworks */,
 				C4F3C9402EDD839E0085AD91 /* Resources */,
+				D3C0A1B20000000000000301 /* Render App Icon Renditions */,
 				C44C1BEE2EFEC6EB009DDF61 /* Embed Libraries */,
 				D3C0A1B2000000000000010C /* Embed Helpers */,
 			);
@@ -418,6 +419,32 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		D3C0A1B20000000000000301 /* Render App Icon Renditions */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Deck/Resources/deck.icon",
+				"$(SRCROOT)/Deck/Resources/deck.icon/icon.json",
+				"$(SRCROOT)/Deck/Resources/deck.icon/Assets/stitched_1024.png",
+			);
+			name = "Render App Icon Renditions";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AppIconLight@2x.png",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/AppIconDark@2x.png",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "ictool=\"$(dirname \"${DEVELOPER_DIR%/}\")/Applications/Icon Composer.app/Contents/Executables/ictool\"\nif [ ! -x \"$ictool\" ]; then\n    echo \"error: Icon Composer ictool not found at $ictool\" >&2\n    exit 1\nfi\nout=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$out\"\n\"$ictool\" \"${SRCROOT}/Deck/Resources/deck.icon\" --export-image \\\n    --output-file \"${out}/AppIconLight@2x.png\" \\\n    --platform macOS --rendition Default --width 256 --height 256 --scale 2 >/dev/null\n\"$ictool\" \"${SRCROOT}/Deck/Resources/deck.icon\" --export-image \\\n    --output-file \"${out}/AppIconDark@2x.png\" \\\n    --platform macOS --rendition Dark --width 256 --height 256 --scale 2 >/dev/null\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		C4F3C93E2EDD839E0085AD91 /* Sources */ = {

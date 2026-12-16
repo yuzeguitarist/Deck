@@ -73,5 +73,23 @@ enum MemOptIsolation {
     }
 
     nonisolated static var isActive: Bool { storageRoot != nil }
+
+    nonisolated static let isolatedDefaultsSuiteName: String? = PasteDeliveryGuardCore.isolatedPreferencesSuiteName(
+        storageRoot: storageRoot,
+        processIdentifier: ProcessInfo.processInfo.processIdentifier
+    )
+
+    nonisolated(unsafe) static let isolatedDefaults: UserDefaults? = {
+        guard let suiteName = isolatedDefaultsSuiteName else { return nil }
+        let defaults = UserDefaults(suiteName: suiteName)
+        defaults?.removePersistentDomain(forName: suiteName)
+        return defaults
+    }()
+
+    nonisolated static func cleanupIsolatedDefaults() {
+        guard let suiteName = isolatedDefaultsSuiteName else { return }
+        isolatedDefaults?.removePersistentDomain(forName: suiteName)
+        CFPreferencesAppSynchronize(suiteName as CFString)
+    }
 }
 #endif

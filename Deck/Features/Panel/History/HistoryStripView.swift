@@ -82,9 +82,14 @@ final class HistoryStripView: NSView {
     private var pendingVisibilityDelivery = false
     private var pendingAppearedPlaces: [Int] = []
     private var pendingVisibleRange: ClosedRange<Int>?
+    private var lastDeliveredItemCount = 0
 
     private var mode: Mode = .none
     private var visible: ClosedRange<Int>?
+
+    var currentVisibleRange: ClosedRange<Int>? { visible }
+    var currentContentExtent: Double { Double(contentWidth) }
+    var currentViewportExtent: Double { Double(scrollView.contentView.bounds.width) }
 
     // Velocity dwell gate state (single reusable timer avoids 120Hz Mach timer churn)
     private var lastScrollX: CGFloat = 0
@@ -459,6 +464,7 @@ final class HistoryStripView: NSView {
             surveyCell?.isHidden = true
             surveyCell?.retire()
             visible = nil
+            lastDeliveredItemCount = 0
             return
         }
 
@@ -544,14 +550,20 @@ final class HistoryStripView: NSView {
         let lower = min(max(0, place(at: bounds.minX)), count - 1)
         let inSight = lower...max(lower, min(count - 1, place(at: bounds.maxX - 1)))
         let changed = inSight != visible
+        let itemCountChanged = count != lastDeliveredItemCount
         visible = inSight
-        guard !appeared.isEmpty || changed else { return }
+        guard HistoryViewportPagingPolicy.shouldDeliverVisibilityUpdate(
+            appearedCount: appeared.count,
+            visibleRangeChanged: changed,
+            itemCountChanged: itemCountChanged,
+            contentExtent: Double(contentWidth),
+            viewportExtent: Double(bounds.width)
+        ) else { return }
+        lastDeliveredItemCount = count
         if !appeared.isEmpty {
             pendingAppearedPlaces.append(contentsOf: appeared)
         }
-        if changed {
-            pendingVisibleRange = inSight
-        }
+        pendingVisibleRange = inSight
         guard !pendingVisibilityDelivery else { return }
         pendingVisibilityDelivery = true
         DispatchQueue.main.async { [weak self] in
@@ -561,8 +573,8 @@ final class HistoryStripView: NSView {
             let batchVisible = self.pendingVisibleRange
             self.pendingAppearedPlaces.removeAll(keepingCapacity: true)
             self.pendingVisibleRange = nil
-            for place in batchAppeared { self.onAppear?(place) }
             if let batchVisible { self.onVisibleChange?(batchVisible) }
+            for place in batchAppeared { self.onAppear?(place) }
         }
     }
 

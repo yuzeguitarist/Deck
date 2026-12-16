@@ -1,0 +1,171 @@
+------------------------- MODULE PanelPasteLifecycle -------------------------
+(***************************************************************************)
+(* Models the end-to-end panel paste lifecycle across:                     *)
+(* 1. Right-click NSMenu outside narrow sidebar frame (`no-menu-guard`):   *)
+(*    clicking "Paste" inside an open context menu must NEVER trigger      *)
+(*    outside-click panel dismissal before the menu action executes.       *)
+(* 2. macOS 14+/27 cooperative activation (`no-yield`):                    *)
+(*    returning focus to `preApp` for paste delivery while Deck is active  *)
+(*    (even with Settings open) must yield activation before activating.   *)
+(* 3. Shift+Enter OCR plain-text paste (`no-shift-wait`):                  *)
+(*    posting synthetic Cmd+V while physical Shift is still held sends     *)
+(*    Shift+Cmd+V; waiting for conflicting modifier release avoids it.     *)
+(***************************************************************************)
+EXTENDS Integers, TLC
+
+CONSTANTS
+    Bug \* "none", "no-menu-guard", "no-yield", "no-shift-wait"
+
+VARIABLES
+    panelOpen,           \* BOOLEAN: panel is visible
+    menuOpen,            \* BOOLEAN: right-click NSMenu is tracking
+    menuGuardActive,     \* BOOLEAN: overlay/menu guard held on MainWindowController
+    settingsWindowOpen,  \* BOOLEAN: Deck Settings window is also open
+    frontmostApp,        \* "deck" or "target"
+    yieldedActivation,   \* BOOLEAN: NSApp.yieldActivation(to: target) called
+    pasteRequested,      \* BOOLEAN: user clicked "Paste" or pressed Shift+Enter
+    shiftHeld,           \* BOOLEAN: physical Shift key still down (from Shift+Enter)
+    pasteDelivered,      \* BOOLEAN: synthetic Cmd+V posted to target
+    menuActionCancelled, \* BOOLEAN: panel dismissed by outside click before menu action
+    shiftContaminated,   \* BOOLEAN: Cmd+V posted while conflicting Shift was held
+    pastedToDeck         \* BOOLEAN: Cmd+V posted while Deck was still frontmost
+
+vars == <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen, frontmostApp,
+          yieldedActivation, pasteRequested, shiftHeld, pasteDelivered,
+          menuActionCancelled, shiftContaminated, pastedToDeck>>
+
+Init ==
+    /\ panelOpen = TRUE
+    /\ menuOpen = (Bug = "no-menu-guard")
+    /\ menuGuardActive = FALSE
+    /\ settingsWindowOpen = TRUE
+    /\ frontmostApp = "deck"
+    /\ yieldedActivation = FALSE
+    /\ pasteRequested = FALSE
+    /\ shiftHeld = (Bug = "no-shift-wait")
+    /\ pasteDelivered = FALSE
+    /\ menuActionCancelled = FALSE
+    /\ shiftContaminated = FALSE
+    /\ pastedToDeck = FALSE
+
+\* User right-clicks an item in the narrow vertical sidebar; NSMenu opens extending outside panel frame.
+OpenContextMenu ==
+    /\ panelOpen
+    /\ ~menuOpen
+    /\ ~pasteRequested
+    /\ menuOpen' = TRUE
+    /\ menuGuardActive' = (Bug # "no-menu-guard")
+    /\ UNCHANGED <<panelOpen, settingsWindowOpen, frontmostApp, yieldedActivation,
+                   pasteRequested, shiftHeld, pasteDelivered, menuActionCancelled,
+                   shiftContaminated, pastedToDeck>>
+
+\* Global mouse monitor observes leftMouseDown on "Paste" menu item located outside the sidebar frame.
+ClickMenuItemOutsidePanelFrame ==
+    /\ panelOpen
+    /\ menuOpen
+    /\ ~pasteRequested
+    /\ IF menuGuardActive /\ Bug # "no-menu-guard" THEN
+           \* Guard blocks premature outside-click dismiss; NSMenu dispatches Paste action cleanly.
+           /\ panelOpen' = FALSE
+           /\ menuOpen' = FALSE
+           /\ menuGuardActive' = FALSE
+           /\ pasteRequested' = TRUE
+           /\ menuActionCancelled' = menuActionCancelled
+       ELSE
+           \* Pre-fix bug: outside click dismisses panel BEFORE NSMenu invokes target-action!
+           /\ panelOpen' = FALSE
+           /\ menuOpen' = FALSE
+           /\ menuGuardActive' = FALSE
+           /\ pasteRequested' = FALSE
+           /\ menuActionCancelled' = TRUE
+    /\ UNCHANGED <<settingsWindowOpen, frontmostApp, yieldedActivation, shiftHeld,
+                   pasteDelivered, shiftContaminated, pastedToDeck>>
+
+\* User presses Shift+Enter on an image item with OCR text while Shift is still physically held.
+PressShiftEnterPaste ==
+    /\ panelOpen
+    /\ ~menuOpen
+    /\ ~pasteRequested
+    /\ panelOpen' = FALSE
+    /\ pasteRequested' = TRUE
+    /\ shiftHeld' = TRUE
+    /\ UNCHANGED <<menuOpen, menuGuardActive, settingsWindowOpen, frontmostApp,
+                   yieldedActivation, pasteDelivered, menuActionCancelled,
+                   shiftContaminated, pastedToDeck>>
+
+\* User physically releases Shift ~120ms after pressing Shift+Enter.
+ReleaseShift ==
+    /\ shiftHeld
+    /\ shiftHeld' = FALSE
+    /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
+                   frontmostApp, yieldedActivation, pasteRequested,
+                   pasteDelivered, menuActionCancelled, shiftContaminated, pastedToDeck>>
+
+\* Deck cooperatively yields activation before activating target app (even with Settings open).
+YieldAndActivateTarget ==
+    /\ pasteRequested
+    /\ ~pasteDelivered
+    /\ frontmostApp = "deck"
+    /\ IF Bug = "no-yield" THEN
+           \* Pre-fix bug: macOS 14+/27 ignores un-yielded activate while Settings becomes key.
+           /\ yieldedActivation' = FALSE
+           /\ frontmostApp' = "deck"
+       ELSE
+           /\ yieldedActivation' = TRUE
+           /\ frontmostApp' = "target"
+    /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
+                   pasteRequested, shiftHeld, pasteDelivered, menuActionCancelled,
+                   shiftContaminated, pastedToDeck>>
+
+\* Deliver synthetic Cmd+V once target app is frontmost and conflicting physical Shift has cleared.
+PostSyntheticCmdV ==
+    /\ pasteRequested
+    /\ ~pasteDelivered
+    /\ frontmostApp = "target"
+    /\ (~shiftHeld \/ Bug = "no-shift-wait")
+    /\ pasteDelivered' = TRUE
+    /\ shiftContaminated' = (shiftContaminated \/ shiftHeld)
+    /\ pastedToDeck' = (pastedToDeck \/ (frontmostApp # "target"))
+    /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
+                   frontmostApp, yieldedActivation, pasteRequested, shiftHeld,
+                   menuActionCancelled>>
+
+Next ==
+    \/ OpenContextMenu
+    \/ ClickMenuItemOutsidePanelFrame
+    \/ PressShiftEnterPaste
+    \/ ReleaseShift
+    \/ YieldAndActivateTarget
+    \/ PostSyntheticCmdV
+
+Fairness ==
+    /\ WF_vars(ClickMenuItemOutsidePanelFrame)
+    /\ WF_vars(PressShiftEnterPaste)
+    /\ WF_vars(ReleaseShift)
+    /\ WF_vars(YieldAndActivateTarget)
+    /\ WF_vars(PostSyntheticCmdV)
+
+Spec == Init /\ [][Next]_vars /\ Fairness
+
+TypeOK ==
+    /\ panelOpen \in BOOLEAN
+    /\ menuOpen \in BOOLEAN
+    /\ menuGuardActive \in BOOLEAN
+    /\ settingsWindowOpen \in BOOLEAN
+    /\ frontmostApp \in {"deck", "target"}
+    /\ yieldedActivation \in BOOLEAN
+    /\ pasteRequested \in BOOLEAN
+    /\ shiftHeld \in BOOLEAN
+    /\ pasteDelivered \in BOOLEAN
+    /\ menuActionCancelled \in BOOLEAN
+    /\ shiftContaminated \in BOOLEAN
+    /\ pastedToDeck \in BOOLEAN
+
+MenuActionNeverCancelledByOutsideClick == ~menuActionCancelled
+NoPasteWhileDeckFrontmost == ~pastedToDeck
+NoShiftContaminatedPaste == ~shiftContaminated
+
+PasteEventuallyDelivered ==
+    pasteRequested ~> pasteDelivered
+
+=============================================================================

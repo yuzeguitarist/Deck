@@ -29,6 +29,7 @@ enum SettingsWindowCheck {
         defer { restorePreferences(savedPreferences, domain: domain) }
 
         NSApp.setActivationPolicy(.accessory)
+        try checkAppearanceAwareAppIcons()
         guard let window = SettingsWindowController.shared.window else { throw Failure(description: "settings window missing") }
         if MemOptIsolation.active?.run == "try" {
             try await fillHistory()
@@ -468,6 +469,49 @@ enum SettingsWindowCheck {
             throw Failure(description: "png encoding failed")
         }
         try data.write(to: url)
+    }
+
+    /// Verifies that the built app bundle provides distinct Light and Dark `deck.icon` renditions
+    /// so About Settings and the sidebar About icon adapt cleanly to Dark Mode.
+    private static func checkAppearanceAwareAppIcons() throws {
+        guard let light = AppIconView.loadImage(isDark: false, pointSize: 128, displayScale: 2),
+              let dark = AppIconView.loadImage(isDark: true, pointSize: 128, displayScale: 2) else {
+            throw Failure(description: "AppIconView failed to load light or dark rendition")
+        }
+        guard let lightLuma = averageOpaqueLuminance(of: light),
+              let darkLuma = averageOpaqueLuminance(of: dark) else {
+            throw Failure(description: "could not sample AppIconView pixels")
+        }
+        guard AppIconAppearanceResolver.isDarkRenditionVisuallyDistinct(
+            lightLuminance: lightLuma,
+            darkLuminance: darkLuma
+        ) else {
+            throw Failure(
+                description: String(
+                    format: "Dark app icon is not visually distinct from Light (light=%.3f, dark=%.3f)",
+                    lightLuma,
+                    darkLuma
+                )
+            )
+        }
+    }
+
+    private static func averageOpaqueLuminance(of image: NSImage) -> Double? {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        var sum = 0.0
+        var count = 0.0
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 4) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 4) {
+                if let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), color.alphaComponent > 0.5 {
+                    sum += 0.299 * Double(color.redComponent)
+                        + 0.587 * Double(color.greenComponent)
+                        + 0.114 * Double(color.blueComponent)
+                    count += 1
+                }
+            }
+        }
+        return count > 0 ? sum / count : nil
     }
 }
 #endif

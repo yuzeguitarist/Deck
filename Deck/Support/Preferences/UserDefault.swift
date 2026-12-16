@@ -8,7 +8,7 @@ struct UserDefault<T> {
     let defaultValue: T
     
     var wrappedValue: T {
-        get { UserDefaults.standard.object(forKey: key) as? T ?? defaultValue }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
+        get { DeckUserDefaults.storage.object(forKey: key) as? T ?? defaultValue }
+        set { DeckUserDefaults.storage.set(newValue, forKey: key) }
     }
 }

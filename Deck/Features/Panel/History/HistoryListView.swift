@@ -179,6 +179,8 @@ struct HistoryListView: View {
             resetInitialSelection(force: interaction.appliedSearchPublication != dataStore.searchPublicationSerial)
             interaction.appliedSearchPublication = dataStore.searchPublicationSerial
             vm.focusedHistoryItemID = selectedId ?? nil
+            updateAdaptiveInitialPageSizeHint()
+            reevaluateAutomaticPagingIfNeeded()
         }
         .onChange(of: selectedId) { _, newId in
             vm.focusedHistoryItemID = newId ?? nil
@@ -189,12 +191,37 @@ struct HistoryListView: View {
                 refreshDisplayItems(usePreAppContext: true)
                 resetInitialSelection(force: true)
                 resetPreviewState()
+                updateAdaptiveInitialPageSizeHint()
+                reevaluateAutomaticPagingIfNeeded()
             } else {
                 orderedItems = []
                 contextSnapshot = nil
+                interaction.lastVisibleRange = nil
                 clearMarks()
                 clearQuickPasteModifierState()
                 resetPreviewState()
+            }
+        }
+        .onChange(of: dataStore.isLoading) { _, isLoading in
+            if !isLoading, dataStore.isPanelActive {
+                reevaluateAutomaticPagingIfNeeded()
+            }
+        }
+        .onChange(of: vm.usesCompactRows) { _, _ in
+            updateAdaptiveInitialPageSizeHint()
+            if dataStore.isPanelActive {
+                reevaluateAutomaticPagingIfNeeded()
+            }
+        }
+        .onChange(of: vm.layoutMode) { _, _ in
+            updateAdaptiveInitialPageSizeHint()
+            if dataStore.isPanelActive {
+                reevaluateAutomaticPagingIfNeeded()
+            }
+        }
+        .onChange(of: dataStore.items.count) { _, _ in
+            if dataStore.isPanelActive {
+                reevaluateAutomaticPagingIfNeeded()
             }
         }
         // Keep selection updates active while the list switches to or from the empty state.

@@ -633,6 +633,42 @@ extension ClipboardService {
         return false
     }
 
+    /// Waits up to `PasteDeliveryGuardCore.maxModifierReleaseWaitMilliseconds` for any physically held
+    /// modifiers (such as Shift from Shift+Enter OCR paste) that conflict with the paste shortcut to clear.
+    func waitForConflictingModifiersToClear(
+        for item: ClipboardItem? = nil,
+        targetApplication: NSRunningApplication? = nil
+    ) async {
+        let shortcut = simulatedPasteShortcut(
+            for: item ?? lastPastedItem,
+            targetApplication: targetApplication ?? NSWorkspace.shared.frontmostApplication
+        )
+        let relevantMask: UInt64 =
+            CGEventFlags.maskShift.rawValue
+            | CGEventFlags.maskControl.rawValue
+            | CGEventFlags.maskAlternate.rawValue
+            | CGEventFlags.maskCommand.rawValue
+        let desiredFlags = shortcut.eventFlags.rawValue
+        let pollStep = PasteDeliveryGuardCore.modifierReleasePollMilliseconds
+        var elapsed = 0
+        while true {
+            let hardwareFlags = CGEventSource.flagsState(.hidSystemState).rawValue
+            let conflicting = PasteDeliveryGuardCore.conflictingHeldModifiers(
+                currentHardwareFlags: hardwareFlags,
+                desiredShortcutFlags: desiredFlags,
+                relevantModifierMask: relevantMask
+            )
+            guard PasteDeliveryGuardCore.shouldWaitForModifierRelease(
+                conflictingFlags: conflicting,
+                elapsedMilliseconds: elapsed
+            ) else {
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(pollStep))
+            elapsed += pollStep
+        }
+    }
+
     func simulatePaste(item: ClipboardItem? = nil, targetApplication: NSRunningApplication? = nil) {
         guard AXIsProcessTrusted() else { return }
         if let targetApplication {
@@ -648,7 +684,8 @@ extension ClipboardService {
             for: item ?? lastPastedItem,
             targetApplication: targetApplication ?? NSWorkspace.shared.frontmostApplication
         )
-        let source = CGEventSource(stateID: .combinedSessionState)
+        let source = CGEventSource(stateID: .privateState)
+        source?.localEventsSuppressionInterval = 0.0
 
         guard let source else {
             if let targetApplication,
@@ -659,8 +696,9 @@ extension ClipboardService {
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
-        guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false) else {
+        let vKeyCode = CGKeyCode(KeyCode.virtualKeyCode(forASCIILetter: "v", fallback: KeyCode.v))
+        guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
             if let targetApplication,
                NSWorkspace.shared.frontmostApplication?.processIdentifier != targetApplication.processIdentifier {
                 NSSound.beep()
@@ -684,8 +722,11 @@ extension ClipboardService {
             return
         }
 
-        keyDown.post(tap: .cghidEventTap)
-        keyUp.post(tap: .cghidEventTap)
+        keyDown.post(tap: .cgSessionEventTap)
+        let keyUpDelay = TimeInterval(PasteDeliveryGuardCore.keyDownToKeyUpDelayMilliseconds) / 1000.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + keyUpDelay) {
+            keyUp.post(tap: .cgSessionEventTap)
+        }
     }
 
     func resolvedSimulatedPasteShortcut(

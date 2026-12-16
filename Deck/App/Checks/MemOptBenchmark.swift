@@ -22,6 +22,7 @@ enum MemOptBenchmark {
 
     @MainActor
     static func run(startup: StartupProbe?, setupFinished: UInt64?) async throws {
+        defer { MemOptIsolation.cleanupIsolatedDefaults() }
         guard let active = MemOptIsolation.active, let storage = MemOptIsolation.storageRoot else {
             throw BenchError("memopt active file missing")
         }

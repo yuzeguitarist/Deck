@@ -42,7 +42,7 @@ extension DeckDataStore {
         isFiltered = false
         resetSearchCache()
 
-        let pageLimit = initialPresentationPageSize
+        let pageLimit = adaptiveInitialPresentationPageSize
         var rows: [Row]
         var loaded: [ClipboardItem]
         while true {
@@ -120,15 +120,20 @@ extension DeckDataStore {
         }
         currentPage = 0
         paginationCursor = sqlManager.cursor(from: recentItemsCache.last)
-        hasMoreData = totalCount > recentItemsCache.count || recentItemsCache.count == Const.pageSize
+        hasMoreData = HistoryViewportPagingPolicy.cachedHasMoreData(
+            totalCount: totalCount,
+            cachedCount: recentItemsCache.count,
+            expectedPageSize: adaptiveInitialPresentationPageSize
+        )
         hasNewerDataBeforeCurrentWindow = false
         lastChangeType = .reset
         return true
     }
 
     func cacheRecentItems(_ source: [ClipboardItem], limit: Int? = nil) {
-        let requestedLimit = limit ?? Const.pageSize
-        let safeLimit = max(1, min(requestedLimit, Const.pageSize))
+        let maxCacheLimit = max(Const.pageSize, adaptiveInitialPresentationPageSize)
+        let requestedLimit = limit ?? maxCacheLimit
+        let safeLimit = max(1, min(requestedLimit, maxCacheLimit))
         if source.count > safeLimit {
             recentItemsCache = Array(source.prefix(safeLimit))
         } else {

@@ -761,13 +761,9 @@ final class DeckViewModel {
         
         // Activate the explicit target app (CLI/deep link) or the previous app, then send Cmd+V.
         let previousApp = fallbackToPreviousApplication ? MainWindowController.shared.preApp : nil
-        if let destinationApp = targetApplication ?? previousApp {
-            Task { @MainActor [weak self] in
-                await self?.deliverPaste(for: item, to: destinationApp)
-            }
-        } else {
-            // No previous app, just send keystroke
-            postPasteShortcut(for: item, targetApplication: nil)
+        let destinationApp = targetApplication ?? previousApp
+        Task { @MainActor [weak self] in
+            await self?.deliverPaste(for: item, to: destinationApp)
         }
     }
     
@@ -777,7 +773,7 @@ final class DeckViewModel {
                 NSSound.beep()
                 return
             }
-            let activated = app.activate(options: [.activateAllWindows])
+            let activated = MainWindowController.shared.activateTargetApplication(app, forPasteDelivery: true)
             // Wait for app activation before sending keystroke
             try? await Task.sleep(for: .milliseconds(activated ? 50 : 100))
             // Enforce target app activation for both pinned and non-pinned panel pastes so Cmd+V
@@ -792,6 +788,7 @@ final class DeckViewModel {
                 return
             }
         }
+        await ClipboardService.shared.waitForConflictingModifiersToClear(for: item, targetApplication: app)
         postPasteShortcut(for: item, targetApplication: app)
     }
 

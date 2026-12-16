@@ -61,7 +61,7 @@ EVERYTHING = ["**/*"]
 # The inputs of each check, which is named after its job.
 CHECKS = {
     "choice-of-checks": EVERYTHING,
-    "source-layout": ["DEVELOPMENT.md", "Deck/", "DeckTests/Unit/", "scripts/check_layout.py", "scripts/test_check_layout.py"],
+    "source-layout": ["DEVELOPMENT.md", "Deck/", "Deck.xcodeproj/project.pbxproj", "DeckTests/Unit/", "scripts/check_layout.py", "scripts/test_check_layout.py"],
     "release-notes": ["CHANGELOG*.md", "Deck.xcodeproj/project.pbxproj", "releases/", "scripts/release/"],
     "workflow-lint": [".github/actionlint.yaml", ".github/workflows/"],
     "workers": ["workers/"],
@@ -146,7 +146,7 @@ UNUSED = [
     "*.md", ".githooks/", ".github/FUNDING.yml", ".github/ISSUE_TEMPLATE/", ".gitignore", ".gitleaks.toml",
     "DeckSync/README.md", "benchmarks/", "deckclip/scripts/", "docs/", "legal/", "llms*.txt", "photos/", "press/",
     "scripts/*", "scripts/ci/codeql_*.py", "scripts/ci/test_*.py", "scripts/press-kit/",
-    "verification/README.md",
+    "verification/README.md", "verification/swift-mutants.py",
 ]
 
 # The schedule in ci.yml that fuzzes for hours. The other one runs every check.
