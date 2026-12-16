@@ -1,7 +1,6 @@
 # Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 import base64
 from datetime import datetime, timedelta, timezone
-import hashlib
 from pathlib import Path
 import plistlib
 import sys
@@ -136,11 +135,17 @@ class ReleaseICloudTests(unittest.TestCase):
 
     def test_identity_certificates_supports_sha1_hash_and_common_name(self):
         other = b"other-developer-id-cert-der-bytes"
-        pem = (
+        cert_fingerprint = "A" * 40
+        other_fingerprint = "B" * 40
+        security_output = (
+            f"SHA-256 hash: {'1' * 64}\n"
+            f"SHA-1 hash: {cert_fingerprint}\n"
             "-----BEGIN CERTIFICATE-----\n"
             + base64.b64encode(CERT).decode("ascii")
             + "\n-----END CERTIFICATE-----\n"
-            + "-----BEGIN CERTIFICATE-----\n"
+            f"SHA-256 hash: {'2' * 64}\n"
+            f"SHA-1 hash: {other_fingerprint}\n"
+            "-----BEGIN CERTIFICATE-----\n"
             + base64.b64encode(other).decode("ascii")
             + "\n-----END CERTIFICATE-----\n"
         )
@@ -148,12 +153,11 @@ class ReleaseICloudTests(unittest.TestCase):
 
         def fake_runner(command, **_kwargs):
             commands.append(command)
-            return types.SimpleNamespace(returncode=0, stdout=pem)
+            return types.SimpleNamespace(returncode=0, stdout=security_output)
 
-        sha1 = hashlib.sha1(CERT).hexdigest()
-        matched = icloud.identity_certificates(sha1.lower(), runner=fake_runner)
+        matched = icloud.identity_certificates(cert_fingerprint.lower(), runner=fake_runner)
         self.assertEqual(matched, {CERT})
-        self.assertEqual(commands[-1], ["/usr/bin/security", "find-certificate", "-a", "-p"])
+        self.assertEqual(commands[-1], ["/usr/bin/security", "find-certificate", "-Z", "-a", "-p"])
 
         self.assertEqual(icloud.identity_certificates("0" * 40, runner=fake_runner), set())
 

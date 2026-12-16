@@ -11,7 +11,6 @@
 import argparse
 import base64
 from datetime import datetime, timezone
-import hashlib
 from pathlib import Path
 import plistlib
 import re
@@ -58,15 +57,31 @@ def decode_profile(profile_path: Path) -> dict:
     return data
 
 
-def parse_pem_certificates(pem_text: str, *, sha1_hash: str | None = None) -> set[bytes]:
-    """Parses PEM certificates into DER bytes, optionally filtering by 40-char SHA-1 fingerprint."""
-    target = sha1_hash.upper() if sha1_hash else None
-    certs = set()
-    for match in PEM_CERT_RE.findall(pem_text):
-        der = base64.b64decode("".join(match.split()))
-        if target is not None and hashlib.sha1(der).hexdigest().upper() != target:
-            continue
-        certs.add(der)
+def parse_security_certificates(output: str, *, sha1_hash: str | None = None) -> set[bytes]:
+    """Parses PEM certificates from `security find-certificate`, optionally filtering by SHA-1 header."""
+    if sha1_hash is None:
+        return {base64.b64decode("".join(match.split())) for match in PEM_CERT_RE.findall(output)}
+    target = sha1_hash.upper()
+    certs: set[bytes] = set()
+    current_sha1: str | None = None
+    in_pem = False
+    pem_lines: list[str] = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        if not in_pem:
+            if stripped.startswith("SHA-1 hash:"):
+                current_sha1 = stripped.split(":", 1)[1].strip().upper()
+            elif stripped == "-----BEGIN CERTIFICATE-----":
+                in_pem = True
+                pem_lines = []
+        elif stripped == "-----END CERTIFICATE-----":
+            in_pem = False
+            if current_sha1 == target:
+                certs.add(base64.b64decode("".join(pem_lines)))
+            current_sha1 = None
+            pem_lines = []
+        else:
+            pem_lines.append(stripped)
     return certs
 
 
@@ -76,7 +91,7 @@ def identity_certificates(identity: str, *, runner=subprocess.run) -> set[bytes]
     if not cleaned:
         return set()
     if SHA1_HASH_RE.fullmatch(cleaned):
-        command = ["/usr/bin/security", "find-certificate", "-a", "-p"]
+        command = ["/usr/bin/security", "find-certificate", "-Z", "-a", "-p"]
         sha1_filter = cleaned.upper()
     else:
         command = ["/usr/bin/security", "find-certificate", "-c", cleaned, "-a", "-p"]
@@ -89,7 +104,7 @@ def identity_certificates(identity: str, *, runner=subprocess.run) -> set[bytes]
     )
     if result.returncode != 0:
         return set()
-    return parse_pem_certificates(result.stdout, sha1_hash=sha1_filter)
+    return parse_security_certificates(result.stdout, sha1_hash=sha1_filter)
 
 
 def _as_utc(value: datetime) -> datetime:
