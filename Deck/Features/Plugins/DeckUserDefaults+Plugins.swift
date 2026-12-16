@@ -11,7 +11,7 @@ extension DeckUserDefaults {
 
     nonisolated(unsafe) static var authorizedNetworkPluginHashes: [String: String] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.authorizedNetworkPluginHashes.rawValue),
+            guard let data = storage.data(forKey: PrefKey.authorizedNetworkPluginHashes.rawValue),
                   let mapping = try? JSONDecoder().decode([String: String].self, from: data) else {
                 return [:]
             }
@@ -19,7 +19,7 @@ extension DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.authorizedNetworkPluginHashes.rawValue)
+                storage.set(data, forKey: PrefKey.authorizedNetworkPluginHashes.rawValue)
             }
         }
     }

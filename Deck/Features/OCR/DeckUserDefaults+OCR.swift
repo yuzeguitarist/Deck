@@ -14,10 +14,10 @@ extension DeckUserDefaults {
     nonisolated(unsafe) static var ocrRecognitionLanguages: [String] {
         get {
             let defaultLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
-            return UserDefaults.standard.stringArray(forKey: PrefKey.ocrRecognitionLanguages.rawValue) ?? defaultLanguages
+            return storage.stringArray(forKey: PrefKey.ocrRecognitionLanguages.rawValue) ?? defaultLanguages
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: PrefKey.ocrRecognitionLanguages.rawValue)
+            storage.set(newValue, forKey: PrefKey.ocrRecognitionLanguages.rawValue)
         }
     }
 

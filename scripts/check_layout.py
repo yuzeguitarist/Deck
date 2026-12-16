@@ -177,6 +177,145 @@ def check_settings(sources_text, problem):
                     problem(path, f"line {number} uses {banned_name} instead of the settings menu")
 
 
+def check_regression_guards(sources_text, problem, pbxproj_text=None):
+    """Permanent anti-regression guards for panel paging, paste delivery, preference isolation, and dark app icon."""
+    by_name = {path.name: (path, text) for path, text in sources_text.items()}
+
+    def code_only(text):
+        return NOT_CODE.sub(lambda match: "\n" * match.group(0).count("\n"), text)
+
+    # Guard 1: Strip visibility must unlock paging (onVisibleChange) before onAppear fires.
+    for strip_name in ("VerticalHistoryStripView.swift", "HistoryStripView.swift"):
+        entry = by_name.get(strip_name)
+        if entry is None:
+            problem(APP, f"missing {strip_name} for visibility-order regression guard")
+            continue
+        path, text = entry
+        code_text = code_only(text)
+        visible_pos = code_text.find("self.onVisibleChange?")
+        appear_pos = code_text.find("self.onAppear?")
+        if visible_pos == -1 or appear_pos == -1 or visible_pos > appear_pos:
+            problem(path, "must deliver onVisibleChange before onAppear so pagingReadyPublication unlocks first")
+
+    # Guard 2: Cached initial history must not hardcode == Const.pageSize when computing hasMoreData.
+    if (entry := by_name.get("DeckDataStore+Loading.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        if "recentItemsCache.count == Const.pageSize" in code_text:
+            problem(path, "must not compare recentItemsCache.count == Const.pageSize; use HistoryViewportPagingPolicy.cachedHasMoreData")
+        if "HistoryViewportPagingPolicy.cachedHasMoreData" not in code_text:
+            problem(path, "must compute cached hasMoreData via HistoryViewportPagingPolicy.cachedHasMoreData")
+        if "adaptiveInitialPresentationPageSize" not in code_text:
+            problem(path, "must use adaptiveInitialPresentationPageSize for initial history loads")
+
+    if (entry := by_name.get("DeckDataStore+Presentation.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        if "adaptiveInitialPresentationPageSize" not in code_text:
+            problem(path, "must use adaptiveInitialPresentationPageSize for presentation snapshots and trimming")
+
+    # Guard 3: Automatic paging must use HistoryViewportPagingPolicy and re-evaluate on active/loading/compact transitions.
+    if (entry := by_name.get("HistoryListView+ScrollContent.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        if "HistoryViewportPagingPolicy.evaluateAutomaticPaging" not in code_text:
+            problem(path, "must evaluate automatic paging through HistoryViewportPagingPolicy.evaluateAutomaticPaging")
+        if re.search(r"guard\s+deferredPagingPublication\s*==\s*publication\s*,", code_text):
+            problem(path, "must not gate stripVisibilityChanged solely on deferredPagingPublication == publication")
+
+    if (entry := by_name.get("HistoryListView.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        for trigger in ("dataStore.isPanelActive", "dataStore.isLoading", "vm.usesCompactRows"):
+            if trigger not in code_text:
+                problem(path, f"must re-evaluate viewport paging when {trigger} changes")
+        if "reevaluateAutomaticPagingIfNeeded" not in code_text:
+            problem(path, "must invoke reevaluateAutomaticPagingIfNeeded on panel/loading/compact transitions")
+
+    # Guard 4: Synthetic paste must use private event source + session event tap + modifier release policy.
+    if (entry := by_name.get("ClipboardService+Paste.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        if "CGEventSource(stateID: .combinedSessionState)" in code_text:
+            problem(path, "must not use .combinedSessionState for synthetic paste; use .privateState")
+        if ".post(tap: .cghidEventTap)" in code_text:
+            problem(path, "must not post synthetic paste at .cghidEventTap; use .cgSessionEventTap")
+        if "PasteDeliveryGuardCore" not in code_text:
+            problem(path, "must coordinate synthetic paste timing and held-modifier checks via PasteDeliveryGuardCore")
+
+    # Guard 5: Returning focus for paste must cooperatively yield activation before activating target app.
+    for file_name in ("MainWindowController.swift", "DeckViewModel.swift"):
+        entry = by_name.get(file_name)
+        if entry is None:
+            problem(APP, f"missing {file_name} for cooperative activation guard")
+            continue
+        path, text = entry
+        code_text = code_only(text)
+        if re.search(r"\b(?:preApp|app)\??\.activate\s*\(", code_text):
+            if "yieldActivation(to:" not in code_text and "activateTargetApplication(" not in code_text:
+                problem(path, "must call NSApp.yieldActivation(to:) or activateTargetApplication before activating target app")
+
+    # Guard 6: Panel context menus must guard outside-click / resign-key dismiss via overlay menu tracking.
+    for menu_file in ("ClipItemNativeContextMenu.swift", "DeckContextMenu.swift"):
+        entry = by_name.get(menu_file)
+        if entry is None:
+            problem(APP, f"missing {menu_file} for context menu overlay guard")
+            continue
+        path, text = entry
+        code_text = code_only(text)
+        for hook in ("menuWillOpen", "menuDidClose", "beginContextMenuOverlay", "endContextMenuOverlay"):
+            if hook not in code_text:
+                problem(path, f"must implement {hook} so context menu clicks cannot prematurely dismiss the panel")
+
+    # Guard 7: UserDefault / DeckUserDefaults (+ extensions), Orbit/PasteQueue observers, and @AppStorage(PrefKey.*) must route through DeckUserDefaults.storage.
+    for pref_file in ("UserDefault.swift", "DeckUserDefaults.swift", "PasteQueueService.swift", "OrbitCLIBridgeService.swift"):
+        entry = by_name.get(pref_file)
+        if entry is None:
+            problem(APP, f"missing {pref_file} for preference isolation guard")
+            continue
+        path, text = entry
+        code_text = code_only(text)
+        if pref_file in ("UserDefault.swift", "PasteQueueService.swift", "OrbitCLIBridgeService.swift") and "UserDefaults.standard" in code_text:
+            problem(path, "must read/write via DeckUserDefaults.storage instead of UserDefaults.standard directly")
+        if pref_file == "DeckUserDefaults.swift":
+            if "static var storage: UserDefaults" not in code_text:
+                problem(path, "must expose DeckUserDefaults.storage backed by MemOptIsolation isolated defaults in DEBUG")
+            direct_refs = re.findall(r"\bUserDefaults\.standard\b", code_text)
+            if len(direct_refs) > 1:
+                problem(path, f"found {len(direct_refs)} direct UserDefaults.standard references; route through DeckUserDefaults.storage")
+    for name, (path, text) in sorted(by_name.items()):
+        code_text = code_only(text)
+        if name.startswith("DeckUserDefaults+") and name.endswith(".swift"):
+            if "UserDefaults.standard" in code_text:
+                problem(path, "DeckUserDefaults extensions must use storage instead of UserDefaults.standard")
+        for match in re.finditer(r"@AppStorage\s*\(([^)]*)\)", code_text):
+            args = match.group(1)
+            if "PrefKey." in args and "DeckUserDefaults.storage" not in args:
+                problem(path, "@AppStorage(PrefKey.*) must pass store: DeckUserDefaults.storage for preference isolation")
+
+    # Guard 8: AppIconView must be appearance-aware and never share a single cachedIcon across Light/Dark.
+    if (entry := by_name.get("AppIconView.swift")) is not None:
+        path, text = entry
+        code_text = code_only(text)
+        if "@Environment(\\.colorScheme)" not in code_text:
+            problem(path, "must observe @Environment(\\.colorScheme) so the app icon updates for Light and Dark mode")
+        if re.search(r"static\s+var\s+cachedIcon\s*:\s*NSImage\?", code_text):
+            problem(path, "must not cache a single appearance-agnostic NSImage in cachedIcon")
+        if "AppIconAppearanceResolver" not in code_text:
+            problem(path, "must resolve and cache light/dark app icons via AppIconAppearanceResolver")
+
+    # Guard 9: Xcode project must render both Default and Dark macOS renditions from deck.icon via ictool.
+    if pbxproj_text is None:
+        pbxproj_path = ROOT / "Deck.xcodeproj/project.pbxproj"
+        if pbxproj_path.exists():
+            pbxproj_text = pbxproj_path.read_text(encoding="utf-8")
+    if pbxproj_text is not None:
+        pbx_path = ROOT / "Deck.xcodeproj/project.pbxproj"
+        for required in ("AppIconLight@2x.png", "AppIconDark@2x.png", "--rendition Default", "--rendition Dark", "ictool"):
+            if required not in pbxproj_text:
+                problem(pbx_path, f"missing {required!r} in app icon build phase for Light/Dark deck.icon renditions")
+
+
 def main():
     problems = []
 
@@ -227,6 +366,7 @@ def main():
         problem(APP / file, f"no longer uses {name}; remove it from KNOWN_REFERENCES in scripts/check_layout.py")
 
     check_settings(texts, problem)
+    check_regression_guards(texts, problem)
 
     for line in problems:
         print(line, file=sys.stderr)

@@ -152,7 +152,7 @@ extension RemoteAICheck {
         defer { DeckUserDefaults.aiPermissionMode = mode }
         let key = PrefKey.aiPermissionMode.rawValue
         let next: AIPermissionMode = mode == .ask ? .auto : .ask
-        await Task.detached { UserDefaults.standard.set(next.rawValue, forKey: key) }.value
+        await Task.detached { DeckUserDefaults.storage.set(next.rawValue, forKey: key) }.value
         try await wait("the mode changed off the main actor") { phone.desks.last?.mode?.rawValue == next.rawValue }
     }
 

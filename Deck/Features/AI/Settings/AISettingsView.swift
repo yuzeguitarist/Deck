@@ -7,7 +7,7 @@ struct AISettingsView: View {
     @State private var rulesChoice: AIModelChoice? = AISettingsView.storedRulesChoice()
     @State private var keyForm: AIKeyForm?
     /// The chat window and deckclip change it too.
-    @AppStorage(PrefKey.aiPermissionMode.rawValue) private var permissionMode = AIPermissionMode.auto
+    @AppStorage(PrefKey.aiPermissionMode.rawValue, store: DeckUserDefaults.storage) private var permissionMode = AIPermissionMode.auto
     @State private var aiChatShortcut: KeyboardShortcut = DeckUserDefaults.aiChatShortcut
     @State private var memoryEnabled = DeckUserDefaults.aiMemoryEnabled
     @State private var memoryActiveCount = 0

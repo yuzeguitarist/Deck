@@ -24,7 +24,7 @@ struct DeckTooltipAnchorView: NSViewRepresentable {
 }
 
 struct DeckPanelTooltipModifier: ViewModifier {
-    @AppStorage(PrefKey.keepPanelAboveOtherApps.rawValue) private var keepPanelAboveOtherApps = DeckUserDefaults.keepPanelAboveOtherApps
+    @AppStorage(PrefKey.keepPanelAboveOtherApps.rawValue, store: DeckUserDefaults.storage) private var keepPanelAboveOtherApps = DeckUserDefaults.keepPanelAboveOtherApps
 
     let text: String
     let placement: DeckPanelTooltipPlacement

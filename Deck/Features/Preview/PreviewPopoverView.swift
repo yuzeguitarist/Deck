@@ -7,7 +7,7 @@ import SwiftUI
 struct PreviewPopoverView: View {
     let item: ClipboardItem
     @State private var calculationResult: SmartTextService.CalculationResult?
-    @AppStorage(PrefKey.instantCalculation.rawValue) private var instantCalculationEnabled = DeckUserDefaults.instantCalculation
+    @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) private var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     private var calcTaskID: SmartAnalysisTaskKey {
         item.smartAnalysisTaskKey(instantCalculationEnabled: instantCalculationEnabled)

@@ -606,6 +606,7 @@ final class DeckViewModel {
         }
         
         guard ClipboardService.shared.paste(item, asPlainText: asPlainText) else { return }
+        let expectedChangeCount = ClipboardService.shared.pasteboard.changeCount
 
         guard DeckUserDefaults.pasteDirectly else {
             MainWindowController.shared.returnToPreviousApp()
@@ -614,7 +615,7 @@ final class DeckViewModel {
         }
         
         MainWindowController.shared.returnToPreviousApp {
-            self.simulatePaste(for: item)
+            self.simulatePaste(for: item, expectedPasteboardChangeCount: expectedChangeCount)
             self.consumeTemporaryItemIfNeeded(item)
         }
     }
@@ -662,9 +663,12 @@ final class DeckViewModel {
         let groups = service.groupsForPaste(items, asPlainText: asPlainText)
         guard DeckUserDefaults.pasteDirectly, AXIsProcessTrusted(), groups.count > 1 else {
             guard service.write(items, asPlainText: asPlainText) else { return }
+            let expectedChangeCount = service.pasteboard.changeCount
             markedItemIDs = []
             MainWindowController.shared.returnToPreviousApp {
-                if DeckUserDefaults.pasteDirectly { self.simulatePaste(for: nil) }
+                if DeckUserDefaults.pasteDirectly {
+                    self.simulatePaste(for: nil, expectedPasteboardChangeCount: expectedChangeCount)
+                }
             }
             return
         }
@@ -675,7 +679,12 @@ final class DeckViewModel {
             let app = MainWindowController.shared.preApp
             Task { @MainActor in
                 for group in groups where service.write(group, asPlainText: asPlainText) {
-                    await self.deliverPaste(for: group.count == 1 ? group[0] : nil, to: app)
+                    let expectedChangeCount = service.pasteboard.changeCount
+                    await self.deliverPaste(
+                        for: group.count == 1 ? group[0] : nil,
+                        to: app,
+                        expectedPasteboardChangeCount: expectedChangeCount
+                    )
                     try? await Task.sleep(for: .milliseconds(350))
                 }
             }
@@ -709,6 +718,7 @@ final class DeckViewModel {
         }
 
         guard ClipboardService.shared.paste(item, asPlainText: asPlainText) else { return }
+        let expectedChangeCount = ClipboardService.shared.pasteboard.changeCount
 
         if pasteboardOnly {
             consumeTemporaryItemIfNeeded(item)
@@ -718,7 +728,8 @@ final class DeckViewModel {
         simulatePaste(
             for: item,
             targetApplication: targetApplication,
-            fallbackToPreviousApplication: fallbackToPreviousApplication
+            fallbackToPreviousApplication: fallbackToPreviousApplication,
+            expectedPasteboardChangeCount: expectedChangeCount
         )
         consumeTemporaryItemIfNeeded(item)
     }
@@ -751,7 +762,8 @@ final class DeckViewModel {
     private func simulatePaste(
         for item: ClipboardItem?,
         targetApplication: NSRunningApplication? = nil,
-        fallbackToPreviousApplication: Bool = true
+        fallbackToPreviousApplication: Bool = true,
+        expectedPasteboardChangeCount: Int? = nil
     ) {
         guard AXIsProcessTrusted() else {
             log.warn("Accessibility permission not granted")
@@ -761,23 +773,27 @@ final class DeckViewModel {
         
         // Activate the explicit target app (CLI/deep link) or the previous app, then send Cmd+V.
         let previousApp = fallbackToPreviousApplication ? MainWindowController.shared.preApp : nil
-        if let destinationApp = targetApplication ?? previousApp {
-            Task { @MainActor [weak self] in
-                await self?.deliverPaste(for: item, to: destinationApp)
-            }
-        } else {
-            // No previous app, just send keystroke
-            postPasteShortcut(for: item, targetApplication: nil)
+        let destinationApp = targetApplication ?? previousApp
+        Task { @MainActor [weak self] in
+            await self?.deliverPaste(
+                for: item,
+                to: destinationApp,
+                expectedPasteboardChangeCount: expectedPasteboardChangeCount
+            )
         }
     }
     
-    private func deliverPaste(for item: ClipboardItem?, to app: NSRunningApplication?) async {
+    private func deliverPaste(
+        for item: ClipboardItem?,
+        to app: NSRunningApplication?,
+        expectedPasteboardChangeCount: Int? = nil
+    ) async {
         if let app {
             guard !app.isTerminated else {
                 NSSound.beep()
                 return
             }
-            let activated = app.activate(options: [.activateAllWindows])
+            let activated = MainWindowController.shared.activateTargetApplication(app, forPasteDelivery: true)
             // Wait for app activation before sending keystroke
             try? await Task.sleep(for: .milliseconds(activated ? 50 : 100))
             // Enforce target app activation for both pinned and non-pinned panel pastes so Cmd+V
@@ -791,6 +807,11 @@ final class DeckViewModel {
                 NSSound.beep()
                 return
             }
+        }
+        await ClipboardService.shared.waitForConflictingModifiersToClear(for: item, targetApplication: app)
+        if let expectedPasteboardChangeCount,
+           ClipboardService.shared.pasteboard.changeCount != expectedPasteboardChangeCount {
+            return
         }
         postPasteShortcut(for: item, targetApplication: app)
     }

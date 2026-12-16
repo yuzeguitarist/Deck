@@ -5,9 +5,98 @@ import Foundation
 
 extension HistoryListView {
     func shouldLoadMore(at index: Int) -> Bool {
-        guard dataStore.hasMoreData, dataStore.items.indices.contains(index) else { return false }
-        let triggerIndex = dataStore.items.count - 5
-        return index >= triggerIndex
+        HistoryViewportPagingPolicy.shouldLoadMore(
+            at: index,
+            itemCount: dataStore.items.count,
+            hasMoreData: dataStore.hasMoreData
+        )
+    }
+
+    func updateAdaptiveInitialPageSizeHint() {
+        let metrics: HistoryViewportPagingPolicy.InitialPageMetrics
+        if vm.layoutMode == .vertical {
+            let stripViewport = interaction.verticalStrip?.currentViewportExtent ?? 0
+            let fallbackViewport = Double(MainWindowController.shared.window?.frame.height ?? NSScreen.main?.visibleFrame.height ?? 1000)
+            let viewport = stripViewport > 0 ? stripViewport : fallbackViewport
+            let pitch = vm.usesCompactRows
+                ? Double(Const.verticalCompactRowHeight + Const.verticalCompactRowSpace)
+                : Double(Const.verticalRowHeight + Const.verticalRowSpace)
+            let insets = Double(verticalListTopInset + verticalListBottomInset)
+            metrics = .init(viewportExtent: viewport, itemPitch: pitch, insetOverhead: insets)
+        } else {
+            let stripViewport = interaction.historyStrip?.currentViewportExtent ?? 0
+            let fallbackViewport = Double(MainWindowController.shared.window?.frame.width ?? NSScreen.main?.visibleFrame.width ?? 1440)
+            let viewport = stripViewport > 0 ? stripViewport : fallbackViewport
+            let pitch = Double(vm.horizontalCardSize + Const.cardSpace)
+            metrics = .init(viewportExtent: viewport, itemPitch: pitch, insetOverhead: Double(Const.cardSpace * 2))
+        }
+        dataStore.adaptivePresentationPageSizeHint = HistoryViewportPagingPolicy.adaptiveInitialPageSize(for: metrics)
+    }
+
+    private func currentHistoryViewportMetrics(
+        fallbackVisibleRange: ClosedRange<Int>?
+    ) -> (visibleRange: ClosedRange<Int>?, contentExtent: Double, viewportExtent: Double) {
+        if vm.layoutMode == .vertical, let strip = interaction.verticalStrip {
+            return (
+                visibleRange: fallbackVisibleRange ?? strip.currentVisibleRange ?? interaction.lastVisibleRange,
+                contentExtent: strip.currentContentExtent,
+                viewportExtent: strip.currentViewportExtent
+            )
+        }
+        if vm.layoutMode == .horizontal, let strip = interaction.historyStrip {
+            let offset = shouldShowFeedbackSurveyCard ? 1 : 0
+            let adjusted = strip.currentVisibleRange.map { max(0, $0.lowerBound - offset)...max(0, $0.upperBound - offset) }
+            return (
+                visibleRange: fallbackVisibleRange ?? adjusted ?? interaction.lastVisibleRange,
+                contentExtent: strip.currentContentExtent,
+                viewportExtent: strip.currentViewportExtent
+            )
+        }
+        return (fallbackVisibleRange ?? interaction.lastVisibleRange, 0, 0)
+    }
+
+    func reevaluateAutomaticPagingIfNeeded(
+        visibleRange: ClosedRange<Int>? = nil,
+        publication: UInt64? = nil
+    ) {
+        let currentPublication = publication ?? dataStore.searchPublicationSerial
+        guard currentPublication == dataStore.searchPublicationSerial else { return }
+        let metrics = currentHistoryViewportMetrics(fallbackVisibleRange: visibleRange)
+        if pagingReadyPublication != currentPublication,
+           HistoryViewportPagingPolicy.shouldUnlockPaging(
+               visibleRange: metrics.visibleRange,
+               itemCount: dataStore.items.count,
+               contentExtent: metrics.contentExtent,
+               viewportExtent: metrics.viewportExtent
+           ) {
+            allowPagingForCurrentPublication()
+        }
+        let decision = HistoryViewportPagingPolicy.evaluateAutomaticPaging(
+            .init(
+                isPanelActive: dataStore.isPanelActive,
+                isLoading: dataStore.isLoading,
+                hasMoreData: dataStore.hasMoreData,
+                publication: currentPublication,
+                pagingReadyPublication: pagingReadyPublication,
+                itemCount: dataStore.items.count,
+                visibleRange: metrics.visibleRange,
+                contentExtent: metrics.contentExtent,
+                viewportExtent: metrics.viewportExtent
+            )
+        )
+        switch decision {
+        case .none:
+            break
+        case .deferUntilActiveOrIdle(let deferredPub):
+            if deferredPagingPublication != deferredPub {
+                deferredPagingPublication = deferredPub
+            }
+        case .loadNextPage:
+            if deferredPagingPublication != nil {
+                deferredPagingPublication = nil
+            }
+            dataStore.loadNextPage()
+        }
     }
 
     // MARK: - Horizontal Scroll Content
@@ -133,10 +222,11 @@ extension HistoryListView {
         }
     }
 
-    /// What `paginationVisibility` does for the stack: the first card in sight unlocks paging, and the last
-    /// ones in sight load a deferred page.
+    /// What `paginationVisibility` does for the stack: the first card in sight unlocks paging, and an
+    /// under-filled viewport or tail visibility immediately triggers or defers loading the next page.
     func stripVisibilityChanged(_ range: ClosedRange<Int>?, publication: UInt64) {
         guard let range, publication == dataStore.searchPublicationSerial else { return }
+        interaction.lastVisibleRange = range
         if !dataStore.items.isEmpty {
             let clampedLo = max(0, min(range.lowerBound, dataStore.items.count))
             let clampedHi = max(clampedLo, min(range.upperBound + 1, dataStore.items.count))
@@ -148,14 +238,7 @@ extension HistoryListView {
                 dataStore.evictOffWindowPayloads(keeping: clampedLo..<clampedHi, padding: 12)
             }
         }
-        if range.contains(0), pagingReadyPublication != publication {
-            allowPagingForCurrentPublication()
-        }
-        guard deferredPagingPublication == publication, pagingReadyPublication == publication,
-              dataStore.isPanelActive, !dataStore.isLoading else { return }
-        if let index = range.reversed().first(where: shouldLoadMore(at:)) {
-            requestAutomaticPage(at: index, publication: publication)
-        }
+        reevaluateAutomaticPagingIfNeeded(visibleRange: range, publication: publication)
     }
 
     func horizontalScrollContent() -> some View {

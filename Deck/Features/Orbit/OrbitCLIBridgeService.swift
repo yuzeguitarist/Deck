@@ -60,7 +60,7 @@ final class OrbitCLIBridgeService {
         }
         authSettingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
+            object: DeckUserDefaults.storage,
             queue: .main
         ) { _ in
             MainActor.assumeIsolated {

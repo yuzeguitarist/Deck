@@ -165,7 +165,7 @@ final class SettingsWindowController: NSWindowController {
         guard settingsDefaultsObserver == nil else { return }
         settingsDefaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
+            object: DeckUserDefaults.storage,
             queue: .main
         ) { _ in
             MainActor.assumeIsolated {

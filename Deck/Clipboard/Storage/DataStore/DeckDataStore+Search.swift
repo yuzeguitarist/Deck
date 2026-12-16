@@ -183,7 +183,7 @@ extension DeckDataStore {
             // Context-aware ordering scores the first page, so keep its candidate window.
             let usesPresentationPage = !isKeywordSearch && !hasRuleFilters &&
                 (typeFilter?.isEmpty == false || tagId != -1) && !DeckUserDefaults.contextAwareEnabled
-            let firstPageLimit = usesPresentationPage ? initialPresentationPageSize : Const.pageSize
+            let firstPageLimit = usesPresentationPage ? adaptiveInitialPresentationPageSize : Const.pageSize
             let needsInMemoryRuleFiltering = ruleFilters.requiresInMemoryFiltering ||
                 (DeckUserDefaults.securityModeEnabled && (!ruleFilters.appNames.isEmpty || !ruleFilters.appNamesExclude.isEmpty))
             let inMemoryRuleScanLimit = max(Const.pageSize * 200, 2000)

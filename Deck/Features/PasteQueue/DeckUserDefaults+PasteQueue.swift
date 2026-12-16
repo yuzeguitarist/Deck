@@ -8,7 +8,7 @@ extension DeckUserDefaults {
 
     static var typingPasteShortcut: KeyboardShortcut {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.typingPasteShortcut.rawValue),
+            guard let data = storage.data(forKey: PrefKey.typingPasteShortcut.rawValue),
                   let shortcut = try? JSONDecoder().decode(KeyboardShortcut.self, from: data),
                   !shortcut.isEmpty else {
                 return .defaultTypingPaste
@@ -17,26 +17,26 @@ extension DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.typingPasteShortcut.rawValue)
+                storage.set(data, forKey: PrefKey.typingPasteShortcut.rawValue)
             }
         }
     }
 
     static var hasQueuePasteShortcutPreference: Bool {
-        UserDefaults.standard.object(forKey: PrefKey.queuePasteShortcut.rawValue) != nil
+        storage.object(forKey: PrefKey.queuePasteShortcut.rawValue) != nil
     }
 
     /// Shortcut for queue "paste in sequence" / link-card paste. Defaults to Cmd+Shift+V when unset; empty disables it.
     static var queuePasteShortcut: KeyboardShortcut {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.queuePasteShortcut.rawValue) else {
+            guard let data = storage.data(forKey: PrefKey.queuePasteShortcut.rawValue) else {
                 return .defaultQueuePaste
             }
             return (try? JSONDecoder().decode(KeyboardShortcut.self, from: data)) ?? .defaultQueuePaste
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.queuePasteShortcut.rawValue)
+                storage.set(data, forKey: PrefKey.queuePasteShortcut.rawValue)
             }
         }
     }
@@ -48,29 +48,29 @@ extension DeckUserDefaults {
     /// Persisted Paste Stack ordering (`oldestFirst` FIFO by default, or `newestFirst` LIFO).
     static var pasteStackOrder: PasteStackOrder {
         get {
-            guard let raw = UserDefaults.standard.string(forKey: PrefKey.pasteStackOrder.rawValue),
+            guard let raw = storage.string(forKey: PrefKey.pasteStackOrder.rawValue),
                   let order = PasteStackOrder(rawValue: raw) else {
                 return .oldestFirst
             }
             return order
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.pasteStackOrder.rawValue)
+            storage.set(newValue.rawValue, forKey: PrefKey.pasteStackOrder.rawValue)
         }
     }
 
     /// Where the capsule was put, or nil. Left of the main screen and below it the numbers are negative.
     static var pasteQueueHUDPosition: CGPoint? {
         get {
-            guard let x = UserDefaults.standard.object(forKey: PrefKey.pasteQueueHUDPositionX.rawValue) as? Double,
-                  let y = UserDefaults.standard.object(forKey: PrefKey.pasteQueueHUDPositionY.rawValue) as? Double else {
+            guard let x = storage.object(forKey: PrefKey.pasteQueueHUDPositionX.rawValue) as? Double,
+                  let y = storage.object(forKey: PrefKey.pasteQueueHUDPositionY.rawValue) as? Double else {
                 return nil
             }
             return CGPoint(x: x, y: y)
         }
         set {
-            UserDefaults.standard.set(newValue.map { Double($0.x) }, forKey: PrefKey.pasteQueueHUDPositionX.rawValue)
-            UserDefaults.standard.set(newValue.map { Double($0.y) }, forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
+            storage.set(newValue.map { Double($0.x) }, forKey: PrefKey.pasteQueueHUDPositionX.rawValue)
+            storage.set(newValue.map { Double($0.y) }, forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
         }
     }
 }

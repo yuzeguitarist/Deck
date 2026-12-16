@@ -91,13 +91,13 @@ extension DeckUserDefaults {
 
     /// What the AI may do without asking, in the chat window and in deckclip.
     static var aiPermissionMode: AIPermissionMode {
-        get { UserDefaults.standard.string(forKey: PrefKey.aiPermissionMode.rawValue).flatMap(AIPermissionMode.init(rawValue:)) ?? .auto }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.aiPermissionMode.rawValue) }
+        get { storage.string(forKey: PrefKey.aiPermissionMode.rawValue).flatMap(AIPermissionMode.init(rawValue:)) ?? .auto }
+        set { storage.set(newValue.rawValue, forKey: PrefKey.aiPermissionMode.rawValue) }
     }
 
     static var aiChatShortcut: KeyboardShortcut {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.aiChatShortcut.rawValue),
+            guard let data = storage.data(forKey: PrefKey.aiChatShortcut.rawValue),
                   let shortcut = try? JSONDecoder().decode(KeyboardShortcut.self, from: data) else {
                 var shortcut = KeyboardShortcut()
                 shortcut.modifiers = [.option, .shift]
@@ -109,7 +109,7 @@ extension DeckUserDefaults {
         }
         set {
             guard let data = try? JSONEncoder().encode(newValue) else { return }
-            UserDefaults.standard.set(data, forKey: PrefKey.aiChatShortcut.rawValue)
+            storage.set(data, forKey: PrefKey.aiChatShortcut.rawValue)
         }
     }
 }

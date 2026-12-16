@@ -37,6 +37,9 @@ enum PanelCheck {
             CFPreferencesAppSynchronize(domain as CFString)
         }
         NSApp.setActivationPolicy(.accessory)
+        guard DeckUserDefaults.storage !== UserDefaults.standard else {
+            throw Failure(description: "isolated panel check must not write to live UserDefaults.standard")
+        }
         // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false

@@ -36,6 +36,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private var isAnimating = false
     private var pendingToggle: Bool?
     private var restoreFocusAfterDismiss = false
+    private var restoreFocusForPaste = false
     private var pendingDismissRestoreCompletions: [() -> Void] = []
 
     // Coalesce hotkey spamming: keep UX responsive under key-repeat / rapid presses.
@@ -47,7 +48,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     private var lastFocusArea: FocusArea?
     private var lastVimInsertMode: Bool?
-    private var isOverlayActive = false
+    var overlayGuard = PasteDeliveryGuardCore.OverlayGuard()
 
     // Ignore transient focus churn right after showing the panel.
     private var ignoreResignUntil: CFTimeInterval = 0
@@ -535,7 +536,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
 
-    func dismissPanelAndRestoreFocus(_ completionHandler: (() -> Void)? = nil) {
+    func dismissPanelAndRestoreFocus(forPasteDelivery: Bool = false, _ completionHandler: (() -> Void)? = nil) {
         guard let win = window, isPanelVisible(win) else {
             completionHandler?()
             return
@@ -544,6 +545,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // Focus restore must happen after the panel is actually hidden.
         if isAnimating {
             restoreFocusAfterDismiss = true
+            restoreFocusForPaste = restoreFocusForPaste || forPasteDelivery
             pendingToggle = false
             if let completionHandler {
                 pendingDismissRestoreCompletions.append(completionHandler)
@@ -551,7 +553,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             return
         }
         setPresented(false, animated: true) { [weak self] in
-            self?.restorePreviousAppFocus()
+            self?.restorePreviousAppFocus(forPasteDelivery: forPasteDelivery)
             self?.flushPendingDismissRestoreCompletions()
             completionHandler?()
         }
@@ -560,10 +562,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     /// Closes the panel, or leaves it open if it is pinned, and goes back to the app that a paste is for.
     func returnToPreviousApp(_ completionHandler: (() -> Void)? = nil) {
         guard vm.isPanelPinned else {
-            dismissPanelAndRestoreFocus(completionHandler)
+            dismissPanelAndRestoreFocus(forPasteDelivery: true, completionHandler)
             return
         }
-        _ = preApp?.activate(options: [.activateAllWindows])
+        _ = activateTargetApplication(preApp, forPasteDelivery: true)
         completionHandler?()
     }
 
@@ -707,10 +709,13 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 self.isAnimating = false
 
                 if self.restoreFocusAfterDismiss {
+                    let forPaste = self.restoreFocusForPaste
                     self.restoreFocusAfterDismiss = false
-                    self.restorePreviousAppFocus()
+                    self.restoreFocusForPaste = false
+                    self.restorePreviousAppFocus(forPasteDelivery: forPaste)
                     self.flushPendingDismissRestoreCompletions()
                 }
+                self.overlayGuard.resetContextMenusForDismiss()
 
                 completionHandler?()
                 
@@ -724,19 +729,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
-    private func restorePreviousAppFocus() {
-        guard let preApp,
-              preApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
-            return
-        }
-        if let frontmost = NSWorkspace.shared.frontmostApplication,
-           frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
-            return
-        }
-        if NSApp.keyWindow != nil {
-            return
-        }
-        _ = preApp.activate(options: [.activateAllWindows])
+    private func restorePreviousAppFocus(forPasteDelivery: Bool = false) {
+        _ = activateTargetApplication(preApp, forPasteDelivery: forPasteDelivery)
     }
 
     private func flushPendingDismissRestoreCompletions() {
@@ -789,15 +783,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
         let capturedPreApp = pendingPreApp
         pendingPreApp = nil
-        if let capturedPreApp {
-            preApp = capturedPreApp
-        } else if let frontmost = NSWorkspace.shared.frontmostApplication,
-                  frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
-            preApp = frontmost
-        } else {
-            preApp = nil
-        }
+        preApp = resolvePreAppForShow(pending: capturedPreApp, currentFrontmost: NSWorkspace.shared.frontmostApplication, previous: preApp)
         ContextAwareService.shared.primeContext(with: preApp)
+        let targetScreen = targetScreenForPanel()
+        updateAdaptiveInitialPageSizeHint(for: targetScreen)
         // If we still have a tiny warm cache, apply it before the window becomes visible.
         // This avoids reopening into a blank panel without committing a fresh DB snapshot mid-animation.
         dataStore.primePresentationCacheIfNeeded()
@@ -806,7 +795,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // which shows up as dropped frames on the panel's CA transform animation.
         dataStore.prepareInitialData(commitWhenReady: !animated)
         updateCollectionBehavior()
-        let targetScreen = targetScreenForPanel()
         layoutPanel(screen: targetScreen)
         prepareAdaptiveAppearanceForPresentation(on: win, targetScreen: targetScreen)
         viewController.prepareForPresentationAnimation(animated: animated)
@@ -936,21 +924,33 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
     @MainActor
     private func handleOutsideClick(at clickPoint: NSPoint) {
-        guard let win = window, win.isVisible else { return }
-        if isAuthenticating || justAuthenticated { return }
-        if TextEditorWindow.shared.isOpen {
-            // A click beside an editor without changes ends the edit and the panel.
-            guard !TextEditorWindow.shared.contains(clickPoint), !visiblePanelFrame(in: win).contains(clickPoint),
-                  !vm.isPanelPinned, TextEditorWindow.shared.closeIfUnchanged() else { return }
-        } else if isOverlayActive || vm.isPanelPinned {
-            return
-        }
-        if vm.isShowingDeleteConfirm { return }
-
-        guard !visiblePanelFrame(in: win).contains(clickPoint) else { return }
-        if PreviewWindowController.isInitialized, PreviewWindowController.shared.isPointInside(clickPoint) {
-            return
-        }
+        guard let win = window else { return }
+        let insidePanel = visiblePanelFrame(in: win).contains(clickPoint)
+        let insidePreview = PreviewWindowController.isInitialized && PreviewWindowController.shared.isPointInside(clickPoint)
+        let textEditorOpen = TextEditorWindow.shared.isOpen
+        let insideTextEditor = textEditorOpen && TextEditorWindow.shared.contains(clickPoint)
+        let canAttemptEditorClose = win.isVisible
+            && !isAuthenticating
+            && !justAuthenticated
+            && !vm.isPanelPinned
+            && !vm.isShowingDeleteConfirm
+            && overlayGuard.activeMenuCount == 0
+            && textEditorOpen
+            && !insideTextEditor
+            && !insidePanel
+        let shouldDismiss = overlayGuard.shouldAllowOutsideClickDismiss(
+            isPanelVisible: win.isVisible,
+            isAuthenticating: isAuthenticating,
+            justAuthenticated: justAuthenticated,
+            isPinned: vm.isPanelPinned,
+            isShowingDeleteConfirm: vm.isShowingDeleteConfirm,
+            isPointInsidePanel: insidePanel,
+            isPointInsidePreview: insidePreview,
+            isTextEditorOpen: textEditorOpen,
+            isPointInsideTextEditor: insideTextEditor,
+            canCloseUnchangedTextEditor: canAttemptEditorClose ? TextEditorWindow.shared.closeIfUnchanged() : false
+        )
+        guard shouldDismiss else { return }
 
         DispatchQueue.main.async { [weak self] in
             self?.dismissPanelAndRestoreFocus()
@@ -960,27 +960,24 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
 extension MainWindowController: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
+        var isolatedBypass = false
         #if DEBUG
         // An isolated check runs beside a person who uses the Mac: it decides itself when the panel loses the keyboard.
-        if MemOptIsolation.isActive, notification.object != nil { return }
+        isolatedBypass = MemOptIsolation.isActive && notification.object != nil
         #endif
-        if isAuthenticating || justAuthenticated { return }
-        if isOverlayActive || vm.isPanelPinned { return }
-        if vm.isShowingDeleteConfirm { return }
-        // Ignore transient focus switches while opening.
-        if isAnimating { return }
-        if NSApp.isActive, ProcessInfo.processInfo.systemUptime < ignoreResignUntil { return }
-        // Ignore resign events while we are already dismissing.
-        // (MainViewController.isPresented flips to false at dismiss start.)
-        if !viewController.isPresented { return }
+        let withinGrace = NSApp.isActive && ProcessInfo.processInfo.systemUptime < ignoreResignUntil
+        guard overlayGuard.shouldAllowResignKeyDismiss(
+            isIsolatedCheckBypass: isolatedBypass,
+            isAuthenticating: isAuthenticating,
+            justAuthenticated: justAuthenticated,
+            isPinned: vm.isPanelPinned,
+            isShowingDeleteConfirm: vm.isShowingDeleteConfirm,
+            isAnimating: isAnimating,
+            isWithinGracePeriod: withinGrace,
+            isPresented: viewController.isPresented
+        ) else { return }
         // Use the same dismiss path as ESC/history close so focus can be restored
         // when Deck remains frontmost after an ultra-fast close sequence.
         dismissPanelAndRestoreFocus()
-    }
-}
-
-extension MainWindowController {
-    func setOverlayActive(_ active: Bool) {
-        isOverlayActive = active
     }
 }

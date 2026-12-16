@@ -8,22 +8,22 @@ extension DeckUserDefaults {
 
     static var diagnosticsLastUploadAt: Date? {
         get {
-            guard let timestamp = UserDefaults.standard.object(forKey: PrefKey.diagnosticsLastUploadAt.rawValue) as? Double else {
+            guard let timestamp = storage.object(forKey: PrefKey.diagnosticsLastUploadAt.rawValue) as? Double else {
                 return nil
             }
             return Date(timeIntervalSince1970: timestamp)
         }
         set {
             if let date = newValue {
-                UserDefaults.standard.set(date.timeIntervalSince1970, forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
+                storage.set(date.timeIntervalSince1970, forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
             } else {
-                UserDefaults.standard.removeObject(forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
+                storage.removeObject(forKey: PrefKey.diagnosticsLastUploadAt.rawValue)
             }
         }
     }
 
     static var diagnosticsClientId: String {
-        get { UserDefaults.standard.string(forKey: PrefKey.diagnosticsClientId.rawValue) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: PrefKey.diagnosticsClientId.rawValue) }
+        get { storage.string(forKey: PrefKey.diagnosticsClientId.rawValue) ?? "" }
+        set { storage.set(newValue, forKey: PrefKey.diagnosticsClientId.rawValue) }
     }
 }

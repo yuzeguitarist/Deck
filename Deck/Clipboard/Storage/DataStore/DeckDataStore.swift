@@ -162,6 +162,16 @@ final class DeckDataStore {
     var memoryPressureSource: DispatchSourceMemoryPressure?
     let memoryPressurePresentationCacheLimit = 12
     let initialPresentationPageSize = 24
+    /// Optional viewport-driven page size computed by the active panel strip via `HistoryViewportPagingPolicy`.
+    @ObservationIgnored
+    var adaptivePresentationPageSizeHint: Int?
+
+    var adaptiveInitialPresentationPageSize: Int {
+        if let hint = adaptivePresentationPageSizeHint {
+            return max(initialPresentationPageSize, min(hint, 96))
+        }
+        return initialPresentationPageSize
+    }
 
     struct HistoryCountReading {
         let count: Int

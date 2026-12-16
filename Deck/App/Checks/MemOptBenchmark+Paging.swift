@@ -90,15 +90,10 @@ extension MemOptBenchmark {
             }
             if tagId != -1 {
                 let incomingTag = DeckTag(id: tagId + 1, name: "Paging Fixture Group", colorIndex: 0, isSystem: false)
-                let defaults = UserDefaults.standard
-                let originalArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-                var arguments = originalArguments
-                arguments[PrefKey.userTags.rawValue] = try JSONEncoder().encode([incomingTag])
-                defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-                defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+                let originalTags = DeckUserDefaults.userTags
+                DeckUserDefaults.userTags = [incomingTag]
                 defer {
-                    defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-                    defaults.setVolatileDomain(originalArguments, forName: UserDefaults.argumentDomain)
+                    DeckUserDefaults.userTags = originalTags
                 }
                 guard DeckUserDefaults.userTags == [incomingTag] else {
                     throw BenchError("could not isolate paging fixture tag preferences")

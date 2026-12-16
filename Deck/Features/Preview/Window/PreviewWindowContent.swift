@@ -11,7 +11,7 @@ struct PreviewWindowContent: View {
     @State var didCopyMarkdownPlainText: Bool = false
     @State var markdownCopyResetTask: Task<Void, Never>?
     @State var pdfScaleMultiplier: CGFloat = 1.0
-    @AppStorage(PrefKey.instantCalculation.rawValue) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
+    @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     var smartTaskID: SmartAnalysisTaskKey {
         item.smartAnalysisTaskKey(instantCalculationEnabled: instantCalculationEnabled)

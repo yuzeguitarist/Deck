@@ -50,5 +50,100 @@ class SettingsLayoutRulesTests(unittest.TestCase):
         self.assertTrue(any("MissingCtorEntryXYZ" in p for p in problems), problems)
 
 
+class RegressionGuardRulesTests(unittest.TestCase):
+    def setUp(self):
+        self.sources = {
+            path: path.read_text(encoding="utf-8")
+            for path in sorted(check_layout.APP.rglob("*.swift"))
+        }
+        self.pbxproj = (check_layout.ROOT / "Deck.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+
+    def _run(self, sources=None, pbxproj=None):
+        problems = []
+        check_layout.check_regression_guards(
+            self.sources if sources is None else sources,
+            lambda path, msg: problems.append(f"{path.name}: {msg}"),
+            pbxproj_text=self.pbxproj if pbxproj is None else pbxproj,
+        )
+        return problems
+
+    def test_current_sources_pass_regression_guards(self):
+        self.assertEqual(self._run(), [])
+
+    def test_catches_strip_on_appear_before_on_visible_change(self):
+        for strip_name in ("VerticalHistoryStripView.swift", "HistoryStripView.swift"):
+            mutated = dict(self.sources)
+            target = next(p for p in mutated if p.name == strip_name)
+            mutated[target] = mutated[target].replace(
+                "if let batchVisible { self.onVisibleChange?(batchVisible) }\n", ""
+            ).replace(
+                "self.onAppear?(", "self.onAppear?(", 1
+            ) + "\nif let batchVisible { self.onVisibleChange?(batchVisible) }\n"
+            problems = self._run(mutated)
+            self.assertTrue(any("onVisibleChange before onAppear" in p for p in problems), (strip_name, problems))
+
+    def test_catches_legacy_cached_page_size_check(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "DeckDataStore+Loading.swift")
+        mutated[target] = mutated[target] + "\nlet _ = recentItemsCache.count == Const.pageSize\n"
+        problems = self._run(mutated)
+        self.assertTrue(any("recentItemsCache.count == Const.pageSize" in p for p in problems), problems)
+
+    def test_catches_combined_session_state_or_hid_tap_paste(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "ClipboardService+Paste.swift")
+        mutated[target] = mutated[target].replace(".privateState", ".combinedSessionState").replace(
+            ".cgSessionEventTap", ".cghidEventTap"
+        )
+        problems = self._run(mutated)
+        self.assertTrue(any(".combinedSessionState" in p for p in problems), problems)
+        self.assertTrue(any(".cghidEventTap" in p for p in problems), problems)
+
+    def test_catches_unyielded_target_activation(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "DeckViewModel.swift")
+        mutated[target] = mutated[target].replace(
+            "MainWindowController.shared.activateTargetApplication(app, forPasteDelivery: true)",
+            "app.activate(options: [.activateAllWindows])",
+        )
+        problems = self._run(mutated)
+        self.assertTrue(any("yieldActivation" in p for p in problems), problems)
+
+    def test_catches_missing_context_menu_overlay_guard(self):
+        for menu_name in ("ClipItemNativeContextMenu.swift", "DeckContextMenu.swift"):
+            mutated = dict(self.sources)
+            target = next(p for p in mutated if p.name == menu_name)
+            mutated[target] = mutated[target].replace("beginContextMenuOverlay", "noop")
+            problems = self._run(mutated)
+            self.assertTrue(any("beginContextMenuOverlay" in p for p in problems), (menu_name, problems))
+
+    def test_catches_unisolated_user_default_write(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "UserDefault.swift")
+        mutated[target] = mutated[target].replace("DeckUserDefaults.storage", "UserDefaults.standard")
+        problems = self._run(mutated)
+        self.assertTrue(any("DeckUserDefaults.storage" in p for p in problems), problems)
+
+    def test_catches_unisolated_app_storage_pref_key(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "AISettingsView.swift")
+        mutated[target] = mutated[target].replace(", store: DeckUserDefaults.storage", "")
+        problems = self._run(mutated)
+        self.assertTrue(any("@AppStorage(PrefKey.*)" in p for p in problems), problems)
+
+    def test_catches_single_static_app_icon_cache_or_missing_color_scheme(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "AppIconView.swift")
+        mutated[target] = mutated[target].replace("@Environment(\\.colorScheme)", "") + "\nprivate static var cachedIcon: NSImage?\n"
+        problems = self._run(mutated)
+        self.assertTrue(any("colorScheme" in p for p in problems), problems)
+        self.assertTrue(any("cachedIcon" in p for p in problems), problems)
+
+    def test_catches_missing_dark_icon_ictool_phase(self):
+        mutated_pbx = self.pbxproj.replace("AppIconDark@2x.png", "removed")
+        problems = self._run(pbxproj=mutated_pbx)
+        self.assertTrue(any("AppIconDark@2x.png" in p for p in problems), problems)
+
+
 if __name__ == "__main__":
     unittest.main()

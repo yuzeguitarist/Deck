@@ -97,7 +97,7 @@ extension DeckDataStore {
 
         preparedTask = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
-            let pageLimit = self.initialPresentationPageSize
+            let pageLimit = self.adaptiveInitialPresentationPageSize
             let rows = await self.sqlManager.fetchListPage(limit: pageLimit, cursor: nil)
             let loaded = await self.sqlManager.preparePresentationItems(rows)
             guard !Task.isCancelled, self.preparedGeneration == generation else { return }
@@ -281,8 +281,9 @@ extension DeckDataStore {
             && lastChangeType != .search && lastChangeType != .listTail && lastChangeType != .loadPrevious
         // Keep only the first screen warm: list rows carry their full text, so a
         // closed panel holding a whole page kept tens of MB of history in memory.
+        let warmLimit = adaptiveInitialPresentationPageSize
         if shouldCache && !items.isEmpty {
-            cacheRecentItems(items, limit: initialPresentationPageSize)
+            cacheRecentItems(items, limit: warmLimit)
         }
 
         cancelSupersededSearch()
@@ -295,8 +296,8 @@ extension DeckDataStore {
         isFiltered = false
         lastChangeType = .reset
 
-        if items.count > initialPresentationPageSize {
-            items = Array(items.prefix(initialPresentationPageSize))
+        if items.count > warmLimit {
+            items = Array(items.prefix(warmLimit))
         }
         for item in items {
             item.evictTransientPayloads()
@@ -305,7 +306,11 @@ extension DeckDataStore {
             item.evictTransientPayloads()
         }
         presentationLiveInserts.removeAll(keepingCapacity: false)
-        hasMoreData = totalCount > items.count || items.count == initialPresentationPageSize
+        hasMoreData = HistoryViewportPagingPolicy.cachedHasMoreData(
+            totalCount: totalCount,
+            cachedCount: items.count,
+            expectedPageSize: warmLimit
+        )
         hasNewerDataBeforeCurrentWindow = false
 
         sqlManager.clearSearchCache(revokingEncryptedSearch: true)

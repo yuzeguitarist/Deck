@@ -26,7 +26,7 @@ struct ClipItemCardView: View {
     let externalSurfaceID: ObjectIdentifier?
     let warmSurfaceLease: CardSurfacePool.SurfaceLease?
     var onDelete: (() -> Void)?
-    @AppStorage(PrefKey.instantCalculation.rawValue) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
+    @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     @State var vm = DeckViewModel.shared
     @State var pasteQueue = PasteQueueService.shared
