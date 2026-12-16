@@ -456,6 +456,7 @@ struct GeneralSettingsView: View {
             case .dark:
                 NSApp.appearance = NSAppearance(named: .darkAqua)
             }
+            MainWindowController.existing?.applyAppearancePreference()
         }
     }
     

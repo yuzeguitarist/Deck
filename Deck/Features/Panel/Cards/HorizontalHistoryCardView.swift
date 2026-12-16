@@ -96,6 +96,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
 
     // Async asset state
     var surfaceCardID: ObjectIdentifier { ObjectIdentifier(self) }
+    var imageBindingGeneration: UInt64 = 0
     var imageSurfaceLease: CardSurfacePool.SurfaceLease?
     var imageRequestSize: CGSize?
     var imageDimensionText: String?
@@ -210,11 +211,49 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, isSlotActive, let item else { return }
+        let windowScale = window?.backingScaleFactor ?? backingScale
+        if abs(windowScale - backingScale) > 0.01 {
+            backingScale = windowScale
+            lastHeaderCacheKey = ""
+            lastContentCacheKey = ""
+            lastBadgeCacheKey = ""
+            needsHeaderRender = true
+            needsContentRender = true
+            needsBadgeRender = true
+        }
+        let expectsContentSurface = fallbackHostingView == nil && !(item.isUnsupported && item.isFigmaClipboard)
+        if headerTextSurfaceLayer.contents == nil {
+            needsHeaderRender = true
+        }
+        if expectsContentSurface && contentTextSurfaceLayer.contents == nil {
+            needsContentRender = true
+        }
+        if (selectionNumber != nil || quickPasteNumber != nil) && badgeSurfaceLayer.contents == nil {
+            needsBadgeRender = true
+        }
+        if needsHeaderRender || needsContentRender || needsBadgeRender {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            flushDeferredTextSurfaces()
+            CATransaction.commit()
+        }
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         guard let item, isSlotActive else { return }
+        lastAppearanceDark = isDarkAppearance
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         applyColorsAndTypography(for: item)
-        layoutCardLayers(for: item)
+        updateContentPresentation(for: item)
+        // Repaint text surfaces synchronously in the same Core Animation transaction so
+        // cards flip atomically with Liquid Glass and the top bar in a single pass.
+        layoutCardLayers(for: item, allowDeferredText: false)
+        CATransaction.commit()
     }
 
     // MARK: - Configuration & Recycling
@@ -266,13 +305,15 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if itemChanged {
             cancelTasks()
             endTitleEditingIfNeeded(commit: false)
-            CardSurfacePool.shared.unbind(cardID: surfaceCardID)
+            imageBindingGeneration &+= 1
+            let bindingGen = imageBindingGeneration
             removeFallbackHostingView()
 
             self.item = item
             self.currentItemID = item.uniqueId
             self.imageSurfaceLease = nil
             self.imageRequestSize = nil
+            self.imageSurfaceView.apply(lease: nil)
             self.imageDimensionText = Self.formatPixelSize(item.cachedHistoryImageDimensions)
             self.imageFileSizeText = Self.cachedFileSizeText(for: item)
             self.base64Thumbnail = nil
@@ -285,19 +326,25 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
 
             // O(1) warm IOSurface lookup before anything draws.
             if item.itemType == .image {
+                CardSurfacePool.shared.bindCard(cardID: surfaceCardID, itemID: item.uniqueId, generation: bindingGen)
                 let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
                 if let warm = CardSurfacePool.shared.lookupWarmSurface(
                     for: item.uniqueId,
                     cardID: surfaceCardID,
+                    bindingGeneration: bindingGen,
                     targetPixelSize: bounds
-                ) {
+                ), warm.itemID == item.uniqueId {
                     imageSurfaceLease = warm
                     imageRequestSize = bounds
                     if let sz = warm.sourceSize ?? item.cachedHistoryImageDimensions {
                         imageDimensionText = Self.formatPixelSize(sz)
                     }
                 }
-            } else if item.itemType == .text || item.itemType == .richText {
+            } else {
+                CardSurfacePool.shared.unbind(cardID: surfaceCardID)
+            }
+
+            if item.itemType == .text || item.itemType == .richText {
                 // Synchronous warm cache check for smart content & markdown.
                 if let cached = Self.smartStateCache[item.uniqueId] {
                     smartState = cached
@@ -316,12 +363,16 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
                 }
             }
         } else if !wasActive, item.itemType == .image, imageSurfaceLease == nil {
+            imageBindingGeneration &+= 1
+            let bindingGen = imageBindingGeneration
+            CardSurfacePool.shared.bindCard(cardID: surfaceCardID, itemID: item.uniqueId, generation: bindingGen)
             let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
             if let warm = CardSurfacePool.shared.lookupWarmSurface(
                 for: item.uniqueId,
                 cardID: surfaceCardID,
+                bindingGeneration: bindingGen,
                 targetPixelSize: bounds
-            ) {
+            ), warm.itemID == item.uniqueId {
                 imageSurfaceLease = warm
                 imageRequestSize = bounds
             }
@@ -348,6 +399,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
     func retireToPool() {
         cancelTasks()
         endTitleEditingIfNeeded(commit: false)
+        imageBindingGeneration &+= 1
         CardTextSurfacePool.shared.cancelDeferredRender(for: self)
         needsHeaderRender = false
         needsContentRender = false
@@ -458,11 +510,25 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         switch item.itemType {
         case .image:
             let bounds = Self.imagePixelBounds(cardSize: cardSize, scale: backingScale)
-            let hasSurface = imageSurfaceLease != nil && (imageRequestSize.map { $0.width >= bounds.width && $0.height >= bounds.height } ?? false)
+            let hasSurface = imageSurfaceLease != nil
+                && imageSurfaceLease?.itemID == targetID
+                && (imageRequestSize.map { $0.width >= bounds.width && $0.height >= bounds.height } ?? false)
             if !hasSurface || imageFileSizeText == nil {
+                if !hasSurface, let currentLease = imageSurfaceLease, currentLease.itemID == targetID {
+                    // Same-item resize / HiDPI upgrade while keeping the displayed surface owned:
+                    // advance generation so any prior detached resize commit is rejected under lock.
+                    imageBindingGeneration &+= 1
+                    CardSurfacePool.shared.bindCard(
+                        cardID: surfaceCardID,
+                        itemID: targetID,
+                        generation: imageBindingGeneration,
+                        keepingSlotID: currentLease.slotID
+                    )
+                }
+                let bindingGen = imageBindingGeneration
                 assetTask?.cancel()
                 assetTask = Task(priority: .utility) { [weak self] in
-                    await self?.loadImageAssets(for: item, targetID: targetID, pixelBounds: bounds)
+                    await self?.loadImageAssets(for: item, targetID: targetID, bindingGeneration: bindingGen, pixelBounds: bounds)
                 }
             }
         case .text, .richText:
@@ -483,7 +549,9 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         }
     }
 
-    private func loadImageAssets(for item: ClipboardItem, targetID: String, pixelBounds: CGSize) async {
+    private func loadImageAssets(for item: ClipboardItem, targetID: String, bindingGeneration: UInt64, pixelBounds: CGSize) async {
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
+
         // Check missing file off-main if fileURL
         if item.pasteboardType == .fileURL && !item.isMissingFile {
             let paths = item.normalizedFilePaths
@@ -491,7 +559,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
                 let missing = await Task.detached(priority: .utility) {
                     !paths.contains { FileManager.default.fileExists(atPath: $0) }
                 }.value
-                guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+                guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
                 if missing {
                     DeckDataStore.shared.markMissingFileItem(item)
                     updateContentPresentation(for: item)
@@ -503,18 +571,27 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
 
         // Decode image into CardSurfacePool (O(1) warm hit or single-concurrency decode gate)
         let cardID = surfaceCardID
-        if imageSurfaceLease == nil {
-            if let warm = CardSurfacePool.shared.lookupWarmSurface(for: targetID, cardID: cardID, targetPixelSize: pixelBounds) {
+        let needsSurface = imageSurfaceLease == nil
+            || imageSurfaceLease?.itemID != targetID
+            || !(imageRequestSize.map { $0.width >= pixelBounds.width && $0.height >= pixelBounds.height } ?? false)
+        if needsSurface {
+            if let warm = CardSurfacePool.shared.lookupWarmSurface(
+                for: targetID,
+                cardID: cardID,
+                bindingGeneration: bindingGeneration,
+                targetPixelSize: pixelBounds
+            ), warm.itemID == targetID, warm.bindingGeneration == bindingGeneration {
+                guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
                 applyDecodedLease(warm, sourceSize: warm.sourceSize ?? item.cachedHistoryImageDimensions, requestSize: pixelBounds, for: item)
             } else {
                 let gate = ClipItemThumbnailDecodeGate.shared
                 guard !gate.isScrollingFast, !gate.isPanelClosing else { return }
                 guard await gate.acquire() else { return }
                 defer { gate.release() }
-                guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+                guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
 
                 if let thumbnail = await item.loadHistoryImageThumbnail(fitting: pixelBounds) {
-                    guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+                    guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
                     let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions
                     let decodedImage = thumbnail.image
                     let lease = await Task.detached(priority: .utility) {
@@ -524,18 +601,28 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
                                 sourceSize: sourceSize,
                                 for: targetID,
                                 cardID: cardID,
+                                bindingGeneration: bindingGeneration,
                                 targetPixelSize: pixelBounds
                             )
                         }
                     }.value
-                    guard !Task.isCancelled, isSlotActive, currentItemID == targetID, let lease else { return }
+                    guard let lease else { return }
+                    guard !Task.isCancelled,
+                          isSlotActive,
+                          currentItemID == targetID,
+                          imageBindingGeneration == bindingGeneration,
+                          lease.itemID == targetID,
+                          lease.bindingGeneration == bindingGeneration else {
+                        CardSurfacePool.shared.discardUnappliedLease(lease, cardID: cardID)
+                        return
+                    }
                     applyDecodedLease(lease, sourceSize: sourceSize, requestSize: thumbnail.satisfiesRequest ? pixelBounds : nil, for: item)
                 }
             }
         }
 
         // File size (cached or off-main stat)
-        guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageFileSizeText == nil else { return }
+        guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration, imageFileSizeText == nil else { return }
         let cacheKey = ("img-size:" + targetID) as NSString
         let resolvedText: String
         if let cached = ClipItemCardCache.imageFileSizeCache.object(forKey: cacheKey) {
@@ -553,7 +640,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             } else {
                 bytes = item.data.count > 0 ? item.data.count : (item.contentLength > 0 ? item.contentLength : nil)
             }
-            guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
+            guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
             if let bytes, bytes > 0 {
                 ClipItemCardCache.imageFileSizeCache.setObject(NSNumber(value: bytes), forKey: cacheKey)
                 resolvedText = ClipItemCardView.formatFileSize(bytes)
@@ -575,6 +662,14 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         requestSize: CGSize?,
         for item: ClipboardItem
     ) {
+        guard isSlotActive,
+              currentItemID == item.uniqueId,
+              imageBindingGeneration == lease.bindingGeneration,
+              lease.itemID == item.uniqueId else {
+            CardSurfacePool.shared.discardUnappliedLease(lease, cardID: surfaceCardID)
+            return
+        }
+        guard CardSurfacePool.shared.activateLease(lease, cardID: surfaceCardID) else { return }
         imageSurfaceLease = lease
         imageRequestSize = requestSize
         if let sourceSize {
@@ -584,7 +679,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         CATransaction.setDisableActions(true)
         imagePlaceholderLayer.isHidden = true
         imageSurfaceView.isHidden = false
-        imageSurfaceView.apply(lease: lease)
+        imageSurfaceView.apply(lease: lease, expectedItemID: item.uniqueId)
         layoutCardLayers(for: item)
         CATransaction.commit()
     }

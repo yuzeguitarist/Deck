@@ -18,9 +18,12 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private(set) var preApp: NSRunningApplication?
     private var pendingPreApp: NSRunningApplication?
     
-    private let viewController = MainViewController()
-    private let vm = DeckViewModel.shared
+    let viewController = MainViewController()
+    let vm = DeckViewModel.shared
     private let dataStore = DeckDataStore.shared
+    @ObservationIgnored var adaptiveBackdropDark: Bool?
+    @ObservationIgnored var isAdaptiveAppearanceSessionActive = false
+    @ObservationIgnored weak var adaptiveAppearanceTargetScreen: NSScreen?
     
     // Prevent window from closing during/after authentication
     private var isAuthenticating = false
@@ -659,6 +662,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                 showPanel(win: win, animated: animated, completionHandler: completionHandler)
             }
         } else {
+            stopAdaptiveAppearanceMonitoring()
             ClipItemThumbnailDecodeGate.shared.beginPanelClose()
             PanelMinuteClock.shared.stop()
             ScrollGestureGuard.shared.endAllScrolling(in: win)
@@ -802,9 +806,11 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // which shows up as dropped frames on the panel's CA transform animation.
         dataStore.prepareInitialData(commitWhenReady: !animated)
         updateCollectionBehavior()
-        layoutPanel(screen: targetScreenForPanel())
-        updateShadowForCurrentAppearance(on: win)
+        let targetScreen = targetScreenForPanel()
+        layoutPanel(screen: targetScreen)
+        prepareAdaptiveAppearanceForPresentation(on: win, targetScreen: targetScreen)
         viewController.prepareForPresentationAnimation(animated: animated)
+        startAdaptiveAppearanceMonitoring(on: win)
         win.ignoresMouseEvents = false
         startDismissMonitoring()
         startResizeMonitoring()
@@ -873,15 +879,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             _ = NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         }
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    private func updateShadowForCurrentAppearance(on win: NSWindow) {
-        if #available(macOS 26.0, *) {
-            let isDark = win.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            win.hasShadow = !isDark
-        } else {
-            win.hasShadow = false
-        }
     }
 
     private func startDismissMonitoring() {

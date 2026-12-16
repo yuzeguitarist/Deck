@@ -54,11 +54,21 @@ extension ClipItemCardView {
         }
         .task(id: assetTaskID, priority: .utility) {
             guard isSlotActive else {
+                imageBindingGeneration &+= 1
+                imageStateItemID = nil
                 imageThumbnailLoadID = nil
                 imageSurfaceLease = nil
                 imageSurfaceRequestSize = nil
                 CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
                 return
+            }
+            if item.itemType != .image, imageStateItemID != nil || imageSurfaceLease != nil {
+                imageBindingGeneration &+= 1
+                imageStateItemID = nil
+                imageThumbnailLoadID = nil
+                imageSurfaceLease = nil
+                imageSurfaceRequestSize = nil
+                CardSurfacePool.shared.unbind(cardID: effectiveSurfaceCardID)
             }
             guard !Task.isCancelled, shouldRunCardAssetPrefetchTask(imagePixelBounds: imagePixelBounds) else { return }
             switch item.itemType {
@@ -72,7 +82,9 @@ extension ClipItemCardView {
             await prefetchHeavyAssetsIfNeeded(imagePixelBounds: imagePixelBounds)
         }
         .onDisappear {
-            if imagePixelBounds != nil {
+            if imagePixelBounds != nil || imageSurfaceLease != nil || imageStateItemID != nil {
+                imageBindingGeneration &+= 1
+                imageStateItemID = nil
                 imageThumbnailLoadID = nil
                 imageSurfaceLease = nil
                 imageSurfaceRequestSize = nil
@@ -245,7 +257,7 @@ extension ClipItemCardView {
         VStack(spacing: Const.space4) {
             Group {
                 if let lease = activeImageSurfaceLease {
-                    CardImageSurfaceView(lease: lease)
+                    CardImageSurfaceView(lease: lease, expectedItemID: item.uniqueId)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     RoundedRectangle(cornerRadius: Const.smallRadius)

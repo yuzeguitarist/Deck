@@ -5,25 +5,21 @@ import Foundation
 import IOSurface
 import os
 
-/// Fixed-capacity pool of reusable BGRA8 IOSurfaces for history card image rendering.
+/// Bounded pool of reusable BGRA8 IOSurfaces for history card image rendering.
 ///
-/// Rendering decoded thumbnails via CPU `CGContext` directly into an `IOSurface` and assigning
-/// `CALayer.contents = surface` bypasses CoreAnimation's `CABackingStoreUpdate_` /
-/// `CA::CG::AccelRenderer` (`AGXMetalG17X`) path, eliminating the ~85 MB in-process Metal TBDR
-/// tiler allocation while bounding total resident image memory strictly below 6 MiB.
-///
-/// Concurrency invariants (matching `ImagePipelineLifecycle.tla`):
-/// - `BoundedFootprint`: total slots <= `maxSlots` and total bytes <= `maxTotalBytes`.
-/// - `NoSlotDoubleOwnership`: distinct live slots never simultaneously hold the same `itemID`.
-/// - `NoUseAfterRecycle`: monotonic per-slot `generation` checked before and after CPU blit.
-/// - `ZeroLeakOnPanelClose`: `drainAndReleaseAll()` drops all non-writing surfaces immediately
-///   and causes any in-flight writer to discard its surface upon completion.
+/// Delegates 100% of slot ownership, binding-generation validation, warm lookup, eviction,
+/// and panel-close teardown to `CardImageOwnershipCore` (`Deck/Core/Panel/CardImageOwnershipCore.swift`),
+/// ensuring production behavior stays locked 1-to-1 with `CardImageOwnership.tla`,
+/// `verification/Invariants.lean`, and `CardImageOwnershipTests`.
 nonisolated final class CardSurfacePool: @unchecked Sendable {
     static let shared = CardSurfacePool()
 
     struct SurfaceLease: @unchecked Sendable {
+        let itemID: String
+        let bindingGeneration: UInt64
         let slotID: Int
         let generation: UInt64
+        let leaseToken: UInt64
         let surface: IOSurfaceRef
         let pixelWidth: Int
         let pixelHeight: Int
@@ -39,116 +35,104 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
                 height: CGFloat(contentHeight) / CGFloat(max(1, pixelHeight))
             )
         }
+
+        init(from lease: CardImageOwnershipCore<ObjectIdentifier, IOSurfaceRef>.Lease) {
+            self.itemID = lease.itemID
+            self.bindingGeneration = lease.bindingGeneration
+            self.slotID = lease.slotID
+            self.generation = lease.generation
+            self.leaseToken = lease.leaseToken
+            self.surface = lease.resource
+            self.pixelWidth = lease.pixelWidth
+            self.pixelHeight = lease.pixelHeight
+            self.contentWidth = lease.contentWidth
+            self.contentHeight = lease.contentHeight
+            if let w = lease.sourceWidth, let h = lease.sourceHeight {
+                self.sourceSize = CGSize(width: w, height: h)
+            } else {
+                self.sourceSize = nil
+            }
+        }
     }
 
-    private struct Slot {
-        let id: Int
-        var surface: IOSurfaceRef
-        var pixelWidth: Int
-        var pixelHeight: Int
-        var contentWidth: Int
-        var contentHeight: Int
-        var bytesPerRow: Int
-        var allocBytes: Int
-        var generation: UInt64
-        var itemID: String?
-        var ownerCardID: ObjectIdentifier?
-        var hasPixels: Bool
-        var isWriting: Bool
-        var sourceSize: CGSize?
-        var lastUsedTick: UInt64
-    }
-
-    private struct State: @unchecked Sendable {
-        var isClosed = false
-        var nextSlotID = 1
-        var tick: UInt64 = 0
-        var slots: [Slot] = []
-    }
-
-    static let maxSlots = 10
-    static let maxTotalBytes = 3_500_000
+    static let maxWarmIdleSlots = 6
+    static let maxWarmIdleBytes = 4_000_000
+    static let maxSingleSurfaceBytes = 8_000_000
 
     private static let sRGBColorSpace: CGColorSpace =
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private let lock = OSAllocatedUnfairLock(
+        initialState: CardImageOwnershipCore<ObjectIdentifier, IOSurfaceRef>(
+            maxWarmIdleSlots: maxWarmIdleSlots,
+            maxWarmIdleBytes: maxWarmIdleBytes,
+            maxSingleSurfaceBytes: maxSingleSurfaceBytes
+        )
+    )
 
     private init() {}
 
-    /// Marks the pool open for a newly presented panel.
     func reopen() {
-        lock.withLock { state in
-            state.isClosed = false
+        lock.withLock { core in
+            core.reopen()
         }
     }
 
-    /// Returns a warm, already-rendered surface for `itemID` in O(1) if present and not purged.
+    func bindCard(
+        cardID: ObjectIdentifier,
+        itemID: String,
+        generation: UInt64,
+        keepingSlotID: Int? = nil
+    ) {
+        lock.withLock { core in
+            core.bindCard(
+                cardID: cardID,
+                itemID: itemID,
+                generation: generation,
+                keepingSlotID: keepingSlotID,
+                isResourceInUse: Self.isSurfaceInUse,
+                onDisposeIdle: Self.markVolatile
+            )
+        }
+    }
+
     func lookupWarmSurface(
         for itemID: String,
         cardID: ObjectIdentifier,
+        bindingGeneration: UInt64,
         targetPixelSize: CGSize
     ) -> SurfaceLease? {
         let targetW = max(1, Int(targetPixelSize.width.rounded(.up)))
         let targetH = max(1, Int(targetPixelSize.height.rounded(.up)))
 
-        return lock.withLock { state -> SurfaceLease? in
-            guard !state.isClosed else { return nil }
-            guard let idx = state.slots.firstIndex(where: {
-                $0.itemID == itemID && $0.hasPixels && !$0.isWriting &&
-                $0.pixelWidth == targetW && $0.pixelHeight == targetH &&
-                ($0.ownerCardID == nil || $0.ownerCardID == cardID)
-            }) else {
-                return nil
-            }
+        return lock.withLock { core -> SurfaceLease? in
+            core.lookupWarm(
+                itemID: itemID,
+                cardID: cardID,
+                bindingGeneration: bindingGeneration,
+                pixelWidth: targetW,
+                pixelHeight: targetH,
+                isPurgedEmpty: Self.makeNonVolatileAndCheckPurged
+            ).map(SurfaceLease.init(from:))
+        }
+    }
 
-            var oldPurgeable: UInt32 = 0
-            IOSurfaceSetPurgeable(state.slots[idx].surface, IOSurfacePurgeabilityState([]).rawValue, &oldPurgeable)
-            if oldPurgeable == IOSurfacePurgeabilityState.purgeableEmpty.rawValue {
-                state.slots[idx].hasPixels = false
-                state.slots[idx].itemID = nil
-                state.slots[idx].ownerCardID = nil
-                return nil
-            }
-
-            // Release any other slot previously owned by this recycled card.
-            for other in state.slots.indices where other != idx && state.slots[other].ownerCardID == cardID {
-                state.slots[other].ownerCardID = nil
-            }
-
-            state.tick &+= 1
-            state.slots[idx].ownerCardID = cardID
-            state.slots[idx].lastUsedTick = state.tick
-            let slot = state.slots[idx]
-            return SurfaceLease(
-                slotID: slot.id,
-                generation: slot.generation,
-                surface: slot.surface,
-                pixelWidth: slot.pixelWidth,
-                pixelHeight: slot.pixelHeight,
-                contentWidth: slot.contentWidth,
-                contentHeight: slot.contentHeight,
-                sourceSize: slot.sourceSize
+    func unbind(cardID: ObjectIdentifier) {
+        lock.withLock { core in
+            core.unbind(
+                cardID: cardID,
+                isResourceInUse: Self.isSurfaceInUse,
+                onDisposeIdle: Self.markVolatile
             )
         }
     }
 
-    /// Detaches a recycled card from any slot it currently owns, leaving the slot warm for back-scroll.
-    func unbind(cardID: ObjectIdentifier) {
-        lock.withLock { state in
-            for idx in state.slots.indices where state.slots[idx].ownerCardID == cardID {
-                state.slots[idx].ownerCardID = nil
-            }
-        }
-    }
-
-    /// Blits a decoded `CGImage` aspect-fit centered into a pooled BGRA8 `IOSurface` on the CPU.
-    /// Returns a lease only if the slot was neither recycled nor torn down during the blit.
     func commitImage(
         _ cgImage: CGImage,
         sourceSize: CGSize?,
         for itemID: String,
         cardID: ObjectIdentifier,
+        bindingGeneration: UInt64,
         targetPixelSize: CGSize
     ) -> SurfaceLease? {
         let targetW = max(1, Int(targetPixelSize.width.rounded(.up)))
@@ -156,189 +140,105 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         let bytesPerRow = Self.alignedBytesPerRow(width: targetW)
         let neededBytes = bytesPerRow * targetH
 
-        guard neededBytes <= Self.maxTotalBytes else { return nil }
-
-        struct Reservation: @unchecked Sendable {
-            let slotID: Int
-            let generation: UInt64
-            let surface: IOSurfaceRef
-            let width: Int
-            let height: Int
-            let bytesPerRow: Int
-        }
-
-        let reservation: Reservation? = lock.withLock { state -> Reservation? in
-            guard !state.isClosed else { return nil }
-
-            // Enforce NoSlotDoubleOwnership: clear any unowned slot holding this itemID elsewhere.
-            for idx in state.slots.indices where state.slots[idx].itemID == itemID &&
-                state.slots[idx].ownerCardID != cardID && !state.slots[idx].isWriting {
-                if state.slots[idx].ownerCardID == nil {
-                    state.slots[idx].itemID = nil
-                    state.slots[idx].hasPixels = false
-                }
-            }
-
-            // Release any other slot owned by cardID that does not match.
-            var chosenIndex: Int?
-            if let ownedIdx = state.slots.firstIndex(where: { $0.ownerCardID == cardID && !$0.isWriting }) {
-                chosenIndex = ownedIdx
-            } else if let emptyIdx = state.slots.firstIndex(where: { $0.itemID == nil && !$0.isWriting }) {
-                chosenIndex = emptyIdx
-            } else {
-                let currentBytes = state.slots.reduce(0) { $0 + $1.allocBytes }
-                if state.slots.count < Self.maxSlots, currentBytes + neededBytes <= Self.maxTotalBytes,
-                   let surface = Self.makeSurface(width: targetW, height: targetH, bytesPerRow: bytesPerRow) {
-                    let slotID = state.nextSlotID
-                    state.nextSlotID += 1
-                    state.slots.append(Slot(
-                        id: slotID,
-                        surface: surface,
-                        pixelWidth: targetW,
-                        pixelHeight: targetH,
-                        contentWidth: 0,
-                        contentHeight: 0,
-                        bytesPerRow: bytesPerRow,
-                        allocBytes: neededBytes,
-                        generation: 0,
-                        itemID: nil,
-                        ownerCardID: nil,
-                        hasPixels: false,
-                        isWriting: false,
-                        sourceSize: nil,
-                        lastUsedTick: 0
-                    ))
-                    chosenIndex = state.slots.count - 1
-                } else if let victimIdx = Self.pickEvictionCandidate(in: state.slots) {
-                    chosenIndex = victimIdx
-                }
-            }
-
-            guard let idx = chosenIndex else { return nil }
-
-            // Detach cardID from any other slot to maintain 1:1 card ownership.
-            for other in state.slots.indices where other != idx && state.slots[other].ownerCardID == cardID {
-                state.slots[other].ownerCardID = nil
-            }
-
-            // Reallocate IOSurface only if target dimensions changed (e.g. panel height resize).
-            if state.slots[idx].pixelWidth != targetW || state.slots[idx].pixelHeight != targetH {
-                IOSurfaceSetPurgeable(state.slots[idx].surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
-                guard let newSurface = Self.makeSurface(width: targetW, height: targetH, bytesPerRow: bytesPerRow) else {
-                    return nil
-                }
-                state.slots[idx].surface = newSurface
-                state.slots[idx].pixelWidth = targetW
-                state.slots[idx].pixelHeight = targetH
-                state.slots[idx].bytesPerRow = bytesPerRow
-                state.slots[idx].allocBytes = neededBytes
-            }
-
-            // Enforce hard byte ceiling if card size grew.
-            Self.trimExcessSlotsIfNeeded(&state, keepingIndex: idx)
-
-            guard let finalIdx = state.slots.firstIndex(where: { $0.id == state.slots[idx].id }) ??
-                (idx < state.slots.count ? idx : nil) else {
-                return nil
-            }
-
-            state.tick &+= 1
-            state.slots[finalIdx].generation &+= 1
-            state.slots[finalIdx].itemID = itemID
-            state.slots[finalIdx].ownerCardID = cardID
-            state.slots[finalIdx].hasPixels = false
-            state.slots[finalIdx].isWriting = true
-            state.slots[finalIdx].sourceSize = sourceSize
-            state.slots[finalIdx].lastUsedTick = state.tick
-
-            let slot = state.slots[finalIdx]
-            return Reservation(
-                slotID: slot.id,
-                generation: slot.generation,
-                surface: slot.surface,
-                width: slot.pixelWidth,
-                height: slot.pixelHeight,
-                bytesPerRow: slot.bytesPerRow
+        let reservation = lock.withLock { core in
+            core.reserveCommit(
+                itemID: itemID,
+                cardID: cardID,
+                bindingGeneration: bindingGeneration,
+                pixelWidth: targetW,
+                pixelHeight: targetH,
+                bytesPerRow: bytesPerRow,
+                allocBytes: neededBytes,
+                sourceWidth: sourceSize.map { Double($0.width) },
+                sourceHeight: sourceSize.map { Double($0.height) },
+                isResourceInUse: Self.isSurfaceInUse,
+                makeResource: { Self.makeSurface(width: targetW, height: targetH, bytesPerRow: bytesPerRow) },
+                onDisposeIdle: Self.markVolatile
             )
         }
 
         guard let reservation else { return nil }
 
-        // Perform fast CPU blit outside the lock (~40 us for 384x320 BGRA8; zero Metal).
         let blittedSize = Self.blitContent(
             cgImage,
-            into: reservation.surface,
+            into: reservation.resource,
             surfaceWidth: reservation.width,
             surfaceHeight: reservation.height,
             bytesPerRow: reservation.bytesPerRow
         )
 
-        return lock.withLock { state -> SurfaceLease? in
-            guard let idx = state.slots.firstIndex(where: { $0.id == reservation.slotID }) else {
-                // Slot was removed during drainAndReleaseAll().
-                IOSurfaceSetPurgeable(reservation.surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
-                return nil
-            }
+        return lock.withLock { core -> SurfaceLease? in
+            core.finishCommit(
+                reservation: reservation,
+                itemID: itemID,
+                cardID: cardID,
+                bindingGeneration: bindingGeneration,
+                contentWidth: blittedSize?.width,
+                contentHeight: blittedSize?.height,
+                isResourceInUse: Self.isSurfaceInUse,
+                onDisposeIdle: Self.markVolatile
+            ).map(SurfaceLease.init(from:))
+        }
+    }
 
-            state.slots[idx].isWriting = false
-
-            guard let blittedSize,
-                  !state.isClosed,
-                  state.slots[idx].generation == reservation.generation,
-                  state.slots[idx].itemID == itemID,
-                  state.slots[idx].ownerCardID == cardID else {
-                state.slots[idx].hasPixels = false
-                state.slots[idx].itemID = nil
-                state.slots[idx].ownerCardID = nil
-                if state.isClosed {
-                    IOSurfaceSetPurgeable(state.slots[idx].surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
-                    state.slots.remove(at: idx)
-                }
-                return nil
-            }
-
-            state.slots[idx].contentWidth = blittedSize.width
-            state.slots[idx].contentHeight = blittedSize.height
-            state.slots[idx].hasPixels = true
-            let slot = state.slots[idx]
-            return SurfaceLease(
-                slotID: slot.id,
-                generation: slot.generation,
-                surface: slot.surface,
-                pixelWidth: slot.pixelWidth,
-                pixelHeight: slot.pixelHeight,
-                contentWidth: slot.contentWidth,
-                contentHeight: slot.contentHeight,
-                sourceSize: slot.sourceSize
+    func activateLease(_ lease: SurfaceLease, cardID: ObjectIdentifier) -> Bool {
+        lock.withLock { core in
+            core.activateLease(
+                slotID: lease.slotID,
+                generation: lease.generation,
+                leaseToken: lease.leaseToken,
+                itemID: lease.itemID,
+                cardID: cardID,
+                bindingGeneration: lease.bindingGeneration,
+                isResourceInUse: Self.isSurfaceInUse,
+                onDisposeIdle: Self.markVolatile
             )
         }
     }
 
-    /// Reclaims all pooled IOSurface backing stores immediately on panel close.
-    func drainAndReleaseAll() {
-        lock.withLock { state in
-            state.isClosed = true
-            var remaining: [Slot] = []
-            for var slot in state.slots {
-                slot.generation &+= 1
-                slot.itemID = nil
-                slot.ownerCardID = nil
-                slot.hasPixels = false
-                if slot.isWriting {
-                    // Active 40 us CPU writer will see isClosed == true on completion and drop it.
-                    remaining.append(slot)
-                } else {
-                    IOSurfaceSetPurgeable(slot.surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
-                }
-            }
-            state.slots = remaining
+    func discardUnappliedLease(_ lease: SurfaceLease, cardID: ObjectIdentifier) {
+        lock.withLock { core in
+            core.discardUnappliedLease(
+                slotID: lease.slotID,
+                generation: lease.generation,
+                leaseToken: lease.leaseToken,
+                cardID: cardID,
+                isResourceInUse: Self.isSurfaceInUse,
+                onDisposeIdle: Self.markVolatile
+            )
         }
     }
 
-    // MARK: - Helpers
+    func drainAndReleaseAll() {
+        lock.withLock { core in
+            core.drainAndReleaseAll(onDisposeIdle: Self.markVolatile)
+        }
+    }
+
+    #if DEBUG
+    func debugStats() -> CardImageOwnershipCore<ObjectIdentifier, IOSurfaceRef>.Stats {
+        lock.withLock { $0.stats }
+    }
+    #endif
+
+    // MARK: - IOSurface Helpers
 
     private static func alignedBytesPerRow(width: Int) -> Int {
         ((width * 4) + 63) & ~63
+    }
+
+    private static func isSurfaceInUse(_ surface: IOSurfaceRef) -> Bool {
+        IOSurfaceIsInUse(surface)
+    }
+
+    private static func markVolatile(_ surface: IOSurfaceRef) {
+        IOSurfaceSetPurgeable(surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
+    }
+
+    private static func makeNonVolatileAndCheckPurged(_ surface: IOSurfaceRef) -> Bool {
+        var oldPurgeable: UInt32 = 0
+        IOSurfaceSetPurgeable(surface, IOSurfacePurgeabilityState([]).rawValue, &oldPurgeable)
+        return oldPurgeable == IOSurfacePurgeabilityState.purgeableEmpty.rawValue
     }
 
     private static func makeSurface(width: Int, height: Int, bytesPerRow: Int) -> IOSurfaceRef? {
@@ -353,44 +253,6 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         guard let surface = IOSurfaceCreate(properties as CFDictionary) else { return nil }
         IOSurfaceSetValue(surface, kIOSurfaceColorSpace, CGColorSpace.sRGB)
         return surface
-    }
-
-    private static func pickEvictionCandidate(in slots: [Slot]) -> Int? {
-        // Prefer LRU unowned & !IOSurfaceIsInUse slots first to avoid WindowServer lock stalls.
-        var bestUnownedIdle: (index: Int, tick: UInt64)?
-        var bestUnowned: (index: Int, tick: UInt64)?
-        var bestAny: (index: Int, tick: UInt64)?
-        for (idx, slot) in slots.enumerated() where !slot.isWriting {
-            if slot.ownerCardID == nil {
-                if !IOSurfaceIsInUse(slot.surface) {
-                    if bestUnownedIdle == nil || slot.lastUsedTick < bestUnownedIdle!.tick {
-                        bestUnownedIdle = (idx, slot.lastUsedTick)
-                    }
-                }
-                if bestUnowned == nil || slot.lastUsedTick < bestUnowned!.tick {
-                    bestUnowned = (idx, slot.lastUsedTick)
-                }
-            }
-            if bestAny == nil || slot.lastUsedTick < bestAny!.tick {
-                bestAny = (idx, slot.lastUsedTick)
-            }
-        }
-        return bestUnownedIdle?.index ?? bestUnowned?.index ?? bestAny?.index
-    }
-
-    private static func trimExcessSlotsIfNeeded(_ state: inout State, keepingIndex: Int) {
-        let keptID = state.slots[keepingIndex].id
-        var total = state.slots.reduce(0) { $0 + $1.allocBytes }
-        while total > Self.maxTotalBytes {
-            guard let dropIdx = state.slots.enumerated()
-                .filter({ $0.element.id != keptID && !$0.element.isWriting && $0.element.ownerCardID == nil })
-                .min(by: { $0.element.lastUsedTick < $1.element.lastUsedTick })?.offset else {
-                break
-            }
-            IOSurfaceSetPurgeable(state.slots[dropIdx].surface, IOSurfacePurgeabilityState.purgeableVolatile.rawValue, nil)
-            total -= state.slots[dropIdx].allocBytes
-            state.slots.remove(at: dropIdx)
-        }
     }
 
     private static func blitContent(
@@ -418,7 +280,6 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         }
 
         let baseAddress = IOSurfaceGetBaseAddress(surface)
-        // Clear only the top rows that will hold the image content.
         memset(baseAddress, 0, bytesPerRow * drawH)
 
         let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
@@ -434,13 +295,10 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
             return nil
         }
 
-        // In CGBitmapContext (bottom-left origin), y = surfaceHeight - drawH lands in memory rows 0..<drawH (top-left).
         ctx.setBlendMode(.copy)
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: surfaceHeight - drawH, width: drawW, height: drawH))
 
-        // Clamp-extend 1 pixel past right and bottom borders so linear GPU sampling at the
-        // contentsRect boundary never blends with zeroed alpha padding outside drawW x drawH.
         let raw = baseAddress.assumingMemoryBound(to: UInt8.self)
         if drawW < surfaceWidth {
             let srcOff = (drawW - 1) * 4

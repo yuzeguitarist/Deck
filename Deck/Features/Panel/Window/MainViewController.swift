@@ -5,6 +5,8 @@ import SwiftUI
 
 final class MainViewController: NSViewController {
     private(set) var isPresented: Bool = false
+    let backdropLuminanceMonitor = PanelBackdropLuminanceMonitor()
+    private var panelContentInsets = NSEdgeInsets()
     
     private let slideContainer: NSView = MainViewController.makeSlideContainer()
     private let geometryHost = PanelGeometryHostView()
@@ -18,6 +20,11 @@ final class MainViewController: NSViewController {
     /// A pinned panel stays open behind the keyboard, and its cards can be dragged without a click first.
     private final class PanelHostingView: NSHostingView<DeckContentView> {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            layer?.removeAnimation(forKey: "transition")
+        }
     }
 
     private static func makeHostingView() -> NSHostingView<DeckContentView> {
@@ -108,11 +115,58 @@ final class MainViewController: NSViewController {
     /// complete surface during both presentation and dismissal.
     func updatePanelContentInsets(_ insets: NSEdgeInsets) {
         loadViewIfNeeded()
+        panelContentInsets = insets
         geometryLeadingConstraint?.constant = insets.left
         geometryTrailingConstraint?.constant = -insets.right
         geometryTopConstraint?.constant = insets.top
         geometryBottomConstraint?.constant = -insets.bottom
         view.layoutSubtreeIfNeeded()
+        backdropLuminanceMonitor.updateFrame(insetPanelFrame(in: view.bounds))
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        backdropLuminanceMonitor.updateFrame(insetPanelFrame(in: view.bounds))
+    }
+
+    func startBackdropLuminanceMonitoring(onLumaChange: @escaping (Double) -> Void) {
+        loadViewIfNeeded()
+        guard let rootLayer = view.layer else { return }
+        backdropLuminanceMonitor.start(in: rootLayer, frame: insetPanelFrame(in: view.bounds), onLumaChange: onLumaChange)
+    }
+
+    func stopBackdropLuminanceMonitoring() {
+        backdropLuminanceMonitor.stop()
+    }
+
+    /// Removes AppKit/SwiftUI's implicit 0.6s `CATransition` attached to `NSHostingView`'s
+    /// backing layer on appearance changes so glass, toolbar items, and cards switch atomically.
+    func stripAppearanceTransitionAnimations() {
+        func strip(_ layer: CALayer?) {
+            guard let layer else { return }
+            layer.removeAnimation(forKey: "transition")
+        }
+        strip(hostingView?.layer)
+        strip(hostingView?.superview?.layer)
+        strip(geometryHost.layer)
+        strip(slideContainer.layer)
+        strip(view.layer)
+        if let sublayers = geometryHost.layer?.sublayers {
+            for sub in sublayers {
+                strip(sub)
+                if let nested = sub.sublayers {
+                    for child in nested {
+                        strip(child)
+                    }
+                }
+            }
+        }
+    }
+
+    private func insetPanelFrame(in bounds: NSRect) -> NSRect {
+        let width = max(0, bounds.width - panelContentInsets.left - panelContentInsets.right)
+        let height = max(0, bounds.height - panelContentInsets.top - panelContentInsets.bottom)
+        return NSRect(x: panelContentInsets.left, y: panelContentInsets.bottom, width: width, height: height)
     }
 
     // MARK: - Slide Animation (CALayer transform)
@@ -190,6 +244,8 @@ final class MainViewController: NSViewController {
     }
 
     private func installHostingView() {
+        CardSurfacePool.shared.reopen()
+        CardTextSurfacePool.shared.reopen()
         let host = hostingView ?? Self.makeHostingView()
         hostingView = host
         geometryHost.installContentView(host)
@@ -197,6 +253,7 @@ final class MainViewController: NSViewController {
 
     func releasePanelContentForMemory() {
         guard !isPresented else { return }
+        backdropLuminanceMonitor.stop()
         geometryHost.uninstallContentView()
         hostingView = nil
     }

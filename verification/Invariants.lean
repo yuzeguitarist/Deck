@@ -3278,4 +3278,662 @@ theorem mergeIndices_totalSpan_eq_length (xs : List Nat) :
 
 end CoalescedRangeMerge
 
+namespace CardImageOwnership
+
+/-!
+Two-level ownership model of `HorizontalHistoryCardView` (`Cells`) and `CardSurfacePool`
+(`Surfaces`), proving for arbitrary unbounded cell/surface counts that:
+1. Every cell displaying a surface displays pixels strictly belonging to its currently bound item.
+2. Distinct cells never alias the same `IOSurface`.
+3. No CPU blit ever writes into a displayed surface or a surface read by WindowServer.
+4. Stale background commits whose `(item, bindGen)` no longer matches `activeBinding[cell]` are
+   strict no-ops, preventing recycled-cell slot hijacking.
+5. Constructive counterexamples demonstrate why omitting `bindGen` or evicting owned slots
+   violates pixel coherence.
+-/
+
+structure SurfState where
+  owner   : Option Nat
+  item    : Option Nat
+  pixels  : Option Nat
+  writing : Bool
+  wsInUse : Bool
+  deriving DecidableEq
+
+structure CellState where
+  item      : Option Nat
+  bindGen   : Nat
+  layerSurf : Option Nat
+  layerItem : Option Nat
+  deriving DecidableEq
+
+structure PoolState where
+  cells : Nat → CellState
+  surfs : Nat → SurfState
+
+def Valid (st : PoolState) : Prop :=
+  (∀ c s, (st.cells c).layerSurf = some s →
+    (st.cells c).item ≠ none ∧
+    (st.surfs s).pixels = (st.cells c).item ∧
+    (st.cells c).layerItem = (st.cells c).item ∧
+    (st.surfs s).owner = some c ∧
+    (st.surfs s).writing = false) ∧
+  (∀ c1 c2 s, (st.cells c1).layerSurf = some s → (st.cells c2).layerSurf = some s → c1 = c2) ∧
+  (∀ s, (st.surfs s).writing = true → (st.surfs s).wsInUse = false)
+
+/-- Bind or recycle cell `c` to item `i` (cold miss): synchronously clears `layerSurf`,
+advances `bindGen`, and detaches any previously owned pool surface. -/
+def bindCold (st : PoolState) (c i : Nat) : PoolState :=
+  { cells := fun x =>
+      if x = c then
+        { item := some i
+          bindGen := (st.cells c).bindGen + 1
+          layerSurf := none
+          layerItem := none }
+      else st.cells x
+    surfs := fun s =>
+      if (st.surfs s).owner = some c then
+        { st.surfs s with owner := none }
+      else st.surfs s }
+
+/-- Bind or recycle cell `c` to item `i` via an O(1) warm hit on unowned surface `target`. -/
+def bindWarm (st : PoolState) (c i target : Nat) : PoolState :=
+  { cells := fun x =>
+      if x = c then
+        { item := some i
+          bindGen := (st.cells c).bindGen + 1
+          layerSurf := some target
+          layerItem := some i }
+      else st.cells x
+    surfs := fun s =>
+      if s = target then
+        { st.surfs target with owner := some c, wsInUse := true }
+      else if (st.surfs s).owner = some c then
+        { st.surfs s with owner := none }
+      else st.surfs s }
+
+/-- Rebind cell `c` to its SAME item with a bumped generation for a resize / HiDPI upgrade
+(`bindCard(..., keepingSlotID: currentLease.slotID)`), keeping ONLY its currently displayed
+surface owned while releasing any unapplied prior upgrade surface. -/
+def rebindSameItemUpgrade (st : PoolState) (c : Nat) : PoolState :=
+  match (st.cells c).layerSurf with
+  | none => st
+  | some keepSurf =>
+      { cells := fun x =>
+          if x = c then { st.cells c with bindGen := (st.cells c).bindGen + 1 }
+          else st.cells x
+        surfs := fun s =>
+          if s = keepSurf then st.surfs s
+          else if (st.surfs s).owner = some c then { st.surfs s with owner := none }
+          else st.surfs s }
+
+/-- Reserve and CPU-blit into surface `target` for a background `commitImage(c, i, gen)`.
+Supports both cold misses (`layerSurf = none`) and same-item upgrades (`layerSurf = some s1`)
+without detaching `s1`; strictly rejects if `c`'s `(item, bindGen)` no longer matches, or if
+`target` is owned, writing, or still read by WindowServer (`wsInUse`). -/
+def commitReserve (st : PoolState) (c i gen target : Nat) : PoolState :=
+  if (st.cells c).item = some i ∧ (st.cells c).bindGen = gen ∧
+     (st.surfs target).owner = none ∧ (st.surfs target).writing = false ∧
+     (st.surfs target).wsInUse = false then
+    { cells := st.cells
+      surfs := fun s =>
+        if s = target then
+          { owner := some c, item := some i, pixels := some i, writing := true, wsInUse := false }
+        else st.surfs s }
+  else st
+
+/-- Worker-thread `finishCommit`: clears `writing` on `target` (releasing `target` if stale)
+without detaching `c`'s currently displayed surface. -/
+def finishBlit (st : PoolState) (c i gen target : Nat) : PoolState :=
+  if (st.cells c).item = some i ∧ (st.cells c).bindGen = gen ∧
+     (st.surfs target).owner = some c ∧ (st.surfs target).item = some i ∧
+     (st.surfs target).pixels = some i ∧ (st.surfs target).writing = true then
+    { cells := st.cells
+      surfs := fun s =>
+        if s = target then { st.surfs target with writing := false }
+        else st.surfs s }
+  else
+    { cells := st.cells
+      surfs := fun s =>
+        if s = target then
+          { st.surfs target with
+              writing := false
+              owner := if (st.surfs target).owner = some c ∧ (st.cells c).layerSurf ≠ some target
+                       then none else (st.surfs target).owner }
+        else st.surfs s }
+
+/-- MainActor `activateLease`: atomically swaps `c`'s displayed surface to `target` and releases
+any previously displayed surface `s ≠ target` owned by `c`. -/
+def activateLease (st : PoolState) (c i gen target : Nat) : PoolState :=
+  if (st.cells c).item = some i ∧ (st.cells c).bindGen = gen ∧
+     (st.surfs target).owner = some c ∧ (st.surfs target).item = some i ∧
+     (st.surfs target).pixels = some i ∧ (st.surfs target).writing = false then
+    { cells := fun x =>
+        if x = c then
+          { st.cells c with layerSurf := some target, layerItem := some i }
+        else st.cells x
+      surfs := fun s =>
+        if s = target then
+          { st.surfs target with wsInUse := true }
+        else if (st.surfs s).owner = some c then
+          { st.surfs s with owner := none }
+        else st.surfs s }
+  else st
+
+/-- MainActor `discardUnappliedLease`: task cancelled after worker `finishBlit` releases only
+undisplayed `target`, leaving any currently displayed surface owned and intact. -/
+def discardUnapplied (st : PoolState) (c target : Nat) : PoolState :=
+  { cells := st.cells
+    surfs := fun s =>
+      if s = target ∧ (st.surfs target).owner = some c ∧
+         (st.cells c).layerSurf ≠ some target ∧ (st.surfs target).writing = false then
+        { st.surfs target with owner := none }
+      else st.surfs s }
+
+theorem bindCold_preserves_valid (st : PoolState) (c i : Nat) (hV : Valid st) :
+    Valid (bindCold st c i) := by
+  rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+  refine ⟨?_, ?_, ?_⟩
+  · intro x s hLay
+    dsimp [bindCold] at hLay ⊢
+    by_cases hxc : x = c
+    · simp [hxc] at hLay
+    · simp [hxc] at hLay
+      have hOld := hCoh x s hLay
+      simp [hxc, hOld]
+  · intro c1 c2 s h1 h2
+    dsimp [bindCold] at h1 h2
+    by_cases h1c : c1 = c
+    · simp [h1c] at h1
+    · by_cases h2c : c2 = c
+      · simp [h2c] at h2
+      · simp [h1c] at h1
+        simp [h2c] at h2
+        exact hNoAlias c1 c2 s h1 h2
+  · intro s hW
+    dsimp [bindCold] at hW ⊢
+    by_cases hOwn : (st.surfs s).owner = some c
+    · simp [hOwn] at hW ⊢; exact hWS s hW
+    · simp [hOwn] at hW ⊢; exact hWS s hW
+
+theorem bindWarm_preserves_valid (st : PoolState) (c i target : Nat)
+    (hV : Valid st)
+    (hUnowned : (st.surfs target).owner = none)
+    (hNotWriting : (st.surfs target).writing = false)
+    (hPixels : (st.surfs target).pixels = some i) :
+    Valid (bindWarm st c i target) := by
+  rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+  have hNoCellOnTarget : ∀ x, (st.cells x).layerSurf ≠ some target := by
+    intro x hLay
+    have hOwn := (hCoh x target hLay).2.2.2.1
+    rw [hUnowned] at hOwn
+    cases hOwn
+  refine ⟨?_, ?_, ?_⟩
+  · intro x s hLay
+    dsimp [bindWarm] at hLay ⊢
+    by_cases hxc : x = c
+    · subst hxc
+      simp only [↓reduceIte, Option.some.injEq] at hLay
+      subst hLay
+      simp [hPixels, hNotWriting]
+    · simp [hxc] at hLay
+      have hOld := hCoh x s hLay
+      have hsNe : s ≠ target := by
+        intro hEq
+        subst hEq
+        exact hNoCellOnTarget x hLay
+      simp [hxc, hsNe, hOld]
+  · intro c1 c2 s h1 h2
+    dsimp [bindWarm] at h1 h2
+    by_cases h1c : c1 = c <;> by_cases h2c : c2 = c
+    · rw [h1c, h2c]
+    · subst h1c
+      simp only [↓reduceIte, Option.some.injEq] at h1
+      simp only [h2c, ↓reduceIte] at h2
+      subst h1
+      exact absurd h2 (hNoCellOnTarget c2)
+    · subst h2c
+      simp only [↓reduceIte, Option.some.injEq] at h2
+      simp only [h1c, ↓reduceIte] at h1
+      subst h2
+      exact absurd h1 (hNoCellOnTarget c1)
+    · simp [h1c] at h1
+      simp [h2c] at h2
+      exact hNoAlias c1 c2 s h1 h2
+  · intro s hW
+    dsimp [bindWarm] at hW ⊢
+    by_cases hst : s = target
+    · subst hst
+      simp [hNotWriting] at hW
+    · simp only [hst, ↓reduceIte] at hW ⊢
+      by_cases hOwn : (st.surfs s).owner = some c
+      · simp [hOwn] at hW ⊢; exact hWS s hW
+      · simp [hOwn] at hW ⊢; exact hWS s hW
+
+theorem rebindSameItemUpgrade_preserves_valid (st : PoolState) (c : Nat) (hV : Valid st) :
+    Valid (rebindSameItemUpgrade st c) := by
+  unfold rebindSameItemUpgrade
+  cases hKeep : (st.cells c).layerSurf with
+  | none => exact hV
+  | some keepSurf =>
+      rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+      refine ⟨?_, ?_, ?_⟩
+      · intro x s hLay
+        by_cases hxc : x = c
+        · subst hxc
+          simp only [↓reduceIte] at hLay ⊢
+          rw [hKeep] at hLay
+          simp only [Option.some.injEq] at hLay
+          subst hLay
+          have hOld := hCoh x keepSurf hKeep
+          simp [hOld]
+        · simp only [hxc, ↓reduceIte] at hLay ⊢
+          have hOld := hCoh x s hLay
+          by_cases hsk : s = keepSurf
+          · subst hsk; simp [hOld]
+          · simp [hsk, hxc, hOld]
+      · intro c1 c2 s h1 h2
+        by_cases h1c : c1 = c <;> by_cases h2c : c2 = c
+        · rw [h1c, h2c]
+        · subst h1c
+          simp only [↓reduceIte] at h1
+          simp only [h2c, ↓reduceIte] at h2
+          exact hNoAlias c1 c2 s h1 h2
+        · subst h2c
+          simp only [↓reduceIte] at h2
+          simp only [h1c, ↓reduceIte] at h1
+          exact hNoAlias c1 c2 s h1 h2
+        · simp only [h1c, h2c, ↓reduceIte] at h1 h2
+          exact hNoAlias c1 c2 s h1 h2
+      · intro s hW
+        by_cases hsk : s = keepSurf
+        · subst hsk; simp only [↓reduceIte] at hW ⊢; exact hWS s hW
+        · simp only [hsk, ↓reduceIte] at hW ⊢
+          by_cases hOwn : (st.surfs s).owner = some c
+          · simp [hOwn] at hW ⊢; exact hWS s hW
+          · simp [hOwn] at hW ⊢; exact hWS s hW
+
+theorem commitReserve_stale_noop (st : PoolState) (c i gen target : Nat)
+    (hStale : (st.cells c).item ≠ some i ∨ (st.cells c).bindGen ≠ gen) :
+    commitReserve st c i gen target = st := by
+  unfold commitReserve
+  have hCond : ¬ ((st.cells c).item = some i ∧ (st.cells c).bindGen = gen ∧
+      (st.surfs target).owner = none ∧ (st.surfs target).writing = false ∧
+      (st.surfs target).wsInUse = false) := by
+    intro h
+    rcases hStale with hNe | hNe
+    · exact hNe h.1
+    · exact hNe h.2.1
+  simp [hCond]
+
+theorem commitReserve_preserves_valid (st : PoolState) (c i gen target : Nat) (hV : Valid st) :
+    Valid (commitReserve st c i gen target) := by
+  unfold commitReserve
+  split
+  · next hCond =>
+    rcases hCond with ⟨_, _, hUnowned, _, _⟩
+    rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+    refine ⟨?_, hNoAlias, ?_⟩
+    · intro x s hLay
+      have hOld := hCoh x s hLay
+      have hsNe : s ≠ target := by
+        intro hEq; subst hEq
+        have hOwn := hOld.2.2.2.1
+        rw [hUnowned] at hOwn
+        cases hOwn
+      simp [hsNe, hOld]
+    · intro s hW
+      by_cases hst : s = target
+      · subst hst; simp
+      · simp only [hst, ↓reduceIte] at hW ⊢
+        exact hWS s hW
+  · exact hV
+
+theorem finishBlit_preserves_valid (st : PoolState) (c i gen target : Nat)
+    (hV : Valid st)
+    (hTargetWriting : (st.surfs target).writing = true) :
+    Valid (finishBlit st c i gen target) := by
+  unfold finishBlit
+  rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+  have hNoCellOnTarget : ∀ x, (st.cells x).layerSurf ≠ some target := by
+    intro x hLay
+    have hNotW := (hCoh x target hLay).2.2.2.2
+    rw [hTargetWriting] at hNotW
+    cases hNotW
+  split
+  · refine ⟨?_, hNoAlias, ?_⟩
+    · intro x s hLay
+      have hOld := hCoh x s hLay
+      have hsNe : s ≠ target := by
+        intro hEq; subst hEq; exact hNoCellOnTarget x hLay
+      simp [hsNe, hOld]
+    · intro s hW
+      by_cases hst : s = target
+      · subst hst; simp at hW
+      · simp only [hst, ↓reduceIte] at hW ⊢
+        exact hWS s hW
+  · refine ⟨?_, hNoAlias, ?_⟩
+    · intro x s hLay
+      have hOld := hCoh x s hLay
+      have hsNe : s ≠ target := by
+        intro hEq; subst hEq; exact hNoCellOnTarget x hLay
+      simp [hsNe, hOld]
+    · intro s hW
+      by_cases hst : s = target
+      · subst hst; simp at hW
+      · simp only [hst, ↓reduceIte] at hW ⊢
+        exact hWS s hW
+
+theorem activateLease_preserves_valid (st : PoolState) (c i gen target : Nat) (hV : Valid st) :
+    Valid (activateLease st c i gen target) := by
+  unfold activateLease
+  split
+  · next hCond =>
+    rcases hCond with ⟨hItem, _, hOwner, _, hPix, hNotW⟩
+    rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+    have hOtherNotOnTarget : ∀ x, x ≠ c → (st.cells x).layerSurf ≠ some target := by
+      intro x hxc hLay
+      have hOwn := (hCoh x target hLay).2.2.2.1
+      rw [hOwner] at hOwn
+      exact hxc (Option.some.inj hOwn).symm
+    refine ⟨?_, ?_, ?_⟩
+    · intro x s hLay
+      by_cases hxc : x = c
+      · subst hxc
+        simp only [↓reduceIte, Option.some.injEq] at hLay
+        subst hLay
+        simp [hItem, hPix, hOwner, hNotW]
+      · simp only [hxc, ↓reduceIte] at hLay ⊢
+        have hOld := hCoh x s hLay
+        have hsNe : s ≠ target := by
+          intro hEq; subst hEq; exact hOtherNotOnTarget x hxc hLay
+        simp [hsNe, hxc, hOld]
+    · intro c1 c2 s h1 h2
+      by_cases h1c : c1 = c <;> by_cases h2c : c2 = c
+      · rw [h1c, h2c]
+      · subst h1c
+        simp only [↓reduceIte, Option.some.injEq] at h1
+        simp only [h2c, ↓reduceIte] at h2
+        subst h1
+        exact absurd h2 (hOtherNotOnTarget c2 h2c)
+      · subst h2c
+        simp only [↓reduceIte, Option.some.injEq] at h2
+        simp only [h1c, ↓reduceIte] at h1
+        subst h2
+        exact absurd h1 (hOtherNotOnTarget c1 h1c)
+      · simp only [h1c, h2c, ↓reduceIte] at h1 h2
+        exact hNoAlias c1 c2 s h1 h2
+    · intro s hW
+      by_cases hst : s = target
+      · subst hst; simp [hNotW] at hW
+      · simp only [hst, ↓reduceIte] at hW ⊢
+        by_cases hOwn : (st.surfs s).owner = some c
+        · simp [hOwn] at hW ⊢; exact hWS s hW
+        · simp [hOwn] at hW ⊢; exact hWS s hW
+  · exact hV
+
+theorem discardUnapplied_preserves_valid (st : PoolState) (c target : Nat) (hV : Valid st) :
+    Valid (discardUnapplied st c target) := by
+  unfold discardUnapplied
+  rcases hV with ⟨hCoh, hNoAlias, hWS⟩
+  refine ⟨?_, hNoAlias, ?_⟩
+  · intro x s hLay
+    have hOld := hCoh x s hLay
+    by_cases hMatch : s = target ∧ (st.surfs target).owner = some c ∧
+        (st.cells c).layerSurf ≠ some target ∧ (st.surfs target).writing = false
+    · rcases hMatch with ⟨rfl, hOwnC, hNotC, _⟩
+      have hxc : x = c := by
+        have hOwnX := hOld.2.2.2.1
+        rw [hOwnC] at hOwnX
+        exact (Option.some.inj hOwnX).symm
+      subst hxc
+      exact absurd hLay hNotC
+    · simp [hMatch, hOld]
+  · intro s hW
+    by_cases hMatch : s = target ∧ (st.surfs target).owner = some c ∧
+        (st.cells c).layerSurf ≠ some target ∧ (st.surfs target).writing = false
+    · rcases hMatch with ⟨rfl, hOwnC, hNotC, hNotW⟩
+      simp [hOwnC, hNotC, hNotW] at hW
+    · simp only [hMatch, ↓reduceIte] at hW ⊢
+      exact hWS s hW
+
+/-- Constructive counterexample: evicting a live owned slot (`bestAny`) and blitting item `2`
+into surface `0` while visible cell `0` still displays surface `0` for item `1` violates pixel coherence. -/
+theorem evictOwned_corrupts_visible_cell :
+    ∃ st : PoolState,
+      Valid st ∧
+      let corrupted : PoolState :=
+        { cells := st.cells
+          surfs := fun s =>
+            if s = 0 then { owner := some 1, item := some 2, pixels := some 2, writing := false, wsInUse := true }
+            else st.surfs s }
+      ¬ Valid corrupted := by
+  let st : PoolState :=
+    { cells := fun c =>
+        if c = 0 then { item := some 1, bindGen := 1, layerSurf := some 0, layerItem := some 1 }
+        else { item := some 2, bindGen := 1, layerSurf := none, layerItem := none }
+      surfs := fun s =>
+        if s = 0 then { owner := some 0, item := some 1, pixels := some 1, writing := false, wsInUse := true }
+        else { owner := none, item := none, pixels := none, writing := false, wsInUse := false } }
+  refine ⟨st, ?_, ?_⟩
+  · refine ⟨?_, ?_, ?_⟩
+    · intro c s hLay
+      by_cases hc : c = 0
+      · subst hc; simp [st] at hLay; subst hLay; simp [st]
+      · simp [st, hc] at hLay
+    · intro c1 c2 s h1 h2
+      by_cases h1z : c1 = 0 <;> by_cases h2z : c2 = 0 <;> simp [st, h1z, h2z] at h1 h2 ⊢
+    · intro s hW
+      by_cases hs : s = 0 <;> simp [st, hs] at hW
+  · dsimp only
+    intro hBad
+    rcases hBad with ⟨hCoh, _, _⟩
+    have hPix := (hCoh 0 0 (by simp [st])).2.1
+    simp [st] at hPix
+
+/-- Constructive counterexample: a stale detached `commitImage` for item `1` ignoring `bindGen`
+hijacks cell `0`'s newly-bound warm slot for item `2` and corrupts cell `0`'s displayed pixels. -/
+theorem staleCommitWithoutGen_corrupts_live_cell :
+    ∃ st : PoolState,
+      Valid st ∧
+      let hijacked : PoolState :=
+        { cells := st.cells
+          surfs := fun s =>
+            if s = 0 then { owner := some 0, item := some 1, pixels := some 1, writing := false, wsInUse := true }
+            else st.surfs s }
+      ¬ Valid hijacked := by
+  let st : PoolState :=
+    { cells := fun c =>
+        if c = 0 then { item := some 2, bindGen := 2, layerSurf := some 0, layerItem := some 2 }
+        else { item := none, bindGen := 0, layerSurf := none, layerItem := none }
+      surfs := fun s =>
+        if s = 0 then { owner := some 0, item := some 2, pixels := some 2, writing := false, wsInUse := true }
+        else { owner := none, item := none, pixels := none, writing := false, wsInUse := false } }
+  refine ⟨st, ?_, ?_⟩
+  · refine ⟨?_, ?_, ?_⟩
+    · intro c s hLay
+      by_cases hc : c = 0
+      · subst hc; simp [st] at hLay; subst hLay; simp [st]
+      · simp [st, hc] at hLay
+    · intro c1 c2 s h1 h2
+      by_cases h1z : c1 = 0 <;> by_cases h2z : c2 = 0 <;> simp [st, h1z, h2z] at h1 h2 ⊢
+    · intro s hW
+      by_cases hs : s = 0 <;> simp [st, hs] at hW
+  · dsimp only
+    intro hBad
+    rcases hBad with ⟨hCoh, _, _⟩
+    have hPix := (hCoh 0 0 (by simp [st])).2.1
+    simp [st] at hPix
+
+end CardImageOwnership
+
+namespace DeferredTextFlush
+
+/-!
+Deferred pre-commit text surface state machine (`HorizontalHistoryCardView` and
+`VerticalHistoryRowView`), proving that preserving dirty flags when `inWindow = false` and
+re-enqueuing on `viewDidMoveToWindow` eliminates permanently blank cards, whereas clearing
+dirty flags prior to the `window != nil` guard strands card 0 blank.
+-/
+
+structure CardTextState where
+  active   : Bool
+  inWindow : Bool
+  dirty    : Bool
+  rendered : Bool
+  deriving DecidableEq
+
+/-- Fixed flush: only clears `dirty` after confirming the card is active and attached to a window. -/
+def safeFlush (s : CardTextState) : CardTextState :=
+  if s.active && s.inWindow && s.dirty then
+    { s with dirty := false, rendered := true }
+  else
+    s
+
+/-- Legacy buggy flush: cleared `dirty := false` BEFORE checking `inWindow`. -/
+def buggyFlush (s : CardTextState) : CardTextState :=
+  let cleared := { s with dirty := false }
+  if cleared.active && cleared.inWindow && s.dirty then
+    { cleared with rendered := true }
+  else
+    cleared
+
+def attachToWindow (s : CardTextState) : CardTextState :=
+  { s with inWindow := true }
+
+def NoSilentBlankDrop (s : CardTextState) : Prop :=
+  s.active = true → s.rendered = true ∨ s.dirty = true
+
+theorem safeFlush_preserves_noSilentBlankDrop (s : CardTextState) (h : NoSilentBlankDrop s) :
+    NoSilentBlankDrop (safeFlush s) := by
+  intro hAct
+  unfold safeFlush at hAct ⊢
+  cases hA : s.active <;> cases hW : s.inWindow <;> cases hD : s.dirty <;> simp_all [NoSilentBlankDrop]
+
+theorem safeFlush_after_offWindow_flush_and_attach :
+    let initial : CardTextState := { active := true, inWindow := false, dirty := true, rendered := false }
+    let afterEarlyFlush := safeFlush initial
+    let afterAttach := attachToWindow afterEarlyFlush
+    (safeFlush afterAttach).rendered = true := by
+  decide
+
+theorem buggyFlush_strands_card_blank :
+    let initial : CardTextState := { active := true, inWindow := false, dirty := true, rendered := false }
+    let afterEarlyFlush := buggyFlush initial
+    let afterAttach := attachToWindow afterEarlyFlush
+    let afterSecondFlush := buggyFlush afterAttach
+    afterSecondFlush.inWindow = true ∧ afterSecondFlush.rendered = false ∧ afterSecondFlush.dirty = false := by
+  decide
+
+end DeferredTextFlush
+
+namespace BackdropAppearanceHysteresis
+
+/-!
+Liquid Glass background-luminance adaptive appearance state machine (`BackdropAppearanceClassifier`,
+`PanelBackdropLuminanceMonitor`, and `MainWindowController+Appearance`). Luminance is scaled to
+`0..100` (`darkThreshold = 38`, `lightThreshold = 52`, initial threshold `45`).
+-/
+
+inductive Mode where
+  | system
+  | light
+  | dark
+  deriving DecidableEq
+
+def darkThreshold : Nat := 38
+def lightThreshold : Nat := 52
+def initialThreshold : Nat := 45
+
+def resolveDark (mode : Mode) (current : Option Bool) (systemDark : Bool) (lumaPct : Option Nat) : Bool :=
+  match mode with
+  | .light => false
+  | .dark  => true
+  | .system =>
+      match lumaPct with
+      | none => current.getD systemDark
+      | some l =>
+          match current with
+          | none => l < initialThreshold
+          | some true  => !(l > lightThreshold)
+          | some false => l < darkThreshold
+
+theorem explicit_light_always_light (cur : Option Bool) (sys : Bool) (luma : Option Nat) :
+    resolveDark .light cur sys luma = false := rfl
+
+theorem explicit_dark_always_dark (cur : Option Bool) (sys : Bool) (luma : Option Nat) :
+    resolveDark .dark cur sys luma = true := rfl
+
+theorem dark_backdrop_switches_to_dark (cur : Option Bool) (sys : Bool) (l : Nat)
+    (hLow : l < darkThreshold) :
+    resolveDark .system cur sys (some l) = true := by
+  cases cur with
+  | none =>
+      simp only [resolveDark, darkThreshold, initialThreshold] at hLow ⊢
+      exact decide_eq_true (by omega)
+  | some b =>
+      cases b
+      · simp only [resolveDark, darkThreshold] at hLow ⊢
+        exact decide_eq_true hLow
+      · simp only [resolveDark, darkThreshold, lightThreshold] at hLow ⊢
+        have : ¬ (l > 52) := by omega
+        simp [this]
+
+theorem light_backdrop_switches_to_light (cur : Option Bool) (sys : Bool) (l : Nat)
+    (hHigh : l > lightThreshold) :
+    resolveDark .system cur sys (some l) = false := by
+  cases cur with
+  | none =>
+      simp only [resolveDark, lightThreshold, initialThreshold] at hHigh ⊢
+      exact decide_eq_false (by omega)
+  | some b =>
+      cases b
+      · simp only [resolveDark, darkThreshold, lightThreshold] at hHigh ⊢
+        exact decide_eq_false (by omega)
+      · simp only [resolveDark, lightThreshold] at hHigh ⊢
+        simp [hHigh]
+
+theorem deadband_prevents_oscillation (b sys : Bool) (l : Nat)
+    (hLo : darkThreshold ≤ l) (hHi : l ≤ lightThreshold) :
+    resolveDark .system (some b) sys (some l) = b := by
+  cases b
+  · simp only [resolveDark, darkThreshold] at hLo ⊢
+    exact decide_eq_false (by omega)
+  · simp only [resolveDark, lightThreshold] at hHi ⊢
+    have : ¬ (l > 52) := by omega
+    simp [this]
+
+theorem step_idempotent (mode : Mode) (cur : Option Bool) (sys : Bool) (luma : Option Nat) :
+    let next := resolveDark mode cur sys luma
+    resolveDark mode (some next) sys luma = next := by
+  cases mode with
+  | light => rfl
+  | dark => rfl
+  | system =>
+      cases luma with
+      | none => simp [resolveDark]
+      | some l =>
+          cases cur with
+          | none =>
+              simp only [resolveDark, initialThreshold, darkThreshold, lightThreshold]
+              by_cases h : l < 45
+              · have hNotGt : ¬ (l > 52) := by omega
+                simp [h, hNotGt]
+              · have hNotLt : ¬ (l < 38) := by omega
+                simp [h, hNotLt]
+          | some b =>
+              cases b
+              · simp only [resolveDark, darkThreshold, lightThreshold]
+                by_cases h : l < 38
+                · have hNotGt : ¬ (l > 52) := by omega
+                  simp [h, hNotGt]
+                · simp [h]
+              · simp only [resolveDark, darkThreshold, lightThreshold]
+                by_cases h : l > 52
+                · have hNotLt : ¬ (l < 38) := by omega
+                  simp [h, hNotLt]
+                · simp [h]
+
+end BackdropAppearanceHysteresis
+
 end DeckVerification

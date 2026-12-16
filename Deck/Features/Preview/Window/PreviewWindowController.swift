@@ -154,9 +154,17 @@ final class PreviewWindowController {
 
         self.hostingView = hosting
         self.window = window
+        window.appearance = MainWindowController.existing?.window?.appearance
         applyWindowLevelPreference()
         configureWindowSharing()
         self.currentHeight = height
+    }
+
+    func syncAppearance(_ appearance: NSAppearance?) {
+        guard let window else { return }
+        if window.appearance?.name != appearance?.name {
+            window.appearance = appearance
+        }
     }
 
     private func updateWindowSize(height: PreviewWindowHeight) {

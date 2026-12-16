@@ -110,6 +110,9 @@ final class SearchRulePickerPanelController {
 
     private func updatePosition(width: CGFloat) {
         guard let anchorView, let window = anchorView.window, let panel else { return }
+        if panel.appearance?.name != window.appearance?.name {
+            panel.appearance = window.appearance
+        }
         let anchorRect = anchorView.convert(anchorView.bounds, to: nil)
         let screenRect = window.convertToScreen(anchorRect)
         let contentSize = panel.contentView?.frame.size ?? NSSize(width: max(width, lastWidth), height: 1)

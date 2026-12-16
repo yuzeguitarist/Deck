@@ -225,6 +225,7 @@ final class CardTextSurfacePool {
         pointSize: CGSize,
         scale: CGFloat,
         appearance: NSAppearance,
+        opaqueBackground: CGColor? = nil,
         draw: (CGContext) -> Void
     ) -> IOSurfaceRef? {
         if let hit = lookupSharedImmutable(cacheKey: cacheKey) {
@@ -249,6 +250,7 @@ final class CardTextSurfacePool {
             pixelHeight: pxH,
             scale: effectiveScale,
             appearance: appearance,
+            opaqueBackground: opaqueBackground,
             draw: draw
         ) else {
             return nil
@@ -332,6 +334,7 @@ final class CardTextSurfacePool {
         pointSize: CGSize,
         scale: CGFloat,
         appearance: NSAppearance,
+        opaqueBackground: CGColor? = nil,
         draw: (CGContext) -> Void
     ) -> Lease? {
         if let warm = lookupWarmMutable(cacheKey: cacheKey, ownerID: ownerID, pointSize: pointSize, scale: scale) {
@@ -432,7 +435,9 @@ final class CardTextSurfacePool {
 
         let base = IOSurfaceGetBaseAddress(surface)
         let rowBytes = IOSurfaceGetBytesPerRow(surface)
-        memset(base, 0, rowBytes * pxH)
+        if opaqueBackground == nil {
+            memset(base, 0, rowBytes * pxH)
+        }
 
         let ctx: CGContext
         if let existingCtx = bucket[idx].cachedContext, bucket[idx].cachedBaseAddress == base {
@@ -452,14 +457,31 @@ final class CardTextSurfacePool {
             }
             created.translateBy(x: 0, y: CGFloat(pxH))
             created.scaleBy(x: effectiveScale, y: -effectiveScale)
+            created.setAllowsAntialiasing(true)
             created.setShouldAntialias(true)
-            created.setShouldSmoothFonts(false)
+            created.setAllowsFontSubpixelPositioning(true)
+            created.setShouldSubpixelPositionFonts(true)
+            created.setAllowsFontSubpixelQuantization(true)
+            created.setShouldSubpixelQuantizeFonts(true)
             bucket[idx].cachedContext = created
             bucket[idx].cachedBaseAddress = base
             ctx = created
         }
 
         ctx.saveGState()
+        if let opaqueBackground {
+            ctx.setBlendMode(.copy)
+            ctx.setFillColor(opaqueBackground)
+            ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(pxW) / effectiveScale, height: CGFloat(pxH) / effectiveScale))
+            ctx.setBlendMode(.normal)
+            // Native macOS stem-darkening font smoothing requires an opaque backing fill so
+            // dark glyphs on light card surfaces retain full contrast and stroke weight.
+            ctx.setAllowsFontSmoothing(true)
+            ctx.setShouldSmoothFonts(true)
+        } else {
+            ctx.setAllowsFontSmoothing(false)
+            ctx.setShouldSmoothFonts(false)
+        }
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         Self.activeContext = ctx
         Self.activeAppearance = appearance
@@ -552,6 +574,7 @@ final class CardTextSurfacePool {
         pixelHeight pxH: Int,
         scale: CGFloat,
         appearance: NSAppearance,
+        opaqueBackground: CGColor?,
         draw: (CGContext) -> Void
     ) -> Bool {
         guard IOSurfaceLock(surface, [], nil) == kIOReturnSuccess else { return false }
@@ -559,7 +582,9 @@ final class CardTextSurfacePool {
 
         let base = IOSurfaceGetBaseAddress(surface)
         let rowBytes = IOSurfaceGetBytesPerRow(surface)
-        memset(base, 0, rowBytes * pxH)
+        if opaqueBackground == nil {
+            memset(base, 0, rowBytes * pxH)
+        }
 
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
         guard let ctx = CGContext(
@@ -574,8 +599,23 @@ final class CardTextSurfacePool {
 
         ctx.translateBy(x: 0, y: CGFloat(pxH))
         ctx.scaleBy(x: scale, y: -scale)
+        ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
-        ctx.setShouldSmoothFonts(false)
+        ctx.setAllowsFontSubpixelPositioning(true)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setAllowsFontSubpixelQuantization(true)
+        ctx.setShouldSubpixelQuantizeFonts(true)
+        if let opaqueBackground {
+            ctx.setBlendMode(.copy)
+            ctx.setFillColor(opaqueBackground)
+            ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(pxW) / scale, height: CGFloat(pxH) / scale))
+            ctx.setBlendMode(.normal)
+            ctx.setAllowsFontSmoothing(true)
+            ctx.setShouldSmoothFonts(true)
+        } else {
+            ctx.setAllowsFontSmoothing(false)
+            ctx.setShouldSmoothFonts(false)
+        }
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
 
         activeContext = ctx

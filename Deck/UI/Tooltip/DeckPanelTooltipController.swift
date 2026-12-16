@@ -90,6 +90,9 @@ final class DeckPanelTooltipController {
         guard let anchorWindow = anchorView.window, anchorWindow.isVisible, !text.isEmpty else { return }
 
         let (panel, hostingView) = ensurePanel()
+        if panel.appearance?.name != anchorWindow.appearance?.name {
+            panel.appearance = anchorWindow.appearance
+        }
         let isPeekTooltip = placement == .leading
         hostingView.rootView = DeckPanelTooltipBubbleView(
             text: text,
