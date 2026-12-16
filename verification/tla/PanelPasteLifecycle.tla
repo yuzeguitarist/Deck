@@ -17,23 +17,25 @@ CONSTANTS
     Bug \* "none", "no-menu-guard", "no-yield", "no-shift-wait"
 
 VARIABLES
-    panelOpen,           \* BOOLEAN: panel is visible
-    menuOpen,            \* BOOLEAN: right-click NSMenu is tracking
-    menuGuardActive,     \* BOOLEAN: overlay/menu guard held on MainWindowController
-    settingsWindowOpen,  \* BOOLEAN: Deck Settings window is also open
-    frontmostApp,        \* "deck" or "target"
-    yieldedActivation,   \* BOOLEAN: NSApp.yieldActivation(to: target) called
-    pasteRequested,      \* BOOLEAN: user clicked "Paste" or pressed Shift+Enter
-    shiftHeld,           \* BOOLEAN: physical Shift key still down (from Shift+Enter)
-    modifierWaitTimedOut,\* BOOLEAN: 250ms bounded wait budget expired while Shift stayed held
-    pasteDelivered,      \* BOOLEAN: synthetic Cmd+V posted to target
-    menuActionCancelled, \* BOOLEAN: panel dismissed by outside click before menu action
-    shiftContaminated,   \* BOOLEAN: Cmd+V posted while Shift was held BEFORE wait/timeout completed
-    pastedToDeck         \* BOOLEAN: Cmd+V posted while Deck was still frontmost
+    panelOpen,                 \* BOOLEAN: panel is visible
+    menuOpen,                  \* BOOLEAN: right-click NSMenu is tracking
+    menuGuardActive,           \* BOOLEAN: overlay/menu guard held on MainWindowController
+    settingsWindowOpen,        \* BOOLEAN: Deck Settings window is also open
+    frontmostApp,              \* "deck" or "target"
+    yieldedActivation,         \* BOOLEAN: NSApp.yieldActivation(to: target) called
+    pasteRequested,            \* BOOLEAN: user clicked "Paste" or pressed Shift+Enter
+    shiftHeld,                 \* BOOLEAN: physical Shift key still down (from Shift+Enter)
+    modifierWaitTimedOut,      \* BOOLEAN: 250ms bounded wait budget expired while Shift stayed held
+    pasteDelivered,            \* BOOLEAN: synthetic Cmd+V posted to target
+    menuActionCancelled,       \* BOOLEAN: panel dismissed by outside click before menu action
+    postedBeforeWaitCompleted, \* BOOLEAN: Cmd+V posted while Shift was held before wait/timeout finished
+    postedWhileShiftHeld,      \* BOOLEAN: Cmd+V posted while physical Shift was still held (incl. post-timeout)
+    pastedToDeck               \* BOOLEAN: Cmd+V posted while Deck was still frontmost
 
 vars == <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen, frontmostApp,
           yieldedActivation, pasteRequested, shiftHeld, modifierWaitTimedOut,
-          pasteDelivered, menuActionCancelled, shiftContaminated, pastedToDeck>>
+          pasteDelivered, menuActionCancelled, postedBeforeWaitCompleted,
+          postedWhileShiftHeld, pastedToDeck>>
 
 Init ==
     /\ panelOpen = TRUE
@@ -47,7 +49,8 @@ Init ==
     /\ modifierWaitTimedOut = FALSE
     /\ pasteDelivered = FALSE
     /\ menuActionCancelled = FALSE
-    /\ shiftContaminated = FALSE
+    /\ postedBeforeWaitCompleted = FALSE
+    /\ postedWhileShiftHeld = FALSE
     /\ pastedToDeck = FALSE
 
 \* User right-clicks an item in the narrow vertical sidebar; NSMenu opens extending outside panel frame.
@@ -59,7 +62,7 @@ OpenContextMenu ==
     /\ menuGuardActive' = (Bug # "no-menu-guard")
     /\ UNCHANGED <<panelOpen, settingsWindowOpen, frontmostApp, yieldedActivation,
                    pasteRequested, shiftHeld, modifierWaitTimedOut, pasteDelivered,
-                   menuActionCancelled, shiftContaminated, pastedToDeck>>
+                   menuActionCancelled, postedBeforeWaitCompleted, postedWhileShiftHeld, pastedToDeck>>
 
 \* Global mouse monitor observes leftMouseDown on "Paste" menu item located outside the sidebar frame.
 ClickMenuItemOutsidePanelFrame ==
@@ -81,7 +84,8 @@ ClickMenuItemOutsidePanelFrame ==
            /\ pasteRequested' = FALSE
            /\ menuActionCancelled' = TRUE
     /\ UNCHANGED <<settingsWindowOpen, frontmostApp, yieldedActivation, shiftHeld,
-                   modifierWaitTimedOut, pasteDelivered, shiftContaminated, pastedToDeck>>
+                   modifierWaitTimedOut, pasteDelivered, postedBeforeWaitCompleted,
+                   postedWhileShiftHeld, pastedToDeck>>
 
 \* User presses Shift+Enter on an image item with OCR text while Shift is still physically held.
 PressShiftEnterPaste ==
@@ -93,7 +97,7 @@ PressShiftEnterPaste ==
     /\ shiftHeld' = TRUE
     /\ UNCHANGED <<menuOpen, menuGuardActive, settingsWindowOpen, frontmostApp,
                    yieldedActivation, modifierWaitTimedOut, pasteDelivered,
-                   menuActionCancelled, shiftContaminated, pastedToDeck>>
+                   menuActionCancelled, postedBeforeWaitCompleted, postedWhileShiftHeld, pastedToDeck>>
 
 \* User physically releases Shift ~120ms after pressing Shift+Enter.
 ReleaseShift ==
@@ -101,7 +105,8 @@ ReleaseShift ==
     /\ shiftHeld' = FALSE
     /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
                    frontmostApp, yieldedActivation, pasteRequested, modifierWaitTimedOut,
-                   pasteDelivered, menuActionCancelled, shiftContaminated, pastedToDeck>>
+                   pasteDelivered, menuActionCancelled, postedBeforeWaitCompleted,
+                   postedWhileShiftHeld, pastedToDeck>>
 
 \* Bounded 250ms modifier-release wait expires if the user keeps holding Shift continuously.
 ModifierWaitTimeout ==
@@ -114,7 +119,8 @@ ModifierWaitTimeout ==
     /\ modifierWaitTimedOut' = TRUE
     /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
                    frontmostApp, yieldedActivation, pasteRequested, shiftHeld,
-                   pasteDelivered, menuActionCancelled, shiftContaminated, pastedToDeck>>
+                   pasteDelivered, menuActionCancelled, postedBeforeWaitCompleted,
+                   postedWhileShiftHeld, pastedToDeck>>
 
 \* Deck cooperatively yields activation before activating target app (even with Settings open).
 YieldAndActivateTarget ==
@@ -130,7 +136,7 @@ YieldAndActivateTarget ==
            /\ frontmostApp' = "target"
     /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
                    pasteRequested, shiftHeld, modifierWaitTimedOut, pasteDelivered,
-                   menuActionCancelled, shiftContaminated, pastedToDeck>>
+                   menuActionCancelled, postedBeforeWaitCompleted, postedWhileShiftHeld, pastedToDeck>>
 
 \* Deliver synthetic Cmd+V once target app is frontmost and conflicting Shift clears (or 250ms budget expires).
 PostSyntheticCmdV ==
@@ -139,7 +145,8 @@ PostSyntheticCmdV ==
     /\ frontmostApp = "target"
     /\ (~shiftHeld \/ modifierWaitTimedOut \/ Bug = "no-shift-wait")
     /\ pasteDelivered' = TRUE
-    /\ shiftContaminated' = (shiftContaminated \/ (shiftHeld /\ ~modifierWaitTimedOut))
+    /\ postedBeforeWaitCompleted' = (postedBeforeWaitCompleted \/ (shiftHeld /\ ~modifierWaitTimedOut))
+    /\ postedWhileShiftHeld' = (postedWhileShiftHeld \/ shiftHeld)
     /\ pastedToDeck' = (pastedToDeck \/ (frontmostApp # "target"))
     /\ UNCHANGED <<panelOpen, menuOpen, menuGuardActive, settingsWindowOpen,
                    frontmostApp, yieldedActivation, pasteRequested, shiftHeld,
@@ -176,12 +183,14 @@ TypeOK ==
     /\ modifierWaitTimedOut \in BOOLEAN
     /\ pasteDelivered \in BOOLEAN
     /\ menuActionCancelled \in BOOLEAN
-    /\ shiftContaminated \in BOOLEAN
+    /\ postedBeforeWaitCompleted \in BOOLEAN
+    /\ postedWhileShiftHeld \in BOOLEAN
     /\ pastedToDeck \in BOOLEAN
 
 MenuActionNeverCancelledByOutsideClick == ~menuActionCancelled
 NoPasteWhileDeckFrontmost == ~pastedToDeck
-NoShiftContaminatedPaste == ~shiftContaminated
+NoPasteBeforeModifierWaitCompleted == ~postedBeforeWaitCompleted
+ShiftHeldDeliveryRequiresTimeout == postedWhileShiftHeld => modifierWaitTimedOut
 
 PasteEventuallyDelivered ==
     pasteRequested ~> pasteDelivered

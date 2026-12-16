@@ -124,6 +124,13 @@ class RegressionGuardRulesTests(unittest.TestCase):
         problems = self._run(mutated)
         self.assertTrue(any("DeckUserDefaults.storage" in p for p in problems), problems)
 
+    def test_catches_unisolated_app_storage_pref_key(self):
+        mutated = dict(self.sources)
+        target = next(p for p in mutated if p.name == "AISettingsView.swift")
+        mutated[target] = mutated[target].replace(", store: DeckUserDefaults.storage", "")
+        problems = self._run(mutated)
+        self.assertTrue(any("@AppStorage(PrefKey.*)" in p for p in problems), problems)
+
     def test_catches_single_static_app_icon_cache_or_missing_color_scheme(self):
         mutated = dict(self.sources)
         target = next(p for p in mutated if p.name == "AppIconView.swift")

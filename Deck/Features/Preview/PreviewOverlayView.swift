@@ -6,7 +6,7 @@ import AppKit
 struct PreviewOverlayView: View {
     let item: ClipboardItem
     @State private var smartState = SmartContentState()
-    @AppStorage(PrefKey.instantCalculation.rawValue) private var instantCalculationEnabled = DeckUserDefaults.instantCalculation
+    @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) private var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
     private var smartTaskID: SmartAnalysisTaskKey {
         item.smartAnalysisTaskKey(instantCalculationEnabled: instantCalculationEnabled)
