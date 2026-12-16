@@ -432,8 +432,9 @@ extension HorizontalHistoryCardView {
 
     func layoutCardLayers(
         for item: ClipboardItem,
-        allowDeferredText: Bool = CardTextSurfacePool.shared.isActivelyScrolling
+        allowDeferredText: Bool? = nil
     ) {
+        let allowDeferredText = allowDeferredText ?? CardTextSurfacePool.shared.isActivelyScrolling
         let m = HistoryStripView.margin
         let size = cardSize
         let cardBox = CGRect(x: m, y: m, width: size, height: size)

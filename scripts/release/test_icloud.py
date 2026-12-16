@@ -1,9 +1,12 @@
 # Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
 from pathlib import Path
 import plistlib
 import sys
 import tempfile
+import types
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -130,6 +133,36 @@ class ReleaseICloudTests(unittest.TestCase):
             tampered["com.apple.developer.icloud-container-environment"] = "Development"
             with self.assertRaises(icloud.Problem):
                 icloud.verify_signed_entitlements(tampered, team="9A3Z3BZGG8")
+
+    def test_identity_certificates_supports_sha1_hash_and_common_name(self):
+        other = b"other-developer-id-cert-der-bytes"
+        pem = (
+            "-----BEGIN CERTIFICATE-----\n"
+            + base64.b64encode(CERT).decode("ascii")
+            + "\n-----END CERTIFICATE-----\n"
+            + "-----BEGIN CERTIFICATE-----\n"
+            + base64.b64encode(other).decode("ascii")
+            + "\n-----END CERTIFICATE-----\n"
+        )
+        commands = []
+
+        def fake_runner(command, **_kwargs):
+            commands.append(command)
+            return types.SimpleNamespace(returncode=0, stdout=pem)
+
+        sha1 = hashlib.sha1(CERT).hexdigest()
+        matched = icloud.identity_certificates(sha1.lower(), runner=fake_runner)
+        self.assertEqual(matched, {CERT})
+        self.assertEqual(commands[-1], ["/usr/bin/security", "find-certificate", "-a", "-p"])
+
+        self.assertEqual(icloud.identity_certificates("0" * 40, runner=fake_runner), set())
+
+        by_name = icloud.identity_certificates("Developer ID Application: Deck (9A3Z3BZGG8)", runner=fake_runner)
+        self.assertEqual(by_name, {CERT, other})
+        self.assertEqual(
+            commands[-1],
+            ["/usr/bin/security", "find-certificate", "-c", "Developer ID Application: Deck (9A3Z3BZGG8)", "-a", "-p"],
+        )
 
 
 if __name__ == "__main__":

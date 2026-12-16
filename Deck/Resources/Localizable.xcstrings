@@ -87774,6 +87774,194 @@
           }
         }
       }
+    },
+    "替换当前附近配对？" : {
+      "comment" : "Nearby sync: alert title before replacing an existing pairing",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Kopplung in der Nähe ersetzen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace Current Nearby Pairing?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remplacer le jumelage à proximité actuel ?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の近くとのペアリングを置き換えますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 주변 기기 페어링을 교체하시겠습니까?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换当前附近配对？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要取代目前的附近配對嗎？"
+          }
+        }
+      }
+    },
+    "替换配对" : {
+      "comment" : "Nearby sync: confirm replacing the existing pairing",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kopplung ersetzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Replace Pairing"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remplacer le jumelage"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングを置き換える"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 교체"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "替换配对"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取代配對"
+          }
+        }
+      }
+    },
+    "此 Mac 已与其他附近设备配对。输入新链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“显示二维码”，并在新设备上扫描或粘贴链接。" : {
+      "comment" : "Nearby sync: warning that joining a new link replaces the existing pairing key",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac ist bereits mit anderen Geräten in der Nähe gekoppelt. Das Eingeben eines neuen Links ersetzt den aktuellen Kopplungsschlüssel und trennt bestehende Geräte, die nur in der Nähe synchronisieren. Um ein neues Gerät zu deiner aktuellen Gruppe hinzuzufügen, klicke auf diesem Mac auf „QR-Code anzeigen“ und scanne den Code oder füge den Link auf dem neuen Gerät ein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac is already paired with other nearby devices. Entering a new link replaces its pairing key and disconnects existing nearby-only devices. To add a device to your current group instead, click Show QR Code on this Mac and scan the code or paste the link on the new device."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac est déjà jumelé avec d’autres appareils à proximité. Saisir un nouveau lien remplace la clé de jumelage actuelle et déconnecte les appareils synchronisés uniquement à proximité. Pour ajouter un appareil à votre groupe actuel, cliquez sur « Afficher le code QR » sur ce Mac, puis scannez le code ou collez le lien sur le nouvel appareil."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacはすでにほかの近くのデバイスとペアリングされています。新しいリンクを入力すると現在のペアリングキーが置き換わり、近くの同期のみを使っている既存のデバイスは切断されます。現在のグループに新しいデバイスを追加するには、このMacで「QRコードを表示」をクリックし、新しいデバイスでスキャンするかリンクをペーストしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac은 이미 다른 주변 기기와 페어링되어 있습니다. 새 링크를 입력하면 현재 페어링 키가 교체되어 주변 동기화만 사용하는 기존 기기의 연결이 끊어집니다. 현재 그룹에 새 기기를 추가하려면 이 Mac에서 ‘QR 코드 보기’를 클릭한 다음 새 기기에서 코드를 스캔하거나 링크를 붙여넣으세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 已与其他附近设备配对。输入新链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“显示二维码”，并在新设备上扫描或粘贴链接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 已與其他附近裝置配對。輸入新連結會取代目前的配對密鑰，導致僅透過附近同步的現有裝置中斷連線。若要將新裝置加入現有裝置群組，請在此 Mac 上按一下「顯示行動條碼」，並在新的裝置上掃描或貼上連結。"
+          }
+        }
+      }
+    },
+    "此 Mac 已与其他附近设备配对。打开新配对链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上显示二维码，并在新设备上扫描或打开链接。仅当配对码显示在你自己的设备上时才继续。" : {
+      "comment" : "Pairing link: warning when already paired",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Mac ist bereits mit anderen Geräten in der Nähe gekoppelt. Das Öffnen eines neuen Kopplungslinks ersetzt den aktuellen Kopplungsschlüssel und trennt bestehende Geräte, die nur in der Nähe synchronisieren. Um ein neues Gerät zu deiner aktuellen Gruppe hinzuzufügen, zeige den QR-Code auf diesem Mac an und scanne oder öffne den Link auf dem neuen Gerät. Fahre nur fort, wenn der Code auf deinem eigenen Gerät angezeigt wird."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac is already paired with other nearby devices. Opening a new pairing link replaces its pairing key and disconnects existing nearby-only devices. To add a device to your current group instead, show the QR code on this Mac and scan or open the link on the new device. Continue only if the code is shown on your own device."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce Mac est déjà jumelé avec d’autres appareils à proximité. Ouvrir un nouveau lien de jumelage remplace la clé actuelle et déconnecte les appareils synchronisés uniquement à proximité. Pour ajouter un appareil à votre groupe actuel, affichez le code QR sur ce Mac, puis scannez ou ouvrez le lien sur le nouvel appareil. Continuez uniquement si le code s’affiche sur votre propre appareil."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacはすでにほかの近くのデバイスとペアリングされています。新しいペアリングリンクを開くと現在のペアリングキーが置き換わり、近くの同期のみを使っている既存のデバイスは切断されます。現在のグループに新しいデバイスを追加するには、このMacでQRコードを表示し、新しいデバイスでスキャンするかリンクを開いてください。コードがご自身のデバイスに表示されている場合のみ続けてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac은 이미 다른 주변 기기와 페어링되어 있습니다. 새 페어링 링크를 열면 현재 페어링 키가 교체되어 주변 동기화만 사용하는 기존 기기의 연결이 끊어집니다. 현재 그룹에 새 기기를 추가하려면 이 Mac에서 QR 코드를 표시한 다음 새 기기에서 스캔하거나 링크를 여세요. 코드가 본인의 기기에 표시된 경우에만 계속하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 已与其他附近设备配对。打开新配对链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上显示二维码，并在新设备上扫描或打开链接。仅当配对码显示在你自己的设备上时才继续。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 Mac 已與其他附近裝置配對。打開新配對連結會取代目前的配對密鑰，導致僅透過附近同步的現有裝置中斷連線。若要將新裝置加入現有裝置群組，請在此 Mac 上顯示行動條碼，並在新的裝置上掃描或打開連結。僅在配對碼顯示於你自己的裝置上時才繼續。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

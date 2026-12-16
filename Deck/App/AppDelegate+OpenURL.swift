@@ -77,15 +77,27 @@ extension AppDelegate {
         } catch {
             return showAlert(title: title, message: error.advice, style: .warning)
         }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = NSLocalizedString("与显示此配对码的设备同步？", comment: "Pairing link: title")
-        alert.informativeText = NSLocalizedString(
-            "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。", comment: "Pairing link: what happens")
-        alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel button"))
-        alert.addButton(withTitle: NSLocalizedString("同步", comment: "Settings tab: Sync"))
-        guard alert.runModal() == .alertSecondButtonReturn else { return }
-        Task {
+        Task { @MainActor in
+            let alreadyPaired = await CloudSyncService.shared.hasNearbyPairing()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = alreadyPaired
+                ? NSLocalizedString("替换当前附近配对？", comment: "Nearby sync: alert title before replacing an existing pairing")
+                : NSLocalizedString("与显示此配对码的设备同步？", comment: "Pairing link: title")
+            alert.informativeText = alreadyPaired
+                ? NSLocalizedString(
+                    "此 Mac 已与其他附近设备配对。打开新配对链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上显示二维码，并在新设备上扫描或打开链接。仅当配对码显示在你自己的设备上时才继续。",
+                    comment: "Pairing link: warning when already paired"
+                )
+                : NSLocalizedString(
+                    "剪贴板历史和标签会与该设备同步，并打开“与附近的设备同步”。仅当配对码显示在你自己的设备上时才继续。",
+                    comment: "Pairing link: what happens"
+                )
+            alert.addButton(withTitle: NSLocalizedString("取消", comment: "Cancel button"))
+            alert.addButton(withTitle: alreadyPaired
+                ? NSLocalizedString("替换配对", comment: "Nearby sync: confirm replacing the existing pairing")
+                : NSLocalizedString("同步", comment: "Settings tab: Sync"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
             do {
                 try await CloudSyncService.shared.join(code)
                 SettingsWindowController.shared.showWindow(selecting: .cloudSync)

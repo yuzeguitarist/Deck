@@ -11,6 +11,7 @@
 import argparse
 import base64
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import plistlib
 import re
@@ -25,6 +26,7 @@ DEFAULT_PROFILE_DIRS = (
     Path.home() / "Library/MobileDevice/Provisioning Profiles",
 )
 PLACEHOLDER_RE = re.compile(r"\$\([^)]+\)")
+SHA1_HASH_RE = re.compile(r"^[0-9A-Fa-f]{40}$")
 PEM_CERT_RE = re.compile(
     r"-----BEGIN CERTIFICATE-----\s*(.*?)\s*-----END CERTIFICATE-----",
     re.S,
@@ -56,20 +58,38 @@ def decode_profile(profile_path: Path) -> dict:
     return data
 
 
-def identity_certificates(identity: str) -> set[bytes]:
-    """Reads DER certificate bytes for a signing identity from the active keychains."""
-    result = subprocess.run(
-        ["/usr/bin/security", "find-certificate", "-c", identity, "-a", "-p"],
+def parse_pem_certificates(pem_text: str, *, sha1_hash: str | None = None) -> set[bytes]:
+    """Parses PEM certificates into DER bytes, optionally filtering by 40-char SHA-1 fingerprint."""
+    target = sha1_hash.upper() if sha1_hash else None
+    certs = set()
+    for match in PEM_CERT_RE.findall(pem_text):
+        der = base64.b64decode("".join(match.split()))
+        if target is not None and hashlib.sha1(der).hexdigest().upper() != target:
+            continue
+        certs.add(der)
+    return certs
+
+
+def identity_certificates(identity: str, *, runner=subprocess.run) -> set[bytes]:
+    """Reads DER certificate bytes for a signing identity (common name or 40-char SHA-1 hash)."""
+    cleaned = identity.strip()
+    if not cleaned:
+        return set()
+    if SHA1_HASH_RE.fullmatch(cleaned):
+        command = ["/usr/bin/security", "find-certificate", "-a", "-p"]
+        sha1_filter = cleaned.upper()
+    else:
+        command = ["/usr/bin/security", "find-certificate", "-c", cleaned, "-a", "-p"]
+        sha1_filter = None
+    result = runner(
+        command,
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode != 0:
         return set()
-    certs = set()
-    for match in PEM_CERT_RE.findall(result.stdout):
-        certs.add(base64.b64decode("".join(match.split())))
-    return certs
+    return parse_pem_certificates(result.stdout, sha1_hash=sha1_filter)
 
 
 def _as_utc(value: datetime) -> datetime:

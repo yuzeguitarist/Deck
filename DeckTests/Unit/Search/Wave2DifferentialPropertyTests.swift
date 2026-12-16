@@ -32,12 +32,14 @@ struct Wave2DifferentialPropertyTests {
         return hay.lowercased().contains(query.lowercased()) ? 1 : 0
     }
 
-    @Test("DECK_NEON_KERNELS compilation flag is active in Xcode builds")
+    @Test("DECK_NEON_KERNELS compilation flag is active on arm64 Xcode builds")
     func neonKernelsFlagEnabled() {
         #if DECK_NEON_KERNELS
         #expect(Bool(true))
         #else
+        #if arch(arm64)
         Issue.record("Expected DECK_NEON_KERNELS to be defined via OTHER_SWIFT_FLAGS")
+        #endif
         #endif
     }
 

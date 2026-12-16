@@ -11,6 +11,7 @@ struct NearbySyncSettingsSection: View {
     @State private var linkText = ""
     @State private var isJoining = false
     @State private var joinError: String?
+    @State private var pendingReplacementCode: PairingCode?
     @State private var joinTask: Task<Void, Never>?
     @State private var joinGeneration = 0
 
@@ -106,6 +107,21 @@ struct NearbySyncSettingsSection: View {
         } message: {
             Text(joinError ?? "")
         }
+        .alert(
+            NSLocalizedString("替换当前附近配对？", comment: "Nearby sync: alert title before replacing an existing pairing"),
+            isPresented: Binding { pendingReplacementCode != nil } set: { if !$0 { pendingReplacementCode = nil } },
+            presenting: pendingReplacementCode
+        ) { code in
+            Button(NSLocalizedString("替换配对", comment: "Nearby sync: confirm replacing the existing pairing"), role: .destructive) {
+                startJoin(code, checkingExistingPairing: false)
+            }
+            Button(NSLocalizedString("取消", comment: "Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(NSLocalizedString(
+                "此 Mac 已与其他附近设备配对。输入新链接会替换当前配对密钥，导致仅通过附近同步的现有设备断开连接。若要将新设备加入现有设备组，请在此 Mac 上点按“显示二维码”，并在新设备上扫描或粘贴链接。",
+                comment: "Nearby sync: warning that joining a new link replaces the existing pairing key"
+            ))
+        }
 
         if service.isNearbyOn, let advice = service.bluetooth.advice {
             SettingsBanner(.warning, message: advice) {
@@ -125,6 +141,10 @@ struct NearbySyncSettingsSection: View {
             joinError = error.advice
             return
         }
+        startJoin(code, checkingExistingPairing: true)
+    }
+
+    private func startJoin(_ code: PairingCode, checkingExistingPairing: Bool) {
         joinGeneration &+= 1
         let generation = joinGeneration
         isJoining = true
@@ -134,6 +154,11 @@ struct NearbySyncSettingsSection: View {
                     isJoining = false
                     joinTask = nil
                 }
+            }
+            if checkingExistingPairing, await service.hasNearbyPairing() {
+                guard !Task.isCancelled, joinGeneration == generation else { return }
+                pendingReplacementCode = code
+                return
             }
             do {
                 try await service.join(code)
@@ -154,6 +179,7 @@ struct NearbySyncSettingsSection: View {
         joinTask?.cancel()
         joinTask = nil
         isJoining = false
+        pendingReplacementCode = nil
         linkText = ""
     }
 
