@@ -5,7 +5,7 @@ import Foundation
 extension DeckUserDefaults {
     static var globalHotKeys: [HotKeyInfo] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.globalHotKeys.rawValue),
+            guard let data = storage.data(forKey: PrefKey.globalHotKeys.rawValue),
                   let keys = try? JSONDecoder().decode([HotKeyInfo].self, from: data) else {
                 return []
             }
@@ -13,7 +13,7 @@ extension DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.globalHotKeys.rawValue)
+                storage.set(data, forKey: PrefKey.globalHotKeys.rawValue)
             }
         }
     }

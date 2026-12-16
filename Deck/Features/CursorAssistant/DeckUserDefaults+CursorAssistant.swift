@@ -13,7 +13,7 @@ extension DeckUserDefaults {
     /// Custom trigger shortcut (e.g. Cmd+K); empty means unset
     static var cursorAssistantCustomShortcut: KeyboardShortcut {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.cursorAssistantCustomShortcut.rawValue),
+            guard let data = storage.data(forKey: PrefKey.cursorAssistantCustomShortcut.rawValue),
                   let shortcut = try? JSONDecoder().decode(KeyboardShortcut.self, from: data) else {
                 return .empty
             }
@@ -21,11 +21,11 @@ extension DeckUserDefaults {
         }
         set {
             if newValue.isEmpty {
-                UserDefaults.standard.removeObject(forKey: PrefKey.cursorAssistantCustomShortcut.rawValue)
+                storage.removeObject(forKey: PrefKey.cursorAssistantCustomShortcut.rawValue)
                 return
             }
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.cursorAssistantCustomShortcut.rawValue)
+                storage.set(data, forKey: PrefKey.cursorAssistantCustomShortcut.rawValue)
             }
         }
     }
@@ -33,7 +33,7 @@ extension DeckUserDefaults {
     /// Custom trigger word map: [trigger word: [type rawValue]]
     static var cursorAssistantTriggers: [String: [String]] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.cursorAssistantTriggers.rawValue),
+            guard let data = storage.data(forKey: PrefKey.cursorAssistantTriggers.rawValue),
                   let triggers = try? JSONDecoder().decode([String: [String]].self, from: data) else {
                 return [:]
             }
@@ -41,7 +41,7 @@ extension DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.cursorAssistantTriggers.rawValue)
+                storage.set(data, forKey: PrefKey.cursorAssistantTriggers.rawValue)
             }
         }
     }
@@ -49,7 +49,7 @@ extension DeckUserDefaults {
     /// Trigger word to template library binding: [trigger word: library UUID string]
     static var cursorAssistantTemplateBindings: [String: String] {
         get {
-            guard let data = UserDefaults.standard.data(forKey: PrefKey.cursorAssistantTemplateBindings.rawValue),
+            guard let data = storage.data(forKey: PrefKey.cursorAssistantTemplateBindings.rawValue),
                   let bindings = try? JSONDecoder().decode([String: String].self, from: data) else {
                 return [:]
             }
@@ -57,7 +57,7 @@ extension DeckUserDefaults {
         }
         set {
             if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: PrefKey.cursorAssistantTemplateBindings.rawValue)
+                storage.set(data, forKey: PrefKey.cursorAssistantTemplateBindings.rawValue)
             }
         }
     }

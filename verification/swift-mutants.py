@@ -224,7 +224,7 @@ def run_swift_test(pkg_dir: Path) -> tuple[int, str]:
 def evaluate_mutant(mutant: Mutant, base_template: Path) -> tuple[Mutant, str, str]:
     work = Path(tempfile.mkdtemp(prefix="deck-mut-"))
     try:
-        shutil.copytree(base_template, work / "pkg", symlinks=True)
+        shutil.copytree(base_template, work / "pkg", symlinks=True, ignore=shutil.ignore_patterns(".build"))
         pkg_dir = work / "pkg"
         target_path = pkg_dir / "Sources/DeckCoreMutants" / Path(mutant.file_rel).name
         target_path.write_text(mutant.mutated_text, encoding="utf-8")
@@ -243,7 +243,9 @@ def main() -> int:
     try:
         base_pkg = template_root / "pkg"
         build_package(base_pkg)
-        rc, out = run_swift_test(base_pkg)
+        baseline_pkg = template_root / "baseline"
+        shutil.copytree(base_pkg, baseline_pkg, symlinks=True)
+        rc, out = run_swift_test(baseline_pkg)
         if rc != 0:
             print("Baseline swift test FAILED:", file=sys.stderr)
             print(out, file=sys.stderr)
@@ -275,7 +277,7 @@ def main() -> int:
             f"Mutation testing summary: {killed}/{viable} viable mutants killed ({rate:.1f}%), "
             f"{uncompilable} uncompilable skipped, {len(survived)} survived."
         )
-        if survived:
+        if killed == 0 or survived:
             return 1
         return 0
     finally:

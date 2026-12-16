@@ -41,7 +41,9 @@ Underfilled == ContentExtent < Viewport
 
 Init ==
     /\ isPanelActive = FALSE
-    /\ isCompact = (Bug # "stale-deferred-gate")
+    /\ isCompact \in IF Bug = "none" THEN {TRUE, FALSE}
+                     ELSE IF Bug = "stale-deferred-gate" THEN {FALSE}
+                     ELSE {TRUE}
     /\ loaded = 2
     /\ isLoading = FALSE
     /\ pagingReady = FALSE

@@ -37,8 +37,9 @@ enum PasteDeliveryGuardCore {
             }
         }
 
-        mutating func resetForDismiss() {
-            isExternalOverlayActive = false
+        /// Clears stale menu tracking on panel dismiss while preserving external overlays (such as
+        /// a detached text editor window) owned by their own close callbacks.
+        mutating func resetContextMenusForDismiss() {
             activeMenuCount = 0
         }
 

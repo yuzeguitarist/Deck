@@ -267,15 +267,15 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
             if hook not in code_text:
                 problem(path, f"must implement {hook} so context menu clicks cannot prematurely dismiss the panel")
 
-    # Guard 7: UserDefault / DeckUserDefaults must route through isolated storage under MemOptIsolation.
-    for pref_file in ("UserDefault.swift", "DeckUserDefaults.swift"):
+    # Guard 7: UserDefault / DeckUserDefaults (+ extensions) and PasteQueueService must route through DeckUserDefaults.storage.
+    for pref_file in ("UserDefault.swift", "DeckUserDefaults.swift", "PasteQueueService.swift"):
         entry = by_name.get(pref_file)
         if entry is None:
             problem(APP, f"missing {pref_file} for preference isolation guard")
             continue
         path, text = entry
         code_text = code_only(text)
-        if pref_file == "UserDefault.swift" and "UserDefaults.standard" in code_text:
+        if pref_file in ("UserDefault.swift", "PasteQueueService.swift") and "UserDefaults.standard" in code_text:
             problem(path, "must read/write via DeckUserDefaults.storage instead of UserDefaults.standard directly")
         if pref_file == "DeckUserDefaults.swift":
             if "static var storage: UserDefaults" not in code_text:
@@ -283,6 +283,10 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
             direct_refs = re.findall(r"\bUserDefaults\.standard\b", code_text)
             if len(direct_refs) > 1:
                 problem(path, f"found {len(direct_refs)} direct UserDefaults.standard references; route through DeckUserDefaults.storage")
+    for name, (path, text) in sorted(by_name.items()):
+        if name.startswith("DeckUserDefaults+") and name.endswith(".swift"):
+            if "UserDefaults.standard" in code_only(text):
+                problem(path, "DeckUserDefaults extensions must use storage instead of UserDefaults.standard")
 
     # Guard 8: AppIconView must be appearance-aware and never share a single cachedIcon across Light/Dark.
     if (entry := by_name.get("AppIconView.swift")) is not None:

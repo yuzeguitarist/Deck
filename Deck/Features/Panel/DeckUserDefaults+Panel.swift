@@ -37,27 +37,27 @@ extension DeckUserDefaults {
 
     static var quickPasteNumberModifier: QuickPasteNumberModifier {
         get {
-            guard let rawValue = UserDefaults.standard.string(forKey: PrefKey.quickPasteNumberModifier.rawValue),
+            guard let rawValue = storage.string(forKey: PrefKey.quickPasteNumberModifier.rawValue),
                   let modifier = QuickPasteNumberModifier(rawValue: rawValue) else {
                 return .command
             }
             return modifier
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.quickPasteNumberModifier.rawValue)
+            storage.set(newValue.rawValue, forKey: PrefKey.quickPasteNumberModifier.rawValue)
         }
     }
 
     static var queueQuickSelectAnchor: QueueQuickSelectAnchor {
         get {
-            guard let rawValue = UserDefaults.standard.string(forKey: PrefKey.queueQuickSelectAnchor.rawValue),
+            guard let rawValue = storage.string(forKey: PrefKey.queueQuickSelectAnchor.rawValue),
                   let anchor = QueueQuickSelectAnchor(rawValue: rawValue) else {
                 return .leftmost
             }
             return anchor
         }
         set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: PrefKey.queueQuickSelectAnchor.rawValue)
+            storage.set(newValue.rawValue, forKey: PrefKey.queueQuickSelectAnchor.rawValue)
         }
     }
 

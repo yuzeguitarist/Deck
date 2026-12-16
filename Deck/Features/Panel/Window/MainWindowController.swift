@@ -715,7 +715,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                     self.restorePreviousAppFocus(forPasteDelivery: forPaste)
                     self.flushPendingDismissRestoreCompletions()
                 }
-                self.overlayGuard.resetForDismiss()
+                self.overlayGuard.resetContextMenusForDismiss()
 
                 completionHandler?()
                 

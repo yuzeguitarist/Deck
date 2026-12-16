@@ -289,7 +289,7 @@ final class PasteQueueService: @unchecked Sendable {
         // Keep cache in sync without doing reads on every keyDown.
         userDefaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
+            object: DeckUserDefaults.storage,
             queue: nil
         ) { [weak self] _ in
             // didChangeNotification is synchronous; defer one tick to avoid re-entrant
@@ -327,9 +327,10 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     private func refreshCachedHotkeySettings(reconcileEventTap: Bool = true) {
+        let defaults = DeckUserDefaults.storage
         let newTypingEnabled = readTypingPasteEnabledFromUserDefaults()
-        let newTypingData = UserDefaults.standard.data(forKey: PrefKey.typingPasteShortcut.rawValue)
-        let newQueueData = UserDefaults.standard.data(forKey: PrefKey.queuePasteShortcut.rawValue)
+        let newTypingData = defaults.data(forKey: PrefKey.typingPasteShortcut.rawValue)
+        let newQueueData = defaults.data(forKey: PrefKey.queuePasteShortcut.rawValue)
         let newInterceptsCommandV = readPasteStackInterceptsCommandVFromUserDefaults()
 
         // Skip JSON decoding and event-tap reconciliation when unrelated UserDefaults keys change.
@@ -366,19 +367,21 @@ final class PasteQueueService: @unchecked Sendable {
     }
 
     private func readTypingPasteEnabledFromUserDefaults() -> Bool {
+        let defaults = DeckUserDefaults.storage
         let key = PrefKey.typingPasteEnabled.rawValue
-        if UserDefaults.standard.object(forKey: key) == nil {
+        if defaults.object(forKey: key) == nil {
             return true
         }
-        return UserDefaults.standard.bool(forKey: key)
+        return defaults.bool(forKey: key)
     }
 
     private func readPasteStackInterceptsCommandVFromUserDefaults() -> Bool {
+        let defaults = DeckUserDefaults.storage
         let key = PrefKey.pasteStackInterceptsCommandV.rawValue
-        if UserDefaults.standard.object(forKey: key) == nil {
+        if defaults.object(forKey: key) == nil {
             return true
         }
-        return UserDefaults.standard.bool(forKey: key)
+        return defaults.bool(forKey: key)
     }
 
     private func decodeTypingPasteShortcut(from data: Data?) -> KeyboardShortcut {

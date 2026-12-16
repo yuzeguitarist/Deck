@@ -107,11 +107,13 @@ struct PasteDeliveryGuardTests {
         #expect(guardState.shouldAllowOutsideClickDismiss(isPanelVisible: true, isAuthenticating: false, justAuthenticated: false, isPinned: false, isShowingDeleteConfirm: false, isPointInsidePanel: false, isPointInsidePreview: false, isTextEditorOpen: true, isPointInsideTextEditor: true, canCloseUnchangedTextEditor: true) == false)
         #expect(guardState.shouldAllowOutsideClickDismiss(isPanelVisible: true, isAuthenticating: false, justAuthenticated: false, isPinned: false, isShowingDeleteConfirm: false, isPointInsidePanel: false, isPointInsidePreview: false, isTextEditorOpen: true, isPointInsideTextEditor: false, canCloseUnchangedTextEditor: false) == false)
 
-        // Reset clears both external overlay and menu counters.
+        // Panel dismiss resets menu tracking but preserves external overlay protection (e.g. open TextEditorWindow).
         guardState.beginContextMenu()
-        guardState.resetForDismiss()
-        #expect(guardState.isExternalOverlayActive == false)
+        guardState.resetContextMenusForDismiss()
+        #expect(guardState.isExternalOverlayActive == true)
         #expect(guardState.activeMenuCount == 0)
+        guardState.setOverlayActive(false)
+        #expect(guardState.isExternalOverlayActive == false)
 
         // Each single resign-key blocker independently returns false; all clear returns true.
         #expect(guardState.shouldAllowResignKeyDismiss(isIsolatedCheckBypass: false, isAuthenticating: false, justAuthenticated: false, isPinned: false, isShowingDeleteConfirm: false, isAnimating: false, isWithinGracePeriod: false, isPresented: true) == true)
@@ -315,7 +317,7 @@ struct PasteDeliveryGuardTests {
             case 0: guardState.beginContextMenu()
             case 1: guardState.endContextMenu()
             case 2: guardState.setOverlayActive(rng.bool())
-            case 3: guardState.resetForDismiss()
+            case 3: guardState.resetContextMenusForDismiss()
             default: break
             }
 

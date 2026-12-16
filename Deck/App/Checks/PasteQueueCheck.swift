@@ -880,8 +880,8 @@ enum PasteQueueCheck {
     private static func opening(_ capsule: NSWindow) async throws {
         guard let visible = NSScreen.screens.last?.visibleFrame else { throw Failure(description: "there is no screen") }
         let place = NSPoint(x: visible.midX.rounded(), y: visible.midY.rounded())
-        UserDefaults.standard.set(Double(place.x), forKey: PrefKey.pasteQueueHUDPositionX.rawValue)
-        UserDefaults.standard.set(Double(place.y), forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
+        DeckUserDefaults.storage.set(Double(place.x), forKey: PrefKey.pasteQueueHUDPositionX.rawValue)
+        DeckUserDefaults.storage.set(Double(place.y), forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
         start(1)
         try await settle()
         expect(capsule.frame.origin == place, "left at \(place), the capsule opens at \(capsule.frame.origin)")
