@@ -70,8 +70,14 @@ HISTORICAL_BUG_MUTANTS = [
     (
         "Deck/Core/Panel/PasteDeliveryGuardCore.swift",
         "bug2-settings-window-blocks-paste-return",
-        "if !forPasteDelivery && hasOtherDeckKeyWindow {",
-        "if hasOtherDeckKeyWindow {",
+        "if !forPasteDelivery {",
+        "if true {",
+    ),
+    (
+        "Deck/Core/Panel/PasteDeliveryGuardCore.swift",
+        "bug2-plain-dismiss-steals-focus-from-other-app",
+        "if let frontmost, !frontmost.isDeck {",
+        "if false {",
     ),
     (
         "Deck/Core/Panel/PasteDeliveryGuardCore.swift",

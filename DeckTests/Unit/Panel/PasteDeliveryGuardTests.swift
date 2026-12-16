@@ -164,7 +164,9 @@ struct PasteDeliveryGuardTests {
                 forPasteDelivery: true
             ) == .yieldThenActivate(pid: 4200)
         )
-        // If another third-party app is frontmost and Deck is not active, activate directly.
+        // If another third-party app is frontmost and Deck is not active:
+        // - Paste delivery still activates the target app directly.
+        // - Plain dismiss (e.g. clicking another app or Cmd+Tab) must NOT steal focus back to preApp.
         let other = PasteDeliveryGuardCore.AppIdentity(pid: 7777, isDeck: false, isTerminated: false)
         #expect(
             PasteDeliveryGuardCore.planReturnToPreviousApp(
@@ -174,6 +176,25 @@ struct PasteDeliveryGuardTests {
                 hasOtherDeckKeyWindow: false,
                 forPasteDelivery: true
             ) == .activateDirectly(pid: 4200)
+        )
+        #expect(
+            PasteDeliveryGuardCore.planReturnToPreviousApp(
+                target: editor,
+                frontmost: other,
+                deckIsActive: false,
+                hasOtherDeckKeyWindow: false,
+                forPasteDelivery: false
+            ) == .skip
+        )
+        // Plain dismiss when Deck is still frontmost (e.g. Escape) yields and returns to preApp.
+        #expect(
+            PasteDeliveryGuardCore.planReturnToPreviousApp(
+                target: editor,
+                frontmost: deck,
+                deckIsActive: true,
+                hasOtherDeckKeyWindow: false,
+                forPasteDelivery: false
+            ) == .yieldThenActivate(pid: 4200)
         )
         // If target is already frontmost -> skip.
         #expect(
@@ -368,6 +389,9 @@ struct PasteDeliveryGuardTests {
             )
             if let target, target.isValidPasteTarget, frontmost?.pid != target.pid, forPaste, deckActive {
                 #expect(step == .yieldThenActivate(pid: target.pid))
+            }
+            if !forPaste, let frontmost, !frontmost.isDeck {
+                #expect(step == .skip)
             }
             if case .yieldThenActivate(let pid) = step {
                 #expect(pid == target?.pid && target?.isValidPasteTarget == true)

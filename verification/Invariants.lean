@@ -4132,10 +4132,10 @@ inductive ActivationStep where
   deriving DecidableEq
 
 def planActivation (targetValid alreadyFrontmost deckIsActive frontmostIsDeck
-    otherDeckKey forPaste : Bool) : ActivationStep :=
+    frontmostIsOtherApp otherDeckKey forPaste : Bool) : ActivationStep :=
   if !targetValid || alreadyFrontmost then
     .skip
-  else if !forPaste && otherDeckKey then
+  else if !forPaste && (otherDeckKey || frontmostIsOtherApp) then
     .skip
   else if deckIsActive || frontmostIsDeck then
     .yieldThenActivate
@@ -4173,12 +4173,16 @@ theorem nested_menu_close_preserves_outer_guard (g : OverlayGuard) :
     (endMenu (beginMenu (beginMenu g))).menuCount > 0 := by
   simp [beginMenu, endMenu]
 
-theorem paste_activation_yields_when_deck_active (frontmostIsDeck otherDeckKey : Bool) :
-    planActivation true false true frontmostIsDeck otherDeckKey true = .yieldThenActivate := by
+theorem paste_activation_yields_when_deck_active (frontmostIsDeck frontmostIsOtherApp otherDeckKey : Bool) :
+    planActivation true false true frontmostIsDeck frontmostIsOtherApp otherDeckKey true = .yieldThenActivate := by
   simp [planActivation]
 
-theorem plain_dismiss_respects_other_deck_key_window (deckIsActive frontmostIsDeck : Bool) :
-    planActivation true false deckIsActive frontmostIsDeck true false = .skip := by
+theorem plain_dismiss_respects_other_deck_key_window (deckIsActive frontmostIsDeck frontmostIsOtherApp : Bool) :
+    planActivation true false deckIsActive frontmostIsDeck frontmostIsOtherApp true false = .skip := by
+  simp [planActivation]
+
+theorem plain_dismiss_does_not_steal_focus_from_other_app (deckIsActive frontmostIsDeck otherDeckKey : Bool) :
+    planActivation true false deckIsActive frontmostIsDeck true otherDeckKey false = .skip := by
   simp [planActivation]
 
 theorem conflicting_modifiers_disjoint_from_desired (hw desired mask : ModifierFlags) :
@@ -4203,7 +4207,7 @@ theorem buggyNoMenuGuard_cancels_right_click_paste :
     open skips returning focus to the target editor, whereas `planActivation` yields and activates. -/
 theorem buggyNoYield_blocks_paste_when_settings_open :
     buggyPlanActivationNoYield true false true = .skip ∧
-    planActivation true false true true true true = .yieldThenActivate := by
+    planActivation true false true true false true true = .yieldThenActivate := by
   decide
 
 /-- Constructive counterexample: Shift+Enter leaves Shift held while target paste is Cmd+V. -/

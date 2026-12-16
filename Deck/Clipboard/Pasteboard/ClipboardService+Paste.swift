@@ -696,7 +696,11 @@ extension ClipboardService {
             runAppleScriptPaste(shortcut: shortcut)
             return
         }
-        let vKeyCode = CGKeyCode(KeyCode.virtualKeyCode(forASCIILetter: "v", fallback: KeyCode.v))
+        let vKeyCode = CGKeyCode(KeyCode.virtualKeyCode(
+            forASCIILetter: "v",
+            modifierKeyState: shortcut == .commandV ? KeyCode.commandModifierKeyState : 0,
+            fallback: KeyCode.v
+        ))
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
             if let targetApplication,

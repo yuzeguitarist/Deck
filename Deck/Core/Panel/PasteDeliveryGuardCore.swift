@@ -137,8 +137,13 @@ enum PasteDeliveryGuardCore {
         if let frontmost, frontmost.pid == target.pid {
             return .skip
         }
-        if !forPasteDelivery && hasOtherDeckKeyWindow {
-            return .skip
+        if !forPasteDelivery {
+            if hasOtherDeckKeyWindow {
+                return .skip
+            }
+            if let frontmost, !frontmost.isDeck {
+                return .skip
+            }
         }
         if deckIsActive || frontmost?.isDeck == true {
             return .yieldThenActivate(pid: target.pid)
