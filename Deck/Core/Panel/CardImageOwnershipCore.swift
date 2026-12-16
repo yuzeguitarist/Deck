@@ -26,6 +26,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         let bindingGeneration: UInt64
         let slotID: Int
         let generation: UInt64
+        let leaseToken: UInt64
         let resource: Resource
         let pixelWidth: Int
         let pixelHeight: Int
@@ -54,6 +55,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         var bytesPerRow: Int
         var allocBytes: Int
         var generation: UInt64
+        var pendingLeaseToken: UInt64?
         var itemID: String?
         var ownerCardID: CardID?
         var hasPixels: Bool
@@ -76,6 +78,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
 
     private(set) var isClosed = false
     private var nextSlotID = 1
+    private var nextLeaseToken: UInt64 = 1
     private var tick: UInt64 = 0
     private(set) var slots: [Slot] = []
     private(set) var activeBindings: [CardID: Binding] = [:]
@@ -123,6 +126,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
                 && !slots[idx].isWriting
             if !keep {
                 slots[idx].ownerCardID = nil
+                slots[idx].pendingLeaseToken = nil
             }
         }
         trimExcessUnownedSlots(isResourceInUse: isResourceInUse, onDisposeIdle: onDisposeIdle)
@@ -137,6 +141,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         activeBindings.removeValue(forKey: cardID)
         for idx in slots.indices where slots[idx].ownerCardID == cardID {
             slots[idx].ownerCardID = nil
+            slots[idx].pendingLeaseToken = nil
         }
         trimExcessUnownedSlots(isResourceInUse: isResourceInUse, onDisposeIdle: onDisposeIdle)
     }
@@ -173,10 +178,14 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
 
         for other in slots.indices where other != idx && slots[other].ownerCardID == cardID {
             slots[other].ownerCardID = nil
+            slots[other].pendingLeaseToken = nil
         }
 
         tick &+= 1
+        let leaseToken = nextLeaseToken
+        nextLeaseToken &+= 1
         slots[idx].ownerCardID = cardID
+        slots[idx].pendingLeaseToken = leaseToken
         slots[idx].lastUsedTick = tick
         let slot = slots[idx]
         return Lease(
@@ -184,6 +193,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
             bindingGeneration: bindingGeneration,
             slotID: slot.id,
             generation: slot.generation,
+            leaseToken: leaseToken,
             resource: slot.resource,
             pixelWidth: slot.pixelWidth,
             pixelHeight: slot.pixelHeight,
@@ -266,6 +276,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
                     bytesPerRow: bytesPerRow,
                     allocBytes: allocBytes,
                     generation: 0,
+                    pendingLeaseToken: nil,
                     itemID: nil,
                     ownerCardID: nil,
                     hasPixels: false,
@@ -284,6 +295,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         // MainActor atomically swaps to this slot via `activateLease`.
         tick &+= 1
         slots[idx].generation &+= 1
+        slots[idx].pendingLeaseToken = nil
         slots[idx].itemID = itemID
         slots[idx].ownerCardID = cardID
         slots[idx].hasPixels = false
@@ -347,6 +359,9 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         slots[idx].contentWidth = contentWidth
         slots[idx].contentHeight = contentHeight
         slots[idx].hasPixels = true
+        let leaseToken = nextLeaseToken
+        nextLeaseToken &+= 1
+        slots[idx].pendingLeaseToken = leaseToken
         let slot = slots[idx]
         trimExcessUnownedSlots(isResourceInUse: isResourceInUse, onDisposeIdle: onDisposeIdle)
         return Lease(
@@ -354,6 +369,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
             bindingGeneration: bindingGeneration,
             slotID: slot.id,
             generation: slot.generation,
+            leaseToken: leaseToken,
             resource: slot.resource,
             pixelWidth: slot.pixelWidth,
             pixelHeight: slot.pixelHeight,
@@ -370,6 +386,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
     mutating func activateLease(
         slotID: Int,
         generation: UInt64,
+        leaseToken: UInt64,
         itemID: String,
         cardID: CardID,
         bindingGeneration: UInt64,
@@ -382,6 +399,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         guard let idx = slots.firstIndex(where: {
             $0.id == slotID &&
             $0.generation == generation &&
+            $0.pendingLeaseToken == leaseToken &&
             $0.itemID == itemID &&
             $0.ownerCardID == cardID &&
             $0.hasPixels &&
@@ -392,8 +410,10 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
 
         for other in slots.indices where other != idx && slots[other].ownerCardID == cardID {
             slots[other].ownerCardID = nil
+            slots[other].pendingLeaseToken = nil
         }
         tick &+= 1
+        slots[idx].pendingLeaseToken = nil
         slots[idx].lastUsedTick = tick
         trimExcessUnownedSlots(isResourceInUse: isResourceInUse, onDisposeIdle: onDisposeIdle)
         return true
@@ -404,6 +424,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
     mutating func discardUnappliedLease(
         slotID: Int,
         generation: UInt64,
+        leaseToken: UInt64,
         cardID: CardID,
         isResourceInUse: (Resource) -> Bool,
         onDisposeIdle: (Resource) -> Void
@@ -411,6 +432,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         guard let idx = slots.firstIndex(where: {
             $0.id == slotID &&
             $0.generation == generation &&
+            $0.pendingLeaseToken == leaseToken &&
             $0.ownerCardID == cardID &&
             !$0.isWriting
         }) else {
@@ -418,6 +440,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         }
 
         slots[idx].ownerCardID = nil
+        slots[idx].pendingLeaseToken = nil
         if isClosed {
             onDisposeIdle(slots[idx].resource)
             slots.remove(at: idx)
@@ -433,6 +456,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         var remaining: [Slot] = []
         for var slot in slots {
             slot.generation &+= 1
+            slot.pendingLeaseToken = nil
             slot.itemID = nil
             slot.ownerCardID = nil
             slot.hasPixels = false

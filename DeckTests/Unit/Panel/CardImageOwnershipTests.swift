@@ -234,7 +234,8 @@ struct CardImageOwnershipTests {
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )!
         let activated = core.activateLease(
-            slotID: lease.slotID, generation: lease.generation, itemID: "itemA", cardID: 0, bindingGeneration: 1,
+            slotID: lease.slotID, generation: lease.generation, leaseToken: lease.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 1,
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )
         #expect(activated)
@@ -277,7 +278,8 @@ struct CardImageOwnershipTests {
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )!
         let activated1 = core.activateLease(
-            slotID: lease1.slotID, generation: lease1.generation, itemID: "itemA", cardID: 0, bindingGeneration: 1,
+            slotID: lease1.slotID, generation: lease1.generation, leaseToken: lease1.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 1,
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )
         #expect(activated1)
@@ -317,13 +319,14 @@ struct CardImageOwnershipTests {
         #expect(core.slots.first(where: { $0.id == lease2.slotID })?.ownerCardID == nil)
         // Cancelled T1 calling discardUnappliedLease(lease2) is safe and leaves S1 owned.
         core.discardUnappliedLease(
-            slotID: lease2.slotID, generation: lease2.generation, cardID: 0,
+            slotID: lease2.slotID, generation: lease2.generation, leaseToken: lease2.leaseToken, cardID: 0,
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )
         #expect(core.slots.first(where: { $0.id == lease1.slotID })?.ownerCardID == 0)
         // Stale activateLease(lease2) must fail without detaching S1.
         let staleActivated2 = core.activateLease(
-            slotID: lease2.slotID, generation: lease2.generation, itemID: "itemA", cardID: 0, bindingGeneration: 2,
+            slotID: lease2.slotID, generation: lease2.generation, leaseToken: lease2.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 2,
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )
         #expect(!staleActivated2)
@@ -343,12 +346,75 @@ struct CardImageOwnershipTests {
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )!
         let activated3 = core.activateLease(
-            slotID: lease3.slotID, generation: lease3.generation, itemID: "itemA", cardID: 0, bindingGeneration: 3,
+            slotID: lease3.slotID, generation: lease3.generation, leaseToken: lease3.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 3,
             isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
         )
         #expect(activated3)
         #expect(core.slots.first(where: { $0.id == lease1.slotID })?.ownerCardID == nil)
         #expect(core.slots.first(where: { $0.id == lease3.slotID })?.ownerCardID == 0)
+    }
+
+    /// Regression test: if a warm lookup claims and activates a finished surface during resize,
+    /// a cancelled worker task calling `discardUnappliedLease` with its older worker lease must
+    /// not release the displayed slot.
+    @Test func warmTakeoverInvalidatesStaleWorkerDiscard() {
+        var core = CardImageOwnershipCore<Int, MockSurface>()
+        var nextSurfaceID = 1
+        func makeSurf() -> MockSurface {
+            defer { nextSurfaceID += 1 }
+            return MockSurface(id: nextSurfaceID)
+        }
+
+        core.bindCard(cardID: 0, itemID: "itemA", generation: 1, isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true })
+        let res1 = core.reserveCommit(
+            itemID: "itemA", cardID: 0, bindingGeneration: 1,
+            pixelWidth: 256, pixelHeight: 256, bytesPerRow: 1024, allocBytes: 262_144,
+            sourceWidth: 512, sourceHeight: 512,
+            isResourceInUse: { $0.wsInUse }, makeResource: makeSurf, onDisposeIdle: { $0.disposed = true }
+        )!
+        res1.resource.pixelsItemID = "itemA"
+        let workerLease = core.finishCommit(
+            reservation: res1, itemID: "itemA", cardID: 0, bindingGeneration: 1,
+            contentWidth: 256, contentHeight: 256,
+            isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
+        )!
+
+        // Resize in the same pixel bucket cancels the old MainActor task and claims the slot via lookupWarm.
+        core.bindCard(
+            cardID: 0, itemID: "itemA", generation: 2, keepingSlotID: workerLease.slotID,
+            isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
+        )
+        let warmLease = core.lookupWarm(
+            itemID: "itemA", cardID: 0, bindingGeneration: 2,
+            pixelWidth: 256, pixelHeight: 256, isPurgedEmpty: { _ in false }
+        )!
+        #expect(warmLease.slotID == workerLease.slotID)
+        #expect(warmLease.generation == workerLease.generation)
+        #expect(warmLease.leaseToken != workerLease.leaseToken)
+
+        let warmActivated = core.activateLease(
+            slotID: warmLease.slotID, generation: warmLease.generation, leaseToken: warmLease.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 2,
+            isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
+        )
+        #expect(warmActivated)
+
+        // Cancelled worker resumes and discards its stale lease: slot must remain owned and displayed.
+        core.discardUnappliedLease(
+            slotID: workerLease.slotID, generation: workerLease.generation, leaseToken: workerLease.leaseToken,
+            cardID: 0, isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
+        )
+        #expect(core.slots.first(where: { $0.id == warmLease.slotID })?.ownerCardID == 0)
+
+        // Stale activateLease with the worker lease must also be rejected.
+        let staleActivated = core.activateLease(
+            slotID: workerLease.slotID, generation: workerLease.generation, leaseToken: workerLease.leaseToken,
+            itemID: "itemA", cardID: 0, bindingGeneration: 1,
+            isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
+        )
+        #expect(!staleActivated)
+        #expect(core.slots.first(where: { $0.id == warmLease.slotID })?.ownerCardID == 0)
     }
 
     /// Verifies purged volatile warm surfaces are rejected and their metadata cleared.
@@ -512,6 +578,7 @@ struct CardImageOwnershipTests {
                     core.discardUnappliedLease(
                         slotID: ready.lease.slotID,
                         generation: ready.lease.generation,
+                        leaseToken: ready.lease.leaseToken,
                         cardID: ready.cardID,
                         isResourceInUse: { $0.wsInUse },
                         onDisposeIdle: { $0.disposed = true }
@@ -556,7 +623,7 @@ struct CardImageOwnershipTests {
                     isPurgedEmpty: { _ in false }
                 ) {
                     let warmActivated = core.activateLease(
-                        slotID: warm.slotID, generation: warm.generation,
+                        slotID: warm.slotID, generation: warm.generation, leaseToken: warm.leaseToken,
                         itemID: itemID, cardID: c, bindingGeneration: gen,
                         isResourceInUse: { $0.wsInUse }, onDisposeIdle: { $0.disposed = true }
                     )
@@ -663,6 +730,7 @@ struct CardImageOwnershipTests {
                    core.activateLease(
                        slotID: ready.lease.slotID,
                        generation: ready.lease.generation,
+                       leaseToken: ready.lease.leaseToken,
                        itemID: ready.lease.itemID,
                        cardID: ready.cardID,
                        bindingGeneration: ready.lease.bindingGeneration,
@@ -677,6 +745,7 @@ struct CardImageOwnershipTests {
                     core.discardUnappliedLease(
                         slotID: ready.lease.slotID,
                         generation: ready.lease.generation,
+                        leaseToken: ready.lease.leaseToken,
                         cardID: ready.cardID,
                         isResourceInUse: { $0.wsInUse },
                         onDisposeIdle: { $0.disposed = true }

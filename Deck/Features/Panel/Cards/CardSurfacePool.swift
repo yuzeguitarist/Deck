@@ -19,6 +19,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         let bindingGeneration: UInt64
         let slotID: Int
         let generation: UInt64
+        let leaseToken: UInt64
         let surface: IOSurfaceRef
         let pixelWidth: Int
         let pixelHeight: Int
@@ -40,6 +41,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
             self.bindingGeneration = lease.bindingGeneration
             self.slotID = lease.slotID
             self.generation = lease.generation
+            self.leaseToken = lease.leaseToken
             self.surface = lease.resource
             self.pixelWidth = lease.pixelWidth
             self.pixelHeight = lease.pixelHeight
@@ -184,6 +186,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
             core.activateLease(
                 slotID: lease.slotID,
                 generation: lease.generation,
+                leaseToken: lease.leaseToken,
                 itemID: lease.itemID,
                 cardID: cardID,
                 bindingGeneration: lease.bindingGeneration,
@@ -198,6 +201,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
             core.discardUnappliedLease(
                 slotID: lease.slotID,
                 generation: lease.generation,
+                leaseToken: lease.leaseToken,
                 cardID: cardID,
                 isResourceInUse: Self.isSurfaceInUse,
                 onDisposeIdle: Self.markVolatile

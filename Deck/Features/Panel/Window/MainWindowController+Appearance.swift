@@ -57,13 +57,13 @@ extension MainWindowController {
         adaptiveAppearanceTargetScreen = screen
         let hintKey = backdropHintKey(for: screen)
         let hintedDark = viewController.backdropLuminanceMonitor.hintIsDark(forKey: hintKey)
+        adaptiveBackdropDark = hintedDark
         let initialDark = BackdropAppearanceClassifier.resolveDark(
             mode: .system,
             currentDark: hintedDark,
             systemDark: currentSystemIsDark,
             luma: nil
         )
-        adaptiveBackdropDark = initialDark
         applyPanelWindowAppearance(NSAppearance(named: initialDark ? .darkAqua : .aqua), on: win)
     }
 
