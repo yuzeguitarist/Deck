@@ -101,6 +101,7 @@ private enum OrbitBridgeAuth {
 }
 
 private enum DeckUserDefaults {
+    static let storage = UserDefaults()
     static let securityModeEnabled = false
     static let authEveryTime = false
 }
