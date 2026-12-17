@@ -269,7 +269,7 @@ smoke() {
 
   # shellcheck disable=SC2064 # clean up these exact temporary directories on exit
   trap "rm -rf '$smoke_root' '$smoke_home'" EXIT
-  python3 - "$smoke_app" "$smoke_home" "$smoke_root/deck.log" "$VERSION" <<'PY'
+  python3 - "$smoke_app" "$smoke_home" "$smoke_root/deck.log" "$smoke_root/prefs-backup.plist" "$VERSION" <<'PY'
 import json
 import os
 from pathlib import Path
@@ -281,8 +281,10 @@ import time
 app = Path(sys.argv[1])
 home = Path(sys.argv[2])
 log_path = Path(sys.argv[3])
-expected_version = sys.argv[4]
+prefs_backup = Path(sys.argv[4])
+expected_version = sys.argv[5]
 
+bundle_id = "com.yuzeguitar.Deck"
 app_bin = app / "Contents/MacOS/Deck"
 clip_bin = app / "Contents/Resources/deckclip"
 support_dir = home / "Library/Application Support/Deck"
@@ -297,26 +299,43 @@ def existing_crashes():
 
 crashes_before = existing_crashes()
 
+# UserDefault<Bool> reads object(forKey:) as? Bool, which requires real CFBoolean values in
+# cfprefsd rather than NSArgumentDomain strings (-cliBridgeEnabled YES). Snapshot and restore
+# the app's preference domain around the smoke test.
+had_prefs = subprocess.run(
+    ["defaults", "export", bundle_id, str(prefs_backup)],
+    capture_output=True,
+    check=False,
+).returncode == 0
+
+smoke_bool_prefs = {
+    "hasLaunchedBefore": True,
+    "cliBridgeEnabled": True,
+    "cloudSyncEnabled": False,
+    "nearbySyncEnabled": False,
+    "launchAtLogin": False,
+    "securityModeEnabled": False,
+}
+for key, value in smoke_bool_prefs.items():
+    subprocess.run(
+        ["defaults", "write", bundle_id, key, "-bool", "true" if value else "false"],
+        check=True,
+    )
+
 app_env = os.environ | {
     "HOME": str(home),
     "CFFIXED_USER_HOME": str(home),
     "MallocSpaceEfficient": "1",
 }
-app_args = [
-    str(app_bin),
-    "-hasLaunchedBefore", "YES",
-    "-cliBridgeEnabled", "YES",
-    "-cloudSyncEnabled", "NO",
-    "-nearbySyncEnabled", "NO",
-    "-launchAtLogin", "NO",
-    "-securityModeEnabled", "NO",
-    "-AppleLanguages", "(en)",
-]
+app_args = [str(app_bin), "-AppleLanguages", "(en)"]
 
 def tail_log():
-    if not log_path.is_file():
-        return "(no log output)"
-    return log_path.read_text(errors="replace")[-4000:]
+    parts = []
+    if support_dir.is_dir():
+        parts.append("support_dir files: " + ", ".join(sorted(p.name for p in support_dir.iterdir())))
+    if log_path.is_file():
+        parts.append(log_path.read_text(errors="replace")[-4000:])
+    return "\n".join(parts) or "(no log output)"
 
 with log_path.open("wb") as log_file:
     proc = subprocess.Popen(app_args, env=app_env, stdout=log_file, stderr=subprocess.STDOUT)
@@ -422,6 +441,10 @@ finally:
     if proc.poll() is None:
         proc.kill()
         proc.wait(timeout=5)
+    if had_prefs and prefs_backup.is_file():
+        subprocess.run(["defaults", "import", bundle_id, str(prefs_backup)], check=False)
+    else:
+        subprocess.run(["defaults", "delete", bundle_id], capture_output=True, check=False)
 PY
   rm -rf "$smoke_root" "$smoke_home"
   trap - EXIT
