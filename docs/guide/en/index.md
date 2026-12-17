@@ -20,6 +20,7 @@ This guide covers installing Deck, everyday use, automation, and reference table
 - [Paste](guides/paste.md): plain text, quick paste, queue mode, paste by typing, and Cursor Assistant.
 - [Previews and smart detection](guides/previews.md): previews, OCR, calculations, links, and code.
 - [Privacy and security](guides/privacy.md): what Deck skips and how it protects your history.
+- [Sync across devices](guides/sync.md): sync history and tags through iCloud or nearby devices, and use Deck AI on iPhone.
 - [Share between Macs](guides/lan-sharing.md): send items to other Macs on your network.
 
 ## Automation
