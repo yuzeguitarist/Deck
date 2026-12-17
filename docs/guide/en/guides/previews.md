@@ -61,7 +61,9 @@ Deck can also show a preview card for a link. This fetches the page, so you can 
 
 Deck reads the text in images you copy, on your Mac, so you can search for it. This happens automatically in the background and is skipped when macOS Low Power Mode is on.
 
-To copy the recognized text, right-click the image and choose **Copy OCR Text**.
+To copy the recognized text, right-click the image and choose **Copy OCR Text**. To copy part of it, select the text in the image's preview and press **⌘C**.
+
+Deck also reads images you imported from other apps. To read the images in your history that Deck has not read yet, click **Recognize** next to **Images in History** under **Text Recognition** in **Settings › General**.
 
 Change the options in **Settings › General** under **Text Recognition**:
 

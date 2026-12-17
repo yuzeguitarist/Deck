@@ -175,4 +175,4 @@ When Deck asks, it shows what will change. You can allow the action once, always
 > [!NOTE]
 > Webpages and clipboard items can contain instructions that mislead the AI. To protect private information, Deck checks an address before opening it.
 
-To use your clipboard history in other AI apps, see [MCP](mcp.md). To process items automatically, see [Smart rules and script plugins](smart-rules.md).
+To use your clipboard history in other AI apps, see [MCP](mcp.md). To ask this Mac's AI from a paired iPhone, see [Sync across devices](../guides/sync.md#use-deck-ai-on-iphone). To process items automatically, see [Smart rules and script plugins](smart-rules.md).

@@ -1,6 +1,7 @@
 {
-  "release_tag": "v1.4.7",
+  "release_tag": "v1.4.8",
   "promoted_tags": [
-    "v1.4.7"
+    "v1.4.7",
+    "v1.4.8"
   ]
 }
