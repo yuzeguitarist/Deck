@@ -9,7 +9,7 @@
     {
       "id": "guides",
       "title": { "en": "Guides", "zh-cn": "使用指南" },
-      "pages": ["guides/history", "guides/search", "guides/paste", "guides/previews", "guides/privacy", "guides/lan-sharing"]
+      "pages": ["guides/history", "guides/search", "guides/paste", "guides/previews", "guides/privacy", "guides/sync", "guides/lan-sharing"]
     },
     {
       "id": "automation",

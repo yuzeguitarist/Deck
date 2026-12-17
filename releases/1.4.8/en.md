@@ -56,3 +56,6 @@
 
 - **Paste Queue event taps and sync reliability**  
   Fixes Paste Queue event-tap recovery and consecutive chorded shortcut pastes, records delete entries when editing synced text so old copies don’t remain on other devices, hardens CloudKit change-token recovery, pruning, and SHA-256 original integrity verification, and removes a Bluetooth stream priority inversion.
+
+- **Compact sidebar paging, paste delivery, and dark Settings icon**  
+  Adapts initial compact sidebar page sizes to tall displays so scrolling loads smoothly from the first open, makes Return, right-click Paste, and ⇧Return OCR paste return focus and deliver reliably, and renders the dark appearance of the app icon in Settings › About.

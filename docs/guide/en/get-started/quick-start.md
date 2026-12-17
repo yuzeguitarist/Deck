@@ -9,7 +9,7 @@ This page assumes Deck is installed and has Accessibility permission. See [Insta
 
 1. Copy some text in any app, as you normally do with **⌘C**.
 2. Switch to the app where you want to paste it and place the cursor.
-3. Press **⌘⇧V** to open the Deck panel. The newest item is selected.
+3. Press **⇧⌘V** to open the Deck panel. The newest item is selected.
 4. Press the arrow keys to move through your history. With the panel at the bottom of the screen, use **←** and **→**.
 5. Press **Return** to paste the selected item into the app.
 

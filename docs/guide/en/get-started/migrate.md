@@ -33,6 +33,7 @@ If Biometric Protection is on, Deck asks you to authenticate before importing fr
 - Text, rich text, files, and images, as far as each app stores them. Flycut stores only text, so only text comes from Flycut.
 - The original copy time. Imported items keep their timestamps, so they appear further down the panel. Search or scroll to find them.
 - The source app of each item, when Deck can identify it.
+- The text in imported images. Deck reads it after the import, which takes a while for many images.
 
 ## What is not imported
 

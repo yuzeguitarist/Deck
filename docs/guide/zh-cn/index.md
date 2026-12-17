@@ -18,6 +18,7 @@ Deck 是 macOS 上的剪贴板管理器。它记录你复制过的内容，支�
 - [粘贴](guides/paste.md)：纯文本、快速粘贴、队列模式、模拟键盘输入粘贴和光标助手。
 - [预览与智能识别](guides/previews.md)：预览、OCR、计算、链接和代码。
 - [隐私与安全](guides/privacy.md)：Deck 会跳过什么，以及如何保护你的历史记录。
+- [跨设备同步](guides/sync.md)：通过 iCloud 或附近设备同步历史与标签，并在 iPhone 上使用 Deck AI。
 - [局域网共享](guides/lan-sharing.md)：把内容发送到同一网络里的其他设备。
 
 ## 自动化

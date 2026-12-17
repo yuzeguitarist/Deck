@@ -175,4 +175,4 @@ Claude、ChatGPT 和 Gemini 账户旁的圆环显示订阅用量。达到上限�
 > [!NOTE]
 > 网页或剪贴板内容可能包含误导 AI 的指令。为保护私人信息，Deck 会在打开网页前检查网址。
 
-若要在其他 AI App 中使用剪贴板历史，请参阅 [MCP](mcp.md)。若要自动处理记录，请参阅 [智能规则与脚本插件](smart-rules.md)。
+若要在其他 AI App 中使用剪贴板历史，请参阅 [MCP](mcp.md)。若要从已配对的 iPhone 向此 Mac 上的 AI 提问，请参阅 [跨设备同步](../guides/sync.md#在-iphone-上使用-deck-ai)。若要自动处理记录，请参阅 [智能规则与脚本插件](smart-rules.md)。
