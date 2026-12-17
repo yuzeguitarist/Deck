@@ -400,16 +400,18 @@ try:
     payload = "deck release smoke test\n"
     run_clip("write", "--raw", "--title", "Release Smoke", stdin_text=payload)
 
-    listed = json.loads(run_clip("list", "-n", "5", "--json"))
+    listed_raw = json.loads(run_clip("list", "-n", "5", "--json"))
+    listed = listed_raw.get("data") if isinstance(listed_raw.get("data"), dict) else listed_raw
     items = listed.get("items") or []
     if not items or items[0].get("custom_title") != "Release Smoke":
-        sys.exit(f"smoke item missing from deckclip list: {listed!r}")
+        sys.exit(f"smoke item missing from deckclip list: {listed_raw!r}")
     item_id = str(items[0]["item_id"])
 
-    found = json.loads(run_clip("search", "deck release smoke test", "--json"))
+    found_raw = json.loads(run_clip("search", "deck release smoke test", "--json"))
+    found = found_raw.get("data") if isinstance(found_raw.get("data"), dict) else found_raw
     found_ids = [str(it.get("item_id")) for it in (found.get("items") or [])]
     if item_id not in found_ids:
-        sys.exit(f"smoke item {item_id} missing from deckclip search: {found!r}")
+        sys.exit(f"smoke item {item_id} missing from deckclip search: {found_raw!r}")
 
     got = run_clip("get", item_id)
     if got != payload:
