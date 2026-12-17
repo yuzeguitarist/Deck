@@ -11,6 +11,7 @@
 #   image      puts the app into a signed disk image
 #   notarize   has Apple notarize the image, and staples the ticket to it
 #   verify     checks the finished image the way a Mac that downloads it does
+#   smoke      launches the signed app from the image and tests basic runtime functions
 #
 # Results, in build/release/ (ignored by Git): Deck.dmg and Deck.app.dSYM. The steps share a folder
 # outside the checkout: Release builds shorten every path inside it, and dsymutil would look for the
@@ -196,6 +197,9 @@ verify() {
   clip="$("$app/Contents/Resources/deckclip" --version)"
   cmp -s THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" ||
     fail "the app in the image does not carry the third-party notices"
+  for icon in AppIconLight@2x.png AppIconDark@2x.png; do
+    [[ -s "$app/Contents/Resources/$icon" ]] || fail "the app in the image is missing $icon"
+  done
   [[ "$(readlink "$WORK/image/Applications")" == /Applications ]] || fail "the image has no Applications link"
   if is_test; then
     echo "Signed ad hoc: Gatekeeper's checks are skipped"
@@ -252,12 +256,183 @@ PY
   shasum -a 256 "$DMG"
 }
 
+smoke() {
+  echo "Running Release app launch smoke test"
+  local smoke_root smoke_home smoke_app
+  smoke_root="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/deck-smoke.XXXXXX")"
+  # Unix socket sun_path is limited to 104 bytes on macOS, so keep the isolated home short.
+  smoke_home="$(mktemp -d /tmp/ds.XXXXXX)"
+  smoke_app="$smoke_root/Deck.app"
+  mount_image "$DMG" "$WORK/image"
+  ditto "$WORK/image/Deck.app" "$smoke_app"
+  unmount_image "$WORK/image"
+
+  # shellcheck disable=SC2064 # clean up these exact temporary directories on exit
+  trap "rm -rf '$smoke_root' '$smoke_home'" EXIT
+  python3 - "$smoke_app" "$smoke_home" "$smoke_root/deck.log" "$VERSION" <<'PY'
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+app = Path(sys.argv[1])
+home = Path(sys.argv[2])
+log_path = Path(sys.argv[3])
+expected_version = sys.argv[4]
+
+app_bin = app / "Contents/MacOS/Deck"
+clip_bin = app / "Contents/Resources/deckclip"
+support_dir = home / "Library/Application Support/Deck"
+sock_path = support_dir / "deckclip.sock"
+token_path = support_dir / "deckclip_token"
+crash_dir = Path.home() / "Library/Logs/DiagnosticReports"
+
+def existing_crashes():
+    if not crash_dir.is_dir():
+        return set()
+    return {p.name for p in crash_dir.glob("Deck-*.ips")}
+
+crashes_before = existing_crashes()
+
+app_env = os.environ | {
+    "HOME": str(home),
+    "CFFIXED_USER_HOME": str(home),
+    "MallocSpaceEfficient": "1",
+}
+app_args = [
+    str(app_bin),
+    "-hasLaunchedBefore", "YES",
+    "-cliBridgeEnabled", "YES",
+    "-cloudSyncEnabled", "NO",
+    "-nearbySyncEnabled", "NO",
+    "-launchAtLogin", "NO",
+    "-securityModeEnabled", "NO",
+    "-AppleLanguages", "(en)",
+]
+
+def tail_log():
+    if not log_path.is_file():
+        return "(no log output)"
+    return log_path.read_text(errors="replace")[-4000:]
+
+with log_path.open("wb") as log_file:
+    proc = subprocess.Popen(app_args, env=app_env, stdout=log_file, stderr=subprocess.STDOUT)
+
+try:
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            sys.exit(f"Release Deck.app exited early with code {proc.returncode}:\n{tail_log()}")
+        if sock_path.exists() and token_path.exists():
+            break
+        time.sleep(0.2)
+    else:
+        sys.exit(f"Release Deck.app did not start its CLI bridge within 30s:\n{tail_log()}")
+
+    clip_env = {k: os.environ[k] for k in ("PATH", "TMPDIR") if k in os.environ} | {
+        "HOME": str(home),
+        "DECKCLIP_LANG": "en",
+        "DECKCLIP_DISABLE_COMPLETION_SOUND": "1",
+        "DECKCLIP_SOCKET": str(sock_path),
+        "DECKCLIP_TOKEN": str(token_path),
+    }
+
+    def run_clip(*args, stdin_text="", expect_code=0):
+        res = subprocess.run(
+            [str(clip_bin), *args],
+            input=stdin_text,
+            text=True,
+            capture_output=True,
+            env=clip_env,
+            timeout=15,
+            check=False,
+        )
+        if res.returncode != expect_code:
+            sys.exit(
+                f"deckclip {' '.join(args)} exited {res.returncode} (expected {expect_code})\n"
+                f"stdout: {res.stdout}\nstderr: {res.stderr}\napp log:\n{tail_log()}"
+            )
+        return res.stdout
+
+    # Retry health briefly in case the socket file appeared right before listen() completed.
+    health_out = ""
+    for attempt in range(10):
+        res = subprocess.run(
+            [str(clip_bin), "health"],
+            text=True,
+            capture_output=True,
+            env=clip_env,
+            timeout=10,
+            check=False,
+        )
+        if res.returncode == 0:
+            health_out = res.stdout
+            break
+        if attempt == 9:
+            sys.exit(f"deckclip health failed: {res.stderr}\napp log:\n{tail_log()}")
+        time.sleep(0.3)
+
+    if "Connected to Deck" not in health_out or expected_version not in health_out:
+        sys.exit(f"unexpected deckclip health output: {health_out!r}")
+
+    payload = "deck release smoke test\n"
+    run_clip("write", "--raw", "--title", "Release Smoke", stdin_text=payload)
+
+    listed = json.loads(run_clip("list", "-n", "5", "--json"))
+    items = listed.get("items") or []
+    if not items or items[0].get("custom_title") != "Release Smoke":
+        sys.exit(f"smoke item missing from deckclip list: {listed!r}")
+    item_id = str(items[0]["item_id"])
+
+    found = json.loads(run_clip("search", "deck release smoke test", "--json"))
+    found_ids = [str(it.get("item_id")) for it in (found.get("items") or [])]
+    if item_id not in found_ids:
+        sys.exit(f"smoke item {item_id} missing from deckclip search: {found!r}")
+
+    got = run_clip("get", item_id)
+    if got != payload:
+        sys.exit(f"deckclip get returned {got!r}, expected {payload!r}")
+
+    run_clip("delete", item_id, "--yes")
+    run_clip("get", item_id, expect_code=1)
+
+    if proc.poll() is not None:
+        sys.exit(f"Release Deck.app crashed during smoke test (code {proc.returncode}):\n{tail_log()}")
+
+    proc.terminate()
+    try:
+        rc = proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+        sys.exit(f"Release Deck.app did not exit cleanly after SIGTERM:\n{tail_log()}")
+
+    if rc not in (0, -signal.SIGTERM):
+        sys.exit(f"Release Deck.app terminated abnormally with code {rc}:\n{tail_log()}")
+
+    new_crashes = sorted(existing_crashes() - crashes_before)
+    if new_crashes:
+        sys.exit(f"new Deck crash report(s) written during smoke test: {new_crashes}")
+
+    print(f"Release Deck.app {expected_version}: launch, handshake, write, search, get, delete, and shutdown verified")
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=5)
+PY
+  rm -rf "$smoke_root" "$smoke_home"
+  trap - EXIT
+}
+
 if [[ $# -eq 0 ]]; then
   set -- build sign image notarize verify
 fi
 for step in "$@"; do
   case "$step" in
-    build | sign | image | notarize | verify) "$step" ;;
+    build | sign | image | notarize | verify | smoke) "$step" ;;
     *) fail "unknown step: $step" ;;
   esac
 done
