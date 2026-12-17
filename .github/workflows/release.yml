@@ -179,7 +179,7 @@ jobs:
           printf '%s\n' "$NOTARY_KEY" > "$NOTARY_KEY_FILE"
           scripts/release/package.sh notarize
       - name: Check the finished image
-        run: scripts/release/package.sh verify
+        run: scripts/release/package.sh verify smoke
       - name: Encrypt the debug symbols, sign the image, and write the checksums
         working-directory: build/release
         env:
