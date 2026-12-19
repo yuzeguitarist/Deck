@@ -49,7 +49,7 @@ struct TransferTests {
             Task {
                 while let message = try? await caller.next() {
                     switch message {
-                    case .askForBlob(let number, let blob, let offset): await giver.give(blob, number: number, from: offset)
+                    case .askForBlob(let number, let blob, let range): await giver.give(blob, number: number, range: range)
                     case .dropBlob(let number): await giver.drop(number)
                     default: break
                     }

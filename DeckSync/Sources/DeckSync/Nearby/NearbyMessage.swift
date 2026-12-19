@@ -24,8 +24,8 @@ enum NearbyMessage: Sendable {
     case stored([UInt64])
     case relay(number: UInt64, RelayMessage)
     case received(number: UInt64)
-    /// The large data of a clip, from the byte `from` on: the asking device has the bytes before.
-    case askForBlob(number: UInt64, Replica.Blob, from: Int)
+    /// A nonempty half-open range within this copy of the original.
+    case askForBlob(number: UInt64, Replica.Blob, Range<Int>)
     /// The next part of it. An empty one says that it does not come.
     case blob(number: UInt64, Data)
     case dropBlob(number: UInt64)
@@ -102,12 +102,14 @@ enum NearbyMessage: Sendable {
         case .received(let number):
             writer.byte(7)
             writer.varint(number)
-        case .askForBlob(let number, let blob, let offset):
+        case .askForBlob(let number, let blob, let range):
+            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= CloudBlobs.sizeLimit else { throw WireError.malformed }
             writer.byte(8)
             writer.varint(number)
             writer.string(blob.id)
             writer.stamp(blob.stamp)
-            writer.varint(UInt64(max(0, offset)))
+            writer.varint(UInt64(range.lowerBound))
+            writer.varint(UInt64(range.upperBound))
         case .blob(let number, let part):
             writer.byte(9)
             writer.varint(number)
@@ -205,7 +207,9 @@ enum NearbyMessage: Sendable {
         case 8:
             let number = try reader.varint()
             let blob = Replica.Blob(id: try reader.string(), stamp: try reader.stamp())
-            self = .askForBlob(number: number, blob, from: Int(clamping: try reader.varint()))
+            let (start, end) = (try reader.varint(), try reader.varint())
+            guard start < end, end <= UInt64(CloudBlobs.sizeLimit), reader.isAtEnd else { throw WireError.malformed }
+            self = .askForBlob(number: number, blob, Int(start)..<Int(end))
         case 9: self = .blob(number: try reader.varint(), try reader.bytes())
         case 10:
             let device = try reader.string()

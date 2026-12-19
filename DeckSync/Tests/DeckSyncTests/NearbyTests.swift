@@ -321,6 +321,17 @@ struct NearbyTests {
         await host.close()
     }
 
+    @Test func originalRangesAreBoundedAndUnambiguous() throws {
+        let blob = Replica.Blob(id: "a", stamp: Stamp(time: 1, device: 2))
+        for invalid in [0..<0, (-1)..<2, 0..<(CloudBlobs.sizeLimit + 1)] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage.askForBlob(number: 0, blob, invalid).encoded() }
+        }
+        let encoded = try NearbyMessage.askForBlob(number: 0, blob, 1..<2).encoded()
+        for bounds: [UInt8] in [[1, 1], [2, 1], [1, 2, 0], [1]] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: encoded.dropLast(2) + Data(bounds)) }
+        }
+    }
+
     @Test func receiptsAreBoundedAndUnambiguous() throws {
         for bytes: [UInt8] in [[23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9)] {
             #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
@@ -339,8 +350,8 @@ struct NearbyTests {
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
             .requestReceipts(true), .requestReceipts(false), .stored([1, .max]),
             .received(number: 9),
-            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 0),
-            .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 1_999_999_999), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
+            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 0..<124),
+            .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 1_999_999_999..<2_000_000_000), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
             .identity(device: "mac", card, signatures: [Data([1]), Data([2, 3])], generation: 4), .askForSuccession(.init(derivation: 1, hash: Data([5]))),
             .succession([.init(old: card, new: card, signatures: [Data([6])])]), .succession([]), .met(generation: 7), .holds(Data([8])), .refresh(Data([9])),
             .refreshed(Data([10])), .join(guest: Data([1])), .key(VaultKey(), generation: 3), .refusal, .thanks,
@@ -356,8 +367,8 @@ struct NearbyTests {
             return
         }
         #expect(try NearbyMessage(decoding: Data([200, 1, 2])) == nil)
-        let ask = NearbyMessage.askForBlob(number: 5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789)
-        guard case .askForBlob(5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789) = try NearbyMessage(decoding: ask.encoded()) else {
+        let ask = NearbyMessage.askForBlob(number: 5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), 123_456_789..<987_654_321)
+        guard case .askForBlob(5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), 123_456_789..<987_654_321) = try NearbyMessage(decoding: ask.encoded()) else {
             Issue.record("the place of a download changed")
             return
         }

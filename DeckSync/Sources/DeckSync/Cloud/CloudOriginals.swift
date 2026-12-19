@@ -146,7 +146,8 @@ actor CloudOriginals {
             layout.size <= CloudBlobs.sizeLimit
         else { return nil }
         await partials.sweep(replica)
-        let file = try partials.file(for: blob, .cloud)
+        let file = try partials.file(for: blob, .cloud, digest: layout.digest)
+        defer { partials.keepPrefix(file, of: blob, layout: layout) }
         let size = Double(layout.size)
         // The key may change while it waits.
         while let sealer = await currentSealer() {

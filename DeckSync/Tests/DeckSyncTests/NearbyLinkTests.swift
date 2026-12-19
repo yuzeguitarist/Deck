@@ -529,6 +529,24 @@ struct NearbyLinkTests {
         await stop(mac, phone)
     }
 
+    @Test func aLiveButStalledSocketDoesNotKeepAnOriginalFromBluetooth() async throws {
+        let room = Room()
+        let a = try Device("a", 1, in: room, paired: key)
+        let b = try Device("b", 2, in: room, model: .phone, paired: key)
+        let data = Data(repeating: 9, count: 300_000)
+        try await picture(data, on: a)
+        try await start(a, b)
+        try #require(try await eventually { try await b.replica.blob(of: "picture") != nil })
+        try #require(try await eventually { await b.link.ways(to: "a").count == 2 })
+        await room.pause(.network, true)
+        let download = Task { try await self.download("picture", to: b) }
+        let sent = try await eventually(.seconds(3)) { await room.written(.bluetooth) > data.count }
+        await room.pause(.network, false)
+        #expect(sent)
+        #expect(try await download.value == data)
+        await stop(a, b)
+    }
+
     @Test func aNetworkCutContinuesTheSameDownloadOverBluetooth() async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, paired: key)

@@ -99,8 +99,8 @@ public struct CloudBlobs: Sendable {
         }
         // A part that was cut off while it was written is fetched again.
         let first = length > layout.size ? 0 : length / layout.part
-        try handle.truncate(atOffset: UInt64(first * layout.part))
-        _ = try handle.seekToEnd()
+        if length > layout.size { try handle.truncate(atOffset: 0) }
+        try handle.seek(toOffset: UInt64(first * layout.part))
         progress(first * layout.part)
         for index in first..<layout.parts {
             let range = layout.range(of: index)

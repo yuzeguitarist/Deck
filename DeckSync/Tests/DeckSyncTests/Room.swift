@@ -29,9 +29,13 @@ actor Room {
     private(set) var calls: [String] = []
     private(set) var pipes: [Pipe] = []
     private let speed: Double?
+    private let networkSpeed: Double?
 
     /// - Parameter speed: Of Bluetooth, in bytes a second.
-    init(speed: Double? = nil) { self.speed = speed }
+    init(speed: Double? = nil, networkSpeed: Double? = nil) {
+        self.speed = speed
+        self.networkSpeed = networkSpeed
+    }
 
     nonisolated func finder(_ device: String, _ way: NearbyWay, _ link: NearbyLink) -> any NearbyFinder {
         Finder(room: self, device: device, way: way) { [weak link] in await link?.serve($0, as: $1, met: $2) }
@@ -58,6 +62,11 @@ actor Room {
 
     func written(_ way: NearbyWay) -> Int { pipes.filter { $0.way == way }.reduce(0) { $0 + $1.written } }
 
+    func written(_ a: String, _ b: String) -> Int {
+        guard let (left, right) = lines[Pair(a, b, .network)] else { return 0 }
+        return left.written + right.written
+    }
+
     fileprivate func follow(_ plan: FinderPlan, _ finder: Finder) {
         // By its random name: a device that was stopped may come after the next one with the same id.
         finders["\(finder.names.device) \(finder.way)"] = (finder, plan.isResting && finder.way == .network ? FinderPlan() : plan)
@@ -74,7 +83,7 @@ actor Room {
                     let key = next.key
                     let pair = Pair(me.device, other.device, me.way, isForCode: key == plan.scanned)
                     guard lines[pair] == nil else { continue }
-                    let ends = Pipe.pair(me.way, speed: me.way == .bluetooth ? speed : nil, room: me.way == .bluetooth ? 4096 : 64 * 1024)
+                    let ends = Pipe.pair(me.way, speed: me.way == .bluetooth ? speed : networkSpeed, room: me.way == .bluetooth ? 4096 : 64 * 1024)
                     lines[pair] = ends
                     pipes += [ends.0, ends.1]
                     calls.append("\(me.device) calls \(other.device) over \(me.way)")
@@ -132,7 +141,8 @@ final class Device: Sendable {
 
     init(
         _ name: String, _ number: UInt64, model: DeviceProfile.Model = .mac, ways: Set<NearbyWay> = [.network, .bluetooth], paired: VaultKey? = nil,
-        profile: CryptoProfile = .quick, secrets: SecretBox = SecretBox(), makeFinder: @escaping @Sendable (String, NearbyWay, NearbyLink) -> any NearbyFinder
+        profile: CryptoProfile = .quick, secrets: SecretBox = SecretBox(), lowPower: Bool = false,
+        makeFinder: @escaping @Sendable (String, NearbyWay, NearbyLink) -> any NearbyFinder
     ) throws {
         let log = Log()
         let replica = try Replica(path: ":memory:", device: number)
@@ -146,15 +156,15 @@ final class Device: Sendable {
         self.secrets = secrets
         link = NearbyLink(
             replica: replica, device: name, model: model, ways: ways, secrets: secrets, original: { await log.original($0) }, partials: partials,
-            profile: profile,
+            profile: profile, isLowPower: { lowPower },
             makeFinder: { makeFinder(name, $0, $1) }, receive: { await log.take($0) })
     }
 
     convenience init(
         _ name: String, _ number: UInt64, in room: Room, model: DeviceProfile.Model = .mac, ways: Set<NearbyWay> = [.network, .bluetooth],
-        paired: VaultKey? = nil, profile: CryptoProfile = .quick, secrets: SecretBox = SecretBox()
+        paired: VaultKey? = nil, profile: CryptoProfile = .quick, secrets: SecretBox = SecretBox(), lowPower: Bool = false
     ) throws {
-        try self.init(name, number, model: model, ways: ways, paired: paired, profile: profile, secrets: secrets) { room.finder($0, $1, $2) }
+        try self.init(name, number, model: model, ways: ways, paired: paired, profile: profile, secrets: secrets, lowPower: lowPower) { room.finder($0, $1, $2) }
     }
 
     func copy(_ texts: [String], at date: Date = Date()) async throws {
