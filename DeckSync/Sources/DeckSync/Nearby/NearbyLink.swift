@@ -37,6 +37,8 @@ public actor NearbyLink: RelayChannel {
         var isResting: Bool
         var asksForReceipts = false
         var reportsReceipts = false
+        var receipts: [UInt64: ContinuousClock.Instant] = [:]
+        var downloaded: [String: Replica.Blob] = [:]
         /// The newest secret that both devices have from this connection.
         var base: ChainSecret
         /// While fresh secrets are agreed on.
@@ -111,6 +113,7 @@ public actor NearbyLink: RelayChannel {
     /// Identities that were refused in this run of the app.
     private var refused: Set<IdentityFingerprint> = []
     private var cloudWorks = false
+    private var cloudNetwork: CloudOriginals.Network?
     private var connections: [ObjectIdentifier: NearbyConnection] = [:]
     private var strangers = 0
     private var others: [String: Other] = [:]
@@ -326,9 +329,21 @@ public actor NearbyLink: RelayChannel {
         await updateOtherWays()
     }
 
+    func setCloudNetwork(_ network: CloudOriginals.Network?) async {
+        guard cloudNetwork != network else { return }
+        cloudNetwork = network
+        for id in others.keys {
+            for way in NearbyWay.allCases { others[id]?.routes[way]?.receipts.removeAll() }
+            await requestReceipts(from: id)
+        }
+        await updateOtherWays()
+    }
+
+    private var prefersDirect: Bool { cloudNetwork != nil && cloudNetwork != .standard }
+
     private func updateOtherWays() async {
         for other in others.values {
-            for route in other.routes.values { await route.exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id) }
+            for route in other.routes.values { await route.exchange.setHasOtherWay(cloudWorks && !prefersDirect && route.key == cloudKey?.id) }
         }
     }
 
@@ -511,7 +526,7 @@ public actor NearbyLink: RelayChannel {
     private func stay(_ other: String, _ run: UInt64, _ route: Route) async {
         let (connection, exchange) = (route.connection, route.exchange)
         guard await enter(route, other, run) else { return await connection.close() }
-        await exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id)
+        await exchange.setHasOtherWay(cloudWorks && !prefersDirect && route.key == cloudKey?.id)
         await requestReceipts(from: other)
         await connection.setSource { await exchange.next() }
         await choose(other)
@@ -622,9 +637,16 @@ public actor NearbyLink: RelayChannel {
         case .requestReceipts(let wanted):
             guard others[id]?.routes[connection.way]?.connection === connection else { return }
             others[id]?.routes[connection.way]?.reportsReceipts = wanted
+            if !wanted { others[id]?.routes[connection.way]?.downloaded.removeAll() }
         case .stored(let versions):
             guard let route = others[id]?.routes[connection.way], route.connection === connection, route.asksForReceipts else { return }
             others[id]?.live.received(versions)
+            if cloudNetwork?.isMetered == true {
+                var receipts = route.receipts
+                if receipts.count + versions.count > 2 * LiveCopies.limit { receipts.removeAll(keepingCapacity: true) }
+                for version in versions where receipts[version] == nil { receipts[version] = .now }
+                others[id]?.routes[connection.way]?.receipts = receipts
+            }
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
@@ -861,10 +883,30 @@ public actor NearbyLink: RelayChannel {
     private func requestReceipts(from id: String) async {
         guard let other = others[id] else { return }
         for (way, route) in other.routes {
-            let wanted = way == .network && other.routes[.bluetooth] != nil
+            let wanted = cloudNetwork?.isMetered == true || (way == .network && other.routes[.bluetooth] != nil)
             guard wanted != route.asksForReceipts, others[id]?.routes[way]?.connection === route.connection else { continue }
             others[id]?.routes[way]?.asksForReceipts = wanted
             try? await route.connection.post(.requestReceipts(wanted), slot: "receipts")
+        }
+    }
+
+    func uploadDelay(now: ContinuousClock.Instant = .now) async -> UploadDelay? {
+        guard isRunning, !isResting, cloudNetwork?.isMetered == true, isCaughtUp, !others.isEmpty else { return nil }
+        let receipts = others.mapValues { $0.best?.receipts ?? [:] }
+        return try? await UploadDelay.forCopies(on: replica, local: device, receipts: receipts, now: now)
+    }
+
+    /// Called only after the app has installed a downloaded original.
+    public func originalStored(_ id: String) async {
+        let key = DocumentKey(.clip, id)
+        for (peer, other) in others {
+            for (way, route) in other.routes where route.downloaded[id] != nil {
+                guard let blob = others[peer]?.routes[way]?.downloaded.removeValue(forKey: id),
+                    let document = try? await replica.document(key), Replica.Blob(of: key, document) == blob,
+                    others[peer]?.routes[way]?.connection === route.connection
+                else { continue }
+                try? await route.connection.post(.stored([Replica.digest(key, document)]))
+            }
         }
     }
 
@@ -916,7 +958,8 @@ public actor NearbyLink: RelayChannel {
     /// continue over Bluetooth with the same device.
     ///
     /// - Parameter progress: How much of it is here, from 0 to 1.
-    /// - Parameter fromCloud: Fallback for originals. Above two MiB try it before Bluetooth while both apps are awake.
+    /// - Parameter fromCloud: Fallback for originals. On ordinary networks try it before
+    ///   Bluetooth above two MiB while both apps are awake.
     public func blob(
         _ id: String, progress: @escaping @Sendable (Double) -> Void = { _ in },
         fromCloud: (@Sendable () async throws -> URL?)? = nil
@@ -934,7 +977,7 @@ public actor NearbyLink: RelayChannel {
             try Task.checkCancellation()
             guard size <= Exchange.Limits.of(way).blob else { continue }
             // A resting phone can close an idle connection before iCloud answers (OriginalPaths.tla).
-            if way == .bluetooth, size > 2 * 1024 * 1024, let fetch = cloud, !isResting, others[other]?.routes[way]?.isResting == false {
+            if way == .bluetooth, size > 2 * 1024 * 1024, let fetch = cloud, !prefersDirect, !isResting, others[other]?.routes[way]?.isResting == false {
                 cloud = nil
                 if let file = try? await fetch() { return file }
                 try Task.checkCancellation()
@@ -951,6 +994,10 @@ public actor NearbyLink: RelayChannel {
                 for: blob, size: size, digest: layout.digest, into: file, progress: { progress(Double($0) / Double(size)) }
             ) {
                 partials.complete(file, of: blob)
+                if layout.digest != nil, let current = others[other]?.routes[way], current.connection === route.connection, current.reportsReceipts {
+                    if current.downloaded.count >= LiveCopies.limit { others[other]?.routes[way]?.downloaded.removeAll() }
+                    others[other]?.routes[way]?.downloaded[id] = blob
+                }
                 return file
             }
             try Task.checkCancellation()

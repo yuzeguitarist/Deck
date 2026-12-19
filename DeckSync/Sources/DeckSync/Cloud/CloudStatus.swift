@@ -7,9 +7,9 @@ public enum CloudStatus: Sendable, Equatable {
     case off
     case starting
     case upToDate(Date)
-    /// So many documents, and so many bytes of originals that iCloud does not have yet and that go now. The `waiting`
-    /// bytes are of large originals that wait for a network that does not save data: see
-    /// `CloudLink.setLargeDataAllowed(_:)`.
+    /// Nearby devices have these copies. They are still queued for iCloud.
+    case queued(Int)
+    /// Documents and bytes of originals still to upload. Originals over 100 MB wait in Low Data Mode.
     case sending(Int, bytes: Int = 0, waiting: Int = 0)
     /// The key of iCloud was replaced, and so many documents and originals are still to be sealed with the
     /// new one. Everything works meanwhile.

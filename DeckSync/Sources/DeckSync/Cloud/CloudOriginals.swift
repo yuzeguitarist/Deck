@@ -27,6 +27,8 @@ actor CloudOriginals {
     enum Network: Sendable {
         case offline, constrained, expensive, standard
 
+        var isMetered: Bool { self == .expensive || self == .constrained }
+
         init(online: Bool, constrained: Bool, expensive: Bool) {
             if !online { self = .offline }
             else if constrained { self = .constrained }
@@ -57,17 +59,12 @@ actor CloudOriginals {
 
     private var refusals = Refusals()
     private var wants = false
-    /// Whether parts of large originals may be sent now: not in Low Data Mode.
-    private var isLargeDataAllowed = true
     private var moving: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
     private var checking: Task<Void, Never>?
     private var network: Network?
     private var batchRejected = false
-    private var policy: Network {
-        guard let network, network != .offline else { return .offline }
-        return isLargeDataAllowed ? network : .constrained
-    }
+    private var policy: Network { network ?? .offline }
     /// Grows when the link stops, so that what was begun before does not count.
     private var generation = 0
     /// File stamps already verified against their clip's digest, so multi-part uploads hash each file once.
@@ -190,13 +187,6 @@ actor CloudOriginals {
 
     func setNetwork(_ network: Network) {
         self.network = network
-    }
-
-    /// Whether parts of originals over 100 MB may be sent. The link counts again what goes now.
-    func setLargeDataAllowed(_ isAllowed: Bool) async {
-        guard isAllowed != isLargeDataAllowed else { return }
-        isLargeDataAllowed = isAllowed
-        await report(isAllowed ? .wantsToMove : .progress(hasNoRoom: refusals.hasNoRoom))
     }
 
     func progress() async throws -> (count: Int, moving: Int, waiting: Int) {

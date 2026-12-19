@@ -330,7 +330,6 @@ struct CloudOriginalsTests {
         #expect(await place.store.names == [names[0]])
         #expect(await place.store.requests == [1, 1])
         await place.originals.setNetwork(.constrained)
-        await place.originals.setLargeDataAllowed(true)
         await place.store.failSaves([])
         await place.originals.retry()
         await place.originals.moveAll()
@@ -531,23 +530,21 @@ struct CloudOriginalsTests {
     }
 
     /// In Low Data Mode a large original waits and a small one goes. Its bytes are counted as waiting, not as going.
-    /// When it ends, the link is asked to send again.
+    /// Changing back to an ordinary path makes the rest eligible.
     @Test func largeOriginalsWaitWhileTheNetworkIsConstrained() async throws {
         let (large, small) = (Self.bytes(5000, seed: 5), Self.bytes(1000, seed: 6))
         let place = try await Place(holds: ["large": large, "small": small], largeData: 2000)
         try await place.copy("large", size: 5000, at: Date(timeIntervalSinceNow: -1))
         try await place.copy("small", size: 1000)
         #expect(try await place.originals.progress() == (count: 2, moving: 6000, waiting: 0))
-        await place.originals.setLargeDataAllowed(false)
-        #expect(await place.events.steps == 1)
+        await place.originals.setNetwork(.constrained)
         #expect(try await place.originals.progress() == (count: 2, moving: 1000, waiting: 5000))
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().map(\.blob.id) == ["large"])
         #expect(try await place.originals.progress() == (count: 1, moving: 0, waiting: 5000))
         #expect(await place.events.wishes == 0)
 
-        await place.originals.setLargeDataAllowed(true)
-        #expect(await place.events.wishes == 1)
+        await place.originals.setNetwork(.standard)
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(try await place.download("large") == large)

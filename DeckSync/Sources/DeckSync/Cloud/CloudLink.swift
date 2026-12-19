@@ -56,6 +56,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
     private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
+    private var changedWhileChecking = false
+    private var queued: (delay: UploadDelay, timer: Task<Void, Never>)?
     private var lateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
@@ -286,7 +288,9 @@ public actor CloudLink: CKSyncEngineDelegate {
                 guard next != previous else { continue }
                 network = next
                 await originals.setNetwork(next)
+                await near?.setCloudNetwork(next)
                 guard !Task.isCancelled else { return }
+                flushQueued()
                 if next == .offline {
                     pullTask?.cancel()
                     pullTask = nil
@@ -308,6 +312,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func close(_ next: CloudStatus = .off) async {
+        clearDelay()
         for task in [pushTask, lateTask, retryTask, networkTask, pullTask, tidyTask, resealTask] { task?.cancel() }
         pullTask = nil
         (pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil)
@@ -316,6 +321,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         trust.doubt()
         network = nil
         (remainingOriginals, blobBytes) = (0, nil)
+        await near?.setCloudNetwork(nil)
         await pullQueue.cancelAll()
         await originals.stop()
         (movingCount, needsZone) = (nil, false)
@@ -359,8 +365,13 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Gives the keys of iCloud to the link for nearby devices, now and whenever they change. In the mode
     /// `pairedOnly` the link also brings the key to devices that it knows, and takes it from them.
     public func share(with near: NearbyLink?) async {
-        if near !== self.near { await self.near?.setVault(NearbyVault()) }
+        if near !== self.near {
+            flushQueued()
+            await self.near?.setCloudNetwork(nil)
+            await self.near?.setVault(NearbyVault())
+        }
         self.near = near
+        await near?.setCloudNetwork(network)
         await shareKeys()
     }
 
@@ -506,14 +517,30 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Call after the person changed something. Changes that follow within a moment go
     /// together.
     public func push(after delay: Duration = .milliseconds(120)) {
-        guard let engine, pushTask == nil else { return }
+        guard let engine else { return }
+        if delay == .zero {
+            pushTask?.cancel()
+            clearDelay()
+        } else if pushTask != nil {
+            changedWhileChecking = true
+            return
+        }
         if !isVerified { Task { await verify() } }
         pushTask = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
+            changedWhileChecking = false
+            let window = delay > .zero && mayDelay ? await near?.uploadDelay() : nil
+            guard !Task.isCancelled, self.engine === engine else { return }
             pushTask = nil
+            if let window, mayDelay, !changedWhileChecking, window.until > .now {
+                schedule(window)
+                return
+            }
+            clearDelay()
             do {
                 try await queueUnsent()
+                guard self.engine === engine, network != .offline else { return }
                 if isVerified, !engine.state.pendingRecordZoneChanges.isEmpty {
                     showProgress()
                     try await engine.sendDetached()
@@ -524,6 +551,41 @@ public actor CloudLink: CKSyncEngineDelegate {
                 fail(error)
             }
         }
+    }
+
+    private var mayDelay: Bool {
+        guard network?.isMetered == true, isVerified, movingCount == nil, resealTask == nil,
+            engine?.state.pendingRecordZoneChanges.isEmpty == true else { return false }
+        switch status {
+        case .upToDate, .queued: return true
+        default: return false
+        }
+    }
+
+    private func schedule(_ window: UploadDelay) {
+        let until = min(queued?.delay.until ?? window.until, window.until)
+        if queued?.delay.until == until {
+            queued?.delay = UploadDelay(count: window.count, until: until)
+        } else {
+            clearDelay()
+            let timer = Task { [weak self] in
+                do { try await Task.sleep(until: until) } catch { return }
+                await self?.flushQueued()
+            }
+            queued = (window, timer)
+        }
+        showProgress()
+    }
+
+    private func clearDelay() {
+        queued?.timer.cancel()
+        queued = nil
+    }
+
+    /// A peer joined, left, or changed routes. The previous receipts no longer describe the set.
+    public func flushQueued() {
+        changedWhileChecking = true
+        if queued != nil { push(after: .zero) }
     }
 
     /// Tries again what iCloud refused. Call it when the person comes back: they may have made room.
@@ -545,20 +607,21 @@ public actor CloudLink: CKSyncEngineDelegate {
         let left = resealTask == nil ? engine.state.pendingRecordZoneChanges.count : 0
         status = Self.status(
             documents: left, bytes: blobBytes, resealing: movingCount, documentsHaveNoRoom: refusals.hasNoRoom,
-            originalsHaveNoRoom: originalsHaveNoRoom, previous: status)
+            originalsHaveNoRoom: originalsHaveNoRoom, queued: queued?.delay.count ?? 0, previous: status)
     }
 
     /// What is left, in the terms of the settings. Originals that iCloud has no room for wait, and do not hold up the
     /// documents: they get a problem of their own.
     static func status(
         documents: Int, bytes: (moving: Int, waiting: Int)?, resealing: Int?, documentsHaveNoRoom: Bool,
-        originalsHaveNoRoom: Bool, previous: CloudStatus = .starting, now: Date = Date()
+        originalsHaveNoRoom: Bool, queued: Int = 0, previous: CloudStatus = .starting, now: Date = Date()
     ) -> CloudStatus {
         // A retry can outlive the account, and upkeep can finish before the first count.
         guard previous.allowsKey, let bytes else { return previous }
         if documentsHaveNoRoom { return .problem(.storageFull) }
         if originalsHaveNoRoom { return .problem(.waitingForRoom) }
         if let resealing, resealing > 0 { return .resealing(resealing) }
+        if queued > 0, documents == 0 { return .queued(queued) }
         guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else { return .upToDate(now) }
         return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
@@ -768,6 +831,8 @@ public actor CloudLink: CKSyncEngineDelegate {
         let free = Self.queueLength - engine.state.pendingRecordZoneChanges.count
         guard free > 0 else { return }
         let names = try await replica.unsentNames(urgency, limit: free + refusals.count).filter { !refusals.holdsBack($0) }
+        guard self.engine === engine else { return }
+        clearDelay()
         engine.state.add(pendingRecordZoneChanges: names.prefix(free).map { .saveRecord(recordID($0)) })
     }
 
@@ -869,11 +934,6 @@ public actor CloudLink: CKSyncEngineDelegate {
     public func moveOriginals() async {
         guard trust.sealer != nil else { return }
         await originals.moveAll()
-    }
-
-    /// Whether parts of originals over 100 MB may be sent. Not in Low Data Mode, so they wait for another network.
-    public func setLargeDataAllowed(_ isAllowed: Bool) async {
-        await originals.setLargeDataAllowed(isAllowed)
     }
 
     /// Tells iCloud sync that the original of clip `id` is now on this device so a deferred upload can resume.

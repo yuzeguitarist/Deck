@@ -87962,6 +87962,54 @@
           }
         }
       }
+    },
+    "附近设备已收到这些条目。为节省流量，稍后将上传到 iCloud。" : {
+      "extractionState" : "manual",
+      "comment" : "iCloud upload queued briefly after direct delivery",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附近设备已收到这些条目。为节省流量，稍后将上传到 iCloud。"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geräte in der Nähe haben diese Einträge erhalten. Um Daten zu sparen, lädt Deck sie in Kürze in iCloud hoch."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nearby devices have these items. Deck will upload them to iCloud shortly to save data."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les appareils à proximité ont reçu ces éléments. Pour économiser les données, Deck les enverra sur iCloud dans un instant."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "近くのデバイスに項目が届きました。データ通信量を抑えるため、まもなくまとめてiCloudにアップロードします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주변 기기에서 항목을 받았습니다. 데이터 사용량을 줄이기 위해 잠시 후 iCloud에 업로드합니다."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "附近裝置已收到這些項目。為節省流量，稍後將上傳到 iCloud。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

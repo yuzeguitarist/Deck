@@ -423,6 +423,27 @@ struct NearbyLinkTests {
         await stop(mac, phone)
     }
 
+    @Test(arguments: [CloudOriginals.Network.constrained, .expensive, .offline])
+    func aMeteredOrBrokenCloudDoesNotPreemptBluetooth(_ path: CloudOriginals.Network) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
+        defer { try? FileManager.default.removeItem(at: mac.partials) }
+        let data = Data(repeating: 5, count: 2 * 1024 * 1024 + 1)
+        try await picture(data, on: phone)
+        await mac.link.setCloudNetwork(path)
+        try await start(mac, phone)
+        try #require(try await eventually { try await mac.replica.blob(of: "picture") != nil })
+        let fallback = mac.partials.appending(path: "cloud")
+        let file = try #require(try await mac.link.blob("picture", fromCloud: { fallback }))
+        #expect(file != fallback)
+        if file != fallback { #expect(try Data(contentsOf: file) == data) }
+        await phone.link.stop()
+        try #require(try await eventually { await mac.link.peers.isEmpty })
+        #expect(try await mac.link.blob("picture", fromCloud: { fallback }) == fallback)
+        await mac.link.stop()
+    }
+
     @Test(arguments: [false, true]) func aPictureSavedByTheKeyboardFitsOnBluetooth(restingPeer: Bool) async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)

@@ -63,7 +63,7 @@ final class CloudSyncService {
         switch status {
         case .sending: return !status.isWaitingForNetwork
         case .resealing: return true
-        case .off, .starting, .upToDate, .problem: return false
+        case .off, .starting, .upToDate, .queued, .problem: return false
         }
     }
 
@@ -224,7 +224,10 @@ final class CloudSyncService {
             let history = HistoryLink(
                 replica: replica, identity: identity, device: device, remoteBlobs: RemoteBlobSource(nearby: links.nearby, cloud: cloud),
                 devicesChanged: { Task { @MainActor in await CloudSyncService.shared.loadDevices() } },
-                originalReceived: { id in await cloud?.originalAvailable(id) })
+                originalReceived: { id in
+                    await links.nearby?.originalStored(id)
+                    await cloud?.originalAvailable(id)
+                })
             let listener = Task(priority: .utility) {
                 for await changes in commits {
                     // Whoever made the change, a third device may hear it only from here.
@@ -436,6 +439,7 @@ final class CloudSyncService {
                 Task(priority: .utility) { await history.sourceChanged() }
             }
             if peers != nearbyDevices {
+                if let cloud = connection?.cloud { Task { await cloud.flushQueued() } }
                 let bluetooth = peers.values.count { $0 == .bluetooth }
                 Task { await log.info("Nearby devices: \(peers.count) connected, \(bluetooth) of them over Bluetooth") }
             }
@@ -633,6 +637,7 @@ private extension CloudLink {
 
 extension CloudStatus {
     nonisolated var isWaitingForNetwork: Bool {
+        if case .queued = self { return true }
         guard case .sending(0, bytes: 0, waiting: let waiting) = self else { return false }
         return waiting > 0
     }
@@ -640,7 +645,7 @@ extension CloudStatus {
     /// Whether iCloud brings documents right now.
     fileprivate nonisolated var isWorking: Bool {
         switch self {
-        case .sending, .resealing, .upToDate: true
+        case .sending, .queued, .resealing, .upToDate: true
         case .off, .starting, .problem: false
         }
     }

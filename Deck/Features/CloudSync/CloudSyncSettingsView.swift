@@ -213,7 +213,7 @@ extension CloudStatus {
     /// Whether this Mac has the key and knows what is in iCloud.
     fileprivate var isOpen: Bool {
         switch self {
-        case .sending, .upToDate: true
+        case .sending, .queued, .upToDate: true
         case .off, .starting, .resealing, .problem: false
         }
     }
@@ -224,7 +224,7 @@ extension CloudStatus {
         switch self {
         case .off: .off
         case .starting, .resealing: .working
-        case .sending: isWaitingForNetwork ? .off : .working
+        case .sending, .queued: isWaitingForNetwork ? .off : .working
         case .upToDate: .on
         case .problem: .warning
         }
@@ -234,7 +234,7 @@ extension CloudStatus {
         switch self {
         case .off: NSLocalizedString("已关闭", comment: "iCloud sync status: off")
         case .starting: NSLocalizedString("正在连接…", comment: "Connecting...")
-        case .sending:
+        case .sending, .queued:
             isWaitingForNetwork
                 ? NSLocalizedString("等待上传", comment: "iCloud sync status: upload deferred")
                 : NSLocalizedString("正在上传…", comment: "iCloud sync status: uploading")
@@ -258,6 +258,9 @@ extension CloudStatus {
     }
 
     func uploadDetails(originals: Int) -> String? {
+        if case .queued = self {
+            return NSLocalizedString("附近设备已收到这些条目。为节省流量，稍后将上传到 iCloud。", comment: "iCloud upload queued briefly after direct delivery")
+        }
         guard case .sending(let documents, let bytes, let waiting) = self else { return nil }
         var details: [String] = []
         if documents > 0 {
