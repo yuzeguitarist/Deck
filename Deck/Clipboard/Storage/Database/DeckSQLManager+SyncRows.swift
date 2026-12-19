@@ -62,7 +62,7 @@ extension DeckSQLManager {
             let isEncrypted = try row.get(Col.isEncrypted)
             let path = try row.get(Col.appPath)
             var source: SyncSource?
-            if (path.isEmpty || path == Bundle.main.bundlePath), try !row.get(Col.receivedFromLan) {
+            if (path.isEmpty || SyncSource.isDevicePath(path)), try !row.get(Col.receivedFromLan) {
                 let name = try openForSync(row.get(Col.appName), isEncrypted: isEncrypted, key: key)
                 let current = SyncSource(name: name, path: path)
                 if current.canReplace { source = current }

@@ -264,7 +264,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
             previewData: decoded.previewData,
             hasStoredPreviewData: fields.previewLength > 0,
             timestamp: timestamp,
-            appPath: fields.appPath,
+            appPath: SyncSource(name: decoded.appName, path: fields.appPath).displayPath,
             appName: decoded.appName,
             customTitle: decoded.customTitle,
             sourceAnchor: SourceAnchor.fromJSON(decoded.sourceAnchor),

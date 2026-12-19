@@ -131,7 +131,7 @@ extension Clip {
             }
             if let path { return SyncSource(name: FileManager.default.displayName(atPath: path), path: path) }
         }
-        return device.map { SyncSource(name: $0.rawValue, path: Bundle.main.bundlePath) }
+        return device.map { SyncSource(name: $0.rawValue, path: SyncSource.devicePath) }
     }
 
     /// The clip as the history keeps it.

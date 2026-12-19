@@ -3,13 +3,34 @@
 #if DEBUG
 import AppKit
 import DeckSync
+import SQLite
 
 extension CloudSyncCheck {
     func lateDeviceSource(old: String, shared: String, text: String) async throws {
         try await expect(store.items.first { $0.uniqueId == old }?.appName == "", "a clip was attributed to iOS before its device was known")
+        store.prepareInitialData()
+        await store.preparedTask?.value
+        try await expect(store.preparedSnapshot?.items.first { $0.uniqueId == old }?.appName == "", "the old snapshot was not prepared")
+        guard let live = store.items.first(where: { $0.uniqueId == old }), let rowID = live.id else { throw Failure(description: "missing old clip") }
+        let tag = live.tagId
+        live.customTitle = "Editing"
+        live.updateTag(42)
+        live.updateTimestamp(to: live.timestamp + 1)
         try await phone.edit { try $0.write(DeviceProfile(id: "phone", name: "iPhone", model: .phone, seen: Date())) }
         try await settle()
         let received = store.items.first { $0.uniqueId == old }
+        try await expect(received?.customTitle == "Editing" && received?.tagId == 42 && received?.timestamp == live.timestamp,
+                         "repair discarded live edits")
+        received?.customTitle = nil
+        received?.updateTag(tag)
+        received?.updateTimestamp(to: now - 45)
+        await store.preparedTask?.value
+        try await expect(store.preparedSnapshot?.items.first { $0.uniqueId == old }?.appName == "Deck iOS", "a prepared snapshot kept the old source")
+        store.prepareInitialData()
+        let generation = store.preparedGeneration
+        await store.refreshSyncedSources([rowID])
+        try await expect(store.preparedGeneration != generation, "a pending snapshot survived source repair")
+        store.cancelPreparedSnapshot()
         try await expect(received?.appName == "Deck iOS", "a phone clip without a source app shows an unknown source")
         try await expect(received?.sourceIconFilePath == Bundle.main.bundlePath, "a phone clip lacks the Deck icon")
         if let received, let path = received.sourceIconFilePath {
@@ -48,6 +69,18 @@ extension CloudSyncCheck {
             try await phoneCopies(examples[2], age: 15)
             try await settle()
             try await cloud.exchange(with: replica)
+            let moved = ids[2]
+            try await database.syncWork { db in
+                try db.transaction(.immediate) {
+                    try DeckSQLManager.keepingToThisMac(db) {
+                        _ = try db.run("UPDATE ClipboardHistory SET app_path = '/Previous/Deck.app' WHERE unique_id = ?", moved)
+                    }
+                }
+            }
+            let previous = SyncSource(name: "Deck iOS", path: "/Previous/Deck.app")
+            try await expect(previous.isDeviceLabel && previous.canReplace && previous.displayPath == Bundle.main.bundlePath,
+                             "moving Deck turned a device label into a real app")
+            try await expect(!SyncSource(name: "Deck iOS", path: "/Applications/Other.app").canReplace, "an app name alone matched a device")
         }
         try await replica.edit { [now] editor in
             try editor.write(DeviceProfile(id: "other", name: "Desktop", model: .mac, seen: Date()))
@@ -67,7 +100,7 @@ extension CloudSyncCheck {
         for (index, expected) in ["Deck macOS", "Deck iPadOS", "Safari"].enumerated() {
             let record = records.first { $0.uniqueId == ids[index] }
             try await expect(record?.appName == expected, "wrong source for \(examples[index])")
-            let path = index == 2 ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")?.path : Bundle.main.bundlePath
+            let path = index == 2 ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari")?.path : SyncSource.devicePath
             try await expect(record?.appPath == path, "wrong icon for \(examples[index])")
         }
         try await replica.edit { editor in

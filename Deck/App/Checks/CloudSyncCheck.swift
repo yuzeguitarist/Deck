@@ -699,7 +699,7 @@ final class CloudSyncCheck {
         try await eventually("the phone has everything") { try await other.documents(.clip).filter(\.1.isAlive).count == expected }
         try await expect(try await historyTexts().contains("only on the phone"), "a clip of the phone did not arrive")
         let sources = try await database.historyRecords([textID, pictureID])
-        try await expect(sources.count == 2 && sources.allSatisfy { $0.appName == "Deck iOS" && $0.appPath == Bundle.main.bundlePath },
+        try await expect(sources.count == 2 && sources.allSatisfy { $0.appName == "Deck iOS" && $0.appPath == SyncSource.devicePath },
                          "the nearby text or picture lacks its Deck iOS source")
         try await eventually("both are in the list of devices") { service.devices.map(\.id) == [service.thisDevice, "phone"] }
 

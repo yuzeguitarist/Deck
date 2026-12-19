@@ -5,8 +5,22 @@ import Foundation
 extension DeckDataStore {
     /// The source fields are immutable. Replace only the rows already on screen or cached.
     func refreshSyncedSources(_ ids: [Int64]) async {
-        let cached = Set((items + recentItemsCache + searchResultsCache + presentationLiveInserts).compactMap(\.id))
-        replaceSources(await fetchItems(ids: ids.filter(cached.contains)))
+        guard !ids.isEmpty else { return }
+        if preparedSnapshot != nil || (preparedTask != nil && !preparedCommittedDuringPresentation) {
+            retryPreparedPresentation()
+        }
+        let cached = Dictionary((items + recentItemsCache + searchResultsCache + presentationLiveInserts).compactMap { item in
+            item.id.map { ($0, item) }
+        }) { first, _ in first }
+        let saved = await fetchItems(ids: ids.filter { cached[$0] != nil })
+        // This repair changes only the source. Keep edits made while the database read was in flight.
+        for new in saved {
+            guard let id = new.id, let live = cached[id], live.uniqueId == new.uniqueId else { continue }
+            new.customTitle = live.customTitle
+            new.updateTag(live.tagId)
+            new.updateTimestamp(to: live.timestamp)
+        }
+        replaceSources(saved)
     }
 
     private func replaceSources(_ saved: [ClipboardItem]) {

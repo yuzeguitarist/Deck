@@ -41,7 +41,14 @@ nonisolated struct SyncSource: Sendable, Equatable {
     let name: String
     let path: String
 
-    var isDeviceLabel: Bool { Device(rawValue: name) != nil && path == Bundle.main.bundlePath }
+    /// Keep a stable marker on disk. Earlier builds stored the location of Deck.app.
+    static let devicePath = "deck-sync://device"
+    static func isDevicePath(_ path: String) -> Bool {
+        path == devicePath || path.hasSuffix("/Deck.app") || path == Bundle.main.bundlePath
+    }
+
+    var isDeviceLabel: Bool { Device(rawValue: name) != nil && Self.isDevicePath(path) }
+    var displayPath: String { isDeviceLabel ? Bundle.main.bundlePath : path }
     var canReplace: Bool { (name.isEmpty && path.isEmpty) || isDeviceLabel }
 }
 
