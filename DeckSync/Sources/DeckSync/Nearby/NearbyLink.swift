@@ -634,7 +634,12 @@ public actor NearbyLink: RelayChannel {
             if isCurrent() { others[id]?.isComplete = false }
             let reporting = others[id]?.routes[connection.way]?.reportsReceipts == true
             let result = try await exchange.receive(documents, place: place, reporting: reporting)
-            if let accepted = result.accepted, isCurrent() { others[id]?.isComplete = accepted.upTo == accepted.last }
+            if let accepted = result.accepted, isCurrent() {
+                others[id]?.isComplete = accepted.upTo == accepted.last
+                if isResting, accepted.upTo == accepted.last, ways.contains(.bluetooth) {
+                    try? await connection.post(.caughtUp(accepted), slot: "caughtUp")
+                }
+            }
             if !result.stored.isEmpty { try? await connection.post(.stored(result.stored)) }
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
             if result.changed { await push() }
@@ -654,6 +659,12 @@ public actor NearbyLink: RelayChannel {
                 for version in versions where receipts[version] == nil { receipts[version] = .now }
                 others[id]?.routes[connection.way]?.receipts = receipts
             }
+        case .caughtUp(let place):
+            let before = ContinuousClock.now
+            guard try await replica.place(upTo: place.upTo) == place,
+                others[id]?.routes[connection.way]?.connection === connection
+            else { return }
+            await finders[.bluetooth]?.caughtUp(id, before: before)
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
@@ -884,7 +895,7 @@ public actor NearbyLink: RelayChannel {
             }
             await other.best?.exchange.changed()
         }
-        await ring()
+        await ring(forChanges: true)
     }
 
     private func requestReceipts(from id: String) async {
@@ -954,13 +965,13 @@ public actor NearbyLink: RelayChannel {
         // The last hello can still say "in front" when the phone has already gone to sleep.
         // An explicit check rings once even then. Ordinary pushes still leave awake devices alone.
         guard isRunning else { return }
-        await finders[.bluetooth]?.ring(except: [])
+        await finders[.bluetooth]?.ring(except: [], forChanges: false)
     }
 
     /// Wakes devices that are asleep.
-    private func ring() async {
+    private func ring(forChanges: Bool) async {
         let awake = others.filter { $0.value.routes.values.contains { !$0.isResting } }
-        await finders[.bluetooth]?.ring(except: Set(awake.keys))
+        await finders[.bluetooth]?.ring(except: Set(awake.keys), forChanges: forChanges)
     }
 
     /// The whole data of a clip from a device that is connected, in a file of the folder `partials`, or nil when none
@@ -1071,7 +1082,7 @@ public actor NearbyLink: RelayChannel {
             return arrived
         }
         guard !arrived else { return }
-        if !message.to.isEmpty { await ring() }
+        if !message.to.isEmpty { await ring(forChanges: false) }
         throw ChannelError.closed
     }
 

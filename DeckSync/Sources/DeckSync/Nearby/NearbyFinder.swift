@@ -8,14 +8,17 @@ protocol NearbyFinder: Sendable {
     func follow(_ plan: FinderPlan) async
 
     /// There is something for devices that are not among the connected ones, or that may be asleep.
-    func ring(except awake: Set<String>) async
+    func ring(except awake: Set<String>, forChanges: Bool) async
+
+    func caughtUp(_ device: String, before: ContinuousClock.Instant) async
 
     /// The authenticated channel to this device ended, before the app hears that it has gone.
     func closed(_ device: String) async
 }
 
 extension NearbyFinder {
-    func ring(except awake: Set<String>) async {}
+    func ring(except awake: Set<String>, forChanges: Bool) async {}
+    func caughtUp(_ device: String, before: ContinuousClock.Instant) async {}
     func closed(_ device: String) async {}
 }
 

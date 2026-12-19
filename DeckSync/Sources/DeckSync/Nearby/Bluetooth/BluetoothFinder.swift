@@ -101,7 +101,13 @@ actor BluetoothFinder: NearbyFinder {
     /// Who the devices are that have called.
     private var callers: [UUID: String] = [:]
     private var lastRings: [UUID: ContinuousClock.Instant] = [:]
-    private var ringing: [UUID: ContinuousClock.Instant] = [:]
+    private struct PendingRing {
+        /// Nil for a manual check or a relay message, which no copy can answer.
+        var changed: ContinuousClock.Instant?
+        let task: Task<Void, Never>
+    }
+
+    private var ringing: [UUID: PendingRing] = [:]
     private var called = 0
     private var events: Task<Void, Never>?
     private var search: Task<Void, Never>?
@@ -174,6 +180,7 @@ actor BluetoothFinder: NearbyFinder {
         (events, search, turns, renewal) = (nil, nil, nil, nil)
         radio.stop()
         (isStarted, isScanning, power) = (false, false, nil)
+        for ring in ringing.values { ring.task.cancel() }
         (contacts, listeners, callers, lastRings, ringing) = ([:], [], [:], [:], [:])
         (avoided, timers, linkedWithoutDeck) = ([:], [:], [])
         await tell()
@@ -295,6 +302,7 @@ actor BluetoothFinder: NearbyFinder {
             } else {
                 timers.values.forEach { $0.cancel() }
                 (contacts, listeners, isScanning, avoided, timers, linkedWithoutDeck) = ([:], [], false, [:], [:], [])
+                for ring in ringing.values { ring.task.cancel() }
                 (callers, lastRings, ringing) = ([:], [:], [:])
             }
         case .restored(let ids): for id in ids where contacts[id] == nil { connect(id) }
@@ -349,7 +357,7 @@ actor BluetoothFinder: NearbyFinder {
             } else {
                 listeners.remove(id)
                 lastRings[id] = nil
-                ringing[id] = nil
+                ringing.removeValue(forKey: id)?.task.cancel()
             }
         }
         await tell()
@@ -516,8 +524,14 @@ actor BluetoothFinder: NearbyFinder {
         }
     }
 
-    func ring(except awake: Set<String>) async {
-        for id in listeners where callers[id].map({ !awake.contains($0) }) ?? true { ring(id) }
+    func ring(except awake: Set<String>, forChanges: Bool) async {
+        for id in listeners where callers[id].map({ !awake.contains($0) }) ?? true { ring(id, forChanges: forChanges) }
+    }
+
+    func caughtUp(_ device: String, before: ContinuousClock.Instant) async {
+        for (id, caller) in callers where caller == device {
+            if let changed = ringing[id]?.changed, changed <= before { ringing.removeValue(forKey: id)?.task.cancel() }
+        }
     }
 
     func closed(_ device: String) async {
@@ -527,21 +541,25 @@ actor BluetoothFinder: NearbyFinder {
     }
 
     /// A few changes usually come together. The first rings at once, the others once after the silence.
-    private func ring(_ id: UUID) {
+    private func ring(_ id: UUID, forChanges: Bool) {
         guard let last = lastRings[id], last + timing.silence > .now else {
-            ringing[id] = nil
+            ringing.removeValue(forKey: id)?.task.cancel()
             lastRings[id] = .now
             return radio.ring(id)
         }
-        guard ringing[id] == nil else { return }
-        ringing[id] = last
-        Task {
+        let changed: ContinuousClock.Instant? = forChanges ? .now : nil
+        if ringing[id] != nil {
+            if ringing[id]?.changed != nil { ringing[id]?.changed = changed }
+            return
+        }
+        let task = Task {
             try? await Task.sleep(until: last + timing.silence)
-            guard ringing[id] == last, listeners.contains(id) else { return }
+            guard !Task.isCancelled, listeners.contains(id) else { return }
             ringing[id] = nil
             lastRings[id] = .now
             radio.ring(id)
         }
+        ringing[id] = PendingRing(changed: changed, task: task)
     }
 
     // MARK: State

@@ -22,6 +22,8 @@ enum NearbyMessage: Sendable {
     case requestReceipts(Bool)
     /// Versions committed by this peer. Never a checkpoint or an iCloud acknowledgement.
     case stored([UInt64])
+    /// A resting app has committed a whole prefix. Only cancels redundant wakeups.
+    case caughtUp(Replica.Place)
     case relay(number: UInt64, RelayMessage)
     case received(number: UInt64)
     /// A nonempty half-open range within this copy of the original.
@@ -60,7 +62,7 @@ enum NearbyMessage: Sendable {
     /// Parts of originals are mostly compressed already. Receipt digests do not compress.
     var isCompressible: Bool {
         switch self {
-        case .blob, .stored: false
+        case .blob, .stored, .caughtUp: false
         default: true
         }
     }
@@ -174,6 +176,10 @@ enum NearbyMessage: Sendable {
             writer.byte(24)
             writer.byte(UInt8(versions.count))
             for version in versions { writer.uint64(version) }
+        case .caughtUp(let place):
+            guard place.last == place.upTo else { throw WireError.malformed }
+            writer.byte(25)
+            place.write(to: &writer)
         case .refusal: writer.byte(13)
         case .thanks: writer.byte(14)
         }
@@ -247,6 +253,10 @@ enum NearbyMessage: Sendable {
             guard (1...LiveCopies.limit).contains(count) else { throw WireError.malformed }
             self = .stored(try (0..<count).map { _ in try reader.uint64() })
             guard reader.isAtEnd else { throw WireError.malformed }
+        case 25:
+            let place = try Replica.Place(from: &reader)
+            guard place.upTo == place.last, reader.isAtEnd else { throw WireError.malformed }
+            self = .caughtUp(place)
         case 13: self = .refusal
         case 14: self = .thanks
         case 15: self = .dropBlob(number: try reader.varint())

@@ -337,6 +337,9 @@ struct NearbyTests {
             #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
         }
         #expect(throws: WireError.self) { _ = try NearbyMessage.stored(Array(repeating: 0, count: LiveCopies.limit + 1)).encoded() }
+        let incomplete = Replica.Place(run: 1, last: 2, upTo: 1)
+        #expect(throws: WireError.self) { _ = try NearbyMessage.caughtUp(incomplete).encoded() }
+        #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data([25]) + incomplete.encoded) }
     }
 
     @Test func messagesSurviveTheirBytes() throws {
@@ -349,6 +352,7 @@ struct NearbyTests {
             .hello(device: "mac", run: 7, isResting: true), .seen(number: 3, place: place), .seen(number: 4, place: nil), .offer(number: 1, [1, .max]),
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
             .requestReceipts(true), .requestReceipts(false), .stored([1, .max]),
+            .caughtUp(Replica.Place(run: .max, last: 10, upTo: 10)),
             .received(number: 9),
             .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 0..<124),
             .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 1_999_999_999..<2_000_000_000), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),

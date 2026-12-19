@@ -273,9 +273,12 @@ struct BluetoothTests {
 
     /// A phone in the background has no channel open. It is woken by the doorbell, takes what there is and
     /// closes the channel again.
-    @Test func theDoorbellWakesAPhoneThatRests() async throws {
+    @Test(arguments: [false, true]) func theDoorbellWakesAPhoneThatRests(checkAgain: Bool) async throws {
         let (ether, key) = (Ether(), VaultKey())
-        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        var timing = Self.timing
+        timing.silence = .seconds(1)
+        let mac = try member("mac", 1, .mac, ether, key, timing: timing)
+        let phone = try member("phone", 2, .phone, ether, key)
         try await introduce([mac, phone])
         try await mac.device.link.start()
         try await phone.device.link.start()
@@ -289,11 +292,13 @@ struct BluetoothTests {
         #expect(phone.radio.links == 1)
         let opened = phone.radio.opened
         for index in 0..<5 { try await mac.device.copy(["in the night \(index)"]) }
+        if checkAgain { await mac.device.link.wakeOthers() }
         #expect(try await eventually { try await areSame(mac, phone) })
         #expect(phone.radio.opened == opened + 1)
         #expect(try await eventually { await mac.device.log.peers.isEmpty })
-        // Five copies in a row rang once at once and once after the silence.
-        #expect(mac.radio.rings <= 2)
+        // All five copies arrived. Only a separate, manual wake should still ring.
+        #expect(mac.radio.rings == (checkAgain ? 2 : 1))
+        #expect(await phone.memory.wakes == (checkAgain ? 2 : 1))
         try await mac.device.copy(["once more"])
         #expect(try await eventually { try await areSame(mac, phone) })
         await mac.device.link.stop()
