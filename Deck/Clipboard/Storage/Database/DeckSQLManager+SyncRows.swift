@@ -35,16 +35,38 @@ extension DeckSQLManager {
         return (try await decodeRecords(rows), next)
     }
 
+    /// Clips received before the device profile or by older versions can lack both source fields.
+    @concurrent nonisolated func missingSyncSources() async throws -> [String] {
+        let rows = try await syncRead { db, table in
+            let query = table.select(Col.uniqueId, Col.appName, Col.isEncrypted)
+                .filter(Col.appPath == "" && (Col.appName == "" || Col.isEncrypted) && Col.uniqueId != "" && !Col.receivedFromLan)
+                .filter(!Col.isTemporary && Col.tagId != HistoryRecord.sensitiveTagId)
+            return try Array(db.prepareRowIterator(query))
+        }
+        let key = try await syncKey(for: rows)
+        return try rows.compactMap { row in
+            let name = try openForSync(row.get(Col.appName), isEncrypted: row.get(Col.isEncrypted), key: key)
+            return name.isEmpty ? try row.get(Col.uniqueId) : nil
+        }
+    }
+
     /// What the history has for these clips.
     @concurrent nonisolated func historyStates(_ uniqueIds: [String]) async throws -> [String: HistoryRowState] {
         let pictureText = Expression<String>(literal: "CASE WHEN item_type = 'image' THEN search_text ELSE '' END")
         let rows = try await syncRows(uniqueIds, columns: [
             Col.id, Col.uniqueId, Col.ts, Col.customTitle, Col.tagId, Col.isTemporary, Col.isEncrypted, Col.type, Col.itemType,
-            Col.hasClipboardRepresentations, pictureText
+            Col.hasClipboardRepresentations, pictureText, Col.appName, Col.appPath, Col.receivedFromLan
         ])
         let key = try await syncKey(for: rows)
         return try rows.reduce(into: [:]) { states, row in
             let isEncrypted = try row.get(Col.isEncrypted)
+            let path = try row.get(Col.appPath)
+            var source: SyncSource?
+            if (path.isEmpty || path == Bundle.main.bundlePath), try !row.get(Col.receivedFromLan) {
+                let name = try openForSync(row.get(Col.appName), isEncrypted: isEncrypted, key: key)
+                let current = SyncSource(name: name, path: path)
+                if current.canReplace { source = current }
+            }
             states[try row.get(Col.uniqueId)] = HistoryRowState(
                 id: try row.get(Col.id), timestamp: try row.get(Col.ts),
                 title: try openForSync(try row.get(Col.customTitle) ?? "", isEncrypted: isEncrypted, key: key),
@@ -52,7 +74,7 @@ extension DeckSQLManager {
                 isFile: try row.get(Col.type) == PasteboardType.fileURL.rawValue,
                 isImage: try row.get(Col.itemType) == ClipItemType.image.rawValue,
                 recognized: try openForSync(try row.get(pictureText), isEncrypted: isEncrypted, key: key),
-                hasArchive: try row.get(Col.hasClipboardRepresentations))
+                hasArchive: try row.get(Col.hasClipboardRepresentations), source: source)
         }
     }
 
@@ -211,6 +233,11 @@ extension DeckSQLManager {
 
     private func setters(for update: SyncRowUpdate) -> [Setter]? {
         var setters: [Setter] = []
+        if let source = update.source {
+            guard let name = encryptString(source.name) else { return nil }
+            setters.append(Col.appName <- name)
+            setters.append(Col.appPath <- source.path)
+        }
         if let timestamp = update.timestamp { setters.append(Col.ts <- timestamp) }
         if let tagId = update.tagId { setters.append(Col.tagId <- tagId) }
         if let title = update.title {

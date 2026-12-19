@@ -35,6 +35,8 @@ actor HistoryLink {
     var fetches = BlobFetches()
     /// Set when the replica has all that is in iCloud: a tag that is missing then no longer exists.
     var waitsNoLonger = false
+    var deviceSources: [String: SyncSource.Device]?
+    var checkedSources = false
     var blobTasks: [String: Task<Void, Never>] = [:]
     var blobRetry: Task<Void, Never>?
 
@@ -116,7 +118,13 @@ actor HistoryLink {
         try await reconcileTags()
         try await sendOutbox()
         let place = try await receiveChanges()
-        guard !place.isComplete else { return false }
+        if place.isComplete {
+            if !checkedSources {
+                try await restoreSources(at: place)
+                checkedSources = true
+            }
+            return false
+        }
         let hasMore = try await readHistory()
         // Leaves the Mac to the person.
         if hasMore { try await Task.sleep(for: .milliseconds(100)) }

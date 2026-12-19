@@ -3,9 +3,35 @@
 import Foundation
 
 extension DeckDataStore {
+    /// The source fields are immutable. Replace only the rows already on screen or cached.
+    func refreshSyncedSources(_ ids: [Int64]) async {
+        let cached = Set((items + recentItemsCache + searchResultsCache + presentationLiveInserts).compactMap(\.id))
+        replaceSources(await fetchItems(ids: ids.filter(cached.contains)))
+    }
+
+    private func replaceSources(_ saved: [ClipboardItem]) {
+        guard !saved.isEmpty else { return }
+        let fresh = Dictionary(saved.map { ($0.uniqueId, $0) }) { first, _ in first }
+        func refresh(_ list: inout [ClipboardItem]) {
+            for index in list.indices {
+                let item = list[index]
+                if let new = fresh[item.uniqueId], new.id == item.id, new.appName != item.appName || new.appPath != item.appPath,
+                   SyncSource(name: item.appName, path: item.appPath).canReplace {
+                    list[index] = new
+                }
+            }
+        }
+        lastChangeType = .update
+        refresh(&items)
+        refresh(&recentItemsCache)
+        refresh(&searchResultsCache)
+        refresh(&presentationLiveInserts)
+        for id in fresh.keys { SearchService.shared.invalidatePreparedTextCache(for: id) }
+    }
+
     /// Shows clips that another device added, changed or deleted, each at its place in time. The
     /// selection stays where it is.
-    func showSynced(_ result: DeckSQLManager.SyncResult) async {
+    func showSynced(_ result: DeckSQLManager.SyncResult, sourcesChanged: Bool) async {
         guard !result.saved.isEmpty || !result.deleted.isEmpty else { return }
         let saved = await fetchItems(ids: result.saved)
         applyHistoryCount(await readHistoryCount())
@@ -13,6 +39,7 @@ extension DeckDataStore {
         for _ in 0..<50 where isLoading { try? await Task.sleep(for: .milliseconds(20)) }
 
         removeSynced(Set(result.deleted))
+        if sourcesChanged { replaceSources(saved) }
         let shown = update(with: saved)
         recentItemsCache = Array(merging(shown, into: recentItemsCache, hasNewer: false, hasOlder: totalCount > recentItemsCache.count)
             .prefix(Const.pageSize))

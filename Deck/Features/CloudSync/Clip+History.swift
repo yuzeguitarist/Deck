@@ -52,7 +52,8 @@ extension Clip {
     /// Nil when other devices cannot use it.
     nonisolated init?(_ record: HistoryRecord, tag: String?, device: String, source: HistoryBlobSource) async throws {
         guard record.canLeave, let kind = Kind(record.itemType) else { return nil }
-        let app = record.appName.isEmpty ? nil : App(name: record.appName, bundleID: Bundle(path: record.appPath)?.bundleIdentifier ?? "")
+        let origin = SyncSource(name: record.appName, path: record.appPath)
+        let app = origin.name.isEmpty || origin.isDeviceLabel ? nil : App(name: origin.name, bundleID: Bundle(path: origin.path)?.bundleIdentifier ?? "")
         let content: Content
         switch kind {
         case .image:
@@ -121,9 +122,21 @@ extension Clip {
         content.blob != nil && (content.kind == .image || content.kind == .file || isRich || !content.isWhole)
     }
 
+    /// A device label fills in for a missing source app, regardless of how the clip arrived.
+    @MainActor func historySource(_ device: SyncSource.Device?) -> SyncSource? {
+        if let app = content.app {
+            let path = app.bundleID.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID)?.path
+            if !app.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return SyncSource(name: app.name, path: path ?? "")
+            }
+            if let path { return SyncSource(name: FileManager.default.displayName(atPath: path), path: path) }
+        }
+        return device.map { SyncSource(name: $0.rawValue, path: Bundle.main.bundlePath) }
+    }
+
     /// The clip as the history keeps it.
     /// - Parameter file: Where its file is among the received files, when the history keeps it as one.
-    @MainActor func item(payload: ClipPayload?, file: URL?, tagId: Int) -> ClipboardItem? {
+    @MainActor func item(payload: ClipPayload?, file: URL?, tagId: Int, device: SyncSource.Device?) -> ClipboardItem? {
         guard let itemType = content.kind.itemType else { return nil }
         let type: PasteboardType
         let data: Data
@@ -152,10 +165,10 @@ extension Clip {
                 (data, text) = (Data(content.text.utf8), content.text)
             }
         }
-        let path = content.app.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.bundleID) }?.path
+        let source = historySource(device)
         return ClipboardItem(
             pasteboardType: type, data: data, previewData: type == .string ? Data(text.prefix(250).utf8) : nil,
-            timestamp: Int64(used.timeIntervalSince1970), appPath: path ?? "", appName: content.app?.name ?? "", customTitle: title,
+            timestamp: Int64(used.timeIntervalSince1970), appPath: source?.path ?? "", appName: source?.name ?? "", customTitle: title,
             searchText: text, contentLength: content.kind == .image || type == .fileURL ? data.count : (text as NSString).length, tagId: tagId,
             uniqueId: id, itemType: itemType,
             representationData: payload?.archive.flatMap { ClipboardRepresentations.decode($0) == nil ? nil : $0 })

@@ -30,6 +30,21 @@ nonisolated struct RemoteClip: Sendable, Equatable {
     var isKnownKind = true
 }
 
+/// A known app takes precedence over a label supplied by the receiving Mac.
+nonisolated struct SyncSource: Sendable, Equatable {
+    enum Device: String, Encodable, Sendable {
+        case mac = "Deck macOS"
+        case phone = "Deck iOS"
+        case tablet = "Deck iPadOS"
+    }
+
+    let name: String
+    let path: String
+
+    var isDeviceLabel: Bool { Device(rawValue: name) != nil && path == Bundle.main.bundlePath }
+    var canReplace: Bool { (name.isEmpty && path.isEmpty) || isDeviceLabel }
+}
+
 /// The row that the history has for a clip.
 nonisolated struct HistoryRowState: Sendable, Equatable {
     let id: Int64
@@ -42,6 +57,7 @@ nonisolated struct HistoryRowState: Sendable, Equatable {
     /// The text found in a picture. Empty for other clips.
     let recognized: String
     var hasArchive = false
+    var source: SyncSource?
 }
 
 /// New values for a row. Nil leaves a value as it is.
@@ -52,6 +68,7 @@ nonisolated struct SyncRowUpdate: Sendable, Equatable {
     var text: String?
     /// The archive of other representations, which can come later than the clip.
     var archive: Data?
+    var source: SyncSource?
 
     var isEmpty: Bool { self == SyncRowUpdate() }
 }
