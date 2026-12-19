@@ -643,6 +643,22 @@ public actor CloudLink: CKSyncEngineDelegate {
         let deletions: [CKRecord.ID]
         let token: Data
         let moreComing: Bool
+
+        /// A cancelled network read can finish after the path returns. Only the read can
+        /// outlive the queue. Applying its records and token always stays in the queue.
+        static func read(_ fetch: @escaping @Sendable () async throws -> ZonePage) async throws -> ZonePage {
+            let (pages, sender) = AsyncThrowingStream.makeStream(of: ZonePage.self)
+            let request = Task {
+                do {
+                    try Task.checkCancellation()
+                    sender.yield(try await fetch())
+                } catch { sender.finish(throwing: error) }
+            }
+            defer { request.cancel() }
+            var iterator = pages.makeAsyncIterator()
+            guard let page = try await iterator.next() else { throw CancellationError() }
+            return page
+        }
     }
 
     /// One fetch owns the token. All pushes during that fetch share its successor,
@@ -721,12 +737,14 @@ public actor CloudLink: CKSyncEngineDelegate {
                 in: zone, replica: replica, sealer: sealer, logger: logger,
                 isCurrent: { self.engine === engine },
                 decodeToken: { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) },
-                fetch: { token in
-                    let page = try await self.database.recordZoneChanges(inZoneWith: zone, since: token)
-                    let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-                    return ZonePage(
-                        modifications: page.modificationResultsByID.mapValues { $0.map(\.record) },
-                        deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
+                fetch: { [database] token in
+                    try await ZonePage.read {
+                        let page = try await database.recordZoneChanges(inZoneWith: zone, since: token)
+                        let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+                        return ZonePage(
+                            modifications: page.modificationResultsByID.mapValues { $0.map(\.record) },
+                            deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
+                    }
                 })
             guard !Task.isCancelled, self.engine === engine else { return false }
             try? await Self.openParked(with: sealer, in: replica, isCurrent: { self.engine === engine })

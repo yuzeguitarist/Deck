@@ -39,10 +39,14 @@ struct CloudLinkPullPruneTests {
                 if asked.count == 1 { return .init(modifications: [:], deletions: [], token: first, moreComing: true) }
                 if asked.count == 2 {
                     failed = .now
-                    throw CKError(.networkFailure, userInfo: [CKErrorRetryAfterKey: 0.05])
+                    return try await CloudLink.ZonePage.read {
+                        throw CKError(.networkFailure, userInfo: [CKErrorRetryAfterKey: 0.05])
+                    }
                 }
                 #expect(failed.duration(to: .now) >= .milliseconds(50))
-                return .init(modifications: [:], deletions: [], token: second, moreComing: false)
+                return try await CloudLink.ZonePage.read {
+                    .init(modifications: [:], deletions: [], token: second, moreComing: false)
+                }
             })
         #expect(asked == [nil, first, first])
         #expect(try await replica.state(CloudLink.StateKey.token) == second)
@@ -328,6 +332,33 @@ struct CloudLinkPullPruneTests {
         #expect(await gate.requests == 2)
         #expect(await queue.run { await gate.fetch() })
         #expect(await gate.requests == 3)
+    }
+
+    @Test func aCancelledReadDoesNotBlockTheFirstPullAfterRecovery() async throws {
+        let queue = CloudLink.PullQueue()
+        let (ready, signal) = AsyncStream.makeStream(of: Void.self)
+        // A server can outlive the task that was waiting for its page.
+        let late = Task {
+            try await Task.sleep(for: .seconds(2))
+            return CloudLink.ZonePage(modifications: [:], deletions: [], token: Data([1]), moreComing: false)
+        }
+        defer { late.cancel() }
+        let first = Task {
+            await queue.run {
+                let page = try? await CloudLink.ZonePage.read {
+                    signal.yield()
+                    return try await late.value
+                }
+                if page != nil { Issue.record("A cancelled read handed off its page") }
+                return false
+            }
+        }
+        _ = await ready.first { _ in true }
+        await queue.cancelAll()
+        let start = ContinuousClock.now
+        #expect(await !first.value)
+        #expect(await queue.run { true })
+        #expect(start.duration(to: .now) < .seconds(1))
     }
 
     @Test func shutdownReleasesEveryWaiterWithoutRunningAQueuedPullInAnotherSession() async throws {

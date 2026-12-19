@@ -193,7 +193,8 @@ goes on its own. Low Data Mode takes precedence even on Wi-Fi.
 
 For three seconds after a connection returns, the sender starts with smaller batches
 and spaces out original uploads. Documents can start immediately. Overlapping pulls
-share a single follow-up fetch. A brief network failure can retry the interrupted page
+share a single follow-up fetch. A cancelled read releases the queue even when the
+old request is still in flight. Its reply cannot advance the token. A brief network failure can retry the interrupted page
 once, respecting a server delay of up to five seconds. Longer delays skip the fast retry.
 
 On an expensive or constrained path, an awake sender can wait up to 30 seconds from the
