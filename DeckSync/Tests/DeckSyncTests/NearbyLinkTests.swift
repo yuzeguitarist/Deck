@@ -114,6 +114,38 @@ struct NearbyLinkTests {
         await stop(devices[0], devices[1], devices[2])
     }
 
+    @Test(arguments: [DeviceProfile.Model.phone, .mac])
+    func aStalledSocketDoesNotStrandANewCopy(_ model: DeviceProfile.Model) async throws {
+        let room = Room()
+        let a = try Device("a", 1, in: room, paired: key)
+        let b = try Device("b", 2, in: room, model: model, paired: key)
+        try await start(a, b)
+        try #require(try await eventually { await (a.link.ways(to: "b").count, b.link.ways(to: "a").count) == (2, 2) })
+        try #require(try await isQuiet(room, .bluetooth))
+        let before = await room.written(.bluetooth)
+        try await a.copy(["healthy"])
+        try #require(try await eventually { try await b.texts.contains("healthy") })
+        try await Task.sleep(for: .seconds(1))
+        #expect(await room.written(.bluetooth) == before)
+
+        let calls = await room.calls
+        let place = try await b.replica.seen("a")
+        await room.pause(.network, true)
+        try await a.copy(["stalled"])
+        try await a.copy(["newer"])
+        try await b.copy(["back"])
+        let delivered = try await eventually(.seconds(2)) { try await areSame(a, b) }
+        #expect(delivered)
+        #expect(try await b.replica.seen("a") == place)
+        #expect(await room.calls == calls)
+        await room.pause(.network, false)
+        #expect(try await eventually { try await b.replica.seen("a") != place })
+        #expect(try await eventually { try await areSame(a, b) })
+        #expect(try await isQuiet(room, .network))
+        #expect(try await isQuiet(room, .bluetooth))
+        await stop(a, b)
+    }
+
     @Test func theNetworkComesBeforeBluetoothAndBluetoothGoesOn() async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, paired: key)

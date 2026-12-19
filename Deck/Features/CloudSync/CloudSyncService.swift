@@ -228,7 +228,7 @@ final class CloudSyncService {
             let listener = Task(priority: .utility) {
                 for await changes in commits {
                     // Whoever made the change, a third device may hear it only from here.
-                    await links.nearby?.push()
+                    await links.nearby?.push(changes)
                     if changes.first?.origin == .person {
                         await cloud?.push()
                     } else {

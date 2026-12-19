@@ -51,6 +51,11 @@ actor Room {
     /// Ends all connections. They begin again a moment later.
     func cut(_ way: NearbyWay) { for (pair, line) in lines where pair.way == way { line.0.close() } }
 
+    /// Leave the connection open, but do not finish any writes until it recovers.
+    func pause(_ way: NearbyWay, _ paused: Bool) {
+        for pipe in pipes where pipe.way == way { pipe.pause(paused) }
+    }
+
     func written(_ way: NearbyWay) -> Int { pipes.filter { $0.way == way }.reduce(0) { $0 + $1.written } }
 
     fileprivate func follow(_ plan: FinderPlan, _ finder: Finder) {
@@ -153,12 +158,12 @@ final class Device: Sendable {
     }
 
     func copy(_ texts: [String], at date: Date = Date()) async throws {
-        try await replica.edit(at: date) { editor in
+        let changes = try await replica.edit(at: date) { editor in
             for text in texts {
                 try editor.write(Clip(id: text, content: .init(kind: .text, type: "public.utf8-plain-text", text: text, device: "x"), used: date), copied: true)
             }
         }
-        await link.push()
+        await link.push(changes)
     }
 
     func delete(_ text: String) async throws {

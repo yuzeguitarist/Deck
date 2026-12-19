@@ -35,6 +35,8 @@ public actor NearbyLink: RelayChannel {
         let suite: Suite
         let transcript: Data
         var isResting: Bool
+        var asksForReceipts = false
+        var reportsReceipts = false
         /// The newest secret that both devices have from this connection.
         var base: ChainSecret
         /// While fresh secrets are agreed on.
@@ -51,6 +53,7 @@ public actor NearbyLink: RelayChannel {
         var lastNumber: UInt64 = 0
         /// Whether everything that the other device had is here.
         var isComplete = false
+        var live = LiveCopies()
 
         /// The route that the other device listens to, then the others.
         var inOrder: [Route] { routes.sorted { ($0.key == outlet ? 1 : 0, $0.key) > ($1.key == outlet ? 1 : 0, $1.key) }.map(\.value) }
@@ -509,6 +512,7 @@ public actor NearbyLink: RelayChannel {
         let (connection, exchange) = (route.connection, route.exchange)
         guard await enter(route, other, run) else { return await connection.close() }
         await exchange.setHasOtherWay(cloudWorks && route.key == cloudKey?.id)
+        await requestReceipts(from: other)
         await connection.setSource { await exchange.next() }
         await choose(other)
         await handOnKey(to: other)
@@ -533,11 +537,16 @@ public actor NearbyLink: RelayChannel {
         if let other = others[id], other.run != run {
             // The app over there has started again. Its old connections only look as if they were open.
             old = Array(other.routes.values)
+            other.live.timer?.cancel()
             others[id] = nil
         }
         var other = others[id] ?? Other(run: run)
         // Only one side calls, so it has given up the one before.
-        if let before = other.routes[way] { old.append(before) }
+        if let before = other.routes[way] {
+            old.append(before)
+            other.live.timer?.cancel()
+            other.live = LiveCopies()
+        }
         other.routes[way] = route
         if other.asked == way {
             other.asked = nil
@@ -552,11 +561,14 @@ public actor NearbyLink: RelayChannel {
     private func leave(_ connection: NearbyConnection, _ id: String) async {
         let way = connection.way
         guard var other = others[id], other.routes[way]?.connection === connection else { return }
+        other.live.timer?.cancel()
+        other.live = LiveCopies()
         other.routes[way] = nil
         if other.asked == way { other.asked = nil }
         if other.outlet == way { other.outlet = nil }
         others[id] = other.routes.isEmpty ? nil : other
         await finders[way]?.closed(id)
+        await requestReceipts(from: id)
         await choose(id)
         await announce()
     }
@@ -601,10 +613,18 @@ public actor NearbyLink: RelayChannel {
         case .want(let number, let bits): await exchange.want(number, bits)
         case .documents(let documents, let place):
             if isCurrent() { others[id]?.isComplete = false }
-            let result = try await exchange.receive(documents, place: place)
+            let reporting = others[id]?.routes[connection.way]?.reportsReceipts == true
+            let result = try await exchange.receive(documents, place: place, reporting: reporting)
             if let accepted = result.accepted, isCurrent() { others[id]?.isComplete = accepted.upTo == accepted.last }
+            if !result.stored.isEmpty { try? await connection.post(.stored(result.stored)) }
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
             if result.changed { await push() }
+        case .requestReceipts(let wanted):
+            guard others[id]?.routes[connection.way]?.connection === connection else { return }
+            others[id]?.routes[connection.way]?.reportsReceipts = wanted
+        case .stored(let versions):
+            guard let route = others[id]?.routes[connection.way], route.connection === connection, route.asksForReceipts else { return }
+            others[id]?.live.received(versions)
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
@@ -827,9 +847,50 @@ public actor NearbyLink: RelayChannel {
 
     /// Sends what is new in the replica. Call it after every change there, whoever made it: a third
     /// device may have nobody else to hear it from.
-    public func push() async {
-        for other in others.values { await other.best?.exchange.changed() }
+    public func push(_ changes: [Replica.Change] = []) async {
+        for (id, other) in others {
+            if !changes.isEmpty, other.outlet == .network, other.routes[.bluetooth] != nil {
+                others[id]?.live.watch(changes)
+                scheduleBackup(for: id)
+            }
+            await other.best?.exchange.changed()
+        }
         await ring()
+    }
+
+    private func requestReceipts(from id: String) async {
+        guard let other = others[id] else { return }
+        for (way, route) in other.routes {
+            let wanted = way == .network && other.routes[.bluetooth] != nil
+            guard wanted != route.asksForReceipts, others[id]?.routes[way]?.connection === route.connection else { continue }
+            others[id]?.routes[way]?.asksForReceipts = wanted
+            try? await route.connection.post(.requestReceipts(wanted), slot: "receipts")
+        }
+    }
+
+    private func scheduleBackup(for id: String) {
+        guard let other = others[id], other.live.timer == nil, let due = other.live.next else { return }
+        others[id]?.live.timer = Task { [weak self] in
+            do { try await Task.sleep(until: due) } catch { return }
+            await self?.sendBackup(to: id)
+        }
+    }
+
+    /// A stalled socket can look viable for seconds. Repeat only the small copies still
+    /// current, once, over the authenticated Bluetooth connection to the same device.
+    private func sendBackup(to id: String) async {
+        guard !Task.isCancelled, let other = others[id], let backup = other.routes[.bluetooth] else { return }
+        others[id]?.live.timer = nil
+        let due = others[id]?.live.takeDue() ?? []
+        scheduleBackup(for: id)
+        var copies: [(DocumentKey, Document)] = []
+        for (key, version) in due {
+            if let document = try? await replica.document(key), Replica.digest(key, document) == version {
+                copies.append((key, document))
+            }
+        }
+        guard !copies.isEmpty, others[id]?.outlet == .network, others[id]?.routes[.bluetooth]?.connection === backup.connection else { return }
+        try? await backup.connection.post(.documents(copies, place: nil))
     }
 
     /// Wakes the devices that are asleep although nothing is new here. One of them may have something: the app

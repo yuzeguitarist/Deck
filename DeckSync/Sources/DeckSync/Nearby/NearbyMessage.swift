@@ -18,6 +18,10 @@ enum NearbyMessage: Sendable {
     case want(number: UInt64, Data)
     /// - Parameter place: How far the changes of the sender are complete with these documents.
     case documents([(DocumentKey, Document)], place: Replica.Place?)
+    /// Ask for receipts only while another route or a metered upload could use them.
+    case requestReceipts(Bool)
+    /// Versions committed by this peer. Never a checkpoint or an iCloud acknowledgement.
+    case stored([UInt64])
     case relay(number: UInt64, RelayMessage)
     case received(number: UInt64)
     /// The large data of a clip, from the byte `from` on: the asking device has the bytes before.
@@ -157,6 +161,14 @@ enum NearbyMessage: Sendable {
         case .refreshed(let ciphertexts):
             writer.byte(21)
             writer.bytes(ciphertexts)
+        case .requestReceipts(let wanted):
+            writer.byte(23)
+            writer.byte(wanted ? 1 : 0)
+        case .stored(let versions):
+            guard (1...LiveCopies.limit).contains(versions.count) else { throw WireError.malformed }
+            writer.byte(24)
+            writer.byte(UInt8(versions.count))
+            for version in versions { writer.uint64(version) }
         case .refusal: writer.byte(13)
         case .thanks: writer.byte(14)
         }
@@ -219,6 +231,15 @@ enum NearbyMessage: Sendable {
                 guests.devices[device] = IdentityFingerprint(derivation: try reader.byte(), hash: try reader.bytes())
             }
             self = .vaultKey(key, former: VaultKey.list(former), guests)
+        case 23:
+            let flag = try reader.byte()
+            guard flag <= 1, reader.isAtEnd else { throw WireError.malformed }
+            self = .requestReceipts(flag == 1)
+        case 24:
+            let count = Int(try reader.byte())
+            guard (1...LiveCopies.limit).contains(count) else { throw WireError.malformed }
+            self = .stored(try (0..<count).map { _ in try reader.uint64() })
+            guard reader.isAtEnd else { throw WireError.malformed }
         case 13: self = .refusal
         case 14: self = .thanks
         case 15: self = .dropBlob(number: try reader.varint())

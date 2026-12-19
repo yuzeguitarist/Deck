@@ -294,6 +294,13 @@ struct NearbyTests {
         #expect(throws: WireError.malformed) { try inbox.take(Data(), limit: 10) }
     }
 
+    @Test func receiptsAreBoundedAndUnambiguous() throws {
+        for bytes: [UInt8] in [[23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9)] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
+        }
+        #expect(throws: WireError.self) { _ = try NearbyMessage.stored(Array(repeating: 0, count: LiveCopies.limit + 1)).encoded() }
+    }
+
     @Test func messagesSurviveTheirBytes() throws {
         let clip = DocumentKey(.clip, "a")
         var document = Document()
@@ -303,6 +310,7 @@ struct NearbyTests {
         let messages: [NearbyMessage] = [
             .hello(device: "mac", run: 7, isResting: true), .seen(number: 3, place: place), .seen(number: 4, place: nil), .offer(number: 1, [1, .max]),
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
+            .requestReceipts(true), .requestReceipts(false), .stored([1, .max]),
             .received(number: 9),
             .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 0),
             .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 1_999_999_999), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),

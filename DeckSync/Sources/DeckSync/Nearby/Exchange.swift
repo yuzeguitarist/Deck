@@ -267,8 +267,8 @@ actor Exchange {
 
     /// Only a whole, accepted prefix counts as caught up, including across split pages.
     func receive(
-        _ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date()
-    ) async throws -> (changed: Bool, accepted: Replica.Place?) {
+        _ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date(), reporting: Bool = false
+    ) async throws -> (changed: Bool, accepted: Replica.Place?, stored: [UInt64]) {
         if documents.contains(where: { !Replica.isAcceptable($0.1, now: now) }) { hasRejectedFuture = true }
         let upTo = hasRejectedFuture ? nil : place.map { (device, $0) }
         let result = try await replica.receive(documents, upTo: upTo, now: now)
@@ -278,7 +278,14 @@ actor Exchange {
                 known?.insert(Replica.digest(key, document))
             }
         }
-        return (!result.changes.isEmpty || !result.heard.isEmpty, upTo?.1)
+        var stored: [UInt64] = []
+        if reporting, !hasRejectedFuture {
+            for change in result.changes.suffix(LiveCopies.limit) where change.key.kind == .clip {
+                guard let clip = Clip(id: change.key.id, change.after), clip.content.blob == nil else { continue }
+                stored.append(Replica.digest(change.key, change.after))
+            }
+        }
+        return (!result.changes.isEmpty || !result.heard.isEmpty, upTo?.1, stored)
     }
 
     // MARK: Large data
@@ -547,5 +554,5 @@ actor Exchange {
 
 extension Document {
     /// About how many bytes it has.
-    fileprivate var size: Int { fields.reduce(40) { $0 + $1.value.count + 24 } }
+    var size: Int { fields.reduce(40) { $0 + $1.value.count + 24 } }
 }
