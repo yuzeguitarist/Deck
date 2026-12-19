@@ -548,10 +548,10 @@ public actor NearbyLink: RelayChannel {
         }
     }
 
-    /// Returns false when the key or the way was given up while the connection began.
+    /// The way, key or guest list can change between recognition and registration.
     private func enter(_ route: Route, _ id: String, _ run: UInt64) async -> Bool {
         let way = route.connection.way
-        guard isRunning, ways.contains(way), keys.contains(where: { $0.id == route.key }) else { return false }
+        guard isRunning, ways.contains(way), let key = keys.first(where: { $0.id == route.key }), mayConnect(id, with: key) else { return false }
         var old: [Route] = []
         if let other = others[id], other.run != run {
             // The app over there has started again. Its old connections only look as if they were open.
