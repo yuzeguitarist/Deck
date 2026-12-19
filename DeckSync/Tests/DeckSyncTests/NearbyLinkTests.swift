@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import os
 
 @testable import DeckSync
 
@@ -674,6 +675,61 @@ struct NearbyLinkTests {
         #expect(await phone.link.peers["mac"] != .network)
         try await phone.link.start()
         #expect(try await eventually { await mac.log.peers == ["phone": .network] })
+        await stop(mac, phone)
+    }
+
+    @Test func aHandshakeThatFinishesAfterRestDoesNotReopenTheNetwork() async throws {
+        let mac = try Device("mac", 1, in: Room(), paired: key)
+        let phone = try Device("phone", 2, in: Room(), model: .phone, paired: key)
+        try await start(mac, phone)
+        let (left, right) = Pipe.pair()
+        let ended = OSAllocatedUnfairLock(initialState: false)
+        async let call = mac.link.serve(left, as: .caller(key))
+        let answer = Task {
+            defer { ended.withLock { $0 = true } }
+            return await phone.link.serve(right, as: nil) { _ in
+                let rest = Task { try? await phone.link.rest() }
+                rest.cancel()
+                await rest.value
+            }
+        }
+        #expect(try await eventually(.seconds(2)) { ended.withLock { $0 } })
+        #expect(await phone.link.peers.isEmpty)
+        await stop(mac, phone)
+        #expect(await answer.value == "mac")
+        _ = await call
+    }
+
+    @Test func restRetiresTheNetworkRouteBeforeTheFinalReadReturns() async throws {
+        struct LateRead: ByteChannel {
+            let way = NearbyWay.network
+            let pipe: Pipe
+            let release = AsyncStream<Void>.makeStream()
+            func write(_ data: Data) async throws { try await pipe.write(data) }
+            func close() { pipe.close() }
+            func read(_ count: Int) async throws -> Data {
+                do { return try await pipe.read(count) } catch {
+                    for await _ in release.stream {}
+                    throw error
+                }
+            }
+        }
+        let mac = try Device("mac", 1, in: Room(), paired: key)
+        let phone = try Device("phone", 2, in: Room(), model: .phone, paired: key)
+        try await start(mac, phone)
+        let (left, right) = Pipe.pair()
+        let socket = LateRead(pipe: right)
+        defer { socket.release.continuation.finish() }
+        let call = Task { await mac.link.serve(left, as: .caller(key)) }
+        let answer = Task { await phone.link.serve(socket, as: nil) }
+        try #require(try await eventually { await phone.link.peers["mac"] == .network })
+        // Expire the background grace period with the read callback still in flight.
+        let rest = Task { try await phone.link.rest() }
+        rest.cancel()
+        try await rest.value
+        #expect(await phone.link.peers["mac"] == nil)
+        socket.release.continuation.finish()
+        _ = await (call.value, answer.value)
         await stop(mac, phone)
     }
 

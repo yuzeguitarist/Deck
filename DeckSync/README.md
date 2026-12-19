@@ -79,6 +79,9 @@ When the network ends, Bluetooth continues from the last checkpoint. The Mac rin
 with notifications, at most every ten seconds until the phone answers. Once that connection
 ends, a new copy can ring at once. A resting device that confirms the current prefix can
 cancel a pending repeat for those changes. An explicit check still rings.
+On entering the background, the app gives the last exchange up to five seconds.
+The last connection to close ends the wait. A late handshake cannot reopen a
+network route outside a wake.
 If the bell arrives just as the channel closes,
 the phone opens another one. The iPhone checks the subscription separately
 from the data channel and closes quiet channels while in the background. During a wake it can

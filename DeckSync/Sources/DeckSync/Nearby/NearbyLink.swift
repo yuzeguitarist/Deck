@@ -100,6 +100,7 @@ public actor NearbyLink: RelayChannel {
     private var revision = 0
     private var isRunning = false
     private var isResting = false
+    private var drain: Task<Void, Never>?
     private var refreshes = 0
     private var vault = NearbyVault()
     /// The device that this one has joined with a code. For a while it also says which key of iCloud is the
@@ -180,6 +181,7 @@ public actor NearbyLink: RelayChannel {
     public func start() async throws {
         try load()
         isRunning = true
+        endDrain()
         if isResting { await setResting(false) }
         await replan()
     }
@@ -192,11 +194,26 @@ public actor NearbyLink: RelayChannel {
     public func rest() async throws {
         try load()
         isRunning = true
+        // The last connection to finish wakes us. Do not poll a quiet radio.
+        if !connections.isEmpty, drain == nil {
+            drain = Task { try? await Task.sleep(for: .seconds(5)) }
+        }
+        let deadline = drain
         await setResting(true)
         await replan()
-        // Give the last copy a chance on the network even when there is no Bluetooth route.
-        for _ in 0..<50 where !connections.isEmpty && isResting && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-        for other in others.values where isResting && refreshes == 0 { await other.routes[.network]?.connection.close() }
+        guard let deadline else { return }
+        await withTaskCancellationHandler { await deadline.value } onCancel: { deadline.cancel() }
+        guard drain == deadline else { return }
+        drain = nil
+        for (id, other) in others where isResting && refreshes == 0 {
+            // The final read callback may arrive after iOS suspends the app.
+            if let route = other.routes[.network] { await leave(route, id) }
+        }
+    }
+
+    private func endDrain() {
+        drain?.cancel()
+        drain = nil
     }
 
     /// During a background wake, look for devices briefly on both ways. The peer still knows
@@ -229,6 +246,7 @@ public actor NearbyLink: RelayChannel {
 
     public func stop() async {
         isRunning = false
+        endDrain()
         withdrawOffer()
         fail(PairingError.notFound)
         await replan()
@@ -236,11 +254,13 @@ public actor NearbyLink: RelayChannel {
     }
 
     private func setResting(_ isResting: Bool) async {
+        guard self.isResting != isResting else { return }
         self.isResting = isResting
+        // Include connections still in their handshake, before they have a route.
+        if isResting { for connection in connections.values { closeWhenQuiet(connection) } }
         for other in others.values {
             for route in other.routes.values {
                 try? await route.connection.post(.hello(device: device, run: run, isResting: isResting))
-                if isResting { closeWhenQuiet(route.connection) }
             }
         }
     }
@@ -458,7 +478,10 @@ public actor NearbyLink: RelayChannel {
         connections[ObjectIdentifier(connection)] = connection
         if role == nil { strangers += 1 }
         var isStranger = role == nil
-        defer { connections[ObjectIdentifier(connection)] = nil }
+        defer {
+            connections[ObjectIdentifier(connection)] = nil
+            if connections.isEmpty { endDrain() }
+        }
         func trust() {
             if isStranger { strangers -= 1 }
             isStranger = false
@@ -542,16 +565,16 @@ public actor NearbyLink: RelayChannel {
         do {
             while true { try await handle(connection.next(), from: other, exchange, connection) }
         } catch {
-            await connection.close()
-            await exchange.end()
-            await leave(connection, other)
+            await leave(route, other)
         }
     }
 
     /// The way, key or guest list can change between recognition and registration.
     private func enter(_ route: Route, _ id: String, _ run: UInt64) async -> Bool {
         let way = route.connection.way
-        guard isRunning, ways.contains(way), let key = keys.first(where: { $0.id == route.key }), mayConnect(id, with: key) else { return false }
+        guard isRunning, ways.contains(way), way != .network || !isResting || drain != nil || refreshes > 0,
+            let key = keys.first(where: { $0.id == route.key }), mayConnect(id, with: key)
+        else { return false }
         var old: [Route] = []
         if let other = others[id], other.run != run {
             // The app over there has started again. Its old connections only look as if they were open.
@@ -577,7 +600,10 @@ public actor NearbyLink: RelayChannel {
         return true
     }
 
-    private func leave(_ connection: NearbyConnection, _ id: String) async {
+    private func leave(_ route: Route, _ id: String) async {
+        let connection = route.connection
+        await connection.close()
+        await route.exchange.end()
         let way = connection.way
         guard var other = others[id], other.routes[way]?.connection === connection else { return }
         other.live.timer?.task.cancel()
