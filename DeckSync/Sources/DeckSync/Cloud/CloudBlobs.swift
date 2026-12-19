@@ -99,8 +99,8 @@ public struct CloudBlobs: Sendable {
         }
         // A part that was cut off while it was written is fetched again.
         let first = length > layout.size ? 0 : length / layout.part
-        try handle.truncate(atOffset: UInt64(first * layout.part))
-        _ = try handle.seekToEnd()
+        if length > layout.size { try handle.truncate(atOffset: 0) }
+        try handle.seek(toOffset: UInt64(first * layout.part))
         progress(first * layout.part)
         for index in first..<layout.parts {
             let range = layout.range(of: index)
@@ -124,6 +124,12 @@ public struct CloudBlobs: Sendable {
         return true
     }
 
+    /// Recheck the record of a successful parallel save without downloading the asset.
+    func hasCurrentPart(_ index: Int, of blob: Replica.Blob) async throws -> Bool {
+        let name = sealer.name(of: blob, part: index)
+        return try await store.suites(of: [name])[name] == sealer.suite
+    }
+
     /// Missing records need no asset fetch. A present record without a suite still needs to be opened.
     func present(_ blob: Replica.Blob, parts: Int) async throws -> (current: Set<Int>, outdated: Set<Int>) {
         let names = (0..<parts).map { sealer.name(of: blob, part: $0) }
@@ -137,9 +143,11 @@ public struct CloudBlobs: Sendable {
         return (current, outdated)
     }
 
-    /// When iCloud got the newest of these parts of a copy, or nil when it has none of them.
-    func lastSaved(_ blob: Replica.Blob, parts: Range<Int>) async throws -> Date? {
-        try await store.dates(of: parts.map { sealer.name(of: blob, part: $0) }).values.max()
+    /// The failed fetch already ruled out this part. Only its neighbours can show an upload in progress.
+    func lastSaved(_ blob: Replica.Blob, missing index: Int, parts: Int) async throws -> Date? {
+        guard parts > 1 else { return nil }
+        let others = (max(0, index - 1)..<parts).filter { $0 != index }
+        return try await store.dates(of: others.map { sealer.name(of: blob, part: $0) }).values.max()
     }
 
     /// Deletes every part, also those that were saved and never counted.

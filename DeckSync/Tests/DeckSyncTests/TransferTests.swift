@@ -14,6 +14,7 @@ struct TransferTests {
     private final class Line: Sendable {
         let giver: Exchange
         let taker: Exchange
+        let destination: Replica
         private let connections: (NearbyConnection, NearbyConnection)
         private let counter = Counter()
 
@@ -40,14 +41,15 @@ struct TransferTests {
             _ = try await opened
             connections = (caller, host)
             giver = Exchange(replica, with: "phone", over: caller, limits: limits, original: original)
-            taker = Exchange(try Replica(path: ":memory:", device: 2), with: "mac", over: host, limits: limits, original: { _ in nil })
+            destination = try Replica(path: ":memory:", device: 2)
+            taker = Exchange(destination, with: "mac", over: host, limits: limits, original: { _ in nil })
             let (giver, taker, counter) = (giver, taker, counter)
             await caller.setSource { await giver.next() }
             await host.setSource { await taker.next() }
             Task {
                 while let message = try? await caller.next() {
                     switch message {
-                    case .askForBlob(let number, let blob, let offset): await giver.give(blob, number: number, from: offset)
+                    case .askForBlob(let number, let blob, let range): await giver.give(blob, number: number, range: range)
                     case .dropBlob(let number): await giver.drop(number)
                     default: break
                     }
@@ -59,6 +61,8 @@ struct TransferTests {
                     if case .blob(let number, let part) = message {
                         await counter.add(part.count)
                         await taker.receive(part, of: number)
+                    } else if case .documents(let documents, let place) = message {
+                        _ = try? await taker.receive(documents, place: place)
                     }
                 }
                 await taker.end()
@@ -77,7 +81,7 @@ struct TransferTests {
     private static let id = "video"
 
     /// A file of `size` bytes that do not repeat within a megabyte, written a megabyte at a time.
-    private static func original(_ size: Int, seed: Int, in folder: URL) throws -> URL {
+    static func original(_ size: Int, seed: Int, in folder: URL) throws -> URL {
         var dice = Dice(seed)
         var chunk = Data((0..<1_048_576).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
         let file = folder.appending(path: "original \(seed)")
@@ -91,7 +95,7 @@ struct TransferTests {
         return file
     }
 
-    private static func isSame(_ a: URL, _ b: URL) throws -> Bool {
+    static func isSame(_ a: URL, _ b: URL) throws -> Bool {
         let (left, right) = (try FileHandle(forReadingFrom: a), try FileHandle(forReadingFrom: b))
         defer { try? left.close(); try? right.close() }
         while true {
@@ -113,7 +117,7 @@ struct TransferTests {
         try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
     }
 
-    private static func folder() throws -> URL {
+    static func folder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
@@ -134,6 +138,41 @@ struct TransferTests {
         private var highest = 0
         func see(_ value: Int) { lock.withLock { highest = max(highest, value) } }
         var value: Int { lock.withLock { highest } }
+    }
+
+    @Test(arguments: NearbyWay.allCases)
+    func aFullSliceIncludesItsHeaderAndPaddingInTheFrameBudget(_ way: NearbyWay) throws {
+        let length = Exchange.Limits.of(way).part
+        let budget = way == .network ? 64 * 1024 : 16 * 1024
+        let message = NearbyMessage.blob(number: .max, Data(repeating: 1, count: length))
+        let packed = Padding.pack(try message.encoded(), compressing: message.isCompressible)
+        #expect(packed.count == budget)
+        #expect(length >= budget - 32)
+    }
+
+    /// Delivery.tla: the source of the original cannot return until we have looked for the new text.
+    @Test func aCopyPassesAnOriginalThatIsStillBeingChecked() async throws {
+        actor Source {
+            var waiting: CheckedContinuation<Original?, Never>?
+            func open() async -> Original? { await withCheckedContinuation { waiting = $0 } }
+            func release() { waiting?.resume(returning: .data(Data(repeating: 1, count: 1024))) }
+        }
+        let source = Source()
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (replica, blob) = try await Self.replica(size: 1024)
+        let line = try await Line(from: replica) { _ in await source.open() }
+        let place = try await replica.place(upTo: replica.lastSequence())
+        let request = Task { await line.taker.ask(for: blob, size: 1024, into: folder.appending(path: "copy")) }
+        try #require(try await eventually { await source.waiting != nil })
+        let text = DocumentKey(.clip, "live")
+        try await replica.edit { try $0.set(text, Document.content, to: Data([1])) }
+        try await line.giver.begin(after: place)
+        let arrived = try await eventually(.seconds(1)) { try await line.destination.document(text) != nil }
+        await source.release()
+        #expect(arrived)
+        #expect(await request.value)
+        await line.cut()
     }
 
     /// Neither side holds the original in memory: the giver reads a slice at a time, the taker writes each to its file.

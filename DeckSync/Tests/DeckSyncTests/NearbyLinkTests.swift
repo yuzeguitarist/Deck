@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import os
 
 @testable import DeckSync
 
@@ -83,6 +84,22 @@ struct NearbyLinkTests {
         #expect(try await eventually { await mac.log.peers.isEmpty })
     }
 
+    @Test func aRejectedPageCannotReportThatEverythingArrived() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.network], paired: key)
+        let phone = try Device("phone", 2, in: room, ways: [.network], paired: key)
+        try await mac.copy(["today"])
+        try await mac.replica.edit(at: Date().addingTimeInterval(48 * 3600)) {
+            try $0.set(DocumentKey(.clip, "future"), Document.content, to: Data([1]))
+        }
+        try await start(mac, phone)
+        try #require(try await eventually { try await phone.texts.contains("today") })
+        try #require(try await isQuiet(room, .network))
+        #expect(try await phone.replica.seen("mac") == nil)
+        #expect(await !phone.link.isCaughtUp)
+        await stop(mac, phone)
+    }
+
     @Test func changesReachAThirdDeviceOverTheSecond() async throws {
         let room = Room()
         let devices = try [1, 2, 3].map { try Device("device \($0)", UInt64($0), in: room, ways: [.network], paired: key) }
@@ -96,6 +113,48 @@ struct NearbyLinkTests {
         // Nothing goes round: the last of them is at rest.
         #expect(try await isQuiet(room, .network))
         await stop(devices[0], devices[1], devices[2])
+    }
+
+    @Test(arguments: [DeviceProfile.Model.phone, .mac])
+    func aStalledSocketDoesNotStrandANewCopy(_ model: DeviceProfile.Model) async throws {
+        let room = Room()
+        let a = try Device("a", 1, in: room, paired: key)
+        let b = try Device("b", 2, in: room, model: model, paired: key)
+        try await start(a, b)
+        try #require(try await eventually { await (a.link.ways(to: "b").count, b.link.ways(to: "a").count) == (2, 2) })
+        try #require(try await isQuiet(room, .bluetooth))
+        let before = await room.written(.bluetooth)
+        try await a.copy(["healthy"])
+        try #require(try await eventually { try await b.texts.contains("healthy") })
+        try await Task.sleep(for: .seconds(1))
+        #expect(await room.written(.bluetooth) == before)
+
+        for i in 0..<4 {
+            try await a.copy(["warm \(i)"])
+            try await b.copy(["warmed \(i)"])
+            try #require(try await eventually { try await areSame(a, b) })
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(await room.written(.bluetooth) == before)
+        // Matching documents can precede the return page recording the last warm copy.
+        let last = try await a.replica.lastSequence()
+        let place = try #require(try await a.replica.place(upTo: last))
+        try #require(try await eventually { try await b.replica.seen("a") == place })
+        let calls = await room.calls
+        await room.pause(.network, true)
+        try await a.copy(["stalled"])
+        try await a.copy(["newer"])
+        try await b.copy(["back"])
+        let delivered = try await eventually(.seconds(2)) { try await areSame(a, b) }
+        #expect(delivered)
+        #expect(try await b.replica.seen("a") == place)
+        #expect(await room.calls == calls)
+        await room.pause(.network, false)
+        #expect(try await eventually { try await b.replica.seen("a") != place })
+        #expect(try await eventually { try await areSame(a, b) })
+        #expect(try await isQuiet(room, .network))
+        #expect(try await isQuiet(room, .bluetooth))
+        await stop(a, b)
     }
 
     @Test func theNetworkComesBeforeBluetoothAndBluetoothGoesOn() async throws {
@@ -375,6 +434,27 @@ struct NearbyLinkTests {
         await stop(mac, phone)
     }
 
+    @Test(arguments: [CloudOriginals.Network.constrained, .expensive, .offline])
+    func aMeteredOrBrokenCloudDoesNotPreemptBluetooth(_ path: CloudOriginals.Network) async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.bluetooth], paired: key)
+        defer { try? FileManager.default.removeItem(at: mac.partials) }
+        let data = Data(repeating: 5, count: 2 * 1024 * 1024 + 1)
+        try await picture(data, on: phone)
+        await mac.link.setCloudNetwork(path)
+        try await start(mac, phone)
+        try #require(try await eventually { try await mac.replica.blob(of: "picture") != nil })
+        let fallback = mac.partials.appending(path: "cloud")
+        let file = try #require(try await mac.link.blob("picture", fromCloud: { fallback }))
+        #expect(file != fallback)
+        if file != fallback { #expect(try Data(contentsOf: file) == data) }
+        await phone.link.stop()
+        try #require(try await eventually { await mac.link.peers.isEmpty })
+        #expect(try await mac.link.blob("picture", fromCloud: { fallback }) == fallback)
+        await mac.link.stop()
+    }
+
     @Test(arguments: [false, true]) func aPictureSavedByTheKeyboardFitsOnBluetooth(restingPeer: Bool) async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, ways: [.bluetooth], paired: key)
@@ -451,6 +531,24 @@ struct NearbyLinkTests {
             Issue.record("Tried a closed Bluetooth connection after the peer reconnected")
         }
         await stop(mac, phone)
+    }
+
+    @Test func aLiveButStalledSocketDoesNotKeepAnOriginalFromBluetooth() async throws {
+        let room = Room()
+        let a = try Device("a", 1, in: room, paired: key)
+        let b = try Device("b", 2, in: room, model: .phone, paired: key)
+        let data = Data(repeating: 9, count: 300_000)
+        try await picture(data, on: a)
+        try await start(a, b)
+        try #require(try await eventually { try await b.replica.blob(of: "picture") != nil })
+        try #require(try await eventually { await b.link.ways(to: "a").count == 2 })
+        await room.pause(.network, true)
+        let download = Task { try await self.download("picture", to: b) }
+        let sent = try await eventually(.seconds(3)) { await room.written(.bluetooth) > data.count }
+        await room.pause(.network, false)
+        #expect(sent)
+        #expect(try await download.value == data)
+        await stop(a, b)
     }
 
     @Test func aNetworkCutContinuesTheSameDownloadOverBluetooth() async throws {
@@ -577,6 +675,63 @@ struct NearbyLinkTests {
         #expect(await phone.link.peers["mac"] != .network)
         try await phone.link.start()
         #expect(try await eventually { await mac.log.peers == ["phone": .network] })
+        await stop(mac, phone)
+    }
+
+    @Test func aHandshakeThatFinishesAfterRestDoesNotReopenTheNetwork() async throws {
+        let mac = try Device("mac", 1, in: Room(), paired: key)
+        let phone = try Device("phone", 2, in: Room(), model: .phone, paired: key)
+        try await start(mac, phone)
+        let (left, right) = Pipe.pair()
+        let progress = OSAllocatedUnfairLock(initialState: (rested: false, ended: false))
+        async let call = mac.link.serve(left, as: .caller(key))
+        let answer = Task {
+            defer { progress.withLock { $0.ended = true } }
+            return await phone.link.serve(right, as: nil) { _ in
+                let rest = Task { try? await phone.link.rest() }
+                rest.cancel()
+                await rest.value
+                progress.withLock { $0.rested = true }
+            }
+        }
+        #expect(try await eventually { progress.withLock { $0.rested } })
+        #expect(try await eventually(.seconds(2)) { progress.withLock { $0.ended } })
+        #expect(await phone.link.peers.isEmpty)
+        await stop(mac, phone)
+        #expect(await answer.value == "mac")
+        _ = await call
+    }
+
+    @Test func restRetiresTheNetworkRouteBeforeTheFinalReadReturns() async throws {
+        struct LateRead: ByteChannel {
+            let way = NearbyWay.network
+            let pipe: Pipe
+            let release = AsyncStream<Void>.makeStream()
+            func write(_ data: Data) async throws { try await pipe.write(data) }
+            func close() { pipe.close() }
+            func read(_ count: Int) async throws -> Data {
+                do { return try await pipe.read(count) } catch {
+                    for await _ in release.stream {}
+                    throw error
+                }
+            }
+        }
+        let mac = try Device("mac", 1, in: Room(), paired: key)
+        let phone = try Device("phone", 2, in: Room(), model: .phone, paired: key)
+        try await start(mac, phone)
+        let (left, right) = Pipe.pair()
+        let socket = LateRead(pipe: right)
+        defer { socket.release.continuation.finish() }
+        let call = Task { await mac.link.serve(left, as: .caller(key)) }
+        let answer = Task { await phone.link.serve(socket, as: nil) }
+        try #require(try await eventually { await phone.link.peers["mac"] == .network })
+        // Expire the background grace period with the read callback still in flight.
+        let rest = Task { try await phone.link.rest() }
+        rest.cancel()
+        try await rest.value
+        #expect(await phone.link.peers["mac"] == nil)
+        socket.release.continuation.finish()
+        _ = await (call.value, answer.value)
         await stop(mac, phone)
     }
 

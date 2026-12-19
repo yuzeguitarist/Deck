@@ -26,6 +26,50 @@ struct CloudLinkPullPruneTests {
         return try #require(try await tmp.document(key))
     }
 
+    @Test func aBriefDisconnectRetriesOnlyTheInterruptedPageAfterTheServersDelay() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        let first = Data([1]), second = Data([2])
+        var asked: [Data?] = []
+        var failed = ContinuousClock.now
+        try await CloudLink.pullPages(
+            in: zoneID, replica: replica, sealer: sealer, logger: logger, decodeToken: { $0 },
+            fetch: { token in
+                asked.append(token)
+                if asked.count == 1 { return .init(modifications: [:], deletions: [], token: first, moreComing: true) }
+                if asked.count == 2 {
+                    failed = .now
+                    return try await CloudLink.ZonePage.read {
+                        throw CKError(.networkFailure, userInfo: [CKErrorRetryAfterKey: 0.05])
+                    }
+                }
+                #expect(failed.duration(to: .now) >= .milliseconds(50))
+                return try await CloudLink.ZonePage.read {
+                    .init(modifications: [:], deletions: [], token: second, moreComing: false)
+                }
+            })
+        #expect(asked == [nil, first, first])
+        #expect(try await replica.state(CloudLink.StateKey.token) == second)
+    }
+
+    @Test(arguments: [CKError.Code.networkFailure, .networkUnavailable, .requestRateLimited, .notAuthenticated])
+    func onlyOneTransientPageIsRetried(_ code: CKError.Code) async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.setState(CloudLink.StateKey.token, Data([1]))
+        var calls = 0
+        await #expect(throws: CKError.self) {
+            try await CloudLink.pullPages(
+                in: zoneID, replica: replica, sealer: sealer, logger: logger, decodeToken: { $0 },
+                fetch: { _ in
+                    calls += 1
+                    throw CKError(code, userInfo: [CKErrorRetryAfterKey: 0.01])
+                })
+        }
+        #expect(calls == (code == .networkFailure ? 2 : 1))
+        #expect(try await replica.state(CloudLink.StateKey.token) == Data([1]))
+    }
+
     @Test func expiredTokenRetriesImmediatelyAndReconcilesPrunedRecordsAcrossPages() async throws {
         let sealer = Sealer(key: VaultKey())
         let replica = try Replica(path: ":memory:", device: 1)
@@ -259,6 +303,79 @@ struct CloudLinkPullPruneTests {
                 return Dictionary(uniqueKeysWithValues: requested.map { ($0, .success(())) })
             })
         #expect(try await replica.document(key) != nil)
+    }
+
+    @Test func pushesDuringAFetchShareOneFollowingFetch() async throws {
+        actor Gate {
+            var requests = 0
+            var resume: CheckedContinuation<Void, Never>?
+            func fetch() async -> Bool {
+                requests += 1
+                if requests == 1 { await withCheckedContinuation { resume = $0 } }
+                return !Task.isCancelled
+            }
+            func open() { resume?.resume(); resume = nil }
+        }
+        let queue = CloudLink.PullQueue()
+        let gate = Gate()
+        let first = Task { await queue.run { await gate.fetch() } }
+        try #require(try await eventually { await gate.requests == 1 })
+        let foreground = Task { await queue.run(joiningCurrent: true) { false } }
+        try #require(try await eventually { await queue.waiterCount == 2 })
+        let followers = (1...20).map { _ in Task { await queue.run { await gate.fetch() } } }
+        try #require(try await eventually { await queue.waiterCount == followers.count + 2 })
+        followers[1].cancel()
+        await gate.open()
+        #expect(await first.value)
+        #expect(await foreground.value)
+        for (index, task) in followers.enumerated() { #expect(await task.value == (index != 1)) }
+        #expect(await gate.requests == 2)
+        #expect(await queue.run { await gate.fetch() })
+        #expect(await gate.requests == 3)
+    }
+
+    @Test func aCancelledReadDoesNotBlockTheFirstPullAfterRecovery() async throws {
+        let queue = CloudLink.PullQueue()
+        let (ready, signal) = AsyncStream.makeStream(of: Void.self)
+        // A server can outlive the task that was waiting for its page.
+        let late = Task {
+            try await Task.sleep(for: .seconds(2))
+            return CloudLink.ZonePage(modifications: [:], deletions: [], token: Data([1]), moreComing: false)
+        }
+        defer { late.cancel() }
+        let first = Task {
+            await queue.run {
+                let page = try? await CloudLink.ZonePage.read {
+                    signal.yield()
+                    return try await late.value
+                }
+                if page != nil { Issue.record("A cancelled read handed off its page") }
+                return false
+            }
+        }
+        _ = await ready.first { _ in true }
+        await queue.cancelAll()
+        let start = ContinuousClock.now
+        #expect(await !first.value)
+        #expect(await queue.run { true })
+        #expect(start.duration(to: .now) < .seconds(1))
+    }
+
+    @Test func shutdownReleasesEveryWaiterWithoutRunningAQueuedPullInAnotherSession() async throws {
+        let queue = CloudLink.PullQueue()
+        let first = Task {
+            await queue.run {
+                try? await Task.sleep(for: .seconds(5))
+                return true
+            }
+        }
+        try #require(try await eventually { await queue.waiterCount == 1 })
+        let following = Task { await queue.run { Issue.record("Ran a stale fetch"); return true } }
+        try #require(try await eventually { await queue.waiterCount == 2 })
+        await queue.cancelAll()
+        #expect(await !first.value)
+        #expect(await !following.value)
+        #expect(await queue.run { true })
     }
 
     @Test func pullQueueSerializesOverlappingPullsSoExpiredRetryCannotClobberNewerToken() async throws {

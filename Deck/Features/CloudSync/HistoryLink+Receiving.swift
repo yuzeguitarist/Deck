@@ -122,7 +122,18 @@ extension HistoryLink {
             }
         }
         let result = try await store.applySync(writes, from: place, to: sequence)
-        for id in receivedOriginals { await originalReceived(id) }
+        if !receivedOriginals.isEmpty, !result.saved.isEmpty {
+            // A concurrent edit can skip one write while the batch still advances the cursor.
+            if result.saved.count != writes.count {
+                let saved = Set(result.saved)
+                let installed = (try? await store.historyStates(receivedOriginals)) ?? [:]
+                receivedOriginals = receivedOriginals.filter { id in
+                    guard let row = installed[id] else { return false }
+                    return saved.contains(row.id)
+                }
+            }
+            for id in receivedOriginals { await originalReceived(id) }
+        }
         await DeckDataStore.shared.showSynced(result, sourcesChanged: sourcesChanged)
         fetchBlobs()
     }
@@ -156,9 +167,10 @@ extension HistoryLink {
     private func fetchBlobs() {
         guard remoteBlobs != nil, !isStopped else { return }
         for id in fetches.begin(among: awaitedBlobs) {
+            let allowingCloud = fetches.running[id] == .all
             blobTasks[id] = Task(priority: .utility) {
                 var isHere = false
-                if let arrival = try? await fetch(id) { isHere = await deliver(arrival, for: id) }
+                if let arrival = try? await fetch(id, allowingCloud: allowingCloud) { isHere = await deliver(arrival, for: id) }
                 blobTasks[id] = nil
                 fetches.end(id, isHere: isHere)
                 guard !Task.isCancelled else { return }
@@ -170,7 +182,7 @@ extension HistoryLink {
 
     /// The data of a clip, in a file among the received files when the history keeps the clip as one. Nil while no
     /// device gives it, and while the disk of the history has less room than the data and 1 GB.
-    private func fetch(_ id: String) async throws -> Arrival? {
+    private func fetch(_ id: String, allowingCloud: Bool) async throws -> Arrival? {
         guard let remoteBlobs, let clip = try await replica.document(DocumentKey(.clip, id)).flatMap({ Clip(id: id, $0) }),
               let blob = clip.content.blob, clip.canTakeBlob else { return nil }
         let storage = store.getStorageDirectory()
@@ -179,7 +191,7 @@ extension HistoryLink {
         if clip.isKeptAsFile, let file = received.file(of: id, named: name, size: blob.size) { return .file(file) }
         let free = try? URL(fileURLWithPath: storage).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         if let free = free?.volumeAvailableCapacityForImportantUsage, free < Int64(blob.size) + 1_000_000_000 { return nil }
-        switch try await remoteBlobs.blob(for: id) {
+        switch try await remoteBlobs.blob(for: id, allowingCloud: allowingCloud) {
         case nil: return nil
         case .data(let data) where clip.isKeptAsFile: return .file(try received.place(data, for: id, named: name))
         case .file(let download) where clip.isKeptAsFile: return .file(try received.place(download, for: id, named: name))

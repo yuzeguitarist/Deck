@@ -56,6 +56,8 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// The look at the account and the key that is under way. Who wants one meanwhile waits for it.
     private var verifying: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
+    private var changedWhileChecking = false
+    private var queued: (delay: UploadDelay, timer: Task<Void, Never>)?
     private var lateTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
@@ -286,7 +288,9 @@ public actor CloudLink: CKSyncEngineDelegate {
                 guard next != previous else { continue }
                 network = next
                 await originals.setNetwork(next)
+                await near?.setCloudNetwork(next)
                 guard !Task.isCancelled else { return }
+                flushQueued()
                 if next == .offline {
                     pullTask?.cancel()
                     pullTask = nil
@@ -308,6 +312,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     }
 
     private func close(_ next: CloudStatus = .off) async {
+        clearDelay()
         for task in [pushTask, lateTask, retryTask, networkTask, pullTask, tidyTask, resealTask] { task?.cancel() }
         pullTask = nil
         (pushTask, lateTask, retryTask, networkTask, tidyTask, resealTask) = (nil, nil, nil, nil, nil, nil)
@@ -316,6 +321,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         trust.doubt()
         network = nil
         (remainingOriginals, blobBytes) = (0, nil)
+        await near?.setCloudNetwork(nil)
         await pullQueue.cancelAll()
         await originals.stop()
         (movingCount, needsZone) = (nil, false)
@@ -359,8 +365,13 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Gives the keys of iCloud to the link for nearby devices, now and whenever they change. In the mode
     /// `pairedOnly` the link also brings the key to devices that it knows, and takes it from them.
     public func share(with near: NearbyLink?) async {
-        if near !== self.near { await self.near?.setVault(NearbyVault()) }
+        if near !== self.near {
+            flushQueued()
+            await self.near?.setCloudNetwork(nil)
+            await self.near?.setVault(NearbyVault())
+        }
         self.near = near
+        await near?.setCloudNetwork(network)
         await shareKeys()
     }
 
@@ -506,14 +517,30 @@ public actor CloudLink: CKSyncEngineDelegate {
     /// Call after the person changed something. Changes that follow within a moment go
     /// together.
     public func push(after delay: Duration = .milliseconds(120)) {
-        guard let engine, pushTask == nil else { return }
+        guard let engine else { return }
+        if delay == .zero {
+            pushTask?.cancel()
+            clearDelay()
+        } else if pushTask != nil {
+            changedWhileChecking = true
+            return
+        }
         if !isVerified { Task { await verify() } }
         pushTask = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
+            changedWhileChecking = false
+            let window = delay > .zero && mayDelay ? await near?.uploadDelay() : nil
+            guard !Task.isCancelled, self.engine === engine else { return }
             pushTask = nil
+            if let window, mayDelay, !changedWhileChecking, window.until > .now {
+                schedule(window)
+                return
+            }
+            clearDelay()
             do {
                 try await queueUnsent()
+                guard self.engine === engine, network != .offline else { return }
                 if isVerified, !engine.state.pendingRecordZoneChanges.isEmpty {
                     showProgress()
                     try await engine.sendDetached()
@@ -526,13 +553,49 @@ public actor CloudLink: CKSyncEngineDelegate {
         }
     }
 
+    private var mayDelay: Bool {
+        guard network?.isMetered == true, isVerified, movingCount == nil, resealTask == nil,
+            engine?.state.pendingRecordZoneChanges.isEmpty == true else { return false }
+        switch status {
+        case .upToDate, .queued: return true
+        default: return false
+        }
+    }
+
+    private func schedule(_ window: UploadDelay) {
+        let until = min(queued?.delay.until ?? window.until, window.until)
+        if queued?.delay.until == until {
+            queued?.delay = UploadDelay(count: window.count, until: until)
+        } else {
+            clearDelay()
+            let timer = Task { [weak self] in
+                do { try await Task.sleep(until: until) } catch { return }
+                await self?.flushQueued()
+            }
+            queued = (window, timer)
+        }
+        showProgress()
+    }
+
+    private func clearDelay() {
+        queued?.timer.cancel()
+        queued = nil
+    }
+
+    /// A peer joined, left, or changed routes. The previous receipts no longer describe the set.
+    public func flushQueued() {
+        changedWhileChecking = true
+        if queued != nil { push(after: .zero) }
+    }
+
     /// Tries again what iCloud refused. Call it when the person comes back: they may have made room.
     public func retry() {
-        (refusals, originalsHaveNoRoom) = (Refusals(), false)
+        refusals.retry()
+        originalsHaveNoRoom = false
         Task {
             await originals.retry()
-            await originals.retryMissing()
             push(after: .zero)
+            await originals.retryMissing()
         }
     }
 
@@ -545,21 +608,23 @@ public actor CloudLink: CKSyncEngineDelegate {
         let left = resealTask == nil ? engine.state.pendingRecordZoneChanges.count : 0
         status = Self.status(
             documents: left, bytes: blobBytes, resealing: movingCount, documentsHaveNoRoom: refusals.hasNoRoom,
-            originalsHaveNoRoom: originalsHaveNoRoom, previous: status)
+            originalsHaveNoRoom: originalsHaveNoRoom, queued: queued?.delay.count ?? 0, previous: status)
     }
 
     /// What is left, in the terms of the settings. Originals that iCloud has no room for wait, and do not hold up the
     /// documents: they get a problem of their own.
     static func status(
         documents: Int, bytes: (moving: Int, waiting: Int)?, resealing: Int?, documentsHaveNoRoom: Bool,
-        originalsHaveNoRoom: Bool, previous: CloudStatus = .starting, now: Date = Date()
+        originalsHaveNoRoom: Bool, queued: Int = 0, previous: CloudStatus = .starting, now: Date = Date()
     ) -> CloudStatus {
         // A retry can outlive the account, and upkeep can finish before the first count.
         guard previous.allowsKey, let bytes else { return previous }
         if documentsHaveNoRoom { return .problem(.storageFull) }
         if originalsHaveNoRoom { return .problem(.waitingForRoom) }
         if let resealing, resealing > 0 { return .resealing(resealing) }
-        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else { return .upToDate(now) }
+        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else {
+            return queued > 0 ? .queued(queued) : .upToDate(now)
+        }
         return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
 
@@ -568,7 +633,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         guard pullTask == nil, let engine else { return }
         pullTask = Task {
             guard !Task.isCancelled, self.engine === engine else { return }
-            await pull()
+            await pull(joiningCurrent: true)
             if !Task.isCancelled, self.engine === engine { pullTask = nil }
         }
     }
@@ -579,46 +644,89 @@ public actor CloudLink: CKSyncEngineDelegate {
         let deletions: [CKRecord.ID]
         let token: Data
         let moreComing: Bool
+
+        /// A cancelled network read can finish after the path returns. Only the read can
+        /// outlive the queue. Applying its records and token always stays in the queue.
+        static func read(_ fetch: @escaping @Sendable () async throws -> ZonePage) async throws -> ZonePage {
+            let (pages, sender) = AsyncThrowingStream.makeStream(of: ZonePage.self)
+            let request = Task {
+                do {
+                    try Task.checkCancellation()
+                    sender.yield(try await fetch())
+                } catch { sender.finish(throwing: error) }
+            }
+            defer { request.cancel() }
+            var iterator = pages.makeAsyncIterator()
+            guard let page = try await iterator.next() else { throw CancellationError() }
+            return page
+        }
     }
 
-    /// Serializes overlapping `pull()` calls so an older fetch cannot race with a newer change token.
+    /// One fetch owns the token. All pushes during that fetch share its successor,
+    /// so a notification arriving after the server took its snapshot cannot be lost.
     actor PullQueue {
-        private var tail: Task<Bool, Never>?
-        private var active: [Int: Task<Bool, Never>] = [:]
-        private var generation = 0
+        typealias Fetch = @Sendable () async -> Bool
+        private typealias Waiters = [UUID: CheckedContinuation<Bool, Never>]
+        private var task: Task<Void, Never>?
+        private var current: Waiters = [:]
+        private var pending: (fetch: Fetch, waiters: Waiters)?
 
-        func run(_ operation: @escaping @Sendable () async -> Bool) async -> Bool {
-            let previous = tail
-            generation += 1
-            let mine = generation
-            let next = Task {
-                _ = await previous?.value
-                guard !Task.isCancelled else { return false }
-                return await operation()
-            }
-            tail = next
-            active[mine] = next
-            return await withTaskCancellationHandler {
-                let ok = await next.value
-                active.removeValue(forKey: mine)
-                if generation == mine { tail = nil }
-                return ok
+        var waiterCount: Int { current.count + (pending?.waiters.count ?? 0) }
+
+        func run(joiningCurrent: Bool = false, _ operation: @escaping Fetch) async -> Bool {
+            guard !Task.isCancelled else { return false }
+            let id = UUID()
+            let ok: Bool = await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter in
+                    if joiningCurrent, pending == nil, !current.isEmpty {
+                        current[id] = waiter
+                    } else {
+                        if pending == nil { pending = (operation, [:]) }
+                        pending?.waiters[id] = waiter
+                        runNext()
+                    }
+                }
             } onCancel: {
-                next.cancel()
+                Task { await self.cancel(id) }
+            }
+            return ok && !Task.isCancelled
+        }
+
+        private func runNext() {
+            guard task == nil, let next = pending else { return }
+            pending = nil
+            current = next.waiters
+            task = Task {
+                let ok = Task.isCancelled ? false : await next.fetch()
+                for waiter in current.values { waiter.resume(returning: ok) }
+                current = [:]
+                task = nil
+                runNext()
             }
         }
 
+        private func cancel(_ id: UUID) {
+            current.removeValue(forKey: id)?.resume(returning: false)
+            pending?.waiters.removeValue(forKey: id)?.resume(returning: false)
+            if pending?.waiters.isEmpty == true { pending = nil }
+            if current.isEmpty { task?.cancel() }
+        }
+
         func cancelAll() {
-            for task in active.values { task.cancel() }
+            task?.cancel()
+            for waiter in current.values { waiter.resume(returning: false) }
+            if let pending { for waiter in pending.waiters.values { waiter.resume(returning: false) } }
+            current = [:]
+            pending = nil
         }
     }
 
     /// Reads what is new right now. An engine that was restored from a saved state asks the
     /// server only after a push or when the app comes to the front.
     @discardableResult
-    public func pull() async -> Bool {
+    public func pull(joiningCurrent: Bool = false) async -> Bool {
         guard let engine, trust.sealer != nil else { return false }
-        return await pullQueue.run { [weak self] in
+        return await pullQueue.run(joiningCurrent: joiningCurrent) { [weak self] in
             guard let self else { return false }
             return await self.performPull(for: engine)
         }
@@ -632,12 +740,14 @@ public actor CloudLink: CKSyncEngineDelegate {
                 in: zone, replica: replica, sealer: sealer, logger: logger,
                 isCurrent: { self.engine === engine },
                 decodeToken: { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) },
-                fetch: { token in
-                    let page = try await self.database.recordZoneChanges(inZoneWith: zone, since: token)
-                    let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-                    return ZonePage(
-                        modifications: page.modificationResultsByID.mapValues { $0.map(\.record) },
-                        deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
+                fetch: { [database] token in
+                    try await ZonePage.read {
+                        let page = try await database.recordZoneChanges(inZoneWith: zone, since: token)
+                        let archived = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+                        return ZonePage(
+                            modifications: page.modificationResultsByID.mapValues { $0.map(\.record) },
+                            deletions: page.deletions.map(\.recordID), token: archived, moreComing: page.moreComing)
+                    }
                 })
             guard !Task.isCancelled, self.engine === engine else { return false }
             try? await Self.openParked(with: sealer, in: replica, isCurrent: { self.engine === engine })
@@ -684,6 +794,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     ) async throws {
         var tokenData = try await replica.state(StateKey.token)
         var retriedExpired = false
+        var retriedConnection = false
         while true {
             guard !Task.isCancelled, isCurrent() else { return }
             var cursor = tokenData.flatMap(decodeToken)
@@ -696,7 +807,18 @@ public actor CloudLink: CKSyncEngineDelegate {
             do {
                 while more {
                     guard !Task.isCancelled, isCurrent() else { return }
-                    let page = try await fetch(cursor)
+                    let page: ZonePage
+                    do {
+                        page = try await fetch(cursor)
+                    } catch let error as CKError where error.code == .networkFailure && !retriedConnection {
+                        // A socket can break without a path change. Keep the current cursor and
+                        // the full-fetch reconciliation set. An offline path cancels this pull.
+                        let delay = error.retryAfterSeconds ?? 1
+                        guard (0...5).contains(delay) else { throw error }
+                        retriedConnection = true
+                        try await Task.sleep(for: .seconds(delay))
+                        continue
+                    }
                     guard !Task.isCancelled, isCurrent() else { return }
                     let records = try Self.modifiedRecords(from: page.modifications)
                     if isFull {
@@ -768,6 +890,8 @@ public actor CloudLink: CKSyncEngineDelegate {
         let free = Self.queueLength - engine.state.pendingRecordZoneChanges.count
         guard free > 0 else { return }
         let names = try await replica.unsentNames(urgency, limit: free + refusals.count).filter { !refusals.holdsBack($0) }
+        guard self.engine === engine else { return }
+        clearDelay()
         engine.state.add(pendingRecordZoneChanges: names.prefix(free).map { .saveRecord(recordID($0)) })
     }
 
@@ -871,11 +995,6 @@ public actor CloudLink: CKSyncEngineDelegate {
         await originals.moveAll()
     }
 
-    /// Whether parts of originals over 100 MB may be sent. Not in Low Data Mode, so they wait for another network.
-    public func setLargeDataAllowed(_ isAllowed: Bool) async {
-        await originals.setLargeDataAllowed(isAllowed)
-    }
-
     /// Tells iCloud sync that the original of clip `id` is now on this device so a deferred upload can resume.
     public func originalAvailable(_ id: String) async {
         await originals.originalAvailable(id)
@@ -953,8 +1072,10 @@ public actor CloudLink: CKSyncEngineDelegate {
         _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard syncEngine === engine, isVerified, !refusals.holdsAll() else { return nil }
-        let pending = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: pending) { id in
+        let limit = await originals.documentLimit
+        guard syncEngine === engine, isVerified, limit > 0 else { return nil }
+        let pending = syncEngine.state.pendingRecordZoneChanges.lazy.filter { context.options.scope.contains($0) }.prefix(limit)
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: Array(pending)) { id in
             if let record = await self.record(for: id) { return record }
             syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
             return nil

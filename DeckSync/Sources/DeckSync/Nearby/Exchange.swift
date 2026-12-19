@@ -33,9 +33,10 @@ actor Exchange {
 
         static func of(_ way: NearbyWay) -> Limits {
             switch way {
-            case .network: Limits(message: 256 * 1024, document: .max, blob: CloudBlobs.sizeLimit, part: 60 * 1024)
+            // Leave room for the message header and padding length inside the last frame.
+            case .network: Limits(message: 256 * 1024, document: .max, blob: CloudBlobs.sizeLimit, part: 64 * 1024 - 32)
             // The largest keyboard picture fits. Send half a second of it at a time at 30 KB/s.
-            case .bluetooth: Limits(message: 32 * 1024, document: 16 * 1024, blob: 8 * 1024 * 1024, part: 16 * 1024)
+            case .bluetooth: Limits(message: 32 * 1024, document: 16 * 1024, blob: 8 * 1024 * 1024, part: 16 * 1024 - 32)
             }
         }
     }
@@ -82,7 +83,7 @@ actor Exchange {
         sent = .whole(skippedAfter)
         self.skippedAfter = nil
         page = nil
-        await connection.wake()
+        await changed()
     }
 
     // MARK: Sending documents
@@ -121,6 +122,12 @@ actor Exchange {
     private var grace: Task<Void, Never>?
     private var expired = false
     private var needsConfirmation = false
+    private var needsNews = false
+
+    func changed() async {
+        needsNews = true
+        await connection.wake()
+    }
 
     /// The other device wants to be told over this connection, beginning after this place.
     func begin(after place: Replica.Place?) async throws {
@@ -131,7 +138,7 @@ actor Exchange {
         let first = last - start > limits.longBacklog ? last - limits.newestCount : start
         sent = Sent(done: start, gap: first, live: first)
         needsConfirmation = start == last
-        await connection.wake()
+        await changed()
     }
 
     /// It is told over another connection now.
@@ -161,7 +168,7 @@ actor Exchange {
         }
         page.isReady = true
         self.page = page
-        await connection.wake()
+        await changed()
     }
 
     private func nextNews() async throws -> (NearbyMessage, Outbox.Lane)? {
@@ -258,8 +265,10 @@ actor Exchange {
         return bits
     }
 
-    /// Returns whether something changed.
-    func receive(_ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date()) async throws -> Bool {
+    /// Only a whole, accepted prefix counts as caught up, including across split pages.
+    func receive(
+        _ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date(), reporting: Bool = false
+    ) async throws -> (changed: Bool, accepted: Replica.Place?, stored: [UInt64]) {
         if documents.contains(where: { !Replica.isAcceptable($0.1, now: now) }) { hasRejectedFuture = true }
         let upTo = hasRejectedFuture ? nil : place.map { (device, $0) }
         let result = try await replica.receive(documents, upTo: upTo, now: now)
@@ -269,20 +278,27 @@ actor Exchange {
                 known?.insert(Replica.digest(key, document))
             }
         }
-        return !result.changes.isEmpty || !result.heard.isEmpty
+        var stored: [UInt64] = []
+        if reporting, !hasRejectedFuture {
+            for change in result.changes.suffix(LiveCopies.limit) where change.key.kind == .clip {
+                guard let clip = Clip(id: change.key.id, change.after), clip.content.blob == nil else { continue }
+                stored.append(Replica.digest(change.key, change.after))
+            }
+        }
+        return (!result.changes.isEmpty || !result.heard.isEmpty, upTo?.1, stored)
     }
 
     // MARK: Large data
 
     private struct Delivery {
         let number: UInt64
-        let reader: OriginalReader
-        var offset: Int
+        let reader: OriginalReader?
+        var remaining: Range<Int>
     }
 
     private struct Download {
         let handle: FileHandle
-        let file: URL
+        let file: URL?
         var length: Int
         let size: Int
         let digest: Data?
@@ -290,17 +306,18 @@ actor Exchange {
         let progress: @Sendable (Int) -> Void
         /// When it was asked for, or when a part of it came last.
         var lastPart = ContinuousClock.now
+        var timeout: Task<Void, Never>?
     }
 
     private static let mostRequests = 32
 
-    private var requests: [(number: UInt64, blob: Replica.Blob, offset: Int)] = []
+    private var requests: [(number: UInt64, blob: Replica.Blob, range: Range<Int>)] = []
     private var delivery: Delivery?
-    /// Request number currently verifying its original off-actor so `drop(_:)` can cancel starting it.
-    private var preparing: UInt64?
+    private var preparing: (number: UInt64, task: Task<Void, Never>)?
     private var wasPart = false
     private var downloads: [UInt64: Download] = [:]
     private var downloadCount: UInt64 = 0
+    private(set) var quality = SourceQuality()
     /// When a part of any download came last.
     private var lastPart = ContinuousClock.now
     private var isOver = false
@@ -317,7 +334,8 @@ actor Exchange {
     /// - Returns: Whether the file is complete. Not when the other device does not have the data, when that is too
     ///   much for this way, or when the connection ends.
     func ask(
-        for blob: Replica.Blob, size: Int, digest: Data? = nil, into file: URL, progress: @escaping @Sendable (Int) -> Void = { _ in }
+        for blob: Replica.Blob, size: Int, digest: Data? = nil, into file: URL, patience: Duration? = nil,
+        progress: @escaping @Sendable (Int) -> Void = { _ in }
     ) async -> Bool {
         guard !isOver, size > 0, size <= limits.blob, let (openedHandle, openedLength) = try? Self.open(file, size: size) else { return false }
         var handle = openedHandle
@@ -340,25 +358,52 @@ actor Exchange {
                 return true
             }
         }
-        progress(length)
+        return await request(blob, length..<size, handle, file: file, digest: digest, patience: patience ?? limits.patience, progress: progress)
+    }
+
+    /// The caller owns the file and verifies the whole original after both writers close.
+    func ask(
+        for blob: Replica.Blob, range: Range<Int>, into file: URL, patience: Duration,
+        progress: @escaping @Sendable (Int) -> Void
+    ) async -> Bool {
+        guard !isOver, !Task.isCancelled, !range.isEmpty, range.lowerBound >= 0, range.upperBound <= limits.blob,
+            let handle = try? FileHandle(forWritingTo: file)
+        else { return false }
+        do { try handle.seek(toOffset: UInt64(range.lowerBound)) } catch {
+            try? handle.close()
+            return false
+        }
+        return await request(blob, range, handle, file: nil, digest: nil, patience: patience, progress: progress)
+    }
+
+    private func request(
+        _ blob: Replica.Blob, _ range: Range<Int>, _ handle: FileHandle, file: URL?, digest: Data?, patience: Duration,
+        progress: @escaping @Sendable (Int) -> Void
+    ) async -> Bool {
+        progress(range.lowerBound)
         downloadCount += 1
         let number = downloadCount
-        return await withTaskCancellationHandler {
+        let start = ContinuousClock.now
+        let complete: Bool = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 downloads[number] = Download(
-                    handle: handle, file: file, length: length, size: size, digest: digest, continuation: continuation, progress: progress)
-                Task {
-                    do { try await connection.post(.askForBlob(number: number, blob, from: length)) } catch { finish(number, false) }
-                    while let mine = downloads[number]?.lastPart {
+                    handle: handle, file: file, length: range.lowerBound, size: range.upperBound, digest: digest,
+                    continuation: continuation, progress: progress)
+                downloads[number]?.timeout = Task {
+                    guard !Task.isCancelled else { return }
+                    do { try await connection.post(.askForBlob(number: number, blob, range)) } catch { finish(number, false) }
+                    while !Task.isCancelled, let mine = downloads[number]?.lastPart {
                         let last = max(mine, lastPart)
-                        if last + limits.patience < .now { return await giveUp(number) }
-                        try? await Task.sleep(until: last + limits.patience + .milliseconds(10))
+                        if last + patience < .now { return await giveUp(number) }
+                        try? await Task.sleep(until: last + patience + .milliseconds(10))
                     }
                 }
             }
         } onCancel: {
             Task { await giveUp(number) }
         }
+        if !Task.isCancelled { quality.record(bytes: range.count, elapsed: start.duration(to: .now), complete: complete) }
+        return complete
     }
 
     /// The file to append to, and how much it has. One that is longer than the data begins anew.
@@ -385,9 +430,10 @@ actor Exchange {
     /// - Parameter discarding: What came is not part of the data.
     private func finish(_ number: UInt64, _ isComplete: Bool, discarding: Bool = false) {
         guard let download = downloads.removeValue(forKey: number) else { return }
+        download.timeout?.cancel()
         try? download.handle.synchronize()
         try? download.handle.close()
-        if discarding { try? FileManager.default.removeItem(at: download.file) }
+        if discarding, let file = download.file { try? FileManager.default.removeItem(at: file) }
         download.continuation.resume(returning: isComplete)
     }
 
@@ -396,7 +442,7 @@ actor Exchange {
         guard var download = downloads[number] else { return }
         lastPart = .now
         // It does not come, and what is in the file may not belong to what the other device has now.
-        if part.isEmpty { return finish(number, false, discarding: true) }
+        if part.isEmpty { return finish(number, false, discarding: download.length == 0 || download.digest == nil) }
         guard download.length + part.count <= download.size else { return await giveUp(number, discarding: true) }
         do {
             try download.handle.write(contentsOf: part)
@@ -408,11 +454,11 @@ actor Exchange {
         downloads[number] = download
         download.progress(download.length)
         if download.length == download.size {
-            if let expected = download.digest {
+            if let expected = download.digest, let file = download.file {
                 guard let finished = downloads.removeValue(forKey: number) else { return }
+                finished.timeout?.cancel()
                 try? finished.handle.synchronize()
                 try? finished.handle.close()
-                let file = finished.file
                 let size = finished.size
                 let continuation = finished.continuation
                 Task {
@@ -426,40 +472,46 @@ actor Exchange {
         }
     }
 
-    /// The other device asks, from `offset` on.
-    func give(_ blob: Replica.Blob, number: UInt64, from offset: Int) async {
-        if requests.count < Self.mostRequests { requests.append((number, blob, offset)) }
-        await connection.wake()
+    func give(_ blob: Replica.Blob, number: UInt64, range: Range<Int>) {
+        guard !isOver, requests.count < Self.mostRequests else { return }
+        requests.append((number, blob, range))
+        prepareNext()
     }
 
     func drop(_ number: UInt64) {
         requests.removeAll { $0.number == number }
         if delivery?.number == number { delivery = nil }
-        if preparing == number { preparing = nil }
+        if preparing?.number == number {
+            preparing?.task.cancel()
+            preparing = nil
+        }
+        prepareNext()
+    }
+
+    /// Opening and checking a whole file must leave the writer free for live copies.
+    private func prepareNext() {
+        guard !isOver, preparing == nil, delivery == nil, !requests.isEmpty else { return }
+        let request = requests.removeFirst()
+        let task = Task {
+            let reader = await openVerifiedReader(for: request.blob)
+            guard !Task.isCancelled, !isOver else { return }
+            preparing = nil
+            delivery = Delivery(number: request.number, reader: reader, remaining: request.range)
+            await connection.wake()
+        }
+        preparing = (request.number, task)
     }
 
     /// One slice at a time is in memory.
-    private func nextPart() async -> NearbyMessage? {
-        while delivery == nil, !requests.isEmpty {
-            guard !isOver else { return nil }
-            let request = requests.removeFirst()
-            preparing = request.number
-            let reader = await openVerifiedReader(for: request.blob)
-            let stillWanted = preparing == request.number && !isOver
-            if preparing == request.number { preparing = nil }
-            guard stillWanted else { continue }
-            guard let reader, (0..<reader.size).contains(request.offset) else { return .blob(number: request.number, Data()) }
-            delivery = Delivery(number: request.number, reader: reader, offset: request.offset)
-        }
+    private func nextPart() -> NearbyMessage? {
         guard var current = delivery else { return nil }
-        let end = min(current.offset + limits.part, current.reader.size)
-        guard let part = try? current.reader.read(current.offset..<end) else {
-            // The file has changed since.
-            delivery = nil
-            return .blob(number: current.number, Data())
-        }
-        current.offset = end
-        delivery = end == current.reader.size ? nil : current
+        delivery = nil
+        defer { prepareNext() }
+        guard let reader = current.reader, current.remaining.upperBound <= reader.size else { return .blob(number: current.number, Data()) }
+        let slice = current.remaining.prefix(limits.part)
+        guard let part = try? reader.read(slice) else { return .blob(number: current.number, Data()) }
+        current.remaining = slice.upperBound..<current.remaining.upperBound
+        if !current.remaining.isEmpty { delivery = current }
         return .blob(number: current.number, part)
     }
 
@@ -497,13 +549,21 @@ actor Exchange {
 
     /// What to send when nothing else is waiting. Documents and data take turns.
     func next() async -> (NearbyMessage, Outbox.Lane)? {
-        if !wasPart, let part = await nextPart() {
+        if !wasPart, let part = nextPart() {
             wasPart = true
             return (part, .bulk)
         }
         wasPart = false
-        if let news = try? await nextNews() { return news }
-        return await nextPart().map { ($0, .bulk) }
+        // A quiet replica need not be queried again for every other slice. Clear before
+        // reading, so a change made during the read still gets its own turn.
+        if needsNews || delivery == nil {
+            needsNews = false
+            if let news = try? await nextNews() {
+                needsNews = true
+                return news
+            }
+        }
+        return nextPart().map { ($0, .bulk) }
     }
 
     /// The connection is over.
@@ -511,12 +571,14 @@ actor Exchange {
         isOver = true
         halt()
         for number in Array(downloads.keys) { finish(number, false) }
+        requests.removeAll()
         delivery = nil
+        preparing?.task.cancel()
         preparing = nil
     }
 }
 
 extension Document {
     /// About how many bytes it has.
-    fileprivate var size: Int { fields.reduce(40) { $0 + $1.value.count + 24 } }
+    var size: Int { fields.reduce(40) { $0 + $1.value.count + 24 } }
 }

@@ -63,7 +63,7 @@ final class CloudSyncService {
         switch status {
         case .sending: return !status.isWaitingForNetwork
         case .resealing: return true
-        case .off, .starting, .upToDate, .problem: return false
+        case .off, .starting, .upToDate, .queued, .problem: return false
         }
     }
 
@@ -83,6 +83,7 @@ final class CloudSyncService {
     /// Opening and closing happen one after another.
     @ObservationIgnored private var transition: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var notificationPending = false
     @ObservationIgnored private var outboxListener: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -136,13 +137,16 @@ final class CloudSyncService {
     private func begin(isAskedFor: Bool = false) {
         status = isCloudOn ? .starting : .off
         observe()
-        // The triggers have written. A few changes usually come together.
+        // Send the first copy immediately. Coalesce only the rest of a burst.
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         DeckSQLManager.shared.startSyncRecording { signal.yield() }
         outboxListener = Task(priority: .utility) { [weak self] in
+            var earliest = ContinuousClock.now
             for await _ in signals {
-                try? await Task.sleep(for: .milliseconds(50))
-                self?.runHistory()
+                if earliest > .now { try? await Task.sleep(until: earliest) }
+                guard !Task.isCancelled else { return }
+                earliest = .now + .milliseconds(50)
+                await self?.connection?.history.run()
             }
         }
         schedule { await $0.open(isAskedFor: isAskedFor) }
@@ -155,6 +159,7 @@ final class CloudSyncService {
         timer = nil
         refreshTask?.cancel()
         refreshTask = nil
+        notificationPending = false
         outboxListener?.cancel()
         outboxListener = nil
         DeckDataStore.shared.encryptionChanged = nil
@@ -221,11 +226,14 @@ final class CloudSyncService {
             let history = HistoryLink(
                 replica: replica, identity: identity, device: device, remoteBlobs: RemoteBlobSource(nearby: links.nearby, cloud: cloud),
                 devicesChanged: { Task { @MainActor in await CloudSyncService.shared.loadDevices() } },
-                originalReceived: { id in await cloud?.originalAvailable(id) })
+                originalReceived: { id in
+                    await links.nearby?.originalStored(id)
+                    await cloud?.originalAvailable(id)
+                })
             let listener = Task(priority: .utility) {
                 for await changes in commits {
                     // Whoever made the change, a third device may hear it only from here.
-                    await links.nearby?.push()
+                    await links.nearby?.push(changes)
                     if changes.first?.origin == .person {
                         await cloud?.push()
                     } else {
@@ -275,6 +283,7 @@ final class CloudSyncService {
         connection.listener.cancel()
         refreshTask?.cancel()
         refreshTask = nil
+        notificationPending = false
         joining?.cancel()
         joining = nil
         await connection.links.stop()
@@ -364,20 +373,33 @@ final class CloudSyncService {
     }
 
     /// - Parameter isAskedFor: The person turned sync on just now, also after it had stopped by itself.
-    private func refresh(isAskedFor: Bool) {
+    private func refresh(isAskedFor: Bool, notified: Bool = false) {
         guard let connection else {
             // It could not be opened before, for example while the Keychain was locked.
             if isOn { schedule { await $0.open() } }
             return
         }
-        guard refreshTask == nil else { return }
+        guard refreshTask == nil else {
+            if notified { notificationPending = true }
+            return
+        }
         refreshTask = Task(priority: .userInitiated) {
-            defer { if !Task.isCancelled { refreshTask = nil } }
+            defer {
+                if !Task.isCancelled {
+                    refreshTask = nil
+                    if notificationPending {
+                        notificationPending = false
+                        refresh(isAskedFor: false, notified: true)
+                    }
+                }
+            }
             guard !Task.isCancelled else { return }
             await start(connection.links)
             if let cloud = connection.cloud {
                 await cloud.start(isAskedFor: isAskedFor)
-                guard await cloud.pull() else { return runHistory() }
+                let pulled = await cloud.pull(joiningCurrent: !notified)
+                guard !Task.isCancelled else { return }
+                guard pulled else { return runHistory() }
                 await join(connection)
             } else {
                 joinNearby()
@@ -420,7 +442,7 @@ final class CloudSyncService {
 
     /// A notification says that something changed in iCloud.
     func remoteNotification() {
-        refresh()
+        refresh(isAskedFor: false, notified: true)
         if let links = connection?.links { Task { await links.poll() } }
     }
 
@@ -433,6 +455,7 @@ final class CloudSyncService {
                 Task(priority: .utility) { await history.sourceChanged() }
             }
             if peers != nearbyDevices {
+                if let cloud = connection?.cloud { Task { await cloud.flushQueued() } }
                 let bluetooth = peers.values.count { $0 == .bluetooth }
                 Task { await log.info("Nearby devices: \(peers.count) connected, \(bluetooth) of them over Bluetooth") }
             }
@@ -630,6 +653,7 @@ private extension CloudLink {
 
 extension CloudStatus {
     nonisolated var isWaitingForNetwork: Bool {
+        if case .queued = self { return true }
         guard case .sending(0, bytes: 0, waiting: let waiting) = self else { return false }
         return waiting > 0
     }
@@ -637,7 +661,7 @@ extension CloudStatus {
     /// Whether iCloud brings documents right now.
     fileprivate nonisolated var isWorking: Bool {
         switch self {
-        case .sending, .resealing, .upToDate: true
+        case .sending, .queued, .resealing, .upToDate: true
         case .off, .starting, .problem: false
         }
     }

@@ -12,6 +12,7 @@ final class Pipe: ByteChannel, @unchecked Sendable {
         private let lock = NSLock()
         private var bytes = Data()
         private var isClosed = false
+        private var isPaused = false
         private var reader: (count: Int, continuation: CheckedContinuation<Data, any Error>)?
         private var writer: (data: Data, continuation: CheckedContinuation<Void, any Error>)?
         private let room: Int
@@ -40,7 +41,15 @@ final class Pipe: ByteChannel, @unchecked Sendable {
             }
         }
 
+        func pause(_ paused: Bool) {
+            lock.withLock {
+                isPaused = paused
+                move()
+            }
+        }
+
         private func move() {
+            guard !isPaused else { return }
             var isMoving = true
             while isMoving {
                 isMoving = false
@@ -90,6 +99,8 @@ final class Pipe: ByteChannel, @unchecked Sendable {
 
     /// What this end has written.
     var written: Int { outgoing.total }
+
+    func pause(_ paused: Bool) { outgoing.pause(paused) }
 
     func read(_ count: Int) async throws -> Data { try await incoming.read(count) }
 

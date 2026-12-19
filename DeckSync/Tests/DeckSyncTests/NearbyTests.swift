@@ -294,6 +294,122 @@ struct NearbyTests {
         #expect(throws: WireError.malformed) { try inbox.take(Data(), limit: 10) }
     }
 
+    @Test func nearbyReceiptsShareAFrameAndAnIsolatedOneNeverWaitsForAnother() async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let before = a.written
+        func burst(on connection: isolated NearbyConnection) throws {
+            for i in 1...8 { try connection.post(.stored([UInt64(i)])) }
+        }
+        try await burst(on: caller)
+        guard case .stored(let batch, nil) = try await host.next() else { throw ChannelError.closed }
+        #expect(batch == (1...8).map(UInt64.init))
+        let bytes = a.written - before
+        for i in 1...8 {
+            try await caller.post(.stored([UInt64(i)]))
+            guard case .stored(let single, nil) = try await host.next() else { throw ChannelError.closed }
+            #expect(single == [UInt64(i)])
+        }
+        let separate = a.written - before - bytes
+        #expect(bytes * 2 < separate, "batch \(bytes) bytes, separate \(separate)")
+        await caller.close()
+        await host.close()
+    }
+
+    @Test func aReceiptFitsInTheReturningCheckpoint() async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let place = Replica.Place(run: 7, last: 10, upTo: 4)
+        let before = a.written
+        try await caller.post(.documents([], place: place))
+        _ = try await host.next()
+        let bytes = a.written - before
+        func respond(_ connection: isolated NearbyConnection) throws {
+            try connection.post(.stored([13]))
+            guard let reply = connection.returning(.documents([], place: place)) else { throw ChannelError.closed }
+            try connection.post(reply)
+        }
+        try await respond(caller)
+        let message = try await host.next()
+        #expect(a.written - before == bytes * 2)
+        guard case .stored(let versions, let checkpoint) = message else { throw ChannelError.closed }
+        #expect(versions == [13] && checkpoint == place)
+        await caller.close()
+        await host.close()
+    }
+
+    @Test(arguments: [false, true], [
+        Replica.Place(run: 7, last: 10, upTo: 5),
+        Replica.Place(run: 7, last: 10, upTo: 3),
+        Replica.Place(run: 8, last: 10, upTo: 5)
+    ])
+    func aBurstRetiresOnlyACheckpointCoveredByTheNextPage(hasCopy: Bool, next: Replica.Place) async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let earlier = Replica.Place(run: 7, last: 10, upTo: 4)
+        let covers = next == Replica.Place(run: 7, last: 10, upTo: 5)
+        func burst(on link: isolated NearbyConnection) throws {
+            let now = ContinuousClock.now
+            try link.post(.stored([1]))
+            guard case .stored([1], earlier) = link.returning(.documents([], place: earlier), at: now) else { throw ChannelError.closed }
+            try link.post(.stored([2]))
+            try #require(link.returning(.documents([], place: earlier), at: now) == nil)
+            try link.post(.stored([3]))
+            let page = link.returning(.documents(hasCopy ? [(DocumentKey(.clip, "a"), Document())] : [], place: next), at: now)
+            if hasCopy || !covers {
+                guard case .documents(let entries, next) = page else { throw ChannelError.closed }
+                #expect(entries.count == (hasCopy ? 1 : 0))
+            } else {
+                #expect(page == nil)
+            }
+        }
+        try await burst(on: caller)
+        guard case .stored(let versions, let checkpoint) = try await host.next() else { throw ChannelError.closed }
+        #expect(versions == [2, 3])
+        #expect(checkpoint == (covers ? (hasCopy ? nil : next) : earlier))
+        await caller.close()
+        await host.close()
+    }
+
+    @Test func originalRangesAreBoundedAndUnambiguous() throws {
+        let blob = Replica.Blob(id: "a", stamp: Stamp(time: 1, device: 2))
+        for invalid in [0..<0, (-1)..<2, 0..<(CloudBlobs.sizeLimit + 1)] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage.askForBlob(number: 0, blob, invalid).encoded() }
+        }
+        let encoded = try NearbyMessage.askForBlob(number: 0, blob, 1..<2).encoded()
+        for bounds: [UInt8] in [[1, 1], [2, 1], [1, 2, 0], [1]] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: encoded.dropLast(2) + Data(bounds)) }
+        }
+    }
+
+    @Test func receiptsAreBoundedAndUnambiguous() throws {
+        for bytes: [UInt8] in [
+            [23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9),
+            [24, 0x80], [24, 0x81] + Array(repeating: 0, count: 8),
+        ] {
+            #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
+        }
+        #expect(throws: WireError.self) { _ = try NearbyMessage.stored(Array(repeating: 0, count: LiveCopies.limit + 1)).encoded() }
+        let incomplete = Replica.Place(run: 1, last: 2, upTo: 1)
+        #expect(throws: WireError.self) { _ = try NearbyMessage.caughtUp(incomplete).encoded() }
+        #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data([25]) + incomplete.encoded) }
+    }
+
     @Test func messagesSurviveTheirBytes() throws {
         let clip = DocumentKey(.clip, "a")
         var document = Document()
@@ -303,9 +419,11 @@ struct NearbyTests {
         let messages: [NearbyMessage] = [
             .hello(device: "mac", run: 7, isResting: true), .seen(number: 3, place: place), .seen(number: 4, place: nil), .offer(number: 1, [1, .max]),
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
+            .requestReceipts(true), .requestReceipts(false), .stored([1, .max]), .stored([1, .max], place: place),
+            .caughtUp(Replica.Place(run: .max, last: 10, upTo: 10)),
             .received(number: 9),
-            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 0),
-            .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), from: 1_999_999_999), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
+            .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 0..<124),
+            .askForBlob(number: 3, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 1_999_999_999..<2_000_000_000), .blob(number: 2, Data([1, 2])), .dropBlob(number: 2),
             .identity(device: "mac", card, signatures: [Data([1]), Data([2, 3])], generation: 4), .askForSuccession(.init(derivation: 1, hash: Data([5]))),
             .succession([.init(old: card, new: card, signatures: [Data([6])])]), .succession([]), .met(generation: 7), .holds(Data([8])), .refresh(Data([9])),
             .refreshed(Data([10])), .join(guest: Data([1])), .key(VaultKey(), generation: 3), .refusal, .thanks,
@@ -321,8 +439,8 @@ struct NearbyTests {
             return
         }
         #expect(try NearbyMessage(decoding: Data([200, 1, 2])) == nil)
-        let ask = NearbyMessage.askForBlob(number: 5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789)
-        guard case .askForBlob(5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), from: 123_456_789) = try NearbyMessage(decoding: ask.encoded()) else {
+        let ask = NearbyMessage.askForBlob(number: 5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), 123_456_789..<987_654_321)
+        guard case .askForBlob(5, .init(id: "b", stamp: Stamp(time: 3, device: 4)), 123_456_789..<987_654_321) = try NearbyMessage(decoding: ask.encoded()) else {
             Issue.record("the place of a download changed")
             return
         }

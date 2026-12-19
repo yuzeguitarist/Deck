@@ -18,10 +18,16 @@ enum NearbyMessage: Sendable {
     case want(number: UInt64, Data)
     /// - Parameter place: How far the changes of the sender are complete with these documents.
     case documents([(DocumentKey, Document)], place: Replica.Place?)
+    /// Ask for receipts only while another route or a metered upload could use them.
+    case requestReceipts(Bool)
+    /// Committed versions. An independent checkpoint for the reverse exchange can ride along.
+    case stored([UInt64], place: Replica.Place? = nil)
+    /// A resting app has committed a whole prefix. Only cancels redundant wakeups.
+    case caughtUp(Replica.Place)
     case relay(number: UInt64, RelayMessage)
     case received(number: UInt64)
-    /// The large data of a clip, from the byte `from` on: the asking device has the bytes before.
-    case askForBlob(number: UInt64, Replica.Blob, from: Int)
+    /// A nonempty half-open range within this copy of the original.
+    case askForBlob(number: UInt64, Replica.Blob, Range<Int>)
     /// The next part of it. An empty one says that it does not come.
     case blob(number: UInt64, Data)
     case dropBlob(number: UInt64)
@@ -53,9 +59,12 @@ enum NearbyMessage: Sendable {
     case refusal
     case thanks
 
-    /// Parts of originals are mostly compressed already, and compressing them would cost time on both sides.
+    /// Parts of originals are mostly compressed already. Receipt digests do not compress.
     var isCompressible: Bool {
-        if case .blob = self { false } else { true }
+        switch self {
+        case .blob, .stored, .caughtUp: false
+        default: true
+        }
     }
 
     func encoded() throws -> Data {
@@ -95,12 +104,14 @@ enum NearbyMessage: Sendable {
         case .received(let number):
             writer.byte(7)
             writer.varint(number)
-        case .askForBlob(let number, let blob, let offset):
+        case .askForBlob(let number, let blob, let range):
+            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= CloudBlobs.sizeLimit else { throw WireError.malformed }
             writer.byte(8)
             writer.varint(number)
             writer.string(blob.id)
             writer.stamp(blob.stamp)
-            writer.varint(UInt64(max(0, offset)))
+            writer.varint(UInt64(range.lowerBound))
+            writer.varint(UInt64(range.upperBound))
         case .blob(let number, let part):
             writer.byte(9)
             writer.varint(number)
@@ -157,6 +168,19 @@ enum NearbyMessage: Sendable {
         case .refreshed(let ciphertexts):
             writer.byte(21)
             writer.bytes(ciphertexts)
+        case .requestReceipts(let wanted):
+            writer.byte(23)
+            writer.byte(wanted ? 1 : 0)
+        case .stored(let versions, let place):
+            guard (1...LiveCopies.limit).contains(versions.count) else { throw WireError.malformed }
+            writer.byte(24)
+            writer.byte(UInt8(versions.count) | (place == nil ? 0 : 0x80))
+            for version in versions { writer.uint64(version) }
+            place?.write(to: &writer)
+        case .caughtUp(let place):
+            guard place.last == place.upTo else { throw WireError.malformed }
+            writer.byte(25)
+            place.write(to: &writer)
         case .refusal: writer.byte(13)
         case .thanks: writer.byte(14)
         }
@@ -190,7 +214,9 @@ enum NearbyMessage: Sendable {
         case 8:
             let number = try reader.varint()
             let blob = Replica.Blob(id: try reader.string(), stamp: try reader.stamp())
-            self = .askForBlob(number: number, blob, from: Int(clamping: try reader.varint()))
+            let (start, end) = (try reader.varint(), try reader.varint())
+            guard start < end, end <= UInt64(CloudBlobs.sizeLimit), reader.isAtEnd else { throw WireError.malformed }
+            self = .askForBlob(number: number, blob, Int(start)..<Int(end))
         case 9: self = .blob(number: try reader.varint(), try reader.bytes())
         case 10:
             let device = try reader.string()
@@ -219,6 +245,22 @@ enum NearbyMessage: Sendable {
                 guests.devices[device] = IdentityFingerprint(derivation: try reader.byte(), hash: try reader.bytes())
             }
             self = .vaultKey(key, former: VaultKey.list(former), guests)
+        case 23:
+            let flag = try reader.byte()
+            guard flag <= 1, reader.isAtEnd else { throw WireError.malformed }
+            self = .requestReceipts(flag == 1)
+        case 24:
+            let header = try reader.byte()
+            let count = Int(header & 0x7f)
+            guard (1...LiveCopies.limit).contains(count) else { throw WireError.malformed }
+            let versions = try (0..<count).map { _ in try reader.uint64() }
+            let place = header & 0x80 == 0 ? nil : try Replica.Place(from: &reader)
+            self = .stored(versions, place: place)
+            guard reader.isAtEnd else { throw WireError.malformed }
+        case 25:
+            let place = try Replica.Place(from: &reader)
+            guard place.upTo == place.last, reader.isAtEnd else { throw WireError.malformed }
+            self = .caughtUp(place)
         case 13: self = .refusal
         case 14: self = .thanks
         case 15: self = .dropBlob(number: try reader.varint())

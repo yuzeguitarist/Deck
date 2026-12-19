@@ -3,6 +3,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import os
 
 @testable import DeckSync
 
@@ -61,6 +62,34 @@ struct VaultLinkTests {
         #expect(await onPhone.keys.allSatisfy { $0 == new })
         await mac.link.stop()
         await phone.link.stop()
+    }
+
+    @Test func aChangeWhileConnectingUsesTheNewGuestList() async throws {
+        let mac = try Device("mac", 1, in: Room())
+        let tablet = try Device("tablet", 2, in: Room(), model: .tablet)
+        let onMac = Taken()
+        await mac.link.setVault(vault(old, onMac))
+        await tablet.link.setVault(vault(old, Taken()))
+        try await mac.link.start()
+        try await tablet.link.start()
+        let changed = vault(new, former: [old], isHandedOn: true, guests: VaultGuests(), onMac)
+        let (a, b) = Pipe.pair()
+        let progress = OSAllocatedUnfairLock(initialState: (changed: false, ended: false))
+        let host = Task {
+            defer { progress.withLock { $0.ended = true } }
+            return await mac.link.serve(a, as: nil) { _ in
+                await mac.link.setVault(changed)
+                progress.withLock { $0.changed = true }
+            }
+        }
+        async let caller = tablet.link.serve(b, as: .caller(old))
+        #expect(try await eventually { progress.withLock { $0.changed } })
+        #expect(try await eventually(.seconds(2)) { progress.withLock { $0.ended } })
+        #expect(await mac.link.peers.isEmpty)
+        await tablet.link.stop()
+        await mac.link.stop()
+        #expect(await host.value == "tablet")
+        _ = await caller
     }
 
     /// The person does not choose the tablet, or does not even see it, because it never wrote who it is. It is

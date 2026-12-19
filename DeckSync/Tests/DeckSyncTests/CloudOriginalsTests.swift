@@ -330,7 +330,6 @@ struct CloudOriginalsTests {
         #expect(await place.store.names == [names[0]])
         #expect(await place.store.requests == [1, 1])
         await place.originals.setNetwork(.constrained)
-        await place.originals.setLargeDataAllowed(true)
         await place.store.failSaves([])
         await place.originals.retry()
         await place.originals.moveAll()
@@ -376,7 +375,7 @@ struct CloudOriginalsTests {
 
     /// Two parts go at once. Only those that iCloud took without a gap from the first one count, and the next step
     /// goes on after them.
-    @Test func twoPartsGoAtOnceAndOnlyAnUnbrokenRowCounts() async throws {
+    @Test(arguments: [false, true]) func twoPartsGoAtOnceAndOnlyAnUnbrokenRowCounts(lostPart: Bool) async throws {
         let data = Self.bytes(5000, seed: 1)
         let place = try await Place(holds: ["video": data])
         try await place.copy("video", size: 5000)
@@ -387,20 +386,67 @@ struct CloudOriginalsTests {
         #expect(await place.store.names == [names[1]])
         #expect(try await place.replica.blobTasks().map(\.done) == [0])
 
-        await place.store.failSaves([names[1]])
-        await place.originals.retry()
-        await place.originals.moveAll()
-        #expect(try await place.replica.blobTasks().map(\.done) == [1])
-        #expect(await place.events.failures == 2)
-
-        await place.store.failSaves([])
+        // After the network changes, the second part need not cross it again.
+        // Losing that record in the meantime must still cause a fresh upload.
+        if lostPart { await place.store.delete([names[1]]) }
+        await place.store.failSaves(lostPart ? [] : [names[1]])
+        await place.originals.setNetwork(.expensive)
         await place.originals.retry()
         let before = await place.store.saves
         await place.originals.moveAll()
-        #expect(await place.store.saves - before == 4)
+        #expect(await place.store.saves - before == (lostPart ? 5 : 4))
+        #expect(await place.events.failures == 1)
         #expect(try await place.replica.blobTasks().isEmpty)
-        #expect(await place.store.names == Set(names))
+        try #require(await place.store.names == Set(names))
         #expect(try await place.download("video") == data)
+    }
+
+    @Test func aLaterFailureStillCountsTheFirstPart() async throws {
+        let place = try await Place(holds: ["file": Self.bytes(2048, seed: 1)])
+        try await place.copy("file", size: 2048)
+        let names = try await place.names(of: "file", parts: 2)
+        await place.store.failSaves([names[1]])
+        await place.originals.moveAll()
+        #expect(try await place.replica.blobTasks().map(\.done) == [1])
+        await place.store.failSaves([])
+        await place.originals.retry()
+        await place.originals.moveAll()
+        #expect(await place.store.saves == 2)
+        #expect(try await place.replica.blobTasks().isEmpty)
+    }
+
+    @Test func recoveryNeverOverridesTheNewNetworksLimits() {
+        let start = CloudOriginals.Network.standard.budget(sinceRecovery: .zero)
+        #expect(start.originals == 4 && start.interval == .milliseconds(150))
+        let next = CloudOriginals.Network.standard.budget(sinceRecovery: .seconds(1))
+        #expect(next.originals == 8 && next.interval == .milliseconds(75))
+        for path in [CloudOriginals.Network.standard, .expensive, .constrained, .offline] {
+            let normal = path.budget(sinceRecovery: nil)
+            for time in [Duration.zero, .seconds(1), .seconds(2), .seconds(3)] {
+                let limit = path.budget(sinceRecovery: time)
+                #expect(limit.originals <= normal.originals)
+                #expect(limit.bytes <= normal.bytes)
+                #expect(limit.parts <= normal.parts)
+                #expect(limit.documents <= normal.documents)
+                if time == .seconds(3) {
+                    #expect(limit.interval == .zero)
+                    #expect(limit.documents == normal.documents)
+                    #expect(limit.parts == normal.parts)
+                }
+            }
+        }
+    }
+
+    @Test func rebuildingAConnectionDrainsTheQueue() async throws {
+        let place = try await copies(5)
+        await place.originals.setNetwork(.offline)
+        await place.originals.moveAll()
+        #expect(await place.store.requests.isEmpty)
+        await place.originals.setNetwork(.standard)
+        await place.originals.moveAll()
+        #expect(await place.store.requests.reduce(0, +) == 5)
+        #expect(await place.store.saves == 5)
+        #expect(try await place.replica.blobTasks().isEmpty)
     }
 
     /// A device that does not have the original takes its parts from the zone of an older key, one at a time, and
@@ -454,6 +500,44 @@ struct CloudOriginalsTests {
         #expect(await place.oldStore.saves == 0)
         #expect(await place.store.fetches == 0)
         #expect(await place.events.failures == 0)
+    }
+
+    @Test func aMissingPartIsNotLookedUpAgainForItsDate() async throws {
+        let place = try await Place()
+        try await place.copy("picture", size: 800)
+        #expect(try await place.download("picture") == nil)
+        #expect(await place.store.fetches == 1)
+        #expect(await place.store.dateRequests.isEmpty)
+        let data = Self.bytes(800, seed: 1)
+        try await place.put(data, of: "picture", parts: [0])
+        #expect(try await place.download("picture") == data)
+
+        try await place.copy("video", size: 2600)
+        try await place.put(Self.bytes(2600, seed: 2), of: "video", parts: [0])
+        await place.store.age(by: CloudOriginals.partsArriveWithin + 60)
+        #expect(try await place.download("video") == nil)
+        let names = try await place.names(of: "video", parts: 3)
+        #expect(await place.store.dateRequests == [[names[0], names[2]]])
+    }
+
+    @Test(arguments: [false, true])
+    func aNearbyPrefixCannotPreventACompleteCloudDownload(corrupt: Bool) async throws {
+        let data = Self.bytes(2600, seed: 4)
+        let digest = try Original.data(data).digest()
+        let layout = Clip.Blob(size: data.count, part: 1024, digest: digest)
+        let place = try await Place()
+        let content = Clip.Content(kind: .image, type: "public.png", text: "", length: data.count, blob: layout)
+        try await place.replica.edit { try $0.write(Clip(id: "copy", content: content, used: Date()), copied: true) }
+        let blob = try await place.blob("copy")
+        try await place.put(data, of: "copy", parts: 0..<layout.parts)
+        let file = try place.partials.file(for: blob, .near("phone"), digest: digest)
+        var prefix = Data(data.prefix(1500))
+        if corrupt { prefix[0] ^= 1 }
+        try prefix.write(to: file)
+        place.partials.keepPrefix(file, of: blob, layout: layout)
+
+        #expect(try await place.download("copy") == data)
+        #expect(await place.store.fetches == (corrupt ? 5 : 2))
     }
 
     /// The other device is still sending: the reader takes each part when it is there, and returns with the whole.
@@ -531,23 +615,21 @@ struct CloudOriginalsTests {
     }
 
     /// In Low Data Mode a large original waits and a small one goes. Its bytes are counted as waiting, not as going.
-    /// When it ends, the link is asked to send again.
+    /// Changing back to an ordinary path makes the rest eligible.
     @Test func largeOriginalsWaitWhileTheNetworkIsConstrained() async throws {
         let (large, small) = (Self.bytes(5000, seed: 5), Self.bytes(1000, seed: 6))
         let place = try await Place(holds: ["large": large, "small": small], largeData: 2000)
         try await place.copy("large", size: 5000, at: Date(timeIntervalSinceNow: -1))
         try await place.copy("small", size: 1000)
         #expect(try await place.originals.progress() == (count: 2, moving: 6000, waiting: 0))
-        await place.originals.setLargeDataAllowed(false)
-        #expect(await place.events.steps == 1)
+        await place.originals.setNetwork(.constrained)
         #expect(try await place.originals.progress() == (count: 2, moving: 1000, waiting: 5000))
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().map(\.blob.id) == ["large"])
         #expect(try await place.originals.progress() == (count: 1, moving: 0, waiting: 5000))
         #expect(await place.events.wishes == 0)
 
-        await place.originals.setLargeDataAllowed(true)
-        #expect(await place.events.wishes == 1)
+        await place.originals.setNetwork(.standard)
         await place.originals.moveAll()
         #expect(try await place.replica.blobTasks().isEmpty)
         #expect(try await place.download("large") == large)

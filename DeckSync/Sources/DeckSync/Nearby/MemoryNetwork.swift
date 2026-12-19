@@ -25,7 +25,7 @@ public actor MemoryNetwork {
     }
 
     private func follow(_ plan: FinderPlan, _ finder: Finder) {
-        finders[finder.names.device] = plan.isEmpty ? nil : (finder, plan)
+        finders[finder.names.device] = plan.isEmpty || plan.isResting ? nil : (finder, plan)
         connect()
     }
 
