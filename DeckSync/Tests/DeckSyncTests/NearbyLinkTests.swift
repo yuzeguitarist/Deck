@@ -83,6 +83,22 @@ struct NearbyLinkTests {
         #expect(try await eventually { await mac.log.peers.isEmpty })
     }
 
+    @Test func aRejectedPageCannotReportThatEverythingArrived() async throws {
+        let room = Room()
+        let mac = try Device("mac", 1, in: room, ways: [.network], paired: key)
+        let phone = try Device("phone", 2, in: room, ways: [.network], paired: key)
+        try await mac.copy(["today"])
+        try await mac.replica.edit(at: Date().addingTimeInterval(48 * 3600)) {
+            try $0.set(DocumentKey(.clip, "future"), Document.content, to: Data([1]))
+        }
+        try await start(mac, phone)
+        try #require(try await eventually { try await phone.texts.contains("today") })
+        try #require(try await isQuiet(room, .network))
+        #expect(try await phone.replica.seen("mac") == nil)
+        #expect(await !phone.link.isCaughtUp)
+        await stop(mac, phone)
+    }
+
     @Test func changesReachAThirdDeviceOverTheSecond() async throws {
         let room = Room()
         let devices = try [1, 2, 3].map { try Device("device \($0)", UInt64($0), in: room, ways: [.network], paired: key) }

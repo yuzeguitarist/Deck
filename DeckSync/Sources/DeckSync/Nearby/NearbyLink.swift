@@ -195,7 +195,7 @@ public actor NearbyLink: RelayChannel {
         guard isRunning, isResting, !keys.isEmpty, !Task.isCancelled else { return }
         refreshes += 1
         if refreshes == 1 { await replan() }
-        for other in others.values { await other.best?.connection.wake() }
+        for other in others.values { await other.best?.exchange.changed() }
         // A path that is still coming back can take longer than an idle channel. Give discovery
         // and the first exchange the same budget as a connection.
         let deadline = ContinuousClock.now + .seconds(8)
@@ -601,10 +601,10 @@ public actor NearbyLink: RelayChannel {
         case .want(let number, let bits): await exchange.want(number, bits)
         case .documents(let documents, let place):
             if isCurrent() { others[id]?.isComplete = false }
-            let changed = try await exchange.receive(documents, place: place)
-            if let place, isCurrent() { others[id]?.isComplete = place.upTo == place.last }
+            let result = try await exchange.receive(documents, place: place)
+            if let accepted = result.accepted, isCurrent() { others[id]?.isComplete = accepted.upTo == accepted.last }
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
-            if changed { await push() }
+            if result.changed { await push() }
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
@@ -828,7 +828,7 @@ public actor NearbyLink: RelayChannel {
     /// Sends what is new in the replica. Call it after every change there, whoever made it: a third
     /// device may have nobody else to hear it from.
     public func push() async {
-        for other in others.values { await other.best?.connection.wake() }
+        for other in others.values { await other.best?.exchange.changed() }
         await ring()
     }
 
