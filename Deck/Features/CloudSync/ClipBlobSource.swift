@@ -3,10 +3,10 @@
 import DeckSync
 import Foundation
 
-/// Gives the data of a clip that is too large for its record, in the form of `ClipPayload.blob`.
+/// The data of a clip from another device. A new nearby source gets a turn even while iCloud waits.
 nonisolated protocol ClipBlobSource: Sendable {
     /// Nil when there is none, or not yet. A file from another device is a download, which the caller moves away.
-    func blob(for clipID: String) async throws -> Original?
+    func blob(for clipID: String, allowingCloud: Bool) async throws -> Original?
 }
 
 /// Asks nearby devices first, except for large originals on a slow Bluetooth connection.
@@ -23,7 +23,8 @@ nonisolated struct RemoteBlobSource: ClipBlobSource {
         return caches.appendingPathComponent("Deck/Partials", isDirectory: true)
     }
 
-    func blob(for clipID: String) async throws -> Original? {
+    func blob(for clipID: String, allowingCloud: Bool) async throws -> Original? {
+        guard allowingCloud else { return try await nearby?.blob(clipID).map(Original.file) }
         let fetch: @Sendable () async throws -> URL? = { try await cloud?.blob(clipID) }
         guard let nearby else { return try await fetch().map(Original.file) }
         return try await nearby.blob(clipID, fromCloud: fetch).map(Original.file)

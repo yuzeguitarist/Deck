@@ -16,7 +16,7 @@ struct BlobFetchesTests {
         #expect(Set(others) == ["picture", "text"])
         for id in others { fetches.end(id, isHere: true, at: now) }
         #expect(fetches.begin(among: ["video", "file"], at: now) == ["file"])
-        #expect(fetches.running == ["video", "file"])
+        #expect(fetches.running == ["video": .all, "file": .all])
     }
 
     @Test("A few at a time, each once")
@@ -55,7 +55,35 @@ struct BlobFetchesTests {
         #expect(fetches.begin(among: waiting, at: now) == ["waiting"])
         fetches.end("running", isHere: false, at: now)
         #expect(fetches.begin(among: waiting, at: now) == ["running"])
+        #expect(fetches.running == ["waiting": .nearby, "running": .nearby])
         for id in waiting { fetches.end(id, isHere: false, at: now) }
         #expect(fetches.begin(among: waiting, at: now).isEmpty)
+    }
+
+    @Test("A radio change leaves the cloud retry deadline and backoff intact")
+    func aVisitDoesNotResetTheCloud() {
+        var fetches = BlobFetches()
+        for offset in [0, 2, 6] {
+            let start = now + .seconds(offset)
+            #expect(fetches.begin(among: ["video"], at: start) == ["video"])
+            #expect(fetches.running["video"] == .all)
+            fetches.end("video", isHere: false, at: start)
+        }
+        let due = now + .seconds(14)
+        for offset in [7, 8, 9] {
+            fetches.sourceChanged()
+            let start = now + .seconds(offset)
+            #expect(fetches.begin(among: ["video"], at: start) == ["video"])
+            #expect(fetches.running["video"] == .nearby)
+            fetches.end("video", isHere: false, at: start)
+            #expect(fetches.nextTry(among: ["video"]) == due)
+        }
+        fetches.sourceChanged()
+        #expect(fetches.begin(among: ["video"], at: due - .seconds(1)) == ["video"])
+        fetches.end("video", isHere: false, at: due)
+        #expect(fetches.begin(among: ["video"], at: due) == ["video"])
+        #expect(fetches.running["video"] == .all)
+        fetches.end("video", isHere: false, at: due)
+        #expect(fetches.nextTry(among: ["video"]) == due + .seconds(16))
     }
 }

@@ -189,7 +189,7 @@ actor CloudOriginals {
             // file itself changes whenever it is read.
             let length = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
             let have = min(length / layout.part, layout.parts)
-            guard let last = try await blobs.lastSaved(blob, parts: max(have - 1, 0)..<layout.parts),
+            guard let last = try await blobs.lastSaved(blob, missing: have, parts: layout.parts),
                 last.timeIntervalSinceNow > -Self.partsArriveWithin
             else {
                 if length == 0 { try? FileManager.default.removeItem(at: file) }

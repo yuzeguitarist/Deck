@@ -5,7 +5,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// The data of clips from Deck's own history, for other devices.
-nonisolated struct HistoryBlobSource: ClipBlobSource {
+nonisolated struct HistoryBlobSource: Sendable {
     struct Content: Sendable {
         /// A file of the clip is given as a file, which is read a slice at a time.
         let original: Original

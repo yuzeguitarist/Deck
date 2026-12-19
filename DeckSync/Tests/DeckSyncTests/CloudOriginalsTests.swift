@@ -501,6 +501,24 @@ struct CloudOriginalsTests {
         #expect(await place.events.failures == 0)
     }
 
+    @Test func aMissingPartIsNotLookedUpAgainForItsDate() async throws {
+        let place = try await Place()
+        try await place.copy("picture", size: 800)
+        #expect(try await place.download("picture") == nil)
+        #expect(await place.store.fetches == 1)
+        #expect(await place.store.dateRequests.isEmpty)
+        let data = Self.bytes(800, seed: 1)
+        try await place.put(data, of: "picture", parts: [0])
+        #expect(try await place.download("picture") == data)
+
+        try await place.copy("video", size: 2600)
+        try await place.put(Self.bytes(2600, seed: 2), of: "video", parts: [0])
+        await place.store.age(by: CloudOriginals.partsArriveWithin + 60)
+        #expect(try await place.download("video") == nil)
+        let names = try await place.names(of: "video", parts: 3)
+        #expect(await place.store.dateRequests == [[names[0], names[2]]])
+    }
+
     /// The other device is still sending: the reader takes each part when it is there, and returns with the whole.
     @Test func aReaderTakesThePartsWhileTheyCome() async throws {
         let data = Self.bytes(2600, seed: 4)

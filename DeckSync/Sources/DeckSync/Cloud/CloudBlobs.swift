@@ -143,9 +143,11 @@ public struct CloudBlobs: Sendable {
         return (current, outdated)
     }
 
-    /// When iCloud got the newest of these parts of a copy, or nil when it has none of them.
-    func lastSaved(_ blob: Replica.Blob, parts: Range<Int>) async throws -> Date? {
-        try await store.dates(of: parts.map { sealer.name(of: blob, part: $0) }).values.max()
+    /// The failed fetch already ruled out this part. Only its neighbours can show an upload in progress.
+    func lastSaved(_ blob: Replica.Blob, missing index: Int, parts: Int) async throws -> Date? {
+        guard parts > 1 else { return nil }
+        let others = (max(0, index - 1)..<parts).filter { $0 != index }
+        return try await store.dates(of: others.map { sealer.name(of: blob, part: $0) }).values.max()
     }
 
     /// Deletes every part, also those that were saved and never counted.

@@ -64,7 +64,8 @@ actor StandInCloud: ClipBlobSource {
     func drop(_ clipID: String) { blobs[clipID] = nil }
 
     /// Like a download from iCloud, a file that the caller moves away.
-    func blob(for clipID: String) async throws -> Original? {
+    func blob(for clipID: String, allowingCloud: Bool) async throws -> Original? {
+        guard allowingCloud else { return nil }
         blobRequests += 1
         guard let blob = blobs[clipID] else { return nil }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("deck-stand-in-cloud", isDirectory: true)

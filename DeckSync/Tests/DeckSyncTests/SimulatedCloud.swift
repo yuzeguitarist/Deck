@@ -50,6 +50,7 @@ actor MemoryBlobStore: BlobStore {
     private(set) var saves = 0
     private(set) var requests: [Int] = []
     private(set) var fetches = 0
+    private(set) var dateRequests: [[String]] = []
 
     var names: Set<String> { Set(parts.keys) }
 
@@ -85,7 +86,8 @@ actor MemoryBlobStore: BlobStore {
     func onNextSuites(_ action: @escaping @Sendable () async throws -> Void) { nextSuites = action }
 
     func dates(of names: [String]) -> [String: Date] {
-        names.reduce(into: [:]) { dates, name in dates[name] = parts[name]?.saved }
+        dateRequests.append(names)
+        return names.reduce(into: [:]) { dates, name in dates[name] = parts[name]?.saved }
     }
 
     /// The parts that are there were saved so much earlier.
