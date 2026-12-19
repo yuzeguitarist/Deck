@@ -47,21 +47,35 @@ the sender still has service, the sender offers the missing range again (`Spec/C
 | Who calls | Of two devices the one with the smaller random name | An iPhone or iPad calls Macs. Of two Macs the one with the smaller name |
 | One frame | 64 KB | 4 KB |
 | Largest original of a clip | 2 GB, as in iCloud | 8 MiB |
-| An original that was cut off | Goes on from where it was, when the same device gives it again | The same |
+| An original that was cut off | Resumes from the contiguous prefix, across sources only with a whole-file digest | The same |
 | Documents sent first while iCloud works | All | Up to 16 KiB |
 
-Above 2 MiB iCloud gets a chance before a slow Bluetooth download while both apps are in
-the foreground. During a background wake the Bluetooth connection can close while iCloud
-answers, so it goes first. The same device can continue a transfer from the last byte
-received over the local network.
+The sender opens and checks an original separately so that text can pass it. A request
+names the copy and a half-open byte range. With a whole-file digest and at least 8 MiB
+left, two awake network peers of comparable speed can supply disjoint ranges. This is
+disabled in Low Power Mode. If one falls behind, the other can finish its range. Only
+a closed, contiguous prefix can change sources. The receiver checks the whole file
+before handing it to the app. A failed source stays available as a last resort.
+
+Above 2 MiB iCloud gets a chance before Bluetooth while both apps are in the foreground
+on a standard network. Bluetooth goes first on expensive or constrained paths and
+during background wakes. A new nearby source can supply a missing original without
+restarting the Mac's iCloud retry schedule.
 
 Names on the network and all ids over Bluetooth come from a shared secret and the day. Others see
 random letters that change every day.
 
-When both ways work, each device asks to be told over the network. Bluetooth stays connected and
-silent, and goes on at once when the network ends. The Mac rings a doorbell, a characteristic
+When both ways work, each device asks to be told over the network. Encrypted receipts
+batch up to 16 committed versions for up to 8 ms. If a local clip of at most 4 KiB
+without an original still lacks a receipt, the sender can repeat it once over Bluetooth
+without a checkpoint. The wait starts at 650 ms. After three samples it uses the time
+through the peer's commit, its variation, the size and recent misses, within 180–1400 ms.
+
+When the network ends, Bluetooth continues from the last checkpoint. The Mac rings a doorbell, a characteristic
 with notifications, at most every ten seconds until the phone answers. Once that connection
-ends, a new copy can ring at once. If the bell arrives just as the channel closes,
+ends, a new copy can ring at once. A resting device that confirms the current prefix can
+cancel a pending repeat for those changes. An explicit check still rings.
+If the bell arrives just as the channel closes,
 the phone opens another one. The iPhone checks the subscription separately
 from the data channel and closes quiet channels while in the background. During a wake it can
 look for known peers on both transports for up to eight seconds. It returns early once it
@@ -175,6 +189,17 @@ goes on its own. Low Data Mode takes precedence even on Wi-Fi.
 | Low Data Mode | 1 | 1, with originals over 100 MB deferred |
 | Offline or awaiting the first path | No new uploads | 0 |
 
+For three seconds after a connection returns, the sender starts with smaller batches
+and spaces out original uploads. Documents can start immediately. Overlapping pulls
+share a single follow-up fetch. A brief network failure can retry the interrupted page
+once, respecting a server delay of up to five seconds. Longer delays skip the fast retry.
+
+On an expensive or constrained path, an awake sender can wait up to 30 seconds from the
+first receipt to batch a small group of local copies. Every other device in the replica
+must be connected and have acknowledged each current version. An original needs a receipt
+after verification and installation. Unknown coverage, changes of peers or path and an
+explicit push let iCloud proceed. The records stay in the outbox until iCloud confirms them.
+
 Each original still has its own record. A non-atomic CloudKit save can succeed for some records and fail
 for others. Only confirmed records of the current copy and upload round count. A change of path affects
 the next step. A batch that exceeds a server limit falls back to single saves, and a server retry delay
@@ -270,6 +295,11 @@ tests take the steps of the models in random order on the real code.
 | `Direct` | A device has everything up to the place from which the next connection goes on, also after a file was replaced by an older copy. Two connected devices have the same in the end. |
 | `Blobs` | When all is done, every part of the data of every clip is in iCloud, and no other part is, also when iCloud lost everything while parts were on their way. A file that a reader puts together has every part of one copy and of no other. |
 | `Upload` | Two originals share a request only when the path allows it. Partial or stale replies cannot confirm unsaved work. With a suitable path and eventual success, retries empty the queue. |
+| `Delivery` | A slow original cannot block new copies or lose a change made during a read. |
+| `Deferral` | Only receipts for the current version from every known peer can delay a pending upload, and the wait ends. |
+| `Ranges` | A resumed download has no holes. Publication requires all bytes and a successful check. |
+| `Wake` | A local wake works while iCloud stalls. Old receipts cannot suppress newer changes or manual checks. |
+| `Missing` | A nearby visit can supply an original while leaving the next cloud retry intact. |
 | `Vault` | Devices that start at the same time use one key. The key that counts is stored before it counts. |
 | `Switch` | When the key is replaced, all devices end with one key, and what a device has saved stays where others find it. The key of the paired mode was never in iCloud Keychain, and only chosen devices get it without a code. Somebody who writes any claim and any key into iCloud, and knows every key that was ever in its keychain, does not bring a device that has followed the paired mode to seal with a key that they have. |
 | `Resume` | Two devices that have met always have a secret in common. One that belongs to a connection that is over does not come back. |
