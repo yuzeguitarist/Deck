@@ -136,13 +136,16 @@ final class CloudSyncService {
     private func begin(isAskedFor: Bool = false) {
         status = isCloudOn ? .starting : .off
         observe()
-        // The triggers have written. A few changes usually come together.
+        // Send the first copy immediately. Coalesce only the rest of a burst.
         let (signals, signal) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         DeckSQLManager.shared.startSyncRecording { signal.yield() }
         outboxListener = Task(priority: .utility) { [weak self] in
+            var earliest = ContinuousClock.now
             for await _ in signals {
-                try? await Task.sleep(for: .milliseconds(50))
-                self?.runHistory()
+                if earliest > .now { try? await Task.sleep(until: earliest) }
+                guard !Task.isCancelled else { return }
+                earliest = .now + .milliseconds(50)
+                await self?.connection?.history.run()
             }
         }
         schedule { await $0.open(isAskedFor: isAskedFor) }
