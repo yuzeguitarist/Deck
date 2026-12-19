@@ -225,6 +225,11 @@ final class CloudSyncCheck {
         store.clearExpiredData()
         try await eventually("the old clip is gone") { try await self.row(old) == nil }
         await store.deleteItemById(id: try await row(automatic)?.id ?? 0, isUpkeep: true)
+        let place = try await database.syncPlace()
+        let source = SyncSource(name: "Deck iOS", path: SyncSource.devicePath)
+        let repair = DeckSQLManager.SyncWrite(uniqueId: automatic, action: .update(SyncRowUpdate(source: source)), waits: nil)
+        _ = try await database.applySync([repair], from: place, to: place.sequence)
+        try await expect(try await !database.syncWaiting().contains(automatic), "source repair queued a deleted clip for receipt")
         if let item = store.items.first(where: { $0.uniqueId == missing }) { store.markMissingFileItem(item) }
         store.purgeMissingFileItems()
         try await eventually("the clip without a file is gone") { try await self.row(missing) == nil }

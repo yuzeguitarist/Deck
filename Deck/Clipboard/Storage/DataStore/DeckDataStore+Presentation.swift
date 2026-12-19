@@ -158,6 +158,16 @@ extension DeckDataStore {
             return false
         }
         let committedItems = mergePresentationLiveInserts(into: snapshot.items)
+        // The restarted read may precede the write of an edit already visible on a repaired card.
+        if !preparedSourceRepairIDs.isEmpty {
+            let live = Dictionary((items + recentItemsCache).map { ($0.uniqueId, $0) }) { first, _ in first }
+            for item in committedItems {
+                guard let id = item.id, preparedSourceRepairIDs.contains(id), let current = live[item.uniqueId], current.id == id else { continue }
+                item.customTitle = current.customTitle
+                item.updateTag(current.tagId)
+            }
+            preparedSourceRepairIDs.removeAll()
+        }
         let committedTotalCount = max(snapshot.totalCount, totalCount, committedItems.count)
         preparedSnapshot = nil
         preparedCommitArmed = false
@@ -186,6 +196,7 @@ extension DeckDataStore {
     }
 
     func cancelPreparedSnapshot() {
+        preparedSourceRepairIDs.removeAll()
         preparedCommitArmed = false
         preparedCommitWhenReady = false
         preparedCommittedDuringPresentation = false

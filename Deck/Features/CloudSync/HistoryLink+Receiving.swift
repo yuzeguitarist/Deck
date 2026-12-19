@@ -51,15 +51,9 @@ extension HistoryLink {
         deviceSources = sources
     }
 
-    /// The device profile can arrive after its clips. Check old rows once per set of devices.
+    /// The device profile can arrive after its clips. Recheck on each new link and when the device list changes.
     func restoreSources(at place: DeckSQLManager.SyncPlace) async throws {
         guard let deviceSources, !deviceSources.isEmpty else { return }
-        let key = "mac.restoredClipSources"
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let devices = Data(try encoder.encode(deviceSources).sha256Hex.utf8)
-        guard try await replica.state(key) != devices else { return }
-        let waiting = Set(try await store.syncWaiting())
         for ids in try await store.missingSyncSources().chunked(into: Self.batch) {
             try checkWritten()
             var writes: [DeckSQLManager.SyncWrite] = []
@@ -67,16 +61,12 @@ extension HistoryLink {
                 guard let document = try await replica.document(DocumentKey(.clip, id)),
                       let clip = Clip(id: id, document), let model = deviceSources[clip.content.device],
                       let source = await clip.historySource(model) else { continue }
-                writes.append(.init(uniqueId: id, action: .update(SyncRowUpdate(source: source)), waits: waiting.contains(id)))
+                writes.append(.init(uniqueId: id, action: .update(SyncRowUpdate(source: source)), waits: nil))
             }
             guard !writes.isEmpty else { continue }
             let result = try await store.applySync(writes, from: place, to: place.sequence)
             await DeckDataStore.shared.refreshSyncedSources(result.saved)
-            // A concurrent edit or a locked history can defer a write. Leave the repair pending for the next launch.
-            guard result.saved.count == writes.count else { return }
         }
-        try checkWritten()
-        try await replica.setState(key, devices)
     }
 
     /// - Parameter withoutUnknownTags: Tags that are not here were deleted long ago.

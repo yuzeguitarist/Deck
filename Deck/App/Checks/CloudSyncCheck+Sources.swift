@@ -21,11 +21,16 @@ extension CloudSyncCheck {
         let received = store.items.first { $0.uniqueId == old }
         try await expect(received?.customTitle == "Editing" && received?.tagId == 42 && received?.timestamp == live.timestamp,
                          "repair discarded live edits")
-        received?.customTitle = nil
-        received?.updateTag(tag)
-        received?.updateTimestamp(to: now - 45)
         await store.preparedTask?.value
         try await expect(store.preparedSnapshot?.items.first { $0.uniqueId == old }?.appName == "Deck iOS", "a prepared snapshot kept the old source")
+        store.setPanelActive(true)
+        let committed = store.items.first { $0.uniqueId == old }
+        try await expect(committed?.customTitle == "Editing" && committed?.tagId == 42, "committing source repair discarded live edits")
+        for item in [received, committed] {
+            item?.customTitle = nil
+            item?.updateTag(tag)
+            item?.updateTimestamp(to: now - 45)
+        }
         store.prepareInitialData()
         let generation = store.preparedGeneration
         await store.refreshSyncedSources([rowID])
@@ -48,6 +53,16 @@ extension CloudSyncCheck {
         try await expect(store.items.first { $0.uniqueId == text }?.appName == "", "a local clip was attributed to Deck")
         try await expect(try await database.historyRecords([old]).first?.appName == "Deck iOS", "the restored source was not saved")
         try await expect(try await phoneClip(old)?.content.app == nil, "the fallback was sent back to the phone")
+        // An older version can write another empty source without changing the known devices.
+        try await database.syncWork { db in
+            try db.transaction(.immediate) {
+                try DeckSQLManager.keepingToThisMac(db) {
+                    _ = try db.run("UPDATE ClipboardHistory SET app_path = '', app_name = '' WHERE unique_id = ?", old)
+                }
+            }
+        }
+        try await history.restoreSources(at: database.syncPlace())
+        try await expect(try await database.historyRecords([old]).first?.appName == "Deck iOS", "unchanged devices hid an unlabelled row")
         try await phoneCopies("from the Mac", age: 30)
         try await settle()
         try await expect(store.items.first { $0.uniqueId == text }?.appName == "Deck iOS", "a repeated copy kept an unknown source")
@@ -78,6 +93,7 @@ extension CloudSyncCheck {
                 }
             }
             let previous = SyncSource(name: "Deck iOS", path: "/Previous/Deck.app")
+            try await expect(SyncSource(name: "Deck macOS", path: "/Previous/Deck Beta.app").isDeviceLabel, "renamed Deck lost its device label")
             try await expect(previous.isDeviceLabel && previous.canReplace && previous.displayPath == Bundle.main.bundlePath,
                              "moving Deck turned a device label into a real app")
             try await expect(!SyncSource(name: "Deck iOS", path: "/Applications/Other.app").canReplace, "an app name alone matched a device")

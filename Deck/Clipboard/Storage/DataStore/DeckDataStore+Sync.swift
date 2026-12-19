@@ -7,6 +7,7 @@ extension DeckDataStore {
     func refreshSyncedSources(_ ids: [Int64]) async {
         guard !ids.isEmpty else { return }
         if preparedSnapshot != nil || (preparedTask != nil && !preparedCommittedDuringPresentation) {
+            preparedSourceRepairIDs.formUnion(ids)
             retryPreparedPresentation()
         }
         let cached = Dictionary((items + recentItemsCache + searchResultsCache + presentationLiveInserts).compactMap { item in

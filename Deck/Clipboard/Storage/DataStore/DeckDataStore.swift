@@ -142,6 +142,8 @@ final class DeckDataStore {
     @ObservationIgnored
     var preparedSnapshot: PreparedSnapshot?
     @ObservationIgnored
+    var preparedSourceRepairIDs = Set<Int64>()
+    @ObservationIgnored
     var preparedTask: Task<Void, Never>?
     @ObservationIgnored
     var preparedCommitArmed: Bool = false

@@ -170,8 +170,8 @@ extension DeckSQLManager {
 
         let uniqueId: String
         let action: Action
-        /// Something of the clip is still to come.
-        let waits: Bool
+        /// Nil leaves the receive queue untouched for local source repairs.
+        let waits: Bool?
     }
 
     private nonisolated struct PreparedSyncWrite: Sendable {
@@ -186,7 +186,7 @@ extension DeckSQLManager {
 
         let uniqueId: String
         let action: Action
-        let waits: Bool
+        let waits: Bool?
     }
 
     nonisolated struct SyncResult: Sendable {
@@ -219,7 +219,7 @@ extension DeckSQLManager {
             case .nothing: .nothing
             }
             // What cannot be encrypted now is tried again later.
-            prepared.append(PreparedSyncWrite(uniqueId: write.uniqueId, action: action ?? .nothing, waits: write.waits || action == nil))
+            prepared.append(PreparedSyncWrite(uniqueId: write.uniqueId, action: action ?? .nothing, waits: write.waits.map { $0 || action == nil }))
         }
 
         let result = try await writeSync(prepared, from: start, to: sequence, lease: lease)
@@ -268,7 +268,9 @@ extension DeckSQLManager {
                       place[0] as? String == start.replica, place[1] as? Int64 == Int64(start.sequence) else { throw SyncError.databaseUnavailable }
                 try Self.keepingToThisMac(db) {
                     for write in writes {
-                        let isDone = try self.write(write, table: table, db: db, result: &result) && !write.waits
+                        let written = try self.write(write, table: table, db: db, result: &result)
+                        guard let waits = write.waits else { continue }
+                        let isDone = written && !waits
                         try db.run(
                             isDone ? "DELETE FROM SyncWaiting WHERE unique_id = ?" : "INSERT OR IGNORE INTO SyncWaiting(unique_id) VALUES (?)",
                             write.uniqueId)

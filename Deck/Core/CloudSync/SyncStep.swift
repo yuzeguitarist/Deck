@@ -32,7 +32,7 @@ nonisolated struct RemoteClip: Sendable, Equatable {
 
 /// A known app takes precedence over a label supplied by the receiving Mac.
 nonisolated struct SyncSource: Sendable, Equatable {
-    enum Device: String, Encodable, Sendable {
+    enum Device: String, Sendable {
         case mac = "Deck macOS"
         case phone = "Deck iOS"
         case tablet = "Deck iPadOS"
@@ -44,7 +44,7 @@ nonisolated struct SyncSource: Sendable, Equatable {
     /// Keep a stable marker on disk. Earlier builds stored the location of Deck.app.
     static let devicePath = "deck-sync://device"
     static func isDevicePath(_ path: String) -> Bool {
-        path == devicePath || path.hasSuffix("/Deck.app") || path == Bundle.main.bundlePath
+        path == devicePath || path.hasSuffix("/Deck.app") || path.hasSuffix("/Deck Beta.app") || path == Bundle.main.bundlePath
     }
 
     var isDeviceLabel: Bool { Device(rawValue: name) != nil && Self.isDevicePath(path) }
