@@ -66,7 +66,9 @@ Names on the network and all ids over Bluetooth come from a shared secret and th
 random letters that change every day.
 
 When both ways work, each device asks to be told over the network. Encrypted receipts
-batch up to 16 committed versions for up to 8 ms. If a local clip of at most 4 KiB
+batch up to 16 committed versions for up to 8 ms. If the reverse exchange has an
+empty page ready, its checkpoint travels with the receipts in one frame. Only the
+checkpoint advances that exchange. If a local clip of at most 4 KiB
 without an original still lacks a receipt, the sender can repeat it once over Bluetooth
 without a checkpoint. The wait starts at 650 ms. After three samples it uses the time
 through the peer's commit, its variation, the size and recent misses, within 180–1400 ms.
@@ -297,6 +299,7 @@ tests take the steps of the models in random order on the real code.
 | `Upload` | Two originals share a request only when the path allows it. Partial or stale replies cannot confirm unsaved work. With a suitable path and eventual success, retries empty the queue. |
 | `Delivery` | A slow original cannot block new copies or lose a change made during a read. |
 | `Deferral` | Only receipts for the current version from every known peer can delay a pending upload, and the wait ends. |
+| `Receipts` | Combining a receipt with a checkpoint preserves both the receipt and the contiguous prefix. |
 | `Ranges` | A resumed download has no holes. Publication requires all bytes and a successful check. |
 | `Wake` | A local wake works while iCloud stalls. Old receipts cannot suppress newer changes or manual checks. |
 | `Missing` | A nearby visit can supply an original while leaving the next cloud retry intact. |

@@ -620,17 +620,7 @@ public actor NearbyLink: RelayChannel {
         func isCurrent() -> Bool {
             others[id]?.asked == connection.way && others[id]?.routes[connection.way]?.connection === connection
         }
-        switch message {
-        case .hello(_, _, let isResting):
-            if others[id]?.routes[connection.way]?.connection === connection {
-                others[id]?.routes[connection.way]?.isResting = isResting
-            }
-        case .seen(let number, let place): try await tell(id, over: connection, number, after: place)
-        case .offer(let number, let digests):
-            if isCurrent() { others[id]?.isComplete = false }
-            try await connection.post(.want(number: number, exchange.missing(digests)))
-        case .want(let number, let bits): await exchange.want(number, bits)
-        case .documents(let documents, let place):
+        func accept(_ documents: [(DocumentKey, Document)], _ place: Replica.Place?) async throws {
             if isCurrent() { others[id]?.isComplete = false }
             let reporting = others[id]?.routes[connection.way]?.reportsReceipts == true
             let result = try await exchange.receive(documents, place: place, reporting: reporting)
@@ -643,11 +633,24 @@ public actor NearbyLink: RelayChannel {
             if !result.stored.isEmpty { try? await connection.post(.stored(result.stored)) }
             // What is new here may be new for a third device. The one that sent it only hears how far it is.
             if result.changed { await push() }
+        }
+        switch message {
+        case .hello(_, _, let isResting):
+            if others[id]?.routes[connection.way]?.connection === connection {
+                others[id]?.routes[connection.way]?.isResting = isResting
+            }
+        case .seen(let number, let place): try await tell(id, over: connection, number, after: place)
+        case .offer(let number, let digests):
+            if isCurrent() { others[id]?.isComplete = false }
+            try await connection.post(.want(number: number, exchange.missing(digests)))
+        case .want(let number, let bits): await exchange.want(number, bits)
+        case .documents(let documents, let place): try await accept(documents, place)
         case .requestReceipts(let wanted):
             guard others[id]?.routes[connection.way]?.connection === connection else { return }
             others[id]?.routes[connection.way]?.reportsReceipts = wanted
             if !wanted { others[id]?.routes[connection.way]?.downloaded.removeAll() }
-        case .stored(let versions):
+        case .stored(let versions, let place):
+            if let place { try await accept([], place) }
             guard let route = others[id]?.routes[connection.way], route.connection === connection, route.asksForReceipts else { return }
             if connection.way == .network {
                 others[id]?.live.received(versions)

@@ -138,7 +138,7 @@ actor NearbyConnection {
     /// - Parameter slot: See `Outbox.append`.
     func post(_ message: NearbyMessage, slot: String? = nil) throws {
         guard session != nil, !isClosed, outbox.size < Self.queueLimit else { throw ChannelError.closed }
-        if case .stored(let versions) = message {
+        if case .stored(let versions, nil) = message {
             guard (1...LiveCopies.limit).contains(versions.count) else { throw WireError.malformed }
             if receipts.count + versions.count > LiveCopies.limit { sendReceipts() }
             for version in versions where !receipts.contains(version) { receipts.append(version) }
@@ -154,12 +154,17 @@ actor NearbyConnection {
         try enqueue(message, slot: slot)
     }
 
-    /// One encrypted frame for a burst. The first receipt sets the deadline.
-    private func sendReceipts() {
+    private func takeReceipts() -> [UInt64] {
         receiptTimer?.cancel()
         receiptTimer = nil
-        if !isClosed, outbox.size < Self.queueLimit { try? enqueue(.stored(receipts), slot: nil) }
-        receipts.removeAll(keepingCapacity: true)
+        defer { receipts = [] }
+        return receipts
+    }
+
+    /// One encrypted frame for a burst. The first receipt sets the deadline.
+    private func sendReceipts() {
+        let versions = takeReceipts()
+        if !isClosed, !versions.isEmpty, outbox.size < Self.queueLimit { try? enqueue(.stored(versions), slot: nil) }
     }
 
     private func enqueue(_ message: NearbyMessage, slot: String?) throws {
@@ -234,7 +239,13 @@ actor NearbyConnection {
         while true {
             if let content = outbox.next() { return content }
             isWanted = false
-            if let source, let (message, lane) = await source() {
+            if let source, let (next, lane) = await source() {
+                let message: NearbyMessage
+                if !receipts.isEmpty, case .documents(let documents, let place?) = next, documents.isEmpty {
+                    message = .stored(takeReceipts(), place: place)
+                } else {
+                    message = next
+                }
                 let packed = (try? message.encoded()).map { Padding.pack($0, compressing: message.isCompressible) }
                 if let packed, packed.count <= Self.messageLimit { outbox.append(packed, lane) }
                 continue

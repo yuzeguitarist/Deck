@@ -307,16 +307,49 @@ struct NearbyTests {
             for i in 1...8 { try connection.post(.stored([UInt64(i)])) }
         }
         try await burst(on: caller)
-        guard case .stored(let batch) = try await host.next() else { throw ChannelError.closed }
+        guard case .stored(let batch, nil) = try await host.next() else { throw ChannelError.closed }
         #expect(batch == (1...8).map(UInt64.init))
         let bytes = a.written - before
         for i in 1...8 {
             try await caller.post(.stored([UInt64(i)]))
-            guard case .stored(let single) = try await host.next() else { throw ChannelError.closed }
+            guard case .stored(let single, nil) = try await host.next() else { throw ChannelError.closed }
             #expect(single == [UInt64(i)])
         }
         let separate = a.written - before - bytes
         #expect(bytes * 2 < separate, "batch \(bytes) bytes, separate \(separate)")
+        await caller.close()
+        await host.close()
+    }
+
+    @Test func aReceiptFitsInTheReturningCheckpoint() async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let place = Replica.Place(run: 7, last: 10, upTo: 4)
+        let before = a.written
+        try await caller.post(.documents([], place: place))
+        _ = try await host.next()
+        let bytes = a.written - before
+        func respond(_ connection: isolated NearbyConnection) throws {
+            let ready = OSAllocatedUnfairLock(initialState: true)
+            try connection.post(.stored([13]))
+            connection.setSource {
+                ready.withLock { reply in
+                    defer { reply = false }
+                    return reply ? (.documents([], place: place), .live) : nil
+                }
+            }
+        }
+        try await respond(caller)
+        let message = try await host.next()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(a.written - before == bytes * 2)
+        guard case .stored(let versions, let checkpoint) = message else { throw ChannelError.closed }
+        #expect(versions == [13] && checkpoint == place)
         await caller.close()
         await host.close()
     }
@@ -333,7 +366,10 @@ struct NearbyTests {
     }
 
     @Test func receiptsAreBoundedAndUnambiguous() throws {
-        for bytes: [UInt8] in [[23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9)] {
+        for bytes: [UInt8] in [
+            [23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9),
+            [24, 0x80], [24, 0x81] + Array(repeating: 0, count: 8),
+        ] {
             #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
         }
         #expect(throws: WireError.self) { _ = try NearbyMessage.stored(Array(repeating: 0, count: LiveCopies.limit + 1)).encoded() }
@@ -351,7 +387,7 @@ struct NearbyTests {
         let messages: [NearbyMessage] = [
             .hello(device: "mac", run: 7, isResting: true), .seen(number: 3, place: place), .seen(number: 4, place: nil), .offer(number: 1, [1, .max]),
             .want(number: 1, Data([3])), .documents([(clip, document)], place: place), .documents([], place: nil),
-            .requestReceipts(true), .requestReceipts(false), .stored([1, .max]),
+            .requestReceipts(true), .requestReceipts(false), .stored([1, .max]), .stored([1, .max], place: place),
             .caughtUp(Replica.Place(run: .max, last: 10, upTo: 10)),
             .received(number: 9),
             .askForBlob(number: 2, .init(id: "a", stamp: Stamp(time: 1, device: 2)), 0..<124),

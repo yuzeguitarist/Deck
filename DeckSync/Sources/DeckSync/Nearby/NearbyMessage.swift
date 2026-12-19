@@ -20,8 +20,8 @@ enum NearbyMessage: Sendable {
     case documents([(DocumentKey, Document)], place: Replica.Place?)
     /// Ask for receipts only while another route or a metered upload could use them.
     case requestReceipts(Bool)
-    /// Versions committed by this peer. Never a checkpoint or an iCloud acknowledgement.
-    case stored([UInt64])
+    /// Committed versions. An independent checkpoint for the reverse exchange can ride along.
+    case stored([UInt64], place: Replica.Place? = nil)
     /// A resting app has committed a whole prefix. Only cancels redundant wakeups.
     case caughtUp(Replica.Place)
     case relay(number: UInt64, RelayMessage)
@@ -171,11 +171,12 @@ enum NearbyMessage: Sendable {
         case .requestReceipts(let wanted):
             writer.byte(23)
             writer.byte(wanted ? 1 : 0)
-        case .stored(let versions):
+        case .stored(let versions, let place):
             guard (1...LiveCopies.limit).contains(versions.count) else { throw WireError.malformed }
             writer.byte(24)
-            writer.byte(UInt8(versions.count))
+            writer.byte(UInt8(versions.count) | (place == nil ? 0 : 0x80))
             for version in versions { writer.uint64(version) }
+            place?.write(to: &writer)
         case .caughtUp(let place):
             guard place.last == place.upTo else { throw WireError.malformed }
             writer.byte(25)
@@ -249,9 +250,12 @@ enum NearbyMessage: Sendable {
             guard flag <= 1, reader.isAtEnd else { throw WireError.malformed }
             self = .requestReceipts(flag == 1)
         case 24:
-            let count = Int(try reader.byte())
+            let header = try reader.byte()
+            let count = Int(header & 0x7f)
             guard (1...LiveCopies.limit).contains(count) else { throw WireError.malformed }
-            self = .stored(try (0..<count).map { _ in try reader.uint64() })
+            let versions = try (0..<count).map { _ in try reader.uint64() }
+            let place = header & 0x80 == 0 ? nil : try Replica.Place(from: &reader)
+            self = .stored(versions, place: place)
             guard reader.isAtEnd else { throw WireError.malformed }
         case 25:
             let place = try Replica.Place(from: &reader)
