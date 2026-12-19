@@ -6,16 +6,18 @@ import Foundation
 /// checkpoint, so it cannot hide older changes that the network has yet to deliver.
 struct LiveCopies {
     static let limit = 16
+    private static let maximum = Duration.milliseconds(1400)
     private struct Pending {
         let key: DocumentKey
         let version: UInt64
         let started: ContinuousClock.Instant
-        let due: ContinuousClock.Instant
+        /// Nil once Bluetooth took its only turn. The network may still answer.
+        var due: ContinuousClock.Instant?
     }
 
     private var pending: [Pending] = []
     var timer: (due: ContinuousClock.Instant, task: Task<Void, Never>)?
-    var next: ContinuousClock.Instant? { pending.lazy.map(\.due).min() }
+    var next: ContinuousClock.Instant? { pending.lazy.compactMap(\.due).min() }
 
     // Measure through the peer's commit. One sample per batch, on this connection only.
     // The smoothing follows RFC 6298. These are application deadlines, not TCP timers.
@@ -30,7 +32,7 @@ struct LiveCopies {
         // Allow about another 100 ms for a full 4 KiB copy. Repeated missed batches
         // bring the backup forward, by at most half the estimated wait.
         let fraction = 0.5 + Double(onTime.nonzeroBitCount) / 16
-        return min(.milliseconds(1400), max(.milliseconds(180), (estimate + .microseconds(bytes * 25)) * fraction))
+        return min(Self.maximum, max(.milliseconds(180), (estimate + .microseconds(bytes * 25)) * fraction))
     }
 
     mutating func watch(_ changes: [Replica.Change], now: ContinuousClock.Instant = .now) {
@@ -50,16 +52,23 @@ struct LiveCopies {
         guard let last = pending.last(where: { versions.contains($0.version) }) else { return }
         pending.removeAll { versions.contains($0.version) }
         let sample = last.started.duration(to: now)
+        // Only this network connection supplies samples. A late answer can teach us
+        // about a slower path without turning a missed deadline into a success.
+        guard sample <= Self.maximum else { return }
         deviation = samples == 0 ? sample / 2 : (deviation * 3 + max(mean - sample, sample - mean)) / 4
         mean = samples == 0 ? sample : (mean * 7 + sample) / 8
         samples += 1
-        onTime = (onTime << 1) | 1
+        if last.due != nil { onTime = (onTime << 1) | 1 }
     }
 
     mutating func takeDue(at now: ContinuousClock.Instant = .now) -> [(DocumentKey, UInt64)] {
-        let due = pending.filter { $0.due <= now }
-        pending.removeAll { $0.due <= now }
+        var due: [(DocumentKey, UInt64)] = []
+        for i in pending.indices {
+            guard let deadline = pending[i].due, deadline <= now else { continue }
+            due.append((pending[i].key, pending[i].version))
+            pending[i].due = nil
+        }
         if !due.isEmpty { onTime <<= 1 }
-        return due.map { ($0.key, $0.version) }
+        return due
     }
 }

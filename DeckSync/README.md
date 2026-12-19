@@ -72,6 +72,8 @@ checkpoint advances that exchange. If a local clip of at most 4 KiB
 without an original still lacks a receipt, the sender can repeat it once over Bluetooth
 without a checkpoint. The wait starts at 650 ms. After three samples it uses the time
 through the peer's commit, its variation, the size and recent misses, within 180–1400 ms.
+A late network receipt within that limit still updates the timing estimate. The miss
+still counts and the same copy cannot trigger a second backup.
 
 When the network ends, Bluetooth continues from the last checkpoint. The Mac rings a doorbell, a characteristic
 with notifications, at most every ten seconds until the phone answers. Once that connection
