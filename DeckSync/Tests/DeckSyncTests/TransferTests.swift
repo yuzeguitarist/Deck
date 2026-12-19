@@ -81,7 +81,7 @@ struct TransferTests {
     private static let id = "video"
 
     /// A file of `size` bytes that do not repeat within a megabyte, written a megabyte at a time.
-    private static func original(_ size: Int, seed: Int, in folder: URL) throws -> URL {
+    static func original(_ size: Int, seed: Int, in folder: URL) throws -> URL {
         var dice = Dice(seed)
         var chunk = Data((0..<1_048_576).map { _ in UInt8(truncatingIfNeeded: dice.next()) })
         let file = folder.appending(path: "original \(seed)")
@@ -95,7 +95,7 @@ struct TransferTests {
         return file
     }
 
-    private static func isSame(_ a: URL, _ b: URL) throws -> Bool {
+    static func isSame(_ a: URL, _ b: URL) throws -> Bool {
         let (left, right) = (try FileHandle(forReadingFrom: a), try FileHandle(forReadingFrom: b))
         defer { try? left.close(); try? right.close() }
         while true {
@@ -117,7 +117,7 @@ struct TransferTests {
         try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
     }
 
-    private static func folder() throws -> URL {
+    static func folder() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder

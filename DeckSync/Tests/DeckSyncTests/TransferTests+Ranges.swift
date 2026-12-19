@@ -5,8 +5,8 @@ import Testing
 
 @testable import DeckSync
 
-@Suite(.serialized)
-struct RangeTests {
+// Run with the other file transfers, outside their process-wide footprint measurement.
+extension TransferTests {
     private static let mib = 1024 * 1024
 
     /// Two independent, rate-limited paths. Count all bytes including framing and the failed path.
@@ -20,12 +20,15 @@ struct RangeTests {
         let b = try Device("b", 2, in: room, ways: [.network], paired: key)
         let phone = try Device("phone", 3, in: room, model: .phone, ways: [.network], paired: key, lowPower: scenario == .lowPower)
         defer { try? FileManager.default.removeItem(at: phone.partials) }
-        let bytes = Data(repeating: 3, count: 5 * Self.mib) + Data(repeating: 7, count: 5 * Self.mib + 1)
-        let layout = Clip.Blob(size: bytes.count, digest: scenario == .noDigest ? nil : try Original.data(bytes).digest())
+        let size = 10 * Self.mib + 1
+        let folder = try Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let original = try Self.original(size, seed: 3, in: folder)
+        let layout = Clip.Blob(size: size, digest: scenario == .noDigest ? nil : try Original.file(original).digest())
         let content = Clip.Content(kind: .image, type: "public.png", text: "", blob: layout)
         try await a.replica.edit { try $0.write(Clip(id: "item", content: content, used: .now), copied: true) }
-        await a.log.put(bytes, for: "item")
-        await b.log.put(bytes, for: "item")
+        await a.log.put(.file(original), for: "item")
+        await b.log.put(.file(original), for: "item")
         await room.setReach("a", "b", .network, false)
         let devices = scenario == .single ? [a, phone] : [a, b, phone]
         for device in devices { try await device.link.start() }
@@ -49,16 +52,16 @@ struct RangeTests {
             let blob = try #require(try await phone.replica.blob(of: "item"))
             let partials = Partials(folder: phone.partials)
             let saved = try partials.file(for: blob, .near("another"), digest: layout.digest)
-            let length = try Data(contentsOf: saved).count
-            #expect(length > 0 && length < bytes.count / 2)
+            let length = try #require(try saved.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            #expect(length > 0 && length < size / 2)
             partials.keepPrefix(saved, of: blob, layout: layout)
         }
         let result = try await (scenario == .cancel ? phone.link.blob("item") : download.value)
         let file = try #require(result)
         let sent = await room.written(.network) - before
-        #expect(try Data(contentsOf: file) == bytes)
+        #expect(try Self.isSame(original, file))
         if scenario == .noDigest || scenario == .lowPower { #expect(await room.written("b", "phone") < Self.mib) }
-        if scenario != .cancel { #expect(sent < bytes.count + Self.mib / 2) }
+        if scenario != .cancel { #expect(sent < size + Self.mib / 2) }
         for device in devices { await device.link.stop() }
     }
 

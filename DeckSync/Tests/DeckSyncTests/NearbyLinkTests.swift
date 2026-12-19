@@ -135,8 +135,11 @@ struct NearbyLinkTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(await room.written(.bluetooth) == before)
+        // Matching documents can precede the return page recording the last warm copy.
+        let last = try await a.replica.lastSequence()
+        let place = try #require(try await a.replica.place(upTo: last))
+        try #require(try await eventually { try await b.replica.seen("a") == place })
         let calls = await room.calls
-        let place = try await b.replica.seen("a")
         await room.pause(.network, true)
         try await a.copy(["stalled"])
         try await a.copy(["newer"])
