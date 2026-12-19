@@ -30,6 +30,28 @@ nonisolated struct RemoteClip: Sendable, Equatable {
     var isKnownKind = true
 }
 
+/// A known app takes precedence over a label supplied by the receiving Mac.
+nonisolated struct SyncSource: Sendable, Equatable {
+    enum Device: String, Sendable {
+        case mac = "Deck macOS"
+        case phone = "Deck iOS"
+        case tablet = "Deck iPadOS"
+    }
+
+    let name: String
+    let path: String
+
+    /// Keep a stable marker on disk. Earlier builds stored the location of Deck.app.
+    static let devicePath = "deck-sync://device"
+    static func isDevicePath(_ path: String) -> Bool {
+        path == devicePath || path.hasSuffix("/Deck.app") || path.hasSuffix("/Deck Beta.app") || path == Bundle.main.bundlePath
+    }
+
+    var isDeviceLabel: Bool { Device(rawValue: name) != nil && Self.isDevicePath(path) }
+    var displayPath: String { isDeviceLabel ? Bundle.main.bundlePath : path }
+    var canReplace: Bool { (name.isEmpty && path.isEmpty) || isDeviceLabel }
+}
+
 /// The row that the history has for a clip.
 nonisolated struct HistoryRowState: Sendable, Equatable {
     let id: Int64
@@ -42,6 +64,7 @@ nonisolated struct HistoryRowState: Sendable, Equatable {
     /// The text found in a picture. Empty for other clips.
     let recognized: String
     var hasArchive = false
+    var source: SyncSource?
 }
 
 /// New values for a row. Nil leaves a value as it is.
@@ -52,6 +75,7 @@ nonisolated struct SyncRowUpdate: Sendable, Equatable {
     var text: String?
     /// The archive of other representations, which can come later than the clip.
     var archive: Data?
+    var source: SyncSource?
 
     var isEmpty: Bool { self == SyncRowUpdate() }
 }

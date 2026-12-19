@@ -30,6 +30,7 @@ final class CloudSyncCheck {
         let check = try await CloudSyncCheck()
         if MemOptIsolation.active?.run == "measure" { return try await check.measure() }
         try await check.joining()
+        try await check.cloudSources()
         try await check.copying()
         try await check.editing()
         try await check.deleting()
@@ -88,7 +89,12 @@ final class CloudSyncCheck {
         try await expect(try await outbox().isEmpty, "something is recorded although sync is off")
         DeckViewModel.shared.addTag(name: "Work", color: DeckTag.colorPalette[4])
 
-        try await phoneCopies("an old one from the phone", age: 45)
+        // Simulate a phone clip saved before Deck supplied a source for it.
+        let old = try await phoneCopies("an old one from the phone", age: 45)
+        try await save("an old one from the phone", age: 45)
+        try await database.syncWork { db in
+            _ = try db.run("UPDATE ClipboardHistory SET app_name = '', app_path = '' WHERE unique_id IN (?, ?)", old, text)
+        }
         try await phoneCopies("on both devices", age: 20)
         try await phone.edit { try $0.write(Tag(id: "work", name: "work", color: 7, position: 1)) }
         try await phone.edit { try $0.move(DocumentKey(.clip, Self.id("an old one from the phone")), to: "work") }
@@ -109,6 +115,7 @@ final class CloudSyncCheck {
         let names = ["on both devices", "/private/etc/hosts", "unsupported", "sensitive", "temporary", "an old one from the phone", "from the Mac"]
         try await expect(try await historyTexts() == names, "the history is \(try await historyTexts())")
         try await expect(store.items.map(\.searchText) == names, "the open panel shows \(store.items.map(\.searchText))")
+        try await lateDeviceSource(old: old, shared: shared, text: text)
         try await expect(DeckUserDefaults.userTags.map(\.name) == ["work"], "tags of one name did not become one")
         try await expect(try await row(Self.id("an old one from the phone"))?.tagId == DeckUserDefaults.userTags.first?.id, "the tag of a clip from the phone is wrong")
         try await expect(try await database.syncPlace().isComplete, "the history was not read to its end")
@@ -218,6 +225,11 @@ final class CloudSyncCheck {
         store.clearExpiredData()
         try await eventually("the old clip is gone") { try await self.row(old) == nil }
         await store.deleteItemById(id: try await row(automatic)?.id ?? 0, isUpkeep: true)
+        let place = try await database.syncPlace()
+        let source = SyncSource(name: "Deck iOS", path: SyncSource.devicePath)
+        let repair = DeckSQLManager.SyncWrite(uniqueId: automatic, action: .update(SyncRowUpdate(source: source)), waits: nil)
+        _ = try await database.applySync([repair], from: place, to: place.sequence)
+        try await expect(try await !database.syncWaiting().contains(automatic), "source repair queued a deleted clip for receipt")
         if let item = store.items.first(where: { $0.uniqueId == missing }) { store.markMissingFileItem(item) }
         store.purgeMissingFileItems()
         try await eventually("the clip without a file is gone") { try await self.row(missing) == nil }
@@ -308,6 +320,7 @@ final class CloudSyncCheck {
         try await expect(try await outbox().isEmpty, "a clip from the phone came back as an echo")
 
         let shown = store.items.first { $0.uniqueId == id }
+        try await expect(shown?.appName == "Deck iOS" && shown?.sourceIconFilePath == Bundle.main.bundlePath, "a new phone clip lacks its Deck source")
         // The clock of the phone is a few seconds ahead.
         let later = Date().addingTimeInterval(5)
         try await phone.edit(at: later) {
@@ -667,9 +680,9 @@ final class CloudSyncCheck {
         try await other.edit { [now] editor in
             let used = Date(timeIntervalSince1970: TimeInterval(now))
             try editor.write(DeviceProfile(id: "phone", name: "iPhone", model: .phone, seen: Date()))
-            try editor.write(Clip(id: textID, content: .init(kind: .text, type: "public.utf8-plain-text", text: "only on the phone"), used: used), copied: true)
+            try editor.write(Clip(id: textID, content: .init(kind: .text, type: "public.utf8-plain-text", text: "only on the phone", device: "phone"), used: used), copied: true)
             try editor.write(
-                Clip(id: pictureID, content: .init(kind: .image, type: "public.png", text: "", blob: .init(size: picture.blob.count)), used: used), copied: true)
+                Clip(id: pictureID, content: .init(kind: .image, type: "public.png", text: "", blob: .init(size: picture.blob.count), device: "phone"), used: used), copied: true)
         }
         let desks = OSAllocatedUnfairLock(initialState: 0)
         let phone = NearbyLink(
@@ -690,6 +703,9 @@ final class CloudSyncCheck {
         let expected = try await historyRecords().filter { $0.canLeave && !($0.isFile && $0.text.contains("/private/tmp")) }.count
         try await eventually("the phone has everything") { try await other.documents(.clip).filter(\.1.isAlive).count == expected }
         try await expect(try await historyTexts().contains("only on the phone"), "a clip of the phone did not arrive")
+        let sources = try await database.historyRecords([textID, pictureID])
+        try await expect(sources.count == 2 && sources.allSatisfy { $0.appName == "Deck iOS" && $0.appPath == SyncSource.devicePath },
+                         "the nearby text or picture lacks its Deck iOS source")
         try await eventually("both are in the list of devices") { service.devices.map(\.id) == [service.thisDevice, "phone"] }
 
         var start = ContinuousClock.now
@@ -706,6 +722,7 @@ final class CloudSyncCheck {
         let large = try await save(picture: Self.png(side: 310), age: 1)
         try await eventually("the phone gets a picture") { try await phone.blob(large) != nil }
         try await nearbyFiles(phone, other)
+        try await deviceSources(in: other, via: "nearby") { await phone.push() }
 
         // The AI needs no iCloud either.
         RemoteAIService.shared.isOn = true

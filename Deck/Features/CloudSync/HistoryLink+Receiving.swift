@@ -12,6 +12,7 @@ extension HistoryLink {
         var place = try await store.syncPlace()
         // The history may have moved to another folder since this link began.
         guard place.replica == identity else { throw DeckSQLManager.SyncError.databaseUnavailable }
+        if deviceSources == nil { try await readDeviceSources() }
         let isFinal = waitsNoLonger
         waitsNoLonger = false
         // Clips whose data is still to come are not worth a look before it is here.
@@ -27,9 +28,44 @@ extension HistoryLink {
             let changes = try await replica.changes(after: place.sequence, limit: Self.batch)
             guard let last = changes.last else { return place }
             if changes.contains(where: { $0.key.kind == .tag }) { try await reconcileTags() }
-            if changes.contains(where: { $0.key.kind == .device }) { devicesChanged() }
+            if changes.contains(where: { $0.key.kind == .device }) {
+                try await readDeviceSources()
+                devicesChanged()
+            }
             try await apply(changes.filter { $0.key.kind == .clip }.map { ($0.key.id, $0.document) }, from: place, to: last.sequence)
             place.sequence = last.sequence
+        }
+    }
+
+    private func readDeviceSources() async throws {
+        var sources: [String: SyncSource.Device] = [:]
+        for (key, document) in try await replica.documents(.device) where key.id != device {
+            guard let profile = DeviceProfile(id: key.id, document) else { continue }
+            sources[key.id] = switch profile.model {
+            case .mac: .mac
+            case .phone: .phone
+            case .tablet: .tablet
+            }
+        }
+        if sources != deviceSources { checkedSources = false }
+        deviceSources = sources
+    }
+
+    /// The device profile can arrive after its clips. Recheck on each new link and when the device list changes.
+    func restoreSources(at place: DeckSQLManager.SyncPlace) async throws {
+        guard let deviceSources, !deviceSources.isEmpty else { return }
+        for ids in try await store.missingSyncSources().chunked(into: Self.batch) {
+            try checkWritten()
+            var writes: [DeckSQLManager.SyncWrite] = []
+            for id in ids {
+                guard let document = try await replica.document(DocumentKey(.clip, id)),
+                      let clip = Clip(id: id, document), let model = deviceSources[clip.content.device],
+                      let source = await clip.historySource(model) else { continue }
+                writes.append(.init(uniqueId: id, action: .update(SyncRowUpdate(source: source)), waits: nil))
+            }
+            guard !writes.isEmpty else { continue }
+            let result = try await store.applySync(writes, from: place, to: place.sequence)
+            await DeckDataStore.shared.refreshSyncedSources(result.saved)
         }
     }
 
@@ -43,6 +79,7 @@ extension HistoryLink {
 
         var writes: [DeckSQLManager.SyncWrite] = []
         var receivedOriginals: [String] = []
+        var sourcesChanged = false
         for (id, document) in documents {
             let clip = Clip(id: id, document)
             let tag = try await tag(of: document, identities, orNone: withoutUnknownTags)
@@ -63,7 +100,9 @@ extension HistoryLink {
             case .delete: add(.delete, waits: false)
             case .giveBack: add(.giveBack, waits: false)
             case .insert:
-                if let item = await clip?.item(payload: payload, file: arrival?.file, tagId: tag.local) {
+                if let clip, let item = await clip.item(
+                    payload: payload, file: arrival?.file, tagId: tag.local, device: deviceSources?[clip.content.device]
+                ) {
                     add(.insert(item), waits: wantsBlob)
                     if arrival != nil { receivedOriginals.append(id) }
                 } else {
@@ -71,6 +110,11 @@ extension HistoryLink {
                 }
             case .nothing, .update:
                 var update = if case .update(let update) = step { update } else { SyncRowUpdate() }
+                if let current = rows[id]?.source, let clip, clip.content.device != device,
+                   let source = await clip.historySource(deviceSources?[clip.content.device]), source != current {
+                    update.source = source
+                    sourcesChanged = true
+                }
                 let isPlain = rows[id] != nil && clip?.content.kind != .image && clip?.needsBlob == false
                 if isPlain, rows[id]?.hasArchive == false { update.archive = payload?.usableArchive }
                 add(update.isEmpty ? .nothing : .update(update), waits: isPlain && wantsBlob)
@@ -79,7 +123,7 @@ extension HistoryLink {
         }
         let result = try await store.applySync(writes, from: place, to: sequence)
         for id in receivedOriginals { await originalReceived(id) }
-        await DeckDataStore.shared.showSynced(result)
+        await DeckDataStore.shared.showSynced(result, sourcesChanged: sourcesChanged)
         fetchBlobs()
     }
 
