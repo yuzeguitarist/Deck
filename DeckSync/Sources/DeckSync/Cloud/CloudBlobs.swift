@@ -124,6 +124,12 @@ public struct CloudBlobs: Sendable {
         return true
     }
 
+    /// Recheck the record of a successful parallel save without downloading the asset.
+    func hasCurrentPart(_ index: Int, of blob: Replica.Blob) async throws -> Bool {
+        let name = sealer.name(of: blob, part: index)
+        return try await store.suites(of: [name])[name] == sealer.suite
+    }
+
     /// Missing records need no asset fetch. A present record without a suite still needs to be opened.
     func present(_ blob: Replica.Blob, parts: Int) async throws -> (current: Set<Int>, outdated: Set<Int>) {
         let names = (0..<parts).map { sealer.name(of: blob, part: $0) }

@@ -261,6 +261,52 @@ struct CloudLinkPullPruneTests {
         #expect(try await replica.document(key) != nil)
     }
 
+    @Test func pushesDuringAFetchShareOneFollowingFetch() async throws {
+        actor Gate {
+            var requests = 0
+            var resume: CheckedContinuation<Void, Never>?
+            func fetch() async -> Bool {
+                requests += 1
+                if requests == 1 { await withCheckedContinuation { resume = $0 } }
+                return !Task.isCancelled
+            }
+            func open() { resume?.resume(); resume = nil }
+        }
+        let queue = CloudLink.PullQueue()
+        let gate = Gate()
+        let first = Task { await queue.run { await gate.fetch() } }
+        try #require(try await eventually { await gate.requests == 1 })
+        let foreground = Task { await queue.run(joiningCurrent: true) { false } }
+        try await Task.sleep(for: .milliseconds(20))
+        let followers = (1...20).map { _ in Task { await queue.run { await gate.fetch() } } }
+        try await Task.sleep(for: .milliseconds(100))
+        followers[1].cancel()
+        await gate.open()
+        #expect(await first.value)
+        #expect(await foreground.value)
+        for (index, task) in followers.enumerated() { #expect(await task.value == (index != 1)) }
+        #expect(await gate.requests == 2)
+        #expect(await queue.run { await gate.fetch() })
+        #expect(await gate.requests == 3)
+    }
+
+    @Test func shutdownReleasesEveryWaiterWithoutRunningAQueuedPullInAnotherSession() async throws {
+        let queue = CloudLink.PullQueue()
+        let first = Task {
+            await queue.run {
+                try? await Task.sleep(for: .seconds(5))
+                return true
+            }
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let following = Task { await queue.run { Issue.record("Ran a stale fetch"); return true } }
+        try await Task.sleep(for: .milliseconds(30))
+        await queue.cancelAll()
+        #expect(await !first.value)
+        #expect(await !following.value)
+        #expect(await queue.run { true })
+    }
+
     @Test func pullQueueSerializesOverlappingPullsSoExpiredRetryCannotClobberNewerToken() async throws {
         let sealer = Sealer(key: VaultKey())
         let replica = try Replica(path: ":memory:", device: 1)

@@ -590,11 +590,12 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     /// Tries again what iCloud refused. Call it when the person comes back: they may have made room.
     public func retry() {
-        (refusals, originalsHaveNoRoom) = (Refusals(), false)
+        refusals.retry()
+        originalsHaveNoRoom = false
         Task {
             await originals.retry()
-            await originals.retryMissing()
             push(after: .zero)
+            await originals.retryMissing()
         }
     }
 
@@ -631,7 +632,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         guard pullTask == nil, let engine else { return }
         pullTask = Task {
             guard !Task.isCancelled, self.engine === engine else { return }
-            await pull()
+            await pull(joiningCurrent: true)
             if !Task.isCancelled, self.engine === engine { pullTask = nil }
         }
     }
@@ -644,44 +645,69 @@ public actor CloudLink: CKSyncEngineDelegate {
         let moreComing: Bool
     }
 
-    /// Serializes overlapping `pull()` calls so an older fetch cannot race with a newer change token.
+    /// One fetch owns the token. All pushes during that fetch share its successor,
+    /// so a notification arriving after the server took its snapshot cannot be lost.
     actor PullQueue {
-        private var tail: Task<Bool, Never>?
-        private var active: [Int: Task<Bool, Never>] = [:]
-        private var generation = 0
+        typealias Fetch = @Sendable () async -> Bool
+        private typealias Waiters = [UUID: CheckedContinuation<Bool, Never>]
+        private var task: Task<Void, Never>?
+        private var current: Waiters = [:]
+        private var pending: (fetch: Fetch, waiters: Waiters)?
 
-        func run(_ operation: @escaping @Sendable () async -> Bool) async -> Bool {
-            let previous = tail
-            generation += 1
-            let mine = generation
-            let next = Task {
-                _ = await previous?.value
-                guard !Task.isCancelled else { return false }
-                return await operation()
-            }
-            tail = next
-            active[mine] = next
-            return await withTaskCancellationHandler {
-                let ok = await next.value
-                active.removeValue(forKey: mine)
-                if generation == mine { tail = nil }
-                return ok
+        func run(joiningCurrent: Bool = false, _ operation: @escaping Fetch) async -> Bool {
+            guard !Task.isCancelled else { return false }
+            let id = UUID()
+            let ok: Bool = await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter in
+                    if joiningCurrent, pending == nil, !current.isEmpty {
+                        current[id] = waiter
+                    } else {
+                        if pending == nil { pending = (operation, [:]) }
+                        pending?.waiters[id] = waiter
+                        runNext()
+                    }
+                }
             } onCancel: {
-                next.cancel()
+                Task { await self.cancel(id) }
+            }
+            return ok && !Task.isCancelled
+        }
+
+        private func runNext() {
+            guard task == nil, let next = pending else { return }
+            pending = nil
+            current = next.waiters
+            task = Task {
+                let ok = Task.isCancelled ? false : await next.fetch()
+                for waiter in current.values { waiter.resume(returning: ok) }
+                current = [:]
+                task = nil
+                runNext()
             }
         }
 
+        private func cancel(_ id: UUID) {
+            current.removeValue(forKey: id)?.resume(returning: false)
+            pending?.waiters.removeValue(forKey: id)?.resume(returning: false)
+            if pending?.waiters.isEmpty == true { pending = nil }
+            if current.isEmpty { task?.cancel() }
+        }
+
         func cancelAll() {
-            for task in active.values { task.cancel() }
+            task?.cancel()
+            for waiter in current.values { waiter.resume(returning: false) }
+            if let pending { for waiter in pending.waiters.values { waiter.resume(returning: false) } }
+            current = [:]
+            pending = nil
         }
     }
 
     /// Reads what is new right now. An engine that was restored from a saved state asks the
     /// server only after a push or when the app comes to the front.
     @discardableResult
-    public func pull() async -> Bool {
+    public func pull(joiningCurrent: Bool = false) async -> Bool {
         guard let engine, trust.sealer != nil else { return false }
-        return await pullQueue.run { [weak self] in
+        return await pullQueue.run(joiningCurrent: joiningCurrent) { [weak self] in
             guard let self else { return false }
             return await self.performPull(for: engine)
         }
@@ -1013,8 +1039,10 @@ public actor CloudLink: CKSyncEngineDelegate {
         _ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
         guard syncEngine === engine, isVerified, !refusals.holdsAll() else { return nil }
-        let pending = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: pending) { id in
+        let limit = await originals.documentLimit
+        guard syncEngine === engine, isVerified, limit > 0 else { return nil }
+        let pending = syncEngine.state.pendingRecordZoneChanges.lazy.filter { context.options.scope.contains($0) }.prefix(limit)
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: Array(pending)) { id in
             if let record = await self.record(for: id) { return record }
             syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
             return nil

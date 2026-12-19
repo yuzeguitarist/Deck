@@ -36,13 +36,33 @@ actor CloudOriginals {
             else { self = .standard }
         }
 
-        var limits: (originals: Int, bytes: Int, parts: Int) {
-            switch self {
-            case .offline: (0, 0, 0)
-            case .constrained: (1, 0, 1)
-            case .expensive: (2, 256 * 1024, 1)
-            case .standard: (16, 2 * 1024 * 1024, 2)
+        struct Budget: Sendable {
+            let originals: Int
+            let bytes: Int
+            let parts: Int
+            let documents: Int
+            let interval: Duration
+        }
+
+        /// Let live documents through immediately. Start the backlog slowly until
+        /// the returning path has held up, never exceeding its normal limits.
+        func budget(sinceRecovery age: Duration?) -> Budget {
+            let normal: (Int, Int, Int, Int) = switch self {
+            case .offline: (0, 0, 0, 0)
+            case .constrained: (1, 0, 1, 32)
+            case .expensive: (2, 256 * 1024, 1, 64)
+            case .standard: (16, 2 * 1024 * 1024, 2, .max)
             }
+            let (originals, bytes, parts, documents) = normal
+            guard self != .offline, let age, age < .seconds(3) else {
+                return Budget(originals: originals, bytes: bytes, parts: parts, documents: documents, interval: .zero)
+            }
+            if age < .seconds(1) {
+                return Budget(originals: min(originals, 4), bytes: min(bytes, 64 * 1024), parts: 1,
+                              documents: 16, interval: .milliseconds(150))
+            }
+            return Budget(originals: min(originals, 8), bytes: min(bytes, 512 * 1024), parts: 1,
+                          documents: min(documents, 64), interval: .milliseconds(75))
         }
     }
 
@@ -63,7 +83,14 @@ actor CloudOriginals {
     private var retrying: Task<Void, Never>?
     private var checking: Task<Void, Never>?
     private var network: Network?
+    private var recovered: ContinuousClock.Instant?
+    private var lastBatch: ContinuousClock.Instant?
+    var budget: Network.Budget { policy.budget(sinceRecovery: recovered?.duration(to: .now)) }
+    var documentLimit: Int { network == nil ? 16 : budget.documents }
     private var batchRejected = false
+    /// Only two parts can be in flight. If the second won, remember to check its
+    /// record on retry. The durable count still ends at the first missing part.
+    private var savedAhead: Set<Replica.BlobTask> = []
     private var policy: Network { network ?? .offline }
     /// Grows when the link stops, so that what was begun before does not count.
     private var generation = 0
@@ -104,7 +131,9 @@ actor CloudOriginals {
         for task in [moving, retrying, checking] { task?.cancel() }
         (moving, retrying, checking) = (nil, nil, nil)
         network = nil
+        (recovered, lastBatch) = (nil, nil)
         batchRejected = false
+        savedAhead.removeAll()
         refusals = Refusals()
         verifiedSources = [:]
         availability = [:]
@@ -187,6 +216,10 @@ actor CloudOriginals {
     }
 
     func setNetwork(_ network: Network) {
+        if self.network == .offline, network != .offline {
+            recovered = .now
+            lastBatch = recovered
+        }
         self.network = network
     }
 
@@ -211,8 +244,14 @@ actor CloudOriginals {
                 wants = false
                 while let tasks = await nextTasks(), let first = tasks.first {
                     let path = policy
+                    let interval = budget.interval
+                    if let lastBatch, interval > .zero {
+                        try? await Task.sleep(until: lastBatch + interval, tolerance: .milliseconds(15))
+                        guard !Task.isCancelled, path == policy, lastBatch == self.lastBatch else { continue }
+                    }
                     guard await verified(), let sealer = await currentSealer(), !Task.isCancelled else { return }
                     guard path == policy else { continue }
+                    lastBatch = .now
                     let blobs = blobs(sealer)
                     do {
                         if tasks.count > 1, await sendTogether(tasks, blobs, path) { continue }
@@ -319,7 +358,7 @@ actor CloudOriginals {
         var limit = refusals.count + 16
         while let tasks = try? await replica.blobTasks(limit: limit) {
             guard !Task.isCancelled, policy != .offline else { return nil }
-            let limits = policy.limits
+            let limits = budget
             var selected: [Replica.BlobTask] = []
             var budget = limits.bytes
             for task in tasks where mayMove(task) {
@@ -397,11 +436,22 @@ actor CloudOriginals {
             break
         }
         // The parts of this step: those to send, and before and between them those that iCloud has already.
-        let present = if case .older(_, let current, _) = source { current } else { Set<Int>() }
+        var present = if case .older(_, let current, _) = source { current } else { Set<Int>() }
+        if case .original = source, savedAhead.contains(task) {
+            if try await blobs.hasCurrentPart(task.done + 1, of: task.blob) {
+                present.insert(task.done + 1)
+            } else {
+                savedAhead.remove(task)
+            }
+        }
         var indices = task.done..<task.done
         var sending: [Int] = []
-        while indices.upperBound < task.parts, sending.count < path.limits.parts {
-            if !present.contains(indices.upperBound) { sending.append(indices.upperBound) }
+        let partLimit = budget.parts
+        while indices.upperBound < task.parts {
+            if !present.contains(indices.upperBound) {
+                guard sending.count < partLimit else { break }
+                sending.append(indices.upperBound)
+            }
             indices = indices.lowerBound..<indices.upperBound + 1
         }
         var parts: [Int: Data] = [:]
@@ -432,7 +482,13 @@ actor CloudOriginals {
             for await (index, result) in group { results[index] = result }
             return results
         }
+        try Task.checkCancellation()
         let saved = indices.prefix { present.contains($0) || (try? results[$0]?.get()) != nil }.count
+        if saved > 0 {
+            savedAhead.remove(task)
+        } else if case .original = source, case .success = results[task.done + 1], savedAhead.count < 64 {
+            savedAhead.insert(task)
+        }
         if saved > 0, let counted = try await replica.saved(task, through: task.done + saved), counted.done == counted.parts {
             verifiedSources.removeValue(forKey: task.blob)
             try await replica.finish(counted)

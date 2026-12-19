@@ -83,6 +83,7 @@ final class CloudSyncService {
     /// Opening and closing happen one after another.
     @ObservationIgnored private var transition: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var notificationPending = false
     @ObservationIgnored private var outboxListener: Task<Void, Never>?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -158,6 +159,7 @@ final class CloudSyncService {
         timer = nil
         refreshTask?.cancel()
         refreshTask = nil
+        notificationPending = false
         outboxListener?.cancel()
         outboxListener = nil
         DeckDataStore.shared.encryptionChanged = nil
@@ -281,6 +283,7 @@ final class CloudSyncService {
         connection.listener.cancel()
         refreshTask?.cancel()
         refreshTask = nil
+        notificationPending = false
         joining?.cancel()
         joining = nil
         await connection.links.stop()
@@ -370,20 +373,33 @@ final class CloudSyncService {
     }
 
     /// - Parameter isAskedFor: The person turned sync on just now, also after it had stopped by itself.
-    private func refresh(isAskedFor: Bool) {
+    private func refresh(isAskedFor: Bool, notified: Bool = false) {
         guard let connection else {
             // It could not be opened before, for example while the Keychain was locked.
             if isOn { schedule { await $0.open() } }
             return
         }
-        guard refreshTask == nil else { return }
+        guard refreshTask == nil else {
+            if notified { notificationPending = true }
+            return
+        }
         refreshTask = Task(priority: .userInitiated) {
-            defer { if !Task.isCancelled { refreshTask = nil } }
+            defer {
+                if !Task.isCancelled {
+                    refreshTask = nil
+                    if notificationPending {
+                        notificationPending = false
+                        refresh(isAskedFor: false, notified: true)
+                    }
+                }
+            }
             guard !Task.isCancelled else { return }
             await start(connection.links)
             if let cloud = connection.cloud {
                 await cloud.start(isAskedFor: isAskedFor)
-                guard await cloud.pull() else { return runHistory() }
+                let pulled = await cloud.pull(joiningCurrent: !notified)
+                guard !Task.isCancelled else { return }
+                guard pulled else { return runHistory() }
                 await join(connection)
             } else {
                 joinNearby()
@@ -426,7 +442,7 @@ final class CloudSyncService {
 
     /// A notification says that something changed in iCloud.
     func remoteNotification() {
-        refresh()
+        refresh(isAskedFor: false, notified: true)
         if let links = connection?.links { Task { await links.poll() } }
     }
 
