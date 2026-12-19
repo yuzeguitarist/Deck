@@ -31,6 +31,8 @@ actor NearbyConnection {
     private var isSending = false
     private var isWanted = false
     private var isClosed = false
+    private var receipts: [UInt64] = []
+    private var receiptTimer: Task<Void, Never>?
     /// Gives the next long message when there is nothing else to send. So there is never more than one
     /// of them in memory, however slow the connection is.
     private var source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?
@@ -136,6 +138,31 @@ actor NearbyConnection {
     /// - Parameter slot: See `Outbox.append`.
     func post(_ message: NearbyMessage, slot: String? = nil) throws {
         guard session != nil, !isClosed, outbox.size < Self.queueLimit else { throw ChannelError.closed }
+        if case .stored(let versions) = message {
+            guard (1...LiveCopies.limit).contains(versions.count) else { throw WireError.malformed }
+            if receipts.count + versions.count > LiveCopies.limit { sendReceipts() }
+            for version in versions where !receipts.contains(version) { receipts.append(version) }
+            if receipts.count == LiveCopies.limit { return sendReceipts() }
+            if receiptTimer == nil {
+                receiptTimer = Task {
+                    do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
+                    sendReceipts()
+                }
+            }
+            return
+        }
+        try enqueue(message, slot: slot)
+    }
+
+    /// One encrypted frame for a burst. The first receipt sets the deadline.
+    private func sendReceipts() {
+        receiptTimer?.cancel()
+        receiptTimer = nil
+        if !isClosed, outbox.size < Self.queueLimit { try? enqueue(.stored(receipts), slot: nil) }
+        receipts.removeAll(keepingCapacity: true)
+    }
+
+    private func enqueue(_ message: NearbyMessage, slot: String?) throws {
         let packed = Padding.pack(try message.encoded(), compressing: message.isCompressible)
         guard packed.count <= Self.messageLimit else { throw SealError.malformed }
         outbox.append(packed, source == nil ? .short : .lane(for: packed.count), slot: slot)
@@ -218,7 +245,7 @@ actor NearbyConnection {
 
     /// Whether nothing has been sent or received for a while, and nothing waits.
     func isQuiet(for interval: Duration = .seconds(5)) -> Bool {
-        !isSending && outbox.size == 0 && lastActivity + interval < .now
+        !isSending && receipts.isEmpty && outbox.size == 0 && lastActivity + interval < .now
     }
 
     // MARK: Ending
@@ -226,6 +253,9 @@ actor NearbyConnection {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        receiptTimer?.cancel()
+        receiptTimer = nil
+        receipts.removeAll()
         source = nil
         channel.close()
         for number in Array(letters.keys) { take(number)?.resume(throwing: ChannelError.closed) }

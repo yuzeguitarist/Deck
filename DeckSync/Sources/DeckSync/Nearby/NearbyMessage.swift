@@ -57,9 +57,12 @@ enum NearbyMessage: Sendable {
     case refusal
     case thanks
 
-    /// Parts of originals are mostly compressed already, and compressing them would cost time on both sides.
+    /// Parts of originals are mostly compressed already. Receipt digests do not compress.
     var isCompressible: Bool {
-        if case .blob = self { false } else { true }
+        switch self {
+        case .blob, .stored: false
+        default: true
+        }
     }
 
     func encoded() throws -> Data {

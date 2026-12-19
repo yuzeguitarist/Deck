@@ -128,6 +128,13 @@ struct NearbyLinkTests {
         try await Task.sleep(for: .seconds(1))
         #expect(await room.written(.bluetooth) == before)
 
+        for i in 0..<4 {
+            try await a.copy(["warm \(i)"])
+            try await b.copy(["warmed \(i)"])
+            try #require(try await eventually { try await areSame(a, b) })
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(await room.written(.bluetooth) == before)
         let calls = await room.calls
         let place = try await b.replica.seen("a")
         await room.pause(.network, true)

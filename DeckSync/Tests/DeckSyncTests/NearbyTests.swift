@@ -294,6 +294,33 @@ struct NearbyTests {
         #expect(throws: WireError.malformed) { try inbox.take(Data(), limit: 10) }
     }
 
+    @Test func nearbyReceiptsShareAFrameAndAnIsolatedOneNeverWaitsForAnother() async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let before = a.written
+        func burst(on connection: isolated NearbyConnection) throws {
+            for i in 1...8 { try connection.post(.stored([UInt64(i)])) }
+        }
+        try await burst(on: caller)
+        guard case .stored(let batch) = try await host.next() else { throw ChannelError.closed }
+        #expect(batch == (1...8).map(UInt64.init))
+        let bytes = a.written - before
+        for i in 1...8 {
+            try await caller.post(.stored([UInt64(i)]))
+            guard case .stored(let single) = try await host.next() else { throw ChannelError.closed }
+            #expect(single == [UInt64(i)])
+        }
+        let separate = a.written - before - bytes
+        #expect(bytes * 2 < separate, "batch \(bytes) bytes, separate \(separate)")
+        await caller.close()
+        await host.close()
+    }
+
     @Test func receiptsAreBoundedAndUnambiguous() throws {
         for bytes: [UInt8] in [[23, 2], [23, 0, 0], [24, 0], [24, 1, 0], [24, 17], [24, 1] + Array(repeating: 0, count: 9)] {
             #expect(throws: WireError.self) { _ = try NearbyMessage(decoding: Data(bytes)) }
