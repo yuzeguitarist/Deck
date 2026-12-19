@@ -773,6 +773,7 @@ public actor CloudLink: CKSyncEngineDelegate {
     ) async throws {
         var tokenData = try await replica.state(StateKey.token)
         var retriedExpired = false
+        var retriedConnection = false
         while true {
             guard !Task.isCancelled, isCurrent() else { return }
             var cursor = tokenData.flatMap(decodeToken)
@@ -785,7 +786,18 @@ public actor CloudLink: CKSyncEngineDelegate {
             do {
                 while more {
                     guard !Task.isCancelled, isCurrent() else { return }
-                    let page = try await fetch(cursor)
+                    let page: ZonePage
+                    do {
+                        page = try await fetch(cursor)
+                    } catch let error as CKError where error.code == .networkFailure && !retriedConnection {
+                        // A socket can break without a path change. Keep the current cursor and
+                        // the full-fetch reconciliation set. An offline path cancels this pull.
+                        let delay = error.retryAfterSeconds ?? 1
+                        guard (0...5).contains(delay) else { throw error }
+                        retriedConnection = true
+                        try await Task.sleep(for: .seconds(delay))
+                        continue
+                    }
                     guard !Task.isCancelled, isCurrent() else { return }
                     let records = try Self.modifiedRecords(from: page.modifications)
                     if isFull {

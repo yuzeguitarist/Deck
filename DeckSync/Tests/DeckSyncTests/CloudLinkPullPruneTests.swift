@@ -26,6 +26,46 @@ struct CloudLinkPullPruneTests {
         return try #require(try await tmp.document(key))
     }
 
+    @Test func aBriefDisconnectRetriesOnlyTheInterruptedPageAfterTheServersDelay() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        let first = Data([1]), second = Data([2])
+        var asked: [Data?] = []
+        var failed = ContinuousClock.now
+        try await CloudLink.pullPages(
+            in: zoneID, replica: replica, sealer: sealer, logger: logger, decodeToken: { $0 },
+            fetch: { token in
+                asked.append(token)
+                if asked.count == 1 { return .init(modifications: [:], deletions: [], token: first, moreComing: true) }
+                if asked.count == 2 {
+                    failed = .now
+                    throw CKError(.networkFailure, userInfo: [CKErrorRetryAfterKey: 0.05])
+                }
+                #expect(failed.duration(to: .now) >= .milliseconds(50))
+                return .init(modifications: [:], deletions: [], token: second, moreComing: false)
+            })
+        #expect(asked == [nil, first, first])
+        #expect(try await replica.state(CloudLink.StateKey.token) == second)
+    }
+
+    @Test(arguments: [CKError.Code.networkFailure, .networkUnavailable, .requestRateLimited, .notAuthenticated])
+    func onlyOneTransientPageIsRetried(_ code: CKError.Code) async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.setState(CloudLink.StateKey.token, Data([1]))
+        var calls = 0
+        await #expect(throws: CKError.self) {
+            try await CloudLink.pullPages(
+                in: zoneID, replica: replica, sealer: sealer, logger: logger, decodeToken: { $0 },
+                fetch: { _ in
+                    calls += 1
+                    throw CKError(code, userInfo: [CKErrorRetryAfterKey: 0.01])
+                })
+        }
+        #expect(calls == (code == .networkFailure ? 2 : 1))
+        #expect(try await replica.state(CloudLink.StateKey.token) == Data([1]))
+    }
+
     @Test func expiredTokenRetriesImmediatelyAndReconcilesPrunedRecordsAcrossPages() async throws {
         let sealer = Sealer(key: VaultKey())
         let replica = try Replica(path: ":memory:", device: 1)
