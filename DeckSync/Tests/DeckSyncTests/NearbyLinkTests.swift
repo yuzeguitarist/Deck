@@ -683,17 +683,19 @@ struct NearbyLinkTests {
         let phone = try Device("phone", 2, in: Room(), model: .phone, paired: key)
         try await start(mac, phone)
         let (left, right) = Pipe.pair()
-        let ended = OSAllocatedUnfairLock(initialState: false)
+        let progress = OSAllocatedUnfairLock(initialState: (rested: false, ended: false))
         async let call = mac.link.serve(left, as: .caller(key))
         let answer = Task {
-            defer { ended.withLock { $0 = true } }
+            defer { progress.withLock { $0.ended = true } }
             return await phone.link.serve(right, as: nil) { _ in
                 let rest = Task { try? await phone.link.rest() }
                 rest.cancel()
                 await rest.value
+                progress.withLock { $0.rested = true }
             }
         }
-        #expect(try await eventually(.seconds(2)) { ended.withLock { $0 } })
+        #expect(try await eventually { progress.withLock { $0.rested } })
+        #expect(try await eventually(.seconds(2)) { progress.withLock { $0.ended } })
         #expect(await phone.link.peers.isEmpty)
         await stop(mac, phone)
         #expect(await answer.value == "mac")

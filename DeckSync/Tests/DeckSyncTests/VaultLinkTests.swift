@@ -74,15 +74,17 @@ struct VaultLinkTests {
         try await tablet.link.start()
         let changed = vault(new, former: [old], isHandedOn: true, guests: VaultGuests(), onMac)
         let (a, b) = Pipe.pair()
-        let ended = OSAllocatedUnfairLock(initialState: false)
+        let progress = OSAllocatedUnfairLock(initialState: (changed: false, ended: false))
         let host = Task {
-            defer { ended.withLock { $0 = true } }
+            defer { progress.withLock { $0.ended = true } }
             return await mac.link.serve(a, as: nil) { _ in
                 await mac.link.setVault(changed)
+                progress.withLock { $0.changed = true }
             }
         }
         async let caller = tablet.link.serve(b, as: .caller(old))
-        #expect(try await eventually(.seconds(2)) { ended.withLock { $0 } })
+        #expect(try await eventually { progress.withLock { $0.changed } })
+        #expect(try await eventually(.seconds(2)) { progress.withLock { $0.ended } })
         #expect(await mac.link.peers.isEmpty)
         await tablet.link.stop()
         await mac.link.stop()
