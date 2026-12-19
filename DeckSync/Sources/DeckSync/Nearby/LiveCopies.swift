@@ -16,7 +16,7 @@ struct LiveCopies {
     }
 
     private var pending: [Pending] = []
-    var timer: (due: ContinuousClock.Instant, task: Task<Void, Never>)?
+    var timer: DeliveryTimer?
     var next: ContinuousClock.Instant? { pending.lazy.compactMap(\.due).min() }
 
     // Measure through the peer's commit. One sample per batch, on this connection only.
@@ -71,4 +71,26 @@ struct LiveCopies {
         if !due.isEmpty { onTime <<= 1 }
         return due
     }
+}
+
+/// Most deadlines are cancelled within a round trip. Reuse one timer per
+/// connection and disarm it at the source, so cancelled waits do not wake the app.
+final class DeliveryTimer {
+    private let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+    private(set) var due: ContinuousClock.Instant?
+
+    init(fire: @escaping @Sendable () async -> Void) {
+        source.setEventHandler { Task { await fire() } }
+        source.activate()
+    }
+
+    func schedule(_ deadline: ContinuousClock.Instant?) {
+        guard due != deadline else { return }
+        due = deadline
+        let now = ContinuousClock.now
+        let time: DispatchTime = deadline.map { .now() + max(now.duration(to: $0) / .seconds(1), 0) } ?? .distantFuture
+        source.schedule(deadline: time)
+    }
+
+    deinit { source.cancel() }
 }

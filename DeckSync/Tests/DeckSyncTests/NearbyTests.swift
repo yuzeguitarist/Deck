@@ -354,6 +354,44 @@ struct NearbyTests {
         await host.close()
     }
 
+    @Test(arguments: [false, true], [
+        Replica.Place(run: 7, last: 10, upTo: 5),
+        Replica.Place(run: 7, last: 10, upTo: 3),
+        Replica.Place(run: 8, last: 10, upTo: 5)
+    ])
+    func aBurstRetiresOnlyACheckpointCoveredByTheNextPage(hasCopy: Bool, next: Replica.Place) async throws {
+        let (a, b) = Pipe.pair()
+        let caller = NearbyConnection(a, profile: .quick, isCaller: true)
+        let host = NearbyConnection(b, profile: .quick)
+        let key = VaultKey()
+        async let open = caller.open(as: .caller(key))
+        _ = try await host.open(as: .host([key]))
+        _ = try await open
+        let earlier = Replica.Place(run: 7, last: 10, upTo: 4)
+        let covers = next == Replica.Place(run: 7, last: 10, upTo: 5)
+        func burst(on link: isolated NearbyConnection) throws {
+            let now = ContinuousClock.now
+            try link.post(.stored([1]))
+            guard case .stored([1], earlier) = link.returning(.documents([], place: earlier), at: now) else { throw ChannelError.closed }
+            try link.post(.stored([2]))
+            try #require(link.returning(.documents([], place: earlier), at: now) == nil)
+            try link.post(.stored([3]))
+            let page = link.returning(.documents(hasCopy ? [(DocumentKey(.clip, "a"), Document())] : [], place: next), at: now)
+            if hasCopy || !covers {
+                guard case .documents(let entries, next) = page else { throw ChannelError.closed }
+                #expect(entries.count == (hasCopy ? 1 : 0))
+            } else {
+                #expect(page == nil)
+            }
+        }
+        try await burst(on: caller)
+        guard case .stored(let versions, let checkpoint) = try await host.next() else { throw ChannelError.closed }
+        #expect(versions == [2, 3])
+        #expect(checkpoint == (covers ? (hasCopy ? nil : next) : earlier))
+        await caller.close()
+        await host.close()
+    }
+
     @Test func originalRangesAreBoundedAndUnambiguous() throws {
         let blob = Replica.Blob(id: "a", stamp: Stamp(time: 1, device: 2))
         for invalid in [0..<0, (-1)..<2, 0..<(CloudBlobs.sizeLimit + 1)] {

@@ -32,7 +32,10 @@ actor NearbyConnection {
     private var isWanted = false
     private var isClosed = false
     private var receipts: [UInt64] = []
-    private var receiptTimer: Task<Void, Never>?
+    private static let receiptInterval = Duration.milliseconds(8)
+    private var receiptTimer: DeliveryTimer?
+    private var receiptPlace: Replica.Place?
+    private var lastReceipt: ContinuousClock.Instant?
     /// Gives the next long message when there is nothing else to send. So there is never more than one
     /// of them in memory, however slow the connection is.
     private var source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?
@@ -144,27 +147,31 @@ actor NearbyConnection {
             for version in versions where !receipts.contains(version) { receipts.append(version) }
             if receipts.count == LiveCopies.limit { return sendReceipts() }
             if receiptTimer == nil {
-                receiptTimer = Task {
-                    do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
-                    sendReceipts()
-                }
+                receiptTimer = DeliveryTimer { [weak self] in await self?.sendReceipts() }
             }
+            if receiptTimer?.due == nil { receiptTimer?.schedule(.now + Self.receiptInterval) }
             return
         }
         try enqueue(message, slot: slot)
     }
 
-    private func takeReceipts() -> [UInt64] {
-        receiptTimer?.cancel()
-        receiptTimer = nil
-        defer { receipts = [] }
-        return receipts
+    private func takeReceipts(at now: ContinuousClock.Instant = .now) -> NearbyMessage {
+        receiptTimer?.schedule(nil)
+        lastReceipt = now
+        defer {
+            receipts = []
+            receiptPlace = nil
+        }
+        return .stored(receipts, place: receiptPlace)
     }
 
     /// One encrypted frame for a burst. The first receipt sets the deadline.
     private func sendReceipts() {
-        let versions = takeReceipts()
-        if !isClosed, !versions.isEmpty, outbox.size < Self.queueLimit { try? enqueue(.stored(versions), slot: nil) }
+        guard !isClosed, !receipts.isEmpty else { return }
+        // A receipt alone is optional. A checkpoint already taken from the exchange is not.
+        let send = receiptPlace != nil || outbox.size < Self.queueLimit
+        let message = takeReceipts()
+        if send { try? enqueue(message, slot: nil) }
     }
 
     private func enqueue(_ message: NearbyMessage, slot: String?) throws {
@@ -235,17 +242,26 @@ actor NearbyConnection {
         isSending = false
     }
 
+    /// Send the first reply immediately. During a burst retain only an empty
+    /// checkpoint, until the receipt deadline or a page covering that same prefix.
+    func returning(_ next: NearbyMessage, at now: ContinuousClock.Instant = .now) -> NearbyMessage? {
+        guard !receipts.isEmpty, case .documents(let documents, let place?) = next else { return next }
+        if let before = receiptPlace, before.run != place.run || before.upTo > place.upTo || before.last > place.last {
+            sendReceipts()
+            return next
+        }
+        receiptPlace = documents.isEmpty ? place : nil
+        guard documents.isEmpty else { return next }
+        if let lastReceipt, now < lastReceipt + Self.receiptInterval { return nil }
+        return takeReceipts(at: now)
+    }
+
     private func nextContent() async -> Data? {
         while true {
             if let content = outbox.next() { return content }
             isWanted = false
             if let source, let (next, lane) = await source() {
-                let message: NearbyMessage
-                if !receipts.isEmpty, case .documents(let documents, let place?) = next, documents.isEmpty {
-                    message = .stored(takeReceipts(), place: place)
-                } else {
-                    message = next
-                }
+                guard let message = returning(next) else { continue }
                 let packed = (try? message.encoded()).map { Padding.pack($0, compressing: message.isCompressible) }
                 if let packed, packed.count <= Self.messageLimit { outbox.append(packed, lane) }
                 continue
@@ -264,8 +280,8 @@ actor NearbyConnection {
     func close() {
         guard !isClosed else { return }
         isClosed = true
-        receiptTimer?.cancel()
         receiptTimer = nil
+        receiptPlace = nil
         receipts.removeAll()
         source = nil
         channel.close()

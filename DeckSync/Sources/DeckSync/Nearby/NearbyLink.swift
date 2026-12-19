@@ -579,14 +579,12 @@ public actor NearbyLink: RelayChannel {
         if let other = others[id], other.run != run {
             // The app over there has started again. Its old connections only look as if they were open.
             old = Array(other.routes.values)
-            other.live.timer?.task.cancel()
             others[id] = nil
         }
         var other = others[id] ?? Other(run: run)
         // Only one side calls, so it has given up the one before.
         if let before = other.routes[way] {
             old.append(before)
-            other.live.timer?.task.cancel()
             other.live = LiveCopies()
         }
         other.routes[way] = route
@@ -606,7 +604,6 @@ public actor NearbyLink: RelayChannel {
         await route.exchange.end()
         let way = connection.way
         guard var other = others[id], other.routes[way]?.connection === connection else { return }
-        other.live.timer?.task.cancel()
         other.live = LiveCopies()
         other.routes[way] = nil
         if other.asked == way { other.asked = nil }
@@ -958,24 +955,20 @@ public actor NearbyLink: RelayChannel {
     }
 
     private func scheduleBackup(for id: String) {
-        guard let other = others[id], other.live.timer?.due != other.live.next else { return }
-        other.live.timer?.task.cancel()
-        guard let due = other.live.next else {
-            others[id]?.live.timer = nil
-            return
+        guard let other = others[id] else { return }
+        let next = other.live.next
+        guard other.live.timer?.due != next else { return }
+        if other.live.timer == nil {
+            others[id]?.live.timer = DeliveryTimer { [weak self] in await self?.sendBackup(to: id) }
         }
-        let task = Task { [weak self] in
-            do { try await Task.sleep(until: due) } catch { return }
-            await self?.sendBackup(to: id)
-        }
-        others[id]?.live.timer = (due, task)
+        others[id]?.live.timer?.schedule(next)
     }
 
     /// A stalled socket can look viable for seconds. Repeat only the small copies still
     /// current, once, over the authenticated Bluetooth connection to the same device.
     private func sendBackup(to id: String) async {
-        guard !Task.isCancelled, let other = others[id], let backup = other.routes[.bluetooth] else { return }
-        others[id]?.live.timer = nil
+        guard let other = others[id], let backup = other.routes[.bluetooth] else { return }
+        other.live.timer?.schedule(nil)
         let due = others[id]?.live.takeDue() ?? []
         scheduleBackup(for: id)
         var copies: [(DocumentKey, Document)] = []

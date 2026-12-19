@@ -67,8 +67,10 @@ random letters that change every day.
 
 When both ways work, each device asks to be told over the network. Encrypted receipts
 batch up to 16 committed versions for up to 8 ms. If the reverse exchange has an
-empty page ready, its checkpoint travels with the receipts in one frame. Only the
-checkpoint advances that exchange. If a local clip of at most 4 KiB
+empty page ready, its checkpoint travels with the receipts in one frame. The first
+reply goes at once. During a burst a later page can replace a pending checkpoint
+only when it covers the same prefix of the same run. Only the checkpoint advances
+that exchange. If a local clip of at most 4 KiB
 without an original still lacks a receipt, the sender can repeat it once over Bluetooth
 without a checkpoint. The wait starts at 650 ms. After three samples it uses the time
 through the peer's commit, its variation, the size and recent misses, within 180–1400 ms.
