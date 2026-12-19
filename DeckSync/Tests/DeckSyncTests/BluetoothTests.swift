@@ -288,7 +288,8 @@ struct BluetoothTests {
         #expect(mac.radio.rings == 0)
 
         try await phone.device.link.rest()
-        #expect(await mac.device.log.peers.isEmpty)
+        // The phone can finish closing before the Mac receives its final read.
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
         #expect(phone.radio.links == 1)
         let opened = phone.radio.opened
         for index in 0..<5 { try await mac.device.copy(["in the night \(index)"]) }
