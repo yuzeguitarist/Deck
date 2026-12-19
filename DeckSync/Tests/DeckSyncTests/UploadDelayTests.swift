@@ -11,12 +11,14 @@ struct UploadDelayTests {
     private let key = VaultKey()
 
     @Test func aQueuedUploadIsNotASaveAndDoesNotMaskProblems() {
-        func status(previous: CloudStatus = .starting, documents: Int = 0, full: Bool = false) -> CloudStatus {
+        func status(previous: CloudStatus = .starting, documents: Int = 0, moving: Int = 0, waiting: Int = 0, full: Bool = false) -> CloudStatus {
             CloudLink.status(
-                documents: documents, bytes: (0, 0), resealing: nil, documentsHaveNoRoom: full,
+                documents: documents, bytes: (moving, waiting), resealing: nil, documentsHaveNoRoom: full,
                 originalsHaveNoRoom: false, queued: 2, previous: previous)
         }
         #expect(status() == .queued(2))
+        #expect(status(moving: 400, waiting: 100) == .sending(0, bytes: 400, waiting: 100))
+        #expect(status(waiting: 100) == .sending(0, waiting: 100))
         #expect(status(documents: 2) == .sending(2))
         #expect(status(full: true) == .problem(.storageFull))
         #expect(status(previous: .problem(.accountChanged)) == .problem(.accountChanged))

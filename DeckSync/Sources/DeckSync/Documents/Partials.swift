@@ -63,8 +63,9 @@ struct Partials: Sendable {
         return folder.appending(path: "\(Self.name(of: blob.id))-\(blob.stamp.time)-\(blob.stamp.device)-shared-\(digest.hex)")
     }
 
-    private func length(_ file: URL) -> Int {
-        (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+    func length(_ file: URL) -> Int {
+        // A URL can cache the size from before the writer resumed.
+        (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
     }
 
     /// A download is complete in `file`, which the caller moves away. What other ways brought of the same clip is

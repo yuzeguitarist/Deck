@@ -335,18 +335,12 @@ struct NearbyTests {
         _ = try await host.next()
         let bytes = a.written - before
         func respond(_ connection: isolated NearbyConnection) throws {
-            let ready = OSAllocatedUnfairLock(initialState: true)
             try connection.post(.stored([13]))
-            connection.setSource {
-                ready.withLock { reply in
-                    defer { reply = false }
-                    return reply ? (.documents([], place: place), .live) : nil
-                }
-            }
+            guard let reply = connection.returning(.documents([], place: place)) else { throw ChannelError.closed }
+            try connection.post(reply)
         }
         try await respond(caller)
         let message = try await host.next()
-        try await Task.sleep(for: .milliseconds(50))
         #expect(a.written - before == bytes * 2)
         guard case .stored(let versions, let checkpoint) = message else { throw ChannelError.closed }
         #expect(versions == [13] && checkpoint == place)

@@ -122,7 +122,18 @@ extension HistoryLink {
             }
         }
         let result = try await store.applySync(writes, from: place, to: sequence)
-        for id in receivedOriginals { await originalReceived(id) }
+        if !receivedOriginals.isEmpty, !result.saved.isEmpty {
+            // A concurrent edit can skip one write while the batch still advances the cursor.
+            if result.saved.count != writes.count {
+                let saved = Set(result.saved)
+                let installed = (try? await store.historyStates(receivedOriginals)) ?? [:]
+                receivedOriginals = receivedOriginals.filter { id in
+                    guard let row = installed[id] else { return false }
+                    return saved.contains(row.id)
+                }
+            }
+            for id in receivedOriginals { await originalReceived(id) }
+        }
         await DeckDataStore.shared.showSynced(result, sourcesChanged: sourcesChanged)
         fetchBlobs()
     }

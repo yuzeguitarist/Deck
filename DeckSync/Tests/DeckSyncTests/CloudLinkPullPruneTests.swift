@@ -321,9 +321,9 @@ struct CloudLinkPullPruneTests {
         let first = Task { await queue.run { await gate.fetch() } }
         try #require(try await eventually { await gate.requests == 1 })
         let foreground = Task { await queue.run(joiningCurrent: true) { false } }
-        try await Task.sleep(for: .milliseconds(20))
+        try #require(try await eventually { await queue.waiterCount == 2 })
         let followers = (1...20).map { _ in Task { await queue.run { await gate.fetch() } } }
-        try await Task.sleep(for: .milliseconds(100))
+        try #require(try await eventually { await queue.waiterCount == followers.count + 2 })
         followers[1].cancel()
         await gate.open()
         #expect(await first.value)
@@ -369,9 +369,9 @@ struct CloudLinkPullPruneTests {
                 return true
             }
         }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(try await eventually { await queue.waiterCount == 1 })
         let following = Task { await queue.run { Issue.record("Ran a stale fetch"); return true } }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(try await eventually { await queue.waiterCount == 2 })
         await queue.cancelAll()
         #expect(await !first.value)
         #expect(await !following.value)

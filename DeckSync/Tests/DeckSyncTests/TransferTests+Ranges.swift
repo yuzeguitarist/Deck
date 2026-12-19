@@ -77,6 +77,24 @@ extension TransferTests {
         #expect(!FileManager.default.fileExists(atPath: fresh.path))
     }
 
+    @Test func aResumedFileStaysInPlaceWhenTheLastWriteCompletesIt() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let partials = Partials(folder: folder)
+        let blob = Replica.Blob(id: "copy", stamp: Stamp(time: 1, device: 1))
+        let data = Data(repeating: 9, count: 2600)
+        let digest = try Original.data(data).digest()
+        let layout = Clip.Blob(size: data.count, part: 1024, digest: digest)
+        try data.prefix(1500).write(to: partials.file(for: blob, .cloud))
+        let file = try partials.file(for: blob, .cloud, digest: digest)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data.dropFirst(1500))
+        try handle.close()
+        partials.keepPrefix(file, of: blob, layout: layout)
+        #expect(try Data(contentsOf: file) == data)
+    }
+
     @Test func aCloudMissDoesNotEraseAClosedVerifiedPrefix() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

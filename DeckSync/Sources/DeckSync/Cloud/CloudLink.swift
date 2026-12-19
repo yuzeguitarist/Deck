@@ -622,8 +622,9 @@ public actor CloudLink: CKSyncEngineDelegate {
         if documentsHaveNoRoom { return .problem(.storageFull) }
         if originalsHaveNoRoom { return .problem(.waitingForRoom) }
         if let resealing, resealing > 0 { return .resealing(resealing) }
-        if queued > 0, documents == 0 { return .queued(queued) }
-        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else { return .upToDate(now) }
+        guard documents > 0 || bytes.moving > 0 || bytes.waiting > 0 else {
+            return queued > 0 ? .queued(queued) : .upToDate(now)
+        }
         return .sending(documents, bytes: bytes.moving, waiting: bytes.waiting)
     }
 
@@ -669,6 +670,8 @@ public actor CloudLink: CKSyncEngineDelegate {
         private var task: Task<Void, Never>?
         private var current: Waiters = [:]
         private var pending: (fetch: Fetch, waiters: Waiters)?
+
+        var waiterCount: Int { current.count + (pending?.waiters.count ?? 0) }
 
         func run(joiningCurrent: Bool = false, _ operation: @escaping Fetch) async -> Bool {
             guard !Task.isCancelled else { return false }

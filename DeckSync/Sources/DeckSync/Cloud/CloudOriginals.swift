@@ -178,16 +178,24 @@ actor CloudOriginals {
         let file = try partials.file(for: blob, .cloud, digest: layout.digest)
         defer { partials.keepPrefix(file, of: blob, layout: layout) }
         let size = Double(layout.size)
+        var resumed = layout.digest != nil && partials.length(file) >= layout.part
         // The key may change while it waits.
         while let sealer = await currentSealer() {
             let blobs = blobs(sealer)
-            if try await blobs.download(blob, layout, into: file, progress: { progress(Double($0) / size) }) {
-                partials.complete(file, of: blob)
-                return file
+            do {
+                if try await blobs.download(blob, layout, into: file, progress: { progress(Double($0) / size) }) {
+                    partials.complete(file, of: blob)
+                    return file
+                }
+            } catch SealError.rejected where resumed && !FileManager.default.fileExists(atPath: file.path) {
+                // Only a failed whole-file digest discards the prefix. Try once with iCloud alone.
+                resumed = false
+                try Task.checkCancellation()
+                continue
             }
             // What counts is when the other device saved a part: the last one that the file has, or one after it. The
             // file itself changes whenever it is read.
-            let length = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+            let length = partials.length(file)
             let have = min(length / layout.part, layout.parts)
             guard let last = try await blobs.lastSaved(blob, missing: have, parts: layout.parts),
                 last.timeIntervalSinceNow > -Self.partsArriveWithin

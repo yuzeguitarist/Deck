@@ -416,6 +416,10 @@ struct CloudOriginalsTests {
     }
 
     @Test func recoveryNeverOverridesTheNewNetworksLimits() {
+        let start = CloudOriginals.Network.standard.budget(sinceRecovery: .zero)
+        #expect(start.originals == 4 && start.interval == .milliseconds(150))
+        let next = CloudOriginals.Network.standard.budget(sinceRecovery: .seconds(1))
+        #expect(next.originals == 8 && next.interval == .milliseconds(75))
         for path in [CloudOriginals.Network.standard, .expensive, .constrained, .offline] {
             let normal = path.budget(sinceRecovery: nil)
             for time in [Duration.zero, .seconds(1), .seconds(2), .seconds(3)] {
@@ -433,17 +437,14 @@ struct CloudOriginalsTests {
         }
     }
 
-    @Test func rebuildingAConnectionStartsSmallAndDrainsTheQueue() async throws {
+    @Test func rebuildingAConnectionDrainsTheQueue() async throws {
         let place = try await copies(5)
         await place.originals.setNetwork(.offline)
         await place.originals.moveAll()
         #expect(await place.store.requests.isEmpty)
         await place.originals.setNetwork(.standard)
-        let start = ContinuousClock.now
         await place.originals.moveAll()
-        let requests = await place.store.requests
-        #expect(requests == [4, 1])
-        #expect(start.duration(to: .now) >= .milliseconds(300))
+        #expect(await place.store.requests.reduce(0, +) == 5)
         #expect(await place.store.saves == 5)
         #expect(try await place.replica.blobTasks().isEmpty)
     }
@@ -517,6 +518,26 @@ struct CloudOriginalsTests {
         #expect(try await place.download("video") == nil)
         let names = try await place.names(of: "video", parts: 3)
         #expect(await place.store.dateRequests == [[names[0], names[2]]])
+    }
+
+    @Test(arguments: [false, true])
+    func aNearbyPrefixCannotPreventACompleteCloudDownload(corrupt: Bool) async throws {
+        let data = Self.bytes(2600, seed: 4)
+        let digest = try Original.data(data).digest()
+        let layout = Clip.Blob(size: data.count, part: 1024, digest: digest)
+        let place = try await Place()
+        let content = Clip.Content(kind: .image, type: "public.png", text: "", length: data.count, blob: layout)
+        try await place.replica.edit { try $0.write(Clip(id: "copy", content: content, used: Date()), copied: true) }
+        let blob = try await place.blob("copy")
+        try await place.put(data, of: "copy", parts: 0..<layout.parts)
+        let file = try place.partials.file(for: blob, .near("phone"), digest: digest)
+        var prefix = Data(data.prefix(1500))
+        if corrupt { prefix[0] ^= 1 }
+        try prefix.write(to: file)
+        place.partials.keepPrefix(file, of: blob, layout: layout)
+
+        #expect(try await place.download("copy") == data)
+        #expect(await place.store.fetches == (corrupt ? 5 : 2))
     }
 
     /// The other device is still sending: the reader takes each part when it is there, and returns with the whole.
