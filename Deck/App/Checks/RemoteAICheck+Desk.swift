@@ -119,7 +119,14 @@ extension RemoteAICheck {
         let before = model.requests
         let rejected = try await phone.end(of: phone.ask("Hello", model: requested, .text("?")))
         expect(rejected.state == .failed && rejected.problem?.isEmpty == false && model.requests == before, "unsupported effort reached the provider")
+        var fixed = RelayModel(provider: "claude", model: "sonnet", name: "", providerName: "")
+        fixed.requestedEffort = ""
+        let auto = try await phone.end(of: phone.ask("Hello", model: fixed, .text("Yes.")))
+        expect(auto.state == .done && model.receivedEffort == "", "Auto failed on a model without effort levels")
         let asked = model.requests
+        fixed.requestedEffort = "high"
+        let unavailable = try await phone.end(of: phone.ask("Hello", model: fixed, .text("?")))
+        expect(unavailable.state == .failed && model.requests == asked, "an unavailable effort reached the provider")
         for unknown in [RelayModel(provider: "claude", model: "gpt", name: "", providerName: ""), RelayModel(provider: "chatgpt", model: "gpt-6.2-sol", name: "", providerName: "")] {
             let end = try await phone.end(of: phone.ask("Hello", model: unknown, .text("?")))
             expect(end.state == .failed && end.problem?.isEmpty == false && model.requests == asked, "a model that the Mac does not have is \(end)")

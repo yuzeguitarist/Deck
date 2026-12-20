@@ -37,6 +37,9 @@ enum RemoteAICheck {
         DeckUserDefaults.aiPermissionMode = .full
         DeckUserDefaults.remoteAIEnabled = false
         DeckUserDefaults.remoteAIWhenLocked = false
+        // A provider can stop advertising effort levels after the phone queued a question.
+        let catalog = AIModelCatalog.claudeCode.map { $0.id == "sonnet" ? AIModelInfo(id: $0.id, name: $0.name) : $0 }
+        AIModelCatalogCache.store(catalog, for: .claude)
         AIAccountStore.shared.select(AIModelChoice(provider: .claude, model: "opus", effort: "high"))
         AIService.shared.setProviderForTesting(model, for: .claude)
 

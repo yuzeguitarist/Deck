@@ -197,9 +197,8 @@ final class RemoteAITurn {
                 throw Problem(errorDescription: NSLocalizedString("Mac 上无法使用所选模型。请选择其他模型。", comment: "AI on iPhone: the Mac does not have this model any more"))
             }
             if let effort = model.requestedEffort {
-                guard let info = store.models(for: provider).first(where: { $0.id == model.model }),
-                    !info.efforts.isEmpty, effort.isEmpty || info.efforts.contains(effort)
-                else {
+                // Auto removes an override, even when the model offers no explicit levels.
+                guard effort.isEmpty || store.models(for: provider).contains(where: { $0.id == model.model && $0.efforts.contains(effort) }) else {
                     throw Problem(errorDescription: NSLocalizedString("此模型不支持所选思考强度。请更换档位后重试。", comment: "AI on iPhone: the model no longer offers the selected effort"))
                 }
                 return AIModelChoice(provider: provider, model: model.model, effort: effort)
