@@ -22,6 +22,47 @@ extension DeckSQLManager {
         return try await decodeRecords(rows)
     }
 
+    nonisolated struct IconSource: Sendable {
+        let row: Int64
+        let id: String
+        let path: String
+    }
+
+    // The local subset of HistoryRecord.canLeave. Never open text, file paths or payloads for this pass.
+    private nonisolated static let iconSources = """
+        FROM ClipboardHistory
+        WHERE unique_id != '' AND app_path LIKE '/%.app' AND received_from_lan = 0
+          AND is_temporary = 0 AND tag_id != ? AND type != 'com.deck.unsupported'
+          AND item_type != 'file' AND (type != 'public.file-url' OR item_type = 'image')
+        """
+
+    @concurrent nonisolated func latestIconSources() async throws -> [IconSource] {
+        try await syncRead { db, _ in
+            let query = try db.prepare("""
+                SELECT id, unique_id, app_path FROM (
+                    SELECT id, unique_id, app_path, timestamp,
+                           row_number() OVER (PARTITION BY app_path ORDER BY timestamp DESC, id DESC) AS position
+                    \(Self.iconSources)
+                ) WHERE position = 1 ORDER BY timestamp DESC, id DESC
+                """).bind(HistoryRecord.sensitiveTagId)
+            var result: [IconSource] = []
+            while let row = try query.failableNext() {
+                if let number = row[0] as? Int64, let id = row[1] as? String, let path = row[2] as? String {
+                    result.append(IconSource(row: number, id: id, path: path))
+                }
+            }
+            return result
+        }
+    }
+
+    /// The clip might have been removed or made private while its icon loaded.
+    @concurrent nonisolated func stillSharesIcon(_ source: IconSource) async throws -> Bool {
+        try await syncRead { db, _ in
+            let query = try db.prepare("SELECT 1 \(Self.iconSources) AND id = ? AND unique_id = ? AND app_path = ?")
+            return try query.bind(HistoryRecord.sensitiveTagId, source.row, source.id, source.path).step()
+        }
+    }
+
     /// The next rows of the history, newest first.
     @concurrent nonisolated func historyRecords(
         before cursor: RowCursor?, limit: Int

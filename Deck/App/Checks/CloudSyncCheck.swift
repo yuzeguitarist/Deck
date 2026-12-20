@@ -43,6 +43,7 @@ final class CloudSyncCheck {
         try await check.bothAtOnce()
         try await check.replays()
         try await check.goneRecords()
+        try await check.historicalSourceIcons()
         try await check.clearing()
         try await check.clearingWithAClockAhead()
         try await check.clearingWhileTheReplicaMovesOn()
@@ -131,6 +132,11 @@ final class CloudSyncCheck {
         try await expect(store.items.first?.searchText == "copied now", "the new clip is not first in the panel")
 
         let before = try await content(item.uniqueId)
+        if let stamp = before?.stamp {
+            let icon = try await phone.document(DocumentKey(.clip, item.uniqueId))?[ClipEdit.sourceIconField]
+            let header = Data("\(stamp.time)-\(stamp.device)\n".utf8)
+            try await expect(icon?.starts(with: header + [0x89, 0x50, 0x4e, 0x47]) == true, "the source icon did not accompany its content")
+        }
         try await save("copied now", age: 5)
         try await expect(Set(try await outbox().map(\.operation)) == [.copy, .use], "a second copy is recorded as \(try await outbox().map(\.operation))")
         try await settle()

@@ -17,6 +17,8 @@ actor HistoryLink {
     let device: String
     let store = DeckSQLManager.shared
     let source = HistoryBlobSource(store: .shared)
+    var sourceIcons: [String: Data] = [:]
+    private var checkedSourceIcons = false
     /// Where data comes from that clips of other devices do not have in their record.
     let remoteBlobs: (any ClipBlobSource)?
     let devicesChanged: @Sendable () -> Void
@@ -78,6 +80,7 @@ actor HistoryLink {
             DeckUserDefaults.tagIdentities = identities
         }
         readUntil = nil
+        checkedSourceIcons = false
     }
 
     func stop() {
@@ -122,6 +125,11 @@ actor HistoryLink {
             if !checkedSources {
                 try await restoreSources(at: place)
                 checkedSources = true
+            }
+            if !checkedSourceIcons {
+                let changed = try await restoreSourceIcons()
+                checkedSourceIcons = true
+                return changed
             }
             return false
         }
