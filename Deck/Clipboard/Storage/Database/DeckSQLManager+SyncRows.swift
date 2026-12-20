@@ -26,6 +26,7 @@ extension DeckSQLManager {
         let row: Int64
         let id: String
         let path: String
+        let timestamp: Int64
     }
 
     // The local subset of HistoryRecord.canLeave. Never open text, file paths or payloads for this pass.
@@ -39,19 +40,33 @@ extension DeckSQLManager {
     @concurrent nonisolated func latestIconSources() async throws -> [IconSource] {
         try await syncRead { db, _ in
             let query = try db.prepare("""
-                SELECT id, unique_id, app_path FROM (
+                SELECT id, unique_id, app_path, timestamp FROM (
                     SELECT id, unique_id, app_path, timestamp,
                            row_number() OVER (PARTITION BY app_path ORDER BY timestamp DESC, id DESC) AS position
                     \(Self.iconSources)
-                ) WHERE position = 1 ORDER BY timestamp DESC, id DESC
+                ) WHERE position = 1 ORDER BY timestamp, id
                 """).bind(HistoryRecord.sensitiveTagId)
             var result: [IconSource] = []
             while let row = try query.failableNext() {
-                if let number = row[0] as? Int64, let id = row[1] as? String, let path = row[2] as? String {
-                    result.append(IconSource(row: number, id: id, path: path))
+                if let number = row[0] as? Int64, let id = row[1] as? String, let path = row[2] as? String, let timestamp = row[3] as? Int64 {
+                    result.append(IconSource(row: number, id: id, path: path, timestamp: timestamp))
                 }
             }
             return result
+        }
+    }
+
+    /// Only look farther down the same app's index if the replica ruled out its newest row.
+    @concurrent nonisolated func olderIconSource(than source: IconSource) async throws -> IconSource? {
+        try await syncRead { db, _ in
+            let query = try db.prepare("""
+                SELECT id, unique_id, timestamp \(Self.iconSources)
+                  AND app_path = ? AND (timestamp, id) < (?, ?)
+                ORDER BY timestamp DESC, id DESC LIMIT 1
+                """).bind(HistoryRecord.sensitiveTagId, source.path, source.timestamp, source.row)
+            guard let row = try query.failableNext(), let number = row[0] as? Int64,
+                  let id = row[1] as? String, let timestamp = row[2] as? Int64 else { return nil }
+            return IconSource(row: number, id: id, path: source.path, timestamp: timestamp)
         }
     }
 

@@ -74,15 +74,19 @@ extension HistoryLink {
     func restoreSourceIcons() async throws -> Bool {
         var seen = Set<String>()
         var changed = false
-        for source in try await store.latestIconSources() {
+        var candidates = try await store.latestIconSources()
+        while let source = candidates.popLast() {
             try checkWritten()
             let key = DocumentKey(.clip, source.id)
             guard let document = try await replica.document(key),
                   let stamp = document.field(Clip.Field.content)?.stamp, stamp.device == replica.device,
                   let clip = Clip(id: source.id, document), clip.content.device == device,
                   let app = clip.content.app, !app.bundleID.isEmpty,
-                  Bundle(path: source.path)?.bundleIdentifier == app.bundleID,
-                  seen.insert(app.bundleID).inserted, !ClipEdit.hasIcon(document, for: stamp),
+                  Bundle(path: source.path)?.bundleIdentifier == app.bundleID else {
+                if let older = try await store.olderIconSource(than: source) { candidates.append(older) }
+                continue
+            }
+            guard seen.insert(app.bundleID).inserted, !ClipEdit.hasIcon(document, for: stamp),
                   let icon = await sourceIcon(at: source.path, bundleID: app.bundleID),
                   try await store.stillSharesIcon(source) else { continue }
             try checkWritten()

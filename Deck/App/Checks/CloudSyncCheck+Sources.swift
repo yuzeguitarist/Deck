@@ -50,6 +50,14 @@ extension CloudSyncCheck {
             try editor.write(other, copied: true)
         }
         try await expect(try await !link.restoreSourceIcons(), "another device's source received this Mac's icon")
+        guard let local = Clip(id: older.id, sibling) else { throw Failure(description: "missing earlier local copy") }
+        try await scratch.edit { try $0.write(local, copied: true) }
+        try await expect(try await link.restoreSourceIcons(), "a newer remote copy hid the last local icon source")
+        guard let seeded = try await scratch.document(older), let localStamp = seeded.field(Clip.Field.content)?.stamp else {
+            throw Failure(description: "lost earlier local copy")
+        }
+        try await expect(ClipEdit.hasIcon(seeded, for: localStamp), "the earlier local copy did not seed its icon")
+        try await expect(try await scratch.document(latest)?[field] == nil, "the newer remote copy received a local icon")
         try await scratch.edit { editor in
             var other = original
             other.content.app?.bundleID = "another.bundle"
