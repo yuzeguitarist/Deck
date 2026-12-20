@@ -85,6 +85,14 @@ extension RemoteAICheck {
     }
 
     static func models() async throws {
+        let command = String(repeating: "first line\n  second line\n", count: 16)
+        var answer = RemoteAnswer()
+        answer.use(AIToolCall(tool: "copy_to_pasteboard", parameters: ["text": .string(command)], arguments: "provider metadata"))
+        expect(answer.entries.first?.detail == command, "a command lost its whitespace or included provider metadata")
+        let large = AIToolCall(tool: "copy_to_pasteboard", parameters: ["text": .string(String(repeating: "内", count: 10_000))])
+        answer.use(large)
+        let limited = answer.entries.last?.detail ?? ""
+        expect(limited.hasSuffix("…") && !limited.contains("�") && limited.utf8.count <= 20_004, "a long command split a character")
         expect(RemoteAIDesk.currentModel("no-longer-listed", for: .claude) != "no-longer-listed", "an obsolete account default came back")
         expect(RemoteAIDesk.currentModel("custom", for: .compatible) == "custom", "an unlisted deployment was changed")
         let phone = Phone()

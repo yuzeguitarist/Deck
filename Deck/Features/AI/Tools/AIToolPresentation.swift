@@ -85,6 +85,31 @@ struct AIToolPresentation {
         }
     }
 
+    private static let visibleKeys = [
+        "find", "path", "query", "rule_query", "url", "plugin_name", "rule_name", "existing_rule_name", "title", "tag", "library",
+        "memory", "operation", "text", "skill_id", "plugin_id", "rule_id"
+    ]
+
+    /// The phone expands the same line. Preserve line breaks in commands without sending
+    /// raw provider arguments, model context or unrelated search results.
+    func expandedDetail(of call: AIToolCall) -> String? {
+        var parts = (Self.visibleKeys + ["command", "code", "patch"]).compactMap { call.parameters[$0]?.stringValue }
+        if let clips = Self.clips(of: call) { parts += clips }
+        if let steps = call.steps {
+            parts += steps.map { step in
+                let shown = AIToolPresentation(step)
+                return [shown.title, shown.detail, shown.outcome].compactMap { $0 }.joined(separator: "  ")
+            }
+        }
+        let text = parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        guard !text.isEmpty else { return detail ?? outcome }
+        let limit = 20_000
+        guard text.utf8.count > limit else { return text }
+        var end = text.utf8.index(text.utf8.startIndex, offsetBy: limit)
+        while text.utf8[end] & 0xC0 == 0x80 { text.utf8.formIndex(before: &end) }
+        return String(decoding: text.utf8[..<end], as: UTF8.self) + "\n…"
+    }
+
     private static func detail(of call: AIToolCall) -> String? {
         if let steps = call.steps {
             var parts: [(title: String, times: Int)] = []
@@ -97,11 +122,7 @@ struct AIToolPresentation {
         if let clips = clips(of: call), let first = clips.first {
             return oneLine(first) + (clips.count > 1 ? " +\(clips.count - 1)" : "")
         }
-        let keys = [
-            "find", "path", "query", "rule_query", "url", "plugin_name", "rule_name", "existing_rule_name", "title", "tag", "library",
-            "memory", "operation", "text", "skill_id", "plugin_id", "rule_id"
-        ]
-        for key in keys {
+        for key in visibleKeys {
             guard let value = call.parameters[key]?.stringValue.map(oneLine), !value.isEmpty else { continue }
             return value
         }

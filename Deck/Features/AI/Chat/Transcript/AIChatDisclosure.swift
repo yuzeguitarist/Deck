@@ -13,13 +13,14 @@ struct AIChatDisclosure<Content: View>: View {
     /// Whether the content is in the hierarchy. Stays true during the closing animation.
     @State private var isThere = false
     @State private var share: CGFloat = 0
+    @State private var changeNumber = 0
     @Environment(AIChatScroller.self) private var scroller: AIChatScroller?
     @Environment(AIChatLayout.self) private var layout: AIChatLayout?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if isThere {
-                AIChatUnrolling(share: share, content: content)
+                AIChatUnrolling(share: share, content: content())
                     .opacity(share)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { frame in
                         // Includes the header line.
@@ -33,14 +34,17 @@ struct AIChatDisclosure<Content: View>: View {
 
     private func change() {
         scroller?.hold()
+        changeNumber += 1
+        let change = changeNumber
         let isOpening = isOpen
         isThere = true
         // The content needs a layout pass at zero height before its height can be animated.
         Task {
+            guard change == changeNumber else { return }
             withAnimation(AIChatMotion.isReduced ? nil : .easeOut(duration: Self.duration)) {
                 share = isOpening ? 1 : 0
             } completion: {
-                guard isOpen == isOpening else { return }
+                guard change == changeNumber else { return }
                 if !isOpening { isThere = false }
                 scroller?.release()
             }
@@ -51,7 +55,8 @@ struct AIChatDisclosure<Content: View>: View {
 /// Clips the content to its upper part.
 private struct AIChatUnrolling<Content: View>: View, Animatable {
     var share: CGFloat
-    @ViewBuilder let content: () -> Content
+    // The line may be a long command. Do not typeset it again on every animation frame.
+    let content: Content
 
     var animatableData: CGFloat {
         get { share }
@@ -59,7 +64,7 @@ private struct AIChatUnrolling<Content: View>: View, Animatable {
     }
 
     var body: some View {
-        AIChatTopPart(share: share) { content() }
+        AIChatTopPart(share: share) { content }
             .clipped()
             .allowsHitTesting(share == 1)
     }

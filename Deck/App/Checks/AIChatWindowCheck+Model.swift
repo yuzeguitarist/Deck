@@ -34,6 +34,7 @@ extension AIChatWindowCheck {
         var script: [Step] = []
         /// What it was sent last.
         private(set) var received: [AIMessage] = []
+        private(set) var receivedEffort: String?
         /// The tools it ran itself, as they answered.
         private(set) var ran: [AIToolCall] = []
         private(set) var tools: [String] = []
@@ -65,6 +66,7 @@ extension AIChatWindowCheck {
         ) -> AsyncThrowingStream<AIStreamEvent, Error> {
             let script = script
             received = messages
+            receivedEffort = AIProviderConfiguration.fromUserDefaults().effort(for: providerType)
             self.tools = tools.map(\.name)
             requests += 1
             return AsyncThrowingStream { continuation in
