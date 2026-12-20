@@ -94,15 +94,14 @@ extension MainWindowController {
             systemDark: currentSystemIsDark,
             luma: luma
         )
-        guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }
-        adaptiveBackdropDark = resolvedDark
-        applyPanelWindowAppearance(NSAppearance(named: resolvedDark ? .darkAqua : .aqua), on: win)
-        // Only persist per-app hints while unpinned; a pinned panel floats across arbitrary
-        // Spaces and apps and must not poison another app's saved appearance hint.
+        // Pinning or switching apps can change which hint to save even when the glass stays the same.
         if !vm.isPanelPinned {
             let key = backdropHintKey(for: win.screen ?? adaptiveAppearanceTargetScreen)
             viewController.backdropLuminanceMonitor.recordHint(isDark: resolvedDark, forKey: key)
         }
+        guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }
+        adaptiveBackdropDark = resolvedDark
+        applyPanelWindowAppearance(NSAppearance(named: resolvedDark ? .darkAqua : .aqua), on: win)
     }
 
     func applyPanelWindowAppearance(_ appearance: NSAppearance?, on win: NSWindow) {
