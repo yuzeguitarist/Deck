@@ -9,24 +9,28 @@ on:
       finding:
         type: string
         required: true
+      report-url:
+        type: string
+        required: true
     secrets:
       SECURITY_ADVISORY_TOKEN:
         required: false
 
 jobs:
   report:
-    name: Create private fuzz advisory
+    name: Notify the maintainer
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: File a private draft security advisory for a new finding
+      - name: Report a scheduled test failure
         env:
           GH_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TARGET: ${{ inputs.target }}
-          FINDING: ${{ inputs.finding }}
+          FINDING: ${{ secrets.SECURITY_ADVISORY_TOKEN && inputs.finding || '' }}
+          REPORT_URL: ${{ inputs.report-url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
@@ -34,15 +38,18 @@ jobs:
             echo 'Invalid fuzz target.' >&2
             exit 1
           fi
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            if [[ -z "$REPORT_URL" ]]; then
+              echo '::error::Neither a private advisory nor an encrypted attachment is available.'
+              exit 1
+            fi
+            echo "::warning::$TARGET failed. No advisory token is configured. Encrypted input available for 7 days at $REPORT_URL"
+            exit 0
+          fi
           if [[ ! "$FINDING" =~ ^(crash|timeout|oom|leak)-[0-9a-f]{40}$ ]]; then
             echo 'Invalid libFuzzer finding name.' >&2
             exit 1
           fi
-          if [[ -z "${GH_TOKEN:-}" ]]; then
-            echo 'SECURITY_ADVISORY_TOKEN secret is not configured; refusing to publish fuzz findings in a public issue.' >&2
-            exit 1
-          fi
-
           summary="Nightly fuzz finding in $TARGET ($FINDING)"
           existing=$(gh api --paginate "repos/$GH_REPO/security-advisories?per_page=100" \
             -H "Accept: application/vnd.github+json" \
@@ -69,7 +76,7 @@ jobs:
             '{
               summary: $summary,
               description: $description,
-              severity: "medium",
+              severity: null,
               vulnerabilities: [
                 {
                   package: {

@@ -724,6 +724,7 @@ jobs:
       cancel-in-progress: true
     outputs:
       finding: ${{ steps.finding.outputs.finding }}
+      report-url: ${{ steps.report.outputs.artifact-url }}
     env:
       FUZZ_RUNS: ${{ github.event_name == 'workflow_dispatch' && '250000' || '25000' }}
     steps:
@@ -746,18 +747,22 @@ jobs:
             echo "Nightly fuzzer exit status: $status"
             exit "$status"
           fi
-          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" 2>&1 | tee "$log"
-      - name: Identify nightly fuzz finding
+          verification/swift-fuzz/run.sh "$RUNNER_TEMP/swift-fuzz" "-runs=$FUZZ_RUNS" > "$log" 2>&1
+          cat "$log"
+      - name: Encrypt the failed input for the maintainer
         id: finding
-        if: failure() && steps.fuzz.outcome == 'failure' && env.LONG_FUZZ == 'true'
-        run: |
-          finding=$(bash verification/fuzz-finding.sh "$RUNNER_TEMP/swift-fuzz")
-          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
+        if: failure() && steps.fuzz.outcome == 'failure'
+        working-directory: .
+        env:
+          REPORT_CERT: ${{ vars.NIGHTLY_REPORT_CERT }}
+        run: bash verification/fuzz-finding.sh "$RUNNER_TEMP/swift-fuzz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && env.LONG_FUZZ != 'true'
+        id: report
+        if: failure() && steps.finding.outputs.encrypted == 'true'
         with:
-          name: swift-fuzz-reproducers
-          path: ${{ runner.temp }}/swift-fuzz
+          name: swift-fuzz-encrypted
+          path: ${{ runner.temp }}/input.cms
+          if-no-files-found: error
           retention-days: 7
 
   rust-formatting:
@@ -905,6 +910,7 @@ jobs:
       cancel-in-progress: true
     outputs:
       finding: ${{ steps.finding.outputs.finding }}
+      report-url: ${{ steps.report.outputs.artifact-url }}
     env:
       FUZZ_TOOLCHAIN: nightly-2026-06-17
       CARGO_FUZZ_VERSION: 0.13.2
@@ -935,8 +941,8 @@ jobs:
           export CARGO_NET_OFFLINE=true
           # The published cargo-fuzz would otherwise build for musl, which has no sanitizers.
           fuzz=(cargo +"$FUZZ_TOOLCHAIN" fuzz run --target x86_64-unknown-linux-gnu input_layout -- -max_len=512 -timeout=5)
+          log="$RUNNER_TEMP/deckclip-fuzz.log"
           if [[ "$LONG_FUZZ" == true ]]; then
-            log="$RUNNER_TEMP/deckclip-fuzz.log"
             echo 'Running libFuzzer for up to 20700 seconds.'
             status=0
             "${fuzz[@]}" -max_total_time=20700 > "$log" 2>&1 || status=$?
@@ -945,23 +951,27 @@ jobs:
               exit "$status"
             fi
           elif [[ "$EXTENDED_FUZZ" == true ]]; then
-            "${fuzz[@]}" -max_total_time=300
+            "${fuzz[@]}" -max_total_time=300 > "$log" 2>&1
+            cat "$log"
           else
-            "${fuzz[@]}" -seed=12345 -runs=10000
+            "${fuzz[@]}" -seed=12345 -runs=10000 > "$log" 2>&1
+            cat "$log"
           fi
           git diff --exit-code -- fuzz/Cargo.lock
-      - name: Identify nightly fuzz finding
+      - name: Encrypt the failed input for the maintainer
         id: finding
-        if: failure() && steps.fuzz.outcome == 'failure' && env.LONG_FUZZ == 'true'
+        if: failure() && steps.fuzz.outcome == 'failure'
         working-directory: .
-        run: |
-          finding=$(bash verification/fuzz-finding.sh deckclip/fuzz/artifacts/input_layout)
-          printf 'finding=%s\n' "$finding" >> "$GITHUB_OUTPUT"
+        env:
+          REPORT_CERT: ${{ vars.NIGHTLY_REPORT_CERT }}
+        run: bash verification/fuzz-finding.sh deckclip/fuzz/artifacts/input_layout
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && env.LONG_FUZZ != 'true'
+        id: report
+        if: failure() && steps.finding.outputs.encrypted == 'true'
         with:
-          name: deckclip-fuzz-reproducers
-          path: deckclip/fuzz/artifacts
+          name: deckclip-fuzz-encrypted
+          path: ${{ runner.temp }}/input.cms
+          if-no-files-found: error
           retention-days: 7
 
   deckclip-mutants:
@@ -994,21 +1004,23 @@ jobs:
 
   report-swift-fuzz:
     needs: swift-fuzz
-    if: ${{ !cancelled() && needs.swift-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.swift-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
     uses: ./.github/workflows/report-fuzz-finding.yml
     with:
       target: Swift
       finding: ${{ needs.swift-fuzz.outputs.finding }}
+      report-url: ${{ needs.swift-fuzz.outputs.report-url }}
     secrets:
       SECURITY_ADVISORY_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
 
   report-deckclip-fuzz:
     needs: deckclip-fuzz
-    if: ${{ !cancelled() && needs.deckclip-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.deckclip-fuzz.outputs.finding != '' && github.repository == 'yuzeguitarist/Deck' }}
     uses: ./.github/workflows/report-fuzz-finding.yml
     with:
       target: DeckClip
       finding: ${{ needs.deckclip-fuzz.outputs.finding }}
+      report-url: ${{ needs.deckclip-fuzz.outputs.report-url }}
     secrets:
       SECURITY_ADVISORY_TOKEN: ${{ secrets.SECURITY_ADVISORY_TOKEN }}
 
