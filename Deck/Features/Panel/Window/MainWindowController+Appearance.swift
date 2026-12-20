@@ -42,8 +42,7 @@ extension MainWindowController {
         }
     }
 
-    /// Applies the initial adaptive appearance before ordering the panel on screen so repeated
-    /// opens over a dark IDE start in Dark Liquid Glass on frame 0 without flashing light.
+    /// Preload the likely theme. Only live samples in this presentation establish hysteresis.
     func prepareAdaptiveAppearanceForPresentation(on win: NSWindow, targetScreen: NSScreen?) {
         guard isAdaptiveBackdropAppearanceAllowed else {
             isAdaptiveAppearanceSessionActive = false
@@ -57,7 +56,7 @@ extension MainWindowController {
         adaptiveAppearanceTargetScreen = screen
         let hintKey = backdropHintKey(for: screen)
         let hintedDark = viewController.backdropLuminanceMonitor.hintIsDark(forKey: hintKey)
-        adaptiveBackdropDark = hintedDark
+        adaptiveBackdropDark = nil
         let initialDark = BackdropAppearanceClassifier.resolveDark(
             mode: .system,
             currentDark: hintedDark,
@@ -95,21 +94,21 @@ extension MainWindowController {
             systemDark: currentSystemIsDark,
             luma: luma
         )
+        guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }
+        adaptiveBackdropDark = resolvedDark
+        applyPanelWindowAppearance(NSAppearance(named: resolvedDark ? .darkAqua : .aqua), on: win)
         // Only persist per-app hints while unpinned; a pinned panel floats across arbitrary
         // Spaces and apps and must not poison another app's saved appearance hint.
         if !vm.isPanelPinned {
             let key = backdropHintKey(for: win.screen ?? adaptiveAppearanceTargetScreen)
             viewController.backdropLuminanceMonitor.recordHint(isDark: resolvedDark, forKey: key)
         }
-        guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }
-        adaptiveBackdropDark = resolvedDark
-        applyPanelWindowAppearance(NSAppearance(named: resolvedDark ? .darkAqua : .aqua), on: win)
     }
 
     func applyPanelWindowAppearance(_ appearance: NSAppearance?, on win: NSWindow) {
         if win.appearance?.name != appearance?.name {
-            // Suppress AppKit/SwiftUI's implicit 0.6s NSHostingView `CATransition` so Liquid Glass,
-            // top bar icons/text, and history cards switch atomically in the exact same frame.
+            // Give the entire surface one transition when a live reading corrects the hint.
+            // A separate transition on the hosting view would leave the text behind the glass.
             NSAnimationContext.beginGrouping()
             NSAnimationContext.current.duration = 0
             NSAnimationContext.current.allowsImplicitAnimation = false
@@ -118,6 +117,7 @@ extension MainWindowController {
             win.appearance = appearance
             win.layoutIfNeeded()
             viewController.stripAppearanceTransitionAnimations()
+            if isAdaptiveAppearanceSessionActive { viewController.transitionBackdropAppearance() }
             CATransaction.commit()
             NSAnimationContext.endGrouping()
         }

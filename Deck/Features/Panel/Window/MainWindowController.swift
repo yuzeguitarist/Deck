@@ -790,10 +790,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         // If we still have a tiny warm cache, apply it before the window becomes visible.
         // This avoids reopening into a blank panel without committing a fresh DB snapshot mid-animation.
         dataStore.primePresentationCacheIfNeeded()
-        // Prepare initial data, but avoid committing during the slide animation.
-        // Committing updates DeckDataStore.items on the main actor and can trigger heavy SwiftUI diff/layout
-        // which shows up as dropped frames on the panel's CA transform animation.
-        dataStore.prepareInitialData(commitWhenReady: !animated)
+        // Keep warm cards stable during the slide. A cold panel needs its first page as soon as it arrives.
+        dataStore.prepareInitialData(commitWhenReady: !animated || dataStore.items.isEmpty)
         updateCollectionBehavior()
         layoutPanel(screen: targetScreen)
         prepareAdaptiveAppearanceForPresentation(on: win, targetScreen: targetScreen)

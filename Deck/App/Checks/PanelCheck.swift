@@ -52,9 +52,10 @@ enum PanelCheck {
         }
         if environment["DECK_MEMOPT_RUN"] == "dark" { backdrop = .dark }
         NSApp.appearance = NSAppearance(named: backdrop.appearance)
+        try checkAdaptiveBackdrop()
         let image = try await fill(manager)
         try await recognition(of: image, manager)
-        try await open(.horizontal)
+        try await open(.horizontal, animated: true)
         try checkHistoryActions()
         try await severalItems(folder)
         try await imageText(folder)
@@ -129,14 +130,54 @@ enum PanelCheck {
 
     // MARK: - Panel
 
-    private static func open(_ layout: LayoutMode) async throws {
+    private static func checkAdaptiveBackdrop() throws {
+        guard #available(macOS 26.0, *), PanelBackdropLuminanceMonitor.isSupported else { return }
+        let controller = MainViewController()
+        let root = controller.view
+        root.frame.size = NSSize(width: 440, height: 240)
+        controller.updatePanelContentInsets(NSEdgeInsets(top: 6, left: 8, bottom: 10, right: 12))
+        guard let host = root.subviews.flatMap(\.subviews).compactMap({ $0 as? PanelGeometryHostView }).first,
+              let layer = host.layer else { throw Failure(description: "missing panel surface") }
+        let cards = NSView(frame: host.bounds)
+        defer { controller.releasePanelContentForMemory() }
+        var readings = [Double]()
+        controller.startBackdropLuminanceMonitoring { readings.append($0) }
+        host.installContentView(cards)
+        guard let glass = host.subviews.flatMap(\.subviews).compactMap({ $0 as? NSGlassEffectView }).first else {
+            throw Failure(description: "missing glass surface")
+        }
+        expect(glass.style == .regular && glass.contentView === cards && cards.alphaValue == 1, "empty glass before the first reading")
+        guard let probe = layer.sublayers?.first, probe.delegate === controller.backdropLuminanceMonitor else {
+            throw Failure(description: "the luminance probe escapes the rounded surface")
+        }
+        expect(layer.masksToBounds && layer.cornerRadius > 0 && probe.frame == layer.bounds, "unclipped panel corners")
+        root.frame.size.width -= 60
+        root.layoutSubtreeIfNeeded()
+        layer.layoutIfNeeded()
+        expect(probe.frame == layer.bounds, "the luminance probe did not follow the panel resize")
+        controller.stopBackdropLuminanceMonitoring()
+        expect(cards.alphaValue == 1 && probe.superlayer == nil, "quick close hid cards or left the probe active")
+        controller.startBackdropLuminanceMonitoring { readings.append($0) }
+        expect(glass.style == .regular && cards.alphaValue == 1, "a warm reopen replaced the panel with clear glass")
+        controller.backdropLuminanceMonitor.backdropLayer(probe, didChangeLuma: 0.1)
+        guard let next = layer.sublayers?.first else { throw Failure(description: "no new probe") }
+        controller.backdropLuminanceMonitor.backdropLayer(next, didChangeLuma: 0.9)
+        expect(readings == [0.9], "an old callback chose the new appearance")
+        expect(glass.style == .regular && cards.alphaValue == 1, "a reading changed the glass style or hid cards")
+        controller.stopBackdropLuminanceMonitoring()
+    }
+
+    private static func open(_ layout: LayoutMode, animated: Bool = false) async throws {
         if panel.window?.isVisible == true {
             panel.setPresented(false, animated: false)
             try await settle(900)
         }
         viewModel.layoutMode = layout
         panel.applyWindowLevelPreference()
-        panel.setPresented(true, animated: false)
+        panel.setPresented(true, animated: animated)
+        if animated && store.isPreparingInitialPresentation {
+            expect(store.preparedCommitWhenReady, "cold panel defers its first page until after the slide")
+        }
         guard await MemOptBenchmark.wait(10, { store.items.count == itemCount && !store.isPreparingInitialPresentation }) else {
             throw Failure(description: "the panel shows \(store.items.count) of \(itemCount) items; \(problems)")
         }

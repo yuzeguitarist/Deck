@@ -6,7 +6,6 @@ import SwiftUI
 final class MainViewController: NSViewController {
     private(set) var isPresented: Bool = false
     let backdropLuminanceMonitor = PanelBackdropLuminanceMonitor()
-    private var panelContentInsets = NSEdgeInsets()
     
     private let slideContainer: NSView = MainViewController.makeSlideContainer()
     private let geometryHost = PanelGeometryHostView()
@@ -75,17 +74,33 @@ final class MainViewController: NSViewController {
             return
         }
         
-        if presented, !isPresented {
-            installHostingView()
-        }
-        
         isPresented = presented
         // Respect Reduce Motion: skip slide animation when enabled.
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration: CFTimeInterval = (animated && !reduceMotion)
             ? (presented ? Const.showDuration : Const.hideDuration)
             : 0
-        animateSlide(presented: presented, duration: duration, completion: completion)
+        let store = DeckDataStore.shared
+        guard presented, duration > 0, store.isPreparingInitialPresentation else {
+            animateSlide(presented: presented, duration: duration, completion: completion)
+            return
+        }
+
+        // On a cold open let the first page join the slide, up to one display refresh.
+        // A slow store must still be able to show its loading state.
+        var started = false
+        let start: @MainActor @Sendable () -> Void = { [weak self] in
+            guard !started else { return }
+            started = true
+            self?.animateSlide(presented: true, duration: duration, completion: completion)
+        }
+        withObservationTracking {
+            _ = store.isPreparingInitialPresentation
+        } onChange: {
+            DispatchQueue.main.async { start() }
+        }
+        let refreshRate = view.window?.screen?.maximumFramesPerSecond ?? 60
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1 / Double(max(60, refreshRate))) { start() }
     }
     
     /// Pre-set the slide container to its off-screen transform so the content
@@ -115,28 +130,32 @@ final class MainViewController: NSViewController {
     /// complete surface during both presentation and dismissal.
     func updatePanelContentInsets(_ insets: NSEdgeInsets) {
         loadViewIfNeeded()
-        panelContentInsets = insets
         geometryLeadingConstraint?.constant = insets.left
         geometryTrailingConstraint?.constant = -insets.right
         geometryTopConstraint?.constant = insets.top
         geometryBottomConstraint?.constant = -insets.bottom
         view.layoutSubtreeIfNeeded()
-        backdropLuminanceMonitor.updateFrame(insetPanelFrame(in: view.bounds))
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        backdropLuminanceMonitor.updateFrame(insetPanelFrame(in: view.bounds))
     }
 
     func startBackdropLuminanceMonitoring(onLumaChange: @escaping (Double) -> Void) {
         loadViewIfNeeded()
-        guard let rootLayer = view.layer else { return }
-        backdropLuminanceMonitor.start(in: rootLayer, frame: insetPanelFrame(in: view.bounds), onLumaChange: onLumaChange)
+        // WindowServer composites the probe too. Keep it inside the same rounded, sliding surface as the glass.
+        guard let layer = geometryHost.layer else { return }
+        backdropLuminanceMonitor.start(in: layer, onLumaChange: onLumaChange)
     }
 
     func stopBackdropLuminanceMonitoring() {
         backdropLuminanceMonitor.stop()
+        geometryHost.layer?.removeAnimation(forKey: "transition")
+    }
+
+    func transitionBackdropAppearance() {
+        guard isPresented, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = Const.showDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        geometryHost.layer?.add(fade, forKey: "transition")
     }
 
     /// Removes AppKit/SwiftUI's implicit 0.6s `CATransition` attached to `NSHostingView`'s
@@ -163,15 +182,12 @@ final class MainViewController: NSViewController {
         }
     }
 
-    private func insetPanelFrame(in bounds: NSRect) -> NSRect {
-        let width = max(0, bounds.width - panelContentInsets.left - panelContentInsets.right)
-        let height = max(0, bounds.height - panelContentInsets.top - panelContentInsets.bottom)
-        return NSRect(x: panelContentInsets.left, y: panelContentInsets.bottom, width: width, height: height)
-    }
-
     // MARK: - Slide Animation (CALayer transform)
 
     private func animateSlide(presented: Bool, duration: CFTimeInterval, completion: (() -> Void)?) {
+        if presented {
+            installHostingView()
+        }
         guard let win = view.window else {
             completion?()
             return

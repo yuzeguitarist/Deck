@@ -55,7 +55,7 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
         UserDefaults.standard.removeObject(forKey: Self.hintsDefaultsKey)
     }
 
-    func start(in hostLayer: CALayer, frame: CGRect, onLumaChange: @escaping (Double) -> Void) {
+    func start(in hostLayer: CALayer, onLumaChange: @escaping (Double) -> Void) {
         stop()
         guard Self.isSupported,
               let backdropClass = NSClassFromString("CABackdropLayer") as? CALayer.Type else {
@@ -63,8 +63,11 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
         }
 
         let probe = backdropClass.init()
-        probe.frame = frame
+        probe.frame = hostLayer.bounds
+        probe.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         probe.isOpaque = false
+        // A zero-opacity layer is culled. Keep luma callbacks without painting a second full-strength backdrop.
+        probe.opacity = 0.01
         probe.backgroundColor = nil
         probe.delegate = self
         if probe.responds(to: NSSelectorFromString("setWindowServerAware:")) {
@@ -103,15 +106,6 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
         self.lastLuma = nil
     }
 
-    func updateFrame(_ frame: CGRect) {
-        guard let probeLayer else { return }
-        guard probeLayer.frame != frame else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        probeLayer.frame = frame
-        CATransaction.commit()
-    }
-
     func stop() {
         if let probe = probeLayer {
             if probe.responds(to: NSSelectorFromString("setTracksLuma:")) {
@@ -142,7 +136,7 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
     }
 
     private func deliverLumaSample(_ luma: Double, from layerID: ObjectIdentifier) {
-        guard let probe = probeLayer, ObjectIdentifier(probe) == layerID else { return }
+        guard luma.isFinite, let probe = probeLayer, ObjectIdentifier(probe) == layerID else { return }
         if !didReceiveSample {
             didReceiveSample = true
             probe.removeAnimation(forKey: Self.kickAnimationKey)
