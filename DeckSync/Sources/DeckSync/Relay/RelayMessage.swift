@@ -194,6 +194,8 @@ public struct RelayModel: Codable, Hashable, Sendable, Identifiable {
     public var model: String
     public var name: String
     public var providerName: String
+    /// Per-question override. Missing inherits the Mac value, empty explicitly requests Auto.
+    public var requestedEffort: String?
 
     public var id: String { provider + "/" + model }
 

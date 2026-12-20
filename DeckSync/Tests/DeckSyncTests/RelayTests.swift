@@ -8,6 +8,17 @@ import Testing
 /// The properties of Spec/Relay.tla on the real ledger and track, with messages that come twice, late
 /// and in any order, a Mac that crashes, and a phone whose app the system ends.
 struct RelayTests {
+    @Test func effortTravelsWithTheQuestion() throws {
+        var model = RelayModel(provider: "p", model: "m", name: "M", providerName: "P")
+        for value in [nil, "", "high"] as [String?] {
+            model.requestedEffort = value
+            let question = RelayQuestion(text: "?", model: model)
+            let data = try JSONEncoder().encode(question)
+            let decoded = try JSONDecoder().decode(RelayQuestion.self, from: data)
+            #expect(decoded.model?.requestedEffort == value)
+        }
+    }
+
     @Test func requestsRunAtMostOnceAndAlwaysEnd() {
         for seed in 0..<3000 {
             var dice = Dice(seed)
