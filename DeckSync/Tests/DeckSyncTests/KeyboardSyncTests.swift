@@ -24,13 +24,11 @@ struct KeyboardSyncTests {
         #expect(recordName != other.keyboardName(of: id))
         #expect(!recordName.contains("kbd"))
 
-        // Domain-separated from all production document kinds (0x01..0x03) and blobs (0x00).
         for kind in DocumentKey.Kind.allCases {
             #expect(recordName != sealer.name(of: DocumentKey(kind, id)))
         }
         #expect(recordName != sealer.name(of: Replica.Blob(id: id, stamp: .zero), part: 0))
 
-        // Sealed payload opens only under `.keyboard`, its exact name, and its key.
         let plain = Data("DKPS\u{01}\u{02}personal-shard-payload".utf8)
         let sealed = try sealer.seal(plain, as: recordName, for: .keyboard)
         let sealedAgain = try sealer.seal(plain, as: recordName, for: .keyboard)
@@ -42,14 +40,12 @@ struct KeyboardSyncTests {
         #expect(throws: SealError.rejected) { try sealer.open(sealed, as: sealer.keyboardName(of: "other"), for: .keyboard) }
         #expect(throws: SealError.unknownKey(key.id)) { try other.open(sealed, as: recordName, for: .keyboard) }
 
-        // Tampering with any byte of header, nonce, ciphertext, or tag fails authentication.
         for index in sealed.indices {
             var damaged = sealed
             damaged[index] ^= 0x01
             #expect(throws: SealError.self) { try sealer.open(damaged, as: recordName, for: .keyboard) }
         }
 
-        // Enforces 512 KiB unpacked plaintext cap even for highly compressible LZFSE inputs.
         let atLimit = Data(repeating: 0, count: 512 * 1024)
         let sealedAtLimit = try sealer.seal(atLimit, as: recordName, for: .keyboard, compressing: true)
         #expect(try sealer.open(sealedAtLimit, as: recordName, for: .keyboard) == atLimit)
@@ -76,12 +72,10 @@ struct KeyboardSyncTests {
         #expect(currentSealer.isOutdated(sealedOld))
         #expect(try currentSealer.open(sealedOld, as: name, for: .keyboard) == plain)
 
-        // Automatic re-sealing (`AllSealedAgain`) upgrades to the current suite.
         let resealed = try currentSealer.seal(plain, as: name, for: .keyboard)
         #expect(!currentSealer.isOutdated(resealed))
         #expect(try currentSealer.open(resealed, as: name, for: .keyboard) == plain)
 
-        // Unknown future suite throws `.unknownSuite` before any overwrite/downgrade can happen.
         var future = resealed
         future[1] = 0x02
         future[2] = 0x99
@@ -89,7 +83,6 @@ struct KeyboardSyncTests {
             try currentSealer.open(future, as: name, for: .keyboard)
         }
 
-        // Refused retired suite throws `.refusedSuite`.
         let strictProfile = CryptoProfile(
             suites: CryptoProfile.registry(usesEnclave: false, usesSystem: false),
             connections: SuitePolicy(offered: [.aes]),
@@ -99,7 +92,6 @@ struct KeyboardSyncTests {
             try strictSealer.open(sealedOld, as: name, for: .keyboard)
         }
 
-        // Vault key rotation produces disjoint record names and rejects cross-key ciphertexts.
         let rotatedSealer = Sealer(key: VaultKey(), profile: currentProfile)
         let rotatedName = rotatedSealer.keyboardName(of: "kbd.v1.barrier")
         #expect(rotatedName != name)
@@ -127,7 +119,6 @@ struct KeyboardSyncTests {
             #expect(decoded == payload)
         }
 
-        // Oversized payload is refused on both encode and decode.
         let tooBig = Data(count: NearbyMessage.keyboardLimit + 1)
         #expect(throws: WireError.malformed) { _ = try NearbyMessage.keyboard(number: 1, tooBig).encoded() }
         var rawOver = ByteWriter()
@@ -136,12 +127,10 @@ struct KeyboardSyncTests {
         rawOver.bytes(tooBig)
         #expect(throws: WireError.malformed) { _ = try NearbyMessage(decoding: rawOver.data) }
 
-        // Trailing bytes are rejected.
         var trailing = try NearbyMessage.keyboard(number: 1, Data([1, 2, 3])).encoded()
         trailing.append(UInt8(0xFF))
         #expect(throws: WireError.malformed) { _ = try NearbyMessage(decoding: trailing) }
 
-        // Unknown newer wire tags return nil so older shipped Macs silently skip them.
         #expect(try NearbyMessage(decoding: Data([99, 1, 2, 3])) == nil)
     }
 
@@ -155,7 +144,6 @@ struct KeyboardSyncTests {
         try await phone.link.start()
         try await tablet.link.start()
 
-        // Pair directly via QR code with zero iCloud configuration.
         let code = try await phone.link.makeOffer()
         #expect(try await tablet.link.join(code) == "iphone")
         #expect(try await eventually { await phone.link.keyboardPeers == ["ipad": way] })
@@ -171,13 +159,11 @@ struct KeyboardSyncTests {
         #expect(try await eventually { await phone.log.keyboards.map(\.payload) == [reply] })
         #expect(await phone.log.keyboards.first?.from == "ipad")
 
-        // Oversized payloads return false without disrupting the connection.
         #expect(await phone.link.sendKeyboard(Data(count: NearbyLink.keyboardPayloadLimit + 1)) == false)
         let after = Data("DKPS-still-alive".utf8)
         #expect(await phone.link.sendKeyboard(after))
         #expect(try await eventually { await tablet.log.keyboards.map(\.payload) == [shard, after] })
 
-        // Zero clipboard/tag pollution in Replica.
         #expect(try await phone.replica.documents(.clip).isEmpty)
         #expect(try await tablet.replica.documents(.clip).isEmpty)
 
@@ -203,14 +189,12 @@ struct KeyboardSyncTests {
             return await room.written(.bluetooth) == before
         })
 
-        // Healthy path uses `.network` (~5 ms) and does not touch `.bluetooth`.
         let btBefore = await room.written(.bluetooth)
         let overNet = Data("DKPS-over-network".utf8)
         #expect(await phone.link.sendKeyboard(overNet, slot: "shard-0"))
         #expect(await tablet.log.keyboards.map(\.payload) == [overNet])
         #expect(await room.written(.bluetooth) == btBefore)
 
-        // Stall `.network`; `sendKeyboard` fails over automatically to standing `.bluetooth`.
         await room.pause(.network, true)
         let overBT = Data("DKPS-failover-to-bluetooth".utf8)
         let delivered = await phone.link.sendKeyboard(overBT, slot: "shard-0")
@@ -232,10 +216,8 @@ struct KeyboardSyncTests {
         try await tablet.link.start()
         try #require(try await eventually { await phone.link.keyboardPeers == ["ipad": .network] })
 
-        // Targeting an offline peer returns false cleanly.
         #expect(await phone.link.sendKeyboard(Data("DKPS-offline".utf8), to: "missing") == false)
 
-        // Pause the link so the first update is still waiting when a newer update for the same slot arrives.
         await room.pause(.network, true)
         let first = Task { await phone.link.sendKeyboard(Data("DKPS-v1".utf8), to: "ipad", slot: "shard-0") }
         try await Task.sleep(for: .milliseconds(50))
@@ -253,20 +235,17 @@ struct KeyboardSyncTests {
 
     @Test func rapidOutboxCoalescingAndDistinctShardSlots() {
         var outbox = Outbox(frameSize: 4096)
-        // Queue a bulk blob first, then short/live keyboard updates in coalesced slots.
         outbox.append(Data(repeating: 0xBB, count: 8192), .bulk)
         outbox.append(Data("barrier-v1".utf8), .short, slot: "keyboard:barrier")
         outbox.append(Data("shard0-v1".utf8), .short, slot: "keyboard:shard-0")
         outbox.append(Data("shard0-v2".utf8), .short, slot: "keyboard:shard-0")
         outbox.append(Data("shard1-v1".utf8), .short, slot: "keyboard:shard-1")
 
-        // All `.short` keyboard frames preempt `.bulk`, and `shard0-v2` replaced `shard0-v1`
-        // without dropping `barrier-v1` or `shard1-v1`.
         var frames: [Data] = []
         while let frame = outbox.next() { frames.append(frame) }
         let payloads = frames.prefix(3).map { String(decoding: $0.dropFirst(), as: UTF8.self) }
         #expect(payloads == ["barrier-v1", "shard0-v2", "shard1-v1"])
-        #expect(frames.count == 5) // 3 short keyboard frames + 2 bulk frames
+        #expect(frames.count == 5)
     }
 
     @Test func macPeerIsSkippedAndDoesNotFalselyConfirmKeyboardDelivery() async throws {
@@ -287,13 +266,11 @@ struct KeyboardSyncTests {
             return peers.count == 2 && keyboardPeers == ["ipad": .network]
         })
 
-        // Broadcast sends to iPad and skips Mac completely.
         let payload = Data("DKPS-ios-only".utf8)
         #expect(await phone.link.sendKeyboard(payload))
         #expect(try await eventually { await tablet.log.keyboards.map(\.payload) == [payload] })
         #expect(await mac.log.keyboards.isEmpty)
 
-        // When only Mac is connected (iPad disconnected), `sendKeyboard` returns false immediately.
         await tablet.link.stop()
         try #require(try await eventually {
             let keyboardPeers = await phone.link.keyboardPeers
@@ -307,9 +284,79 @@ struct KeyboardSyncTests {
         await mac.link.stop()
     }
 
+    @Test func targetedSendKeyboardSkipsKnownMacWithoutStallOrBluetoothFailover() async throws {
+        let key = VaultKey()
+        let room = Room()
+        let phone = try Device("iphone", 1, in: room, model: .phone, ways: [.network, .bluetooth], paired: key)
+        let mac = try Device("mac", 2, in: room, model: .mac, ways: [.network, .bluetooth], paired: key)
+        for device in [phone, mac] {
+            try await device.replica.edit {
+                try $0.write(DeviceProfile(id: device.name, name: device.name, model: device.model, seen: Date()))
+            }
+            try await device.link.start()
+        }
+        try #require(try await eventually {
+            let ways = await phone.link.ways(to: "mac").count
+            let keyboardPeers = await phone.link.keyboardPeers
+            return ways == 2 && keyboardPeers.isEmpty
+        })
+        try #require(try await eventually {
+            let before = await room.written(.bluetooth)
+            try await Task.sleep(for: .milliseconds(150))
+            return await room.written(.bluetooth) == before
+        })
+
+        let btBefore = await room.written(.bluetooth)
+        let start = ContinuousClock.now
+        let ok = await phone.link.sendKeyboard(Data("DKPS-targeted-mac".utf8), to: "mac", slot: "barrier")
+        let elapsed = start.duration(to: .now)
+        #expect(ok == false)
+        #expect(elapsed < .seconds(2))
+        #expect(await mac.log.keyboards.isEmpty)
+        #expect(await room.written(.bluetooth) == btBefore)
+
+        await phone.link.stop()
+        await mac.link.stop()
+    }
+
+    @Test func sendKeyboardHonorsTaskCancellationAndAbortsBluetoothFailover() async throws {
+        let key = VaultKey()
+        let room = Room()
+        let phone = try Device("iphone", 1, in: room, model: .phone, ways: [.network, .bluetooth], paired: key)
+        let tablet = try Device("ipad", 2, in: room, model: .tablet, ways: [.network, .bluetooth], paired: key)
+        try await phone.link.start()
+        try await tablet.link.start()
+        try #require(try await eventually {
+            let ways = await (phone.link.ways(to: "ipad").count, tablet.link.ways(to: "iphone").count)
+            let caughtUp = await (phone.link.isCaughtUp, tablet.link.isCaughtUp)
+            return ways == (2, 2) && caughtUp == (true, true)
+        })
+        try #require(try await eventually {
+            let before = await room.written(.bluetooth)
+            try await Task.sleep(for: .milliseconds(200))
+            return await room.written(.bluetooth) == before
+        })
+
+        await room.pause(.network, true)
+        let btBefore = await room.written(.bluetooth)
+        let start = ContinuousClock.now
+        let sending = Task {
+            await phone.link.sendKeyboard(Data("DKPS-cancel-me".utf8), to: "ipad", slot: "shard-0")
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        sending.cancel()
+        let delivered = await sending.value
+        let elapsed = start.duration(to: .now)
+        #expect(delivered == false)
+        #expect(elapsed < .seconds(2))
+        #expect(await room.written(.bluetooth) == btBefore)
+
+        await room.pause(.network, false)
+        await phone.link.stop()
+        await tablet.link.stop()
+    }
+
     @Test func fullPostQuantumHybridSuiteCarriesKeyboardPayload() async throws {
-        // Exercises full 3-KEM (X25519 + ML-KEM-1024 + FrodoKEM-1344-AES) + PSK
-        // and dual PQ signatures (ML-DSA-87 + SLH-DSA-256f) without hardware enclave dependency.
         let key = VaultKey()
         let room = Room()
         let fullPQ = CryptoProfile.make(usesEnclave: false, usesSystem: false)
@@ -330,9 +377,6 @@ struct KeyboardSyncTests {
     // MARK: - Spec-code conformance trace matching `Spec/PersonalSync.tla`
 
     @Test func personalSyncProtocolMatchesTlaModelOverSealedCloudAndNearby() async throws {
-        // Models the exact `PersonalSync.tla` actions (ClearAll, OfflineSkewedLearn,
-        // LocalLearn, LocalForget, capacity eviction `Cap = 1`, and rollback replay)
-        // sealed through `Sealer.Purpose.keyboard` and delivered over `NearbyLink.sendKeyboard`.
         struct EpochStamp: Comparable, Codable, Hashable {
             var epoch: UInt64
             var stamp: UInt64
@@ -377,7 +421,6 @@ struct KeyboardSyncTests {
         try await d2.link.start()
         try #require(try await eventually { await d1.link.keyboardPeers == ["d2": .network] })
 
-        // 1. Concurrent learns on d1 and d2 -> additive sum (catches `lww-count`).
         let s1v1 = Shard(epoch: 0, seq: 1, slots: ["e1": Slot(posEs: EpochStamp(epoch: 0, stamp: 1), pos: 1)])
         let s2v1 = Shard(epoch: 0, seq: 1, slots: ["e1": Slot(posEs: EpochStamp(epoch: 0, stamp: 2), pos: 1)])
         let cloudName1 = sealer.keyboardName(of: "kbd.v1.dev.d1.0")
@@ -385,7 +428,6 @@ struct KeyboardSyncTests {
         let opened1 = try JSONDecoder().decode(Envelope.self, from: try sealer.open(sealed1, as: cloudName1, for: .keyboard))
         #expect(opened1.shard == s1v1)
 
-        // 2. Eviction (`Cap = 1`): d1 replaces e1 with e2 at seq = 2; peer adopts higher `(epoch, seq)` without union drift.
         let s1v2 = Shard(epoch: 0, seq: 2, slots: ["e2": Slot(posEs: EpochStamp(epoch: 0, stamp: 3), pos: 1)])
         let env1v2 = try JSONEncoder().encode(Envelope(barrier: .zero, writer: "d1", shard: s1v2))
         #expect(await d1.link.sendKeyboard(env1v2, slot: "shard-0"))
@@ -394,18 +436,14 @@ struct KeyboardSyncTests {
         let d2CacheOfD1 = Shard.join(s1v1, received1v2.shard, barrier: .zero)
         #expect(d2CacheOfD1.slots.count == 1 && d2CacheOfD1.slots["e2"] != nil && d2CacheOfD1.slots["e1"] == nil)
 
-        // 3. Adversarial rollback replay of stale `s1v1` (`seq = 1 < 2`) is a strict no-op (catches `blind-shard-overwrite`).
         let afterRollback = Shard.join(d2CacheOfD1, opened1.shard, barrier: .zero)
         #expect(afterRollback == d2CacheOfD1)
 
-        // 4. ClearAll on d1 bumps epoch 0 -> 1; offline clock-skewed learn on d2 (`epoch=0, stamp=999`) is annihilated
-        //    without inflating the stale peer shard's epoch metadata (matches Lean 4 `filterByBarrier`).
         let clearBarrier = EpochStamp(epoch: 1, stamp: 10)
         let skewedOfflineD2 = Shard(epoch: 0, seq: 2, slots: ["e1": Slot(posEs: EpochStamp(epoch: 0, stamp: 999), pos: 5)])
         let joinedAfterClear = Shard.join(s2v1, skewedOfflineD2, barrier: clearBarrier)
         #expect(joinedAfterClear.epoch == 0 && joinedAfterClear.seq == 2 && joinedAfterClear.slots.isEmpty)
 
-        // 5. Per-entry Forget floor suppresses older peer learns until re-learned above floor.
         let postClearLearn = Shard(epoch: 1, seq: 3, slots: ["e1": Slot(posEs: EpochStamp(epoch: 1, stamp: 11), pos: 1)])
         let forgetFloor = EpochStamp(epoch: 1, stamp: 12)
         let d2Forget = Shard(epoch: 1, seq: 3, slots: [:], tombs: ["e1": forgetFloor])

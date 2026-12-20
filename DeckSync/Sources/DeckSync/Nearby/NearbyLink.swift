@@ -1123,22 +1123,23 @@ public actor NearbyLink: RelayChannel {
         throw ChannelError.closed
     }
 
-    /// Sends a keyboard personalization payload to connected nearby devices, preferring the network and
+    /// Sends a keyboard payload to connected nearby devices, preferring the network and
     /// falling back to Bluetooth if the network fails or stalls.
     ///
     /// - Parameters:
     ///   - payload: Encoded personalization envelope (`<= keyboardPayloadLimit`).
-    ///   - device: When given, sends only to that device; otherwise sends to every connected non-Mac peer.
+    ///   - device: When given, sends only to that device (skipped if it is a known Mac); otherwise sends to every connected non-Mac peer.
     ///   - slot: Coalescing slot in the outbox so rapid updates replace queued older payloads.
     /// - Returns: Whether at least one peer acknowledged receipt.
     @discardableResult
     public func sendKeyboard(_ payload: Data, to device: String? = nil, slot: String = "keyboard") async -> Bool {
         guard payload.count <= NearbyMessage.keyboardLimit else { return false }
+        let macs = await knownMacPeerIDs()
         let targets: [String]
         if let device {
+            if macs.contains(device) { return false }
             targets = others[device] == nil ? [] : [device]
         } else {
-            let macs = await knownMacPeerIDs()
             targets = others.keys.filter { !macs.contains($0) }
         }
         let coalescingSlot = slot == "keyboard" ? "keyboard" : "keyboard:" + slot
@@ -1148,7 +1149,7 @@ public actor NearbyLink: RelayChannel {
             for await isThere in group { arrived = arrived || isThere }
             return arrived
         }
-        if !arrived, device != nil { await ring(forChanges: false) }
+        if !arrived, !Task.isCancelled, device != nil { await ring(forChanges: false) }
         return arrived
     }
 
@@ -1160,7 +1161,7 @@ public actor NearbyLink: RelayChannel {
     private func deliverKeyboard(_ payload: Data, to id: String, slot: String) async -> Bool {
         var tried: [NearbyConnection] = []
         // Prefer the network first; fail over immediately to standing Bluetooth on error or stall.
-        while let other = others[id],
+        while !Task.isCancelled, let other = others[id],
             let route = other.inOrder.first(where: { route in !tried.contains { $0 === route.connection } })
         {
             tried.append(route.connection)
@@ -1169,9 +1170,10 @@ public actor NearbyLink: RelayChannel {
             do {
                 try await route.connection.deliverKeyboard(payload, slot: slot, patience: patience)
                 return true
-            } catch NearbyConnection.DeliveryCancel.superseded {
+            } catch NearbyConnection.DeliveryCancel.superseded, is CancellationError {
                 return false
             } catch {
+                if Task.isCancelled { return false }
                 continue
             }
         }

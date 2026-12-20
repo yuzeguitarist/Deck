@@ -217,19 +217,32 @@ actor NearbyConnection {
 
     /// Sends a keyboard payload and waits for receipt, coalescing queued updates in `slot`.
     func deliverKeyboard(_ payload: Data, slot: String, patience: Duration? = nil) async throws {
+        try Task.checkCancellation()
         letterCount += 1
         let number = letterCount
         for (old, letter) in letters where letter.slot == slot { take(old)?.resume(throwing: DeliveryCancel.superseded) }
         let wait = patience ?? (way == .network ? .seconds(4) : .seconds(15))
-        try await withCheckedThrowingContinuation { continuation in
-            let timer = Task {
-                try? await Task.sleep(for: wait)
-                guard !Task.isCancelled else { return }
-                take(number)?.resume(throwing: ChannelError.stuck)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let timer = Task {
+                    try? await Task.sleep(for: wait)
+                    guard !Task.isCancelled else { return }
+                    take(number)?.resume(throwing: ChannelError.stuck)
+                }
+                letters[number] = Letter(slot: slot, continuation: continuation, timeout: timer)
+                do { try post(.keyboard(number: number, payload), slot: slot) } catch { take(number)?.resume(throwing: error) }
             }
-            letters[number] = Letter(slot: slot, continuation: continuation, timeout: timer)
-            do { try post(.keyboard(number: number, payload), slot: slot) } catch { take(number)?.resume(throwing: error) }
+        } onCancel: {
+            Task { await self.cancelLetter(number) }
         }
+    }
+
+    private func cancelLetter(_ number: UInt64) {
+        take(number)?.resume(throwing: CancellationError())
     }
 
     func wasReceived(_ number: UInt64) { take(number)?.resume() }
