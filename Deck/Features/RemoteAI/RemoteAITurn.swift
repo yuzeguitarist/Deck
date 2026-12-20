@@ -191,17 +191,29 @@ final class RemoteAITurn {
         }
         if let model {
             guard let provider = AIProviderType(rawValue: model.provider), store.isUsable(provider),
+                RemoteAIDesk.currentModel(model.model, for: provider) == model.model,
                 store.models(for: provider).contains(where: { $0.id == model.model }) || (store.selection.provider, store.selection.model) == (provider, model.model)
             else {
                 throw Problem(errorDescription: NSLocalizedString("Mac 上无法使用所选模型。请选择其他模型。", comment: "AI on iPhone: the Mac does not have this model any more"))
             }
+            if let effort = model.requestedEffort {
+                guard let info = store.models(for: provider).first(where: { $0.id == model.model }),
+                    !info.efforts.isEmpty, effort.isEmpty || info.efforts.contains(effort)
+                else {
+                    throw Problem(errorDescription: NSLocalizedString("此模型不支持所选思考强度。请更换档位后重试。", comment: "AI on iPhone: the model no longer offers the selected effort"))
+                }
+                return AIModelChoice(provider: provider, model: model.model, effort: effort)
+            }
             return choice(provider, model.model)
         }
-        if let conversation, store.isUsable(conversation.provider), !conversation.model.isEmpty { return choice(conversation.provider, conversation.model) }
+        if let conversation, store.isUsable(conversation.provider), !conversation.model.isEmpty {
+            return choice(conversation.provider, RemoteAIDesk.currentModel(conversation.model, for: conversation.provider))
+        }
         guard store.isUsable(store.selection.provider) else {
             throw Problem(errorDescription: NSLocalizedString("Mac 未连接 AI 账户。请在 Mac 的 AI 设置中添加账户。", comment: "AI on iPhone: the Mac has no AI account"))
         }
-        return store.selection
+        let current = RemoteAIDesk.currentModel(store.selection.model, for: store.selection.provider)
+        return current == store.selection.model ? store.selection : choice(store.selection.provider, current)
     }
 
     private func handle(_ event: AIStreamEvent) {

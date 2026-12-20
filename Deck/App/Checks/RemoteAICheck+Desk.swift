@@ -85,6 +85,8 @@ extension RemoteAICheck {
     }
 
     static func models() async throws {
+        expect(RemoteAIDesk.currentModel("no-longer-listed", for: .claude) != "no-longer-listed", "an obsolete account default came back")
+        expect(RemoteAIDesk.currentModel("custom", for: .compatible) == "custom", "an unlisted deployment was changed")
         let phone = Phone()
         let selection = AIAccountStore.shared.selection
         func chat(_ report: RelayReport) async throws -> AIConversation {
@@ -97,7 +99,18 @@ extension RemoteAICheck {
         expect(try await chat(named).model == "haiku", "the model that was chosen on the phone was not used")
         let next = try await phone.end(of: phone.ask("Go on", in: named.chat, .text("Yes.")))
         expect(try await chat(next).model == "haiku", "the chat did not keep its model")
+        // The provider must see the question's choice, including an explicit return to Auto.
+        var requested = haiku
+        for effort in ["low", "", "max", nil] as [String?] {
+            requested.requestedEffort = effort
+            let reply = try await phone.end(of: phone.ask("Hello", in: named.chat, model: requested, .text("Yes.")))
+            expect(reply.state == .done && model.receivedEffort == (effort ?? selection.effort), "the provider ran with the wrong effort")
+        }
         expect(AIAccountStore.shared.selection == selection, "the phone changed the model of the Mac")
+        requested.requestedEffort = "unsupported"
+        let before = model.requests
+        let rejected = try await phone.end(of: phone.ask("Hello", model: requested, .text("?")))
+        expect(rejected.state == .failed && rejected.problem?.isEmpty == false && model.requests == before, "unsupported effort reached the provider")
         let asked = model.requests
         for unknown in [RelayModel(provider: "claude", model: "gpt", name: "", providerName: ""), RelayModel(provider: "chatgpt", model: "gpt-6.2-sol", name: "", providerName: "")] {
             let end = try await phone.end(of: phone.ask("Hello", model: unknown, .text("?")))

@@ -54,16 +54,33 @@ final class RemoteAIDesk {
         await send(desk)
     }
 
+    /// Account catalogs supersede old defaults. A custom API may use an unlisted deployment name.
+    static func currentModel(_ model: String, for provider: AIProviderType) -> String {
+        switch provider {
+        case .chatgpt, .claude, .cursor, .gemini:
+            let choices = AIAccountStore.shared.models(for: provider)
+            guard let first = choices.first, !choices.contains(where: { $0.id == model }) else { return model }
+            return first.id
+        case .openaiAPI, .anthropic, .openRouter, .compatible, .ollama:
+            return model
+        }
+    }
+
     static func current() async -> RelayDesk {
         let store = AIAccountStore.shared
-        let models = store.providers.filter(store.isUsable).flatMap { provider in
+        var models = store.providers.filter(store.isUsable).flatMap { provider in
             store.models(for: provider).map { RelayModel(provider: provider.rawValue, model: $0.id, name: $0.name, providerName: provider.displayName) }
         }
         var selected: RelayModel?
         if store.isUsable(store.selection.provider), !store.selection.model.isEmpty {
-            let (provider, model) = (store.selection.provider, store.selection.model)
+            let provider = store.selection.provider
+            let model = currentModel(store.selection.model, for: provider)
             selected = models.first { $0.provider == provider.rawValue && $0.model == model }
-                ?? RelayModel(provider: provider.rawValue, model: model, name: model, providerName: provider.displayName)
+            if selected == nil {
+                let custom = RelayModel(provider: provider.rawValue, model: model, name: model, providerName: provider.displayName)
+                models.append(custom)
+                selected = custom
+            }
         }
         var efforts: [String: [String]] = [:]
         for provider in store.providers.filter(store.isUsable) {
@@ -71,7 +88,7 @@ final class RemoteAIDesk {
                 efforts[RelayModel(provider: provider.rawValue, model: model.id, name: "", providerName: "").id] = model.efforts
             }
         }
-        let effort = store.selection.effort.isEmpty ? nil : store.selection.effort
+        let effort = selected.flatMap { efforts[$0.id]?.contains(store.selection.effort) == true ? store.selection.effort : nil }
         let chats = await AIService.shared.listConversations(query: "", cursor: nil, limit: mostChats).items
         return RelayDesk(
             models: models, selected: selected,
