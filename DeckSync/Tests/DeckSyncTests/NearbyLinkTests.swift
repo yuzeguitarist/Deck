@@ -241,7 +241,7 @@ struct NearbyLinkTests {
     }
 
     private static func carry(from: Pipe, to: Pipe) async throws {
-        while !Task.isCancelled { try await to.write(from.read(1)) }
+        while !Task.isCancelled { try await to.write(from.readAvailable()) }
     }
 
     private struct NoFinder: NearbyFinder { func follow(_ plan: FinderPlan) async {} }

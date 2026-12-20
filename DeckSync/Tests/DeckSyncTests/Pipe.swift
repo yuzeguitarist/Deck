@@ -13,14 +13,14 @@ final class Pipe: ByteChannel, @unchecked Sendable {
         private var bytes = Data()
         private var isClosed = false
         private var isPaused = false
-        private var reader: (count: Int, continuation: CheckedContinuation<Data, any Error>)?
+        private var reader: (count: Int?, continuation: CheckedContinuation<Data, any Error>)?
         private var writer: (data: Data, continuation: CheckedContinuation<Void, any Error>)?
         private let room: Int
         private(set) var total = 0
 
         init(room: Int) { self.room = room }
 
-        func read(_ count: Int) async throws -> Data {
+        func read(_ count: Int?) async throws -> Data {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock {
                     if isClosed { return continuation.resume(throwing: ChannelError.closed) }
@@ -59,7 +59,8 @@ final class Pipe: ByteChannel, @unchecked Sendable {
                     continuation.resume()
                     isMoving = true
                 }
-                if let (count, continuation) = reader, bytes.count >= count {
+                if let (requested, continuation) = reader, bytes.count >= (requested ?? 1) {
+                    let count = requested ?? bytes.count
                     reader = nil
                     continuation.resume(returning: Data(bytes.prefix(count)))
                     bytes = Data(bytes.dropFirst(count))
@@ -103,6 +104,8 @@ final class Pipe: ByteChannel, @unchecked Sendable {
     func pause(_ paused: Bool) { outgoing.pause(paused) }
 
     func read(_ count: Int) async throws -> Data { try await incoming.read(count) }
+
+    func readAvailable() async throws -> Data { try await incoming.read(nil) }
 
     func write(_ data: Data) async throws {
         if let speed { try await Task.sleep(for: .seconds(Double(data.count) / speed), tolerance: .zero) }
