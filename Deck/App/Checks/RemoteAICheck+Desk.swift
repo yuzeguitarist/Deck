@@ -85,6 +85,16 @@ extension RemoteAICheck {
     }
 
     static func models() async throws {
+        let command = String(repeating: "first line\n  second line\n", count: 16)
+        var answer = RemoteAnswer()
+        answer.use(AIToolCall(tool: "copy_to_pasteboard", parameters: ["text": .string(command)], arguments: "provider metadata"))
+        expect(answer.entries.first?.detail == command, "a command lost its whitespace or included provider metadata")
+        let large = AIToolCall(tool: "copy_to_pasteboard", parameters: ["text": .string(String(repeating: "内", count: 10_000))])
+        answer.use(large)
+        let limited = answer.entries.last?.detail ?? ""
+        expect(limited.hasSuffix("…") && !limited.contains("�") && limited.utf8.count <= 20_004, "a long command split a character")
+        expect(RemoteAIDesk.currentModel("no-longer-listed", for: .claude) != "no-longer-listed", "an obsolete account default came back")
+        expect(RemoteAIDesk.currentModel("custom", for: .compatible) == "custom", "an unlisted deployment was changed")
         let phone = Phone()
         let selection = AIAccountStore.shared.selection
         func chat(_ report: RelayReport) async throws -> AIConversation {
@@ -97,8 +107,26 @@ extension RemoteAICheck {
         expect(try await chat(named).model == "haiku", "the model that was chosen on the phone was not used")
         let next = try await phone.end(of: phone.ask("Go on", in: named.chat, .text("Yes.")))
         expect(try await chat(next).model == "haiku", "the chat did not keep its model")
+        // The provider must see the question's choice, including an explicit return to Auto.
+        var requested = haiku
+        for effort in ["low", "", "max", nil] as [String?] {
+            requested.requestedEffort = effort
+            let reply = try await phone.end(of: phone.ask("Hello", in: named.chat, model: requested, .text("Yes.")))
+            expect(reply.state == .done && model.receivedEffort == (effort ?? selection.effort), "the provider ran with the wrong effort")
+        }
         expect(AIAccountStore.shared.selection == selection, "the phone changed the model of the Mac")
+        requested.requestedEffort = "unsupported"
+        let before = model.requests
+        let rejected = try await phone.end(of: phone.ask("Hello", model: requested, .text("?")))
+        expect(rejected.state == .failed && rejected.problem?.isEmpty == false && model.requests == before, "unsupported effort reached the provider")
+        var fixed = RelayModel(provider: "claude", model: "sonnet", name: "", providerName: "")
+        fixed.requestedEffort = ""
+        let auto = try await phone.end(of: phone.ask("Hello", model: fixed, .text("Yes.")))
+        expect(auto.state == .done && model.receivedEffort == "", "Auto failed on a model without effort levels")
         let asked = model.requests
+        fixed.requestedEffort = "high"
+        let unavailable = try await phone.end(of: phone.ask("Hello", model: fixed, .text("?")))
+        expect(unavailable.state == .failed && model.requests == asked, "an unavailable effort reached the provider")
         for unknown in [RelayModel(provider: "claude", model: "gpt", name: "", providerName: ""), RelayModel(provider: "chatgpt", model: "gpt-6.2-sol", name: "", providerName: "")] {
             let end = try await phone.end(of: phone.ask("Hello", model: unknown, .text("?")))
             expect(end.state == .failed && end.problem?.isEmpty == false && model.requests == asked, "a model that the Mac does not have is \(end)")

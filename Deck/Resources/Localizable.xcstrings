@@ -64472,6 +64472,53 @@
         }
       }
     },
+    "此模型不支持所选思考强度。请更换档位后重试。" : {
+      "comment" : "AI on iPhone: the model no longer offers the selected effort",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Modell unterstützt die gewählte Denkstufe nicht. Wähle eine andere Stufe und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model doesn’t support the selected effort. Choose another level and try again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce modèle ne prend pas en charge ce niveau d’effort. Choisissez un autre niveau et réessayez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このモデルは選択した思考レベルに対応していません。別のレベルを選んで再試行してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 모델은 선택한 추론 강도를 지원하지 않습니다. 다른 단계를 선택하고 다시 시도하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此模型不支持所选思考强度。请更换档位后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此模型不支援所選的思考強度。請選擇其他等級後再試。"
+          }
+        }
+      }
+    },
     "此模型支持的思考强度：%@" : {
       "comment" : "DeckClip: reasoning efforts of a model",
       "localizations" : {

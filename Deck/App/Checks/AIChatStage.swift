@@ -27,6 +27,7 @@ final class AIChatStage {
         try await pictures("bar")
         switch ProcessInfo.processInfo.environment["DECK_MEMOPT_RUN"] {
         case "behavior": return try await behavior()
+        case "disclosure": return try await checkToolResults()
         case "measure": return try await measure()
         case "look": return try await look()
         case "film": return try await film()
@@ -35,6 +36,7 @@ final class AIChatStage {
         try await writing()
         try await answers()
         try await tools()
+        try await checkToolResults()
         try await approvals()
         try await endings()
         try await history()
@@ -261,11 +263,45 @@ final class AIChatStage {
     }
 
     /// Opens the first line of the answer, which is under the bubble.
-    func openTool(after message: String) async throws {
+    func openTool(after message: String, wait: Bool = true) async throws {
         guard let bubble = texts.last(where: { $0.string == message }) else { throw AIChatWindowCheck.Failure(description: "the message is not shown") }
         let frame = bubble.convert(bubble.bounds, to: nil)
         click(NSPoint(x: controller.content.composer.frame.minX + 80, y: controller.content.convert(frame.origin, from: nil).y - 9 - AIChatMetrics.itemSpacing - 12))
-        try await settle()
+        if wait { try await settle() }
+    }
+
+    func checkToolResults() async throws {
+        let acknowledged = AIToolCall(tool: "clipboard_stats", parameters: [:], result: .object(["ok": .bool(true)]))
+        try expect(AIChatToolView.text(of: acknowledged).contains("true"), "an acknowledgement expanded to a blank line")
+        AIChatMotion.isReducedInCheck = false
+        defer { AIChatMotion.isReducedInCheck = true }
+        let question = "Show the results"
+        let marker = "First visible line"
+        for lines in [3, 560] {
+            model.startNew()
+            let result = AIJSONValue.object(["content": .string(marker + String(repeating: "\nAnother line in the guide", count: lines))])
+            let call = AIToolCall(tool: "read_skill_detail", parameters: ["skill_id": .string("guide")], result: result)
+            try await ask(question, .call(call), .text("Done"))
+            for attempt in 1...3 {
+                let start = ContinuousClock.now
+                try await openTool(after: question, wait: false)
+                var displayed = false
+                for _ in 0..<40 {
+                    try await settle(16)
+                    if let text = texts.first(where: { $0.string.contains(marker) }), text.visibleRect.height > 8,
+                       text.layer?.sublayers?.contains(where: { $0.contents != nil && !$0.isHidden && $0.frame.intersects(text.visibleRect) }) == true {
+                        displayed = true
+                        break
+                    }
+                }
+                let elapsed = (ContinuousClock.now - start) / .milliseconds(1)
+                print("TOOL_DISCLOSURE lines=\(lines) open=\(attempt) visible=\(displayed) ms=\(Int(elapsed))")
+                try expect(displayed && elapsed < 500, "an expanded tool result stayed blank")
+                if attempt == 1 { try await pictures("result-\(lines)", over: [.dark]) }
+                try await settle()
+                try await openTool(after: question)
+            }
+        }
     }
 
     private func approvals() async throws {

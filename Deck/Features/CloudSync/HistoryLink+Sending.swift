@@ -2,6 +2,8 @@
 
 import DeckSync
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // From the history to the replica.
 extension HistoryLink {
@@ -61,7 +63,65 @@ extension HistoryLink {
 
     private func edit(_ record: HistoryRecord, tag: String?, withContent: Bool, _ reason: ClipEdit.Reason) async throws -> ClipEdit {
         let clip = withContent ? try await Clip(record, tag: tag, device: device, source: source) : nil
-        return ClipEdit(record: record, tag: tag, clip: clip, reason: reason)
+        var edit = ClipEdit(record: record, tag: tag, clip: clip, reason: reason)
+        if let app = clip?.content.app, !app.bundleID.isEmpty {
+            edit.sourceIcon = await sourceIcon(at: record.appPath, bundleID: app.bundleID)
+        }
+        return edit
+    }
+
+    /// One existing clip per bundle can supply the icon for this Mac's older copies on the phone.
+    func restoreSourceIcons() async throws -> Bool {
+        var seen = Set<String>()
+        var changed = false
+        var candidates = try await store.latestIconSources()
+        while let source = candidates.popLast() {
+            try checkWritten()
+            let key = DocumentKey(.clip, source.id)
+            guard let document = try await replica.document(key),
+                  let stamp = document.field(Clip.Field.content)?.stamp, stamp.device == replica.device,
+                  let clip = Clip(id: source.id, document), clip.content.device == device,
+                  let app = clip.content.app, !app.bundleID.isEmpty,
+                  Bundle(path: source.path)?.bundleIdentifier == app.bundleID else {
+                if let older = try await store.olderIconSource(than: source) { candidates.append(older) }
+                continue
+            }
+            guard seen.insert(app.bundleID).inserted, !ClipEdit.hasIcon(document, for: stamp),
+                  let icon = await sourceIcon(at: source.path, bundleID: app.bundleID),
+                  try await store.stillSharesIcon(source) else { continue }
+            try checkWritten()
+            let previous = document.field(ClipEdit.sourceIconField)?.stamp
+            let changes = try await replica.edit { editor in
+                let latest = try editor.document(key)
+                guard latest.field(Clip.Field.content)?.stamp == stamp,
+                      latest.field(ClipEdit.sourceIconField)?.stamp == previous else { return }
+                try editor.set(key, ClipEdit.sourceIconField, to: ClipEdit.iconHeader(stamp) + icon)
+            }
+            if !changes.isEmpty { changed = true }
+        }
+        return changed
+    }
+
+    // Send only the small raster, never the path of the source application.
+    private func sourceIcon(at path: String, bundleID: String) async -> Data? {
+        guard path.hasPrefix("/"), path.hasSuffix(".app"), let bundle = Bundle(path: path),
+              bundle.bundleIdentifier == bundleID, bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL",
+              let executable = bundle.executableURL, FileManager.default.isExecutableFile(atPath: executable.path) else { return nil }
+        if let cached = sourceIcons[path] { return cached }
+        let side = 36
+        guard let image = await IconCache.shared.loadCGImage(forFile: path),
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let png = NSMutableData()
+        guard let raster = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, raster, nil)
+        guard CGImageDestinationFinalize(destination), png.length <= 6_144 else { return nil }
+        if sourceIcons.count >= 64 { sourceIcons.removeAll(keepingCapacity: true) }
+        sourceIcons[path] = png as Data
+        return png as Data
     }
 
     private func write(_ edits: [ClipEdit], deleted: [DocumentKey]) async throws {

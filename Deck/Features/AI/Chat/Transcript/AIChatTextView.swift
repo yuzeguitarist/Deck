@@ -213,7 +213,7 @@ class AIChatTextView: NSTextView {
     }
 
     private func syncVisibilityAndDisplay() {
-        let vis = visibleRect
+        let vis = visibleRect.intersection(bounds)
         if vis.width <= 0.5 || vis.height <= 0.5 {
             if !stripTiles.isEmpty {
                 releaseAllTiles(returnToPool: true)
@@ -297,17 +297,16 @@ class AIChatTextView: NSTextView {
         removeClipObservers()
         var ancestor = superview
         while let current = ancestor {
-            if let clip = current as? NSClipView {
-                clip.postsBoundsChangedNotifications = true
-                clipObservers.append(NotificationCenter.default.addObserver(
-                    forName: NSView.boundsDidChangeNotification,
-                    object: clip,
-                    queue: nil
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        self?.syncVisibilityAndDisplay()
-                    }
-                })
+            // A SwiftUI disclosure clips its content at zero height before it opens.
+            // That clip can grow without scrolling or changing the text view itself.
+            if current is NSClipView || current.clipsToBounds {
+                current.postsFrameChangedNotifications = true
+                current.postsBoundsChangedNotifications = true
+                for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+                    clipObservers.append(NotificationCenter.default.addObserver(forName: name, object: current, queue: nil) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.syncVisibilityAndDisplay() }
+                    })
+                }
             }
             ancestor = current.superview
         }
@@ -320,7 +319,7 @@ class AIChatTextView: NSTextView {
 
     override func updateLayer() {
         guard let rootLayer = layer, let layoutManager, let textContainer else { return }
-        let vis = visibleRect
+        let vis = visibleRect.intersection(bounds)
         guard bounds.width > 0.5, bounds.height > 0.5, vis.width > 0.5, vis.height > 0.5 else {
             if !stripTiles.isEmpty { releaseAllTiles() }
             return

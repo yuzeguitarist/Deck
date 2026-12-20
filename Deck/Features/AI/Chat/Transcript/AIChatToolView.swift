@@ -60,16 +60,22 @@ struct AIChatToolView: View {
     /// What was asked and what came back, as an outline.
     static func text(of call: AIToolCall) -> String {
         if call.tool == AIToolService.scriptTool {
-            return AIToolResultPreview(call).lines.map { $0.kind == .label ? "\n\($0.text)" : $0.text }.joined(separator: "\n")
+            let script = AIToolResultPreview(call).lines.map { $0.kind == .label ? "\n\($0.text)" : $0.text }.joined(separator: "\n")
+            if !script.isEmpty { return script }
         }
         var parts = [outline(.object(call.parameters))]
         if let result = call.result {
-            // Whether it went well is in the line already.
             var values = result.objectValue
-            values?["ok"] = nil
+            // An acknowledgement may be the only thing the tool returned.
+            if !parts[0].isEmpty || (values?.count ?? 0) > 1 { values?["ok"] = nil }
             parts.append(outline(values.map(AIJSONValue.object) ?? result))
         }
-        return String(parts.filter { !$0.isEmpty }.joined(separator: "\n\n").prefix(20_000))
+        let text = parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if text.isEmpty {
+            let shown = AIToolPresentation(call)
+            return shown.outcome ?? shown.title
+        }
+        return text.count > 20_000 ? String(text.prefix(20_000)) + "\n…" : text
     }
 
     private static func outline(_ value: AIJSONValue, indent: String = "") -> String {

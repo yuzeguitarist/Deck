@@ -22,6 +22,62 @@ extension DeckSQLManager {
         return try await decodeRecords(rows)
     }
 
+    nonisolated struct IconSource: Sendable {
+        let row: Int64
+        let id: String
+        let path: String
+        let timestamp: Int64
+    }
+
+    // The local subset of HistoryRecord.canLeave. Never open text, file paths or payloads for this pass.
+    private nonisolated static let iconSources = """
+        FROM ClipboardHistory
+        WHERE unique_id != '' AND app_path LIKE '/%.app' AND received_from_lan = 0
+          AND is_temporary = 0 AND tag_id != ? AND type != 'com.deck.unsupported'
+          AND item_type != 'file' AND (type != 'public.file-url' OR item_type = 'image')
+        """
+
+    @concurrent nonisolated func latestIconSources() async throws -> [IconSource] {
+        try await syncRead { db, _ in
+            let query = try db.prepare("""
+                SELECT id, unique_id, app_path, timestamp FROM (
+                    SELECT id, unique_id, app_path, timestamp,
+                           row_number() OVER (PARTITION BY app_path ORDER BY timestamp DESC, id DESC) AS position
+                    \(Self.iconSources)
+                ) WHERE position = 1 ORDER BY timestamp, id
+                """).bind(HistoryRecord.sensitiveTagId)
+            var result: [IconSource] = []
+            while let row = try query.failableNext() {
+                if let number = row[0] as? Int64, let id = row[1] as? String, let path = row[2] as? String, let timestamp = row[3] as? Int64 {
+                    result.append(IconSource(row: number, id: id, path: path, timestamp: timestamp))
+                }
+            }
+            return result
+        }
+    }
+
+    /// Only look farther down the same app's index if the replica ruled out its newest row.
+    @concurrent nonisolated func olderIconSource(than source: IconSource) async throws -> IconSource? {
+        try await syncRead { db, _ in
+            let query = try db.prepare("""
+                SELECT id, unique_id, timestamp \(Self.iconSources)
+                  AND app_path = ? AND (timestamp, id) < (?, ?)
+                ORDER BY timestamp DESC, id DESC LIMIT 1
+                """).bind(HistoryRecord.sensitiveTagId, source.path, source.timestamp, source.row)
+            guard let row = try query.failableNext(), let number = row[0] as? Int64,
+                  let id = row[1] as? String, let timestamp = row[2] as? Int64 else { return nil }
+            return IconSource(row: number, id: id, path: source.path, timestamp: timestamp)
+        }
+    }
+
+    /// The clip might have been removed or made private while its icon loaded.
+    @concurrent nonisolated func stillSharesIcon(_ source: IconSource) async throws -> Bool {
+        try await syncRead { db, _ in
+            let query = try db.prepare("SELECT 1 \(Self.iconSources) AND id = ? AND unique_id = ? AND app_path = ?")
+            return try query.bind(HistoryRecord.sensitiveTagId, source.row, source.id, source.path).step()
+        }
+    }
+
     /// The next rows of the history, newest first.
     @concurrent nonisolated func historyRecords(
         before cursor: RowCursor?, limit: Int

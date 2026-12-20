@@ -6,7 +6,7 @@ import Foundation
 extension RemoteAnswer {
     mutating func use(_ call: AIToolCall) {
         let shown = AIToolPresentation(call)
-        use(call.tool, call: call.id, title: shown.title, detail: shown.detail, outcome: Entry.Outcome(shown.state))
+        use(call.tool, call: call.id, title: shown.title, detail: shown.expandedDetail(of: call), outcome: Entry.Outcome(shown.state))
     }
 
     /// Saved messages as the chat shows them.
@@ -21,7 +21,7 @@ extension RemoteAnswer {
                 let tools = (message.content.toolCalls ?? []).enumerated().map { number, call in
                     let shown = AIToolPresentation(call)
                     return Entry(
-                        id: "\(message.id.uuidString) \(number)", role: .tool, text: shown.title, detail: shown.detail, tool: call.tool, outcome: Entry.Outcome(shown.state))
+                        id: "\(message.id.uuidString) \(number)", role: .tool, text: shown.title, detail: shown.expandedDetail(of: call), tool: call.tool, outcome: Entry.Outcome(shown.state))
                 }
                 return tools + (text.isEmpty ? [] : [Entry(id: message.id.uuidString, role: .assistant, text: text)])
             case .system, .tool:
