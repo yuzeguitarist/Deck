@@ -646,7 +646,8 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Test the sync engine
-        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync"
+        # Concurrent simulations compete for CPU while their delivery deadlines keep ticking.
+        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync" --no-parallel
 
   sync-models-shard:
     name: TLA+ models (${{ matrix.shard.name }})
