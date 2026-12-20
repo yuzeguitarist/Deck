@@ -22,9 +22,14 @@ enum NearbyMessage: Sendable {
     case requestReceipts(Bool)
     /// Committed versions. An independent checkpoint for the reverse exchange can ride along.
     case stored([UInt64], place: Replica.Place? = nil)
+    /// Maximum bytes allowed in a single keyboard personalization payload.
+    static let keyboardLimit = 256 * 1024
+
     /// A resting app has committed a whole prefix. Only cancels redundant wakeups.
     case caughtUp(Replica.Place)
     case relay(number: UInt64, RelayMessage)
+    /// Keyboard personalization CRDT state payload; acknowledged with `.received(number:)`.
+    case keyboard(number: UInt64, Data)
     case received(number: UInt64)
     /// A nonempty half-open range within this copy of the original.
     case askForBlob(number: UInt64, Replica.Blob, Range<Int>)
@@ -181,6 +186,11 @@ enum NearbyMessage: Sendable {
             guard place.last == place.upTo else { throw WireError.malformed }
             writer.byte(25)
             place.write(to: &writer)
+        case .keyboard(let number, let payload):
+            guard payload.count <= Self.keyboardLimit else { throw WireError.malformed }
+            writer.byte(26)
+            writer.varint(number)
+            writer.bytes(payload)
         case .refusal: writer.byte(13)
         case .thanks: writer.byte(14)
         }
@@ -261,6 +271,11 @@ enum NearbyMessage: Sendable {
             let place = try Replica.Place(from: &reader)
             guard place.upTo == place.last, reader.isAtEnd else { throw WireError.malformed }
             self = .caughtUp(place)
+        case 26:
+            let number = try reader.varint()
+            let payload = try reader.bytes()
+            guard payload.count <= Self.keyboardLimit, reader.isAtEnd else { throw WireError.malformed }
+            self = .keyboard(number: number, payload)
         case 13: self = .refusal
         case 14: self = .thanks
         case 15: self = .dropBlob(number: try reader.varint())

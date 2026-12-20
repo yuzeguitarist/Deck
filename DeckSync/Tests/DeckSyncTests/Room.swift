@@ -109,6 +109,7 @@ actor Room {
 final class Device: Sendable {
     actor Log {
         private(set) var relays: [RelayMessage] = []
+        private(set) var keyboards: [(from: String, payload: Data)] = []
         private(set) var peers: [String: NearbyWay] = [:]
         private(set) var joined: [String] = []
         private(set) var bluetooth: [BluetoothState] = []
@@ -118,6 +119,7 @@ final class Device: Sendable {
         func take(_ event: NearbyLink.Event) {
             switch event {
             case .relay(let message): relays.append(message)
+            case .keyboard(from: let device, let payload): keyboards.append((device, payload))
             case .peers(let peers): self.peers = peers
             case .joined(let device): joined.append(device)
             case .bluetooth(let state): bluetooth.append(state)

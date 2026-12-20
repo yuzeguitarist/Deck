@@ -181,9 +181,12 @@ actor NearbyConnection {
         wake()
     }
 
+    enum DeliveryCancel: Error { case superseded }
+
     private struct Letter {
         let slot: String?
         let continuation: CheckedContinuation<Void, any Error>
+        var timeout: Task<Void, Never>?
     }
     private var letters: [UInt64: Letter] = [:]
     private var letterCount: UInt64 = 0
@@ -202,18 +205,40 @@ actor NearbyConnection {
             for (number, letter) in letters where letter.slot == slot { take(number)?.resume() }
         }
         try await withCheckedThrowingContinuation { continuation in
-            letters[number] = Letter(slot: slot, continuation: continuation)
-            do { try post(.relay(number: number, message), slot: slot) } catch { take(number)?.resume(throwing: error) }
-            Task {
+            let timer = Task {
                 try? await Task.sleep(for: way == .network ? .seconds(4) : .seconds(15))
+                guard !Task.isCancelled else { return }
                 take(number)?.resume(throwing: ChannelError.stuck)
             }
+            letters[number] = Letter(slot: slot, continuation: continuation, timeout: timer)
+            do { try post(.relay(number: number, message), slot: slot) } catch { take(number)?.resume(throwing: error) }
+        }
+    }
+
+    /// Sends a keyboard payload and waits for receipt, coalescing queued updates in `slot`.
+    func deliverKeyboard(_ payload: Data, slot: String, patience: Duration? = nil) async throws {
+        letterCount += 1
+        let number = letterCount
+        for (old, letter) in letters where letter.slot == slot { take(old)?.resume(throwing: DeliveryCancel.superseded) }
+        let wait = patience ?? (way == .network ? .seconds(4) : .seconds(15))
+        try await withCheckedThrowingContinuation { continuation in
+            let timer = Task {
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                take(number)?.resume(throwing: ChannelError.stuck)
+            }
+            letters[number] = Letter(slot: slot, continuation: continuation, timeout: timer)
+            do { try post(.keyboard(number: number, payload), slot: slot) } catch { take(number)?.resume(throwing: error) }
         }
     }
 
     func wasReceived(_ number: UInt64) { take(number)?.resume() }
 
-    private func take(_ number: UInt64) -> CheckedContinuation<Void, any Error>? { letters.removeValue(forKey: number)?.continuation }
+    private func take(_ number: UInt64) -> CheckedContinuation<Void, any Error>? {
+        guard let letter = letters.removeValue(forKey: number) else { return nil }
+        letter.timeout?.cancel()
+        return letter.continuation
+    }
 
     /// Begins the exchange. From now on a short message goes before long ones that wait.
     func setSource(_ source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?) {
