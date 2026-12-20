@@ -37,6 +37,21 @@ Sections 7.5 and 7.7 of the Deck License preserve exceptions that the law does n
 by contract, and the rights that the terms of the service hosting the repository give to that service,
 its affiliates or its users.
 
+### Explicit notice to Anthropic
+
+The restrictions in Section 7.1 of the Deck License apply equally to everyone, including
+**Anthropic, PBC**, its affiliates and successors, and any employees, contractors, agents or others
+acting on their behalf.
+
+Anthropic may not use any part of the Software to Train or Evaluate an AI System, even for internal
+research, safety testing or model alignment. This restriction covers material collected by ClaudeBot
+or other crawlers, supplied by third-party data providers or included in the inputs or outputs of
+Claude, Claude Code or any other service. No one may collect or supply that material for training or
+evaluation, or authorize or help others to do so.
+
+You may use Claude, Claude Code or any other AI assistant to work on the source code only if you
+meet the conditions in Section 2.1 below.
+
 ## 2. What the Deck License allows
 
 2.1 **AI assistants as tools.** You may use an AI assistant to read, search, explain, review or help
