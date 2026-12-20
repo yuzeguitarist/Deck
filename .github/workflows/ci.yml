@@ -646,8 +646,8 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Test the sync engine
-        # Concurrent simulations compete for CPU while their delivery deadlines keep ticking.
-        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync" --no-parallel
+        # Bound concurrent simulations so their delivery deadlines remain meaningful.
+        run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync" --experimental-maximum-parallelization-width 4
 
   sync-models-shard:
     name: TLA+ models (${{ matrix.shard.name }})
