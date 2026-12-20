@@ -177,10 +177,14 @@ More shortcuts and Vim mode are in Settings.
 ## License
 
 Deck is **source-available**. You can read the code, and build and change it for your own use. You may
-not distribute Deck or any changed version, sell it or build it into another product or service, or use
-it to train AI models. The official app is free for everyone, including at work. See the
+not distribute Deck or any changed version, sell it or build it into another product or service.
+The official app is free for everyone, including at work. See the
 [Deck License](LICENSE.md) for the source code and the
 [End User License Agreement](legal/EULA.md) for the official app.
+
+**No AI training or evaluation.** The Deck License does not allow anyone, including **Anthropic, PBC**
+and its affiliates, to use Deck's source code to train, fine-tune, distil, benchmark or evaluate AI
+models. This applies to commercial and non-commercial uses, including internal research.
 
 The rules on AI, including what AI coding assistants may do with the code, are explained in the
 [AI Usage Policy](legal/AI_USAGE.md). Contributions are welcome under the
