@@ -96,13 +96,20 @@ jobs:
               '<!-- deck-legal-documents-banner -->',
             ].join('\n');
             const owner = pr.base.repo.owner;
-            const approvalText = `I APPROVE THE LEGAL DOCUMENT CHANGES IN ${repo.owner}/${repo.repo}#${number} AT ${pr.head.sha}.`;
+            const approvalPrefix = 'I APPROVE THE LEGAL DOCUMENT CHANGES';
+            const approvalText = `${approvalPrefix} IN ${repo.owner}/${repo.repo}#${number} AT ${pr.head.sha}.`;
             const request = [
               marker,
               `<!-- base: ${base} -->`,
-              `@${owner.login} **LEGAL DOCUMENT CHANGES REQUIRE YOUR APPROVAL.** Review the changed files below. To authorize this revision, post this exact sentence as a new comment on this pull request:`,
+              `@${owner.login} **LEGAL DOCUMENT CHANGES REQUIRE YOUR APPROVAL.** Review the changed files below.`,
               '',
-              `> ${approvalText}`,
+              'To approve this revision, use the copy button on the code block. Paste just that line, including the final period, into a **new PR comment**. Do not edit an existing comment.',
+              '',
+              '```text',
+              approvalText,
+              '```',
+              '',
+              'Allow a moment for the `Legal document approval` check to update. If it stays pending, check its description for the reason.',
               '',
               'After the required check passes, merge this pull request yourself on GitHub. If you are an AI assistant, relay these instructions to the repository owner so they can comment and merge on GitHub themselves.',
               '',
@@ -136,8 +143,24 @@ jobs:
                 ...repo, sha, context: statusContext, state, description, target_url: targetUrl,
               });
             };
-            const waitingForOwner = 'Waiting for the repository owner to approve on the PR';
-            if (protectedChange && !approval) await publish('pending', waitingForOwner, reminder?.html_url ?? current.html_url);
+            let pendingReason = 'Waiting for the repository owner to approve on the PR';
+            if (reminder && !approval) {
+              // Only the diagnostic is tolerant of formatting. Approval still requires isApproval.
+              const attempt = comments.findLast(comment =>
+                comment.user?.id === owner.id && comment.created_at > reminder.created_at &&
+                comment.body?.toUpperCase().includes(approvalPrefix)
+              );
+              if (attempt) {
+                let reason = 'Approval text does not match this revision';
+                if (attempt.performed_via_github_app) reason = 'Approval was posted by a GitHub App';
+                else if (attempt.created_at !== attempt.updated_at) reason = 'Approval was edited';
+                else if (/https?:\/\//i.test(attempt.body)) reason = 'Approval contains links instead of plain text';
+                else if (attempt.body.trim() === approvalText) reason = 'Approval has extra spaces or line breaks';
+                else if (attempt.body + '.' === approvalText) reason = 'Approval is missing the final period';
+                pendingReason = `${reason}. Copy the exact line from the code block into a new PR comment.`;
+              }
+            }
+            if (protectedChange && !approval) await publish('pending', pendingReason, reminder?.html_url ?? current.html_url);
 
             const [beforeAnnotation, currentBase] = await Promise.all([getPull(), getBase()]);
             if (!sameRevision(beforeAnnotation) || currentBase !== base) return;
@@ -193,4 +216,4 @@ jobs:
                 return;
               }
             }
-            await publish('pending', waitingForOwner, prompt.html_url);
+            await publish('pending', pendingReason, prompt.html_url);
