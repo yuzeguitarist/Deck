@@ -176,15 +176,14 @@ More shortcuts and Vim mode are in Settings.
 
 ## License
 
-Deck is **source-available**. You can read the code, and build and change it for your own use. You may
-not distribute Deck or any changed version, sell it or build it into another product or service.
-The official app is free for everyone, including at work. See the
-[Deck License](LICENSE.md) for the source code and the
-[End User License Agreement](legal/EULA.md) for the official app.
+Deck is **source-available**. Eligible users may read, build and modify Deck for their own use under
+the [Deck License](LICENSE.md). Redistribution, sale and incorporation into another product or service
+are prohibited. The official application is free for eligible users, including at work, under the
+[End User License Agreement](legal/EULA.md).
 
-**No AI training or evaluation.** The Deck License does not allow anyone, including **Anthropic, PBC**
-and its affiliates, to use Deck's source code to train, fine-tune, distil, benchmark or evaluate AI
-models. This applies to commercial and non-commercial uses, including internal research.
+**Prohibition on AI training and evaluation.** No person or organization may use the source code to
+train, fine-tune, distil, benchmark or evaluate AI models. This prohibition extends to non-commercial
+uses and internal research.
 
 The rules on AI, including what AI coding assistants may do with the code, are explained in the
 [AI Usage Policy](legal/AI_USAGE.md). Contributions are welcome under the
@@ -192,6 +191,25 @@ The rules on AI, including what AI coding assistants may do with the code, are e
 [legal/](legal/README.md).
 
 Licensing questions → legal@deckclip.app
+
+## Notice of exclusion concerning Anthropic, PBC
+
+**No grant of rights.** The Licensor grants no rights under the [Deck License](LICENSE.md) or the
+[End User License Agreement](legal/EULA.md) to Anthropic, PBC or any other Excluded Party as defined
+in Section 1.1 of the Deck License. This exclusion extends to related entities, their current employees
+and those employees’ spouses and relatives, including lineal and collateral relatives and relatives by
+marriage or adoption. It applies equally to persons acting in a personal capacity. These parties have
+no permission under those instruments to access, read, copy or modify the source code, or to install,
+run or otherwise use Deck.
+
+**Restriction applicable to all persons.** Section 7.9 of the Deck License prohibits the use of
+Claude, Claude Code and other Anthropic systems to access, read, index, analyse, review, modify or
+otherwise process any part of the licensed material. This prohibition applies to direct and indirect
+access, including through third-party services, irrespective of data retention, training or evaluation.
+
+Former employment or ordinary use of Claude alone does not disqualify a person. Eligible users may
+continue to use Claude with their own unrelated content in Deck. Other AI tools remain subject to the
+[AI Usage Policy](legal/AI_USAGE.md) and the Deck License. The applicable agreements govern in full.
 
 ## Support
 

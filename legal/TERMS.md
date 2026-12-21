@@ -1,6 +1,6 @@
 # Deck Website Terms of Use
 
-Version 2.0. Effective 10 December 2026.
+Version 3.0. Effective seven days after first publication at <https://deckclip.app/terms>.
 
 These terms are between you and Yuze Pan (the "**Licensor**"). They govern your use of the Website.
 
@@ -8,10 +8,13 @@ These terms are between you and Yuze Pan (the "**Licensor**"). They govern your 
 Section 5 explains what happens to what you send, including that feedback is published. Sections 11,
 12 and 15 limit the Licensor's responsibility and affect your rights. Read them carefully.**
 
+**Notice of change. Section 2.3 excludes Anthropic, PBC, related parties and Anthropic systems from
+the Website. Until this version takes effect, [version 2.0](https://github.com/yuzeguitarist/Deck/blob/4cc017869c3ce4f58e68e2a2989c0e77486fb02c/legal/TERMS.md) applies.**
+
 ## 1. Scope
 
-1.1 "**Website**" means the public pages at <https://deckclip.app> and the forms and the plugin
-catalog offered there.
+1.1 "**Website**" means the public pages and endpoints at <https://deckclip.app> and its subdomains,
+including the forms, plugin catalog and downloads.
 
 1.2 These terms do not govern the Deck software. The
 [Deck End User License Agreement](EULA.md) governs the compiled versions of Deck that the Licensor
@@ -34,10 +37,18 @@ or test its security other than as the [Security Policy](../SECURITY.md) allows;
 
 (d) use the Website in breach of any law or of anyone's rights.
 
+2.3 **These terms grant no rights to an Excluded Party as defined in Section 1.1 of version 3.0 of
+the [Deck License](../LICENSE.md), incorporated here.** This includes Anthropic, PBC, its related entities,
+their current employees and those employees’ spouses and relatives, even in a personal capacity.
+Former employment or ordinary use of Claude alone does not qualify. Excluded Parties may not access
+or use the Website. No one may access it through Claude, Claude Code or another Anthropic system,
+enable access for an Excluded Party or such a system, or circumvent the controls enforcing this
+restriction. This Section prevails over Sections 2.1 and 3.
+
 ## 3. Search engines and AI crawlers
 
-3.1 Search engines and AI crawlers, including crawlers that collect material to train AI systems, are
-welcome on the public pages of the Website, as its `robots.txt` file allows.
+3.1 Subject to Section 2.3 and `robots.txt`, search engines and AI crawlers, including crawlers that
+collect material to train AI systems, may access the public pages of the Website.
 
 3.2 For material on the Website in which the Licensor holds the rights, Section 3.1 includes the
 copying and processing that indexing, search, answering questions and training need.
