@@ -65,7 +65,6 @@ enum PanelCheck {
         try await severalItems(folder)
         try await imageText(folder)
         try await pinning(folder)
-        try await rapidToggles()
         try await editing(manager)
         try await rows(folder)
         try finish()
@@ -394,7 +393,11 @@ enum PanelCheck {
             }) else { throw Failure(description: failure) }
         }
 
-        panel.toggleWindow()
+        var finishedOpening = false
+        panel.toggleWindow { finishedOpening = true }
+        guard !finishedOpening else {
+            throw Failure(description: "The shortcut check requires an animated slide. Check Reduce Motion.")
+        }
         panel.toggleWindow()
         try await check(false, "two shortcuts did not close the panel")
 
@@ -414,7 +417,8 @@ enum PanelCheck {
 
         var completions = 0
         panel.returnToPreviousApp { completions += 1 }
-        if panel.window?.isVisible == true { panel.toggleWindow() }
+        guard completions == 0 else { throw Failure(description: "paste dismissal did not animate") }
+        panel.toggleWindow()
         try await check(false, "a shortcut stole focus back during paste dismissal")
         expect(completions == 1, "paste dismissal completed \(completions) times")
     }

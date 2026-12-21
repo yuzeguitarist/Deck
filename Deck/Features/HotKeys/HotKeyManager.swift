@@ -2,8 +2,9 @@
 
 import AppKit
 import Carbon
+import Combine
 
-final class HotKeyManager {
+final class HotKeyManager: ObservableObject {
     static let shared = HotKeyManager()
     private let builtInHotKeyKeys = ["app_launch", "ai_chat"]
     
@@ -29,7 +30,7 @@ final class HotKeyManager {
     private var modifierDoubleTap = ModifierDoubleTap()
     private var modifierEventTap: CFMachPort?
     private var modifierRunLoopSource: CFRunLoopSource?
-    private var loggedModifierTapFailure = false
+    @Published private(set) var modifierTapUnavailable = false
 
     // MARK: - Recording Suspension
 
@@ -213,6 +214,7 @@ final class HotKeyManager {
         workspace.removeObserver(self)
         guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else {
             stopModifierTap()
+            modifierTapUnavailable = false
             return
         }
 
@@ -539,7 +541,7 @@ final class HotKeyManager {
             reportModifierTapFailure()
             return
         }
-        loggedModifierTapFailure = false
+        modifierTapUnavailable = false
     }
 
     private func hasModifierEvents() -> Bool {
@@ -554,8 +556,8 @@ final class HotKeyManager {
     }
 
     private func reportModifierTapFailure() {
-        guard !loggedModifierTapFailure else { return }
-        loggedModifierTapFailure = true
+        guard !modifierTapUnavailable else { return }
+        modifierTapUnavailable = true
         log.warn("Modifier shortcuts unavailable. Will retry on app switch or wake.")
     }
 

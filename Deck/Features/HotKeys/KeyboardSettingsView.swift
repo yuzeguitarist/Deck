@@ -3,6 +3,7 @@
 import SwiftUI
 
 struct KeyboardSettingsView: View {
+    @ObservedObject private var hotKeys = HotKeyManager.shared
     @State private var currentShortcut: KeyboardShortcut = HotKeyManager.shared.getHotKey(key: "app_launch")?.shortcut ?? .defaultAppLaunch
     @State private var vimEnabled = DeckUserDefaults.vimNavigationEnabled
     @State private var vimStartInInsertMode = DeckUserDefaults.vimStartInInsertMode
@@ -17,6 +18,13 @@ struct KeyboardSettingsView: View {
     @State private var queuePasteShortcut = DeckUserDefaults.queuePasteShortcut
     @State private var quickPasteNumberModifier = DeckUserDefaults.quickPasteNumberModifier
     @State private var queueQuickSelectAnchor = DeckUserDefaults.queueQuickSelectAnchor
+
+    private func modifierSubtitle(enabled: Bool) -> String {
+        guard enabled, hotKeys.modifierTapUnavailable else { return AccessibilityPermission.requirement }
+        if !hasAccessibilityPermission { return AccessibilityPermission.instruction }
+        if InputMonitoringPermission.authorizationStatus == .denied { return InputMonitoringPermission.instruction }
+        return NSLocalizedString("已暂停", comment: "")
+    }
 
     private var pasteStackSubtitle: String {
         let base = NSLocalizedString("边复制边收集，按顺序粘贴", comment: "Paste Stack shortcut subtitle")
@@ -86,23 +94,23 @@ struct KeyboardSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Option 键", comment: "Double tap Option"),
-                    subtitle: AccessibilityPermission.requirement,
+                    subtitle: modifierSubtitle(enabled: doubleOptionToggle),
                     isOn: $doubleOptionToggle
                 )
                 .onChange(of: doubleOptionToggle) { _, newValue in
                     DeckUserDefaults.doubleOptionToToggle = newValue
-                    HotKeyManager.shared.updateModifierTapEnabled(newValue)
+                    hotKeys.updateModifierTapEnabled(newValue)
                 }
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Command 键", comment: "Double tap Command"),
-                    subtitle: AccessibilityPermission.requirement,
+                    subtitle: modifierSubtitle(enabled: doubleCommandToggle),
                     isOn: $doubleCommandToggle,
                     showDivider: false
                 )
                 .onChange(of: doubleCommandToggle) { _, newValue in
                     DeckUserDefaults.doubleCommandToToggle = newValue
-                    HotKeyManager.shared.updateCommandModifierTapEnabled(newValue)
+                    hotKeys.updateCommandModifierTapEnabled(newValue)
                 }
             }
 
