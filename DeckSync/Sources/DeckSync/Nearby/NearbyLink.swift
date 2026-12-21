@@ -1160,12 +1160,13 @@ public actor NearbyLink: RelayChannel {
 
     private func deliverKeyboard(_ payload: Data, to id: String, slot: String) async -> Bool {
         var tried: [NearbyConnection] = []
-        // Prefer the network first; fail over immediately to standing Bluetooth on error or stall.
-        while !Task.isCancelled, let other = others[id],
-            let route = other.inOrder.first(where: { route in !tried.contains { $0 === route.connection } })
-        {
+        while !Task.isCancelled, let other = others[id] {
+            let ordered = other.routes.sorted { $0.key > $1.key }.map(\.value)
+            guard let route = ordered.first(where: { route in !tried.contains { $0 === route.connection } }) else {
+                break
+            }
             tried.append(route.connection)
-            let hasBackup = other.inOrder.contains { candidate in !tried.contains { $0 === candidate.connection } }
+            let hasBackup = ordered.contains { candidate in !tried.contains { $0 === candidate.connection } }
             let patience: Duration? = hasBackup ? other.live.patience(bytes: payload.count) : nil
             do {
                 try await route.connection.deliverKeyboard(payload, slot: slot, patience: patience)

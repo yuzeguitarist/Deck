@@ -166,6 +166,15 @@ MaxESSet(S) ==
 EffFloor(d, e) ==
     BarrierMax(barrier[d], MaxESSet({cache[d][p].tombs[e] : p \in Devices}))
 
+VisibleOwnSlot(d, e) ==
+    LET cur == own[d].slots[e]
+        fl == EffFloor(d, e)
+    IN  [posEs |-> IF BarrierGt(cur.posEs, fl) THEN cur.posEs ELSE ESZero,
+         negEs |-> IF BarrierGt(cur.negEs, fl) THEN cur.negEs ELSE ESZero,
+         pos   |-> IF BarrierGt(cur.posEs, fl) THEN cur.pos ELSE 0,
+         neg   |-> IF BarrierGt(cur.negEs, fl) THEN cur.neg ELSE 0,
+         gen   |-> cur.gen]
+
 PosVisible(d, p, e) ==
     /\ cache[d][p].slots[e].pos > 0
     /\ cache[d][p].slots[e].posEs # ESZero
@@ -244,7 +253,7 @@ LocalLearn(d, e) ==
     /\ seenEpoch[d] = truthEpoch
     /\ LET newStamp == clock + 1
            es == [epoch |-> barrier[d].epoch, stamp |-> newStamp]
-           cur == own[d].slots[e]
+           cur == VisibleOwnSlot(d, e)
            evicted == NeedsEvict(own[d], e)
            nextEvicted == hadEviction \/ evicted
            baseSlots == EvictIfNeeded(own[d], e)
@@ -266,7 +275,7 @@ LocalReject(d, e) ==
     /\ ops < MaxOps
     /\ LET newStamp == clock + 1
            es == [epoch |-> barrier[d].epoch, stamp |-> newStamp]
-           cur == own[d].slots[e]
+           cur == VisibleOwnSlot(d, e)
            evicted == NeedsEvict(own[d], e)
            nextEvicted == hadEviction \/ evicted
            baseSlots == EvictIfNeeded(own[d], e)
@@ -333,7 +342,7 @@ OfflineSkewedLearn(d, e) ==
     /\ seenEpoch[d] < truthEpoch
     /\ LET newStamp == Max(clock, truthBarrier.stamp) + 1
            es == [epoch |-> barrier[d].epoch, stamp |-> newStamp]
-           cur == own[d].slots[e]
+           cur == VisibleOwnSlot(d, e)
            evicted == NeedsEvict(own[d], e)
            baseSlots == EvictIfNeeded(own[d], e)
            nextSlot == [cur EXCEPT !.posEs = es, !.pos = @ + 1, !.gen = seenEpoch[d]]
