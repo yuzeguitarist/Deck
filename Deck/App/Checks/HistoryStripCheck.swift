@@ -84,7 +84,7 @@ enum HistoryStripCheck {
         if type(of: strip.scrollView).isCompatibleWithResponsiveScrolling {
             problems.append("the strip scroll view enables responsive scrolling, which bypasses vertical wheel routing")
         }
-        try await checkVerticalWheelRouting(in: strip, window: window, problems: &problems)
+        try await checkWheelRouting(in: strip, window: window, problems: &problems)
         try await checkRealIOSurfaceOwnershipAndTextFlush(window: window, problems: &problems)
 
         if !problems.isEmpty { throw Failure(description: problems.joined(separator: "\n")) }
@@ -280,7 +280,7 @@ enum HistoryStripCheck {
         }
     }
 
-    private static func checkVerticalWheelRouting(
+    private static func checkWheelRouting(
         in strip: HistoryStripView,
         window: NSWindow,
         problems: inout [String]
@@ -294,55 +294,94 @@ enum HistoryStripCheck {
 
         strip.update(configuration(Array(1...20)), transaction: Transaction())
         strip.layoutSubtreeIfNeeded()
-        strip.scrollView.contentView.setBoundsOrigin(.zero)
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.orderBack(nil)
         defer { window.orderOut(nil) }
 
+        func post(
+            x: Int32 = 0, y: Int32, phase: Int64 = 0, momentum: Int64 = 0, units: CGScrollEventUnit = .pixel
+        ) async throws {
+            guard let cg = CGEvent(
+                scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0
+            ) else { throw Failure(description: "could not create a scroll event") }
+            cg.flags = []
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+            cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+            if let field = CGEventField(rawValue: 51) {
+                cg.setIntegerValueField(field, value: Int64(window.windowNumber))
+            }
+            setWindowLocation(cg, CGPoint(x: 200, y: 150))
+            guard let event = NSEvent(cgEvent: cg) else { throw Failure(description: "could not bridge a scroll event") }
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(15))
+        }
+
+        func waitForX(_ expected: CGFloat) async -> CGFloat {
+            _ = await MemOptBenchmark.wait(2) { strip.scrollView.contentView.bounds.minX == expected }
+            return strip.scrollView.contentView.bounds.minX
+        }
+
+        // Measure the strip's native AppKit response before installing Deck's monitor.
+        func diagonalTravel() async throws -> CGFloat {
+            strip.scrollView.contentView.setBoundsOrigin(.zero)
+            for _ in 0..<6 { try await post(x: -24, y: 20) }
+            return await waitForX(144)
+        }
+        let nativeX = try await diagonalTravel()
+        strip.scrollView.contentView.setBoundsOrigin(.zero)
+
+        let interaction = HistoryListInteractionState()
         var monitorCalls = 0
+        var nativeHorizontalEvents = 0
+        var momentumDeltas: [CGFloat] = []
+        var preservedPhases = true
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             guard event.window === window else { return event }
             monitorCalls += 1
-            let dy = event.scrollingDeltaY
-            guard abs(dy) > 0.01, let cg = event.cgEvent?.copy() else { return event }
-            let routedDelta = Int64((-dy).rounded())
-            let wholeLines = routedDelta / 10
-            let coarseDelta = wholeLines == 0 ? routedDelta.signum() : wholeLines
-            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            cg.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: 0)
-            cg.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: coarseDelta)
-            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: 0)
-            cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(routedDelta) / 10)
-            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: 0)
-            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: routedDelta)
-            return NSEvent(cgEvent: cg) ?? event
+            let delta = HistoryListView.horizontalScrollDelta(for: event)
+            let routed = HistoryListView.routeHorizontalWheelEvent(event, horizontalDelta: delta, interaction: interaction)
+            if event.scrollingDeltaX != 0 && routed === event { nativeHorizontalEvents += 1 }
+            if let routed, !routed.momentumPhase.isEmpty { momentumDeltas.append(routed.scrollingDeltaX) }
+            if routed?.phase != event.phase || routed?.momentumPhase != event.momentumPhase {
+                preservedPhases = false
+            }
+            return routed
         }
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }
 
         let gesture: [(dy: Int32, phase: Int64)] = [(20, 1)] + Array(repeating: (20, 2), count: 8) + [(0, 4)]
         for step in gesture {
-            guard let cg = CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: step.dy, wheel2: 0, wheel3: 0
-            ) else { continue }
-            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: step.phase)
-            if let field = CGEventField(rawValue: 51) {
-                cg.setIntegerValueField(field, value: Int64(window.windowNumber))
-            }
-            setWindowLocation(cg, CGPoint(x: 200, y: 150))
-            if let event = NSEvent(cgEvent: cg) {
-                NSApp.postEvent(event, atStart: false)
-            }
-            try await Task.sleep(for: .milliseconds(15))
+            try await post(y: step.dy, phase: step.phase)
         }
-        try await Task.sleep(for: .milliseconds(100))
+        let originX = await waitForX(180)
+        if originX != 180 {
+            problems.append("vertical gesture scrolled strip to \(originX) pt instead of 180")
+        }
+        try await post(y: 15, momentum: 1)
+        try await post(y: 10, momentum: 2)
+        try await post(y: 0, momentum: 3)
+        let expectedCalls = gesture.count + 3
+        _ = await MemOptBenchmark.wait(2) { monitorCalls >= expectedCalls }
+        if monitorCalls != expectedCalls || !preservedPhases || momentumDeltas != [-15, -10, 0] {
+            problems.append("wheel routing saw \(monitorCalls)/\(expectedCalls) events, preserved phases: \(preservedPhases), momentum X: \(momentumDeltas)")
+        }
 
-        let originX = strip.scrollView.contentView.bounds.minX
-        if monitorCalls != gesture.count {
-            problems.append("vertical gesture hit scroll monitor \(monitorCalls) of \(gesture.count) times")
+        // Both components would advance the list on their own. Combining them used to reverse it.
+        let diagonalX = try await diagonalTravel()
+        if nativeHorizontalEvents != 6 {
+            problems.append("only \(nativeHorizontalEvents) of 6 horizontal-dominant events passed through unchanged")
         }
-        if originX < 160 {
-            problems.append("vertical gesture only scrolled strip to \(originX) pt")
+        if nativeX != 144 || diagonalX != nativeX {
+            problems.append("diagonal input moved Deck \(diagonalX) pt and AppKit \(nativeX) pt, expected 144")
+        }
+        try await post(x: 8, y: -20)
+        let reverseX = await waitForX(diagonalX - 20)
+        if reverseX != diagonalX - 20 {
+            problems.append("vertical-dominant input did not move the strip back 20 pt")
+        }
+        try await post(y: 1, units: .line)
+        if await waitForX(reverseX + 28) != reverseX + 28 {
+            problems.append("one wheel detent did not advance the strip 28 pt")
         }
     }
 

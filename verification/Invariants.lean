@@ -4285,4 +4285,22 @@ theorem buggySingleCache_serves_light_icon_in_dark_mode :
 
 end AppearanceKeyedIconCache
 
+-- HistoryWheelDelta.points on precise events, in whole points before clipping.
+namespace HistoryWheel
+
+def travel (x y : Int) : Int :=
+  if x.natAbs ≥ y.natAbs then -x else y
+
+theorem preserves_dominant_magnitude (x y : Int) :
+    (travel x y).natAbs = max x.natAbs y.natAbs := by
+  unfold travel
+  split <;> omega
+
+theorem aligned_input_advances (x y : Int) (hx : x ≤ 0) (hy : 0 ≤ y) (moving : x ≠ 0 ∨ y ≠ 0) :
+    0 < travel x y := by
+  unfold travel
+  split <;> omega
+
+end HistoryWheel
+
 end DeckVerification

@@ -53,50 +53,21 @@ extension HistoryListView {
         // 3) Horizontal mode: route the vertical wheel delta to the horizontal axis, but let NSScrollView
         // handle edges and elasticity itself. Do not setBoundsOrigin + clamp manually, or AppKit's
         // horizontalScrollElasticity never takes effect and the edges feel stuck.
-        let horizontalDelta = horizontalScrollDelta(for: event) ?? 0
+        let horizontalDelta = Self.horizontalScrollDelta(for: event)
         if shouldUseDeterministicNewerPaging(for: horizontalDelta) {
             interaction.resetRoutedScroll()
             scrollHistoryTailWindow(by: horizontalDelta, in: scrollView)
             return nil
         }
 
-        return routeHorizontalWheelEvent(event, horizontalDelta: horizontalDelta)
+        return Self.routeHorizontalWheelEvent(event, horizontalDelta: horizontalDelta, interaction: interaction)
     }
 
-    func routeHorizontalWheelEvent(_ event: NSEvent, horizontalDelta: CGFloat) -> NSEvent? {
-        // AppKit already has the desired delta and momentum for an axis-aligned precise gesture.
-        if event.hasPreciseScrollingDeltas, event.scrollingDeltaY == 0 {
-            if event.scrollingDeltaX != 0 || !event.phase.isEmpty || !event.momentumPhase.isEmpty {
-                interaction.resetRoutedScroll()
-            }
-            return event
-        }
-        guard horizontalDelta != 0 else { return event }
-        return horizontallyRoutedScrollEvent(from: event, horizontalDelta: horizontalDelta)
-    }
-
-    func horizontalScrollDelta(for event: NSEvent) -> CGFloat? {
-        let deltaX = event.scrollingDeltaX
-        let deltaY = event.scrollingDeltaY
-
-        // Ignore tiny jitter.
-        guard abs(deltaX) > 0.01 || abs(deltaY) > 0.01 else { return nil }
-
-        let isPrecise = event.hasPreciseScrollingDeltas
-        let multiplier = isPrecise ? preciseScrollMultiplier : wheelLineToPointMultiplier
-        // Map a physical mouse wheel to the same card direction whether macOS inverts its vertical delta.
-        let verticalDelta = !isPrecise && event.isDirectionInvertedFromDevice ? -deltaY : deltaY
-        let useVerticalAsHorizontal = abs(deltaY) >= (abs(deltaX) * 0.8)
-        let horizontalDelta = useVerticalAsHorizontal
-            ? deltaX + verticalDelta * multiplier
-            : -deltaX * (isPrecise ? 1 : multiplier)
-
-        guard abs(horizontalDelta) > 0.01 else { return nil }
-        if isPrecise || abs(horizontalDelta) >= wheelLineToPointMultiplier {
-            return horizontalDelta
-        }
-        // A slow physical detent can arrive as a fraction of a line, on either axis.
-        return horizontalDelta < 0 ? -wheelLineToPointMultiplier : wheelLineToPointMultiplier
+    static func horizontalScrollDelta(for event: NSEvent) -> CGFloat {
+        HistoryWheelDelta.points(
+            x: event.scrollingDeltaX, y: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas, inverted: event.isDirectionInvertedFromDevice
+        )
     }
 
     func shouldUseDeterministicNewerPaging(for horizontalDelta: CGFloat) -> Bool {
@@ -123,20 +94,26 @@ extension HistoryListView {
         loadNewerPageIfNeededPreservingHorizontalScroll(scrollView: scrollView)
     }
 
-    func horizontallyRoutedScrollEvent(from event: NSEvent, horizontalDelta: CGFloat) -> NSEvent? {
-        // `horizontalDelta` keeps the legacy manual-scroll meaning:
-        // positive == move content origin right (older items), negative == move left (newer items).
-        // Native NSScrollView interprets horizontal wheel deltas in the opposite sign, so invert
-        // only at the event-bridging boundary. This preserves the existing trackpad swipe direction
-        // while still letting AppKit provide edge elasticity.
+    static func routeHorizontalWheelEvent(
+        _ event: NSEvent, horizontalDelta: CGFloat, interaction: HistoryListInteractionState
+    ) -> NSEvent? {
         let phase = event.phase
         let momentumPhase = event.momentumPhase
+        let isPrecise = event.hasPreciseScrollingDeltas
+        // NSScrollView already moves the origin by -scrollingDeltaX. Preserve the native event in that case.
+        if isPrecise, horizontalDelta == -event.scrollingDeltaX {
+            if horizontalDelta != 0 || !phase.isEmpty || !momentumPhase.isEmpty {
+                interaction.resetRoutedScroll()
+            }
+            return event
+        }
+        guard horizontalDelta != 0 else { return event }
+
         let startsGesture = phase.contains(.began) || momentumPhase.contains(.began)
         let timestamp = event.timestamp
         // Phase-less smoothing events still form short bursts. Keep their rounding remainder
         // without carrying it into a later gesture or an ordinary mouse detent.
         let continuesBurst = interaction.lastRoutedScrollTimestamp.map { timestamp - $0 <= 0.25 } ?? false
-        let isPrecise = event.hasPreciseScrollingDeltas
         let remainder = isPrecise && !startsGesture && continuesBurst ? interaction.routedScrollRemainder : 0
         let eventDelta = -horizontalDelta + remainder
         let routedDelta = Int64(eventDelta.rounded())
