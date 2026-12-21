@@ -103,19 +103,20 @@ extension HistoryListView {
         let startsGesture = phase.contains(.began) || momentumPhase.contains(.began)
         let endsGesture = !phase.intersection([.ended, .cancelled]).isEmpty
             || !momentumPhase.intersection([.ended, .cancelled]).isEmpty
-        // Native horizontal motion leaves any fractional vertical travel pending in this burst.
+        // Measure inactivity across both axes, including phase-less precise events.
+        let timestamp = event.timestamp
+        let continuesBurst = interaction.lastRoutedScrollTimestamp.map { (0...0.25).contains(timestamp - $0) } ?? false
+        let keepRemainder = isPrecise && !startsGesture && continuesBurst
         if horizontalDelta == 0 || (isPrecise && horizontalDelta == -event.scrollingDeltaX) {
-            if !isPrecise || startsGesture || endsGesture {
+            if !keepRemainder || endsGesture {
                 interaction.resetRoutedScroll()
+            } else if horizontalDelta != 0 {
+                interaction.lastRoutedScrollTimestamp = timestamp
             }
             return event
         }
 
-        let timestamp = event.timestamp
-        // Phase-less smoothing events still form short bursts. Keep their rounding remainder
-        // without carrying it into a later gesture or an ordinary mouse detent.
-        let continuesBurst = interaction.lastRoutedScrollTimestamp.map { timestamp - $0 <= 0.25 } ?? false
-        let remainder = isPrecise && !startsGesture && continuesBurst ? interaction.routedScrollRemainder : 0
+        let remainder = keepRemainder ? interaction.routedScrollRemainder : 0
         let eventDelta = -horizontalDelta + remainder
         let routedDelta = Int64(eventDelta.rounded())
         if isPrecise && !endsGesture {

@@ -413,6 +413,17 @@ enum HistoryStripCheck {
         guard try route(at: 100) == 0, try route(at: 400) == 0 else {
             throw Failure(description: "fractional travel escaped its gesture or burst")
         }
+
+        // Native events can extend a live burst, but cannot revive travel after an idle gap.
+        for (times, expected): ([UInt64], CGFloat) in [([100, 200, 300], -1), ([300], 0)] {
+            interaction.resetRoutedScroll()
+            _ = try route(at: 0)
+            for time in times { _ = try route(x: -2, at: time) }
+            let delta = try route(at: 310)
+            guard delta == expected else {
+                throw Failure(description: "native events at \(times) ms left \(delta) pt instead of \(expected)")
+            }
+        }
     }
 
     private static func configuration(_ ids: [Int], collapsing: Set<Int> = []) -> HistoryStripView.Configuration {
