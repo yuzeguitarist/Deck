@@ -45,6 +45,7 @@ enum PanelCheck {
         DeckUserDefaults.contextAwareEnabled = false
         if environment["DECK_MEMOPT_RUN"] == "shortcuts" {
             MainWindowController.isStaged = true
+            panel.viewController.reduceMotionOverride = false
             try await rapidToggles()
             return try finish()
         }
@@ -396,7 +397,7 @@ enum PanelCheck {
         var finishedOpening = false
         panel.toggleWindow { finishedOpening = true }
         guard !finishedOpening else {
-            throw Failure(description: "The shortcut check requires an animated slide. Check Reduce Motion.")
+            throw Failure(description: "panel opening did not animate")
         }
         panel.toggleWindow()
         try await check(false, "two shortcuts did not close the panel")

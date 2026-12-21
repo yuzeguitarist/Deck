@@ -23,7 +23,7 @@ struct KeyboardSettingsView: View {
         guard enabled, hotKeys.modifierTapUnavailable else { return AccessibilityPermission.requirement }
         if !hasAccessibilityPermission { return AccessibilityPermission.instruction }
         if InputMonitoringPermission.authorizationStatus == .denied { return InputMonitoringPermission.instruction }
-        return NSLocalizedString("已暂停", comment: "")
+        return NSLocalizedString("快捷键暂不可用。切换 App 后将重试。", comment: "")
     }
 
     private var pasteStackSubtitle: String {

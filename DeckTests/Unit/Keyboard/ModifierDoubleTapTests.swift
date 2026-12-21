@@ -54,6 +54,16 @@ struct ModifierDoubleTapTests {
         #expect(triggers(releases + optionPresses([200, 300]), enabled: .maskAlternate) == [320])
     }
 
+    @Test("Separate complete taps of the same modifier can alternate sides")
+    func alternateSides() {
+        for (left, right, key) in [(kVK_Option, kVK_RightOption, CGEventFlags.maskAlternate),
+                                   (kVK_Command, kVK_RightCommand, .maskCommand)] {
+            let events = [flags(left, key, at: 100), flags(left, [], at: 120),
+                          flags(right, key, at: 200), flags(right, [], at: 220)]
+            #expect(triggers(events, enabled: key) == [220])
+        }
+    }
+
     @Test("Holding a modifier or switching modifiers starts no pair")
     func heldAndMixed() {
         let events = [
