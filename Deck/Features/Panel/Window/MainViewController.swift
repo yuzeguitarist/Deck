@@ -16,6 +16,17 @@ final class MainViewController: NSViewController {
     
     private var hostingView: NSHostingView<DeckContentView>?
 
+    #if DEBUG
+    var reduceMotionOverride: Bool?
+    #endif
+
+    private var reduceMotion: Bool {
+        #if DEBUG
+        if let reduceMotionOverride { return reduceMotionOverride }
+        #endif
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
     /// A pinned panel stays open behind the keyboard, and its cards can be dragged without a click first.
     private final class PanelHostingView: NSHostingView<DeckContentView> {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -76,7 +87,6 @@ final class MainViewController: NSViewController {
         
         isPresented = presented
         // Respect Reduce Motion: skip slide animation when enabled.
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration: CFTimeInterval = (animated && !reduceMotion)
             ? (presented ? Const.showDuration : Const.hideDuration)
             : 0
@@ -107,7 +117,7 @@ final class MainViewController: NSViewController {
     /// is visually hidden when the window becomes visible via orderFront.
     func prepareForPresentationAnimation(animated: Bool) {
         guard animated,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              !reduceMotion,
               let win = view.window else {
             CATransaction.begin()
             CATransaction.setDisableActions(true)

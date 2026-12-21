@@ -70,6 +70,19 @@ class RegressionGuardRulesTests(unittest.TestCase):
     def test_current_sources_pass_regression_guards(self):
         self.assertEqual(self._run(), [])
 
+    def test_modifier_listener_cannot_guess_interruptions_or_subscribe_to_flags_alone(self):
+        manager = check_layout.APP / "Features/HotKeys/HotKeyManager.swift"
+        for regression, diagnostic in (
+            ("let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)",
+             "event timestamps"),
+            ("CGEvent.tapCreate(eventsOfInterest: 1 << CGEventType.flagsChanged.rawValue)",
+             "ModifierDoubleTap.eventMask"),
+        ):
+            with self.subTest(regression=regression):
+                mutated = dict(self.sources)
+                mutated[manager] = regression
+                self.assertTrue(any(diagnostic in message for message in self._run(mutated)))
+
     def test_catches_strip_on_appear_before_on_visible_change(self):
         for strip_name in ("VerticalHistoryStripView.swift", "HistoryStripView.swift"):
             mutated = dict(self.sources)
