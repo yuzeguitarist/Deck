@@ -100,16 +100,17 @@ extension HistoryListView {
         let phase = event.phase
         let momentumPhase = event.momentumPhase
         let isPrecise = event.hasPreciseScrollingDeltas
-        // NSScrollView already moves the origin by -scrollingDeltaX. Preserve the native event in that case.
-        if isPrecise, horizontalDelta == -event.scrollingDeltaX {
-            if horizontalDelta != 0 || !phase.isEmpty || !momentumPhase.isEmpty {
+        let startsGesture = phase.contains(.began) || momentumPhase.contains(.began)
+        let endsGesture = !phase.intersection([.ended, .cancelled]).isEmpty
+            || !momentumPhase.intersection([.ended, .cancelled]).isEmpty
+        // Native horizontal motion leaves any fractional vertical travel pending in this burst.
+        if horizontalDelta == 0 || (isPrecise && horizontalDelta == -event.scrollingDeltaX) {
+            if !isPrecise || startsGesture || endsGesture {
                 interaction.resetRoutedScroll()
             }
             return event
         }
-        guard horizontalDelta != 0 else { return event }
 
-        let startsGesture = phase.contains(.began) || momentumPhase.contains(.began)
         let timestamp = event.timestamp
         // Phase-less smoothing events still form short bursts. Keep their rounding remainder
         // without carrying it into a later gesture or an ordinary mouse detent.
@@ -117,8 +118,6 @@ extension HistoryListView {
         let remainder = isPrecise && !startsGesture && continuesBurst ? interaction.routedScrollRemainder : 0
         let eventDelta = -horizontalDelta + remainder
         let routedDelta = Int64(eventDelta.rounded())
-        let endsGesture = !phase.intersection([.ended, .cancelled]).isEmpty
-            || !momentumPhase.intersection([.ended, .cancelled]).isEmpty
         if isPrecise && !endsGesture {
             interaction.routedScrollRemainder = eventDelta - CGFloat(routedDelta)
             interaction.lastRoutedScrollTimestamp = timestamp

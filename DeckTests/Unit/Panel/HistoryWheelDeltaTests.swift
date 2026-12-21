@@ -26,6 +26,14 @@ struct HistoryWheelDeltaTests {
         }
     }
 
+    @Test func preciseJitterCannotTriggerNewerPaging() {
+        let threshold: CGFloat = 0.01
+        #expect(HistoryWheelDelta.points(x: 0, y: -0.001, precise: true, inverted: false) == 0)
+        #expect(HistoryWheelDelta.points(x: threshold, y: -threshold, precise: true, inverted: true) == 0)
+        #expect(HistoryWheelDelta.points(x: threshold.nextUp, y: 0, precise: true, inverted: false) == -threshold.nextUp)
+        #expect(HistoryWheelDelta.points(x: 0, y: -threshold.nextUp, precise: true, inverted: true) == -threshold.nextUp)
+    }
+
     @Test func lineWheelsKeepPhysicalDirectionAndMinimumTravelOnEitherAxis() {
         for (lines, points): (CGFloat, CGFloat) in [(0.01, 0), (0.01.nextUp, 28), (0.5, 28), (1, 28), (2.5, 70)] {
             #expect(HistoryWheelDelta.points(x: 0, y: lines, precise: false, inverted: false) == points)

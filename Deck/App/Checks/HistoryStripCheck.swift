@@ -85,6 +85,7 @@ enum HistoryStripCheck {
             problems.append("the strip scroll view enables responsive scrolling, which bypasses vertical wheel routing")
         }
         try await checkWheelRouting(in: strip, window: window, problems: &problems)
+        try checkFractionalWheelRouting()
         try await checkRealIOSurfaceOwnershipAndTextFlush(window: window, problems: &problems)
 
         if !problems.isEmpty { throw Failure(description: problems.joined(separator: "\n")) }
@@ -382,6 +383,35 @@ enum HistoryStripCheck {
         try await post(y: 1, units: .line)
         if await waitForX(reverseX + 28) != reverseX + 28 {
             problems.append("one wheel detent did not advance the strip 28 pt")
+        }
+    }
+
+    private static func checkFractionalWheelRouting() throws {
+        let interaction = HistoryListInteractionState()
+        func route(x: Int32 = 0, phase: CGScrollPhase? = nil, at milliseconds: UInt64) throws -> CGFloat {
+            guard let cg = CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 1, wheel2: x, wheel3: 0
+            ) else { throw Failure(description: "could not create a scroll event") }
+            cg.timestamp = milliseconds * 1_000_000
+            if let phase { cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
+            guard let event = NSEvent(cgEvent: cg) else { throw Failure(description: "could not bridge a scroll event") }
+            // Quartz stores whole points. Supply the fractional vertical travel at the routing boundary.
+            let delta = x == 0 ? 0.25 : HistoryListView.horizontalScrollDelta(for: event)
+            let routed = HistoryListView.routeHorizontalWheelEvent(event, horizontalDelta: delta, interaction: interaction)
+            return routed?.scrollingDeltaX ?? 0
+        }
+
+        var total: CGFloat = 0
+        for t: UInt64 in [0, 20, 40, 60] {
+            total += try route(at: t)
+            total += try route(x: -2, at: t + 10)
+        }
+        guard total == -9 else { throw Failure(description: "alternating axes delivered \(total) pt instead of -9") }
+
+        _ = try route(at: 80)
+        _ = try route(x: -2, phase: .ended, at: 90)
+        guard try route(at: 100) == 0, try route(at: 400) == 0 else {
+            throw Failure(description: "fractional travel escaped its gesture or burst")
         }
     }
 
