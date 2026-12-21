@@ -10,6 +10,7 @@ struct ModifierDoubleTap {
 
     private struct Press {
         let key: CGEventFlags
+        let code: Int
         let time: CGEventTimestamp
 
         func isWithin(_ interval: TimeInterval, of timestamp: CGEventTimestamp) -> Bool {
@@ -27,8 +28,9 @@ struct ModifierDoubleTap {
         let flags = event.flags
         let previous = previousFlags
         previousFlags = flags
+        let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let key: CGEventFlags
-        switch Int(event.getIntegerValueField(.keyboardEventKeycode)) {
+        switch code {
         case kVK_Option, kVK_RightOption: key = .maskAlternate
         case kVK_Command, kVK_RightCommand: key = .maskCommand
         default: return cancel()
@@ -39,11 +41,11 @@ struct ModifierDoubleTap {
                   flags.intersection([.maskAlternate, .maskCommand, .maskControl, .maskShift]) == key else {
                 return cancel()
             }
-            held = Press(key: key, time: event.timestamp)
+            held = Press(key: key, code: code, time: event.timestamp)
             return false
         }
 
-        guard let held, held.key == key, held.isWithin(interval, of: event.timestamp) else { return cancel() }
+        guard let held, held.code == code, held.isWithin(interval, of: event.timestamp) else { return cancel() }
         self.held = nil
         if let firstTap, firstTap.key == key, firstTap.isWithin(interval, of: held.time) {
             self.firstTap = nil

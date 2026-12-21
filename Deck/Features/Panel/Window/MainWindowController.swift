@@ -624,7 +624,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard let win = window else { return }
         
         if isAnimating {
-            pendingPresentation = .set(presented && !restoreFocusForPaste)
+            let target = presented && !restoreFocusForPaste
+            pendingPresentation = target == viewController.isPresented ? nil : .set(target)
             completionHandler?()
             return
         }

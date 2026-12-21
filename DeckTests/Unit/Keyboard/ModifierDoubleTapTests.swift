@@ -48,6 +48,12 @@ struct ModifierDoubleTapTests {
         }
     }
 
+    @Test("Releasing both sides after listener recovery cannot start a pair")
+    func releasesAfterReset() {
+        let releases = [flags(kVK_RightOption, .maskAlternate, at: 100), flags(kVK_Option, [], at: 120)]
+        #expect(triggers(releases + optionPresses([200, 300]), enabled: .maskAlternate) == [320])
+    }
+
     @Test("Holding a modifier or switching modifiers starts no pair")
     func heldAndMixed() {
         let events = [

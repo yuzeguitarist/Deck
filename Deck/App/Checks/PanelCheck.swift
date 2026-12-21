@@ -399,6 +399,11 @@ enum PanelCheck {
         try await check(false, "two shortcuts did not close the panel")
 
         panel.toggleWindow()
+        panel.setPresented(true, animated: true)
+        panel.toggleWindow()
+        try await check(false, "a redundant show request swallowed the next shortcut")
+
+        panel.toggleWindow()
         panel.toggleWindow()
         panel.toggleWindow()
         try await check(true, "three shortcuts did not reopen the panel")
