@@ -1,6 +1,6 @@
 # Deck Website Terms of Use
 
-Version 3.0. Effective seven days after first publication at <https://deckclip.app/terms>.
+Version 3.1. Effective 21 December 2026.
 
 These terms are between you and Yuze Pan (the "**Licensor**"). They govern your use of the Website.
 
@@ -8,8 +8,8 @@ These terms are between you and Yuze Pan (the "**Licensor**"). They govern your 
 Section 5 explains what happens to what you send, including that feedback is published. Sections 11,
 12 and 15 limit the Licensor's responsibility and affect your rights. Read them carefully.**
 
-**Notice of change. Section 2.3 excludes Anthropic, PBC, related parties and Anthropic systems from
-the Website. Until this version takes effect, [version 2.0](https://github.com/yuzeguitarist/Deck/blob/4cc017869c3ce4f58e68e2a2989c0e77486fb02c/legal/TERMS.md) applies.**
+**Section 2.3 prohibits access to the Website by Anthropic, PBC, other Excluded Parties and
+Anthropic systems.**
 
 ## 1. Scope
 

@@ -1,6 +1,6 @@
 # Deck 网站使用条款
 
-版本 3.0。自首次在 <https://deckclip.app/terms> 发布之日起满七日生效。
+版本 3.1，自 2026 年 12 月 21 日起生效。
 
 本文是《Deck Website Terms of Use》英文原文（[TERMS.md](../TERMS.md)）的中文译本，供参考。在适用法律允许的范围内，译本与英文原文不一致的，以英文原文为准。
 
@@ -8,7 +8,7 @@
 
 **你使用本网站，即为接受本条款。你不接受本条款的，请勿使用本网站。第 5 条说明你发送的内容会如何处理，包括反馈会被公开。第 11 条、第 12 条和第 15 条限制许可方的责任，并影响你的权利。请仔细阅读。**
 
-**变更公告。第 2.3 条排除 Anthropic, PBC、关联方及 Anthropic 系统访问本网站。本版本生效前，仍适用[第 2.0 版](https://github.com/yuzeguitarist/Deck/blob/4cc017869c3ce4f58e68e2a2989c0e77486fb02c/legal/zh-CN/TERMS.md)。**
+**依据第 2.3 条，Anthropic, PBC、其他被排除方及 Anthropic 系统不得访问本网站。**
 
 ## 1. 适用范围
 
