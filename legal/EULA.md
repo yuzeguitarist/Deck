@@ -1,6 +1,7 @@
 # Deck End User License Agreement
 
-Version 2.0. Effective 10 December 2026.
+Version 3.0. Effective when first published at <https://deckclip.app/eula>, for Official Builds
+released from that date under Section 15.
 
 This agreement is between you and Yuze Pan (the "**Licensor**"). It governs your use of the compiled
 versions of Deck that the Licensor publishes.
@@ -9,6 +10,9 @@ versions of Deck that the Licensor publishes.
 accept it, do not download, install or use an Official Build. Section 3 restricts what you may do.
 Sections 10 to 13 and 16 limit the Licensor's responsibility and affect your rights. Read them
 carefully.**
+
+**Anthropic, PBC and the other Excluded Parties receive no rights under this agreement. Sections
+2.4 and 3.9 also restrict access through third parties and the use of Claude with Deck code.**
 
 ## 1. Definitions
 
@@ -21,6 +25,10 @@ comes with its own license terms.
 
 "**Deck Services**" means the online services that the Licensor operates for Deck: the update service
 and the diagnostics service.
+
+"**Excluded Party**" has the meaning in Section 1.1 of version 3.0 of the [Deck License](../LICENSE.md),
+incorporated here. It includes Anthropic, PBC, its related entities, their current employees and those
+employees’ spouses and relatives. Former employment or ordinary use of Claude alone does not qualify.
 
 "**Extension**" means a plugin, script, agent, MCP client or other software or content that works with
 Deck and that the Licensor did not make.
@@ -53,6 +61,13 @@ It may not distribute copies outside the organization, repackage an Official Bui
 
 2.3 Official Builds are licensed, not sold. Apart from the copies that Section 2.2 allows, a copy that
 was not obtained from an Official Channel is not licensed under this agreement.
+
+2.4 **An Excluded Party has no permission to download, install, run, access or otherwise use any
+Official Build or Deck Services under this agreement, even in a personal capacity.** This restriction
+prevails over all permissions in this agreement, including deployment by an organization. **If you become
+an Excluded Party, this agreement and your license end immediately and Section 13.4 applies.** If
+this was the sole reason for termination and you have not otherwise breached this agreement, you may
+accept it again once you cease to be an Excluded Party. Sections 3.8 and 15 remain applicable.
 
 ## 3. Restrictions
 
@@ -89,6 +104,12 @@ Deck as they are designed to be used is not restricted by this Section 3.5.
 restriction, such as a right to make a backup copy, to study or test the software, or to obtain the
 information needed for interoperability, or a right that the license of a component made by others
 gives you in that component.
+
+3.9 You may not enable an Excluded Party to access or use an Official Build or Deck Services. You may
+not allow Claude, Claude Code or another Anthropic system to read, modify or otherwise process the
+code of an Official Build or Deck source code, directly or through an intermediary. This includes
+using Deck’s AI features for that purpose. Eligible users may still choose Claude for their own
+content unrelated to Deck code or other material protected by Section 7.9 of the Deck License.
 
 ## 4. Ownership and feedback
 
@@ -231,7 +252,7 @@ it ends.
 Builds that you hold under it.
 
 13.3 **This agreement, and your license, end automatically and without notice if you breach Section
-3.1, 3.3, 3.4 or 3.5.** The Licensor may end them by notice if you materially breach any other
+3.1, 3.3, 3.4, 3.5 or 3.9.** The Licensor may end them by notice if you materially breach any other
 provision.
 
 13.4 When this agreement ends, you must stop using Deck under it and delete the copies of Official

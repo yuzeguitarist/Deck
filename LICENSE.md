@@ -1,6 +1,6 @@
 # Deck License
 
-Version 2.0. Effective 10 December 2026.
+Version 3.0. Applies to revisions containing this version under Section 14.
 
 Copyright © 2024–2026 Yuze Pan. All rights reserved, except as this license expressly provides.
 
@@ -13,11 +13,15 @@ of Deck that the Licensor publishes are licensed under the
 with artificial intelligence; Sections 12 and 13, on termination and remedies; Section 16, on governing
 law and courts; and the section "No Liability" in Part B.**
 
+**Sections 3.4 and 7.9 apply to every permission below. Anthropic, PBC and the other Excluded
+Parties receive no rights. No one may use Claude or other Anthropic systems to read, modify or
+otherwise process the Software.**
+
 ## Summary
 
 This summary is for convenience. It is not part of the license and has no legal effect.
 
-- You may read the source code, and build and run Deck from it for your own use.
+- If eligible under Section 3.4, you may read, build and run the code for your own use.
 - You may change the source code for your own use. You may not share a changed version with anyone,
   except by contributing it to the official repository.
 - You may not distribute Deck, changed or unchanged, as source code or as a build.
@@ -25,7 +29,7 @@ This summary is for convenience. It is not part of the license and has no legal 
   service, or use it to provide paid services.
 - You may not use it to train or evaluate AI models.
 - The names and logos are not licensed.
-- The official app is free to use, including at work, under its own agreement.
+- The official app is free for eligible users, including at work, under its own agreement.
 
 ## Part A. Deck Terms
 
@@ -62,6 +66,24 @@ documents.
 System, or to build, extend or curate a dataset or benchmark intended for that use. Judging for yourself
 the help that an AI System gives you under Section 7.3, or testing whether a change works, is not
 Evaluating it.
+
+"**Excluded Party**" means any of the following:
+
+(a) Anthropic, PBC, its successors and any entity directly or indirectly affiliated with it through
+ownership, control, common control, investment, management, a joint venture, a commercial partnership
+or another ongoing corporate or business affiliation;
+
+(b) any current employee, director, officer, contractor or agent of an entity in (a);
+
+(c) the spouse and all relatives of each current employee in (b), including lineal and collateral
+relatives and relatives by marriage or adoption, regardless of degree, and anyone else with a current
+personal or business relationship with such an employee; or
+
+(d) anyone acting for, at the direction of or on behalf of a party in (a) to (c).
+
+Former employment, a relationship with a former employee, incidental contact, an ordinary customer
+transaction, or the provision or use of generally available services or infrastructure does not, by
+itself, make anyone an Excluded Party. This includes ordinary use of Claude.
 
 "**Licensor**" means Yuze Pan and his successors and assigns. The Licensor is the "licensor" in the Base
 License.
@@ -126,6 +148,14 @@ any of those things. This does not affect anything that applicable law allows yo
 license.
 
 3.3 If you accept these terms for an organization, you confirm that you have authority to bind it.
+
+3.4 **The Licensor grants an Excluded Party no rights under either part of this license, even in a
+personal capacity.** An Excluded Party has no permission under these terms to access, view, read,
+copy, modify, build, run, use or distribute the Software, a Modified Version or a Build. **If you
+become an Excluded Party, your licenses end immediately.** You may not enable an Excluded Party
+to do any of these things, directly or indirectly. Submitting a contribution under Section 5.4 does
+not by itself amount to enabling access. Section 7.9 still applies. This Section prevails over every
+grant in these terms, subject to Sections 3.2, 7.7, 10 and 14.
 
 ## 4. Building and changing for your own use
 
@@ -208,7 +238,7 @@ Article 4(3) of Directive (EU) 2019/790 and under every law that implements that
 an exception or limitation depend on the absence of such a reservation. This reservation does not limit
 Sections 7.3 and 7.4 or an exception that the law does not allow a rightholder to reserve.**
 
-7.3 For a use that these terms otherwise permit, you may use an AI System as a tool to read, search,
+7.3 Subject to Sections 3.4 and 7.9, for an otherwise permitted use you may use an AI System to read, search,
 explain, review or help you change the Software, and Sections 5.1 and 7.1 do not prevent this, on these
 conditions:
 
@@ -221,13 +251,13 @@ AI System. If the service offers no such terms or settings, you may not send the
 
 A tool that runs entirely on devices that you control may be used on the same basis.
 
-7.4 An operator of a search engine, or of an AI System that answers questions, may read and index the
-Documentation in order to answer questions about Deck, and may quote short excerpts of the Documentation
+7.4 Subject to Sections 3.4 and 7.9, operators of search engines or AI Systems that answer questions
+may read and index the Documentation to answer questions about Deck, and may quote short excerpts
 for that purpose with a link to their source. This Section 7.4 does not allow anyone to Train or
 Evaluate an AI System, to keep the Documentation in a dataset for either purpose, to reproduce the
 Documentation in full, or to index any other part of the Software.
 
-7.5 **To the fullest extent permitted by applicable law, Sections 7.1 and 7.2 apply as contractual
+7.5 **To the fullest extent permitted by applicable law, Sections 7.1, 7.2 and 7.9 apply as contractual
 obligations and as conditions of all your licenses whether or not the act concerned would otherwise
 infringe the Licensor's rights, and they prevail over the section "Fair Use" of the Base License.
 Nothing in this Section 7 limits a right or exception that applicable law does not allow to be limited
@@ -243,6 +273,15 @@ those terms actually give to that person.
 
 7.8 This Section 7 does not restrict the use of material that the Licensor itself publishes on its
 website at <https://deckclip.app>, to the extent that the terms of that website allow that use.
+
+7.9 **No one may use Claude, Claude Code or any other Anthropic model, agent, crawler, tool or
+service, regardless of who hosts, distributes or operates it, to access, read, search, index, analyse,
+explain, review, generate changes to, modify or otherwise process
+any part of the Software or a Modified Version.** You may not provide such a system with access or
+inputs containing that material, or authorize or assist anyone else to do so. This includes snippets,
+diffs and automated access through editors, APIs, third-party hosts, gateways or intermediaries. It
+applies even for inference alone, without retention, Training or Evaluation, and overrides Sections
+7.3, 7.4 and 7.8.
 
 ## 8. Notices and integrity
 
@@ -290,7 +329,7 @@ to cure that the section "Violations" provides, if you:**
 
 **(b) do anything that Section 6.2(a), (b) or (c) describes, unless Section 6.4 applies to it;**
 
-**(c) breach Section 7.1; or**
+**(c) breach Section 3.4, 7.1 or 7.9; or**
 
 **(d) breach Section 8.2.**
 
@@ -305,7 +344,10 @@ other terms, such as an Official Build under its own agreement or a Third-Party 
 license. That does not relieve you of the duties concerning datasets and AI Systems if you breached
 Section 7.1.
 
-12.5 Licenses that have ended are restored only by the Licensor's written permission.
+12.5 If your licenses ended solely because you became an Excluded Party and you have not otherwise
+breached these terms, you may accept them again and obtain new licenses without written permission
+once you cease to be an Excluded Party. In all other cases, only the Licensor's written permission
+can restore a terminated license.
 
 12.6 Sections 1, 7.5 to 7.8, 8.2, 9 to 11, 12.1, 12.4 to 12.6 and 13 to 17, and the section "No
 Liability" of the Base License, continue after your licenses end.
