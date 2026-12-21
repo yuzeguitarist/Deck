@@ -24,13 +24,14 @@ public enum SealError: Error, Equatable {
 /// the name are authenticated.
 public struct Sealer: Sendable {
     public enum Purpose: String, Sendable {
-        case records, blobs, relay
+        case records, blobs, relay, keyboard
 
         /// Hard cap on unpacked plaintext bytes per purpose.
         var maxPlaintextLength: Int {
             switch self {
             case .records, .relay: 4 * 1024 * 1024
             case .blobs: Clip.Blob.partSizes.upperBound
+            case .keyboard: 512 * 1024
             }
         }
     }
@@ -60,6 +61,13 @@ public struct Sealer: Sendable {
     public func name(of document: DocumentKey) -> String {
         var message = Data([document.kind.rawValue])
         message.append(Data(document.id.utf8))
+        return name(of: message)
+    }
+
+    /// The name of a keyboard personalization record. Domain-separated from document and blob names.
+    public func keyboardName(of id: String) -> String {
+        var message = Data([4])
+        message.append(Data(id.utf8))
         return name(of: message)
     }
 
@@ -135,5 +143,5 @@ public struct Sealer: Sendable {
     }
 
     /// Whether something was sealed in a way that this device would not use any more.
-    func isOutdated(_ sealed: Data) -> Bool { (try? Self.suite(of: sealed)).map { $0 != suite } ?? false }
+    public func isOutdated(_ sealed: Data) -> Bool { (try? Self.suite(of: sealed)).map { $0 != suite } ?? false }
 }

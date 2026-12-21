@@ -481,7 +481,7 @@ final class CloudSyncService {
             changedDevices.remove(device)
             hideCode()
         case .identityChanged(let device): changedDevices.insert(device)
-        case .relay: break
+        case .relay, .keyboard: break
         }
     }
 

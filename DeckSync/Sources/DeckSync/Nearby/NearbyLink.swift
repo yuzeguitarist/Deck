@@ -15,9 +15,13 @@ import os
 /// which costs no more than waiting for the doorbell, and goes on at once when the network ends.
 public actor NearbyLink: RelayChannel {
     public static let serviceType = "_deck-sync._tcp"
+    /// Maximum bytes allowed in a single keyboard personalization payload sent over Nearby.
+    public static let keyboardPayloadLimit = NearbyMessage.keyboardLimit
 
     public enum Event: Sendable {
         case relay(RelayMessage)
+        /// A keyboard personalization payload from a connected device.
+        case keyboard(from: String, Data)
         /// Ids of the devices that are connected now, and how.
         case peers([String: NearbyWay])
         case bluetooth(BluetoothState)
@@ -694,6 +698,9 @@ public actor NearbyLink: RelayChannel {
         case .relay(let number, let message):
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
+        case .keyboard(let number, let payload):
+            await receive(.keyboard(from: id, payload))
+            if model != .mac { try? await connection.post(.received(number: number)) }
         case .received(let number): await connection.wasReceived(number)
         case .askForBlob(let number, let blob, let range): await exchange.give(blob, number: number, range: range)
         case .blob(let number, let part): await exchange.receive(part, of: number)
@@ -897,6 +904,14 @@ public actor NearbyLink: RelayChannel {
 
     /// Ids of the devices that are connected now, and how.
     public var peers: [String: NearbyWay] { others.compactMapValues { $0.routes.keys.max() } }
+
+    /// Connected peers that are not known Macs, and the best route to each.
+    public var keyboardPeers: [String: NearbyWay] {
+        get async {
+            let macs = await knownMacPeerIDs()
+            return peers.filter { !macs.contains($0.key) }
+        }
+    }
 
     public func isConnected(to device: String) -> Bool { others[device] != nil }
 
@@ -1106,6 +1121,64 @@ public actor NearbyLink: RelayChannel {
         guard !arrived else { return }
         if !message.to.isEmpty { await ring(forChanges: false) }
         throw ChannelError.closed
+    }
+
+    /// Sends a keyboard payload to connected nearby devices, preferring the network and
+    /// falling back to Bluetooth if the network fails or stalls.
+    ///
+    /// - Parameters:
+    ///   - payload: Encoded personalization envelope (`<= keyboardPayloadLimit`).
+    ///   - device: When given, sends only to that device (skipped if it is a known Mac); otherwise sends to every connected non-Mac peer.
+    ///   - slot: Coalescing slot in the outbox so rapid updates replace queued older payloads.
+    /// - Returns: Whether at least one peer acknowledged receipt.
+    @discardableResult
+    public func sendKeyboard(_ payload: Data, to device: String? = nil, slot: String = "keyboard") async -> Bool {
+        guard payload.count <= NearbyMessage.keyboardLimit else { return false }
+        let macs = await knownMacPeerIDs()
+        let targets: [String]
+        if let device {
+            if macs.contains(device) { return false }
+            targets = others[device] == nil ? [] : [device]
+        } else {
+            targets = others.keys.filter { !macs.contains($0) }
+        }
+        let coalescingSlot = slot == "keyboard" ? "keyboard" : "keyboard:" + slot
+        let arrived = await withTaskGroup(of: Bool.self) { group in
+            for id in targets { group.addTask { await self.deliverKeyboard(payload, to: id, slot: coalescingSlot) } }
+            var arrived = false
+            for await isThere in group { arrived = arrived || isThere }
+            return arrived
+        }
+        if !arrived, !Task.isCancelled, device != nil { await ring(forChanges: false) }
+        return arrived
+    }
+
+    private func knownMacPeerIDs() async -> Set<String> {
+        guard let documents = try? await replica.documents(.device) else { return [] }
+        return Set(documents.compactMap { DeviceProfile(id: $0.0.id, $0.1) }.filter { $0.model == .mac }.map(\.id))
+    }
+
+    private func deliverKeyboard(_ payload: Data, to id: String, slot: String) async -> Bool {
+        var tried: [NearbyConnection] = []
+        while !Task.isCancelled, let other = others[id] {
+            let ordered = other.routes.sorted { $0.key > $1.key }.map(\.value)
+            guard let route = ordered.first(where: { route in !tried.contains { $0 === route.connection } }) else {
+                break
+            }
+            tried.append(route.connection)
+            let hasBackup = ordered.contains { candidate in !tried.contains { $0 === candidate.connection } }
+            let patience: Duration? = hasBackup ? other.live.patience(bytes: payload.count) : nil
+            do {
+                try await route.connection.deliverKeyboard(payload, slot: slot, patience: patience)
+                return true
+            } catch NearbyConnection.DeliveryCancel.superseded, is CancellationError {
+                return false
+            } catch {
+                if Task.isCancelled { return false }
+                continue
+            }
+        }
+        return false
     }
 
     private func deliver(_ message: RelayMessage, to id: String) async -> Bool {
