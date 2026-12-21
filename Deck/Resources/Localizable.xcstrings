@@ -45554,6 +45554,52 @@
         }
       }
     },
+    "快捷键暂不可用。切换 App 后将重试。" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurzbefehl nicht verfügbar. Deck versucht es beim nächsten App-Wechsel erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shortcut unavailable. Deck will try again when you switch apps."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Raccourci indisponible. Deck réessaiera au prochain changement d’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ショートカットを使用できません。アプリを切り替えると再試行します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단축키를 사용할 수 없습니다. 앱을 전환하면 다시 시도합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快捷键暂不可用。切换 App 后将重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速鍵暫時無法使用。切換 App 後將重試。"
+          }
+        }
+      }
+    },
     "快捷键说明" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -43,6 +43,12 @@ enum PanelCheck {
         // Without direct pasting the panel writes to the clipboard and leaves the keys of other apps alone.
         DeckUserDefaults.pasteDirectly = false
         DeckUserDefaults.contextAwareEnabled = false
+        if environment["DECK_MEMOPT_RUN"] == "shortcuts" {
+            MainWindowController.isStaged = true
+            panel.viewController.reduceMotionOverride = false
+            try await rapidToggles()
+            return try finish()
+        }
         let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
         if let folder { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
 
@@ -379,6 +385,43 @@ enum PanelCheck {
         panel.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         try await settle(600)
         expect(panel.window?.isVisible == false, "a panel that is not pinned stays open")
+    }
+
+    private static func rapidToggles() async throws {
+        func check(_ open: Bool, _ failure: String) async throws {
+            guard await MemOptBenchmark.wait(5, {
+                panel.viewController.isPresented == open && panel.window?.isVisible == open && store.isPanelActive == open
+            }) else { throw Failure(description: failure) }
+        }
+
+        var finishedOpening = false
+        panel.toggleWindow { finishedOpening = true }
+        guard !finishedOpening else {
+            throw Failure(description: "panel opening did not animate")
+        }
+        panel.toggleWindow()
+        try await check(false, "two shortcuts did not close the panel")
+
+        panel.toggleWindow()
+        panel.setPresented(true, animated: true)
+        panel.toggleWindow()
+        try await check(false, "a redundant show request swallowed the next shortcut")
+
+        panel.toggleWindow()
+        panel.toggleWindow()
+        panel.toggleWindow()
+        try await check(true, "three shortcuts did not reopen the panel")
+
+        panel.toggleWindow()
+        panel.toggleWindow()
+        try await check(true, "a shortcut during dismissal did not reopen the panel")
+
+        var completions = 0
+        panel.returnToPreviousApp { completions += 1 }
+        guard completions == 0 else { throw Failure(description: "paste dismissal did not animate") }
+        panel.toggleWindow()
+        try await check(false, "a shortcut stole focus back during paste dismissal")
+        expect(completions == 1, "paste dismissal completed \(completions) times")
     }
 
     private static func editing(_ manager: DeckSQLManager) async throws {

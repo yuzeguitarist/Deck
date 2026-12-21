@@ -2,8 +2,9 @@
 
 import AppKit
 import Carbon
+import Combine
 
-final class HotKeyManager {
+final class HotKeyManager: ObservableObject {
     static let shared = HotKeyManager()
     private let builtInHotKeyKeys = ["app_launch", "ai_chat"]
     
@@ -25,27 +26,11 @@ final class HotKeyManager {
 
     // MARK: - Modifier Double-Tap
 
-    private let modifierTapThreshold: TimeInterval = 0.3
-    private let modifierTapRequiredCount = 2
-    private let modifierTapCooldown: TimeInterval = 0.1
-
-    private var lastOptionTapTime: Date?
-    private var optionTapCount = 0
-    private var optionCooldownEnd: Date?
-    private var optionDoubleTapEnabled = false
-    /// Whether an Option key (either side) was already down at the previous flagsChanged event.
-    private var optionKeyWasDown = false
-
-    private var lastCommandTapTime: Date?
-    private var commandTapCount = 0
-    private var commandCooldownEnd: Date?
-    private var commandDoubleTapEnabled = false
-    /// Whether a Command key (either side) was already down at the previous flagsChanged event.
-    private var commandKeyWasDown = false
-
+    private var enabledModifiers: CGEventFlags = []
+    private var modifierDoubleTap = ModifierDoubleTap()
     private var modifierEventTap: CFMachPort?
     private var modifierRunLoopSource: CFRunLoopSource?
-    private var modifierTapEnabled: Bool { optionDoubleTapEnabled || commandDoubleTapEnabled }
+    @Published private(set) var modifierTapUnavailable = false
 
     // MARK: - Recording Suspension
 
@@ -202,9 +187,10 @@ final class HotKeyManager {
         guard !isInitialized else { return }
         isInitialized = true
         loadHotKeys()
-        updateModifierTapEnabled(DeckUserDefaults.doubleOptionToToggle)
-        updateCommandModifierTapEnabled(DeckUserDefaults.doubleCommandToToggle)
-        
+        if DeckUserDefaults.doubleOptionToToggle { enabledModifiers.insert(.maskAlternate) }
+        if DeckUserDefaults.doubleCommandToToggle { enabledModifiers.insert(.maskCommand) }
+        syncModifierTap()
+
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(applicationWillTerminate),
@@ -214,24 +200,34 @@ final class HotKeyManager {
     }
 
     func updateModifierTapEnabled(_ enabled: Bool) {
-        optionDoubleTapEnabled = enabled
+        if enabled { enabledModifiers.insert(.maskAlternate) } else { enabledModifiers.remove(.maskAlternate) }
         syncModifierTap()
     }
 
     func updateCommandModifierTapEnabled(_ enabled: Bool) {
-        commandDoubleTapEnabled = enabled
+        if enabled { enabledModifiers.insert(.maskCommand) } else { enabledModifiers.remove(.maskCommand) }
         syncModifierTap()
     }
 
     private func syncModifierTap() {
-        if modifierTapEnabled {
-            startModifierTap()
-        } else {
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.removeObserver(self)
+        guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else {
             stopModifierTap()
+            modifierTapUnavailable = false
+            return
         }
+
+        modifierDoubleTap = ModifierDoubleTap()
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
+            workspace.addObserver(self, selector: #selector(recoverModifierTap), name: name, object: nil)
+        }
+        recoverModifierTap()
     }
-    
+
     @objc private func applicationWillTerminate() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        stopModifierTap()
         unregisterAllHotKeys()
         if let eventHandlerRef {
             let status = RemoveEventHandler(eventHandlerRef)
@@ -455,7 +451,7 @@ final class HotKeyManager {
         recordingSuspendCount += 1
         if recordingSuspendCount == 1 {
             unregisterAllHotKeys()
-            stopModifierTap()
+            syncModifierTap()
             log.debug("Hotkey handling suspended for shortcut recording")
         }
 
@@ -479,9 +475,7 @@ final class HotKeyManager {
         guard recordingSuspendCount == 0 else { return }
 
         restoreEnabledHotKeys()
-        if modifierTapEnabled {
-            startModifierTap()
-        }
+        syncModifierTap()
         log.debug("Hotkey handling restored after shortcut recording")
     }
 
@@ -509,54 +503,65 @@ final class HotKeyManager {
 
     // MARK: - Modifier Tap Handling
 
-    private func startModifierTap() {
-        guard modifierEventTap == nil else { return }
-
-        // Subscribe ONLY to .flagsChanged with .listenOnly so ordinary typing and mouse clicks
-        // never wake Deck in WindowServer's synchronous input path. Intervening key/mouse
-        // events (e.g. Cmd+[, side-button macros, #193) are detected via CGEventSource idle
-        // timestamps between tap 1 and tap 2 with zero extra wakeups.
-        let eventMask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+    @objc private func recoverModifierTap() {
+        guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else { return }
+        if let tap = modifierEventTap {
+            if CFMachPortIsValid(tap) {
+                if CGEvent.tapIsEnabled(tap: tap) { return }
+                modifierDoubleTap = ModifierDoubleTap()
+                CGEvent.tapEnable(tap: tap, enable: true)
+                if CGEvent.tapIsEnabled(tap: tap) { return }
+            }
+            stopModifierTap()
+        }
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
-            eventsOfInterest: eventMask,
-            callback: { proxy, type, event, refcon in
+            eventsOfInterest: ModifierDoubleTap.eventMask,
+            callback: { _, type, event, refcon in
                 guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
                 let manager = Unmanaged<HotKeyManager>.fromOpaque(refcon).takeUnretainedValue()
-                return manager.handleModifierEvent(proxy: proxy, type: type, event: event)
+                manager.handleModifierEvent(type: type, event: event)
+                return Unmanaged.passUnretained(event)
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
-            log.error("HotKeyManager: Failed to create modifier event tap. Need accessibility permission.")
+        ), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
+            reportModifierTapFailure()
             return
         }
 
         modifierEventTap = tap
-        modifierRunLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        if let source = modifierRunLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        }
+        modifierRunLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        guard CGEvent.tapIsEnabled(tap: tap), hasModifierEvents() else {
+            stopModifierTap()
+            reportModifierTapFailure()
+            return
+        }
+        modifierTapUnavailable = false
     }
 
-    private static func hadInterveningInput(within elapsed: TimeInterval) -> Bool {
-        // Check whether any non-modifier key or mouse button was pressed strictly after tap 1.
-        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        for eventType in types {
-            if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: eventType) < elapsed {
-                return true
-            }
+    private func hasModifierEvents() -> Bool {
+        var count: UInt32 = 0
+        guard CGGetEventTapList(0, nil, &count) == .success else { return false }
+        var taps = Array(repeating: CGEventTapInformation(), count: Int(count))
+        guard CGGetEventTapList(count, &taps, &count) == .success else { return false }
+        return taps.contains {
+            $0.tappingProcess == getpid() && $0.tapPoint == .cgSessionEventTap && $0.options == .listenOnly
+                && $0.enabled && $0.eventsOfInterest == ModifierDoubleTap.eventMask
         }
-        return false
+    }
+
+    private func reportModifierTapFailure() {
+        guard !modifierTapUnavailable else { return }
+        modifierTapUnavailable = true
+        log.warn("Modifier shortcuts unavailable. Will retry on app switch or wake.")
     }
 
     private func stopModifierTap() {
-        if let tap = modifierEventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
         if let source = modifierRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
             modifierRunLoopSource = nil
@@ -565,124 +570,21 @@ final class HotKeyManager {
             CFMachPortInvalidate(tap)
             modifierEventTap = nil
         }
-        resetOptionTapState()
-        resetCommandTapState()
+        modifierDoubleTap = ModifierDoubleTap()
     }
 
-    private func handleModifierEvent(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleModifierEvent(type: CGEventType, event: CGEvent) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = modifierEventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-            return Unmanaged.passUnretained(event)
+            modifierDoubleTap = ModifierDoubleTap()
+            recoverModifierTap()
+            return
         }
+        guard !isHotKeyHandlingSuspended,
+              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval) else { return }
 
-        guard modifierTapEnabled else { return Unmanaged.passUnretained(event) }
-        guard !isHotKeyHandlingSuspended else { return Unmanaged.passUnretained(event) }
-        guard type == .flagsChanged else {
-            // Another key or mouse press while a modifier is held, or between taps, means a combo rather than a double-tap.
-            resetOptionTapState()
-            resetCommandTapState()
-            return Unmanaged.passUnretained(event)
+        DispatchQueue.main.async {
+            guard !self.isHotKeyHandlingSuspended else { return }
+            self.handleAppLaunchHotKey(reason: .deckModifierTap)
         }
-
-        let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
-        let flags = event.flags
-
-        // A tap counts only if no key of the same kind was down before and one is down now.
-        // When both left and right Cmd (or Option) are down, neither the second press nor release may count as a tap, or it would read as a double-tap.
-        let optionIsDown = flags.contains(.maskAlternate)
-        let optionPressedFromUp = optionIsDown && !optionKeyWasDown
-        let optionChordedWithOtherSide = optionIsDown && optionKeyWasDown
-        optionKeyWasDown = optionIsDown
-
-        let commandIsDown = flags.contains(.maskCommand)
-        let commandPressedFromUp = commandIsDown && !commandKeyWasDown
-        let commandChordedWithOtherSide = commandIsDown && commandKeyWasDown
-        commandKeyWasDown = commandIsDown
-
-        if optionDoubleTapEnabled {
-            let isOptionKey = keyCode == CGKeyCode(kVK_Option) || keyCode == CGKeyCode(kVK_RightOption)
-            if isOptionKey && optionChordedWithOtherSide {
-                resetOptionTapState()
-            } else if isOptionKey {
-                let otherModifiers = flags.intersection([.maskCommand, .maskControl, .maskShift])
-                if optionPressedFromUp, otherModifiers.isEmpty, !isInOptionCooldown {
-                    let now = Date()
-                    if let last = lastOptionTapTime {
-                        let elapsed = now.timeIntervalSince(last)
-                        if elapsed < modifierTapThreshold && !Self.hadInterveningInput(within: elapsed) {
-                            optionTapCount += 1
-                        } else {
-                            optionTapCount = 1
-                        }
-                    } else {
-                        optionTapCount = 1
-                    }
-                    lastOptionTapTime = now
-
-                    if optionTapCount >= modifierTapRequiredCount {
-                        resetOptionTapState()
-                        optionCooldownEnd = Date().addingTimeInterval(modifierTapCooldown)
-                        DispatchQueue.main.async {
-                            self.handleAppLaunchHotKey(reason: .deckModifierTap)
-                        }
-                    }
-                }
-            }
-        }
-
-        if commandDoubleTapEnabled {
-            let isCommandKey = keyCode == CGKeyCode(kVK_Command) || keyCode == CGKeyCode(kVK_RightCommand)
-            if isCommandKey && commandChordedWithOtherSide {
-                resetCommandTapState()
-            } else if isCommandKey {
-                let otherModifiers = flags.intersection([.maskAlternate, .maskControl, .maskShift])
-                if commandPressedFromUp, otherModifiers.isEmpty, !isInCommandCooldown {
-                    let now = Date()
-                    if let last = lastCommandTapTime {
-                        let elapsed = now.timeIntervalSince(last)
-                        if elapsed < modifierTapThreshold && !Self.hadInterveningInput(within: elapsed) {
-                            commandTapCount += 1
-                        } else {
-                            commandTapCount = 1
-                        }
-                    } else {
-                        commandTapCount = 1
-                    }
-                    lastCommandTapTime = now
-
-                    if commandTapCount >= modifierTapRequiredCount {
-                        resetCommandTapState()
-                        commandCooldownEnd = Date().addingTimeInterval(modifierTapCooldown)
-                        DispatchQueue.main.async {
-                            self.handleAppLaunchHotKey(reason: .deckModifierTap)
-                        }
-                    }
-                }
-            }
-        }
-
-        return Unmanaged.passUnretained(event)
-    }
-
-    private var isInOptionCooldown: Bool {
-        guard let end = optionCooldownEnd else { return false }
-        return Date() < end
-    }
-
-    private func resetOptionTapState() {
-        lastOptionTapTime = nil
-        optionTapCount = 0
-    }
-
-    private var isInCommandCooldown: Bool {
-        guard let end = commandCooldownEnd else { return false }
-        return Date() < end
-    }
-
-    private func resetCommandTapState() {
-        lastCommandTapTime = nil
-        commandTapCount = 0
     }
 }

@@ -32,16 +32,16 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     // Block panel opening during encryption/decryption
     private var isProcessingData = false
     
-    // Debounce rapid toggles to prevent state inconsistency
+    private enum PendingPresentation {
+        case toggle
+        case set(Bool)
+    }
+
     private var isAnimating = false
-    private var pendingToggle: Bool?
+    private var pendingPresentation: PendingPresentation?
     private var restoreFocusAfterDismiss = false
     private var restoreFocusForPaste = false
     private var pendingDismissRestoreCompletions: [() -> Void] = []
-
-    // Coalesce hotkey spamming: keep UX responsive under key-repeat / rapid presses.
-    private var lastToggleRequestAt: CFTimeInterval = 0
-    private let toggleThrottleInterval: CFTimeInterval = 0.22
 
     // Defer heavier cleanup until the panel stays closed for a short moment.
     private var deferredCleanupTask: Task<Void, Never>?
@@ -503,18 +503,16 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     func toggleWindow(_ completionHandler: (() -> Void)? = nil) {
         guard window != nil else { return }
 
-        // Throttle rapid hotkey repeats / spam. This avoids piling up show/hide work on the main thread,
-        // which otherwise manifests as jank + "flash" (show then immediately hide).
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - lastToggleRequestAt < toggleThrottleInterval {
+        if isAuthenticating || restoreFocusForPaste {
             completionHandler?()
             return
         }
-        lastToggleRequestAt = now
-
-        // Avoid toggling while a transition animation is running.
-        // (During animations the window can already be visible, so win.isVisible-based toggles feel "laggy".)
         if isAnimating {
+            switch pendingPresentation {
+            case nil: pendingPresentation = .toggle
+            case .toggle: pendingPresentation = nil
+            case .set: break
+            }
             completionHandler?()
             return
         }
@@ -536,27 +534,30 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
 
+    private func applyPendingPresentation() {
+        guard !isAnimating, let pending = pendingPresentation else { return }
+        pendingPresentation = nil
+        switch pending {
+        case .toggle:
+            toggleWindow()
+        case .set(let presented):
+            if presented != viewController.isPresented {
+                setPresented(presented, animated: true)
+            }
+        }
+    }
+
     func dismissPanelAndRestoreFocus(forPasteDelivery: Bool = false, _ completionHandler: (() -> Void)? = nil) {
         guard let win = window, isPanelVisible(win) else {
             completionHandler?()
             return
         }
-        // If we're still animating (usually opening), queue a real dismiss first.
-        // Focus restore must happen after the panel is actually hidden.
-        if isAnimating {
-            restoreFocusAfterDismiss = true
-            restoreFocusForPaste = restoreFocusForPaste || forPasteDelivery
-            pendingToggle = false
-            if let completionHandler {
-                pendingDismissRestoreCompletions.append(completionHandler)
-            }
-            return
+        restoreFocusAfterDismiss = true
+        restoreFocusForPaste = restoreFocusForPaste || forPasteDelivery
+        if let completionHandler {
+            pendingDismissRestoreCompletions.append(completionHandler)
         }
-        setPresented(false, animated: true) { [weak self] in
-            self?.restorePreviousAppFocus(forPasteDelivery: forPasteDelivery)
-            self?.flushPendingDismissRestoreCompletions()
-            completionHandler?()
-        }
+        setPresented(false, animated: true)
     }
     
     /// Closes the panel, or leaves it open if it is pinned, and goes back to the app that a paste is for.
@@ -623,7 +624,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         guard let win = window else { return }
         
         if isAnimating {
-            pendingToggle = presented
+            let target = presented && !restoreFocusForPaste
+            pendingPresentation = target == viewController.isPresented ? nil : .set(target)
             completionHandler?()
             return
         }
@@ -719,12 +721,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
                 completionHandler?()
                 
-                if let pending = self.pendingToggle {
-                    self.pendingToggle = nil
-                    if pending != self.viewController.isPresented {
-                        self.setPresented(pending, animated: true, nil)
-                    }
-                }
+                self.applyPendingPresentation()
             }
         }
     }
@@ -816,7 +813,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             self.scheduleDockSuppression(true, delay: self.dockHideDelay)
 
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.viewController.isPresented else { return }
 
                 // Mark panel active only once the panel is fully presented.
                 self.dataStore.setPanelActive(true)
@@ -839,12 +836,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
 
             completionHandler?()
 
-            if let pending = self.pendingToggle {
-                self.pendingToggle = nil
-                if pending != self.viewController.isPresented {
-                    self.setPresented(pending, animated: true, nil)
-                }
-            }
+            self.applyPendingPresentation()
         }
     }
 
