@@ -439,6 +439,16 @@ jobs:
               "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/fallback-$disabled.log"
             grep -qx MEMOPT_OK "$store/fallback-$disabled.log"
           done
+      - name: Check rapid panel shortcuts with Settings closed
+        run: |
+          store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
+          mkdir "$store/home" "$store/history"
+          ditto "$RUNNER_TEMP/Deck.app" "$store/Deck.app"
+          plutil -replace CFBundleIdentifier -string "local.deck.check-$(uuidgen)" "$store/Deck.app/Contents/Info.plist"
+          env HOME="$store/home" CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store/history" \
+            DECK_MEMOPT_PASTEBOARD="local.deck.check.$(uuidgen)" DECK_MEMOPT_SCENARIO=panel DECK_MEMOPT_RUN=shortcuts \
+            "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/shortcuts.log"
+          grep -qx MEMOPT_OK "$store/shortcuts.log"
       - name: Check every settings page and menu
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
