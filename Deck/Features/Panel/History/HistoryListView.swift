@@ -37,14 +37,6 @@ struct HistoryListView: View {
     @State var isQuickPasteModifierHeld = false
     @State var feedbackSurveyCard = FeedbackSurveyCardController.shared
     
-    /// Non-precise wheel devices (most mice) send deltas in line-based steps.
-    /// Map those steps to a reasonable pixel distance for a horizontal card list.
-    let wheelLineToPointMultiplier: CGFloat = 28
-
-    /// Trackpads / Magic Mouse send precise deltas already in points.
-    /// A slight boost feels more consistent with the card density.
-    let preciseScrollMultiplier: CGFloat = 1.15
-    
     // MARK: - Enhanced Vim Mode (dd delete)
     let vimDoubleKeyInterval: TimeInterval = 0.5  // Time window for dd command
     let bottomBarHeight: CGFloat = 50

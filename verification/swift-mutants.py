@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 TARGETS = [
     (
+        "Deck/Core/Panel/HistoryWheelDelta.swift",
+        "DeckTests/Unit/Panel/HistoryWheelDeltaTests.swift",
+    ),
+    (
         "Deck/Core/Panel/HistoryViewportPagingPolicy.swift",
         "DeckTests/Unit/Panel/HistoryViewportPagingTests.swift",
     ),
@@ -37,6 +41,12 @@ TARGETS = [
 # Explicit pre-fix historical-bug mutants: each reverts one fixed invariant back to the
 # pre-fix defect and MUST be killed (RED) by the unit/property test suites.
 HISTORICAL_BUG_MUTANTS = [
+    (
+        "Deck/Core/Panel/HistoryWheelDelta.swift",
+        "wheel-mixed-axis-cancellation",
+        "return horizontal ? -x : y",
+        "return abs(y) >= abs(x) * 0.8 ? x + y * 1.15 : -x",
+    ),
     (
         "Deck/Core/Panel/HistoryViewportPagingPolicy.swift",
         "bug1-fixed-page-size-24",
