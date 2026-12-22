@@ -367,6 +367,22 @@ class ConcurrencyAndAdoptionTests(unittest.TestCase):
         self.assertEqual(set(res["reused"]), {"app", "unit-tests"})
         self.assertEqual(res["run"], ["rust-tests", "dependency-review"])
 
+    def test_skipped_and_reused_jobs_do_not_require_metadata_lookups(self):
+        client = FakeClient([make_run(101, 10)], {
+            101: {"run": ["rust-tests"], "keys": {"app": "k-app", "rust-tests": "old"}},
+        }, {})
+        ctx = history.RunContext(
+            repo="yuzeguitarist/Deck", workflow_file="ci.yml", artifact_name="ci-plan",
+            event="pull_request", run_id=102, run_number=11,
+            head_repo="yuzeguitarist/Deck", head_ref="feat", pr_number=42, token="tok",
+        )
+        result = history.resolve_history(
+            ["app", "rust-tests"], {"app": "k-app", "rust-tests": "new"}, JOB_NAMES,
+            tree_id="tree2", ctx=ctx, client=client,
+        )
+        self.assertEqual(result["run"], ["app", "rust-tests"])
+        self.assertEqual(client.poll_count, 0)
+
     def test_post_upload_changes_cancellation_race_never_adopts_dead_run(self):
         # Run 1 uploaded ci-plan right before `Choose the checks` got cancelled in Post checkout.
         run1 = make_run(301, 30, status="in_progress", conclusion=None, pr=42)

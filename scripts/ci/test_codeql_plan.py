@@ -50,6 +50,7 @@ class CodeQLPlanTests(unittest.TestCase):
             self.assertEqual(codeql_plan.select_languages([path]).keys(), codeql_plan.LANGUAGES.keys(), path)
 
     def test_swift_changes_trigger_swift_only(self):
+        self.assertEqual(codeql_plan.select_languages(["DeckPluginRunner/main.swift"]).keys(), {"swift"})
         self.assertEqual(codeql_plan.select_languages(["Deck/App/AppDelegate.swift"]).keys(), {"swift"})
         self.assertEqual(codeql_plan.select_languages(["DeckSync/Sources/DeckSync/Vault/Vault.swift"]).keys(), {"swift"})
 

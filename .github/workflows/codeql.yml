@@ -116,7 +116,8 @@ jobs:
           languages: ${{ matrix.target.language }}
           build-mode: ${{ matrix.target.build-mode }}
       # Each Swift frontend invocation is traced separately. Bound the number of batches,
-      # but always compile every source from scratch for extraction.
+      # but always compile every source from scratch for extraction. The extractor's
+      # Clang cannot read Xcode's precompiled bridging header or explicit modules.
       - name: Build the app
         if: matrix.target.language == 'swift'
         env:
@@ -129,6 +130,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
             "OTHER_SWIFT_FLAGS=\$(inherited) -driver-batch-count 6" \
             COMPILATION_CACHE_ENABLE_CACHING=NO SWIFT_ENABLE_COMPILE_CACHE=NO \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO SWIFT_PRECOMPILE_BRIDGING_HEADER=NO \
             COMPILER_INDEX_STORE_ENABLE=NO SWIFT_EMIT_LOC_STRINGS=NO \
             DEBUG_INFORMATION_FORMAT= GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=NO \
@@ -138,8 +140,10 @@ jobs:
           category: /language:${{ matrix.target.language }}
           output: ${{ runner.temp }}/codeql-results
           upload: failure-only
-      - name: Leave out what was found in the code of other projects
-        run: python3 scripts/ci/codeql_results.py "$RUNNER_TEMP/codeql-results"
+      - name: Verify extraction and filter findings from third-party code
+        env:
+          LANGUAGE_ID: ${{ matrix.target.language }}
+        run: python3 scripts/ci/codeql_results.py "$RUNNER_TEMP/codeql-results" "$LANGUAGE_ID"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codeql-sarif-${{ matrix.target.language }}

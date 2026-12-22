@@ -156,11 +156,16 @@ JOB_BLOCK_RE = re.compile(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", re.M)
 JOB_NAME_RE = re.compile(r"^    name:\s*(.+?)\s*$", re.M)
 
 
-def matches(pattern, path):
-    """Whether the path is what the pattern stands for."""
+@lru_cache(maxsize=None)
+def path_pattern(pattern):
     folder, rest = ("(?:.+/)?", pattern[3:]) if pattern.startswith("**/") else ("", pattern)
     name = "[^/]*".join(map(re.escape, rest.split("*")))
-    return re.fullmatch(folder + name + (".+" if rest.endswith("/") else "(?:/.+)?"), path) is not None
+    return re.compile(folder + name + (".+" if rest.endswith("/") else "(?:/.+)?"))
+
+
+def matches(pattern, path):
+    """Whether the path is what the pattern stands for."""
+    return path_pattern(pattern).fullmatch(path) is not None
 
 
 def sparse(pattern):
@@ -175,7 +180,7 @@ def is_direct_input(check, path):
 
 @lru_cache(maxsize=None)
 def is_input(check, path):
-    return any(matches(pattern, path) for pattern in CHECKS[check] + MACHINERY)
+    return is_direct_input(check, path) or path in MACHINERY
 
 
 def select(paths):
@@ -259,7 +264,7 @@ def compute_check_keys(entries, workflow_text, *, mode="pr"):
         else:
             hasher.update("\0".join(patterns).encode())
             hasher.update(b"\0--files--\0")
-            matched = [entry for entry, path in path_entries if any(matches(pattern, path) for pattern in patterns)]
+            matched = [entry for entry, path in path_entries if is_direct_input(check, path)]
             hasher.update("\0".join(matched).encode())
         hasher.update(b"\0--workflow--\0")
         hasher.update(preamble.encode())
@@ -434,7 +439,7 @@ def refine_machinery_only(selected, paths, head_keys, base_ref, *, mode="pr"):
     return refined
 
 
-def choose(event, base, request, *, head_entries=None, head_workflow=None):
+def choose(event, base, request, *, head_keys=None):
     """The checks to run, each with the reason, and what they were chosen by."""
     if event == "schedule" and request == LONG_FUZZ:
         return dict.fromkeys(("swift-fuzz", "deckclip-fuzz"), "requested"), "The long fuzz run.", None
@@ -449,9 +454,8 @@ def choose(event, base, request, *, head_entries=None, head_workflow=None):
 
     paths = git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD").split("\0")[:-1]
     selected = select(paths)
-    if head_entries is not None and head_workflow is not None:
+    if head_keys is not None:
         mode = fuzz_mode(event, request)
-        head_keys = compute_check_keys(head_entries, head_workflow, mode=mode)
         selected = refine_machinery_only(selected, paths, head_keys, base_ref, mode=mode)
 
     reasons = {
@@ -491,7 +495,7 @@ def main():
     keys = compute_check_keys(entries, workflow_text, mode=mode)
     _, _, job_names = parse_workflow(workflow_text)
 
-    reasons, chosen_by, paths = choose(event, base, request, head_entries=entries, head_workflow=workflow_text)
+    reasons, chosen_by, paths = choose(event, base, request, head_keys=keys)
 
     scopes = scope_pr(reasons, keys, paths) if event == "pull_request" and paths else {}
     reused = {}

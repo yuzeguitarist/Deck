@@ -62,10 +62,7 @@ LANGUAGES = {
         "timeout": 20,
     },
     "swift": {
-        "inputs": [
-            "Config/", "Deck.xcodeproj/", "Deck/",
-            "DeckSync/Package.swift", "DeckSync/Sources/",
-        ],
+        "inputs": checks.APP,
         "runner": "macos-26",
         "build_mode": "manual",
         "timeout": 60,

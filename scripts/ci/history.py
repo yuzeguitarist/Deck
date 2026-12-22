@@ -628,16 +628,19 @@ def resolve_history(
         plan = plans.get(run_id)
         if not plan:
             continue
+        # Plans include keys for *all* checks, even skipped ones. Avoid API calls to
+        # validate an older PR and enumerate its jobs unless it ran a matching check.
+        matching = [
+            check for check in plan.get("run", [])
+            if check in remaining_for_reuse and plan["keys"].get(check) == keys[check]
+        ]
+        if not matching:
+            continue
         trusted = is_trusted_source(
             run, ctx, client, trusted_ci_blobs=trusted_ci_blobs, allow_pr_on_main=allow_pr_on_main,
         )
         adoptable = allow_inflight and is_adoptable_inflight(run, ctx)
         if not trusted and not adoptable:
-            continue
-
-        plan_keys = plan["keys"]
-        matching = [check for check in remaining_for_reuse if plan_keys.get(check) == keys[check]]
-        if not matching:
             continue
 
         try:
