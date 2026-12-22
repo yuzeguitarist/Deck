@@ -7,6 +7,28 @@ import os
 
 // A link stops while it writes, as when the history moves to another folder.
 extension CloudSyncCheck {
+    func removeWhileNearbyIsOff(_ phone: NearbyLink) async throws {
+        let service = CloudSyncService.shared
+        service.showCode()
+        try await eventually("a second pairing code") { service.pairingCode != nil }
+        guard let code = service.pairingCode else { return }
+        _ = try await phone.join(code)
+        try await eventually("the phone joins again") { service.nearbyDevices["phone"] != nil }
+
+        // Keep the replica open as in iCloud-only mode, without signing in to iCloud.
+        service.show(.off, devices: service.devices, isCloudOn: true)
+        service.setNearbyOn(false)
+        await service.settle()
+        try await expect(service.debugNearby == nil && service.isPaired, "the offline pairing is missing")
+        try await expect(await service.isPaired(with: "phone"), "the removal warning missed the offline pairing")
+        try await service.remove("phone")
+        try await expect(try !NearbyLink.hasPairing(in: DeviceSecrets.store), "the offline pairing was left on disk")
+        service.setNearbyOn(true)
+        await service.settle()
+        service.show(.off, devices: service.devices, isCloudOn: false)
+        try await expect(try await service.debugNearby?.isPaired == false, "the removed pairing came back")
+    }
+
     /// A link that is stopped while it writes into its replica records nothing of it as done: it removes nothing
     /// from the outbox, does not mark the history as read, and does not forget a tag that the person removed. The
     /// link after it does all of that.
