@@ -389,11 +389,21 @@ struct ReplicaTests {
         let digests = [Replica.digest(picture, invalid), Replica.digest(text, valid)]
         #expect(try await exchange.missing(digests) == Data([3]))
         let result = try await exchange.receive([(picture, invalid), (text, valid)], place: place, reporting: true)
-        #expect(result.changed && result.accepted == nil && result.stored.isEmpty)
+        #expect(result.changed && result.accepted == nil)
+        #expect(result.stored == [digests[1]])
         #expect(try await replica.document(picture) == nil)
         #expect(try await replica.document(text) == valid)
         #expect(try await exchange.missing(digests) == Data([1]))
-        #expect(try await exchange.receive([], place: place).accepted == nil)
+
+        var rename = Document()
+        rename.set(Clip.Field.title, to: Data("title".utf8), at: Stamp(time: 3, device: 2))
+        let next = Replica.Place(run: 1, last: 3, upTo: 3)
+        let later = try await exchange.receive([(text, rename)], place: next, reporting: true)
+        let saved = try #require(try await replica.document(text))
+        #expect(saved == valid.joined(with: rename))
+        #expect(later.stored == [Replica.digest(text, saved)])
+        #expect(later.accepted == nil)
+        #expect(try await exchange.receive([], place: next).accepted == nil)
         #expect(try await replica.seen("peer") == nil)
     }
 
@@ -527,6 +537,14 @@ struct ReplicaTests {
         #expect(try await lagging2.document(key) == nil)
         // Rejected digest was not cached as known, so an offer on the same connection still asks for it.
         #expect(try await exchange.missing([Replica.digest(key, doc)]) == Data([1]))
+
+        let text = DocumentKey(.clip, "on-time")
+        var valid = Document()
+        valid.set(Clip.Field.content, to: Clip.Content(kind: .text, type: "", text: "ok").encoded(), at: Stamp(time: 1, device: 2))
+        let later = try await exchange.receive([(text, valid)], place: place, now: laggingNow, reporting: true)
+        #expect(later.stored == [Replica.digest(text, valid)])
+        #expect(later.accepted == nil)
+        #expect(try await lagging2.seen("peer") == nil)
 
         // Reconnecting with a corrected clock applies the document and advances `seen.<peer>`.
         let exchange2 = Exchange(lagging2, with: "peer", over: connection, original: { _ in nil })
