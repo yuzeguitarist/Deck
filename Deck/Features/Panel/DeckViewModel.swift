@@ -661,7 +661,13 @@ final class DeckViewModel {
 
         let service = ClipboardService.shared
         let groups = service.groupsForPaste(items, asPlainText: asPlainText)
-        guard DeckUserDefaults.pasteDirectly, AccessibilityPermission.isGranted, groups.count > 1 else {
+        let permission = DeckUserDefaults.pasteDirectly ? PastePermission.current : nil
+        guard permission == .granted, groups.count > 1 else {
+            // With limited access we cannot send separate pastes, and a combined write would drop private formats.
+            if permission == .limited, items.contains(where: \.isUnsupported) {
+                NSSound.beep()
+                return
+            }
             guard service.write(items, asPlainText: asPlainText) else { return }
             let expectedChangeCount = service.pasteboard.changeCount
             markedItemIDs = []
@@ -694,7 +700,7 @@ final class DeckViewModel {
     func copySelection(around item: ClipboardItem) {
         let items = selection(around: item)
         guard items.count > 1 else { return copyItem(item) }
-        if ClipboardService.shared.write(items, skippingUnsupported: true) {
+        if ClipboardService.shared.write(items) {
             ClipboardService.shared.playLocalCopyFeedback()
         }
     }

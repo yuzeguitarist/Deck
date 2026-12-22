@@ -492,14 +492,8 @@ extension ClipboardService {
 
     /// Writes several items at once: their texts as one, a line break between them, and their files and images
     /// as files. As plain text, an image is its recognized text and non-image files become newline-joined paths.
-    func write(_ selection: [ClipboardItem], asPlainText: Bool = false, skippingUnsupported: Bool = false) -> Bool {
-        if selection.count == 1 { return paste(selection[0], asPlainText: asPlainText) }
-        // Copy can keep just the supported items. Paste must preserve the whole selection.
-        let items = selection.filter { !$0.isUnsupported }
-        guard skippingUnsupported || items.count == selection.count else {
-            NSSound.beep()
-            return false
-        }
+    func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
+        if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
         guard items.allSatisfy(\.isSearchTextComplete) else {
             log.error("Paste cancelled: the full text of an item could not be loaded")
             NSSound.beep()
@@ -509,7 +503,7 @@ extension ClipboardService {
         let text = NSMutableAttributedString()
         var files: [URL] = []
         var isRich = false
-        for item in items {
+        for item in items where !item.isUnsupported {
             let part: NSAttributedString
             if asPlainText, let recognized = item.ocrTextForImage {
                 part = NSAttributedString(string: recognized)
