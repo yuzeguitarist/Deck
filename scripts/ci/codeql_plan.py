@@ -63,7 +63,7 @@ LANGUAGES = {
     },
     "swift": {
         "inputs": checks.APP,
-        "runner": "macos-26",
+        "runner": "macos-26-intel",
         "build_mode": "manual",
         "timeout": 60,
     },
