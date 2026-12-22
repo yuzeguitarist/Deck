@@ -151,10 +151,10 @@ public struct CloudBlobs: Sendable {
         return try await store.dates(of: others.map { sealer.name(of: blob, part: $0) }).values.max()
     }
 
-    /// Deletes every part, also those that were saved and never counted.
-    func delete(_ blob: Replica.Blob, parts: Int) async throws {
-        guard Clip.Blob.partCounts.contains(parts) else { return }
-        try await store.delete((0..<parts).map { sealer.name(of: blob, part: $0) })
+    /// Deletes a bounded suffix, including parts that were saved and never counted.
+    func delete(_ blob: Replica.Blob, parts: Int, from first: Int = 0) async throws {
+        guard first >= 0, parts > first, Clip.Blob.partCounts.contains(parts - first) else { return }
+        try await store.delete((first..<parts).map { sealer.name(of: blob, part: $0) })
     }
 
     /// Of every copy, the first part that iCloud does not have, or has sealed with a suite that this device would not

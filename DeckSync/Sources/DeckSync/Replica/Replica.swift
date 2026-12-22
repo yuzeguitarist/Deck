@@ -621,6 +621,15 @@ public actor Replica {
         return BlobTask(blob: task.blob, action: task.action, parts: task.parts, done: count, size: task.size, round: task.round)
     }
 
+    /// Count a page only if the delete was neither restarted nor advanced while it was in flight.
+    func deletedSuffix(of task: BlobTask, remaining: Int) throws {
+        try Task.checkCancellation()
+        let (time, device) = Self.columns(of: task.blob.stamp)
+        try database.run(
+            "UPDATE sync_blobs SET parts = ? WHERE id = ? AND time = ? AND device = ? AND action = 2 AND parts = ? AND round = ?",
+            remaining, task.blob.id, time, device, task.parts, task.round)
+    }
+
     /// The clip may have changed while its data was under way. Then the data goes again.
     public func finish(_ task: BlobTask) throws {
         try Task.checkCancellation()
@@ -629,7 +638,8 @@ public actor Replica {
             let row = "id = ? AND time = ? AND device = ?"
             switch task.action {
             case .delete:
-                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 2", task.blob.id, time, device)
+                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 2 AND parts = ? AND round = ?",
+                                 task.blob.id, time, device, task.parts, task.round)
             case .upload:
                 if try blob(of: task.blob.id) == task.blob {
                     try database.run("UPDATE sync_blobs SET action = ? WHERE \(row) AND action = 1 AND round = ?", Self.sent, task.blob.id, time, device, task.round)
@@ -802,7 +812,12 @@ public actor Replica {
             (blob: Blob(id: $0.string(0), stamp: Self.stamp($0.int(1), $0.int(2))), parts: $0.int(3), size: $0.int(4), action: $0.int(5), done: $0.int(6))
         }
         for row in rows where !wanted.contains(row.blob) {
-            if row.action == Self.missing && row.done == 0 {
+            // A legacy layout can be unreadable even though the same copy is still current.
+            if row.parts > Clip.Blob.partCounts.upperBound,
+                try document(DocumentKey(.clip, row.blob.id))?.field(Document.content)?.stamp == row.blob.stamp
+            {
+                try queue(row.blob, .upload, parts: row.parts, size: row.size)
+            } else if row.action == Self.missing && row.done == 0 {
                 let (time, device) = Self.columns(of: row.blob.stamp)
                 try database.run("DELETE FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ? AND done = 0", row.blob.id, time, device, Self.missing)
             } else {
