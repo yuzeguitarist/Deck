@@ -89,6 +89,8 @@ class CodeQLPlanTests(unittest.TestCase):
             (".rs", "rust"),
         )
         for path in FILES:
+            if path.endswith(".swift") and path.startswith(("Deck/", "DeckPluginRunner/", "DeckSync/Sources/")):
+                self.assertTrue(codeql_plan.is_language_input("swift", path), path)
             for ext, lang in expectations:
                 if path.endswith(ext):
                     self.assertTrue(codeql_plan.is_language_input(lang, path), f"{path} not covered by CodeQL {lang}")
