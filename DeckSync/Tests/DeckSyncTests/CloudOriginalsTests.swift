@@ -38,6 +38,48 @@ struct CloudOriginalsTests {
         #expect(await place.store.suiteRequests == [192, 24])
     }
 
+    @Test func renamingAnUncheckedClipDoesNotSkipItsOriginal() async throws {
+        let place = try await Place()
+        await place.originals.setNetwork(.constrained)
+        for i in 0..<17 { try await place.copy(String(format: "clip-%02d", i), size: 12 * 1024) }
+        try await place.receive("clip-17")
+        await place.originals.check()
+        try #require(try await eventually { try await place.replica.state(CloudLink.StateKey.checkingBlobs) != nil })
+        await place.originals.stop()
+        try await place.replica.edit { try $0.rename(DocumentKey(.clip, "clip-17"), to: "Renamed") }
+        try #require(try await !place.replica.blobTasks().contains { $0.blob.id == "clip-17" })
+        await place.originals.setNetwork(.standard)
+        await place.originals.check()
+        try #require(try await eventually { try await place.replica.state(CloudLink.StateKey.checkedBlobs) != nil })
+        #expect(await place.store.suiteRequests == [192, 24])
+        #expect(try await place.replica.blobTasks().contains { $0.blob.id == "clip-17" })
+    }
+
+    @Test(arguments: [1, 18])
+    func aLateCopyInvalidatesAnInFlightPage(count: Int) async throws {
+        let place = try await Place()
+        await place.originals.setNetwork(.constrained)
+        for i in 0..<count { try await place.copy("clip-\(i)", size: 12 * 1024) }
+        // The pending request would write either the completion flag or a partial checkpoint.
+        await place.store.onNextSuites {
+            try await Task {
+                try await place.receive("before")
+                try await place.originals.invalidateCheck()
+                await place.originals.check()
+            }.value
+        }
+        await place.originals.check()
+        try #require(try await eventually {
+            let done = try await place.replica.state(CloudLink.StateKey.checkedBlobs)
+            return try await place.replica.state(CloudLink.StateKey.checkingBlobs) != nil || done != nil
+        })
+        await place.originals.stop()
+        await place.originals.setNetwork(.standard)
+        await place.originals.check()
+        try #require(try await eventually { try await place.replica.state(CloudLink.StateKey.checkedBlobs) != nil })
+        #expect(try await place.replica.blobTasks().contains { $0.blob.id == "before" })
+    }
+
     /// What the link was told.
     private actor Events {
         private(set) var all: [CloudOriginals.Event] = []
@@ -109,6 +151,16 @@ struct CloudOriginalsTests {
         func copy(_ id: String, size: Int, at date: Date = Date(), part: Int = 1024) async throws {
             let content = Clip.Content(kind: .image, type: "public.png", text: "", length: size, blob: .init(size: size, part: part))
             try await replica.edit(at: date) { try $0.write(Clip(id: id, content: content, used: date), copied: true) }
+        }
+
+        /// A nearby document has no upload task until the check finds its original missing.
+        func receive(_ id: String) async throws {
+            let sender = try Replica(path: ":memory:", device: 2)
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", length: 12288, blob: .init(size: 12288, part: 1024))
+            try await sender.edit { try $0.write(Clip(id: id, content: content, used: Date()), copied: true) }
+            let key = DocumentKey(.clip, id)
+            let document = try #require(try await sender.document(key))
+            try await replica.receive([(key, document)])
         }
 
         func blob(_ id: String) async throws -> Replica.Blob { try #require(try await replica.blob(of: id)) }

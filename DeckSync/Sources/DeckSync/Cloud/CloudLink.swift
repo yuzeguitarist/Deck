@@ -879,8 +879,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             guard !Task.isCancelled, (try? await replica.unsentNames(.later, limit: 1))?.isEmpty == false else { return }
             // That device may have no iCloud at all. Then the data of its clips is not there either.
             if (try? await replica.hasLateBlobs()) == true {
-                try? await replica.setState(StateKey.checkingBlobs, nil)
-                try? await replica.setState(StateKey.checkedBlobs, nil)
+                try? await originals.invalidateCheck()
             }
             try? await queueUnsent(.later)
             push()

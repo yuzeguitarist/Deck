@@ -393,6 +393,11 @@ actor CloudOriginals {
         return !refusals.holdsBack(size: task.size) && (policy != .constrained || task.size <= largeData)
     }
 
+    func invalidateCheck() async throws {
+        try await replica.setState(CloudLink.StateKey.checkingBlobs, nil)
+        try await replica.setState(CloudLink.StateKey.checkedBlobs, nil)
+    }
+
     private struct Checkpoint: Codable {
         var cursor: Int
         let end: Int
