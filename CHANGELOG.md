@@ -22,7 +22,6 @@ Entries from 1.4.7 on are written by `python3 scripts/release/notes.py changelog
 
 - **Shortcuts and scrolling** — Fixed missed double taps of Option or Command while another app was active, lost toggles during panel animations, and sudden reversals when scrolling diagonally through history (#289).
 - **Sync and pairing** — Fixed cases where pending changes could be skipped after an interruption. Showing a pairing code with nearby sync off no longer reconnects existing devices, and removing an offline device clears its saved pairing.
-- **Deck AI on iPhone** — The Mac respects local permissions, keeps the selected provider and model when the model list refreshes, and waits for attachments before sending the question.
 - **AI chat on Mac** — Code blocks grow as replies arrive. Command output appears when expanded and keeps its line breaks when you reopen a conversation.
 - **Diagnostic reports** — Removed private file paths and links from exported diagnostics and tightened what release builds write to logs.
 
