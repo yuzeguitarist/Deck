@@ -8,6 +8,7 @@ extension RemoteAICheck {
     static func delivery() async throws {
         settings()
         modelRefresh()
+        compatibleEndpoint()
         await webTrust()
         try await savedProvider()
         try await lateAttachments()
@@ -74,6 +75,39 @@ extension RemoteAICheck {
         store.select(AIModelChoice(provider: .gemini, model: ""), at: selected)
         store.remove(.gemini)
         expect(store.selection.provider == .claude && DeckUserDefaults.aiModelChangedAt > selected.timeIntervalSince1970, "changing providers did not count as a choice")
+    }
+
+    private static func compatibleEndpoint() {
+        guard MemOptIsolation.isActive else { return expect(false, "an isolated keychain is required") }
+        let phone = Phone()
+        let store = AIAccountStore.shared
+        let original = AIProviderConfiguration.fromUserDefaults()
+        defer {
+            // Cancel the scheduled refresh before yielding the main actor.
+            store.remove(.compatible)
+            original.persistToUserDefaults()
+            store.select(original.selectedChoice)
+        }
+
+        let first = "https://first.invalid/v1"
+        let initial = DeckUserDefaults.aiModelChangedAt
+        expect(store.saveKey("test", baseURL: first, for: .compatible), "could not add the first service")
+        expect(DeckUserDefaults.aiModelChangedAt == initial, "adding another service counted as a choice")
+        let shared = AIModelInfo(id: "shared", name: "Shared")
+        store.record([shared], for: .compatible)
+        let selected = Date().addingTimeInterval(-2)
+        store.select(AIModelChoice(provider: .compatible, model: shared.id), at: selected)
+        store.saveKey("test", baseURL: first, for: .compatible)
+        expect(DeckUserDefaults.aiModelChangedAt == selected.timeIntervalSince1970, "saving the same endpoint reset the choice")
+
+        let model = RelayModel(provider: AIProviderType.compatible.rawValue, model: shared.id, name: "", providerName: "")
+        let pending = phone.message(.settings(RelaySettings(model: model, effort: "")), sent: selected.addingTimeInterval(1))
+        store.saveKey("test", baseURL: "https://second.invalid/v1", for: .compatible)
+        store.record([AIModelInfo(id: "new", name: "New"), shared], for: .compatible)
+        expect(store.selection.model == "new", "the new service did not supply the default")
+        expect(DeckUserDefaults.aiModelChangedAt > pending.sent.timeIntervalSince1970, "changing the active endpoint did not count as a choice")
+        phone.service.receive(pending)
+        expect(store.selection.model == "new" && DeckUserDefaults.aiCompatibleModel.isEmpty, "a delayed setting restored the old service's choice")
     }
 
     private static func webTrust() async {
