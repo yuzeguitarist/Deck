@@ -716,19 +716,30 @@ public actor Replica {
             blob.id, time, device, Self.sent, Self.missing) { _ in true } ?? false
     }
 
-    func blobPage(after sequence: Int, through end: Int, limit: Int) throws -> (last: Int?, copies: [(blob: Blob, parts: Int)]) {
+    /// Check cancellation on the actor that commits the cursor and completion flag together.
+    func setBlobCheck(after id: String?, complete: Bool) throws {
+        try database.transaction {
+            try Task.checkCancellation()
+            try setState(CloudLink.StateKey.checkingBlobs, try id.map { try JSONEncoder().encode($0) })
+            try setState(CloudLink.StateKey.checkedBlobs, complete ? Data([1]) : nil)
+        }
+    }
+
+    /// Titles and tags change a clip's sequence but leave its place in the primary key unchanged.
+    func blobPage(after id: String?, limit: Int) throws -> (last: String?, copies: [(blob: Blob, parts: Int)]) {
+        let kind = Int(DocumentKey.Kind.clip.rawValue)
+        let lower = id == nil ? ">=" : ">"
         let page = try database.query(
-            "SELECT sequence, id, body FROM sync_documents WHERE kind = ? AND sequence > ? AND sequence <= ? ORDER BY sequence LIMIT ?",
-            Int(DocumentKey.Kind.clip.rawValue), sequence, end, limit
-        ) { row -> (Int, (Blob, Int)?) in
-            let key = DocumentKey(.clip, row.string(1))
-            let document = try decode(row.data(2))
-            guard let stamp = document.field(Document.content)?.stamp, let layout = Self.layout(key, document) else { return (row.int(0), nil) }
-            return (row.int(0), (Blob(id: key.id, stamp: stamp), layout.parts))
+            "SELECT id, body FROM sync_documents WHERE kind = ? AND id \(lower) ? ORDER BY id LIMIT ?", kind, id ?? "", limit
+        ) { row -> (String, (Blob, Int)?) in
+            let key = DocumentKey(.clip, row.string(0))
+            let document = try decode(row.data(1))
+            guard let stamp = document.field(Document.content)?.stamp, let layout = Self.layout(key, document) else { return (key.id, nil) }
+            return (key.id, (Blob(id: key.id, stamp: stamp), layout.parts))
         }
         var copies: [(Blob, Int)] = []
         var available = Clip.Blob.partCounts.upperBound
-        var last = sequence
+        var last = id
         for (next, copy) in page {
             if let copy {
                 guard copy.1 <= available else { return (last, copies) }
@@ -737,7 +748,12 @@ public actor Replica {
             }
             last = next
         }
-        return (page.count == limit && last < end ? last : nil, copies)
+        if page.count == limit, let last,
+            try database.first("SELECT 1 FROM sync_documents WHERE kind = ? AND id > ?", kind, last, row: { _ in true }) != nil
+        {
+            return (last, copies)
+        }
+        return (nil, copies)
     }
 
     /// All large data that belongs to a clip now.

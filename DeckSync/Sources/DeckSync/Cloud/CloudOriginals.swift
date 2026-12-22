@@ -82,6 +82,7 @@ actor CloudOriginals {
     private var moving: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
     private var checking: Task<Void, Never>?
+    private var resettingChecks = 0
     private var network: Network?
     private var recovered: ContinuousClock.Instant?
     private var lastBatch: ContinuousClock.Instant?
@@ -393,54 +394,42 @@ actor CloudOriginals {
         return !refusals.holdsBack(size: task.size) && (policy != .constrained || task.size <= largeData)
     }
 
+    /// A nearby clip may precede the saved cursor. Retire the old task before clearing its place.
     func invalidateCheck() async throws {
-        try await replica.setState(CloudLink.StateKey.checkingBlobs, nil)
-        try await replica.setState(CloudLink.StateKey.checkedBlobs, nil)
-    }
-
-    private struct Checkpoint: Codable {
-        var cursor: Int
-        let end: Int
+        checking?.cancel()
+        checking = nil
+        resettingChecks += 1
+        defer { resettingChecks -= 1 }
+        try await replica.setBlobCheck(after: nil, complete: false)
     }
 
     /// A replica that was made anew knows the clips of this device from iCloud and not which of their originals had
     /// not been sent.
     func check() {
-        guard checking == nil, network != .offline else { return }
-        let mine = generation
+        guard checking == nil, resettingChecks == 0, network != .offline else { return }
         checking = Task {
-            defer { if mine == generation { checking = nil } }
+            defer { if !Task.isCancelled { checking = nil } }
             do {
                 guard let sealer = await currentSealer(), try await replica.state(CloudLink.StateKey.checkedBlobs) == nil else { return }
-                guard mine == generation, network != .offline else { return }
-                let progress = CloudLink.StateKey.checkingBlobs
-                var scan: Checkpoint
-                if let saved = try await replica.state(progress) {
-                    scan = try JSONDecoder().decode(Checkpoint.self, from: saved)
-                } else {
-                    scan = Checkpoint(cursor: 0, end: try await replica.lastSequence())
-                }
+                // A checkpoint from the old sequence scan has no stable position. Restart it once.
+                let saved = try await replica.state(CloudLink.StateKey.checkingBlobs)
+                var cursor = saved.flatMap { try? JSONDecoder().decode(String.self, from: $0) }
                 // Each page fits one metadata request. Resume on the next pull when the path's budget runs out.
                 for _ in 0..<max(1, budget.originals) {
-                    guard mine == generation, network != .offline else { return }
-                    let page = try await replica.blobPage(after: scan.cursor, through: scan.end, limit: min(documentLimit, 200))
+                    guard !Task.isCancelled, network != .offline else { return }
+                    let page = try await replica.blobPage(after: cursor, limit: min(documentLimit, 200))
                     let missing = try await blobs(sealer).missing(page.copies)
-                    guard mine == generation, network != .offline else { return }
+                    guard !Task.isCancelled, network != .offline else { return }
                     if !missing.isEmpty {
                         try await replica.sendAgain(missing)
                         await report(.wantsToMove)
                     }
-                    guard mine == generation else { return }
-                    guard let next = page.last else {
-                        try await replica.setState(progress, nil)
-                        try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
-                        return
-                    }
-                    scan.cursor = next
+                    cursor = page.last
+                    if cursor == nil { break }
                 }
-                try await replica.setState(progress, JSONEncoder().encode(scan))
+                try await replica.setBlobCheck(after: cursor, complete: cursor == nil)
             } catch {
-                guard mine == generation else { return }
+                guard !Task.isCancelled else { return }
                 await report(.failed(error, hasNoRoom: refusals.hasNoRoom))
             }
         }
