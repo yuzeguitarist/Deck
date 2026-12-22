@@ -78,6 +78,29 @@ struct PairingCodeTests {
 /// Devices that join over connections in memory.
 @Suite(.timeLimit(.minutes(2)))
 struct PairingTests {
+    @Test func showingCodeWhileDisabledDoesNotReconnectExistingPeers() async throws {
+        let room = Room()
+        let key = VaultKey()
+        let old = try Device("old", 1, in: room, ways: [.network], paired: key)
+        let phone = try Device("phone", 2, in: room, model: .phone, ways: [.network], paired: key)
+        let guest = try Device("guest", 3, in: room, ways: [.network])
+        try await old.link.start()
+        try await old.copy(["one"])
+        try await phone.link.start()
+        let code = try await phone.link.makeOffer()
+        #expect(await room.calls.isEmpty)
+        await phone.link.cancelOffer()
+        #expect(await room.calls.isEmpty)
+        try await guest.link.start()
+        let second = try await phone.link.makeOffer()
+        #expect(code != second)
+        #expect(try await guest.link.join(second) == "phone")
+        try #require(try await eventually { await phone.log.joined == ["guest"] })
+        try await phone.link.start()
+        #expect(try await eventually { try await phone.texts == ["one"] })
+        for device in [old, phone, guest] { await device.link.stop() }
+    }
+
     @Test(arguments: [NearbyWay.network, .bluetooth]) func aDeviceJoinsAndSyncs(way: NearbyWay) async throws {
         let room = Room()
         let mac = try Device("mac", 1, in: room, ways: [way])
