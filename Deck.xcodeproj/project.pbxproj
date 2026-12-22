@@ -668,7 +668,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Deck",
 				);
-				MARKETING_VERSION = 1.4.8;
+				MARKETING_VERSION = 1.4.9;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-u,_sqlite3_vec_init",
@@ -730,7 +730,7 @@
 					"$(inherited)",
 					"$(PROJECT_DIR)/Deck",
 				);
-				MARKETING_VERSION = 1.4.8;
+				MARKETING_VERSION = 1.4.9;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-u,_sqlite3_vec_init",

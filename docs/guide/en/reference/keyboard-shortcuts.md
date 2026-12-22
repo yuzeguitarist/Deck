@@ -3,7 +3,7 @@ title: Keyboard shortcuts
 description: Every default keyboard shortcut in Deck, and where to change it.
 ---
 
-Shortcuts marked with an asterisk (*) need Accessibility permission. See [Installation](../get-started/installation.md).
+Shortcuts marked with an asterisk (*) need Accessibility permission. The name of this setting depends on your macOS version. See [Installation](../get-started/installation.md).
 
 ## Global shortcuts
 

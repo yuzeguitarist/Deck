@@ -3,7 +3,7 @@ title: 键盘快捷键
 description: Deck 的所有默认键盘快捷键，以及在哪里修改。
 ---
 
-标有星号（*）的快捷键需要辅助功能权限，详见 [安装](../get-started/installation.md)。
+标有星号（*）的快捷键需要辅助功能权限。不同版本的 macOS 中，这项设置的名称有所不同，详见 [安装](../get-started/installation.md)。
 
 ## 全局快捷键
 
