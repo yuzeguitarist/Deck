@@ -9,6 +9,82 @@ import Testing
 /// What `CloudLink` does with originals, on the real replica, with the zones of parts in memory.
 @Suite(.timeLimit(.minutes(1)))
 struct CloudOriginalsTests {
+    @Test(arguments: [false, true])
+    func unreadableLiveUploadsNeverBecomeDeletes(reset: Bool) async throws {
+        let data = Data(repeating: 1, count: 201 * 1024)
+        let place = try await Place(holds: ["other": data])
+        try await place.copy("other", size: data.count, part: data.count)
+        try await place.copy("old", size: data.count, part: 1024)
+        let key = DocumentKey(.clip, "old")
+        let document = try #require(try await place.replica.document(key))
+        let stamp = try #require(document.field(Clip.Field.content)?.stamp)
+        let blob = Replica.Blob(id: key.id, stamp: stamp)
+        _ = try await place.replica.read { database in
+            try database.run(
+                "INSERT INTO sync_blobs(id, time, device, action, parts, size, done) VALUES(?, ?, ?, 1, 201, ?, 2)",
+                key.id, Int(stamp.time), Int(stamp.device), data.count)
+        }
+        let cloud = CloudBlobs(store: place.store, sealer: place.sealer)
+        for index in 0..<2 { try await cloud.upload(data.prefix(1024), part: index, of: blob, parts: 201) }
+        if reset { try await place.replica.forgetCloud() }
+        await place.originals.moveAll()
+        #expect(await place.store.deletionRequests.isEmpty)
+        #expect(await place.store.names.contains(place.sealer.name(of: blob, part: 1)))
+        let pending = try await place.replica.blobTasks()
+        #expect(pending == [.init(blob: blob, action: .upload, parts: 201, done: reset ? 0 : 2, size: data.count, round: reset ? 1 : 0)])
+        #expect(try await place.download("other") == data)
+    }
+
+    @Test(arguments: [201, 401])
+    func legacyDeletesResumeOnePagePerMove(parts: Int) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "DeckSyncTests \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "replica.sqlite").path
+        let sealer = Sealer(key: VaultKey())
+        let store = MemoryBlobStore()
+        do {
+            let database = try Database(path: path)
+            try Replica.createTables(database)
+            // A buried upload used to keep its upload count even when it became a delete.
+            try database.run(
+                """
+                INSERT INTO sync_blobs(id, time, device, action, parts, size, done) VALUES
+                    ('impossible', 4, 1, 2, 9223372036854775807, 2000000000, 0),
+                    ('too-small', 3, 1, 2, 201, 204800, 0),
+                    ('old', 2, 1, 2, ?, ?, ?),
+                    ('other', 1, 1, 2, 1, 1, 0)
+                """, parts, parts * 1024, parts == 201 ? 0 : parts)
+        }
+        let blob = Replica.Blob(id: "old", stamp: Stamp(time: 2, device: 1))
+        let names = (0..<parts).map { sealer.name(of: blob, part: $0) }
+        let file = folder.appending(path: "part")
+        try Data([1]).write(to: file)
+        for name in names { try await store.save(name, file: file, suite: sealer.suite) }
+
+        func move() async throws -> [Replica.BlobTask] {
+            let replica = try Replica(path: path, device: 1)
+            let originals = CloudOriginals(
+                replica: replica, original: { _ in nil }, partials: Partials(folder: folder),
+                stores: { _ in store }, sealer: { sealer }, verified: { true }, oldKeys: { [] })
+            await originals.setNetwork(.standard)
+            await originals.moveAll()
+            return try await replica.blobTasks()
+        }
+        let pending = try await move()
+        #expect(pending.map(\.blob) == [blob])
+        #expect(pending.map(\.parts) == [parts - 200])
+        #expect(await store.deletionRequests == [200, 1])
+        #expect(await store.names == Set(names.dropLast(200)))
+        if parts == 401 {
+            #expect(try await move().map(\.parts) == [1])
+            #expect(await store.deletionRequests == [200, 1, 200])
+            #expect(await store.names == [names[0]])
+        }
+        #expect(try await move().isEmpty)
+        #expect(await store.names.isEmpty)
+    }
+
     @Test func rebuildingChecksOriginalsInBoundedPages() async throws {
         let place = try await Place()
         for i in 0..<90 { try await place.copy("clip-\(i)", size: 12 * 1024) }

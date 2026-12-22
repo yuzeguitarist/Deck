@@ -401,6 +401,17 @@ struct BlobTests {
         #expect(try await replica.blob(of: "2") != nil)
     }
 
+    @Test func aLateDeleteCannotFinishANewerRound() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        try await replica.edit { try $0.write(Self.picture(at: 1), copied: true) }
+        try await replica.edit { try $0.delete(Self.key) }
+        let old = try #require(try await replica.blobTasks().first)
+        try await replica.forgetCloud()
+        let current = try #require(try await replica.blobTasks().first)
+        try await replica.finish(old)
+        #expect(try await replica.blobTasks() == [current])
+    }
+
     @Test func staleOutOfBudgetTasksAreSkipped() async throws {
         let store = MemoryBlobStore()
         let cloud = CloudBlobs(store: store, sealer: Sealer(key: VaultKey()))
