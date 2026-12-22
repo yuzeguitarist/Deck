@@ -92,7 +92,19 @@ extension DeckUserDefaults {
     /// What the AI may do without asking, in the chat window and in deckclip.
     static var aiPermissionMode: AIPermissionMode {
         get { storage.string(forKey: PrefKey.aiPermissionMode.rawValue).flatMap(AIPermissionMode.init(rawValue:)) ?? .auto }
-        set { storage.set(newValue.rawValue, forKey: PrefKey.aiPermissionMode.rawValue) }
+        set { setAIPermissionMode(newValue, at: Date()) }
+    }
+
+    /// The two choices change independently and can arrive out of order after a launch.
+    @UserDefault(key: PrefKey.aiPermissionChangedAt.rawValue, defaultValue: 0.0)
+    static var aiPermissionChangedAt: TimeInterval
+
+    @UserDefault(key: PrefKey.aiModelChangedAt.rawValue, defaultValue: 0.0)
+    static var aiModelChangedAt: TimeInterval
+
+    static func setAIPermissionMode(_ mode: AIPermissionMode, at date: Date) {
+        aiPermissionChangedAt = date.timeIntervalSince1970
+        storage.set(mode.rawValue, forKey: PrefKey.aiPermissionMode.rawValue)
     }
 
     static var aiChatShortcut: KeyboardShortcut {

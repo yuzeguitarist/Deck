@@ -25,6 +25,7 @@ final class RemoteAITurn {
     /// The device that asked.
     let device: String
     private let service: RemoteAIService
+    private let attachmentDeadline: ContinuousClock.Instant
     /// The chat the question names.
     private var namedChat: String?
     private var title: String?
@@ -42,7 +43,8 @@ final class RemoteAITurn {
     /// The question in the last report.
     private var reported: String?
 
-    init(_ request: String, device: String, service: RemoteAIService) {
+    init(_ request: String, device: String, sent: Date, service: RemoteAIService) {
+        attachmentDeadline = .now + .seconds(max(0, RelayLedger.patience + min(0, sent.timeIntervalSinceNow)))
         self.request = request
         self.device = device
         self.service = service
@@ -130,7 +132,7 @@ final class RemoteAITurn {
 
     private func begin(_ question: RelayQuestion) async throws -> AsyncThrowingStream<AIStreamEvent, Error> {
         guard service.mayReadHistory else { throw Problem(errorDescription: RemoteAIService.lockedProblem) }
-        let attachments = try await Self.attachments(question.clips)
+        let attachments = try await attachments(question.clips)
         guard !attachments.isEmpty || !question.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw Problem(errorDescription: NSLocalizedString("请输入消息。", comment: "DeckClip chat error: invalid prompt"))
         }
@@ -149,6 +151,8 @@ final class RemoteAITurn {
             asksEveryTime: true,
             tools: Self.tools, instructions: Self.instructions)
         try Task.checkCancellation()
+        guard service.mayReadHistory else { throw Problem(errorDescription: RemoteAIService.lockedProblem) }
+        guard attachments.isEmpty || .now < attachmentDeadline else { throw Self.missingClip }
         // Nothing may come between this and the call, because a new message ends the answer before it.
         if let conversation, AIService.shared.isAnswering(conversation.id) {
             throw Problem(errorDescription: NSLocalizedString("Mac 正在此对话中生成回复。请等待完成，然后重试。", comment: "AI on iPhone: the chat is being answered on the Mac"))
@@ -169,14 +173,28 @@ final class RemoteAITurn {
         Problem(errorDescription: NSLocalizedString("找不到此对话。", comment: "DeckClip: no such chat"))
     }
 
+    private static var missingClip: Problem {
+        Problem(errorDescription: NSLocalizedString("Mac 上没有所附的剪贴板记录。请等待 iCloud 同步完成，然后重试。", comment: "AI on iPhone: the Mac does not have an attached clip"))
+    }
+
     /// The clips a question is about. Both devices know them by the same id, and their content comes from this Mac.
-    private static func attachments(_ clips: [String]) async throws -> [AIMessageAttachment] {
+    private func attachments(_ clips: [String]) async throws -> [AIMessageAttachment] {
         var attachments: [AIMessageAttachment] = []
         for id in clips {
-            guard let item = await DeckDataStore.shared.fetchItem(uniqueId: id) else {
-                throw Problem(errorDescription: NSLocalizedString("Mac 上没有所附的剪贴板记录。请等待 iCloud 同步完成，然后重试。", comment: "AI on iPhone: the Mac does not have an attached clip"))
+            // Messages can overtake their clips. All attachments share the question's original deadline.
+            var delay = Duration.milliseconds(100)
+            while true {
+                try Task.checkCancellation()
+                guard service.mayReadHistory else { throw Problem(errorDescription: RemoteAIService.lockedProblem) }
+                guard .now < attachmentDeadline else { throw Self.missingClip }
+                if let item = await DeckDataStore.shared.fetchItem(uniqueId: id) {
+                    attachments.append(try await AIMessageAttachment.clip(item))
+                    break
+                }
+                guard id.utf8.count == 64, id.allSatisfy(\.isHexDigit) else { throw Self.missingClip }
+                try await Task.sleep(until: min(.now + delay, attachmentDeadline), clock: .continuous)
+                delay = min(delay * 2, .seconds(2))
             }
-            attachments.append(try await AIMessageAttachment.clip(item))
         }
         return attachments
     }
@@ -205,7 +223,10 @@ final class RemoteAITurn {
             }
             return choice(provider, model.model)
         }
-        if let conversation, store.isUsable(conversation.provider), !conversation.model.isEmpty {
+        if let conversation {
+            guard store.isUsable(conversation.provider) else {
+                throw Problem(errorDescription: NSLocalizedString("Mac 上无法使用所选模型。请选择其他模型。", comment: "AI on iPhone: the Mac does not have this model any more"))
+            }
             return choice(conversation.provider, RemoteAIDesk.currentModel(conversation.model, for: conversation.provider))
         }
         guard store.isUsable(store.selection.provider) else {

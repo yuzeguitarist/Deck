@@ -36,7 +36,7 @@ struct AISettingsView: View {
                     SettingsPickerRow(
                         title: NSLocalizedString("操作权限", comment: "AI settings: what the AI may do without asking"),
                         subtitle: permissionMode.explanation,
-                        selection: $permissionMode,
+                        selection: Binding(get: { permissionMode }, set: { DeckUserDefaults.aiPermissionMode = $0 }),
                         items: AIPermissionMode.allCases.map { SettingsMenuOption($0, $0.title, subtitle: $0.explanation) },
                         showDivider: false
                     )

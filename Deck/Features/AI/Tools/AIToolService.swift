@@ -56,8 +56,8 @@ final class AIToolService: @unchecked Sendable {
         let callID: String
     }
 
-    /// Trust state of each chat since launch.
-    var webTrust: [UUID: AIWebTrust] = [:]
+    /// Chats where a tool has read private data since launch.
+    var privateChats: Set<UUID> = []
     /// Feedback given with a denial, scoped by conversation id and model call id.
     var refusals: [RefusalKey: String] = [:]
 
@@ -69,7 +69,7 @@ final class AIToolService: @unchecked Sendable {
 
     func forgetChat(_ conversationID: UUID) {
         stateLock.withLock {
-            webTrust.removeValue(forKey: conversationID)
+            privateChats.remove(conversationID)
             toolsAllowedInChat.removeValue(forKey: conversationID)
             refusals = refusals.filter { $0.key.conversationID != conversationID }
         }
@@ -91,7 +91,7 @@ final class AIToolService: @unchecked Sendable {
 
     func execute(_ toolCall: AIToolCall) async -> AIToolExecutionResult {
         let result = await run(toolCall)
-        await note(result)
+        note(result)
         let refusalKey = RefusalKey(conversationID: currentExecutionContext?.conversationID, callID: toolCall.id)
         let reason = stateLock.withLock { refusals.removeValue(forKey: refusalKey) }
         guard let reason, var fields = result.toolCall.result?.objectValue, fields["denied"] == .bool(true) else { return result }

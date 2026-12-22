@@ -62,6 +62,11 @@ final class RemoteAIService {
         get { DeckUserDefaults.remoteAIEnabled }
         set {
             guard newValue != isOn else { return }
+            if newValue {
+                let now = Date().timeIntervalSince1970
+                DeckUserDefaults.aiPermissionChangedAt = now
+                DeckUserDefaults.aiModelChangedAt = now
+            }
             DeckUserDefaults.remoteAIEnabled = newValue
             guard let connection else { return }
             if newValue {
@@ -133,7 +138,9 @@ final class RemoteAIService {
             notice(said, from: message.from)
             return
         case .settings(let settings):
-            apply(settings)
+            guard isOn, isRecent, mayReadHistory, message.sent >= earliest,
+                  message.sent.timeIntervalSinceNow <= RelayLedger.patience else { return }
+            apply(settings, sent: message.sent)
             return
         case .report, .desk: return
         }
@@ -141,14 +148,17 @@ final class RemoteAIService {
     }
 
     /// Like a change in the Mac's own settings. Only paired devices can seal a message to this Mac.
-    private func apply(_ settings: RelaySettings) {
-        if let mode = settings.mode, let permissions = AIPermissionMode(rawValue: mode.rawValue) {
-            DeckUserDefaults.aiPermissionMode = permissions
+    private func apply(_ settings: RelaySettings, sent: Date) {
+        if sent.timeIntervalSince1970 > DeckUserDefaults.aiPermissionChangedAt,
+           let mode = settings.mode, let permissions = AIPermissionMode(rawValue: mode.rawValue) {
+            DeckUserDefaults.setAIPermissionMode(permissions, at: sent)
         }
-        guard let model = settings.model, let effort = settings.effort, let provider = AIProviderType(rawValue: model.provider) else { return }
+        guard sent.timeIntervalSince1970 > DeckUserDefaults.aiModelChangedAt,
+              let model = settings.model, let effort = settings.effort, let provider = AIProviderType(rawValue: model.provider) else { return }
         let store = AIAccountStore.shared
-        guard let info = store.models(for: provider).first(where: { $0.id == model.model }), effort.isEmpty || info.efforts.contains(effort) else { return }
-        store.select(AIModelChoice(provider: provider, model: model.model, effort: effort))
+        guard store.isUsable(provider), let info = store.models(for: provider).first(where: { $0.id == model.model }),
+              effort.isEmpty || info.efforts.contains(effort) else { return }
+        store.select(AIModelChoice(provider: provider, model: model.model, effort: effort), at: sent)
     }
 
     private func take(_ question: RelayQuestion, from message: RelayMessage) {
@@ -159,7 +169,7 @@ final class RemoteAIService {
             reply(RelayReport(request: message.id, state: .refused), to: message.from)
         case .start:
             requests?.origins[message.id] = RemoteRequests.Origin(device: message.from)
-            let turn = RemoteAITurn(message.id, device: message.from, service: self)
+            let turn = RemoteAITurn(message.id, device: message.from, sent: sent, service: self)
             turns[message.id] = turn
             if requests?.save() == true {
                 turn.start(question)

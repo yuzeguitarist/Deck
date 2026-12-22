@@ -67,11 +67,11 @@ extension RemoteAICheck {
         }
         context.history = [.user(text: own)]
         await tools.withExecutionContext(context) {
-            await tools.note(tools.succeeded(call, ["text": .string(other)]))
+            tools.note(tools.succeeded(call, ["text": .string(other)]))
             expect(await tools.asks(beforeOpening: other), "a live private tool result authorized its own link")
             let search = AIToolCall(tool: "web_search", parameters: [:])
             let found = "https://example.com/result"
-            await tools.note(tools.succeeded(search, ["results": .array([.object(["url": .string(found)])])]))
+            tools.note(tools.succeeded(search, ["results": .array([.object(["url": .string(found)])])]))
             expect(await tools.asks(beforeOpening: found), "a search result authorized a link after private content")
         }
     }

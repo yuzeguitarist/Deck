@@ -129,17 +129,20 @@ final class AIAccountStore: ObservableObject {
     // MARK: - Choosing a model
 
     /// Makes `choice` the model of new messages. An empty model follows the account's newest one.
-    func select(_ choice: AIModelChoice) {
+    func select(_ choice: AIModelChoice, at date: Date = Date()) {
         var configuration = AIProviderConfiguration.fromUserDefaults()
         configuration.providerType = choice.provider
         configuration.setModel(choice.model, for: choice.provider)
         configuration.setEffort(choice.effort, for: choice.provider)
         configuration.persistToUserDefaults()
-        updateSelection()
+        updateSelection(at: date)
     }
 
-    private func updateSelection() {
+    private func updateSelection(at date: Date? = nil) {
         let stored = AIProviderConfiguration.fromUserDefaults().selectedChoice
+        if stored != selection || date != nil {
+            DeckUserDefaults.aiModelChangedAt = (date ?? Date()).timeIntervalSince1970
+        }
         if stored != selection { selection = stored }
     }
 
