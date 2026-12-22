@@ -135,6 +135,13 @@ class PullRequestScopeTests(unittest.TestCase):
         self.assertNotEqual(keys["storage-and-settings"], other["storage-and-settings"])
         self.assertEqual(self.plan(chat, history)[2], keys)
 
+    def test_card_consumers_include_cloud_source_icons_and_pasteboard_drag(self):
+        for name in ("HorizontalHistoryCardView+Layout.swift", "ClipItemNativeDragHelper.swift"):
+            jobs, scopes, _ = self.plan("Deck/Features/Panel/Cards/" + name)
+            self.assertLessEqual({"app", "storage-and-settings", "chat-and-sync"}, jobs)
+            self.assertEqual(scopes["chat-and-sync"], ["cloud-sync"])
+            self.assertEqual(scopes["storage-and-settings"], ["history-strip", "panel", "pasteboard-fallback"])
+
     def test_shared_unknown_and_machinery_changes_keep_integration_coverage(self):
         for path in ("Deck/Features/AI/Chat/Composer/AIChatAttachment.swift", "Deck/Core/Storage/New.swift",
                      "Deck/UI/Settings/SettingsMenuModel.swift", "Deck/Features/AI/Settings/AIModelChoiceRow.swift",

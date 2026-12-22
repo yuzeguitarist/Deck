@@ -294,9 +294,9 @@ SCENARIOS = {
 
 APP_SCENARIOS = {
     "Deck/Features/Panel/History/": {"history-strip", "panel"},
-    "Deck/Features/Panel/Cards/": {"history-strip", "panel"},
+    # Cloud sync renders a restored source icon and the pasteboard check uses the native drag helper.
+    "Deck/Features/Panel/Cards/": {"history-strip", "panel", "cloud-sync", "pasteboard-fallback"},
     "Deck/Core/Panel/HistoryWheelDelta.swift": {"history-strip", "panel"},
-    "Deck/Core/Panel/CardImageOwnershipCore.swift": {"history-strip", "panel"},
     "Deck/Features/AI/Chat/Transcript/": {"ai-chat"},
     "Deck/Features/AI/Chat/History/": {"ai-chat"},
     "Deck/Features/Settings/Pages/": {"settings"},
