@@ -918,6 +918,11 @@ public actor CloudLink: CKSyncEngineDelegate {
             isCurrent: { self.engine === engine }, state: state)
     }
 
+    /// Keep a replayable copy whenever Replica.merge would skip the document.
+    private static func canMerge(_ key: DocumentKey, _ document: Document, now: Date) -> Bool {
+        Replica.isAcceptable(document, now: now) && Clip.Content.hasValidLayout(key, document)
+    }
+
     private static func absorb(
         _ records: [CKRecord], deleted: [CKRecord.ID], in zoneID: CKRecordZone.ID, replica: Replica, sealer: Sealer,
         logger: Logger, now: Date = Date(), isolation: isolated (any Actor)? = #isolation, isCurrent: () -> Bool,
@@ -944,8 +949,8 @@ public actor CloudLink: CKSyncEngineDelegate {
                 continue
             }
             let (key, document) = opened
-            guard Replica.isAcceptable(document, now: now) else {
-                logger.error("A record with a far-future timestamp was parked")
+            guard canMerge(key, document, now: now) else {
+                logger.error("A record with a far-future timestamp or unsupported layout was parked")
                 guard isCurrent() else { return }
                 try await replica.park(name, body: body, base: record.systemFields)
                 continue
@@ -970,7 +975,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         for item in items {
             guard !Task.isCancelled, isCurrent() else { return }
             guard let (key, document) = try? SealedDocument.open(item.body, as: item.name, with: sealer),
-                Replica.isAcceptable(document, now: now)
+                canMerge(key, document, now: now)
             else { continue }
             guard !Task.isCancelled, isCurrent() else { return }
             try await replica.merge([.init(name: item.name, key: key, document: document, base: item.base)], now: now)

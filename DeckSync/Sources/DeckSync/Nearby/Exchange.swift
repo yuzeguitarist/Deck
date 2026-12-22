@@ -279,7 +279,8 @@ actor Exchange {
             }
         }
         var stored: [UInt64] = []
-        if reporting, !hasRejectedDocuments {
+        // A gap blocks the checkpoint. Each receipt names just one committed version.
+        if reporting {
             for change in result.changes.suffix(LiveCopies.limit) where change.key.kind == .clip {
                 guard let clip = Clip(id: change.key.id, change.after), clip.content.blob == nil else { continue }
                 stored.append(Replica.digest(change.key, change.after))
