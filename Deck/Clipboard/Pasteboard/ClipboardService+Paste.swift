@@ -494,6 +494,11 @@ extension ClipboardService {
     /// as files. As plain text, an image is its recognized text and non-image files become newline-joined paths.
     func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
         if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
+        // A private format can only be restored on its own. Never commit a partial selection.
+        guard !items.contains(where: \.isUnsupported) else {
+            NSSound.beep()
+            return false
+        }
         guard items.allSatisfy(\.isSearchTextComplete) else {
             log.error("Paste cancelled: the full text of an item could not be loaded")
             NSSound.beep()
@@ -503,7 +508,7 @@ extension ClipboardService {
         let text = NSMutableAttributedString()
         var files: [URL] = []
         var isRich = false
-        for item in items where !item.isUnsupported {
+        for item in items {
             let part: NSAttributedString
             if asPlainText, let recognized = item.ocrTextForImage {
                 part = NSAttributedString(string: recognized)

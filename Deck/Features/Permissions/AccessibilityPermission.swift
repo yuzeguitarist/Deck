@@ -32,7 +32,7 @@ enum AccessibilityPermission {
     }
 
     static var limitedDetail: String {
-        NSLocalizedString("点按 Deck 旁的 ⓘ 查看权限，或按 ⌘V 手动粘贴。", comment: "Accessibility guide: review existing access or paste manually")
+        NSLocalizedString("点按“−”移除 Deck，再点按“＋”添加并选取“覆盖系统保护”，或按 ⌘V 手动粘贴。", comment: "Accessibility guide: change limited access or paste manually")
     }
 
     /// What to do to get it, as a sentence.

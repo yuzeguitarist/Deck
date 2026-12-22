@@ -68190,49 +68190,49 @@
         }
       }
     },
-    "点按 Deck 旁的 ⓘ 查看权限，或按 ⌘V 手动粘贴。" : {
-      "comment" : "Accessibility guide: review existing access or paste manually",
+    "点按“−”移除 Deck，再点按“＋”添加并选取“覆盖系统保护”，或按 ⌘V 手动粘贴。" : {
+      "comment" : "Accessibility guide: change limited access or paste manually",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prüfen Sie den Zugriff über ⓘ neben Deck oder fügen Sie mit ⌘V ein."
+            "value" : "Deck mit − und + erneut hinzufügen und „Schutzfunktionen des Systems umgehen“ wählen oder mit ⌘V einfügen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Click ⓘ next to Deck to review access, or press ⌘V to paste manually."
+            "value" : "Re-add Deck (− then +) and choose “Override System Protections”, or paste manually with ⌘V."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cliquez sur ⓘ à côté de Deck pour vérifier les accès ou collez avec ⌘V."
+            "value" : "Ajoutez à nouveau Deck (− puis +) et choisissez « Ignorer les protections système », ou collez avec ⌘V."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deck の横の ⓘ で権限を確認するか、⌘V で手動でペーストします。"
+            "value" : "Deck を再追加（−、＋）し、「システム保護を上書き」を選ぶか、⌘V で手動でペーストします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deck 옆의 ⓘ를 클릭해 권한을 확인하거나 ⌘V로 직접 붙여넣으세요."
+            "value" : "Deck을 다시 추가(−, +)하고 ‘시스템 보호 기능 오버라이드’를 선택하거나 ⌘V로 직접 붙여넣으세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "点按 Deck 旁的 ⓘ 查看权限，或按 ⌘V 手动粘贴。"
+            "value" : "点按“−”移除 Deck，再点按“＋”添加并选取“覆盖系统保护”，或按 ⌘V 手动粘贴。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按一下 Deck 旁的 ⓘ 查看權限，或按 ⌘V 手動貼上。"
+            "value" : "按一下「−」移除 Deck，再按一下「＋」加入並選擇「覆蓋系統防護」，或按 ⌘V 手動貼上。"
           }
         }
       }

@@ -56,6 +56,21 @@ extension PasteQueueCheck {
             "Multi-file plain-text write did not match single-file normalized path format"
         )
 
+        // A manual paste must not silently drop private formats from a mixed selection.
+        let privateType = NSPasteboard.PasteboardType("app.deckclip.test.private")
+        let payload = Data([1, 2, 3])
+        plainPB.clearContents()
+        plainPB.setData(payload, forType: privateType)
+        let service = ClipboardService.shared
+        let privateItem = service.makeUnsupportedItem(pasteboard: plainPB, sourceApp: nil, fallbackTypes: [])
+        let mixed = [makeTextItem("Text"), privateItem]
+        let beforeMixed = plainPB.changeCount
+        expect(!service.write(mixed), "Mixed paste silently omitted a private format")
+        expect(plainPB.changeCount == beforeMixed, "Rejected mixed paste replaced the clipboard")
+        let groups = service.groupsForPaste(mixed, asPlainText: false)
+        expect(groups.count == 2 && groups.allSatisfy { service.write($0) }, "Separate paste groups failed")
+        expect(plainPB.data(forType: privateType) == payload, "Single-item paste lost the private format")
+
         // 9d. Deferred staging preserves temporary clips when delivery aborts (single + Paste All).
         let tempTextSingle = "Temp single abort \(UUID().uuidString)"
         let tempSingle = ClipboardItem(
