@@ -50,6 +50,8 @@ actor MemoryBlobStore: BlobStore {
     private(set) var saves = 0
     private(set) var requests: [Int] = []
     private(set) var fetches = 0
+    private(set) var suiteRequests: [Int] = []
+    private(set) var deletionRequests: [Int] = []
     private(set) var dateRequests: [[String]] = []
 
     var names: Set<String> { Set(parts.keys) }
@@ -103,10 +105,12 @@ actor MemoryBlobStore: BlobStore {
     }
 
     func delete(_ names: [String]) {
+        deletionRequests.append(names.count)
         for name in names { parts[name] = nil }
     }
 
     func suites(of names: [String]) async throws -> [String: SuiteID?] {
+        suiteRequests.append(names.count)
         let action = nextSuites
         nextSuites = nil
         try await action?()

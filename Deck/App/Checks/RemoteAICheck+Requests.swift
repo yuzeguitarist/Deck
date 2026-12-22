@@ -8,6 +8,12 @@ extension RemoteAICheck {
     /// Without the switch nothing runs, and a question that was refused does not run later either.
     static func switchedOff() async throws {
         let phone = Phone(isOn: false)
+        let mode = DeckUserDefaults.aiPermissionMode
+        let selection = AIAccountStore.shared.selection
+        let other = RelayModel(provider: "claude", model: "sonnet", name: "", providerName: "")
+        phone.post(.settings(RelaySettings(mode: .ask, model: other, effort: "")))
+        expect(DeckUserDefaults.aiPermissionMode == mode, "a disabled Mac changed its permissions")
+        expect(AIAccountStore.shared.selection == selection, "a disabled Mac changed its model")
         let asked = model.requests
         let question = phone.message(.ask(RelayQuestion(text: "Hello")))
         phone.service.receive(question)

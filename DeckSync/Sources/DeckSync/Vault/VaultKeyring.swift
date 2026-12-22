@@ -45,6 +45,12 @@ public struct VaultKeyring: Sendable {
         try ownKeys().first { $0.id == id } ?? shared.keys().first { $0.id == id }
     }
 
+    /// For migrating a former keyboard zone. Does not reactivate the key or extend its lifetime.
+    public func previousSealer(for id: VaultKey.ID) throws -> Sealer? {
+        let previous = try key(id) ?? formerKeys().first { $0.id == id }
+        return previous.map { Sealer(key: $0) }
+    }
+
     func sharedKeys() throws -> [VaultKey] { try shared.keys() }
 
     /// For this device alone.

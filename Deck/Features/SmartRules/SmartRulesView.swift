@@ -166,7 +166,7 @@ struct SmartRulesView: View {
 
             for url in urls {
                 guard url.startAccessingSecurityScopedResource() else {
-                    log.error("Failed to access file: \(url)")
+                    log.error("Smart Rule import could not access the file")
                     continue
                 }
                 defer { url.stopAccessingSecurityScopedResource() }
@@ -176,7 +176,7 @@ struct SmartRulesView: View {
                     allRules.append(contentsOf: rules)
                     fileNames.append(url.lastPathComponent)
                 } catch {
-                    log.error("Import failed for \(url.lastPathComponent): \(error)")
+                    log.error("Smart Rule import failed", code: (error as NSError).code)
                 }
             }
 
@@ -186,7 +186,7 @@ struct SmartRulesView: View {
             }
 
         case .failure(let error):
-            log.error("File picker error: \(error)")
+            log.error("Smart Rule file picker failed", code: (error as NSError).code)
         }
     }
 }

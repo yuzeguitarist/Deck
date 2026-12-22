@@ -433,6 +433,59 @@ struct VaultTests {
         #expect(try await mac.replica.documents(.clip).map(\.0.id) == ["clip 1"])
     }
 
+    @Test func anOldZoneWaitsForARejectedLayout() async throws {
+        let world = try World(devices: 1)
+        let mac = world.members[0]
+        try await mac.check(world.now)
+        let first = try #require(mac.key)
+        try await mac.vault.ask(for: .pairedOnly)
+        try await mac.check(world.now)
+        let second = try #require(mac.key)
+        let old = try #require(world.cloud.zone(first.id))
+        let sealer = Sealer(key: first)
+        let cursor = "vault.read.\(first.id)"
+        _ = try await mac.vault.tidy(now: world.now)
+        let before = try #require(try await mac.replica.state(cursor))
+
+        func save(_ id: String, part: Int) throws {
+            let key = DocumentKey(.clip, id)
+            let name = sealer.name(of: key)
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", blob: .init(size: 201 * 1024, part: part))
+            var document = Document()
+            document.set(Clip.Field.content, to: content.encoded(), at: Stamp(time: 1, device: 2))
+            _ = old.save(name, try SealedDocument.seal(key, document, as: name, with: sealer), base: old.records[name]?.tag)
+            world.cloud.putBlob(id, first.id)
+        }
+        func send(_ id: String) async throws {
+            // The check of originals finds the new zone lacks this copy.
+            let blob = try #require(try await mac.replica.blob(of: id))
+            try await mac.replica.sendAgain([(blob, 0)])
+            try await mac.send(world.now, limit: 100)
+        }
+
+        try save("good", part: 2048)
+        try save("later", part: 1024)
+        _ = try await mac.vault.tidy(now: world.now)
+        #expect(try await mac.replica.documents(.clip).map(\.0.id) == ["good"])
+        #expect(try await mac.replica.state(cursor) == before)
+
+        // Even when every accepted record has been saved, the rejected one is still in the old zone.
+        world.now += 2 * Vault.silence
+        try await mac.check(world.now)
+        try await send("good")
+        #expect(try await !mac.vault.tidy(now: world.now))
+        #expect(try await mac.replica.state(cursor) == before)
+        #expect(world.cloud.counts?.old == [first.id] && world.cloud.keysWithZones == [first.id, second.id])
+
+        try save("later", part: 2048)
+        #expect(try await !mac.vault.tidy(now: world.now))
+        #expect(try await mac.replica.state(cursor) == Data(String(old.lastTag).utf8))
+        try await send("later")
+        #expect(try await mac.vault.tidy(now: world.now))
+        #expect(world.cloud.zone(second.id)?.records.count == 2)
+        #expect(world.cloud.keysWithZones == [second.id] && world.cloud.blobs[second.id] == ["good", "later"])
+    }
+
     @Test func aRecordThatDidNotComeIsCounted() throws {
         let key = VaultKey()
         let sealer = Sealer(key: key)
@@ -478,6 +531,19 @@ struct VaultTests {
     }
 
     /// The old key is still enough for a device that was away to be recognized.
+    @Test func keyboardMigrationCanResumeAfterKeyRotation() throws {
+        let own = SecretBox()
+        let shared = Chain(.init())
+        let old = VaultKey()
+        let keys = VaultKeyring(shared: shared, own: own)
+        try keys.keep(old)
+        try keys.leaveBehind(except: [])
+        let reopened = VaultKeyring(shared: shared, own: own)
+        #expect(try reopened.previousSealer(for: old.id)?.key.id == old.id)
+        #expect(try reopened.previousSealer(for: VaultKey().id) == nil)
+        #expect(try reopened.key(old.id) == nil)
+    }
+
     @Test func aRetiredKeyIsRememberedForAWhile() async throws {
         let world = try World(devices: 1)
         try await world.settle()

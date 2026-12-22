@@ -82,6 +82,7 @@ actor CloudOriginals {
     private var moving: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
     private var checking: Task<Void, Never>?
+    private var resettingChecks = 0
     private var network: Network?
     private var recovered: ContinuousClock.Instant?
     private var lastBatch: ContinuousClock.Instant?
@@ -248,9 +249,10 @@ actor CloudOriginals {
                     waitForRefused()
                 }
             }
+            var pagedDelete: Replica.Blob?
             while wants, !Task.isCancelled {
                 wants = false
-                while let tasks = await nextTasks(), let first = tasks.first {
+                while let tasks = await nextTasks(after: pagedDelete), let first = tasks.first {
                     let path = policy
                     let interval = budget.interval
                     if let lastBatch, interval > .zero {
@@ -264,7 +266,7 @@ actor CloudOriginals {
                     do {
                         if tasks.count > 1, await sendTogether(tasks, blobs, path) { continue }
                         guard path == policy, !Task.isCancelled else { continue }
-                        guard try await step(first, blobs, path) else { continue }
+                        guard try await step(first, blobs, path, pagedDelete: &pagedDelete) else { continue }
                         guard !Task.isCancelled else { return }
                         refusals.accept(first.blob.id)
                         await report(.progress(hasNoRoom: refusals.hasNoRoom))
@@ -361,7 +363,7 @@ actor CloudOriginals {
         }
     }
 
-    private func nextTasks() async -> [Replica.BlobTask]? {
+    private func nextTasks(after pagedDelete: Replica.Blob?) async -> [Replica.BlobTask]? {
         guard !Task.isCancelled, policy != .offline, !refusals.holdsAll() else { return nil }
         var limit = refusals.count + 16
         while let tasks = try? await replica.blobTasks(limit: limit) {
@@ -370,6 +372,8 @@ actor CloudOriginals {
             var selected: [Replica.BlobTask] = []
             var budget = limits.bytes
             for task in tasks where mayMove(task) {
+                // One page of legacy deletes per move. Other work can still pass it.
+                if task.action == .delete, let pagedDelete, task.blob == pagedDelete || task.parts > Clip.Blob.partCounts.upperBound { continue }
                 guard !batchRejected, !refusals.repeatedlyRefused(task.blob.id), task.action == .upload,
                     task.parts == 1, task.done == 0, task.size > 0, task.size <= budget
                 else {
@@ -390,36 +394,67 @@ actor CloudOriginals {
     private func mayMove(_ task: Replica.BlobTask) -> Bool {
         guard !refusals.holdsBack(task.blob.id) else { return false }
         guard task.action == .upload else { return true }
+        // A live copy from an older Deck can have a layout this version no longer reads.
+        guard task.parts <= Clip.Blob.partCounts.upperBound else { return false }
         return !refusals.holdsBack(size: task.size) && (policy != .constrained || task.size <= largeData)
+    }
+
+    /// A nearby clip may precede the saved cursor. Retire the old task before clearing its place.
+    func invalidateCheck() async throws {
+        checking?.cancel()
+        checking = nil
+        resettingChecks += 1
+        defer { resettingChecks -= 1 }
+        try await replica.setBlobCheck(after: nil, complete: false)
     }
 
     /// A replica that was made anew knows the clips of this device from iCloud and not which of their originals had
     /// not been sent.
     func check() {
-        guard checking == nil, network != .offline else { return }
-        let mine = generation
+        guard checking == nil, resettingChecks == 0, network != .offline else { return }
         checking = Task {
-            defer { if mine == generation { checking = nil } }
+            defer { if !Task.isCancelled { checking = nil } }
             do {
                 guard let sealer = await currentSealer(), try await replica.state(CloudLink.StateKey.checkedBlobs) == nil else { return }
-                guard mine == generation, network != .offline else { return }
-                let missing = try await blobs(sealer).missing(replica.blobs().map { ($0.blob, $0.layout.parts) })
-                guard mine == generation else { return }
-                try await replica.sendAgain(missing)
-                guard mine == generation else { return }
-                try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
-                if mine == generation, !missing.isEmpty { await report(.wantsToMove) }
+                // A checkpoint from the old sequence scan has no stable position. Restart it once.
+                let saved = try await replica.state(CloudLink.StateKey.checkingBlobs)
+                var cursor = saved.flatMap { try? JSONDecoder().decode(String.self, from: $0) }
+                // Each page fits one metadata request. Resume on the next pull when the path's budget runs out.
+                for _ in 0..<max(1, budget.originals) {
+                    guard !Task.isCancelled, network != .offline else { return }
+                    let page = try await replica.blobPage(after: cursor, limit: min(documentLimit, 200))
+                    let missing = try await blobs(sealer).missing(page.copies)
+                    guard !Task.isCancelled, network != .offline else { return }
+                    if !missing.isEmpty {
+                        try await replica.sendAgain(missing)
+                        await report(.wantsToMove)
+                    }
+                    cursor = page.last
+                    if cursor == nil { break }
+                }
+                try await replica.setBlobCheck(after: cursor, complete: cursor == nil)
             } catch {
-                guard mine == generation else { return }
+                guard !Task.isCancelled else { return }
                 await report(.failed(error, hasNoRoom: refusals.hasNoRoom))
             }
         }
     }
 
-    /// Deletes all parts of a copy, or sends the next parts of an upload and counts them.
-    private func step(_ task: Replica.BlobTask, _ blobs: CloudBlobs, _ path: Network) async throws -> Bool {
+    /// Deletes or sends the next parts of a copy.
+    private func step(_ task: Replica.BlobTask, _ blobs: CloudBlobs, _ path: Network, pagedDelete: inout Replica.Blob?) async throws -> Bool {
         guard task.action == .upload else {
-            try await blobs.delete(task.blob, parts: task.parts)
+            if (1...CloudBlobs.sizeLimit).contains(task.size) {
+                let limit = Clip.Blob.partCounts.upperBound
+                if task.parts > limit, task.parts <= (task.size - 1) / Clip.Blob.partSizes.lowerBound + 1 {
+                    // Older versions queued more than one request. Keep the remaining prefix resumable.
+                    pagedDelete = task.blob
+                    let remaining = task.parts - limit
+                    try await blobs.delete(task.blob, parts: task.parts, from: remaining)
+                    try await replica.deletedSuffix(of: task, remaining: remaining)
+                    return true
+                }
+                try await blobs.delete(task.blob, parts: task.parts)
+            }
             try await replica.finish(task)
             return true
         }

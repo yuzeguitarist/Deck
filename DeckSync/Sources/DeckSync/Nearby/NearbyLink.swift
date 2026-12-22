@@ -92,6 +92,7 @@ public actor NearbyLink: RelayChannel {
     private let secrets: any SecretStore
     private let original: @Sendable (String) async throws -> Original?
     private let partials: Partials
+    private let receiveKeyboard: (@Sendable (String, Data) async -> Bool)?
     private let receive: @Sendable (Event) async -> Void
     private let profile: CryptoProfile
     private let isLowPower: @Sendable () -> Bool
@@ -102,7 +103,9 @@ public actor NearbyLink: RelayChannel {
     private var ways: Set<NearbyWay>
     private var finders: [NearbyWay: any NearbyFinder] = [:]
     private var revision = 0
-    private var isRunning = false
+    private enum Activity { case stopped, pairing, syncing }
+    private var activity = Activity.stopped
+    private var isRunning: Bool { activity != .stopped }
     private var isResting = false
     private var drain: Task<Void, Never>?
     private var refreshes = 0
@@ -141,10 +144,12 @@ public actor NearbyLink: RelayChannel {
     ///     read a slice at a time.
     ///   - partials: The folder in which downloads grow: see `blob(_:progress:)`. Nil for one in the temporary folder.
     ///   - wake: A known device rang, even if the same channel is still open.
+    ///   - receiveKeyboard: Return true once the payload from this peer is durably stored. Without a handler, the event is delivered without a receipt.
     public init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
         original: @escaping @Sendable (String) async throws -> Original? = { _ in nil }, partials: URL? = nil,
-        wake: @escaping @Sendable () async -> Void = {}, receive: @escaping @Sendable (Event) async -> Void
+        wake: @escaping @Sendable () async -> Void = {},
+        receiveKeyboard: (@Sendable (String, Data) async -> Bool)? = nil, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.init(
             replica: replica, device: device, model: model, ways: ways, secrets: secrets, original: original, partials: partials, profile: .standard,
@@ -156,14 +161,15 @@ public actor NearbyLink: RelayChannel {
                         await link?.serve($0, as: $1, met: $2)
                     } report: { [weak link] in await link?.report($0) }
                 }
-            }, receive: receive)
+            }, receiveKeyboard: receiveKeyboard, receive: receive)
     }
 
     init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
         original: @escaping @Sendable (String) async throws -> Original?, partials: URL? = nil, profile: CryptoProfile,
         isLowPower: @escaping @Sendable () -> Bool = { false },
-        makeFinder: @escaping @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder, receive: @escaping @Sendable (Event) async -> Void
+        makeFinder: @escaping @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder,
+        receiveKeyboard: (@Sendable (String, Data) async -> Bool)? = nil, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.replica = replica
         self.device = device
@@ -175,16 +181,26 @@ public actor NearbyLink: RelayChannel {
         self.profile = profile
         self.isLowPower = isLowPower
         self.makeFinder = makeFinder
+        self.receiveKeyboard = receiveKeyboard
         self.receive = receive
     }
 
     // MARK: Starting and stopping
 
+    /// Starts a temporary link for codes alone. Existing devices can sync only after start().
+    public func startForPairing() async throws {
+        guard !isRunning else { return }
+        try load()
+        activity = .pairing
+        if isResting { await setResting(false) }
+        await replan()
+    }
+
     /// Finds the other devices and stays connected to them. Call it when the app starts or comes to the
     /// front. It may be called again, also after `rest`.
     public func start() async throws {
         try load()
-        isRunning = true
+        activity = .syncing
         endDrain()
         if isResting { await setResting(false) }
         await replan()
@@ -197,7 +213,7 @@ public actor NearbyLink: RelayChannel {
     /// Returns when everything that was under way is done, after a few seconds at most.
     public func rest() async throws {
         try load()
-        isRunning = true
+        activity = .syncing
         // The last connection to finish wakes us. Do not poll a quiet radio.
         if !connections.isEmpty, drain == nil {
             drain = Task { try? await Task.sleep(for: .seconds(5)) }
@@ -249,7 +265,7 @@ public actor NearbyLink: RelayChannel {
     }
 
     public func stop() async {
-        isRunning = false
+        activity = .stopped
         endDrain()
         withdrawOffer()
         fail(PairingError.notFound)
@@ -376,7 +392,8 @@ public actor NearbyLink: RelayChannel {
     }
 
     private var keys: [VaultKey] {
-        ([pairedKey, vault.current].compactMap { $0 } + vault.former).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        guard activity != .pairing else { return [] }
+        return ([pairedKey, vault.current].compactMap { $0 } + vault.former).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private enum SecretName { static let pairedKey = "paired-key", identity = "identity" }
@@ -699,8 +716,13 @@ public actor NearbyLink: RelayChannel {
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
         case .keyboard(let number, let payload):
-            await receive(.keyboard(from: id, payload))
-            if model != .mac { try? await connection.post(.received(number: number)) }
+            guard let receiveKeyboard else {
+                await receive(.keyboard(from: id, payload))
+                return
+            }
+            if model != .mac, await receiveKeyboard(id, payload) {
+                try await connection.post(.received(number: number))
+            }
         case .received(let number): await connection.wasReceived(number)
         case .askForBlob(let number, let blob, let range): await exchange.give(blob, number: number, range: range)
         case .blob(let number, let part): await exchange.receive(part, of: number)

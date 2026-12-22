@@ -103,6 +103,8 @@ enum PrefKey: String {
     case aiAPIKeyHints
     case aiChatShortcut
     case aiPermissionMode
+    case aiPermissionChangedAt
+    case aiModelChangedAt
     case aiMemoryEnabled
     case aiSessionContextEnabled
     // Double Modifier Hotkey

@@ -4,8 +4,7 @@ import Foundation
 
 /// Which web addresses an AI may open without asking. Opening one sends it to whoever runs the site, and
 /// something the AI read can have told it to put a password into it. So once it has seen something
-/// private, an address has to have been there before, exactly as it is: the person wrote it, a search
-/// found it, or it stood in what was read.
+/// private, only the addresses the person supplied in their prompt may be opened without asking.
 nonisolated struct AIWebTrust: Equatable, Sendable {
     /// Whether the model has read clipboard items, files or other private content.
     private(set) var hasSeenPrivate = false
@@ -27,9 +26,8 @@ nonisolated struct AIWebTrust: Equatable, Sendable {
         if text.count > Self.longMessage {
             hasSeenPrivate = true
         } else {
-            recordAuthorText(text)
+            trustAuthorPrompt(text)
         }
-        learn(from: text)
     }
 
     /// Records a user-authored prompt (such as a Smart Rule instruction) regardless of length,
@@ -51,7 +49,7 @@ nonisolated struct AIWebTrust: Equatable, Sendable {
     }
 
     /// Remembers the addresses in a text.
-    mutating func learn(from text: String) {
+    private mutating func learn(from text: String) {
         // Matching bare host names is slow, so long texts are only searched for complete URLs.
         let isShort = text.utf8.count <= Self.shortText
         guard text.utf8.contains(UInt8(ascii: ".")), isShort || text.range(of: "://", options: .literal) != nil else { return }
@@ -65,18 +63,6 @@ nonisolated struct AIWebTrust: Equatable, Sendable {
                 known.insert(Self.normalized(found))
             }
             if let bracket = found.firstIndex(where: { ")]".contains($0) }) { known.insert(Self.normalized(String(found[..<bracket]))) }
-        }
-    }
-
-    mutating func formUnion(_ other: AIWebTrust) {
-        hasSeenPrivate = hasSeenPrivate || other.hasSeenPrivate
-        known.formUnion(other.known)
-        userTokens.formUnion(other.userTokens)
-        for message in other.userMessages where !userMessages.contains(message) {
-            if userMessages.count >= Self.maxUserMessages {
-                userMessages.removeFirst()
-            }
-            userMessages.append(message)
         }
     }
 

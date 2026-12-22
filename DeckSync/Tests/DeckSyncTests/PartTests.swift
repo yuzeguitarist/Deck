@@ -22,7 +22,7 @@ struct PartTests {
         }
         // A part size that this Deck does not read has no parts, and no size makes the count overflow.
         #expect(Clip.Blob(size: 100, part: 0).parts == 0 && Clip.Blob(size: 100, part: 1).parts == 0)
-        #expect(Clip.Blob(size: .max, part: 1024).parts == .max / 1024 + 1)
+        #expect(Clip.Blob(size: .max, part: 1024).parts == 0)
     }
 
     /// With the header, the nonce and the tag of the cipher, every full part has the same length, so only the
