@@ -20,25 +20,17 @@ If you downloaded the app, move **Deck** to the **Applications** folder, then op
 
 The first time Deck starts, a welcome window helps you set it up: open at login, the shortcut, how long to keep items, the permission to paste, and importing the history of other clipboard apps. Deck has no Dock icon. It lives in the menu bar.
 
-## Grant Accessibility permission
+## Set up direct paste
 
-Deck needs Accessibility permission to paste into other apps. Without it, Deck can still copy an item to the clipboard, but you paste it yourself with **⌘V**.
+Deck sends a keyboard shortcut to paste into other apps. You can skip this permission and press **⌘V** yourself after choosing an item.
 
-> [!NOTE]
-> macOS 27 calls this permission **Device Control and Data Access**. Earlier versions call it **Accessibility**.
+Click **Open System Settings** in the welcome window or **Open Settings** under **Settings › General › Permissions**. Deck opens the corresponding list in **System Settings › Privacy & Security**.
 
-1. Click **Open System Settings** in the welcome window, or **Open Settings** under **Permissions** in **Settings › General**. The list opens in System Settings, with a small Deck window beside it.
-2. Drag **Deck** from the small window into the list. If Deck is already in the list, turn it on.
+- On **macOS 27.3 or later**, click **+** below **System & App Protection Override** and select **Deck** from **Recently Requested** or **Applications**. If Deck is listed, click **ⓘ** beside it to review access. Access to selected apps may not allow simulated keystrokes. You can still paste manually.
+- On **macOS 27.0–27.2**, drag **Deck** from the small window into **Device Control and Data Access** or click **+** to add it. If Deck is listed, turn it on.
+- On **macOS 26 or earlier**, follow the same steps in **Accessibility**.
 
-You can also open **System Settings › Privacy & Security › Accessibility** (**Device Control and Data Access** on macOS 27) yourself, click **+**, and add Deck from **Applications**.
-
-If Deck is already in the list with the switch on, but pasting does not work, remove it and add it again:
-
-1. Select **Deck** in the list.
-2. Click **−** to remove it.
-3. Click **+** and add Deck again, then turn it on.
-
-macOS treats Deck as a new app after its signature changes, so this can be needed after an update.
+After a signature change, macOS may treat Deck as a new app. If the old entry no longer works, select it, click **−** to remove it, then click **+** to add Deck again.
 
 You can check the current state in **Settings › General** under **Permissions**.
 

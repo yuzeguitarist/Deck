@@ -661,7 +661,7 @@ final class DeckViewModel {
 
         let service = ClipboardService.shared
         let groups = service.groupsForPaste(items, asPlainText: asPlainText)
-        guard DeckUserDefaults.pasteDirectly, AXIsProcessTrusted(), groups.count > 1 else {
+        guard DeckUserDefaults.pasteDirectly, AccessibilityPermission.isGranted, groups.count > 1 else {
             guard service.write(items, asPlainText: asPlainText) else { return }
             let expectedChangeCount = service.pasteboard.changeCount
             markedItemIDs = []
@@ -765,7 +765,10 @@ final class DeckViewModel {
         fallbackToPreviousApplication: Bool = true,
         expectedPasteboardChangeCount: Int? = nil
     ) {
-        guard AXIsProcessTrusted() else {
+        let permission = PastePermission.current
+        // The item is already on the clipboard. Respect a limited grant without prompting on every paste.
+        if permission == .limited { return }
+        if permission == .missing {
             log.warn("Accessibility permission not granted")
             AccessibilityPermission.ask()
             return

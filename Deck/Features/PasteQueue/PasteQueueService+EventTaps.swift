@@ -215,13 +215,7 @@ extension PasteQueueService {
             let isNormalPaste = modifiers == .command
             let isPlainTextPaste = modifiers == [.command, .option, .shift]
             if isNormalPaste || isPlainTextPaste {
-                let canConsume: Bool = {
-                    #if DEBUG
-                    if MemOptIsolation.isActive { return true }
-                    #endif
-                    return AXIsProcessTrusted()
-                }()
-                if canConsume {
+                if Self.pastePermission == .granted {
                     // Pass through Cmd+V / Opt+Shift+Cmd+V for Deck's own non-editor windows
                     // (including `.nonactivatingPanel` key windows such as DeckPanel/OrbitPanel, plus
                     // Settings, Preview, QRCode, Welcome, UpdatePrompt, alerts/sheets), while still
@@ -264,6 +258,7 @@ extension PasteQueueService {
 
         if matchesQueueKey,
            queueShortcut.matches(keyCode: keyCode, modifiers: modifiers) {
+            guard Self.pastePermission != .limited else { return Unmanaged.passUnretained(event) }
             if service.isQueueMode {
                 if service.hasUnclaimedEntriesForPaste {
                     if isAutoRepeat {
@@ -524,7 +519,7 @@ extension PasteQueueService {
 
     private func handleKeyDownTapCreationFailure() {
         let failureAction = inputMonitoringPermissionPolicy.keyDownTapCreationFailed(
-            accessibilityGranted: AXIsProcessTrusted(),
+            accessibilityGranted: AccessibilityPermission.isGranted,
             authorizationStatus: InputMonitoringPermission.authorizationStatus
         )
         switch failureAction {
@@ -638,7 +633,7 @@ extension PasteQueueService {
                 return
             }
             guard cachedTypingPasteEnabled else { return }
-            guard AXIsProcessTrusted() else { return }
+            guard Self.pastePermission == .granted else { return }
             DispatchQueue.main.async { [weak self] in
                 self?.handleTypingPasteShortcut()
             }

@@ -5,14 +5,34 @@ import AppKit
 /// The permission to paste into other apps and to see what is at the text cursor.
 @MainActor
 enum AccessibilityPermission {
-    static var isGranted: Bool { AXIsProcessTrusted() }
+    static var isGranted: Bool { PastePermission.current == .granted }
 
-    /// The list in System Settings that Deck has to be in. macOS 27 gave it another name.
+    /// The list in System Settings that Deck has to be in.
     static var listName: String {
-        if #available(macOS 27.0, *) {
-            return NSLocalizedString("设备控制和数据访问", comment: "Name of the list in System Settings › Privacy & Security, macOS 27 and later")
+        switch PastePermission.pane {
+        case .protectionOverride:
+            NSLocalizedString("系统与 App 保护覆盖", comment: "Name of the list in System Settings › Privacy & Security, macOS 27.3 and later")
+        case .deviceControl:
+            NSLocalizedString("设备控制和数据访问", comment: "Name of the list in System Settings › Privacy & Security, macOS 27.0–27.2")
+        case .accessibility:
+            NSLocalizedString("辅助功能", comment: "Name of the list in System Settings › Privacy & Security, up to macOS 26")
         }
-        return NSLocalizedString("辅助功能", comment: "Name of the list in System Settings › Privacy & Security, up to macOS 26")
+    }
+
+    static var addTitle: String {
+        NSLocalizedString("点按列表下方的“＋”", comment: "Accessibility guide: Add button in System Settings")
+    }
+
+    static var addDetail: String {
+        NSLocalizedString("从“最近请求”或“应用程序”中选取 Deck。", comment: "Accessibility guide: sources for adding Deck")
+    }
+
+    static var limitedTitle: String {
+        NSLocalizedString("直接粘贴需要模拟按键", comment: "Accessibility guide: access to selected apps may not allow posting the paste shortcut")
+    }
+
+    static var limitedDetail: String {
+        NSLocalizedString("点按 Deck 旁的 ⓘ 查看权限，或按 ⌘V 手动粘贴。", comment: "Accessibility guide: review existing access or paste manually")
     }
 
     /// What to do to get it, as a sentence.
@@ -30,6 +50,10 @@ enum AccessibilityPermission {
 
     static func openSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        if PastePermission.pane == .protectionOverride, !AXIsProcessTrusted() {
+            // Register the request for “Recently Requested” only when the person opens the guide.
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        }
         NSWorkspace.shared.open(url)
     }
 
@@ -54,11 +78,18 @@ enum AccessibilityPermission {
     /// Asks the person for it, and leads them to it.
     static func ask() {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("允许 Deck 直接粘贴", comment: "Accessibility permission: alert title")
-        alert.informativeText = instruction + "\n\n" + NSLocalizedString(
-            "如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。",
-            comment: "Accessibility permission: Deck is listed, but macOS does not recognize it after an update"
-        ) + "\n\n" + NSLocalizedString(
+        let limited = PastePermission.current == .limited
+        alert.messageText = limited ? limitedTitle : NSLocalizedString("允许 Deck 直接粘贴", comment: "Accessibility permission: alert title")
+        let help: String
+        if PastePermission.pane == .protectionOverride {
+            help = limited ? limitedDetail : addTitle + "\n" + addDetail
+        } else {
+            help = NSLocalizedString(
+                "如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。",
+                comment: "Accessibility permission: Deck is listed, but macOS does not recognize it after an update"
+            )
+        }
+        alert.informativeText = instruction + "\n\n" + help + "\n\n" + NSLocalizedString(
             "如果 macOS 另外请求“输入监控”权限，请允许；Deck 用它识别队列粘贴、粘贴栈和以键入方式粘贴的快捷键。",
             comment: "Accessibility permission: Input Monitoring may also be needed for shortcuts"
         )

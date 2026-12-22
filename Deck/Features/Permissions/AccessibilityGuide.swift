@@ -3,8 +3,7 @@
 import AppKit
 import SwiftUI
 
-/// Leads to the permission: opens its list in System Settings, stands beside that window with Deck to
-/// be dragged into the list, and leaves when the permission is there or the window is gone.
+/// Shows how to add Deck beside System Settings until permission is granted or the window is gone.
 @MainActor
 final class AccessibilityGuide {
     static let shared = AccessibilityGuide()
@@ -29,7 +28,9 @@ final class AccessibilityGuide {
         var settingsFrame: @MainActor () -> CGRect? = { SystemSettingsWindow.frame() }
         var isSettingsInFront: @MainActor () -> Bool = { SystemSettingsWindow.isInFront }
         var mayStay: @MainActor () -> Bool = { SystemSettingsWindow.isOrDeckIsInFront }
-        var isGranted: @MainActor () -> Bool = { AccessibilityPermission.isGranted }
+        var permission: @MainActor () -> PastePermission = { .current }
+        var usesAddButton = PastePermission.pane == .protectionOverride
+        var mouseDown: @MainActor () -> Bool = { NSEvent.pressedMouseButtons != 0 }
         var forget: @MainActor () async -> Void = { await AccessibilityPermission.forget() }
         var level = NSWindow.Level.floating
     }
@@ -43,7 +44,7 @@ final class AccessibilityGuide {
     /// Deck's icon flies to the guide from `icon`, a frame on the screen. `onGranted` is called once the permission is there.
     func start(from icon: CGRect? = nil, onGranted: (() -> Void)? = nil) {
         stop()
-        guard !surroundings.isGranted() else {
+        guard surroundings.permission() != .granted else {
             onGranted?()
             return
         }
@@ -88,12 +89,14 @@ final class AccessibilityGuide {
         var patience = ContinuousClock.now + .seconds(20)
         var lastInFront = ContinuousClock.now
         while !Task.isCancelled {
-            if surroundings.isGranted() {
+            let permission = surroundings.permission()
+            if permission == .granted {
                 let granted = onGranted
                 stop()
                 granted?()
                 return
             }
+            model.isLimited = permission == .limited
             // For a moment of the switch no app is in front.
             if surroundings.mayStay() { lastInFront = .now }
             let isAway = lastInFront + .milliseconds(300) < .now
@@ -114,7 +117,7 @@ final class AccessibilityGuide {
                 if isShown { panel?.orderOut(nil) }
                 if ContinuousClock.now > patience { return stop() }
             }
-            await helpIfDropWasInVain()
+            if !surroundings.usesAddButton { await helpIfDropWasInVain() }
             // Often while a window may be dragged or is awaited, seldom else.
             let interval: Duration = (!isShown && !isAway) || isWindowHeld ? .milliseconds(16) : .milliseconds(200)
             try? await Task.sleep(for: interval)
@@ -126,11 +129,11 @@ final class AccessibilityGuide {
         guard let dropped = model.droppedAt, dropped + .seconds(1.5) < .now else { return }
         model.droppedAt = nil
         await surroundings.forget()
-        guard !Task.isCancelled, !surroundings.isGranted() else { return }
+        guard !Task.isCancelled, surroundings.permission() != .granted else { return }
         withAnimation(.smooth(duration: 0.25)) { model.wasInVain = true }
     }
 
-    private var isWindowHeld: Bool { NSEvent.pressedMouseButtons != 0 && !model.isDragging }
+    private var isWindowHeld: Bool { surroundings.mouseDown() && !model.isDragging }
 
     /// Stays with a window that is dragged, and glides after one that went elsewhere by itself. It stays for anything less: System
     /// Settings changes its height a little when its content is there.
@@ -182,9 +185,10 @@ final class AccessibilityGuide {
     private func panelFrame(beside window: CGRect) -> CGRect {
         let screen = NSScreen.screens.max { $0.frame.intersection(window).area < $1.frame.intersection(window).area }
         let margin = AccessibilityGuideView.margin
-        return GuidePlacement
-            .frame(size: AccessibilityGuideView.size, window: window, screen: (screen?.visibleFrame ?? window).insetBy(dx: 8, dy: 8))
-            .insetBy(dx: -margin, dy: -margin)
+        return GuidePlacement.frame(
+            size: AccessibilityGuideView.size, window: window, screen: (screen?.visibleFrame ?? window).insetBy(dx: 8, dy: 8),
+            keepFooterClear: surroundings.usesAddButton
+        ).insetBy(dx: -margin, dy: -margin)
     }
 
     private func makePanel(frame: CGRect) -> NSPanel {
@@ -199,7 +203,7 @@ final class AccessibilityGuide {
         panel.animationBehavior = .none
         // Stage Manager puts an app's windows away when another app comes to the front. This one stays with System Settings.
         panel.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
-        let host = NSHostingView(rootView: AccessibilityGuideView(model: model))
+        let host = NSHostingView(rootView: AccessibilityGuideView(model: model, usesAddButton: surroundings.usesAddButton))
         host.sizingOptions = []
         panel.contentView = host
         return panel
