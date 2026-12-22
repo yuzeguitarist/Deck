@@ -13,16 +13,14 @@ Entries from 1.4.7 on are written by `python3 scripts/release/notes.py changelog
 
 ### Improved
 
-- **Nearby sync and iCloud** — New copies start syncing sooner. When a connection drops, Deck can resume from verified chunks of the original. On constrained networks, iCloud recovery runs in smaller batches and picks up where it left off.
-- **Source apps in history** — Synced items can now show the original app’s icon without sharing its local path. When the source app is unknown, Deck shows which platform the copy came from.
-- **Direct paste on macOS 27.3** — Deck explains when access to selected apps prevents direct paste. You can keep your current permissions and press ⌘V in the destination app.
+- **Copy across devices** — New copies appear sooner on nearby devices. Synced items now show the source app’s icon so you can see where you copied them from at a glance.
+- **Pasting on macOS 27.3** — If your permissions prevent direct paste, Deck prompts you to press ⌘V in the destination app. You can keep your current permissions.
 
 ### Fixed
 
-- **Shortcuts and scrolling** — Fixed missed double taps of Option or Command while another app was active, lost toggles during panel animations, and sudden reversals when scrolling diagonally through history (#289).
-- **Sync and pairing** — Fixed cases where pending changes could be skipped after an interruption. Showing a pairing code with nearby sync off no longer reconnects existing devices, and removing an offline device clears its saved pairing.
-- **AI chat on Mac** — Code blocks grow as replies arrive. Command output appears when expanded and keeps its line breaks when you reopen a conversation.
-- **Diagnostic reports** — Removed private file paths and links from exported diagnostics and tightened what release builds write to logs.
+- **Panel shortcuts** — Double-tapping Option or Command in another app sometimes failed to open Deck.
+- **History** — A slightly diagonal swipe could suddenly reverse the direction of horizontal scrolling through history.
+- **AI chat** — The last few lines of a code block could be cut off while Deck AI was still writing its reply.
 
 ### Assets
 
