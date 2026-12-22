@@ -3,7 +3,7 @@ title: 快速上手
 description: 几步完成复制、呼出面板、搜索和粘贴。
 ---
 
-开始之前，请先按 [安装](installation.md) 装好 Deck 并授予辅助功能权限。
+以下步骤假设你已按 [安装指南](installation.md) 开启直接粘贴。如果 Deck 只复制了内容，请回到目标 App，按 **⌘V** 粘贴。
 
 ## 复制、查找、粘贴
 

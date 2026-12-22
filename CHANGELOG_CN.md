@@ -4,6 +4,28 @@
 
 <!-- release-changelog-bot:auto -->
 
+<!-- release-changelog-bot:tag:v1.4.9 -->
+## v1.4.9 — v1.4.9 | Continuus
+
+- **Tag:** `v1.4.9`
+
+### Release notes
+
+### 改进
+
+- **跨设备复制** — 复制的内容能更快出现在附近设备上。同步过来的记录还会显示来源 App 的图标，方便你一眼认出是从哪里复制的。
+- **macOS 27.3 粘贴提示** — 如果当前权限不允许直接粘贴，Deck 会提示你回到目标 App 按 ⌘V，无需扩大授权。
+
+### 修复
+
+- **呼出面板** — 在其他 App 中连按两次 Option 或 Command 呼出 Deck 时，快捷键偶尔没有反应。
+- **历史记录** — 横向浏览历史记录时，手指稍微斜着滑动就可能让列表突然反向滚动。
+- **AI 对话** — AI 回复还在生成时，代码块底部的几行有时会被截断。
+
+### Assets
+
+- [`Deck.dmg`](https://github.com/yuzeguitarist/Deck/releases/download/v1.4.9/Deck.dmg)
+
 <!-- release-changelog-bot:tag:v1.4.8 -->
 ## v1.4.8 — v1.4.8 | Cōnfluēns
 
