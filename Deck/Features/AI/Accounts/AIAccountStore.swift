@@ -351,12 +351,16 @@ final class AIAccountStore: ObservableObject {
         defer { refreshingModels.remove(provider) }
         guard let list = try? await AIModelLister.models(for: provider), !list.isEmpty else { return }
         guard !Task.isCancelled else { return }
-        AIModelCatalogCache.store(list, for: provider)
-        models[provider] = list
-        updateSelection()
+        record(list, for: provider)
         if provider == .gemini, account(provider).status != .ready {
             update(provider) { $0.status = .ready }
         }
+    }
+
+    func record(_ list: [AIModelInfo], for provider: AIProviderType) {
+        AIModelCatalogCache.store(list, for: provider)
+        models[provider] = list
+        updateSelection()
     }
 
     private struct Identity {

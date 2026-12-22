@@ -7,6 +7,7 @@ import Foundation
 extension RemoteAICheck {
     static func delivery() async throws {
         settings()
+        modelRefresh()
         await webTrust()
         try await savedProvider()
         try await lateAttachments()
@@ -46,6 +47,33 @@ extension RemoteAICheck {
         phone.service.isOn = true
         phone.service.receive(beforeDisable)
         expect(DeckUserDefaults.aiPermissionMode == mode && store.selection == choice, "old settings survived disabling remote AI")
+    }
+
+    private static func modelRefresh() {
+        let phone = Phone()
+        let store = AIAccountStore.shared
+        let choice = store.selection
+        let catalog = store.models(for: .claude)
+        defer {
+            store.record(catalog, for: .claude)
+            store.select(choice)
+        }
+
+        let selected = Date().addingTimeInterval(-2)
+        store.select(AIModelChoice(provider: .claude, model: ""), at: selected)
+        let model = RelayModel(provider: "claude", model: "sonnet", name: "", providerName: "")
+        let pending = phone.message(.settings(RelaySettings(model: model, effort: "")), sent: selected.addingTimeInterval(1))
+        store.record([AIModelInfo(id: "latest", name: "Latest")] + catalog, for: .claude)
+        expect(store.selection.model == "latest", "the default did not follow the catalog")
+        expect(DeckUserDefaults.aiModelChangedAt == selected.timeIntervalSince1970, "a catalog refresh counted as a choice")
+        phone.service.receive(pending)
+        expect(store.selection.model == "sonnet", "a catalog refresh discarded the phone's choice")
+
+        store.select(store.selection)
+        expect(DeckUserDefaults.aiModelChangedAt > pending.sent.timeIntervalSince1970, "choosing the same model was ignored")
+        store.select(AIModelChoice(provider: .gemini, model: ""), at: selected)
+        store.remove(.gemini)
+        expect(store.selection.provider == .claude && DeckUserDefaults.aiModelChangedAt > selected.timeIntervalSince1970, "changing providers did not count as a choice")
     }
 
     private static func webTrust() async {
