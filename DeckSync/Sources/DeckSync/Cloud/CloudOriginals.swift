@@ -393,6 +393,11 @@ actor CloudOriginals {
         return !refusals.holdsBack(size: task.size) && (policy != .constrained || task.size <= largeData)
     }
 
+    private struct Checkpoint: Codable {
+        var cursor: Int
+        let end: Int
+    }
+
     /// A replica that was made anew knows the clips of this device from iCloud and not which of their originals had
     /// not been sent.
     func check() {
@@ -403,23 +408,32 @@ actor CloudOriginals {
             do {
                 guard let sealer = await currentSealer(), try await replica.state(CloudLink.StateKey.checkedBlobs) == nil else { return }
                 guard mine == generation, network != .offline else { return }
-                let end = try await replica.lastSequence()
-                var cursor = 0
-                repeat {
+                let progress = CloudLink.StateKey.checkingBlobs
+                var scan: Checkpoint
+                if let saved = try await replica.state(progress) {
+                    scan = try JSONDecoder().decode(Checkpoint.self, from: saved)
+                } else {
+                    scan = Checkpoint(cursor: 0, end: try await replica.lastSequence())
+                }
+                // Each page fits one metadata request. Resume on the next pull when the path's budget runs out.
+                for _ in 0..<max(1, budget.originals) {
                     guard mine == generation, network != .offline else { return }
-                    let page = try await replica.blobPage(after: cursor, through: end, limit: min(documentLimit, 200))
+                    let page = try await replica.blobPage(after: scan.cursor, through: scan.end, limit: min(documentLimit, 200))
                     let missing = try await blobs(sealer).missing(page.copies)
                     guard mine == generation, network != .offline else { return }
                     if !missing.isEmpty {
                         try await replica.sendAgain(missing)
                         await report(.wantsToMove)
                     }
-                    guard let next = page.last else { break }
-                    cursor = next
-                    await Task.yield()
-                } while cursor < end
-                guard mine == generation else { return }
-                try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
+                    guard mine == generation else { return }
+                    guard let next = page.last else {
+                        try await replica.setState(progress, nil)
+                        try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
+                        return
+                    }
+                    scan.cursor = next
+                }
+                try await replica.setState(progress, JSONEncoder().encode(scan))
             } catch {
                 guard mine == generation else { return }
                 await report(.failed(error, hasNoRoom: refusals.hasNoRoom))

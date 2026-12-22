@@ -20,6 +20,7 @@ public actor CloudLink: CKSyncEngineDelegate {
         static let pause = "pause"
         /// Set when all data that should be in iCloud was looked for once.
         static let checkedBlobs = "cloud.checked-blobs"
+        static let checkingBlobs = "cloud.checking-blobs"
     }
 
     /// How many records the engine has in its list at a time. It writes the list to the disk
@@ -877,7 +878,10 @@ public actor CloudLink: CKSyncEngineDelegate {
             lateTask = nil
             guard !Task.isCancelled, (try? await replica.unsentNames(.later, limit: 1))?.isEmpty == false else { return }
             // That device may have no iCloud at all. Then the data of its clips is not there either.
-            if (try? await replica.hasLateBlobs()) == true { try? await replica.setState(StateKey.checkedBlobs, nil) }
+            if (try? await replica.hasLateBlobs()) == true {
+                try? await replica.setState(StateKey.checkingBlobs, nil)
+                try? await replica.setState(StateKey.checkedBlobs, nil)
+            }
             try? await queueUnsent(.later)
             push()
             checkBlobs()

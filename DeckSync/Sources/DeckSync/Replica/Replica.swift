@@ -722,7 +722,18 @@ public actor Replica {
             guard let stamp = document.field(Document.content)?.stamp, let layout = Self.layout(key, document) else { return (row.int(0), nil) }
             return (row.int(0), (Blob(id: key.id, stamp: stamp), layout.parts))
         }
-        return (page.count == limit ? page.last?.0 : nil, page.compactMap { $0.1 })
+        var copies: [(Blob, Int)] = []
+        var available = Clip.Blob.partCounts.upperBound
+        var last = sequence
+        for (next, copy) in page {
+            if let copy {
+                guard copy.1 <= available else { return (last, copies) }
+                available -= copy.1
+                copies.append(copy)
+            }
+            last = next
+        }
+        return (page.count == limit && last < end ? last : nil, copies)
     }
 
     /// All large data that belongs to a clip now.
@@ -798,7 +809,8 @@ public actor Replica {
                 try setState("key", Data(sealer.key.id.utf8))
             } else if try state("suite") != suite {
                 try database.run("UPDATE sync_documents SET unsent = ? WHERE unsent = 0 AND base IS NOT NULL", Urgency.whenever.rawValue)
-                try setState("cloud.checked-blobs", nil)
+                try setState(CloudLink.StateKey.checkingBlobs, nil)
+                try setState(CloudLink.StateKey.checkedBlobs, nil)
             }
             try setState("suite", suite)
             try nameRows(with: sealer)
