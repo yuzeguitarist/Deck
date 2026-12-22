@@ -39,6 +39,8 @@ Use nearby sync to share history and tags over your local network and Bluetooth 
 
 Deleting an item removes it on your other devices. Automatic cleanup on one Mac, such as retention expiry, stays on that Mac.
 
+When available, synced items show the source app’s icon. Deck sends a small copy of the icon without the app’s local path. If the source app is unknown, look for the platform the item came from.
+
 ## Use Deck AI on iPhone
 
 While sync is on, you can let a paired iPhone ask questions through this Mac's [AI assistant](../automation/ai-assistant.md) accounts and models.

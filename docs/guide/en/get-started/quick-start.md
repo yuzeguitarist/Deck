@@ -3,7 +3,7 @@ title: Quick start
 description: Copy something, open the panel, search, and paste it in a few steps.
 ---
 
-This page assumes Deck is installed and has Accessibility permission. See [Installation](installation.md) if not.
+These steps assume [direct paste](installation.md) is enabled. If Deck only copies the item, switch back to the destination app and press **⌘V**.
 
 ## Copy, find, and paste
 
