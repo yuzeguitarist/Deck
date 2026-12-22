@@ -186,7 +186,6 @@ final class DataExportService {
 
             cleanupTempFile()
 
-            var outputURL: URL?
             var stagingURL: URL?
             do {
                 let resolvedOutputURL: URL
@@ -200,7 +199,6 @@ final class DataExportService {
                     currentExportTempURL = tempURL
                 }
 
-                outputURL = resolvedOutputURL
                 let resolvedStagingURL = Self.makeStagingExportURL(for: resolvedOutputURL)
                 stagingURL = resolvedStagingURL
                 try? FileManager.default.removeItem(at: resolvedStagingURL)
@@ -219,9 +217,9 @@ final class DataExportService {
                 if targetURL == nil, let tempURL = currentExportTempURL {
                     try? FileManager.default.removeItem(at: tempURL)
                     currentExportTempURL = nil
-                } else if targetURL != nil, let outputURL {
+                } else if targetURL != nil {
                     // If exporting to the target file fails, keep the user's existing backup and only remove temp intermediates.
-                    await log.warn("Export failed; keeping existing file at \(outputURL.path)")
+                    await log.warn("Export failed, keeping existing file", code: (error as NSError).code)
                 }
                 lastExportedCount = 0
                 completion(.failure(error))
