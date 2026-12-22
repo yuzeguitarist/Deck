@@ -254,8 +254,8 @@ actor Exchange {
     // MARK: Receiving documents
 
     private var known: Set<UInt64>?
-    /// Latched once any document on this connection is rejected for clock drift so later messages never advance `seen`.
-    private var hasRejectedFuture = false
+    /// Once a document is rejected, later pages on this connection cannot close the gap.
+    private var hasRejectedDocuments = false
 
     /// Answers an offer.
     func missing(_ digests: [UInt64]) async throws -> Data {
@@ -269,23 +269,23 @@ actor Exchange {
     func receive(
         _ documents: [(DocumentKey, Document)], place: Replica.Place?, now: Date = Date(), reporting: Bool = false
     ) async throws -> (changed: Bool, accepted: Replica.Place?, stored: [UInt64]) {
-        if documents.contains(where: { !Replica.isAcceptable($0.1, now: now) }) { hasRejectedFuture = true }
-        let upTo = hasRejectedFuture ? nil : place.map { (device, $0) }
+        let upTo = hasRejectedDocuments ? nil : place.map { (device, $0) }
         let result = try await replica.receive(documents, upTo: upTo, now: now)
+        if !result.rejected.isEmpty { hasRejectedDocuments = true }
         heard.formUnion(result.heard)
         if known != nil {
-            for (key, document) in documents where Replica.isAcceptable(document, now: now) {
+            for (index, (key, document)) in documents.enumerated() where !result.rejected.contains(index) {
                 known?.insert(Replica.digest(key, document))
             }
         }
         var stored: [UInt64] = []
-        if reporting, !hasRejectedFuture {
+        if reporting, !hasRejectedDocuments {
             for change in result.changes.suffix(LiveCopies.limit) where change.key.kind == .clip {
                 guard let clip = Clip(id: change.key.id, change.after), clip.content.blob == nil else { continue }
                 stored.append(Replica.digest(change.key, change.after))
             }
         }
-        return (!result.changes.isEmpty || !result.heard.isEmpty, upTo?.1, stored)
+        return (!result.changes.isEmpty || !result.heard.isEmpty, hasRejectedDocuments ? nil : place, stored)
     }
 
     // MARK: Large data

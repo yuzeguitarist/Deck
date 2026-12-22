@@ -1145,7 +1145,7 @@ public actor CloudLink: CKSyncEngineDelegate {
                 return false
             }
             try await replica.resolve(flight, with: .init(name: flight.name, key: key, document: document, base: server.systemFields))
-        } catch SealError.unknownVersion, SealError.unknownSuite, WireError.unsupported {
+        } catch SealError.unknownVersion, SealError.unknownSuite, WireError.unsupported, is Replica.UnsupportedLayout {
             return false
         } catch is SealError, is WireError {
             logger.error("A damaged record is replaced")

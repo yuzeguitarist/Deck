@@ -374,10 +374,14 @@ public actor Replica {
         }
     }
 
+    /// A newer client may support this layout. A conflict must leave the server copy intact.
+    struct UnsupportedLayout: Error {}
+
     /// The cloud refused a save because it had a newer version.
     @discardableResult
     public func resolve(_ sent: Outgoing, with incoming: Incoming, now: Date = Date()) throws -> [Change] {
         guard let entry = try stored(sent.key), entry.baseRevision == sent.baseRevision else { return [] }
+        guard Clip.Content.hasValidLayout(incoming.key, incoming.document) else { throw UnsupportedLayout() }
         return try merge([incoming], now: now)
     }
 
@@ -389,18 +393,18 @@ public actor Replica {
 
     /// - Parameter upTo: How far the changes of that device are here with these documents. It is stored
     ///   with them, so that a crash leaves both or none.
-    /// - Returns: Also the numbers of changes that the other device has in the same version.
+    /// - Returns: Also the numbers of changes the other device has in the same version and the indices of rejected documents.
     func receive(
         _ documents: [(DocumentKey, Document)], upTo: (device: String, place: Place)?, now: Date = Date()
-    ) throws -> (changes: [Change], heard: [Int]) {
+    ) throws -> (changes: [Change], heard: [Int], rejected: Set<Int>) {
         let nowMilliseconds = Self.milliseconds(now)
         let horizon = Self.horizon(now)
         var heard: [Int] = []
+        var rejected: Set<Int> = []
         let changes = try commit(origin: .sync) { changes in
-            var anyRejected = false
-            for (key, document) in documents {
+            for (index, (key, document)) in documents.enumerated() {
                 guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds), Clip.Content.hasValidLayout(key, document) else {
-                    anyRejected = true
+                    rejected.insert(index)
                     continue
                 }
                 let entry = try stored(key)
@@ -419,9 +423,9 @@ public actor Replica {
                 }
                 if merged == document { heard.append(try lastSequence()) }
             }
-            if let upTo, !anyRejected { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
+            if let upTo, rejected.isEmpty { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
         }
-        return (changes, heard)
+        return (changes, heard, rejected)
     }
 
     /// Records that no longer exist. Only old tombstones are ever removed, so the clip was

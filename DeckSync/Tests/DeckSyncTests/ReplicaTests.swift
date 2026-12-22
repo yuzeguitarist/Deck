@@ -370,7 +370,7 @@ struct ReplicaTests {
         try await replica.edit { try $0.set(key, 1, to: Data([1])) }
         let sent = try #require(try await replica.outgoing(sealer.name(of: key)))
         let server = Replica.Incoming(name: sent.name, key: key, document: Self.oversizedPicture, base: Data([2]))
-        await #expect(throws: (any Error).self) { try await replica.resolve(sent, with: server) }
+        await #expect(throws: Replica.UnsupportedLayout.self) { try await replica.resolve(sent, with: server) }
         let pending = try #require(try await replica.outgoing(sent.name))
         #expect(pending.document == sent.document && pending.base == sent.base)
         try await replica.confirm(sent, base: Data([3]))
