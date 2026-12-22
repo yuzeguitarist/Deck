@@ -137,7 +137,9 @@ class PullRequestScopeTests(unittest.TestCase):
 
     def test_shared_unknown_and_machinery_changes_keep_integration_coverage(self):
         for path in ("Deck/Features/AI/Chat/Composer/AIChatAttachment.swift", "Deck/Core/Storage/New.swift",
-                     "Deck/NewFeature/Future.swift", "Config/Deck.xcconfig", *checks.MACHINERY):
+                     "Deck/UI/Settings/SettingsMenuModel.swift", "Deck/Features/AI/Settings/AIModelChoiceRow.swift",
+                     "Deck/Features/CLI/DeckClipSocketService.swift", "Deck/Features/CloudSync/CloudSyncService.swift",
+                     "Deck/Core/Panel/HistoryViewportPagingPolicy.swift", "Deck/NewFeature/Future.swift", "Config/Deck.xcconfig", *checks.MACHINERY):
             jobs, scopes, keys = self.plan("Deck/App/Checks/SettingsWindowCheck.swift", path)
             self.assertLessEqual(checks.NEED_APP, jobs)
             for job in checks.NEED_APP:
