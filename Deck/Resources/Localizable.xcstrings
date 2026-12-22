@@ -23514,6 +23514,53 @@
         }
       }
     },
+    "从“最近请求”或“应用程序”中选取 Deck。" : {
+      "comment" : "Accessibility guide: sources for adding Deck",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wählen Sie Deck unter „Zuletzt angefordert“ oder im Ordner „Programme“ aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Deck from Recently Requested or your Applications folder."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez Deck dans « Demande récente » ou dans le dossier Applications."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「最近の要求」または「アプリケーション」フォルダから Deck を選択します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘최근 요청’ 또는 ‘응용 프로그램’ 폴더에서 Deck을 선택하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从“最近请求”或“应用程序”中选取 Deck。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「最近要求」或「應用程式」中選擇 Deck。"
+          }
+        }
+      }
+    },
     "从其他 App 导入" : {
       "comment" : "Import the history of other clipboard apps",
       "localizations" : {
@@ -68143,6 +68190,53 @@
         }
       }
     },
+    "点按“−”移除 Deck，再点按“＋”添加并选取“覆盖系统保护”，或按 ⌘V 手动粘贴。" : {
+      "comment" : "Accessibility guide: change limited access or paste manually",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck mit − und + erneut hinzufügen und „Schutzfunktionen des Systems umgehen“ wählen oder mit ⌘V einfügen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-add Deck (− then +) and choose “Override System Protections”, or paste manually with ⌘V."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajoutez à nouveau Deck (− puis +) et choisissez « Ignorer les protections système », ou collez avec ⌘V."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck を再追加（−、＋）し、「システム保護を上書き」を選ぶか、⌘V で手動でペーストします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck을 다시 추가(−, +)하고 ‘시스템 보호 기능 오버라이드’를 선택하거나 ⌘V로 직접 붙여넣으세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按“−”移除 Deck，再点按“＋”添加并选取“覆盖系统保护”，或按 ⌘V 手动粘贴。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下「−」移除 Deck，再按一下「＋」加入並選擇「覆蓋系統防護」，或按 ⌘V 手動貼上。"
+          }
+        }
+      }
+    },
     "点按，然后按下组合键，例如 ⌘K" : {
       "comment" : "Tap once then press a key combo",
       "localizations" : {
@@ -68186,6 +68280,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按一下，然後按下組合鍵，例如 ⌘K"
+          }
+        }
+      }
+    },
+    "点按列表下方的“＋”" : {
+      "comment" : "Accessibility guide: Add button in System Settings",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicken Sie unter der Liste auf „+“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click + below the list"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur + sous la liste"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リストの下の「＋」をクリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "목록 아래의 + 버튼 클릭"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按列表下方的“＋”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按一下列表下方的「＋」"
           }
         }
       }
@@ -69460,6 +69601,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "監控操作"
+          }
+        }
+      }
+    },
+    "直接粘贴需要模拟按键" : {
+      "comment" : "Accessibility guide: access to selected apps may not allow posting the paste shortcut",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direktes Einfügen benötigt simulierte Tastenanschläge"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direct paste needs simulated keystrokes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le collage direct nécessite de simuler des touches"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接ペーストにはキー入力のシミュレートが必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "바로 붙여넣으려면 키 입력 시뮬레이션이 필요합니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接粘贴需要模拟按键"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直接貼上需要模擬按鍵"
           }
         }
       }
@@ -72732,6 +72920,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "精度越高，辨識速度越慢"
+          }
+        }
+      }
+    },
+    "系统与 App 保护覆盖" : {
+      "comment" : "Name of the list in System Settings › Privacy & Security, macOS 27.3 and later",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umgehen von Schutzfunktionen für System und Apps"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System & App Protection Override"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorer les protections du système et des apps"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システムとアプリの保護の上書き"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 및 앱 보호 기능 오버라이드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统与 App 保护覆盖"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "覆蓋系統與 App 防護"
           }
         }
       }
@@ -77653,7 +77888,7 @@
       }
     },
     "设备控制和数据访问" : {
-      "comment" : "Name of the list in System Settings › Privacy & Security, macOS 27 and later",
+      "comment" : "Name of the list in System Settings › Privacy & Security, macOS 27.0–27.2",
       "localizations" : {
         "de" : {
           "stringUnit" : {

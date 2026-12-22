@@ -277,10 +277,7 @@ extension PasteQueueService {
     }
 
     func ensureAccessibilityPermissionForPasteStack() -> Bool {
-        #if DEBUG
-        if MemOptIsolation.isActive { return true }
-        #endif
-        guard AXIsProcessTrusted() else {
+        guard Self.pastePermission == .granted else {
             AccessibilityPermission.ask()
             return false
         }

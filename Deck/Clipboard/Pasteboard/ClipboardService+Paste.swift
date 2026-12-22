@@ -670,7 +670,7 @@ extension ClipboardService {
     }
 
     func simulatePaste(item: ClipboardItem? = nil, targetApplication: NSRunningApplication? = nil) {
-        guard AXIsProcessTrusted() else { return }
+        guard PastePermission.current == .granted else { return }
         if let targetApplication {
             guard !targetApplication.isTerminated,
                   targetApplication.isActive,

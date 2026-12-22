@@ -8,6 +8,7 @@ final class AccessibilityGuideModel {
     /// Whether the icon has arrived that flies to the tile.
     var hasIcon = false
     var isDragging = false
+    var isLimited = false
     /// When the list took Deck.
     @ObservationIgnored var droppedAt: ContinuousClock.Instant?
     /// It took Deck, and nothing changed.
@@ -22,12 +23,13 @@ final class AccessibilityGuideModel {
     func reset() {
         hasIcon = false
         isDragging = false
+        isLimited = false
         droppedAt = nil
         wasInVain = false
     }
 }
 
-/// Beside System Settings: what to do, and Deck to be dragged into the list.
+/// Beside System Settings, with a draggable tile only where the list accepts it.
 struct AccessibilityGuideView: View {
     static let size = CGSize(width: 440, height: 72)
     static let cornerRadius: CGFloat = 26
@@ -43,15 +45,20 @@ struct AccessibilityGuideView: View {
     )
 
     @Bindable var model: AccessibilityGuideModel
+    let usesAddButton: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 12) {
-            AppDragTile(isDragging: $model.isDragging, onDrop: model.drop) { tile }
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Deck")
-                .accessibilityHint(NSLocalizedString("将 Deck 拖到列表中", comment: "Accessibility guide: title"))
+            if usesAddButton {
+                icon.padding(.leading, Self.tilePadding).accessibilityHidden(true)
+            } else {
+                AppDragTile(isDragging: $model.isDragging, onDrop: model.drop) { tile }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Deck")
+                    .accessibilityHint(NSLocalizedString("将 Deck 拖到列表中", comment: "Accessibility guide: title"))
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -73,13 +80,15 @@ struct AccessibilityGuideView: View {
     }
 
     private var title: String {
-        model.wasInVain
+        if usesAddButton { return model.isLimited ? AccessibilityPermission.limitedTitle : AccessibilityPermission.addTitle }
+        return model.wasInVain
             ? NSLocalizedString("请再拖一次", comment: "Accessibility guide: title after a drop without effect")
             : NSLocalizedString("将 Deck 拖到列表中", comment: "Accessibility guide: title")
     }
 
     private var detail: String {
-        model.wasInVain
+        if usesAddButton { return model.isLimited ? AccessibilityPermission.limitedDetail : AccessibilityPermission.addDetail }
+        return model.wasInVain
             ? NSLocalizedString("已移除旧版本的 Deck 留下的权限。", comment: "Accessibility guide: the entry of a Deck with another signature was removed")
             : NSLocalizedString(
                 "如果 Deck 已在列表中，请打开其开关。若 macOS 请求“输入监控”，请允许。",
@@ -97,11 +106,15 @@ struct AccessibilityGuideView: View {
             .frame(width: 20)
     }
 
+    private var icon: some View {
+        AppIconView(size: Self.iconSize)
+            // Not 0: it has to be drawn before the icon arrives.
+            .opacity(model.hasIcon ? 1 : 0.01)
+    }
+
     private var tile: some View {
         HStack(spacing: 8) {
-            AppIconView(size: Self.iconSize)
-                // Not 0: it has to be drawn before the icon arrives.
-                .opacity(model.hasIcon ? 1 : 0.01)
+            icon
             Text(verbatim: "Deck")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(SettingsColors.textPrimary)

@@ -9,7 +9,7 @@ struct CursorAssistantSettingsView: View {
     @State private var customTriggerShortcut = DeckUserDefaults.cursorAssistantCustomShortcut
     @State private var customTriggers = DeckUserDefaults.cursorAssistantTriggers
     @State private var templateBindings = CursorAssistantService.shared.getTemplateBindings()
-    @State private var hasAccessibilityPermission: Bool = AXIsProcessTrusted()
+    @State private var hasAccessibilityPermission = AccessibilityPermission.isGranted
     @State private var isAddingTrigger = false
     @State private var newWord = ""
     @State private var newTarget = TriggerTarget()
@@ -115,7 +115,7 @@ struct CursorAssistantSettingsView: View {
             }
         }
         .onAppear {
-            hasAccessibilityPermission = AXIsProcessTrusted()
+            hasAccessibilityPermission = AccessibilityPermission.isGranted
             triggerKey = CursorAssistantService.shared.triggerKey
             customTriggerShortcut = CursorAssistantService.shared.customTriggerShortcut
         }

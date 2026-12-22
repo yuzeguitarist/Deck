@@ -94,7 +94,7 @@ brew install --cask yuzeguitarist-deck
 
 1. Download the latest `.dmg` from [Releases](https://github.com/yuzeguitarist/Deck/releases).
 2. Drag `Deck.app` into **Applications**.
-3. Open Deck and follow the welcome window. It helps you set up Deck and grant **Device Control and Data Access** (**Accessibility** before macOS 27), which Deck needs to paste into other apps.
+3. Open Deck and follow the welcome window to [set up direct paste](docs/guide/en/get-started/installation.md). On macOS 27.3 or later, click **+** under **System & App Protection Override** to add Deck.
 
 Deck is signed with a Developer ID and notarized by Apple, so it opens normally after download.
 
@@ -102,7 +102,7 @@ Deck is signed with a Developer ID and notarized by Apple, so it opens normally 
 
 Starting with 1.4.6, Deck uses a new signature, so macOS treats it as a new app:
 
-- In `System Settings → Privacy & Security → Device Control and Data Access` (`Accessibility` before macOS 27), select the old Deck entry, click **−** to remove it, then add Deck again and turn it on.
+- Open the permission list from **Deck Settings → General → Permissions**. Select the old Deck entry, click **−** to remove it, then click **+** to add Deck again.
 - If a keychain prompt appears on first launch, enter your login password and choose **Always Allow**.
 
 > The official app is the supported way to run Deck. To build it from source, see [DEVELOPMENT.md](DEVELOPMENT.md).

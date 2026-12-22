@@ -323,7 +323,7 @@ extension PasteQueueService {
 
     func canConsumeTypingPasteShortcut() -> Bool {
         guard cachedTypingPasteEnabled else { return false }
-        guard AXIsProcessTrusted() else { return false }
+        guard Self.pastePermission == .granted else { return false }
         guard !isTypingPasteActiveSnapshot() else { return true }
         guard !shouldSuppressTypingPasteShortcutStart() else { return false }
         guard let text = typingPasteText(from: NSPasteboard.general), !text.isEmpty else {
