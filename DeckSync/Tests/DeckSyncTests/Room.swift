@@ -160,13 +160,11 @@ final class Device: Sendable {
         link = NearbyLink(
             replica: replica, device: name, model: model, ways: ways, secrets: secrets, original: { await log.original($0) }, partials: partials,
             profile: profile, isLowPower: { lowPower },
-            makeFinder: { makeFinder(name, $0, $1) }, receive: { event in
-                if case .keyboard(let from, let payload) = event, let receiveKeyboard {
-                    _ = await receiveKeyboard(from, payload)
-                } else {
-                    await log.take(event)
-                }
-            })
+            makeFinder: { makeFinder(name, $0, $1) },
+            receiveKeyboard: receiveKeyboard ?? { from, payload in
+                await log.take(.keyboard(from: from, payload))
+                return true
+            }, receive: { await log.take($0) })
     }
 
     convenience init(

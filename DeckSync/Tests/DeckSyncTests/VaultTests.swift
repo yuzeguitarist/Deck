@@ -478,6 +478,19 @@ struct VaultTests {
     }
 
     /// The old key is still enough for a device that was away to be recognized.
+    @Test func keyboardMigrationCanResumeAfterKeyRotation() throws {
+        let own = SecretBox()
+        let shared = Chain(.init())
+        let old = VaultKey()
+        let keys = VaultKeyring(shared: shared, own: own)
+        try keys.keep(old)
+        try keys.leaveBehind(except: [])
+        let reopened = VaultKeyring(shared: shared, own: own)
+        #expect(try reopened.previousSealer(for: old.id)?.key.id == old.id)
+        #expect(try reopened.previousSealer(for: VaultKey().id) == nil)
+        #expect(try reopened.key(old.id) == nil)
+    }
+
     @Test func aRetiredKeyIsRememberedForAWhile() async throws {
         let world = try World(devices: 1)
         try await world.settle()

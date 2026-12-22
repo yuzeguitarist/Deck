@@ -92,6 +92,7 @@ public actor NearbyLink: RelayChannel {
     private let secrets: any SecretStore
     private let original: @Sendable (String) async throws -> Original?
     private let partials: Partials
+    private let receiveKeyboard: (@Sendable (String, Data) async -> Bool)?
     private let receive: @Sendable (Event) async -> Void
     private let profile: CryptoProfile
     private let isLowPower: @Sendable () -> Bool
@@ -141,10 +142,12 @@ public actor NearbyLink: RelayChannel {
     ///     read a slice at a time.
     ///   - partials: The folder in which downloads grow: see `blob(_:progress:)`. Nil for one in the temporary folder.
     ///   - wake: A known device rang, even if the same channel is still open.
+    ///   - receiveKeyboard: Return true once the payload from this peer is durably stored. Without a handler, the event is delivered without a receipt.
     public init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
         original: @escaping @Sendable (String) async throws -> Original? = { _ in nil }, partials: URL? = nil,
-        wake: @escaping @Sendable () async -> Void = {}, receive: @escaping @Sendable (Event) async -> Void
+        wake: @escaping @Sendable () async -> Void = {},
+        receiveKeyboard: (@Sendable (String, Data) async -> Bool)? = nil, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.init(
             replica: replica, device: device, model: model, ways: ways, secrets: secrets, original: original, partials: partials, profile: .standard,
@@ -156,14 +159,15 @@ public actor NearbyLink: RelayChannel {
                         await link?.serve($0, as: $1, met: $2)
                     } report: { [weak link] in await link?.report($0) }
                 }
-            }, receive: receive)
+            }, receiveKeyboard: receiveKeyboard, receive: receive)
     }
 
     init(
         replica: Replica, device: String, model: DeviceProfile.Model, ways: Set<NearbyWay>, secrets: any SecretStore,
         original: @escaping @Sendable (String) async throws -> Original?, partials: URL? = nil, profile: CryptoProfile,
         isLowPower: @escaping @Sendable () -> Bool = { false },
-        makeFinder: @escaping @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder, receive: @escaping @Sendable (Event) async -> Void
+        makeFinder: @escaping @Sendable (NearbyWay, NearbyLink) -> any NearbyFinder,
+        receiveKeyboard: (@Sendable (String, Data) async -> Bool)? = nil, receive: @escaping @Sendable (Event) async -> Void
     ) {
         self.replica = replica
         self.device = device
@@ -175,6 +179,7 @@ public actor NearbyLink: RelayChannel {
         self.profile = profile
         self.isLowPower = isLowPower
         self.makeFinder = makeFinder
+        self.receiveKeyboard = receiveKeyboard
         self.receive = receive
     }
 
@@ -699,8 +704,13 @@ public actor NearbyLink: RelayChannel {
             await receive(.relay(message.received(at: Date())))
             try await connection.post(.received(number: number))
         case .keyboard(let number, let payload):
-            await receive(.keyboard(from: id, payload))
-            if model != .mac { try? await connection.post(.received(number: number)) }
+            guard let receiveKeyboard else {
+                await receive(.keyboard(from: id, payload))
+                return
+            }
+            if model != .mac, await receiveKeyboard(id, payload) {
+                try await connection.post(.received(number: number))
+            }
         case .received(let number): await connection.wasReceived(number)
         case .askForBlob(let number, let blob, let range): await exchange.give(blob, number: number, range: range)
         case .blob(let number, let part): await exchange.receive(part, of: number)
