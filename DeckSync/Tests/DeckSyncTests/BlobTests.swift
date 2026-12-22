@@ -382,6 +382,37 @@ struct BlobTests {
 
     /// Of every copy the first part that iCloud lacks or has sealed with another suite. A lookup that failed is no
     /// answer.
+    @Test(arguments: [false, true])
+    func oneInvalidLayoutDoesNotStopDelivery(cloud: Bool) async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let layouts: [Clip.Blob] = [.init(size: CloudBlobs.sizeLimit + 1), .init(size: 201 * 1024, part: 1024), Self.layout]
+        let records = layouts.enumerated().map { index, layout in
+            var document = Document()
+            let content = Clip.Content(kind: .image, type: "public.png", text: "", blob: layout)
+            document.set(Clip.Field.content, to: content.encoded(), at: Stamp(time: 1, device: 2))
+            return (DocumentKey(.clip, String(index)), document)
+        }
+        if cloud {
+            try await replica.merge(records.map { .init(name: $0.0.id, key: $0.0, document: $0.1, base: Data([1])) })
+        } else {
+            try await replica.receive(records)
+        }
+        #expect(try await replica.documents(.clip).map { $0.0.id } == ["2"])
+        #expect(try await replica.blob(of: "2") != nil)
+    }
+
+    @Test func staleOutOfBudgetTasksAreSkipped() async throws {
+        let store = MemoryBlobStore()
+        let cloud = CloudBlobs(store: store, sealer: Sealer(key: VaultKey()))
+        let bad = Replica.Blob(id: "old", stamp: .zero)
+        let good = Replica.Blob(id: "valid", stamp: .zero)
+        try await cloud.delete(bad, parts: 201)
+        let result = try await cloud.missing([(bad, 201), (good, 1)])
+        #expect(result.map(\.blob) == [good])
+        #expect(await store.deletionRequests.isEmpty)
+        #expect(await store.suiteRequests == [1])
+    }
+
     @Test func theCheckFindsTheFirstMissingPart() async throws {
         let store = MemoryBlobStore()
         let sealer = Sealer(key: VaultKey())

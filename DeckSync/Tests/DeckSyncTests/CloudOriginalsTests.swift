@@ -9,6 +9,17 @@ import Testing
 /// What `CloudLink` does with originals, on the real replica, with the zones of parts in memory.
 @Suite(.timeLimit(.minutes(1)))
 struct CloudOriginalsTests {
+    @Test func rebuildingChecksOriginalsInBoundedPages() async throws {
+        let place = try await Place()
+        for i in 0..<90 { try await place.copy("clip-\(i)", size: 12 * 1024) }
+        await place.originals.check()
+        try #require(try await eventually { try await place.replica.state(CloudLink.StateKey.checkedBlobs) != nil })
+        let requests = await place.store.suiteRequests
+        #expect(requests.max() ?? 0 <= 200)
+        #expect(requests.reduce(0, +) == 90 * 12)
+        #expect(try await place.replica.blobTasks().count == 90)
+    }
+
     /// What the link was told.
     private actor Events {
         private(set) var all: [CloudOriginals.Event] = []
