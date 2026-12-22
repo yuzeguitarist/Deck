@@ -210,7 +210,12 @@ final class AIAccountStore: ObservableObject {
             case .ollama: configuration.ollamaBaseURL = baseURL
             case .compatible:
                 // Another service has other models.
-                if configuration.compatibleBaseURL != baseURL { configuration.compatibleModel = "" }
+                if configuration.compatibleBaseURL != baseURL {
+                    configuration.compatibleModel = ""
+                    if configuration.providerType == .compatible {
+                        DeckUserDefaults.aiModelChangedAt = Date().timeIntervalSince1970
+                    }
+                }
                 configuration.compatibleBaseURL = baseURL
             default: break
             }
