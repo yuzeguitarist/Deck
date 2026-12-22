@@ -49,8 +49,11 @@ extension CloudSyncCheck {
 
         DeckUserDefaults.historyRetentionDays = 30
         store.clearExpiredData()
-        try await eventually("a file that is too old is gone") { try await self.row(panorama) == nil }
-        try await expect(!FileManager.default.fileExists(atPath: received.folder(of: panorama).path), "a file that is too old left its folder")
+        // The reader can see the deletion before the writer removes the folder.
+        try await eventually("the folder of an expired file is gone") {
+            !FileManager.default.fileExists(atPath: received.folder(of: panorama).path)
+        }
+        try await expect(try await row(panorama) == nil, "an expired file is still in the history")
         try await expect(try await phoneClip(panorama) != nil, "upkeep deleted a file on the phone")
         DeckUserDefaults.historyRetentionDays = 0
         try await phone.edit { try $0.delete(DocumentKey(.clip, panorama)) }

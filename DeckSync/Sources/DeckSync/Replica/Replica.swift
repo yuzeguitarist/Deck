@@ -356,7 +356,8 @@ public actor Replica {
         let nowMilliseconds = Self.milliseconds(now)
         return try commit(origin: .sync) { changes in
             for item in incoming {
-                guard HybridClock.isWithinDrift(item.document.newest, now: nowMilliseconds) else { continue }
+                guard HybridClock.isWithinDrift(item.document.newest, now: nowMilliseconds),
+                    Clip.Content.hasValidLayout(item.key, item.document) else { continue }
                 let entry = try stored(item.key)
                 let merged = (try known(item.key, entry) ?? Document()).joined(with: item.document)
                 clock.observe(item.document.newest, now: nowMilliseconds)
@@ -373,10 +374,14 @@ public actor Replica {
         }
     }
 
+    /// A newer client may support this layout. A conflict must leave the server copy intact.
+    struct UnsupportedLayout: Error {}
+
     /// The cloud refused a save because it had a newer version.
     @discardableResult
     public func resolve(_ sent: Outgoing, with incoming: Incoming, now: Date = Date()) throws -> [Change] {
         guard let entry = try stored(sent.key), entry.baseRevision == sent.baseRevision else { return [] }
+        guard Clip.Content.hasValidLayout(incoming.key, incoming.document) else { throw UnsupportedLayout() }
         return try merge([incoming], now: now)
     }
 
@@ -388,18 +393,18 @@ public actor Replica {
 
     /// - Parameter upTo: How far the changes of that device are here with these documents. It is stored
     ///   with them, so that a crash leaves both or none.
-    /// - Returns: Also the numbers of changes that the other device has in the same version.
+    /// - Returns: Also the numbers of changes the other device has in the same version and the indices of rejected documents.
     func receive(
         _ documents: [(DocumentKey, Document)], upTo: (device: String, place: Place)?, now: Date = Date()
-    ) throws -> (changes: [Change], heard: [Int]) {
+    ) throws -> (changes: [Change], heard: [Int], rejected: Set<Int>) {
         let nowMilliseconds = Self.milliseconds(now)
         let horizon = Self.horizon(now)
         var heard: [Int] = []
+        var rejected: Set<Int> = []
         let changes = try commit(origin: .sync) { changes in
-            var anyRejected = false
-            for (key, document) in documents {
-                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds) else {
-                    anyRejected = true
+            for (index, (key, document)) in documents.enumerated() {
+                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds), Clip.Content.hasValidLayout(key, document) else {
+                    rejected.insert(index)
                     continue
                 }
                 let entry = try stored(key)
@@ -418,9 +423,9 @@ public actor Replica {
                 }
                 if merged == document { heard.append(try lastSequence()) }
             }
-            if let upTo, !anyRejected { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
+            if let upTo, rejected.isEmpty { try setState(Self.seenKey(upTo.device), upTo.place.encoded) }
         }
-        return (changes, heard)
+        return (changes, heard, rejected)
     }
 
     /// Records that no longer exist. Only old tombstones are ever removed, so the clip was
@@ -616,6 +621,15 @@ public actor Replica {
         return BlobTask(blob: task.blob, action: task.action, parts: task.parts, done: count, size: task.size, round: task.round)
     }
 
+    /// Count a page only if the delete was neither restarted nor advanced while it was in flight.
+    func deletedSuffix(of task: BlobTask, remaining: Int) throws {
+        try Task.checkCancellation()
+        let (time, device) = Self.columns(of: task.blob.stamp)
+        try database.run(
+            "UPDATE sync_blobs SET parts = ? WHERE id = ? AND time = ? AND device = ? AND action = 2 AND parts = ? AND round = ?",
+            remaining, task.blob.id, time, device, task.parts, task.round)
+    }
+
     /// The clip may have changed while its data was under way. Then the data goes again.
     public func finish(_ task: BlobTask) throws {
         try Task.checkCancellation()
@@ -624,7 +638,8 @@ public actor Replica {
             let row = "id = ? AND time = ? AND device = ?"
             switch task.action {
             case .delete:
-                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 2", task.blob.id, time, device)
+                try database.run("DELETE FROM sync_blobs WHERE \(row) AND action = 2 AND parts = ? AND round = ?",
+                                 task.blob.id, time, device, task.parts, task.round)
             case .upload:
                 if try blob(of: task.blob.id) == task.blob {
                     try database.run("UPDATE sync_blobs SET action = ? WHERE \(row) AND action = 1 AND round = ?", Self.sent, task.blob.id, time, device, task.round)
@@ -711,6 +726,46 @@ public actor Replica {
             blob.id, time, device, Self.sent, Self.missing) { _ in true } ?? false
     }
 
+    /// Check cancellation on the actor that commits the cursor and completion flag together.
+    func setBlobCheck(after id: String?, complete: Bool) throws {
+        try database.transaction {
+            try Task.checkCancellation()
+            try setState(CloudLink.StateKey.checkingBlobs, try id.map { try JSONEncoder().encode($0) })
+            try setState(CloudLink.StateKey.checkedBlobs, complete ? Data([1]) : nil)
+        }
+    }
+
+    /// Titles and tags change a clip's sequence but leave its place in the primary key unchanged.
+    func blobPage(after id: String?, limit: Int) throws -> (last: String?, copies: [(blob: Blob, parts: Int)]) {
+        let kind = Int(DocumentKey.Kind.clip.rawValue)
+        let lower = id == nil ? ">=" : ">"
+        let page = try database.query(
+            "SELECT id, body FROM sync_documents WHERE kind = ? AND id \(lower) ? ORDER BY id LIMIT ?", kind, id ?? "", limit
+        ) { row -> (String, (Blob, Int)?) in
+            let key = DocumentKey(.clip, row.string(0))
+            let document = try decode(row.data(1))
+            guard let stamp = document.field(Document.content)?.stamp, let layout = Self.layout(key, document) else { return (key.id, nil) }
+            return (key.id, (Blob(id: key.id, stamp: stamp), layout.parts))
+        }
+        var copies: [(Blob, Int)] = []
+        var available = Clip.Blob.partCounts.upperBound
+        var last = id
+        for (next, copy) in page {
+            if let copy {
+                guard copy.1 <= available else { return (last, copies) }
+                available -= copy.1
+                copies.append(copy)
+            }
+            last = next
+        }
+        if page.count == limit, let last,
+            try database.first("SELECT 1 FROM sync_documents WHERE kind = ? AND id > ?", kind, last, row: { _ in true }) != nil
+        {
+            return (last, copies)
+        }
+        return (nil, copies)
+    }
+
     /// All large data that belongs to a clip now.
     func blobs() throws -> [(blob: Blob, layout: Clip.Blob)] {
         try documents(.clip).compactMap { key, document in
@@ -757,7 +812,12 @@ public actor Replica {
             (blob: Blob(id: $0.string(0), stamp: Self.stamp($0.int(1), $0.int(2))), parts: $0.int(3), size: $0.int(4), action: $0.int(5), done: $0.int(6))
         }
         for row in rows where !wanted.contains(row.blob) {
-            if row.action == Self.missing && row.done == 0 {
+            // A legacy layout can be unreadable even though the same copy is still current.
+            if row.parts > Clip.Blob.partCounts.upperBound,
+                try document(DocumentKey(.clip, row.blob.id))?.field(Document.content)?.stamp == row.blob.stamp
+            {
+                try queue(row.blob, .upload, parts: row.parts, size: row.size)
+            } else if row.action == Self.missing && row.done == 0 {
                 let (time, device) = Self.columns(of: row.blob.stamp)
                 try database.run("DELETE FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND action = ? AND done = 0", row.blob.id, time, device, Self.missing)
             } else {
@@ -784,7 +844,8 @@ public actor Replica {
                 try setState("key", Data(sealer.key.id.utf8))
             } else if try state("suite") != suite {
                 try database.run("UPDATE sync_documents SET unsent = ? WHERE unsent = 0 AND base IS NOT NULL", Urgency.whenever.rawValue)
-                try setState("cloud.checked-blobs", nil)
+                try setState(CloudLink.StateKey.checkingBlobs, nil)
+                try setState(CloudLink.StateKey.checkedBlobs, nil)
             }
             try setState("suite", suite)
             try nameRows(with: sealer)

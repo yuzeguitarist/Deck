@@ -61,6 +61,9 @@ public struct Clip: Hashable, Sendable, Identifiable {
         /// With the flag and the length of `Padding`, a full part packs to 16,777,157 bytes, which Padmé
         /// rounds to 16 MiB.
         public static let partSize = 16 * 1024 * 1024 - 64
+        static let sizeLimit = 2_000_000_000
+        /// One CloudKit request. A 2 GB original written by Deck uses 120 records.
+        static let partCounts = 1...200
         /// The parts that this Deck can read. Smaller ones would make too many records, larger ones too much
         /// memory.
         static let partSizes = 1024...(64 * 1024 * 1024)
@@ -74,8 +77,9 @@ public struct Clip: Hashable, Sendable, Identifiable {
 
         /// How many parts it has in iCloud: at least one. Zero when this Deck cannot read them.
         public var parts: Int {
-            guard size > 0, Self.partSizes.contains(part) else { return 0 }
-            return size / part + (size % part == 0 ? 0 : 1)
+            guard (1...Self.sizeLimit).contains(size), Self.partSizes.contains(part) else { return 0 }
+            let count = (size - 1) / part + 1
+            return Self.partCounts.contains(count) ? count : 0
         }
 
         /// The bytes of part `index`.

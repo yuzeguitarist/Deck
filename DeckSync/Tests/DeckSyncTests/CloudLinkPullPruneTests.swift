@@ -436,6 +436,51 @@ struct CloudLinkPullPruneTests {
         #expect(try await replica.state(CloudLink.StateKey.token) == Data("tok-2".utf8))
     }
 
+    private func unsupportedPicture(for key: DocumentKey, sealer: Sealer) throws -> CKRecord {
+        let content = Clip.Content(kind: .image, type: "public.png", text: "", blob: .init(size: CloudBlobs.sizeLimit + 1))
+        var document = Document()
+        document.set(Clip.Field.content, to: content.encoded(), at: Stamp(time: 1, device: 2))
+        return try record(for: key, document: document, sealer: sealer)
+    }
+
+    @Test(arguments: [false, true])
+    func aPullParksUnsupportedLayoutsBeforeAdvancingTheToken(incremental: Bool) async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        if incremental { try await replica.setState(CloudLink.StateKey.token, Data([1])) }
+        let picture = DocumentKey(.clip, "picture"), text = DocumentKey(.clip, "text")
+        let unsupported = try unsupportedPicture(for: picture, sealer: sealer)
+        let supported = try record(for: text, document: try await makeDocument(text: "text", at: Date(), device: 2), sealer: sealer)
+        try await CloudLink.pullPages(
+            in: zoneID, replica: replica, sealer: sealer, logger: logger, decodeToken: { $0 },
+            fetch: { _ in
+                .init(modifications: [unsupported.recordID: .success(unsupported), supported.recordID: .success(supported)],
+                      deletions: [], token: Data([2]), moreComing: false)
+            })
+        #expect(try await replica.state(CloudLink.StateKey.token) == Data([2]))
+        #expect(try await replica.document(picture) == nil)
+        #expect(try await replica.document(text)?.isAlive == true)
+        let parked = try #require(try await replica.parked().first { $0.name == unsupported.recordID.recordName })
+        #expect(parked.body == unsupported["body"] as? Data)
+        #expect(CKRecord(systemFields: parked.base)?.recordID == unsupported.recordID)
+    }
+
+    @Test func reopeningAnUnsupportedLayoutKeepsTheParkedRecord() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let key = DocumentKey(.clip, "picture")
+        let record = try unsupportedPicture(for: key, sealer: sealer)
+        let body = try #require(record["body"] as? Data)
+        let base = record.systemFields
+        try await replica.park(record.recordID.recordName, body: body, base: base)
+        try await CloudLink.openParked(with: sealer, in: replica)
+        #expect(try await replica.document(key) == nil)
+        let retained = try #require(try await replica.parked().first)
+        #expect(retained.name == record.recordID.recordName && retained.body == body && retained.base == base)
+    }
+
     /// A revived record that looks >24h in the future on a behind-clock device is parked instead of dropped,
     /// excluded from `prune()` so the live iCloud record is never deleted, and replayed once the clock catches up.
     @Test func futureRevivedRecordIsParkedNeverPrunedAndRecoversAfterClockCatchUp() async throws {

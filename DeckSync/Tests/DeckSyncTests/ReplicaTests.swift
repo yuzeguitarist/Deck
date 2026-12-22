@@ -355,6 +355,58 @@ struct ReplicaTests {
         #expect(try await app.unsentNames() == [sealer.name(of: key)])
     }
 
+    private static var oversizedPicture: Document {
+        let content = Clip.Content(kind: .image, type: "public.png", text: "", blob: .init(size: CloudBlobs.sizeLimit + 1))
+        var document = Document()
+        document.set(Clip.Field.content, to: content.encoded(), at: Stamp(time: 1, device: 2))
+        return document
+    }
+
+    @Test func aConflictWithAnUnsupportedLayoutIsDeferred() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let sealer = Sealer(key: VaultKey())
+        try await replica.adopt(sealer)
+        let key = DocumentKey(.clip, "picture")
+        try await replica.edit { try $0.set(key, 1, to: Data([1])) }
+        let sent = try #require(try await replica.outgoing(sealer.name(of: key)))
+        let server = Replica.Incoming(name: sent.name, key: key, document: Self.oversizedPicture, base: Data([2]))
+        await #expect(throws: Replica.UnsupportedLayout.self) { try await replica.resolve(sent, with: server) }
+        let pending = try #require(try await replica.outgoing(sent.name))
+        #expect(pending.document == sent.document && pending.base == sent.base)
+        try await replica.confirm(sent, base: Data([3]))
+        #expect(try await replica.resolve(sent, with: server).isEmpty)
+    }
+
+    @Test func aRejectedLayoutKeepsTheNearbyPrefixOpen() async throws {
+        let replica = try Replica(path: ":memory:", device: 1)
+        let (pipe, _) = Pipe.pair(.network)
+        let exchange = Exchange(replica, with: "peer", over: NearbyConnection(pipe, profile: .quick), original: { _ in nil })
+        let place = Replica.Place(run: 1, last: 2, upTo: 2)
+        let picture = DocumentKey(.clip, "picture"), text = DocumentKey(.clip, "text")
+        let invalid = Self.oversizedPicture
+        var valid = Document()
+        valid.set(Clip.Field.content, to: Clip.Content(kind: .text, type: "", text: "ok").encoded(), at: Stamp(time: 2, device: 2))
+        let digests = [Replica.digest(picture, invalid), Replica.digest(text, valid)]
+        #expect(try await exchange.missing(digests) == Data([3]))
+        let result = try await exchange.receive([(picture, invalid), (text, valid)], place: place, reporting: true)
+        #expect(result.changed && result.accepted == nil)
+        #expect(result.stored == [digests[1]])
+        #expect(try await replica.document(picture) == nil)
+        #expect(try await replica.document(text) == valid)
+        #expect(try await exchange.missing(digests) == Data([1]))
+
+        var rename = Document()
+        rename.set(Clip.Field.title, to: Data("title".utf8), at: Stamp(time: 3, device: 2))
+        let next = Replica.Place(run: 1, last: 3, upTo: 3)
+        let later = try await exchange.receive([(text, rename)], place: next, reporting: true)
+        let saved = try #require(try await replica.document(text))
+        #expect(saved == valid.joined(with: rename))
+        #expect(later.stored == [Replica.digest(text, saved)])
+        #expect(later.accepted == nil)
+        #expect(try await exchange.receive([], place: next).accepted == nil)
+        #expect(try await replica.seen("peer") == nil)
+    }
+
     @Test func aDamagedRecordIsReplaced() async throws {
         let sealer = Sealer(key: VaultKey())
         let replica = try Replica(path: ":memory:", device: 1)
@@ -485,6 +537,14 @@ struct ReplicaTests {
         #expect(try await lagging2.document(key) == nil)
         // Rejected digest was not cached as known, so an offer on the same connection still asks for it.
         #expect(try await exchange.missing([Replica.digest(key, doc)]) == Data([1]))
+
+        let text = DocumentKey(.clip, "on-time")
+        var valid = Document()
+        valid.set(Clip.Field.content, to: Clip.Content(kind: .text, type: "", text: "ok").encoded(), at: Stamp(time: 1, device: 2))
+        let later = try await exchange.receive([(text, valid)], place: place, now: laggingNow, reporting: true)
+        #expect(later.stored == [Replica.digest(text, valid)])
+        #expect(later.accepted == nil)
+        #expect(try await lagging2.seen("peer") == nil)
 
         // Reconnecting with a corrected clock applies the document and advances `seen.<peer>`.
         let exchange2 = Exchange(lagging2, with: "peer", over: connection, original: { _ in nil })

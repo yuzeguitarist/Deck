@@ -129,17 +129,21 @@ final class AIAccountStore: ObservableObject {
     // MARK: - Choosing a model
 
     /// Makes `choice` the model of new messages. An empty model follows the account's newest one.
-    func select(_ choice: AIModelChoice) {
+    func select(_ choice: AIModelChoice, at date: Date = Date()) {
         var configuration = AIProviderConfiguration.fromUserDefaults()
         configuration.providerType = choice.provider
         configuration.setModel(choice.model, for: choice.provider)
         configuration.setEffort(choice.effort, for: choice.provider)
         configuration.persistToUserDefaults()
-        updateSelection()
+        updateSelection(at: date)
     }
 
-    private func updateSelection() {
+    private func updateSelection(at date: Date? = nil) {
         let stored = AIProviderConfiguration.fromUserDefaults().selectedChoice
+        // The default model can follow a refreshed catalog without anyone making a choice.
+        if date != nil || stored.provider != selection.provider {
+            DeckUserDefaults.aiModelChangedAt = (date ?? Date()).timeIntervalSince1970
+        }
         if stored != selection { selection = stored }
     }
 
@@ -206,7 +210,12 @@ final class AIAccountStore: ObservableObject {
             case .ollama: configuration.ollamaBaseURL = baseURL
             case .compatible:
                 // Another service has other models.
-                if configuration.compatibleBaseURL != baseURL { configuration.compatibleModel = "" }
+                if configuration.compatibleBaseURL != baseURL {
+                    configuration.compatibleModel = ""
+                    if configuration.providerType == .compatible {
+                        DeckUserDefaults.aiModelChangedAt = Date().timeIntervalSince1970
+                    }
+                }
                 configuration.compatibleBaseURL = baseURL
             default: break
             }
@@ -348,12 +357,16 @@ final class AIAccountStore: ObservableObject {
         defer { refreshingModels.remove(provider) }
         guard let list = try? await AIModelLister.models(for: provider), !list.isEmpty else { return }
         guard !Task.isCancelled else { return }
-        AIModelCatalogCache.store(list, for: provider)
-        models[provider] = list
-        updateSelection()
+        record(list, for: provider)
         if provider == .gemini, account(provider).status != .ready {
             update(provider) { $0.status = .ready }
         }
+    }
+
+    func record(_ list: [AIModelInfo], for provider: AIProviderType) {
+        AIModelCatalogCache.store(list, for: provider)
+        models[provider] = list
+        updateSelection()
     }
 
     private struct Identity {

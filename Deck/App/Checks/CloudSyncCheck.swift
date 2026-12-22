@@ -743,6 +743,7 @@ final class CloudSyncCheck {
         try await Task.sleep(for: .milliseconds(500))
         try await expect(service.nearbyDevices.isEmpty, "a removed device is connected")
         try await expect(try await other.document(DocumentKey(.clip, secret)) == nil, "a removed device still gets clips")
+        if !CloudSyncService.usesICloud { try await removeWhileNearbyIsOff(phone) }
         await phone.stop()
 
         // Switched off and on again before switching off is done, it goes on recording.

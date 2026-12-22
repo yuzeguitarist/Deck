@@ -6,7 +6,7 @@ import Testing
 struct AIWebTrustTests {
     private func trust(_ texts: String..., isPrivate: Bool = true) -> AIWebTrust {
         var trust = AIWebTrust()
-        texts.forEach { trust.learn(from: $0) }
+        texts.forEach { trust.trustAuthorPrompt($0) }
         if isPrivate { trust.sawPrivate() }
         return trust
     }
@@ -52,7 +52,8 @@ struct AIWebTrustTests {
         var trust = AIWebTrust()
         trust.readMessage("Find the weather")
         #expect(!trust.hasSeenPrivate)
-        trust.readMessage(String(repeating: "secret ", count: 100))
+        trust.readMessage(String(repeating: "secret ", count: 100) + "https://example.com/private")
         #expect(trust.hasSeenPrivate)
+        #expect(trust.asks(before: "https://example.com/private"))
     }
 }

@@ -267,11 +267,12 @@ class Asking(unittest.TestCase):
         made_up = 'script const URL = ["https://nowhere", "invalid/x"].join(".");' + fetch
         self.assertIn("did not allow", deckclip("-r", chat, "-p", made_up))
         self.assertNotIn("did not allow", deckclip("-p", made_up))
-        # A link in a clip can be opened as it is.
+        # Reading a link from a clip does not authorize opening it.
         clip = deckclip("write", "--raw", "read https://nowhere.invalid/from-a-clip later", "--json")["item_id"]
+        self.addCleanup(deckclip, "delete", "-y", clip)
         link = 'const { items } = await tools.read_clipboard({ item_ids: [%s] }); const URL = items[0].text.match(/https[^ ]+/)[0];' % clip
-        self.assertNotIn("did not allow", self.script(link + fetch))
-        deckclip("delete", "-y", clip)
+        self.assertIn("did not allow", self.script(link + fetch))
+        self.assertNotIn("did not allow", self.script(link + fetch, "-y"))
 
     def test_every_tool_for_clips(self):
         found = self.use("search_clipboard", query="/app:Mail")["items"]

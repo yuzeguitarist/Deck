@@ -7,7 +7,7 @@ import Foundation
 /// sealed on its own, so that an upload or a download that was cut goes on from the part where it was.
 public struct CloudBlobs: Sendable {
     /// The largest original that is synced, in bytes. Decimal, as iOS shows sizes: this is "2 GB" in Files.
-    public static let sizeLimit = 2_000_000_000
+    public static let sizeLimit = Clip.Blob.sizeLimit
 
     private let store: any BlobStore
     let sealer: Sealer
@@ -132,6 +132,7 @@ public struct CloudBlobs: Sendable {
 
     /// Missing records need no asset fetch. A present record without a suite still needs to be opened.
     func present(_ blob: Replica.Blob, parts: Int) async throws -> (current: Set<Int>, outdated: Set<Int>) {
+        guard Clip.Blob.partCounts.contains(parts) else { return ([], []) }
         let names = (0..<parts).map { sealer.name(of: blob, part: $0) }
         let suites = try await store.suites(of: names)
         var current = Set<Int>()
@@ -145,23 +146,44 @@ public struct CloudBlobs: Sendable {
 
     /// The failed fetch already ruled out this part. Only its neighbours can show an upload in progress.
     func lastSaved(_ blob: Replica.Blob, missing index: Int, parts: Int) async throws -> Date? {
-        guard parts > 1 else { return nil }
+        guard Clip.Blob.partCounts.contains(parts), (0..<parts).contains(index), parts > 1 else { return nil }
         let others = (max(0, index - 1)..<parts).filter { $0 != index }
         return try await store.dates(of: others.map { sealer.name(of: blob, part: $0) }).values.max()
     }
 
-    /// Deletes every part, also those that were saved and never counted.
-    func delete(_ blob: Replica.Blob, parts: Int) async throws {
-        try await store.delete((0..<parts).map { sealer.name(of: blob, part: $0) })
+    /// Deletes a bounded suffix, including parts that were saved and never counted.
+    func delete(_ blob: Replica.Blob, parts: Int, from first: Int = 0) async throws {
+        guard first >= 0, parts > first, Clip.Blob.partCounts.contains(parts - first) else { return }
+        try await store.delete((first..<parts).map { sealer.name(of: blob, part: $0) })
     }
 
     /// Of every copy, the first part that iCloud does not have, or has sealed with a suite that this device would not
     /// use any more. Copies that iCloud has completely are left out.
     func missing(_ blobs: [(blob: Replica.Blob, parts: Int)]) async throws -> [(blob: Replica.Blob, from: Int)] {
-        let names = blobs.map { blob, parts in (0..<parts).map { sealer.name(of: blob, part: $0) } }
-        let suites = try await store.suites(of: names.flatMap { $0 })
-        return zip(blobs, names).compactMap { item, names in
-            names.firstIndex { (suites[$0] ?? nil) != sealer.suite }.map { (item.blob, $0) }
+        var missing: [(Replica.Blob, Int)] = []
+        var remaining = blobs[...]
+        while !remaining.isEmpty {
+            try Task.checkCancellation()
+            var page: [(Replica.Blob, [String])] = []
+            var available = Clip.Blob.partCounts.upperBound
+            while let next = remaining.first {
+                guard Clip.Blob.partCounts.contains(next.parts) else {
+                    remaining.removeFirst()
+                    continue
+                }
+                guard next.parts <= available else { break }
+                page.append((next.blob, (0..<next.parts).map { sealer.name(of: next.blob, part: $0) }))
+                available -= next.parts
+                remaining.removeFirst()
+            }
+            if page.isEmpty { break }
+            let suites = try await store.suites(of: page.flatMap { $0.1 })
+            for (blob, names) in page {
+                if let first = names.firstIndex(where: { (suites[$0] ?? nil) != sealer.suite }) {
+                    missing.append((blob, first))
+                }
+            }
         }
+        return missing
     }
 }

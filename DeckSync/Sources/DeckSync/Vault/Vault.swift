@@ -322,8 +322,8 @@ actor Vault {
         while true {
             let token = try await replica.state(StateKey.read(key.id))
             guard let page = try await zones.documents(of: key, since: token) else { return true }
-            try await replica.receive(page.documents)
-            if page.unreadable > 0 { return false }
+            let result = try await replica.receive(page.documents, upTo: nil)
+            if page.unreadable > 0 || !result.rejected.isEmpty { return false }
             try await replica.setState(StateKey.read(key.id), page.token)
             if page.isLast { return true }
         }

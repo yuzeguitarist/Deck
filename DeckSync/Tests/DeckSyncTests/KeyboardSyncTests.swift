@@ -136,6 +136,23 @@ struct KeyboardSyncTests {
 
     // MARK: - iPhone <-> iPad Nearby delivery (iCloud OFF) & multi-path failover
 
+    @Test func keyboardReceiptRequiresStorage() async throws {
+        let room = Room()
+        let key = VaultKey()
+        let phone = try Device("iphone", 1, in: room, model: .phone, ways: [.network], paired: key)
+        let tablet = try Device(
+            "ipad", 2, model: .tablet, ways: [.network], paired: key,
+            receiveKeyboard: { from, data in from == "iphone" && data == Data([2]) },
+            makeFinder: { room.finder($0, $1, $2) })
+        try await phone.link.start()
+        try await tablet.link.start()
+        try #require(try await eventually { await phone.link.keyboardPeers["ipad"] == .network })
+        #expect(await phone.link.sendKeyboard(Data([1]), to: "ipad") == false)
+        #expect(await phone.link.sendKeyboard(Data([2]), to: "ipad"))
+        await tablet.link.stop()
+        await phone.link.stop()
+    }
+
     @Test(arguments: [NearbyWay.network, .bluetooth])
     func iPhoneAndIPadSyncKeyboardWithoutICloud(way: NearbyWay) async throws {
         let room = Room()

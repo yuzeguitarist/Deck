@@ -126,37 +126,35 @@ nonisolated final class AppLogger: Sendable {
     func debug(
         _ message: @autoclosure () -> String,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) {
-        log(message, level: .debug, file: file, function: function, line: line)
+        log(message, level: .debug, file: file, line: line)
     }
 
     func info(
         _ message: @autoclosure () -> String,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) {
-        log(message, level: .info, file: file, function: function, line: line)
+        log(message, level: .info, file: file, line: line)
     }
 
     func warn(
         _ message: @autoclosure () -> String,
+        code: Int? = nil,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) {
-        log(message, level: .warning, file: file, function: function, line: line)
+        log(message, level: .warning, code: code, file: file, line: line)
     }
 
     func error(
         _ message: @autoclosure () -> String,
+        code: Int? = nil,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) {
-        log(message, level: .error, file: file, function: function, line: line)
+        log(message, level: .error, code: code, file: file, line: line)
     }
 
     // MARK: - Public Logging Methods (Async overloads)
@@ -166,37 +164,35 @@ nonisolated final class AppLogger: Sendable {
     func debug(
         _ message: @autoclosure () -> String,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) async {
-        log(message, level: .debug, file: file, function: function, line: line)
+        log(message, level: .debug, file: file, line: line)
     }
 
     func info(
         _ message: @autoclosure () -> String,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) async {
-        log(message, level: .info, file: file, function: function, line: line)
+        log(message, level: .info, file: file, line: line)
     }
 
     func warn(
         _ message: @autoclosure () -> String,
+        code: Int? = nil,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) async {
-        log(message, level: .warning, file: file, function: function, line: line)
+        log(message, level: .warning, code: code, file: file, line: line)
     }
 
     func error(
         _ message: @autoclosure () -> String,
+        code: Int? = nil,
         file: StaticString = #fileID,
-        function: StaticString = #function,
         line: UInt = #line
     ) async {
-        log(message, level: .error, file: file, function: function, line: line)
+        log(message, level: .error, code: code, file: file, line: line)
     }
 
     // MARK: - Private Implementation
@@ -204,8 +200,8 @@ nonisolated final class AppLogger: Sendable {
     private func log(
         _ message: () -> String,
         level: LogLevel,
+        code: Int? = nil,
         file: StaticString,
-        function: StaticString,
         line: UInt
     ) {
         let min = state.withLock { $0.minimumLogLevel }
@@ -223,24 +219,19 @@ nonisolated final class AppLogger: Sendable {
             }
         }
 
-        var resolvedMessage = message()
-        if suppressedCount > 0 {
-            resolvedMessage += " (+\(suppressedCount) suppressed)"
-        }
-
-        let fileName = Self.shortFileName(file)
+        // A message can contain arbitrary file names, URLs and error descriptions.
+        var event = "[\(Self.shortFileName(file)):\(line)]"
+        if let code { event += " code=\(code)" }
+        #if DEBUG
+        event += " \(message())"
+        #endif
+        if suppressedCount > 0 { event += " (+\(suppressedCount) suppressed)" }
 
         #if DEBUG
-        let timestamp = Self.timestampString(Date())
-        let consoleMessage = "[\(level.rawValue)] [\(fileName):\(line)] \(resolvedMessage)"
-        print("\(timestamp) \(consoleMessage)")
+        print("\(Self.timestampString(Date())) [\(level.rawValue)] \(event)")
         #else
-        let functionName = String(describing: function)
-        let logMessage = "[\(fileName):\(line)] \(functionName) - \(resolvedMessage)"
-        writeToFile(logMessage, level: level)
-        if level == .error {
-            osLogger.error("\(logMessage, privacy: .public)")
-        }
+        writeToFile(event, level: level)
+        if level == .error { osLogger.error("\(event, privacy: .private)") }
         #endif
     }
 
@@ -373,7 +364,7 @@ nonisolated final class AppLogger: Sendable {
         do {
             try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
         } catch {
-            osLogger.error("Failed to create logs directory: \(error.localizedDescription, privacy: .public)")
+            osLogger.error("Failed to create logs directory: code=\((error as NSError).code)")
             return
         }
 
@@ -445,7 +436,7 @@ nonisolated final class AppLogger: Sendable {
                     do {
                         try Self.append(d, to: u)
                     } catch {
-                        osLogger.error("Failed to write to log file: \(error.localizedDescription, privacy: .public)")
+                        osLogger.error("Failed to write to log file: code=\((error as NSError).code)")
                     }
                 }
             }
@@ -471,7 +462,7 @@ nonisolated final class AppLogger: Sendable {
         do {
             try Self.append(batch.1, to: batch.0)
         } catch {
-            osLogger.error("Failed to write to log file: \(error.localizedDescription, privacy: .public)")
+            osLogger.error("Failed to write to log file: code=\((error as NSError).code)")
         }
     }
 
@@ -503,11 +494,11 @@ nonisolated final class AppLogger: Sendable {
                 let date = values.contentModificationDate ?? values.creationDate
                 if let date, date < sevenDaysAgo {
                     try FileManager.default.removeItem(at: file)
-                    osLogger.info("Removed old log file: \(file.lastPathComponent, privacy: .public)")
+                    osLogger.info("Removed old log file")
                 }
             }
         } catch {
-            osLogger.error("Failed to clean old log files: \(error.localizedDescription, privacy: .public)")
+            osLogger.error("Failed to clean old log files: code=\((error as NSError).code)")
         }
     }
 
