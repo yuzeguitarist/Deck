@@ -144,6 +144,7 @@ final class Device: Sendable {
     init(
         _ name: String, _ number: UInt64, model: DeviceProfile.Model = .mac, ways: Set<NearbyWay> = [.network, .bluetooth], paired: VaultKey? = nil,
         profile: CryptoProfile = .quick, secrets: SecretBox = SecretBox(), lowPower: Bool = false,
+        receiveKeyboard: (@Sendable (String, Data) async -> Bool)? = nil,
         makeFinder: @escaping @Sendable (String, NearbyWay, NearbyLink) -> any NearbyFinder
     ) throws {
         let log = Log()
@@ -159,7 +160,13 @@ final class Device: Sendable {
         link = NearbyLink(
             replica: replica, device: name, model: model, ways: ways, secrets: secrets, original: { await log.original($0) }, partials: partials,
             profile: profile, isLowPower: { lowPower },
-            makeFinder: { makeFinder(name, $0, $1) }, receive: { await log.take($0) })
+            makeFinder: { makeFinder(name, $0, $1) }, receive: { event in
+                if case .keyboard(let from, let payload) = event, let receiveKeyboard {
+                    _ = await receiveKeyboard(from, payload)
+                } else {
+                    await log.take(event)
+                }
+            })
     }
 
     convenience init(
