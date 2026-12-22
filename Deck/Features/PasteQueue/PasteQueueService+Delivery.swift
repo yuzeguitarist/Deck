@@ -49,6 +49,17 @@ extension PasteQueueService {
         case aborted(beep: Bool)
     }
 
+    #if DEBUG
+    static var isolatedPermission = PastePermission.granted
+    #endif
+
+    static var pastePermission: PastePermission {
+        #if DEBUG
+        if MemOptIsolation.isActive { return isolatedPermission }
+        #endif
+        return .current
+    }
+
     func cancelInFlightPasteWorkItem() {
         inFlightPasteWorkItem?.cancel()
         inFlightPasteWorkItem = nil
@@ -88,7 +99,7 @@ extension PasteQueueService {
         expectedTargetPID: pid_t? = nil,
         fromPendingDrain: Bool = false
     ) {
-        guard fromPendingDrain || !hasPendingPasteAll else { return }
+        guard fromPendingDrain || !hasPendingPasteAll, Self.pastePermission != .limited else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             pendingPasteRequests.append(
@@ -170,7 +181,7 @@ extension PasteQueueService {
         expectedTargetPID: pid_t? = nil,
         fromPendingDrain: Bool = false
     ) {
-        guard fromPendingDrain || !hasPendingPasteAll else { return }
+        guard fromPendingDrain || !hasPendingPasteAll, Self.pastePermission != .limited else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             let alreadyInFlight = inFlightPasteCommit?.referencesEntry(id: id) == true
@@ -250,7 +261,7 @@ extension PasteQueueService {
 
     /// Joins all remaining text-compatible items with `"\n"`, pastes once, and completes the session.
     func pasteAllTextItems(expectedTargetPID: pid_t? = nil) {
-        guard canPasteAllText else { return }
+        guard canPasteAllText, Self.pastePermission != .limited else { return }
         let resolvedTargetPID = expectedTargetPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         if isPasteDeliveryInFlight {
             if !hasPendingPasteAll {
@@ -564,6 +575,11 @@ extension PasteQueueService {
         onDispatched: @escaping @MainActor () -> Void,
         completion: @escaping @MainActor (PasteDeliveryOutcome) -> Void
     ) {
+        let permission = Self.pastePermission
+        if permission == .limited {
+            completion(.aborted(beep: false))
+            return
+        }
         #if DEBUG
         if MemOptIsolation.isActive {
             onDispatched()
@@ -572,7 +588,7 @@ extension PasteQueueService {
         }
         #endif
 
-        guard AXIsProcessTrusted() else {
+        if permission == .missing {
             guard pasteDeliveryGeneration == generation else { return }
             executeAppleScriptPasteFallback(
                 shortcut: shortcut,

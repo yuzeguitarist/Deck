@@ -98,7 +98,7 @@ brew install --cask yuzeguitarist-deck
 
 1. 从 [Releases](https://github.com/yuzeguitarist/Deck/releases) 下载最新 `.dmg`。
 2. 将 `Deck.app` 拖入 **Applications**。
-3. 打开 Deck，按照欢迎窗口完成设置，并允许**设备控制和数据访问**（macOS 27 之前为**辅助功能**）。Deck 需要此权限才能粘贴到其他 App。
+3. 打开 Deck，按照欢迎窗口的提示[设置直接粘贴权限](docs/guide/zh-cn/get-started/installation.md)。在 macOS 27.3 及以后版本中，点击**系统与 App 保护覆盖**列表下方的 **+** 添加 Deck。
 
 Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接打开。
 
@@ -106,7 +106,7 @@ Deck 已使用 Developer ID 签名并通过 Apple 公证，下载后可以直接
 
 从 1.4.6 开始，Deck 使用了新的签名，macOS 会把它当成一个新的 App：
 
-- 在 `系统设置 → 隐私与安全性 → 设备控制和数据访问`（macOS 27 之前为`辅助功能`）中，选中旧的 Deck，点 **−** 删除，再重新添加并打开开关。
+- 从 **Deck 设置 → 通用 → 权限** 打开权限列表。选中旧的 Deck，点 **−** 移除，再点 **+** 重新添加。
 - 首次启动如果弹出钥匙串访问请求，输入登录密码并选择**始终允许**。
 
 > 官方发布的 App 是受支持的使用方式。如需从源码编译，请参阅 [DEVELOPMENT.md](DEVELOPMENT.md)。

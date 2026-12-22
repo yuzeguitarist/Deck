@@ -78,7 +78,7 @@ enum WelcomeWindowCheck {
         window.orderOut(nil)
     }
 
-    private static var isGranted = false
+    private static var permission = PastePermission.missing
     private static var wasForgotten = false
 
     private static func checkGuide(from window: NSWindow, folder: URL?) async throws {
@@ -99,7 +99,8 @@ enum WelcomeWindowCheck {
         guide.surroundings.isSettingsInFront = { true }
         guide.surroundings.mayStay = { true }
         guide.surroundings.settingsFrame = { settings.isVisible ? settings.frame : nil }
-        guide.surroundings.isGranted = { isGranted }
+        guide.surroundings.permission = { permission }
+        guide.surroundings.mouseDown = { false }
         guide.surroundings.forget = { wasForgotten = true }
         let films = folder != nil && ProcessInfo.processInfo.environment["DECK_MEMOPT_RUN"] == "film"
         let icon = CGRect(x: window.frame.midX - 36, y: window.frame.maxY - 160, width: 72, height: 72)
@@ -126,6 +127,11 @@ enum WelcomeWindowCheck {
         }
         try await Task.sleep(for: .seconds(2.5))
         guard let panel = guide.window, panel.isVisible else { throw Failure(description: "the guide did not appear") }
+        if #available(macOS 27.3, *) {
+            guard !hasDragTile(panel.contentView) else { throw Failure(description: "System Settings no longer accepts dragged apps") }
+        } else {
+            guard hasDragTile(panel.contentView) else { throw Failure(description: "the guide has no draggable app") }
+        }
         try expect(panel.frame.insetBy(dx: AccessibilityGuideView.margin, dy: AccessibilityGuideView.margin), beside: settings.frame)
         if let folder {
             for backdrop in [AIChatWindowCheck.Backdrop.light, .dark, .white] {
@@ -145,17 +151,40 @@ enum WelcomeWindowCheck {
         try await Task.sleep(for: .seconds(1))
         try expect(panel.frame.insetBy(dx: AccessibilityGuideView.margin, dy: AccessibilityGuideView.margin), beside: settings.frame)
 
+        if guide.surroundings.usesAddButton {
+            permission = .limited
+            guide.drop()
+            try await Task.sleep(for: .seconds(2.2))
+            guard !wasForgotten, !guide.asksForAnotherDrop, !isFinished, panel.isVisible else {
+                throw Failure(description: "limited access was reset or treated as a successful paste grant")
+            }
+            if let folder {
+                try await AIChatWindowCheck.picture(of: panel, over: .white, to: folder.appendingPathComponent("guide-limited.png"))
+            }
+            permission = .granted
+            try await Task.sleep(for: .milliseconds(700))
+            guard isFinished, guide.window == nil else { throw Failure(description: "the guide did not finish after allowing keystrokes") }
+
+            // Exercise the older drag and retry path on new systems too.
+            permission = .missing
+            isFinished = false
+            guide.surroundings.usesAddButton = false
+            guide.start { isFinished = true }
+            try await Task.sleep(for: .seconds(1))
+        }
+        guard let dragPanel = guide.window, hasDragTile(dragPanel.contentView) else { throw Failure(description: "missing drag tile") }
         guide.drop()
         try await Task.sleep(for: .seconds(2.2))
         guard wasForgotten, guide.asksForAnotherDrop else { throw Failure(description: "the guide said nothing after a drop without effect") }
         if let folder {
-            try await AIChatWindowCheck.picture(of: panel, over: .dark, to: folder.appendingPathComponent("guide-again.png"))
+            try await AIChatWindowCheck.picture(of: dragPanel, over: .dark, to: folder.appendingPathComponent("guide-again.png"))
         }
 
-        isGranted = true
+        permission = .granted
         try await Task.sleep(for: .milliseconds(700))
         guard isFinished, guide.window == nil else { throw Failure(description: "the guide stayed after the permission was given") }
-        isGranted = false
+        permission = .missing
+        guide.surroundings.usesAddButton = PastePermission.pane == .protectionOverride
         guide.start()
         try await Task.sleep(for: .seconds(1))
         settings.orderOut(nil)
@@ -163,8 +192,14 @@ enum WelcomeWindowCheck {
         guard guide.window == nil else { throw Failure(description: "the guide stayed after System Settings was closed") }
     }
 
+    private static func hasDragTile(_ view: NSView?) -> Bool {
+        guard let view else { return false }
+        return view is AppDragView || view.subviews.contains { hasDragTile($0) }
+    }
+
     private static func expect(_ guide: CGRect, beside settings: CGRect) throws {
-        guard abs(guide.maxY - (settings.minY - GuidePlacement.gap)) <= 1 || settings.contains(guide) else {
+        guard abs(guide.maxY - (settings.minY - GuidePlacement.gap)) <= 1
+            || abs(guide.minY - (settings.maxY + GuidePlacement.gap)) <= 1 || settings.contains(guide) else {
             throw Failure(description: "the guide is at \(guide), System Settings at \(settings)")
         }
     }

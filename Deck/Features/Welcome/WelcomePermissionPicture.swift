@@ -2,13 +2,14 @@
 
 import SwiftUI
 
-/// The list in System Settings as it will be: Deck is put into it and switched on, again and again until it is true.
+/// A miniature of the list in System Settings, showing how to add Deck.
 struct WelcomePermissionPicture: View {
     private enum Phase: CaseIterable {
-        case away, above, listed, on
+        case away, adding, listed, on
     }
 
     private static let rowHeight: CGFloat = 38
+    private let usesAddButton = PastePermission.pane == .protectionOverride
 
     let isGranted: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,7 +25,7 @@ struct WelcomePermissionPicture: View {
                     } animation: { phase in
                         switch phase {
                         case .away: .easeOut(duration: 0.3).delay(1.6)
-                        case .above: .smooth(duration: 0.5).delay(0.3)
+                        case .adding: .smooth(duration: 0.5).delay(0.3)
                         case .listed: .spring(duration: 0.55, bounce: 0.2).delay(0.25)
                         case .on: .smooth(duration: 0.25).delay(0.35)
                         }
@@ -45,12 +46,13 @@ struct WelcomePermissionPicture: View {
                 Spacer(minLength: 0)
             }
             .overlay {
-                Text(AccessibilityPermission.listName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(SettingsColors.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.horizontal, 44)
+                let title = Text(AccessibilityPermission.listName)
+                ViewThatFits(in: .horizontal) {
+                    title.fixedSize().padding(.horizontal, 44)
+                    title.lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 44)
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(SettingsColors.textSecondary)
             }
 
             VStack(spacing: 0) {
@@ -62,20 +64,40 @@ struct WelcomePermissionPicture: View {
             }
             .background(SettingsColors.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
-                deck(phase)
-                    .padding(.horizontal, isListed ? 0 : 24)
-                    .offset(y: isListed ? 0 : 62)
-                    .opacity(phase == .away ? 0 : 1)
-                    .scaleEffect(phase == .away ? 0.94 : 1)
+                if usesAddButton {
+                    if isListed { deck(phase).transition(.opacity.combined(with: .scale(scale: 0.96))) }
+                } else {
+                    deck(phase)
+                        .padding(.horizontal, isListed ? 0 : 24)
+                        .offset(y: isListed ? 0 : 62)
+                        .opacity(phase == .away ? 0 : 1)
+                        .scaleEffect(phase == .away ? 0.94 : 1)
+                }
             }
+            if usesAddButton { addButtons(pressed: phase == .adding) }
         }
         .padding(14)
-        .padding(.bottom, 22)
+        .padding(.bottom, usesAddButton ? 0 : 22)
         .background {
             let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
             shape.fill(SettingsColors.surface).overlay(shape.strokeBorder(SettingsColors.divider, lineWidth: 1))
         }
         .frame(maxWidth: 340)
+    }
+
+    private func addButtons(pressed: Bool) -> some View {
+        HStack(spacing: 0) {
+            Image(systemName: "plus")
+                .foregroundStyle(pressed ? Color.white : Color.accentColor)
+                .frame(width: 30, height: 22)
+                .background(pressed ? Color.accentColor : Color.clear, in: Capsule())
+                .scaleEffect(pressed ? 0.9 : 1)
+            Image(systemName: "minus")
+                .foregroundStyle(SettingsColors.textSecondary.opacity(0.5))
+                .frame(width: 30, height: 22)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .background(SettingsColors.surface, in: Capsule())
     }
 
     private func deck(_ phase: Phase) -> some View {
@@ -87,8 +109,12 @@ struct WelcomePermissionPicture: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(SettingsColors.textPrimary)
             Spacer(minLength: 0)
-            PictureSwitch(isOn: phase == .on)
-                .opacity(isListed ? 1 : 0)
+            if usesAddButton {
+                Image(systemName: "info.circle").foregroundStyle(SettingsColors.textSecondary)
+            } else {
+                PictureSwitch(isOn: phase == .on)
+                    .opacity(isListed ? 1 : 0)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: Self.rowHeight)
@@ -105,7 +131,11 @@ struct WelcomePermissionPicture: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous).fill(SettingsColors.controlPressed).frame(width: 22, height: 22).padding(1)
             Capsule().fill(SettingsColors.controlPressed).frame(width: nameWidth, height: 7)
             Spacer(minLength: 0)
-            PictureSwitch(isOn: false).opacity(0.6)
+            if usesAddButton {
+                Image(systemName: "info.circle").foregroundStyle(SettingsColors.textSecondary.opacity(0.5))
+            } else {
+                PictureSwitch(isOn: false).opacity(0.6)
+            }
         }
         .padding(.horizontal, 12)
         .frame(height: Self.rowHeight)

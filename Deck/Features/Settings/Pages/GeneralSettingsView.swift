@@ -37,7 +37,7 @@ struct GeneralSettingsView: View {
     @State private var ocrUsesLanguageCorrection = DeckUserDefaults.ocrUsesLanguageCorrection
     @State private var ocrMaxTextLength = DeckUserDefaults.ocrMaxTextLength
     @State private var ocrRecognitionLanguages = Set(DeckUserDefaults.ocrRecognitionLanguages)
-    @State private var hasAccessibilityPermission: Bool = AXIsProcessTrusted()
+    @State private var pastePermission = PastePermission.current
     @State private var permissionTimer: Timer?
 
     private let ocrLanguageOptions: [OCRLanguageOption] = [
@@ -228,12 +228,10 @@ struct GeneralSettingsView: View {
             SettingsSection(NSLocalizedString("权限", comment: "Settings section: permissions")) {
                 SettingsRow(
                     title: AccessibilityPermission.listName,
-                    subtitle: hasAccessibilityPermission
-                        ? NSLocalizedString("Deck 可以直接粘贴到其他 App", comment: "Accessibility granted")
-                        : NSLocalizedString("若要直接粘贴到其他 App，请允许 Deck", comment: "Accessibility not granted"),
+                    subtitle: permissionSubtitle,
                     showDivider: false
                 ) {
-                    if hasAccessibilityPermission {
+                    if pastePermission == .granted {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
                     } else {
                         Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
@@ -462,8 +460,16 @@ struct GeneralSettingsView: View {
     
     // MARK: - Accessibility Settings
 
+    private var permissionSubtitle: String {
+        switch pastePermission {
+        case .granted: NSLocalizedString("Deck 可以直接粘贴到其他 App", comment: "Accessibility granted")
+        case .limited: AccessibilityPermission.limitedTitle
+        case .missing: NSLocalizedString("若要直接粘贴到其他 App，请允许 Deck", comment: "Accessibility not granted")
+        }
+    }
+
     private func refreshPermissionStatus() {
-        hasAccessibilityPermission = AXIsProcessTrusted()
+        pastePermission = .current
     }
 
     private func startPermissionTimer() {

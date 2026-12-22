@@ -661,7 +661,13 @@ final class DeckViewModel {
 
         let service = ClipboardService.shared
         let groups = service.groupsForPaste(items, asPlainText: asPlainText)
-        guard DeckUserDefaults.pasteDirectly, AXIsProcessTrusted(), groups.count > 1 else {
+        let permission = DeckUserDefaults.pasteDirectly ? PastePermission.current : nil
+        guard permission == .granted, groups.count > 1 else {
+            // With limited access we cannot send separate pastes, and a combined write would drop private formats.
+            if permission == .limited, items.contains(where: \.isUnsupported) {
+                NSSound.beep()
+                return
+            }
             guard service.write(items, asPlainText: asPlainText) else { return }
             let expectedChangeCount = service.pasteboard.changeCount
             markedItemIDs = []
@@ -765,7 +771,10 @@ final class DeckViewModel {
         fallbackToPreviousApplication: Bool = true,
         expectedPasteboardChangeCount: Int? = nil
     ) {
-        guard AXIsProcessTrusted() else {
+        let permission = PastePermission.current
+        // The item is already on the clipboard. Respect a limited grant without prompting on every paste.
+        if permission == .limited { return }
+        if permission == .missing {
             log.warn("Accessibility permission not granted")
             AccessibilityPermission.ask()
             return

@@ -669,6 +669,20 @@ enum PasteQueueCheck {
 
         let richPB = ClipboardService.shared.pasteboard
         let countBeforePlain = queue.remainingCount
+        let beforeLimitedPaste = richPB.changeCount
+        expect(queue.canPasteAllText, "limited access check needs two pasteable text entries")
+        PasteQueueService.isolatedPermission = .limited
+        let intercepted = sendKeyEvent(code: layoutVKeyCode, flags: .maskCommand, isAutorepeat: false)
+        let queueIntercepted = sendKeyEvent(code: layoutVKeyCode, flags: [.maskCommand, .maskControl], isAutorepeat: false)
+        expect(!intercepted && !queueIntercepted, "limited access swallowed a paste shortcut")
+        queue.pasteNext()
+        if let entry = queue.entries.last { queue.pasteEntry(id: entry.id) }
+        queue.pasteAllTextItems()
+        try await settle()
+        expect(richPB.changeCount == beforeLimitedPaste, "limited access overwrote the clipboard without pasting")
+        expect(queue.remainingCount == countBeforePlain && !queue.canUndoLastPaste, "limited access committed an undelivered paste")
+        PasteQueueService.isolatedPermission = .granted
+
         let optShiftCmdVTaken = sendKeyEvent(code: layoutVKeyCode, flags: [.maskCommand, .maskAlternate, .maskShift], isAutorepeat: false)
         try await settle()
         expect(optShiftCmdVTaken, "Opt+Shift+Cmd+V was not intercepted during Paste Stack")
