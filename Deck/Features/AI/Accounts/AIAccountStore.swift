@@ -140,7 +140,8 @@ final class AIAccountStore: ObservableObject {
 
     private func updateSelection(at date: Date? = nil) {
         let stored = AIProviderConfiguration.fromUserDefaults().selectedChoice
-        if stored != selection || date != nil {
+        // The default model can follow a refreshed catalog without anyone making a choice.
+        if date != nil || stored.provider != selection.provider {
             DeckUserDefaults.aiModelChangedAt = (date ?? Date()).timeIntervalSince1970
         }
         if stored != selection { selection = stored }
