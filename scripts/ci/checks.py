@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history  # noqa: E402
+from app_inputs import APP, SYNC_ENGINE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = ".github/workflows/ci.yml"
@@ -29,8 +30,6 @@ PLAN_ARTIFACT = "ci-plan"
 PLAN_FILENAME = "ci-plan.json"
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
-SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", "DeckAgent/", "DeckPluginRunner/", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -135,6 +134,7 @@ RELEASE_EXEMPT = {
 
 # Files that control how CI runs.
 MACHINERY_SCRIPTS = (
+    "scripts/ci/app_inputs.py",
     "scripts/ci/checks.py",
     "scripts/ci/history.py",
     "scripts/ci/wait_checks.py",
@@ -156,11 +156,16 @@ JOB_BLOCK_RE = re.compile(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", re.M)
 JOB_NAME_RE = re.compile(r"^    name:\s*(.+?)\s*$", re.M)
 
 
-def matches(pattern, path):
-    """Whether the path is what the pattern stands for."""
+@lru_cache(maxsize=None)
+def path_pattern(pattern):
     folder, rest = ("(?:.+/)?", pattern[3:]) if pattern.startswith("**/") else ("", pattern)
     name = "[^/]*".join(map(re.escape, rest.split("*")))
-    return re.fullmatch(folder + name + (".+" if rest.endswith("/") else "(?:/.+)?"), path) is not None
+    return re.compile(folder + name + (".+" if rest.endswith("/") else "(?:/.+)?"))
+
+
+def matches(pattern, path):
+    """Whether the path is what the pattern stands for."""
+    return path_pattern(pattern).fullmatch(path) is not None
 
 
 def sparse(pattern):
@@ -175,7 +180,7 @@ def is_direct_input(check, path):
 
 @lru_cache(maxsize=None)
 def is_input(check, path):
-    return any(matches(pattern, path) for pattern in CHECKS[check] + MACHINERY)
+    return is_direct_input(check, path) or path in MACHINERY
 
 
 def select(paths):
@@ -259,7 +264,7 @@ def compute_check_keys(entries, workflow_text, *, mode="pr"):
         else:
             hasher.update("\0".join(patterns).encode())
             hasher.update(b"\0--files--\0")
-            matched = [entry for entry, path in path_entries if any(matches(pattern, path) for pattern in patterns)]
+            matched = [entry for entry, path in path_entries if is_direct_input(check, path)]
             hasher.update("\0".join(matched).encode())
         hasher.update(b"\0--workflow--\0")
         hasher.update(preamble.encode())
@@ -271,47 +276,137 @@ def compute_check_keys(entries, workflow_text, *, mode="pr"):
         if check == "sync-models":
             hasher.update(b"\0--shard-job--\0")
             hasher.update(shard_block.encode())
+            hasher.update(json.dumps(build_sync_model_shards(entries), sort_keys=True).encode())
         if check in ("swift-fuzz", "deckclip-fuzz"):
             hasher.update(f"\0--fuzz-mode--\0{mode}".encode())
         keys[check] = hasher.hexdigest()
     return keys
 
 
-def build_sync_model_shards(entries):
-    """Partition every DeckSync/Spec/*.cfg into 6 balanced Linux shards run in parallel.
+# Only narrow a PR for known leaf inputs. Shared code, changes to the harness and
+# new areas keep the entire job. A push, scheduled run or release always uses full keys.
+SCENARIOS = {
+    "storage-and-settings": {"storage", "history-strip", "pasteboard-fallback", "panel", "settings"},
+    "chat-and-sync": {"ai-chat", "cloud-sync", "remote-ai"},
+    "deckclip-with-app": {"deckclip"},
+    "unit-tests": {"unit", "orbit"},
+    "ai-providers": {"providers", "agents"},
+}
 
-    Running all 6 shards in parallel finishes in ~7 minutes (bounded by the longest single shard)
-    while guaranteeing every passing `TLA+ models of sync` run certifies the entire `DeckSync/Spec/` tree.
-    """
-    cfgs = sorted(
-        path.rsplit("/", 1)[1]
-        for entry in entries
-        for path in (entry.split("\t", 1)[1],)
-        if path.startswith("DeckSync/Spec/") and path.endswith(".cfg")
-    )
-    if not cfgs:
-        return []
+APP_SCENARIOS = {
+    # HorizontalHistoryCardView lays out the restored source icon using HistoryStripView.margin.
+    "Deck/Features/Panel/History/HistoryStripView": {"history-strip", "panel", "cloud-sync"},
+    "Deck/Features/Panel/History/": {"history-strip", "panel"},
+    # Cloud sync renders a restored source icon and the pasteboard check uses the native drag helper.
+    "Deck/Features/Panel/Cards/": {"history-strip", "panel", "cloud-sync", "pasteboard-fallback"},
+    "Deck/Core/Panel/HistoryWheelDelta.swift": {"history-strip", "panel"},
+    "Deck/Features/AI/Chat/Transcript/": {"ai-chat"},
+    "Deck/Features/AI/Chat/History/": {"ai-chat"},
+    "Deck/Features/Settings/Pages/": {"settings"},
+    "Deck/App/Checks/SettingsWindowCheck": {"settings"},
+    "Deck/App/Checks/HistoryStripCheck": {"history-strip"},
+    "Deck/App/Checks/PanelCheck": {"panel"},
+    "Deck/App/Checks/AIChatStage": {"ai-chat"},
+    "Deck/App/Checks/CloudSyncCheck": {"cloud-sync"},
+    "Deck/App/Checks/RemoteAICheck": {"remote-ai"},
+    "Deck/App/Checks/DeckClipHost": {"deckclip", "ai-chat"},
+    "Deck/App/Checks/MemOptBenchmark+PasteboardFallback": {"pasteboard-fallback"},
+    "DeckTests/Integration/CLI/": {"deckclip"},
+    "deckclip/": {"deckclip"},
+}
 
-    buckets = {
-        "Relay-two": [],
-        "Relay-rest": [],
-        "Switch": [],
-        "Replica": [],
-        "Direct": [],
-        "Other": [],
-    }
-    for cfg in cfgs:
-        module = Path(cfg).stem.split("-", 1)[0]
-        if cfg == "Relay-two.cfg":
-            buckets["Relay-two"].append(cfg)
-        elif module == "Relay":
-            buckets["Relay-rest"].append(cfg)
-        elif module in ("Switch", "Replica", "Direct"):
-            buckets[module].append(cfg)
+
+def affected_scenarios(check, path):
+    if check in NEED_APP:
+        for prefix, scenarios in APP_SCENARIOS.items():
+            if path.startswith(prefix):
+                return SCENARIOS[check] & scenarios
+    elif check == "unit-tests":
+        if path.startswith(("DeckTests/Integration/Orbit/", "Deck/Features/Orbit/OrbitCLIBridgeService.swift")):
+            return {"orbit"}
+        if not path.startswith("Deck/Core/Orbit/"):
+            return {"unit"}
+    elif check == "ai-providers":
+        if path.startswith(("Deck/Core/AI/Agents/", "Deck/Features/AI/Agents/", "DeckTests/Integration/Agents/")):
+            return {"agents"}
+        if path.startswith("Deck/Features/AI/Providers/"):
+            return {"providers"}
+    return SCENARIOS[check]
+
+
+def affected_models(paths):
+    """Run all configurations of each independent model. Fall back on shared inputs or deletions."""
+    folder = ROOT / "DeckSync/Spec"
+    models = set()
+    changed_modules = set()
+    for path in paths:
+        if not is_direct_input("sync-models", path):
+            continue
+        source = ROOT / path
+        if source.parent != folder or source.suffix not in (".cfg", ".tla") or not source.is_file():
+            return set()
+        if source.suffix == ".tla":
+            changed_modules.add(source.stem)
+            models.add(source.stem)
         else:
-            buckets["Other"].append(cfg)
+            models.add(source.stem.split("-", 1)[0])
+    configured = {cfg.stem.split("-", 1)[0] for cfg in folder.glob("*.cfg")}
+    if not models or not models <= configured:
+        return set()
+    # Any reference from another module (including EXTENDS and INSTANCE) may
+    # change its behavior. False positives in comments only expand coverage.
+    for source in folder.glob("*.tla"):
+        if source.stem not in models and changed_modules.intersection(re.findall(r"\w+", source.read_text())):
+            return set()
+    return models
 
-    return [{"name": name, "configs": " ".join(items)} for name, items in buckets.items() if items]
+
+def scope_pr(reasons, keys, paths):
+    """Narrow individual jobs and isolate partial passes from full and differently scoped runs."""
+    scopes = {}
+    if any(p in MACHINERY for p in paths):
+        return scopes
+    if "sync-models" in reasons and (models := affected_models(paths)):
+        scopes["sync-models"] = sorted(models)
+    for check, full in SCENARIOS.items():
+        if check not in reasons:
+            continue
+        inputs = [p for p in paths if is_direct_input(check, p)]
+        selected = set().union(*(affected_scenarios(check, path) for path in inputs))
+        if not inputs:
+            continue
+        if not selected:
+            del reasons[check]
+        elif selected != full:
+            scopes[check] = sorted(selected)
+    for check, scope in scopes.items():
+        keys[check] = hashlib.sha256("\0".join([keys[check], *scope]).encode()).hexdigest()
+    return scopes
+
+
+def build_sync_model_shards(entries, models=None):
+    """Keep long TLC configurations off each other's critical paths. Include every negative control."""
+    buckets = {}
+    for entry in sorted(entries):
+        path = entry.split("\t", 1)[1]
+        if not path.startswith("DeckSync/Spec/") or not path.endswith(".cfg"):
+            continue
+        cfg = Path(path).name
+        module = Path(cfg).stem.split("-", 1)[0]
+        if models is not None and module not in models:
+            continue
+        if cfg in {
+            "PersonalSync-two.cfg", "PersonalSync-three.cfg",
+            "Relay-two.cfg", "Relay-one.cfg", "Direct-restores.cfg",
+            "Switch-forgery.cfg", "Switch-forgery-keys.cfg", "Replica-nearby.cfg", "Vault-three.cfg",
+        }:
+            name = Path(cfg).stem
+        elif module in {"PersonalSync", "Switch", "Replica", "Direct", "Relay"}:
+            name = module
+        else:
+            name = "Other"
+        buckets.setdefault(name, []).append(cfg)
+    return [{"name": name, "configs": " ".join(items)} for name, items in buckets.items()]
 
 
 def resolve_base(event, base):
@@ -376,7 +471,7 @@ def refine_machinery_only(selected, paths, head_keys, base_ref, *, mode="pr"):
     return refined
 
 
-def choose(event, base, request, *, head_entries=None, head_workflow=None):
+def choose(event, base, request, *, head_keys=None):
     """The checks to run, each with the reason, and what they were chosen by."""
     if event == "schedule" and request == LONG_FUZZ:
         return dict.fromkeys(("swift-fuzz", "deckclip-fuzz"), "requested"), "The long fuzz run.", None
@@ -391,9 +486,8 @@ def choose(event, base, request, *, head_entries=None, head_workflow=None):
 
     paths = git("diff", "--name-only", "--no-renames", "-z", base_ref, "HEAD").split("\0")[:-1]
     selected = select(paths)
-    if head_entries is not None and head_workflow is not None:
+    if head_keys is not None:
         mode = fuzz_mode(event, request)
-        head_keys = compute_check_keys(head_entries, head_workflow, mode=mode)
         selected = refine_machinery_only(selected, paths, head_keys, base_ref, mode=mode)
 
     reasons = {
@@ -433,8 +527,9 @@ def main():
     keys = compute_check_keys(entries, workflow_text, mode=mode)
     _, _, job_names = parse_workflow(workflow_text)
 
-    reasons, chosen_by, _ = choose(event, base, request, head_entries=entries, head_workflow=workflow_text)
+    reasons, chosen_by, paths = choose(event, base, request, head_keys=keys)
 
+    scopes = scope_pr(reasons, keys, paths) if event == "pull_request" and paths else {}
     reused = {}
     adopted = {}
     run_now = list(reasons)
@@ -480,7 +575,7 @@ def main():
         await_app = resolution["await_app"]
         cancel_runs = resolution["cancel_runs"]
 
-    sync_shards = build_sync_model_shards(entries) if "sync-models" in run_now else []
+    sync_shards = build_sync_model_shards(entries, scopes.get("sync-models")) if "sync-models" in run_now else []
 
     plan_path = os.environ.get("PLAN_PATH", "")
     if plan_path:
@@ -490,6 +585,7 @@ def main():
             "tree_id": tree_id,
             "event": event,
             "needed": list(reasons),
+            "scopes": scopes,
             "run": run_now,
             "reused": {k: v["run_id"] for k, v in reused.items()},
             "adopted": {k: v["run_id"] for k, v in adopted.items()},
@@ -502,6 +598,8 @@ def main():
     for check in CHECKS:
         if check in run_now:
             status = f"Run ({reasons[check]})"
+            if check in scopes:
+                status += " — " + ", ".join(scopes[check])
         elif check in reused:
             info = reused[check]
             label = "tree match" if info.get("source") == "tree" else "content key match"
@@ -525,11 +623,13 @@ def main():
 
     outputs = {
         "checks": json.dumps(list(reasons)),
+        "scenarios": json.dumps(sorted(s for c, full in SCENARIOS.items() if c in reasons for s in scopes.get(c, full))),
         "run": json.dumps(run_now),
         "reused": json.dumps(reused),
         "adopted": json.dumps(adopted),
         "inputs": json.dumps({check: "\n".join(map(sparse, patterns)) for check, patterns in CHECKS.items()}),
         "app-key": keys["app"],
+        "unit-key": keys["unit-tests"],
         "app-run-id": app_run_id,
         "await-app": json.dumps(await_app),
         "sync-model-shards": json.dumps(sync_shards),

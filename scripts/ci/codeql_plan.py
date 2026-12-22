@@ -19,9 +19,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checks  # noqa: E402
 import history  # noqa: E402
+from app_inputs import APP  # noqa: E402
 
 WORKFLOW_PATH = ".github/workflows/codeql.yml"
 PLAN_ARTIFACT = "codeql-plan"
+
+APP_INPUTS_PATH = "scripts/ci/app_inputs.py"
 
 LANGUAGES = {
     "actions": {
@@ -62,22 +65,29 @@ LANGUAGES = {
         "timeout": 20,
     },
     "swift": {
-        "inputs": [
-            "Config/", "Deck.xcodeproj/", "Deck/",
-            "DeckSync/Package.swift", "DeckSync/Sources/",
-        ],
-        "runner": "macos-26",
+        "inputs": [*APP, APP_INPUTS_PATH],
+        "runner": "macos-26-intel",
         "build_mode": "manual",
         "timeout": 60,
     },
 }
 
-MACHINERY = [WORKFLOW_PATH, "scripts/ci/codeql_results.py", "scripts/ci/codeql_plan.py", "scripts/ci/checks.py"]
+MACHINERY = [WORKFLOW_PATH, "scripts/ci/codeql_results.py", "scripts/ci/codeql_plan.py"]
+# The general CI planner supplies Git and matching helpers.
+# Hash the effective patterns and matched files below. Still verify the planner
+# itself before trusting a different PR.
+TRUSTED_SCRIPTS = [*MACHINERY, APP_INPUTS_PATH, "scripts/ci/checks.py", "scripts/ci/history.py"]
 JOB_NAMES = {language: f"Analyze {language}" for language in LANGUAGES}
 SARIF_ARTIFACTS = {language: f"codeql-sarif-{language}" for language in LANGUAGES}
 
 
 def is_language_input(language, path):
+    # These bundled resources are never passed to the Swift compiler. Keep asset
+    # and string catalogs in the key because Xcode can generate Swift symbols.
+    if (language == "swift" and path.startswith("Deck/Resources/")
+            and ".xcassets/" not in path and ".icon/" not in path
+            and path.endswith((".aiff", ".ink", ".js", ".md", ".png", ".svg", ".webp"))):
+        return False
     return any(checks.matches(pattern, path) for pattern in LANGUAGES[language]["inputs"] + MACHINERY)
 
 
@@ -94,10 +104,6 @@ def select_languages(paths):
 def compute_language_keys(entries, workflow_text):
     """Deterministic content key per CodeQL language."""
     path_entries = [(entry, entry.split("\t", 1)[1]) for entry in entries]
-    machinery_entries = [
-        entry for entry, path in path_entries
-        if any(checks.matches(pattern, path) for pattern in MACHINERY)
-    ]
     keys = {}
     for language, spec in LANGUAGES.items():
         hasher = hashlib.sha256()
@@ -106,11 +112,9 @@ def compute_language_keys(entries, workflow_text):
         hasher.update(b"\0--files--\0")
         matched = [
             entry for entry, path in path_entries
-            if any(checks.matches(pattern, path) for pattern in spec["inputs"])
+            if is_language_input(language, path)
         ]
         hasher.update("\0".join(matched).encode())
-        hasher.update(b"\0--machinery--\0")
-        hasher.update("\0".join(machinery_entries).encode())
         hasher.update(b"\0--workflow--\0")
         hasher.update(workflow_text.encode())
         keys[language] = hasher.hexdigest()
@@ -212,7 +216,7 @@ def main():
             client=client,
             planner_job_name="Choose CodeQL languages",
             macos_checks=frozenset({"swift"}),
-            trusted_ci_blobs=checks.tree_blobs_for(entries, [*MACHINERY, "scripts/ci/history.py"]),
+            trusted_ci_blobs=checks.tree_blobs_for(entries, TRUSTED_SCRIPTS),
             required_reuse_artifacts=SARIF_ARTIFACTS,
         )
         reused = resolution["reused"]

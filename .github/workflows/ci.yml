@@ -67,11 +67,13 @@ jobs:
       cancel-in-progress: true
     outputs:
       checks: ${{ steps.choose.outputs.checks }}
+      scenarios: ${{ steps.choose.outputs.scenarios }}
       run: ${{ steps.choose.outputs.run }}
       reused: ${{ steps.choose.outputs.reused }}
       adopted: ${{ steps.choose.outputs.adopted }}
       inputs: ${{ steps.choose.outputs.inputs }}
       app-key: ${{ steps.choose.outputs.app-key }}
+      unit-key: ${{ steps.choose.outputs.unit-key }}
       app-run-id: ${{ steps.choose.outputs.app-run-id }}
       await-app: ${{ steps.choose.outputs.await-app }}
       sync-model-shards: ${{ steps.choose.outputs.sync-model-shards }}
@@ -82,6 +84,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout: |
             /scripts/ci/
+            /DeckSync/Spec/
             /.github/workflows/ci.yml
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -364,6 +367,12 @@ jobs:
         with:
           path: ${{ runner.temp }}/deck-build/SourcePackages
           key: spm-${{ hashFiles('Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/deck-cas
+          key: xcode-27.1-${{ runner.arch }}-app-${{ needs.changes.outputs.app-key }}
+          restore-keys: xcode-27.1-${{ runner.arch }}-app-
       - name: Build the app
         if: steps.built.outputs.cache-hit != 'true'
         run: |
@@ -372,6 +381,8 @@ jobs:
             -destination 'platform=macOS,arch=arm64' \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/deck-cas" \
+            SWIFT_EMIT_LOC_STRINGS=NO DEBUG_INFORMATION_FORMAT= GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
           tar --zstd -cf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP/deck-build/Build/Products/Debug" Deck.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -419,14 +430,21 @@ jobs:
           github-token: ${{ github.token }}
       - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
       - name: Run isolated storage, search and history strip integration tests
+        env:
+          STORAGE: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'storage') }}
+          HISTORY_STRIP: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'history-strip') }}
         run: |
-          for scenario in paging deferred-text search-quality storage-upgrade history-strip; do
+          scenarios=()
+          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade); fi
+          if [[ "$HISTORY_STRIP" == true ]]; then scenarios+=(history-strip); fi
+          for scenario in "${scenarios[@]}"; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             env DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
               "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee "$scenario.log"
             grep -qx MEMOPT_OK "$scenario.log"
           done
       - name: Verify public clipboard capture when private events stop
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'pasteboard-fallback')
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-fallback.XXXXXX")"
           mkdir "$store/home" "$store/history-0" "$store/history-1"
@@ -440,6 +458,7 @@ jobs:
             grep -qx MEMOPT_OK "$store/fallback-$disabled.log"
           done
       - name: Check rapid panel shortcuts with Settings closed
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'panel')
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
           mkdir "$store/home" "$store/history"
@@ -450,6 +469,7 @@ jobs:
             "$store/Deck.app/Contents/MacOS/Deck" | tee "$store/shortcuts.log"
           grep -qx MEMOPT_OK "$store/shortcuts.log"
       - name: Check every settings page and menu
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'settings')
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
           mkdir "$store/home"
@@ -495,6 +515,7 @@ jobs:
           github-token: ${{ github.token }}
       - run: tar -xf "$RUNNER_TEMP/Deck.app.tar.zst" -C "$RUNNER_TEMP"
       - name: Take the chat window through its states
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'ai-chat')
         run: |
           store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
           mkdir "$store/home"
@@ -502,8 +523,14 @@ jobs:
             "$RUNNER_TEMP/Deck.app/Contents/MacOS/Deck" | tee ai-chat.log
           grep -qx MEMOPT_OK ai-chat.log
       - name: Sync with a stand-in iCloud and with a phone nearby, and answer questions from iPhone
+        env:
+          CLOUD_SYNC: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'cloud-sync') }}
+          REMOTE_AI: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'remote-ai') }}
         run: |
-          for scenario in cloud-sync remote-ai; do
+          scenarios=()
+          if [[ "$CLOUD_SYNC" == true ]]; then scenarios+=(cloud-sync); fi
+          if [[ "$REMOTE_AI" == true ]]; then scenarios+=(remote-ai); fi
+          for scenario in "${scenarios[@]}"; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"
             mkdir "$store/home"
             env CFFIXED_USER_HOME="$store/home" DECK_MEMOPT_STORAGE="$store" DECK_MEMOPT_SCENARIO="$scenario" \
@@ -577,10 +604,18 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
         with:
           path: ${{ runner.temp }}/deck-build/SourcePackages
           key: spm-${{ hashFiles('Deck.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
+        with:
+          path: ${{ runner.temp }}/deck-cas
+          key: xcode-27.1-${{ runner.arch }}-unit-${{ needs.changes.outputs.unit-key }}
+          restore-keys: xcode-27.1-${{ runner.arch }}-unit-
       - name: Run the tests
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
         run: |
           mkdir "$RUNNER_TEMP/deck-results"
           xcodebuild test -quiet \
@@ -589,12 +624,14 @@ jobs:
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" -enableCodeCoverage YES \
             -resultBundlePath "$RUNNER_TEMP/deck-results/Deck.xcresult" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/deck-cas" \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
             2>&1 | tee "$RUNNER_TEMP/deck-results/xcodebuild.log"
       - name: Verify Orbit copy and delete responses
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'orbit')
         run: sh DeckTests/Integration/Orbit/run.sh
       - name: Report executed line coverage
-        if: always() && !cancelled()
+        if: always() && !cancelled() && contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
         run: |
           result="$RUNNER_TEMP/deck-results/Deck.xcresult"
           if [[ -d "$result" ]]; then
@@ -610,7 +647,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && !cancelled()
+        if: always() && !cancelled() && contains(fromJSON(needs.changes.outputs.scenarios), 'unit')
         with:
           name: unit-test-results
           path: ${{ runner.temp }}/deck-results
@@ -634,8 +671,10 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Run offline AI provider integration tests
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'providers')
         run: sh DeckTests/Integration/AIProviders/run.sh
       - name: Run agent session tests against stand-in agents
+        if: contains(fromJSON(needs.changes.outputs.scenarios), 'agents')
         run: sh DeckTests/Integration/Agents/run.sh
 
   sync-engine:

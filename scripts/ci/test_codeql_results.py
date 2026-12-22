@@ -40,6 +40,20 @@ class LeaveOutTests(unittest.TestCase):
             for name in ["cpp.sarif", "other.sarif"]:
                 self.assertEqual(json.loads(Path(folder, name).read_text())["runs"][0]["results"], [])
 
+    def test_expected_files_and_compiler_errors_do_not_count_as_extraction(self):
+        def notice(kind, uri):
+            return {"descriptor": {"id": kind}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}}}]}
+        report = {"runs": [{"invocations": [{"toolExecutionNotifications": [
+            notice("cli/expected-extracted-files/swift", "Deck/Missing.swift"),
+            notice("swift/diagnostics/extraction-errors", "Deck/Missing.swift"),
+            notice("swift/diagnostics/successfully-extracted-files", "Deck/View%2BLayout.swift"),
+        ]}]}]}
+        self.assertEqual(codeql_results.extracted_swift_files(report), {"Deck/View+Layout.swift"})
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "swift.sarif").write_text(json.dumps(report))
+            with self.assertRaisesRegex(SystemExit, "Incomplete Swift extraction"):
+                codeql_results.main(folder, "swift")
+
     def test_a_folder_without_results_is_an_error(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(SystemExit):
             codeql_results.main(folder)

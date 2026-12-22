@@ -49,7 +49,31 @@ class CodeQLPlanTests(unittest.TestCase):
         for path in codeql_plan.MACHINERY:
             self.assertEqual(codeql_plan.select_languages([path]).keys(), codeql_plan.LANGUAGES.keys(), path)
 
+    def test_selection_and_keys_agree_on_swift_build_inputs(self):
+        def changed(path):
+            before, after = [
+                codeql_plan.compute_language_keys([f"100644 blob {blob}\t{path}"], WORKFLOW)
+                for blob in ("a", "b")
+            ]
+            return {lang for lang in before if before[lang] != after[lang]}
+
+        for path, languages in (
+            ("scripts/ci/checks.py", {"python"}),
+            ("scripts/ci/app_inputs.py", {"python", "swift"}),
+            ("Deck/Resources/ai-script.js", {"javascript-typescript"}),
+            ("Deck/Resources/Orbit/OrbitIcon.png", set()),
+            ("Deck/Resources/Assets.xcassets/Icon.imageset/icon.png", {"swift"}),
+            ("Deck/Resources/Localizable.xcstrings", {"swift"}),
+            ("Deck/Bridging.h", {"swift", "c-cpp"}),
+            ("Deck.xcodeproj/project.pbxproj", {"swift"}),
+            ("DeckSync/Sources/DeckSync/Vault.swift", {"swift"}),
+            ("scripts/ci/codeql_results.py", set(codeql_plan.LANGUAGES)),
+        ):
+            self.assertEqual(codeql_plan.select_languages([path]).keys(), languages, path)
+            self.assertEqual(changed(path), languages, path)
+
     def test_swift_changes_trigger_swift_only(self):
+        self.assertEqual(codeql_plan.select_languages(["DeckPluginRunner/main.swift"]).keys(), {"swift"})
         self.assertEqual(codeql_plan.select_languages(["Deck/App/AppDelegate.swift"]).keys(), {"swift"})
         self.assertEqual(codeql_plan.select_languages(["DeckSync/Sources/DeckSync/Vault/Vault.swift"]).keys(), {"swift"})
 
@@ -66,6 +90,8 @@ class CodeQLPlanTests(unittest.TestCase):
             (".rs", "rust"),
         )
         for path in FILES:
+            if path.endswith(".swift") and path.startswith(("Deck/", "DeckPluginRunner/", "DeckSync/Sources/")):
+                self.assertTrue(codeql_plan.is_language_input("swift", path), path)
             for ext, lang in expectations:
                 if path.endswith(ext):
                     self.assertTrue(codeql_plan.is_language_input(lang, path), f"{path} not covered by CodeQL {lang}")
@@ -92,7 +118,7 @@ class CodeQLPlanTests(unittest.TestCase):
         self.assertIn("github/codeql-action/upload-sarif@", JOBS["wait-adopted"])
         self.assertIn("\n    needs: changes\n", "\n" + JOBS["wait-adopted"])
         self.assertNotIn("needs.analyze.result", JOBS["wait-adopted"])
-        self.assertIn("scripts/ci/checks.py", codeql_plan.MACHINERY)
+        self.assertIn("scripts/ci/checks.py", codeql_plan.TRUSTED_SCRIPTS)
 
 
 if __name__ == "__main__":

@@ -218,6 +218,15 @@ from those inputs and each check's workflow definition. A job checks out the inp
 and nothing else, so a check that starts to read another file fails until that file is one of its
 inputs. A new file has to be an input of a check or listed in `UNUSED`.
 
+The PR time budget is under ten minutes from trigger to the last required check, including queue
+time and CodeQL. Aim for under three minutes. A timeout, cancellation or incomplete scan does
+not count as a pass.
+
+- For known feature inputs, PRs run the union of affected scenarios in `scripts/ci/checks.py`.
+  Shared or unclassified app inputs retain all integration scenarios. A partial pass has a separate
+  key and cannot certify a full run on `main` or a release.
+- The app and unit tests restore separate Xcode compiler caches. Swift CodeQL always builds from
+  source on a cache miss for the analysis and verifies that the production Swift files were extracted.
 - Checks whose content key already passed in a recent trusted workflow run are reused without
   re-running.
 - On pull requests, checks whose content key matches an active in-flight job on the same PR are
