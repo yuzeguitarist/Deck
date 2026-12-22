@@ -356,7 +356,8 @@ public actor Replica {
         let nowMilliseconds = Self.milliseconds(now)
         return try commit(origin: .sync) { changes in
             for item in incoming {
-                guard HybridClock.isWithinDrift(item.document.newest, now: nowMilliseconds) else { continue }
+                guard HybridClock.isWithinDrift(item.document.newest, now: nowMilliseconds),
+                    Clip.Content.hasValidLayout(item.key, item.document) else { continue }
                 let entry = try stored(item.key)
                 let merged = (try known(item.key, entry) ?? Document()).joined(with: item.document)
                 clock.observe(item.document.newest, now: nowMilliseconds)
@@ -398,7 +399,7 @@ public actor Replica {
         let changes = try commit(origin: .sync) { changes in
             var anyRejected = false
             for (key, document) in documents {
-                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds) else {
+                guard HybridClock.isWithinDrift(document.newest, now: nowMilliseconds), Clip.Content.hasValidLayout(key, document) else {
                     anyRejected = true
                     continue
                 }
@@ -709,6 +710,19 @@ public actor Replica {
         return try database.first(
             "SELECT 1 FROM sync_blobs WHERE id = ? AND time = ? AND device = ? AND (action = ? OR (action = ? AND done > 0))",
             blob.id, time, device, Self.sent, Self.missing) { _ in true } ?? false
+    }
+
+    func blobPage(after sequence: Int, through end: Int, limit: Int) throws -> (last: Int?, copies: [(blob: Blob, parts: Int)]) {
+        let page = try database.query(
+            "SELECT sequence, id, body FROM sync_documents WHERE kind = ? AND sequence > ? AND sequence <= ? ORDER BY sequence LIMIT ?",
+            Int(DocumentKey.Kind.clip.rawValue), sequence, end, limit
+        ) { row -> (Int, (Blob, Int)?) in
+            let key = DocumentKey(.clip, row.string(1))
+            let document = try decode(row.data(2))
+            guard let stamp = document.field(Document.content)?.stamp, let layout = Self.layout(key, document) else { return (row.int(0), nil) }
+            return (row.int(0), (Blob(id: key.id, stamp: stamp), layout.parts))
+        }
+        return (page.count == limit ? page.last?.0 : nil, page.compactMap { $0.1 })
     }
 
     /// All large data that belongs to a clip now.

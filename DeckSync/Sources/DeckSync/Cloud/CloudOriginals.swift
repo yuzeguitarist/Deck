@@ -403,12 +403,23 @@ actor CloudOriginals {
             do {
                 guard let sealer = await currentSealer(), try await replica.state(CloudLink.StateKey.checkedBlobs) == nil else { return }
                 guard mine == generation, network != .offline else { return }
-                let missing = try await blobs(sealer).missing(replica.blobs().map { ($0.blob, $0.layout.parts) })
-                guard mine == generation else { return }
-                try await replica.sendAgain(missing)
+                let end = try await replica.lastSequence()
+                var cursor = 0
+                repeat {
+                    guard mine == generation, network != .offline else { return }
+                    let page = try await replica.blobPage(after: cursor, through: end, limit: min(documentLimit, 200))
+                    let missing = try await blobs(sealer).missing(page.copies)
+                    guard mine == generation, network != .offline else { return }
+                    if !missing.isEmpty {
+                        try await replica.sendAgain(missing)
+                        await report(.wantsToMove)
+                    }
+                    guard let next = page.last else { break }
+                    cursor = next
+                    await Task.yield()
+                } while cursor < end
                 guard mine == generation else { return }
                 try await replica.setState(CloudLink.StateKey.checkedBlobs, Data([1]))
-                if mine == generation, !missing.isEmpty { await report(.wantsToMove) }
             } catch {
                 guard mine == generation else { return }
                 await report(.failed(error, hasNoRoom: refusals.hasNoRoom))
@@ -419,7 +430,7 @@ actor CloudOriginals {
     /// Deletes all parts of a copy, or sends the next parts of an upload and counts them.
     private func step(_ task: Replica.BlobTask, _ blobs: CloudBlobs, _ path: Network) async throws -> Bool {
         guard task.action == .upload else {
-            try await blobs.delete(task.blob, parts: task.parts)
+            if (1...CloudBlobs.sizeLimit).contains(task.size) { try await blobs.delete(task.blob, parts: task.parts) }
             try await replica.finish(task)
             return true
         }
