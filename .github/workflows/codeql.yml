@@ -115,7 +115,7 @@ jobs:
         with:
           languages: ${{ matrix.target.language }}
           build-mode: ${{ matrix.target.build-mode }}
-      # Each Swift frontend invocation is traced separately. Bound the number of batches,
+      # CodeQL traces every frontend. Type-check each module once in Debug mode,
       # but always compile every source from scratch for extraction. The extractor's
       # Clang cannot read Xcode's precompiled bridging header or explicit modules.
       - name: Build the app
@@ -128,7 +128,7 @@ jobs:
             -destination 'generic/platform=macOS' ARCHS=arm64 \
             -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
             -derivedDataPath "$RUNNER_TEMP/deck-build" \
-            "OTHER_SWIFT_FLAGS=\$(inherited) -driver-batch-count 6" \
+            SWIFT_COMPILATION_MODE=wholemodule SWIFT_OPTIMIZATION_LEVEL=-Onone \
             COMPILATION_CACHE_ENABLE_CACHING=NO SWIFT_ENABLE_COMPILE_CACHE=NO \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO CLANG_ENABLE_EXPLICIT_MODULES=NO SWIFT_PRECOMPILE_BRIDGING_HEADER=NO \
             COMPILER_INDEX_STORE_ENABLE=NO SWIFT_EMIT_LOC_STRINGS=NO \
