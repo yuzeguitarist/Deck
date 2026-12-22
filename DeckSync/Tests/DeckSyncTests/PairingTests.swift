@@ -86,7 +86,7 @@ struct PairingTests {
         let guest = try Device("guest", 3, in: room, ways: [.network])
         try await old.link.start()
         try await old.copy(["one"])
-        try await phone.link.start()
+        try await phone.link.startForPairing()
         let code = try await phone.link.makeOffer()
         #expect(await room.calls.isEmpty)
         await phone.link.cancelOffer()

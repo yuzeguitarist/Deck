@@ -103,7 +103,9 @@ public actor NearbyLink: RelayChannel {
     private var ways: Set<NearbyWay>
     private var finders: [NearbyWay: any NearbyFinder] = [:]
     private var revision = 0
-    private var isRunning = false
+    private enum Activity { case stopped, pairing, syncing }
+    private var activity = Activity.stopped
+    private var isRunning: Bool { activity != .stopped }
     private var isResting = false
     private var drain: Task<Void, Never>?
     private var refreshes = 0
@@ -185,11 +187,20 @@ public actor NearbyLink: RelayChannel {
 
     // MARK: Starting and stopping
 
+    /// Starts a temporary link for codes alone. Existing devices can sync only after start().
+    public func startForPairing() async throws {
+        guard !isRunning else { return }
+        try load()
+        activity = .pairing
+        if isResting { await setResting(false) }
+        await replan()
+    }
+
     /// Finds the other devices and stays connected to them. Call it when the app starts or comes to the
     /// front. It may be called again, also after `rest`.
     public func start() async throws {
         try load()
-        isRunning = true
+        activity = .syncing
         endDrain()
         if isResting { await setResting(false) }
         await replan()
@@ -202,7 +213,7 @@ public actor NearbyLink: RelayChannel {
     /// Returns when everything that was under way is done, after a few seconds at most.
     public func rest() async throws {
         try load()
-        isRunning = true
+        activity = .syncing
         // The last connection to finish wakes us. Do not poll a quiet radio.
         if !connections.isEmpty, drain == nil {
             drain = Task { try? await Task.sleep(for: .seconds(5)) }
@@ -254,7 +265,7 @@ public actor NearbyLink: RelayChannel {
     }
 
     public func stop() async {
-        isRunning = false
+        activity = .stopped
         endDrain()
         withdrawOffer()
         fail(PairingError.notFound)
@@ -381,7 +392,8 @@ public actor NearbyLink: RelayChannel {
     }
 
     private var keys: [VaultKey] {
-        ([pairedKey, vault.current].compactMap { $0 } + vault.former).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        guard activity != .pairing else { return [] }
+        return ([pairedKey, vault.current].compactMap { $0 } + vault.former).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
     private enum SecretName { static let pairedKey = "paired-key", identity = "identity" }
