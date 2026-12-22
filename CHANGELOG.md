@@ -16,7 +16,6 @@ Entries from 1.4.7 on are written by `python3 scripts/release/notes.py changelog
 - **Nearby sync and iCloud** — New copies start syncing sooner. When a connection drops, Deck can resume from verified chunks of the original. On constrained networks, iCloud recovery runs in smaller batches and picks up where it left off.
 - **Source apps in history** — Synced items can now show the original app’s icon without sharing its local path. When the source app is unknown, Deck shows which platform the copy came from.
 - **Direct paste on macOS 27.3** — Deck explains when access to selected apps prevents direct paste. You can keep your current permissions and press ⌘V in the destination app.
-- **Clipboard panel** — The first page is ready sooner when the panel opens, and the background now moves with the cards as the panel slides into view.
 
 ### Fixed
 
