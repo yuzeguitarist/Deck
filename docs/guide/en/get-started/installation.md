@@ -22,9 +22,13 @@ The first time Deck starts, a welcome window helps you set it up: open at login,
 
 ## Set up direct paste
 
-Deck sends a keyboard shortcut to paste into other apps. You can skip this permission. To paste manually, double-click an item in Deck or select it in the list and press **Return**. Then press **⌘V** in the destination app.
+Deck sends a keyboard shortcut to paste into other apps. You can skip this permission and paste manually.
 
-Click **Open System Settings** in the welcome window or **Open Settings** under **Settings › General › Permissions**. If the row already says **On**, you can skip these steps.
+1. Double-click an item in Deck or select it in the list and press **Return**.
+2. If Deck asks for permission, click **Set Up Later**. To avoid this prompt when pasting manually, turn off **Double-Click to Paste** in **Settings › General**.
+3. Switch to the destination app and press **⌘V**.
+
+To enable direct paste, click **Open System Settings** in the welcome window or **Open Settings** under **Settings › General › Permissions**. If the row already says **On**, you can skip these steps.
 
 - On **macOS 27.3 or later**, click **+** below **System & App Protection Override** and select **Deck** from **Recently Requested** or **Applications**. If Deck is already listed, click **ⓘ** to review its access.
   - If access to selected apps prevents Deck from sending keystrokes, you can keep that access and paste manually.

@@ -10,7 +10,7 @@ Check the permission row under **Settings › General › Permissions**.
 - If you see **Open Settings**, click it and follow the [installation guide](../get-started/installation.md) to add Deck or review its access.
 - If the row says **On**, check that **Double-Click to Paste** is enabled in **Settings › General**.
 
-To paste manually, double-click the item in Deck or press **Return** with the item selected in the list, then press **⌘V** in the destination app.
+To paste manually, double-click the item in Deck or press **Return** with the item selected in the list. If Deck asks for permission, click **Set Up Later**. Then press **⌘V** in the destination app.
 
 ## A shortcut does nothing
 

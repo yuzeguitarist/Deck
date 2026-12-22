@@ -694,7 +694,7 @@ final class DeckViewModel {
     func copySelection(around item: ClipboardItem) {
         let items = selection(around: item)
         guard items.count > 1 else { return copyItem(item) }
-        if ClipboardService.shared.write(items) {
+        if ClipboardService.shared.write(items, skippingUnsupported: true) {
             ClipboardService.shared.playLocalCopyFeedback()
         }
     }

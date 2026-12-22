@@ -492,10 +492,11 @@ extension ClipboardService {
 
     /// Writes several items at once: their texts as one, a line break between them, and their files and images
     /// as files. As plain text, an image is its recognized text and non-image files become newline-joined paths.
-    func write(_ items: [ClipboardItem], asPlainText: Bool = false) -> Bool {
-        if items.count == 1 { return paste(items[0], asPlainText: asPlainText) }
-        // A private format can only be restored on its own. Never commit a partial selection.
-        guard !items.contains(where: \.isUnsupported) else {
+    func write(_ selection: [ClipboardItem], asPlainText: Bool = false, skippingUnsupported: Bool = false) -> Bool {
+        if selection.count == 1 { return paste(selection[0], asPlainText: asPlainText) }
+        // Copy can keep just the supported items. Paste must preserve the whole selection.
+        let items = selection.filter { !$0.isUnsupported }
+        guard skippingUnsupported || items.count == selection.count else {
             NSSound.beep()
             return false
         }

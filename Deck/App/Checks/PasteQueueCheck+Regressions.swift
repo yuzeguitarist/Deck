@@ -67,6 +67,8 @@ extension PasteQueueCheck {
         let beforeMixed = plainPB.changeCount
         expect(!service.write(mixed), "Mixed paste silently omitted a private format")
         expect(plainPB.changeCount == beforeMixed, "Rejected mixed paste replaced the clipboard")
+        expect(service.write(mixed, skippingUnsupported: true), "Mixed copy rejected the supported text")
+        expect(plainPB.string(forType: .string) == "Text", "Mixed copy lost the supported text")
         let groups = service.groupsForPaste(mixed, asPlainText: false)
         expect(groups.count == 2 && groups.allSatisfy { service.write($0) }, "Separate paste groups failed")
         expect(plainPB.data(forType: privateType) == payload, "Single-item paste lost the private format")
