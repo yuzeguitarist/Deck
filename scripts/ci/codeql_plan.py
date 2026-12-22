@@ -19,9 +19,12 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checks  # noqa: E402
 import history  # noqa: E402
+from app_inputs import APP  # noqa: E402
 
 WORKFLOW_PATH = ".github/workflows/codeql.yml"
 PLAN_ARTIFACT = "codeql-plan"
+
+APP_INPUTS_PATH = "scripts/ci/app_inputs.py"
 
 LANGUAGES = {
     "actions": {
@@ -62,7 +65,7 @@ LANGUAGES = {
         "timeout": 20,
     },
     "swift": {
-        "inputs": checks.APP,
+        "inputs": [*APP, APP_INPUTS_PATH],
         "runner": "macos-26-intel",
         "build_mode": "manual",
         "timeout": 60,
@@ -70,10 +73,10 @@ LANGUAGES = {
 }
 
 MACHINERY = [WORKFLOW_PATH, "scripts/ci/codeql_results.py", "scripts/ci/codeql_plan.py"]
-# The general CI planner supplies patterns and Git helpers, not analysis settings.
+# The general CI planner supplies Git and matching helpers.
 # Hash the effective patterns and matched files below. Still verify the planner
 # itself before trusting a different PR.
-TRUSTED_SCRIPTS = [*MACHINERY, "scripts/ci/checks.py", "scripts/ci/history.py"]
+TRUSTED_SCRIPTS = [*MACHINERY, APP_INPUTS_PATH, "scripts/ci/checks.py", "scripts/ci/history.py"]
 JOB_NAMES = {language: f"Analyze {language}" for language in LANGUAGES}
 SARIF_ARTIFACTS = {language: f"codeql-sarif-{language}" for language in LANGUAGES}
 

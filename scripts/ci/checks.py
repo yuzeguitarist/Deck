@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history  # noqa: E402
+from app_inputs import APP, SYNC_ENGINE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = ".github/workflows/ci.yml"
@@ -29,8 +30,6 @@ PLAN_ARTIFACT = "ci-plan"
 PLAN_FILENAME = "ci-plan.json"
 
 # Paths from the root of the repository. A folder ends with "/", "*" stands for a part of a name, "**/" for any folder.
-SYNC_ENGINE = ["DeckSync/Package.swift", "DeckSync/Sources/"]
-APP = ["Config/", "Deck.xcodeproj/", "Deck/", "DeckAgent/", "DeckPluginRunner/", *SYNC_ENGINE]
 DECKCLIP = [
     "DeckTests/Unit/CLI/Fixtures/handshake.json", "deckclip/Cargo.lock", "deckclip/Cargo.toml", "deckclip/deckclip/",
     "deckclip/deckclip-core/", "deckclip/deckclip-protocol/", "deckclip/rust-toolchain.toml",
@@ -135,6 +134,7 @@ RELEASE_EXEMPT = {
 
 # Files that control how CI runs.
 MACHINERY_SCRIPTS = (
+    "scripts/ci/app_inputs.py",
     "scripts/ci/checks.py",
     "scripts/ci/history.py",
     "scripts/ci/wait_checks.py",
@@ -294,6 +294,8 @@ SCENARIOS = {
 }
 
 APP_SCENARIOS = {
+    # HorizontalHistoryCardView lays out the restored source icon using HistoryStripView.margin.
+    "Deck/Features/Panel/History/HistoryStripView": {"history-strip", "panel", "cloud-sync"},
     "Deck/Features/Panel/History/": {"history-strip", "panel"},
     # Cloud sync renders a restored source icon and the pasteboard check uses the native drag helper.
     "Deck/Features/Panel/Cards/": {"history-strip", "panel", "cloud-sync", "pasteboard-fallback"},

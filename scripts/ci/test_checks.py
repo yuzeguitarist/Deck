@@ -135,6 +135,11 @@ class PullRequestScopeTests(unittest.TestCase):
         self.assertNotEqual(keys["storage-and-settings"], other["storage-and-settings"])
         self.assertEqual(self.plan(chat, history)[2], keys)
 
+    def test_history_strip_layout_also_affects_cloud_source_icons(self):
+        _, scopes, _ = self.plan("Deck/Features/Panel/History/HistoryStripView.swift")
+        self.assertEqual(scopes["chat-and-sync"], ["cloud-sync"])
+        self.assertEqual(scopes["storage-and-settings"], ["history-strip", "panel"])
+
     def test_card_consumers_include_cloud_source_icons_and_pasteboard_drag(self):
         for name in ("HorizontalHistoryCardView+Layout.swift", "ClipItemNativeDragHelper.swift"):
             jobs, scopes, _ = self.plan("Deck/Features/Panel/Cards/" + name)

@@ -59,6 +59,7 @@ class CodeQLPlanTests(unittest.TestCase):
 
         for path, languages in (
             ("scripts/ci/checks.py", {"python"}),
+            ("scripts/ci/app_inputs.py", {"python", "swift"}),
             ("Deck/Resources/ai-script.js", {"javascript-typescript"}),
             ("Deck/Resources/Orbit/OrbitIcon.png", set()),
             ("Deck/Resources/Assets.xcassets/Icon.imageset/icon.png", {"swift"}),
