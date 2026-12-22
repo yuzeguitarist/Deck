@@ -20,6 +20,24 @@ struct CloudOriginalsTests {
         #expect(try await place.replica.blobTasks().count == 90)
     }
 
+    @Test func constrainedRecoveryStopsAndResumesWithoutCheckingTheSameParts() async throws {
+        let place = try await Place()
+        await place.originals.setNetwork(.constrained)
+        for i in 0..<18 { try await place.copy("clip-\(i)", size: 12 * 1024) }
+        await place.originals.check()
+        try #require(try await eventually {
+            let done = try await place.replica.state(CloudLink.StateKey.checkedBlobs)
+            return try await place.replica.state("cloud.checking-blobs") != nil || done != nil
+        })
+        #expect(try await place.replica.state(CloudLink.StateKey.checkedBlobs) == nil)
+        #expect(await place.store.suiteRequests == [192])
+        await place.originals.stop()
+        await place.originals.setNetwork(.standard)
+        await place.originals.check()
+        try #require(try await eventually { try await place.replica.state(CloudLink.StateKey.checkedBlobs) != nil })
+        #expect(await place.store.suiteRequests == [192, 24])
+    }
+
     /// What the link was told.
     private actor Events {
         private(set) var all: [CloudOriginals.Event] = []
