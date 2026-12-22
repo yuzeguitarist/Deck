@@ -87,6 +87,8 @@ class InputTests(unittest.TestCase):
             swift_paths = re.findall(r"(?:Deck|DeckTests)/[\w./+-]+\.swift", text)
             self.assertTrue(swift_paths, script)
             for path in swift_paths:
+                scenario = "agents" if "/Agents/" in script else "providers"
+                self.assertIn(scenario, checks.affected_scenarios("ai-providers", path), path)
                 self.assertTrue(checks.is_direct_input("ai-providers", path), f"{path} from {script} missing from ai-providers")
         self.assertNotIn("ai-providers", checks.select(["Deck/Features/AI/Chat/Window/AIChatWindowController.swift"]))
 
@@ -98,6 +100,7 @@ class InputTests(unittest.TestCase):
         self.assertTrue(paths)
         for path in (script, *paths):
             self.assertTrue(checks.is_direct_input("unit-tests", path), path)
+            self.assertIn("orbit", checks.affected_scenarios("unit-tests", path), path)
 
     def test_swift_fuzz_matches_every_file_in_run_script(self):
         text = (ROOT / "verification/swift-fuzz/run.sh").read_text(encoding="utf-8")
@@ -108,6 +111,49 @@ class InputTests(unittest.TestCase):
             self.assertTrue(matched, pattern)
             for path in matched:
                 self.assertTrue(checks.is_direct_input("swift-fuzz", path), f"{path} missing from swift-fuzz")
+
+
+class PullRequestScopeTests(unittest.TestCase):
+    def plan(self, *paths):
+        reasons = checks.select(paths)
+        keys = dict.fromkeys(reasons, "full")
+        scopes = checks.scope_pr(reasons, keys, paths)
+        return reasons.keys(), scopes, keys
+
+    def test_history_and_chat_edits_union_their_scenarios(self):
+        history = "Deck/Core/Panel/HistoryWheelDelta.swift"
+        chat = "Deck/Features/AI/Chat/Transcript/AIChatText.swift"
+        jobs, scopes, keys = self.plan(history, chat)
+        self.assertIn("app", jobs)
+        self.assertNotIn("deckclip-with-app", jobs)
+        self.assertEqual(scopes, {
+            "storage-and-settings": ["history-strip", "panel"], "chat-and-sync": ["ai-chat"],
+            "unit-tests": ["unit"],
+        })
+        other = self.plan("Deck/App/Checks/SettingsWindowCheck.swift")[2]
+        self.assertNotEqual(keys["storage-and-settings"], "full")
+        self.assertNotEqual(keys["storage-and-settings"], other["storage-and-settings"])
+        self.assertEqual(self.plan(chat, history)[2], keys)
+
+    def test_shared_unknown_and_machinery_changes_keep_integration_coverage(self):
+        for path in ("Deck/Features/AI/Chat/Composer/AIChatAttachment.swift", "Deck/Core/Storage/New.swift",
+                     "Deck/NewFeature/Future.swift", "Config/Deck.xcconfig", *checks.MACHINERY):
+            jobs, scopes, keys = self.plan("Deck/App/Checks/SettingsWindowCheck.swift", path)
+            self.assertLessEqual(checks.NEED_APP, jobs)
+            for job in checks.NEED_APP:
+                self.assertNotIn(job, scopes)
+                self.assertEqual(keys[job], "full")
+
+    def test_cli_changes_still_need_the_app(self):
+        jobs, _, _ = self.plan("deckclip/deckclip/src/main.rs")
+        self.assertLessEqual({"deckclip-with-app", "app", "rust-tests"}, jobs)
+        self.assertNotIn("chat-and-sync", jobs)
+        self.assertNotIn("storage-and-settings", jobs)
+
+    def test_workflow_consumes_each_scenario(self):
+        for job, scenarios in checks.SCENARIOS.items():
+            if job != "deckclip-with-app":
+                self.assertEqual(set(re.findall(r"contains\(fromJSON\(needs.changes.outputs.scenarios\), '([^']+)'\)", JOBS[job])), scenarios)
 
 
 class ContentKeyTests(unittest.TestCase):
@@ -182,7 +228,9 @@ class SyncModelShardTests(unittest.TestCase):
     def test_all_configs_covered_without_overlap_and_handles_no_hyphen_cfg(self):
         entries = checks.ls_tree("HEAD")
         shards = checks.build_sync_model_shards(entries)
-        self.assertEqual(len(shards), 6)
+        self.assertEqual(len(shards), len({shard["name"] for shard in shards}))
+        for cfg in ("Direct-restores.cfg", "Relay-one.cfg", "Relay-two.cfg", "Switch-forgery.cfg", "Vault-three.cfg"):
+            self.assertIn(cfg, [shard["configs"] for shard in shards])
         covered = [cfg for shard in shards for cfg in shard["configs"].split()]
         expected = sorted(p.rsplit("/", 1)[1] for p in FILES if p.startswith("DeckSync/Spec/") and p.endswith(".cfg"))
         self.assertEqual(sorted(covered), expected)
