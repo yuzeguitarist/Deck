@@ -153,6 +153,22 @@ class PullRequestScopeTests(unittest.TestCase):
                 self.assertNotIn(job, scopes)
                 self.assertEqual(keys[job], "full")
 
+    def test_models_keep_their_controls_and_cannot_certify_the_full_suite(self):
+        with mock.patch.object(Path, "read_text", return_value="EXTENDS Naturals"):
+            _, scopes, keys = self.plan("DeckSync/Spec/PersonalSync.tla", "DeckSync/Spec/Vault-three.cfg")
+        self.assertEqual(scopes["sync-models"], ["PersonalSync", "Vault"])
+        self.assertNotEqual(keys["sync-models"], "full")
+        shards = checks.build_sync_model_shards(checks.ls_tree(), scopes["sync-models"])
+        self.assertCountEqual(
+            [cfg for shard in shards for cfg in shard["configs"].split()],
+            [Path(p).name for p in FILES if p.startswith(("DeckSync/Spec/PersonalSync-", "DeckSync/Spec/Vault-"))
+             and p.endswith(".cfg")],
+        )
+        for path in ("DeckSync/Spec/check", "DeckSync/Spec/Deleted.cfg", "scripts/ci/checks.py"):
+            self.assertNotIn("sync-models", self.plan("DeckSync/Spec/Vault-three.cfg", path)[1])
+        with mock.patch.object(Path, "read_text", return_value="EXTENDS PersonalSync"):
+            self.assertNotIn("sync-models", self.plan("DeckSync/Spec/PersonalSync.tla")[1])
+
     def test_cli_changes_still_need_the_app(self):
         jobs, _, _ = self.plan("deckclip/deckclip/src/main.rs")
         self.assertLessEqual({"deckclip-with-app", "app", "rust-tests"}, jobs)
@@ -238,7 +254,7 @@ class SyncModelShardTests(unittest.TestCase):
         entries = checks.ls_tree("HEAD")
         shards = checks.build_sync_model_shards(entries)
         self.assertEqual(len(shards), len({shard["name"] for shard in shards}))
-        for cfg in ("Direct-restores.cfg", "Relay-one.cfg", "Relay-two.cfg", "Switch-forgery.cfg", "Vault-three.cfg"):
+        for cfg in ("PersonalSync-two.cfg", "PersonalSync-three.cfg", "Direct-restores.cfg", "Relay-one.cfg", "Relay-two.cfg", "Switch-forgery.cfg", "Vault-three.cfg"):
             self.assertIn(cfg, [shard["configs"] for shard in shards])
         covered = [cfg for shard in shards for cfg in shard["configs"].split()]
         expected = sorted(p.rsplit("/", 1)[1] for p in FILES if p.startswith("DeckSync/Spec/") and p.endswith(".cfg"))

@@ -84,6 +84,7 @@ jobs:
           fetch-depth: 2
           sparse-checkout: |
             /scripts/ci/
+            /DeckSync/Spec/
             /.github/workflows/ci.yml
           sparse-checkout-cone-mode: false
           persist-credentials: false

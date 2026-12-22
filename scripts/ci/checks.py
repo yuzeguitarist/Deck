@@ -276,6 +276,7 @@ def compute_check_keys(entries, workflow_text, *, mode="pr"):
         if check == "sync-models":
             hasher.update(b"\0--shard-job--\0")
             hasher.update(shard_block.encode())
+            hasher.update(json.dumps(build_sync_model_shards(entries), sort_keys=True).encode())
         if check in ("swift-fuzz", "deckclip-fuzz"):
             hasher.update(f"\0--fuzz-mode--\0{mode}".encode())
         keys[check] = hasher.hexdigest()
@@ -331,25 +332,57 @@ def affected_scenarios(check, path):
     return SCENARIOS[check]
 
 
+def affected_models(paths):
+    """Run all configurations of each independent model. Fall back on shared inputs or deletions."""
+    folder = ROOT / "DeckSync/Spec"
+    models = set()
+    changed_modules = set()
+    for path in paths:
+        if not is_direct_input("sync-models", path):
+            continue
+        source = ROOT / path
+        if source.parent != folder or source.suffix not in (".cfg", ".tla") or not source.is_file():
+            return set()
+        if source.suffix == ".tla":
+            changed_modules.add(source.stem)
+            models.add(source.stem)
+        else:
+            models.add(source.stem.split("-", 1)[0])
+    configured = {cfg.stem.split("-", 1)[0] for cfg in folder.glob("*.cfg")}
+    if not models or not models <= configured:
+        return set()
+    # Any reference from another module (including EXTENDS and INSTANCE) may
+    # change its behavior. False positives in comments only expand coverage.
+    for source in folder.glob("*.tla"):
+        if source.stem not in models and changed_modules.intersection(re.findall(r"\w+", source.read_text())):
+            return set()
+    return models
+
+
 def scope_pr(reasons, keys, paths):
     """Narrow individual jobs and isolate partial passes from full and differently scoped runs."""
     scopes = {}
+    if any(p in MACHINERY for p in paths):
+        return scopes
+    if "sync-models" in reasons and (models := affected_models(paths)):
+        scopes["sync-models"] = sorted(models)
     for check, full in SCENARIOS.items():
         if check not in reasons:
             continue
         inputs = [p for p in paths if is_direct_input(check, p)]
         selected = set().union(*(affected_scenarios(check, path) for path in inputs))
-        if not inputs or any(p in MACHINERY for p in paths):
+        if not inputs:
             continue
         if not selected:
             del reasons[check]
         elif selected != full:
             scopes[check] = sorted(selected)
-            keys[check] = hashlib.sha256("\0".join([keys[check], *scopes[check]]).encode()).hexdigest()
+    for check, scope in scopes.items():
+        keys[check] = hashlib.sha256("\0".join([keys[check], *scope]).encode()).hexdigest()
     return scopes
 
 
-def build_sync_model_shards(entries):
+def build_sync_model_shards(entries, models=None):
     """Keep long TLC configurations off each other's critical paths. Include every negative control."""
     buckets = {}
     for entry in sorted(entries):
@@ -358,12 +391,15 @@ def build_sync_model_shards(entries):
             continue
         cfg = Path(path).name
         module = Path(cfg).stem.split("-", 1)[0]
+        if models is not None and module not in models:
+            continue
         if cfg in {
+            "PersonalSync-two.cfg", "PersonalSync-three.cfg",
             "Relay-two.cfg", "Relay-one.cfg", "Direct-restores.cfg",
             "Switch-forgery.cfg", "Switch-forgery-keys.cfg", "Replica-nearby.cfg", "Vault-three.cfg",
         }:
             name = Path(cfg).stem
-        elif module in {"Switch", "Replica", "Direct", "Relay"}:
+        elif module in {"PersonalSync", "Switch", "Replica", "Direct", "Relay"}:
             name = module
         else:
             name = "Other"
@@ -537,7 +573,7 @@ def main():
         await_app = resolution["await_app"]
         cancel_runs = resolution["cancel_runs"]
 
-    sync_shards = build_sync_model_shards(entries) if "sync-models" in run_now else []
+    sync_shards = build_sync_model_shards(entries, scopes.get("sync-models")) if "sync-models" in run_now else []
 
     plan_path = os.environ.get("PLAN_PATH", "")
     if plan_path:
