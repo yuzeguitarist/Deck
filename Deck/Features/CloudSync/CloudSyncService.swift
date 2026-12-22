@@ -204,7 +204,9 @@ final class CloudSyncService {
     private func open(isAskedFor: Bool = false) async {
         guard isOn, connection == nil else { return }
         do {
-            if isCloudOn { NSApp.registerForRemoteNotifications() } else if Self.usesICloud { NSApp.unregisterForRemoteNotifications() }
+            if Self.usesICloud {
+                if isCloudOn { NSApp.registerForRemoteNotifications() } else { NSApp.unregisterForRemoteNotifications() }
+            }
             let (file, isProtected) = (file, isProtected)
             let number = try DeviceSecrets.number()
             let device = String(number, radix: 16)
@@ -247,10 +249,8 @@ final class CloudSyncService {
                 await updateProfile(in: replica)
                 await start(links)
                 await cloud?.share(with: links.nearby)
-                isPaired = (try? await links.nearby?.isPaired) ?? false
-            } else {
-                isPaired = (try? NearbyLink.hasPairing(in: DeviceSecrets.store)) ?? false
             }
+            isPaired = (try? await links.pairing.isPaired) ?? false
             // What was not sent before the app ended goes first, so that it is older than news.
             runHistory()
             await loadDevices()
@@ -544,19 +544,28 @@ final class CloudSyncService {
     }
 
     /// Whether the other paired devices have to be added again when this one is removed.
-    func isPaired(with device: String) async -> Bool { await connection?.links.nearby?.isPaired(with: device) ?? false }
+    func isPaired(with device: String) async -> Bool {
+        await settle()
+        return await connection?.links.pairing.isPaired(with: device) ?? false
+    }
 
     /// Takes a device off the list and ends the pairing with it. It keeps what it has.
     func remove(_ device: String) async throws {
-        guard let connection else { return }
-        if let nearby = connection.links.nearby {
-            if await nearby.isPaired(with: device) { try await nearby.forgetPairing() }
-            try await nearby.forget(device)
-            isPaired = (try? await nearby.isPaired) ?? false
+        // A newly enabled transport must not read the key until removal has finished.
+        let previous = transition
+        let removal = Task {
+            await previous?.value
+            guard let connection else { throw NoConnection() }
+            let pairing = connection.links.pairing
+            if try await pairing.isPaired, await pairing.isPaired(with: device) { try await pairing.forgetPairing() }
+            try await pairing.forget(device)
+            isPaired = try await pairing.isPaired
+            try await connection.replica.edit { try $0.delete(DocumentKey(.device, device)) }
+            changedDevices.remove(device)
+            await loadDevices()
         }
-        try await connection.replica.edit { try $0.delete(DocumentKey(.device, device)) }
-        changedDevices.remove(device)
-        await loadDevices()
+        transition = Task { _ = await removal.result }
+        try await removal.value
     }
 
     /// Those of the devices that get the new key of the mode `pairedOnly` without a code: the ones that this Mac

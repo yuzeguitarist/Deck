@@ -10,6 +10,8 @@ import Foundation
 final class DeviceLinks {
     /// Nil when the person does not sync with nearby devices.
     let nearby: NearbyLink?
+    /// The same link while running, or one without transports for managing saved pairings.
+    let pairing: NearbyLink
     private let device: String
     private let paceChanged: () -> Void
     private var relay: (key: VaultKey.ID, link: CloudRelay)?
@@ -27,10 +29,12 @@ final class DeviceLinks {
         self.paceChanged = paceChanged
         guard isNearbyOn else {
             nearby = nil
+            pairing = NearbyLink(replica: replica, device: device, model: .mac, ways: [], secrets: DeviceSecrets.store, receive: { _ in })
             return
         }
         let owner = Owner()
-        nearby = Self.makeNearby(replica, device) { await owner.links?.take($0, event) }
+        pairing = Self.makeNearby(replica, device) { await owner.links?.take($0, event) }
+        nearby = pairing
         owner.links = self
     }
 
