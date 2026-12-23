@@ -144,6 +144,7 @@
       "height": 860,
       "appearance": "dark",
       "painting": [0.02, 0.1, 0.96],
+      "readme": "terminal.webp",
       "clips": ["deploy", "steps"],
       "terminal": [
         {
