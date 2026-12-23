@@ -1,18 +1,19 @@
 # Deck Privacy Policy
 
-Version 2.0. Effective 10 December 2026.
+Version 2.1. Effective when first published at <https://deckclip.app/privacy>.
 
-This policy explains what personal information is processed when you use Deck, the Deck Services and
-the Website, who processes it, and what your rights are. It is a notice, not a contract. Where your
-consent is needed, it is asked for at the feature concerned.
+This policy explains what personal information is processed when you use Deck, Deck for iPhone and iPad,
+the Deck Services and the Website, who processes it, and what your rights are. It is a notice, not a
+contract. Where your consent is needed, it is asked for at the feature concerned.
 
-Statements about Deck describe version 1.4.8 and later, unless they say otherwise.
+Statements about Deck describe version 1.4.8 and later, and statements about Deck for iPhone and iPad
+describe version 1.0 and later, unless they say otherwise.
 
 ## 1. Who we are
 
-1.1 Deck is developed and published by Yuze Pan ("**we**", "**us**"), an individual based in
-mainland China. For the personal information described in Sections 5 and 6 we are the controller, or
-the personal information handler, under the law that applies.
+1.1 Deck and Deck for iPhone and iPad are developed and published by Yuze Pan ("**we**", "**us**"), an
+individual based in mainland China. For the personal information described in Sections 6 and 7 we are the
+controller, or the personal information handler, under the law that applies.
 
 1.2 For anything about this policy or your personal information, write to <privacy@deckclip.app>.
 
@@ -20,6 +21,10 @@ the personal information handler, under the law that applies.
 
 "**Deck**" means the Deck application for macOS and the DeckClip command-line tool and MCP server, in
 the compiled versions that we publish.
+
+"**Deck for iPhone and iPad**" means the app that we publish in the App Store under the name Deck
+Clipboard, with its keyboard, widgets and extensions. Section 5 describes it. Sections 3 and 4
+describe Deck on the Mac.
 
 "**Deck Services**" means the online services that we operate for Deck: the update service and the
 diagnostics service.
@@ -33,8 +38,12 @@ offered there.
 - Deck contacts our update service automatically. The checks carry no identifier of your installation
   and no clipboard content.
 - Diagnostics are off unless you turn them on.
-- Some features send content from your Mac to services and devices that we do not operate: link
-  previews, which are on by default, and AI features, sharing and, in versions of Deck that offer it,
+- We do not collect personal information through Deck for iPhone and iPad. Section 5 describes the
+  information that it stores on your device, including through its keyboard, and the information that it
+  transfers to your other devices, to iCloud and, through your Mac, to the AI provider that you have set
+  up.
+- Some features of Deck send content from your Mac to services and devices that we do not operate:
+  link previews, which are on by default, and AI features, sharing and, in versions of Deck that offer it,
   sync, which you set up. Section 4 lists them. We do not receive that content.
 - The Website counts visits without storing anything in your browser.
 - Feedback that you send through the Website is published.
@@ -46,7 +55,7 @@ offered there.
 `~/Library/Application Support/Deck` unless you choose another. It keeps your AI conversations and its
 logs under `~/Library/Application Support/Deck`, your settings in the macOS preferences system, secrets
 in the macOS Keychain, the plugins that you install in `~/.deck/scripts`, and downloaded updates in
-`~/Library/Caches/Deck`. We receive none of this, except what you send us as Sections 5 and 6 describe.
+`~/Library/Caches/Deck`. We receive none of this, except what you send us as Sections 6 and 7 describe.
 
 3.2 Deck does not encrypt your history unless you turn on Biometric Protection. With Biometric
 Protection on, Deck encrypts the content of history items with a key kept in the macOS Keychain. Some
@@ -146,9 +155,151 @@ the address in the install link, which for plugins listed on the Website is GitH
 4.6 **Sharing through macOS.** When you share an item through the macOS share menu, macOS hands it to
 the app or service that you choose.
 
-## 5. What we receive through Deck
+## 5. Deck for iPhone and iPad
 
-5.1 **Update service (always on).** Deck checks for updates when it starts, at set times of the day
+5.1 **Information we collect.** We do not collect personal information through Deck for iPhone and iPad.
+It requires no account with us, contains no analytics, advertising or tracking code, whether ours or
+that of a third party, and connects to no server that we operate. If you write to us or use the Website,
+Section 7 applies. Apple operates the App Store and processes your purchase under its own terms and
+privacy policy. Apple provides us with sales reports and, if you have chosen in the settings of your
+device to share analytics with app developers, with crash reports and usage statistics, in each case in
+a form that, according to Apple, does not identify you. Except for feedback that you send as described
+in Section 5.8, we do not receive the information described in this Section 5 and therefore do not share
+it with third parties. The app transfers information only as described in Sections 5.5, 5.6 and 5.8.
+
+5.2 **Information stored on your device.** Deck for iPhone and iPad stores the following information on
+your device:
+
+(a) the items that you save, including text, links, pictures and files, with their titles, tags and
+times, the device on which they were saved, text that Deck on your Mac recognized in pictures and, where
+available, the app from which they came;
+
+(b) your settings, and the names and types of the devices with which you sync;
+
+(c) for Deck AI, technical identifiers, times and states of your requests and the list of models that
+your Mac makes available;
+
+(d) the information that the keyboard learns as described in Section 5.4; and
+
+(e) encryption keys and technical identifiers of your devices, in the keychain of the device.
+
+The app uses this information only to provide its functions to you. If your device has a passcode, iOS
+or iPadOS keeps the files of the app encrypted after the device starts until you first unlock it.
+Backups of your device can include the information described in (a) to (c). The app excludes the
+information described in (d) from backups.
+
+5.3 **Access to the clipboard.** Deck for iPhone and iPad reads the content of the clipboard only in the
+following cases:
+
+(a) when you paste into it;
+
+(b) when you use Save to Deck in Control Center or on the Action button, or when a link opened by you or
+by another app instructs it to save the clipboard; and
+
+(c) if you have turned on Save What You Copy, which is off by default, when you open the app and, if you
+have allowed Full Access, while its keyboard is displayed.
+
+When you open the app, it also checks whether the clipboard has changed and which types of content it
+holds, without reading the content.
+
+5.4 **Keyboard and Personal Learning.** The keyboard contains no network code and does not require Full
+Access.
+
+(a) *Scope.* Personal Learning is on by default. While it is on, the keyboard stores words and short
+phrases that you type or select, the suggestions that you accept or reject, and the order in which words
+follow one another, which can include up to two characters that precede the insertion point. This
+information is used only to improve the suggestions and corrections of the keyboard.
+
+(b) *Exclusions.* The keyboard does not learn in input fields that are designated for passwords,
+one-time codes, user names, payment cards, e-mail addresses, web addresses, telephone numbers, dates of
+birth, street addresses or postal codes. It discards numbers, text that contains four or more digits,
+e-mail addresses, web addresses and text that has the form of an identity document number, a payment
+card number or a key. These exclusions are applied automatically, and we do not guarantee that they
+recognize all sensitive information.
+
+(c) *Storage and transfer.* If you have not allowed Full Access, the information remains in the storage
+of the keyboard on that device. If you have allowed Full Access, the app also stores it on that device
+and, where sync is on, transfers learned words and typing habits in encrypted form to your other iPhone
+and iPad devices as described in Section 5.5. We do not receive this information.
+
+(d) *Control.* You can turn off Personal Learning and clear the information that it has stored at any
+time in the keyboard settings of the app. Where sync is on, clearing takes effect on your other iPhone
+and iPad devices when they next connect.
+
+5.5 **Sync (off by default).** If you turn on sync, Deck for iPhone and iPad synchronizes your items and
+tags, the names and types of your devices, the requests and answers of Deck AI, and the information
+described in Section 5.4(c) between your devices by the following means:
+
+(a) *iCloud (the setting iCloud Sync).* The information is encrypted on your device and stored in your
+private iCloud database. iCloud is provided by Apple or, for Apple Accounts in mainland China, by the
+local operator named in the iCloud terms. The provider stores the information under those terms. It can
+see technical details of the records, such as their number, approximate size and time, and one
+unencrypted record that holds the hashed names of the keys and the key option that you chose, but not
+the encrypted content. The app registers with Apple's push notification service in order to learn of
+changes. Depending on the key option, the key is kept in your iCloud Keychain or only on your devices.
+
+(b) *Nearby devices (the setting Nearby Devices).* The information is encrypted and transferred directly
+to your other devices over the local network or Bluetooth.
+
+5.6 **Deck AI.** Deck AI on iPhone and iPad is available only if you have added an AI account on your
+Mac and turned on Use Deck AI on iPhone in the settings of Deck on that Mac. Deck for iPhone and iPad
+does not itself connect to any AI provider.
+
+(a) Your question and the items that you attach are transferred in encrypted form to your Mac by the
+means described in Section 5.5. **Your Mac then sends your question, the items that you attach and the
+other information described in Section 4.2, which can include other items of your history, to the AI
+provider that you have set up on that Mac.**
+
+(b) You select that provider. It does not process information on our behalf, and it handles the
+information that it receives under its own terms and privacy policy. We do not control how it protects
+that information and give no assurance in that respect. Review its terms and privacy policy before you
+use Deck AI.
+
+(c) You can stop this processing at any time by turning off Use Deck AI on iPhone in the settings of
+Deck on your Mac. Conversations are stored on your Mac. While Deck runs on your Mac with iCloud sync on,
+it deletes from iCloud, about once a day, the requests and answers that are more than 24 hours old.
+
+5.7 **System permissions.** Deck for iPhone and iPad uses the camera only to scan a pairing code or to
+take a photo that you attach in Deck AI, uses the local network and Bluetooth only to connect and
+synchronize your devices, and displays notifications only for Deck AI. It receives only the photos and
+files that you select. Photos and files that you attach in Deck AI are saved as items. If you turn on
+the app lock, iOS or iPadOS verifies your face, fingerprint or passcode and informs the app only whether
+the verification succeeded. The app does not receive biometric data. The app lock applies to the app
+only. The keyboard and the widgets continue to show items.
+
+5.8 **Links, translation, sharing and feedback.** Deck for iPhone and iPad displays links without
+connecting to the websites concerned. When you open a link or an address, share an item or use a
+shortcut, iOS or iPadOS passes the content concerned to the app or service that you select. When you
+translate an item, the app passes its text to the translation feature of iOS or iPadOS. Unless the
+languages concerned have been downloaded to your device, that feature may send the text to Apple, which
+handles it under its own privacy policy. If you open the feedback form of the Website from the app, the
+address of the page contains the version of iOS or iPadOS, the model of your device and the version of
+the app, and the form is filled in with them. **These details are published with your feedback unless
+you change them before you submit the form.** Section 7 applies to the Website and the form.
+
+5.9 **Retention and deletion.** The information described in this Section 5 is kept until you delete it,
+unless this Section states otherwise.
+
+(a) You can delete individual items, or all items by choosing Delete All Clips in the settings of the
+app. Where sync is on, the deletion also applies to your other devices and to iCloud. So that your other
+devices can apply the deletion, a record of it is kept in iCloud in encrypted form for about 90 days and
+is also kept on your devices. The record contains an identifier derived from the content of the item,
+but not the content itself.
+
+(b) Removing the app deletes its files from that device. Encryption keys and technical identifiers can
+remain in the keychain of the device and in your iCloud Keychain. Removing the app does not delete the
+information stored in your iCloud database, which you can delete in the iCloud settings of your device.
+
+(c) Where processing depends on a feature that you have turned on, turning off the feature ends that
+processing with effect from that time. Turning off sync does not delete information that is already
+stored in iCloud or on your other devices.
+
+(d) We hold no copy of this information and therefore cannot access, restore or delete it on your
+behalf.
+
+## 6. What we receive through Deck
+
+6.1 **Update service (always on).** Deck checks for updates when it starts, at set times of the day
 and when you ask, and downloads an update when you choose to install it. These requests go to our
 update service, which runs on Cloudflare and passes them on to GitHub. A check contains no identifier
 of your installation, no version number and no clipboard content. A download names the release that is
@@ -157,7 +308,7 @@ by IP address, and stores the IP address with the date and the count until the d
 count update checks. Cloudflare processes your IP address to deliver each response and keeps technical
 logs of requests.
 
-5.2 **Diagnostics (off by default).** If you turn on Share Analytics Data, Deck uploads a report to
+6.2 **Diagnostics (off by default).** If you turn on Share Analytics Data, Deck uploads a report to
 our diagnostics service once a day. The report contains:
 
 (a) the name of your Mac and a random identifier that Deck created for your installation;
@@ -178,9 +329,9 @@ We use the reports to find and fix defects. They are stored on Cloudflare, which
 about 7 days after it was uploaded. Our service does not add your IP address to a report; Cloudflare
 processes it to handle the request. You can stop the uploads at any time by turning the setting off.
 
-## 6. What we receive through the Website and otherwise
+## 7. What we receive through the Website and otherwise
 
-6.1 **Analytics.** The Website records page views, arrivals on the Website, and clicks on download and
+7.1 **Analytics.** The Website records page views, arrivals on the Website, and clicks on download and
 support links. It stores nothing in your browser for this and sets no cookies. For each event our
 analytics service, which runs on Cloudflare, receives the path of the page, your language, and the site
 or campaign that brought you to the Website. From your IP address and your browser's user-agent string
@@ -194,13 +345,13 @@ number can no longer be computed again from your IP address. The events of a day
 number stay grouped. To limit abuse, the service also keeps a keyed, one-way form of your IP address for
 about two minutes. We use this information to understand how the Website is found and used.
 
-6.2 **Hosting.** Vercel, which hosts the Website, receives your IP address and browser details with
+7.2 **Hosting.** Vercel, which hosts the Website, receives your IP address and browser details with
 each request, as any web host does, and keeps technical logs under its own policy.
 
-6.3 **Survey.** If you answer a survey, we store your answers, your name and e-mail address if you
+7.3 **Survey.** If you answer a survey, we store your answers, your name and e-mail address if you
 give them, your browser's user-agent string and your country. Survey answers are not published.
 
-6.4 **Feedback form.** **If your submission succeeds, the feedback form on the Website creates a
+7.4 **Feedback form.** **If your submission succeeds, the feedback form on the Website creates a
 public issue in our repository on GitHub. The issue shows your feedback and, as far as the form
 contains them, your name, the name of your Mac, its model, the versions of macOS and Deck, your
 language and time zone, the date, and your e-mail address unless you choose to keep it private. That
@@ -210,10 +361,10 @@ address of the page, and the form shows them folded; you can open and change the
 If you keep your e-mail address private, we store it in encrypted form, with a one-way hash of it, your
 name and a link to the issue, so that we can reply to you.
 
-6.5 **Protection against abuse.** The survey and feedback forms use Cloudflare Turnstile. It runs in
+7.5 **Protection against abuse.** The survey and feedback forms use Cloudflare Turnstile. It runs in
 your browser, and our server sends its result and your IP address to Cloudflare for verification.
 
-6.6 **Plugin pages and other requests to third parties.** On the plugin pages your browser requests
+7.6 **Plugin pages and other requests to third parties.** On the plugin pages your browser requests
 download counts and plugin files directly from GitHub, which sees your IP address. The page for
 submitting a plugin may keep your draft in the session storage of that browser tab, and clears it when
 it prepares your submission. Opening the link that it prepares sends the proposal to GitHub; if the
@@ -222,25 +373,25 @@ GitHub's form yourself. Posting the issue there makes it public under your GitHu
 `/site-integrations/backlinklog` loads an image from backlinklog.com. Apart from this and Cloudflare
 Turnstile, the Website loads nothing from other parties.
 
-6.7 **E-mail.** If you write to us, we receive your e-mail address and whatever you send. When you
+7.7 **E-mail.** If you write to us, we receive your e-mail address and whatever you send. When you
 choose e-mail feedback in Deck, Deck prepares a message that contains the name of your Mac, its model,
 the versions of macOS and Deck, your language and your time zone, which you can edit before you send
 it.
 
-6.8 **GitHub.** Issues, pull requests, comments and contributor agreement signatures in our
+7.8 **GitHub.** Issues, pull requests, comments and contributor agreement signatures in our
 repositories are public and are handled by GitHub under its privacy statement.
 
-6.9 **Payments.** If you support the development of Deck, the payment service that you use handles
+7.9 **Payments.** If you support the development of Deck, the payment service that you use handles
 your payment. Depending on the service, we may see your display name, the amount and a message that
 you include.
 
-## 7. Why we process personal information, and on what basis
+## 8. Why we process personal information, and on what basis
 
 | Processing | Purpose | Basis |
 |---|---|---|
 | Update service | Deliver updates; limit abuse | Necessary to provide the service that you request; our legitimate interest in keeping it available |
 | Diagnostics | Find and fix defects | Your consent, given by turning the setting on |
-| Website analytics | Understand how the Website is found and used | Our legitimate interest in measuring use of the Website with the limited information in Section 6.1 |
+| Website analytics | Understand how the Website is found and used | Our legitimate interest in measuring use of the Website with the limited information in Section 7.1 |
 | Survey | Learn what users need | Your consent, given by submitting |
 | Feedback form | Receive, publish and answer feedback | Your consent, given in the form |
 | Abuse protection | Keep forms and services usable | Our legitimate interest in security, and our legal duty to keep services secure |
@@ -258,9 +409,9 @@ was done before.
 We do not use personal information for automated decisions that have legal or similarly significant
 effects, and we do not use it for advertising.
 
-## 8. Who else processes it
+## 9. Who else processes it
 
-8.1 We use these providers to run the Deck Services and the Website. They process personal information
+9.1 We use these providers to run the Deck Services and the Website. They process personal information
 on our behalf, and for some services also for their own purposes under their own privacy policies:
 
 | Provider | Role | Privacy policy |
@@ -270,30 +421,30 @@ on our behalf, and for some services also for their own purposes under their own
 | GitHub, Inc. | Hosts releases, the repositories and public issues, under its own privacy statement | <https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement> |
 | E-mail service providers | Carry and store e-mail | Their own policies |
 
-8.2 We do not sell personal information, and we do not share it for advertising. We disclose it only
+9.2 We do not sell personal information, and we do not share it for advertising. We disclose it only
 to these providers, where you ask us to or have made it public yourself, and where the law requires it.
 
-## 9. Where it is processed
+## 10. Where it is processed
 
-9.1 We are based in mainland China. The providers in Section 8 process and store information in the
-United States and in the other countries where they operate. The information described in Sections 5
-and 6 goes from your device directly to their servers, so, depending on where you and those servers
+10.1 We are based in mainland China. The providers in Section 9 process and store information in the
+United States and in the other countries where they operate. The information described in Sections 6
+and 7 goes from your device directly to their servers, so, depending on where you and those servers
 are, it is processed outside the country where you live, in places whose data-protection laws may
 differ from yours.
 
-9.2 If you are in mainland China, turning on diagnostics, answering a survey or sending feedback sends
-the information described in Sections 5.2, 6.3 and 6.4 to the providers named in Section 8, outside
-mainland China, for the purposes in Section 7. These features are optional. Use them only if you agree
+10.2 If you are in mainland China, turning on diagnostics, answering a survey or sending feedback sends
+the information described in Sections 6.2, 7.3 and 7.4 to the providers named in Section 9, outside
+mainland China, for the purposes in Section 8. These features are optional. Use them only if you agree
 to that. You can exercise your rights through us, or directly with those providers as their privacy
 policies describe.
 
-## 10. How long we keep it
+## 11. How long we keep it
 
 | Information | Kept for |
 |---|---|
 | Download counts by IP address (update service) | Until the day ends, at most one day |
 | Diagnostic reports | About 7 days |
-| Website analytics events | 13 months. Section 6.1 describes the daily keys |
+| Website analytics events | 13 months. Section 7.1 describes the daily keys |
 | Survey answers | 24 months |
 | Private contact details for feedback | 24 months |
 | E-mail | Until your request is dealt with and any period for which the law requires us to keep it has ended |
@@ -303,48 +454,48 @@ After an entry is deleted, recovery copies that Cloudflare keeps of the storage 
 for Cloudflare's recovery period. A public issue on GitHub stays public until it is deleted there, and
 copies that others have made may remain.
 
-## 11. Your rights
+## 12. Your rights
 
-11.1 Depending on the law that applies to you, you have the right to know what personal information we
+12.1 Depending on the law that applies to you, you have the right to know what personal information we
 hold about you, to obtain a copy, to have it corrected or deleted, to restrict or object to its
 processing, to withdraw consent, to receive it in a portable form, and to have this policy explained to
 you.
 
-11.2 To exercise a right, write to <privacy@deckclip.app> and say which service and roughly which dates
+12.2 To exercise a right, write to <privacy@deckclip.app> and say which service and roughly which dates
 are concerned. Diagnostic reports are filed under the identifier of your installation, not under your
 name. To find yours, send us that identifier, which the command
 `defaults read com.yuzeguitar.Deck diagnosticsClientId` shows in Terminal, or the name of your Mac and
 the dates. We ask only for what we need to confirm that the request is yours. We answer within the
 time that the law allows, and in any case within 30 days.
 
-11.3 You also have the right to complain to the data-protection authority of the place where you live
+12.3 You also have the right to complain to the data-protection authority of the place where you live
 or work, and to go to court.
 
-## 12. Children
+## 13. Children
 
-Deck and the Website are not directed to children under 14, or under the age at which the law of your
-country lets a child consent to the processing of personal information, if that is higher. We do not
-knowingly collect personal information from them. If you believe that a child has sent us personal
-information, write to us and we will delete what we hold.
+Deck, Deck for iPhone and iPad and the Website are not directed to children under 14, or under the age at
+which the law of your country lets a child consent to the processing of personal information, if that is
+higher. We do not knowingly collect personal information from them. If you believe that a child has sent
+us personal information, write to us and we will delete what we hold.
 
-## 13. Security
+## 14. Security
 
 We protect the personal information that we hold by limiting access to it and by the security measures
 of our providers. Requests to the Deck Services and the Website are encrypted in transit. No system is
 completely secure.
 
-## 14. Browser signals
+## 15. Browser signals
 
 The Website does not change what it records in response to a "Do Not Track" signal. We do not sell
 personal information and do not share it for cross-context behavioral advertising.
 
-## 15. Changes to this policy
+## 16. Changes to this policy
 
 We may change this policy by publishing a new version on the Website and in the repository, with a new
 version number and effective date. If a change is significant, we will draw attention to it there before
 it takes effect. Where the law requires your consent to a change, we will ask for it.
 
-## 16. Language
+## 17. Language
 
 This policy is written in English. If a translation differs from the English text, the English text
 applies to the extent permitted by applicable law.
