@@ -22,8 +22,8 @@ swift scripts/press-kit/render.swift
 
 Needs macOS 26 or later, Xcode with Icon Composer, Rust, a Retina main display, an unlocked screen
 and a network connection. Pass names from `scenes.json` to render only those screenshots.
-The script also writes the pictures of the README in `photos/`: `Deck.webp`, `DeckView.webp` and
-`ai-chat.webp`.
+The script also writes the pictures of the README in `photos/`: `Deck.webp`, `DeckView.webp`,
+`ai-chat.webp` and `terminal.webp`.
 
 - The panel and the chat window are the app's own, drawn by a Debug build
   (`Deck/App/Checks/PanelPicture.swift` and `ChatPicture.swift`) with an empty home folder and database. No
