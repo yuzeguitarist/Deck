@@ -128,6 +128,11 @@ def pdf(text):
 class Languages(unittest.TestCase):
     def test_a_language_deck_does_not_have_becomes_english(self):
         self.assertEqual((DECK.files / "deckclip_locale").read_text(), "en")
+        # Left to itself deckclip takes the language from there, also in a terminal that has another one.
+        said = subprocess.run(
+            ["env", "-u", "DECKCLIP_LANG", "LC_ALL=zh_CN.UTF-8", os.environ["DECKCLIP"], "health"],
+            capture_output=True, text=True, timeout=60, env=DECK.environment, check=True).stdout
+        self.assertIn("Connected to Deck", said)
 
 
 class Clips(unittest.TestCase):
