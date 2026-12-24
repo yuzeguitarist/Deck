@@ -176,8 +176,8 @@ available, the app from which they came;
 
 (b) your settings, and the names and types of the devices with which you sync;
 
-(c) for Deck AI, technical identifiers, times and states of your requests and the list of models that
-your Mac makes available;
+(c) for Deck AI, technical identifiers, times and states of your requests and the models and related
+settings that your Mac makes available;
 
 (d) the information that the keyboard learns as described in Section 5.4; and
 
@@ -227,8 +227,9 @@ time in the keyboard settings of the app. Where sync is on, clearing takes effec
 and iPad devices when they next connect.
 
 5.5 **Sync (off by default).** If you turn on sync, Deck for iPhone and iPad synchronizes your items and
-tags, the names and types of your devices, the requests and answers of Deck AI, and the information
-described in Section 5.4(c) between your devices by the following means:
+tags, the names and types of your devices, the requests and answers of Deck AI, the models, the related
+settings and the titles and times of recent conversations that your Mac makes available for Deck AI, and
+the information described in Section 5.4(c) between your devices by the following means:
 
 (a) *iCloud (the setting iCloud Sync).* The information is encrypted on your device and stored in your
 private iCloud database. iCloud is provided by Apple or, for Apple Accounts in mainland China, by the
@@ -282,9 +283,10 @@ unless this Section states otherwise.
 
 (a) You can delete individual items, or all items by choosing Delete All Clips in the settings of the
 app. Where sync is on, the deletion also applies to your other devices and to iCloud. So that your other
-devices can apply the deletion, a record of it is kept in iCloud in encrypted form for about 90 days and
-is also kept on your devices. The record contains an identifier derived from the content of the item,
-but not the content itself.
+devices can apply the deletion, a record of it is kept in iCloud in encrypted form and is also kept on
+your devices. If iCloud sync is turned on for at least one of your devices, that device deletes the
+record from iCloud after about 90 days. The record contains an identifier derived from the content of
+the item, but not the content itself.
 
 (b) Removing the app deletes its files from that device. Encryption keys and technical identifiers can
 remain in the keychain of the device and in your iCloud Keychain. Removing the app does not delete the
