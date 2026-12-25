@@ -153,9 +153,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             case .noAccount: return status = .problem(.noAccount)
             default: return status = .problem(.unavailable)
             }
-            if isAskedFor {
-                try await replica.setState(StateKey.pause, nil)
-            } else if let pause = try await replica.state(StateKey.pause) {
+            if !isAskedFor, let pause = try await replica.state(StateKey.pause) {
                 return status = .problem(CloudStatus.Problem(rawValue: String(decoding: pause, as: UTF8.self)) ?? .unavailable)
             }
             let claim = try await vault.known()
@@ -172,7 +170,17 @@ public actor CloudLink: CKSyncEngineDelegate {
                 try await vault.forget()
             }
             try await replica.setState(StateKey.account, Data(user.utf8))
-            try await settle(try await vault.check(isAskedFor: isAskedFor))
+            let standing = try await vault.check(isAskedFor: isAskedFor)
+            if isAskedFor {
+                // After the person deleted the data in iCloud, a pull before the zone is there again would stop sync at
+                // once. A device that still counts records as saved has not noticed that yet: its pull has to find out.
+                if case .open(let key) = standing, try await replica.syncedRecordNames().isEmpty {
+                    _ = try await database.save(CKRecordZone(zoneID: CloudZones(key.id).documents))
+                }
+                // Only now: without a connection the person's wish would be forgotten, and sync would stop again.
+                try await replica.setState(StateKey.pause, nil)
+            }
+            try await settle(standing)
         } catch {
             fail(error)
         }
