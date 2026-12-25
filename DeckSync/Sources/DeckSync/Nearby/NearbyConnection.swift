@@ -255,6 +255,8 @@ actor NearbyConnection {
 
     /// Begins the exchange. From now on a short message goes before long ones that wait.
     func setSource(_ source: (@Sendable () async -> (NearbyMessage, Outbox.Lane)?)?) {
+        // `close` has let go of the source for good. One that came later would keep the connection alive.
+        guard !isClosed else { return }
         self.source = source
         wake()
     }
