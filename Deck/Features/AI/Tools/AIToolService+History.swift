@@ -207,7 +207,11 @@ extension AIToolService {
 
     func executeSaveTemplate(_ call: AIToolCall) async -> AIToolExecutionResult {
         guard let text = await subject(of: call) else { return failed(call, "Give a text, or the item_id of a clip.") }
-        guard await mayRun(call, risk: .changes) else { return denied(call) }
+        var asked = call
+        if self.text("text", in: call) == nil {
+            asked.parameters["item_texts"] = .array([.string(String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1_200)))])
+        }
+        guard await mayRun(asked, risk: .changes) else { return denied(call) }
         guard !DeckSQLManager.shared.encryptionMigrationInProgress else {
             return failed(call, "Security Mode encryption migration is in progress; please try again shortly.")
         }

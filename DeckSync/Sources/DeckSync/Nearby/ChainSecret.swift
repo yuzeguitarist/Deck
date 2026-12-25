@@ -13,6 +13,8 @@ struct ChainSecret: Codable, Hashable, Sendable {
 
     private static let length = 48
     static let markLength = 16
+    /// The highest generation that is taken from another device or from the store. Counting on from it cannot overflow.
+    static let lastGeneration = 1 << 32
 
     private init(_ key: SymmetricKey, suite: Suite, generation: Int) {
         self.suite = suite.id

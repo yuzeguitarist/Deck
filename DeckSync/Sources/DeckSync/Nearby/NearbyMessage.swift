@@ -231,18 +231,18 @@ enum NearbyMessage: Sendable {
         case 10:
             let device = try reader.string()
             let card = try reader.card()
-            let generation = Int(clamping: try reader.varint())
+            let generation = try reader.generation()
             self = .identity(device: device, card, signatures: try reader.list { try $0.bytes() }, generation: generation)
         case 11: self = .join(guest: try reader.bytes())
         case 12:
             guard let key = VaultKey(bytes: try reader.bytes()) else { throw WireError.malformed }
-            self = .key(key, generation: Int(clamping: try reader.varint()))
+            self = .key(key, generation: try reader.generation())
         case 16: self = .askForSuccession(IdentityFingerprint(derivation: try reader.byte(), hash: try reader.bytes()))
         case 17:
             self = .succession(try reader.list { reader in
                 IdentitySuccession(old: try reader.card(), new: try reader.card(), signatures: try reader.list { try $0.bytes() })
             })
-        case 18: self = .met(generation: Int(clamping: try reader.varint()))
+        case 18: self = .met(generation: try reader.generation())
         case 19: self = .holds(try reader.bytes())
         case 20: self = .refresh(try reader.bytes())
         case 21: self = .refreshed(try reader.bytes())
@@ -304,6 +304,13 @@ extension ByteReader {
         var items: [T] = []
         for _ in 0..<(try byte()) { items.append(try item(&self)) }
         return items
+    }
+
+    /// Each connection adds one, so a larger number is not an honest one.
+    fileprivate mutating func generation() throws(WireError) -> Int {
+        let value = try varint()
+        guard value <= UInt64(ChainSecret.lastGeneration) else { throw .malformed }
+        return Int(value)
     }
 
     fileprivate mutating func place() throws(WireError) -> Replica.Place? {

@@ -40,7 +40,7 @@ struct NearbyTests {
     }
 
     @Test func aDeviceThatRestedForDaysHasTheNameOfToday() async throws {
-        let listeners = OSAllocatedUnfairLock(uncheckedState: [NWListener]())
+        let listeners = OSAllocatedUnfairLock(initialState: [NWListener]())
         let date = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
         let finder = NetworkFinder(
             startBrowser: { _ in }, startListener: { listener in listeners.withLock { $0.append(listener) } }, now: { date.withLock { $0 } }
@@ -61,6 +61,18 @@ struct NearbyTests {
         await finder.follow(plan)
         #expect(groups().count == 4)
         await finder.follow(FinderPlan())
+    }
+
+    @Test func aGenerationThatCannotBeCountedOnFromIsRefused() throws {
+        let last = ChainSecret.lastGeneration
+        guard case .met(last)? = try NearbyMessage(decoding: NearbyMessage.met(generation: last).encoded()) else {
+            Issue.record("the highest generation was refused")
+            return
+        }
+        for generation in [last + 1, .max] {
+            #expect(throws: WireError.self) { try NearbyMessage(decoding: NearbyMessage.met(generation: generation).encoded()) }
+            #expect(throws: WireError.self) { try NearbyMessage(decoding: NearbyMessage.key(VaultKey(), generation: generation).encoded()) }
+        }
     }
 
     @Test func aBlackholedTCPConnectionCanGiveWayToBluetooth() throws {

@@ -81,8 +81,10 @@ extension Clip {
                 if let measured { blob = Blob(size: measured.size, digest: measured.digest) }
             }
             guard blob != nil || (isPlain && text.isWhole && !record.text.isEmpty) else { return nil }
+            // Older rows of copied plain text have the length in bytes. Text without an original is all here.
+            let length = blob == nil ? min(record.length, text.inline.utf16.count) : record.length
             content = Content(
-                kind: kind, type: record.type, text: text.inline, length: record.length, blob: blob, app: app, device: device)
+                kind: kind, type: record.type, text: text.inline, length: length, blob: blob, app: app, device: device)
         }
         self.init(
             id: record.uniqueId, content: content, title: record.title, tag: tag,

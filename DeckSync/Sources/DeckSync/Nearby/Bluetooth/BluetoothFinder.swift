@@ -63,6 +63,8 @@ actor BluetoothFinder: NearbyFinder {
         /// Its id among the documents, once it has said it.
         var device: String?
         var isOpen = false
+        /// The number of the channel that was opened last.
+        var channel = 0
         var rangWhileOpen: ContinuousClock.Instant?
         var failures = 0
         /// The system was connected to it before this device asked.
@@ -109,6 +111,7 @@ actor BluetoothFinder: NearbyFinder {
 
     private var ringing: [UUID: PendingRing] = [:]
     private var called = 0
+    private var channels = 0
     private var events: Task<Void, Never>?
     private var search: Task<Void, Never>?
     private var isScanning = false
@@ -460,19 +463,21 @@ actor BluetoothFinder: NearbyFinder {
 
     private func open(_ id: UUID) {
         guard let contact = contacts[id], contact.state == .connected, !contact.isOpen else { return }
+        channels += 1
         contacts[id]?.isOpen = true
+        contacts[id]?.channel = channels
         radio.open(id)
     }
 
     private func use(_ channel: (any ByteChannel)?, to id: UUID) {
-        guard let key = contacts[id]?.key else {
+        guard let contact = contacts[id], let key = contact.key else {
             channel?.close()
             return
         }
         Task {
             var device: String?
             if let channel { device = await serve(channel, .caller(key)) { await self.know(id, isCaller: false, as: $0) } }
-            await ended(id, hasMet: device != nil)
+            await ended(id, contact.channel, hasMet: device != nil)
         }
     }
 
@@ -492,8 +497,9 @@ actor BluetoothFinder: NearbyFinder {
         await memory.save(Array(([id] + (await memory.load()).filter { $0 != id }).prefix(Self.memoryLimit)))
     }
 
-    private func ended(_ id: UUID, hasMet: Bool) async {
-        guard var contact = contacts[id] else { return }
+    /// An older channel can end after a new one has opened. It says nothing about that one.
+    private func ended(_ id: UUID, _ channel: Int, hasMet: Bool) async {
+        guard var contact = contacts[id], contact.channel == channel else { return }
         let rang = contact.rangWhileOpen
         contact.rangWhileOpen = nil
         contact.isOpen = false
@@ -505,7 +511,7 @@ actor BluetoothFinder: NearbyFinder {
         guard !plan.isResting, contact.state == .connected else { return }
         let wait = timing.retry * (1 << min(contact.failures, 6))
         try? await Task.sleep(for: wait, tolerance: .seconds(1))
-        if !plan.isResting { open(id) }
+        if !plan.isResting, contacts[id]?.channel == channel { open(id) }
     }
 
     // MARK: The doorbell
