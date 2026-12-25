@@ -39,6 +39,30 @@ struct NearbyTests {
         await finder.follow(FinderPlan())
     }
 
+    @Test func aDeviceThatRestedForDaysHasTheNameOfToday() async throws {
+        let listeners = OSAllocatedUnfairLock(uncheckedState: [NWListener]())
+        let date = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
+        let finder = NetworkFinder(
+            startBrowser: { _ in }, startListener: { listener in listeners.withLock { $0.append(listener) } }, now: { date.withLock { $0 } }
+        ) { _, _, _ in nil }
+        let key = VaultKey()
+        let plan = FinderPlan(keys: [key])
+        func groups() -> [String?] { listeners.withLock { $0.map { $0.service?.name.flatMap(NearbyName.init)?.group } } }
+        func today() -> String { NearbyName(key: key, day: NearbyName.day(date.withLock { $0 })).group }
+        await finder.follow(plan)
+        #expect(groups() == [today()])
+        for _ in 0..<3 {
+            await finder.follow(FinderPlan(keys: [key], isResting: true))
+            date.withLock { $0 += 86_400 }
+            await finder.follow(plan)
+            #expect(groups().last == today())
+        }
+        // The same day keeps the announcement.
+        await finder.follow(plan)
+        #expect(groups().count == 4)
+        await finder.follow(FinderPlan())
+    }
+
     @Test func aBlackholedTCPConnectionCanGiveWayToBluetooth() throws {
         let options = try #require(SocketChannel.parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options)
         #expect(options.connectionDropTime > 0 && options.connectionDropTime <= 10)
