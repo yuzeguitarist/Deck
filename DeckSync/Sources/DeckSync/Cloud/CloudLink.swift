@@ -755,7 +755,9 @@ public actor CloudLink: CKSyncEngineDelegate {
             guard !Task.isCancelled, self.engine === engine else { return false }
             if status == .problem(.offline) { retry() }
             // What is left is counted once at the start, also originals that wait and so send nothing that would count.
-            if status == .problem(.offline) || status == .starting || blobBytes == nil { await countMoving() }
+            if status == .problem(.offline) || status == .problem(.unavailable) || status == .starting || blobBytes == nil {
+                await countMoving()
+            }
             guard !Task.isCancelled, self.engine === engine else { return false }
             if !isVerified { Task { await verify() } }
             checkBlobs()
@@ -1269,7 +1271,16 @@ public actor CloudLink: CKSyncEngineDelegate {
         logger.error("Sync: \(String(describing: error), privacy: .private)")
         guard let error = error as? CKError else { return }
         switch error.code {
-        case .notAuthenticated: status = .problem(.noAccount)
+        case .notAuthenticated:
+            status = .problem(.noAccount)
+            // The status takes the key away. Without the engine the next `start` begins anew.
+            guard let engine else { return }
+            Task {
+                await inOrder { link in
+                    guard link.engine === engine, link.status == .problem(.noAccount) else { return }
+                    await link.close(.problem(.noAccount))
+                }
+            }
         case .networkUnavailable, .networkFailure: status = .problem(.offline)
         case .quotaExceeded: status = .problem(.storageFull)
         case .operationCancelled, .partialFailure: break
