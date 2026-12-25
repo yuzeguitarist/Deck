@@ -2,7 +2,8 @@
 # Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 # Gives the Release workflow what it signs and notarizes with. The owner of the repository runs this once, on the
-# Mac that has the Developer ID certificate, and again when the certificate or the key is replaced.
+# Mac that has the Developer ID certificate, and again when the certificate or the key is replaced. Apple issues the
+# certificate for one year, and the provisioning profile has to name the new one.
 #
 #   scripts/release/setup.sh
 #
@@ -57,14 +58,13 @@ create_environment() {
 }
 
 store_signing_credentials() {
-  local team matches cert_hash identity file password certificate
+  local team identity cert_hash file password certificate
   team="$(python3 scripts/release/project.py team)"
-  matches="$(security find-identity -v -p codesigning | sed -n "s/^[[:space:]]*[0-9][0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]]*\"\(Developer ID Application: .* ($team)\)\".*/\1	\2/p")"
-  [[ -n "$matches" ]] || fail "this Mac has no Developer ID Application certificate of team $team"
-  if [[ "$(printf '%s\n' "$matches" | wc -l | tr -d ' ')" -ne 1 ]]; then
-    fail "multiple Developer ID Application certificates of team $team found; keep only one in the keychain"
-  fi
-  IFS=$'\t' read -r cert_hash identity <<<"$matches"
+  identity="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($team)\)\".*/\1/p" | sort -u)"
+  [[ -n "$identity" ]] || fail "this Mac has no Developer ID Application certificate of team $team"
+  [[ "$identity" != *$'\n'* ]] || fail "Developer ID Application certificates of team $team have different names: $identity"
+  # Renewed certificates share the name. identity.swift exports the same one: the one that expires last.
+  cert_hash="$(swift scripts/release/identity.swift --fingerprint "$identity")"
   file="$(python3 scripts/release/icloud.py find --team "$team" --identity "$cert_hash" 2>/dev/null || true)"
   if [[ -n "$file" ]]; then
     echo "Found matching Developer ID provisioning profile: $file"
