@@ -62,6 +62,7 @@ store_signing_credentials() {
   team="$(python3 scripts/release/project.py team)"
   identity="$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .* ($team)\)\".*/\1/p" | sort -u)"
   [[ -n "$identity" ]] || fail "this Mac has no Developer ID Application certificate of team $team"
+  [[ "$identity" != *$'\n'* ]] || fail "Developer ID Application certificates of team $team have different names: $identity"
   # Renewed certificates share the name. identity.swift exports the same one: the one that expires last.
   cert_hash="$(swift scripts/release/identity.swift --fingerprint "$identity")"
   file="$(python3 scripts/release/icloud.py find --team "$team" --identity "$cert_hash" 2>/dev/null || true)"
