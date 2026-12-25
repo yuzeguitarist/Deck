@@ -12,7 +12,7 @@ public struct DatabaseError: Error, CustomStringConvertible {
 /// One SQLite connection with its prepared statements. Not thread-safe: an actor or a
 /// queue owns it.
 public final class Database {
-    /// Called before a transaction. What it returns is called after it.
+    /// Called before a transaction, and before a single write outside of one. What it returns is called after it.
     public typealias Activity = @Sendable () -> @Sendable () -> Void
 
     public let handle: OpaquePointer
@@ -57,6 +57,9 @@ public final class Database {
     @discardableResult
     public func run(_ sql: String, _ values: any Bindable...) throws(DatabaseError) -> Int {
         let statement = try prepared(sql, values)
+        // A write outside of a transaction is one of its own.
+        let end = depth == 0 && sqlite3_stmt_readonly(statement) == 0 ? activity?() : nil
+        defer { end?() }
         defer { sqlite3_reset(statement) }
         guard sqlite3_step(statement) == SQLITE_DONE else { throw error() }
         return Int(sqlite3_changes64(handle))

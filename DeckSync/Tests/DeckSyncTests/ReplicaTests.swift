@@ -193,6 +193,21 @@ struct ReplicaTests {
         #expect(try await replica.document(key) == nil)
     }
 
+    /// The system ends an app that it suspends while a file in a shared folder is locked.
+    @Test func aSingleWriteIsAnActivityToo() throws {
+        final class Count: @unchecked Sendable { var (begun, ended) = (0, 0) }
+        let count = Count()
+        let database = try Database(path: ":memory:", activity: {
+            count.begun += 1
+            return { count.ended += 1 }
+        })
+        try database.execute("CREATE TABLE a(b INTEGER)")
+        try database.run("INSERT INTO a VALUES(?)", 1)
+        #expect(count.begun == 1 && count.ended == 1)
+        try database.transaction { _ = try database.run("UPDATE a SET b = ?", 2) }
+        #expect(count.begun == 2 && count.ended == 2)
+    }
+
     @Test func anotherKeySendsEverythingAgain() async throws {
         let replica = try Replica(path: ":memory:", device: 1)
         let key = DocumentKey(.clip, "a")
