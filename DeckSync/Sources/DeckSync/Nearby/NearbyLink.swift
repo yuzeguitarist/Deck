@@ -1361,8 +1361,6 @@ public actor NearbyLink: RelayChannel {
         let host = try await introduce(connection, opened, isCaller: true, purpose: .guest(joining.code))
         // The host keeps the code for the first number that it hears.
         guard isWanted(joining) || joined == joining.guest else { throw ChannelError.closed }
-        // With other keys it is somebody else, who may not have what the device of that name may have.
-        let vaults: Set<VaultKey.ID>? = known?[host.device].map { $0.identity == host.identity } == false ? [] : nil
         try await connection.post(.join(guest: joining.guest))
         switch try await connection.next() {
         case .key(let key, let generation):
@@ -1370,7 +1368,7 @@ public actor NearbyLink: RelayChannel {
             // Another connection of this join stored the key. The host may not have heard its thanks, and remembers
             // this connection when it hears them here.
             if joined == joining.guest, key == pairedKey {
-                try known?.meet(host.device, host.identity, secret, key: key.id, vaults: vaults, at: Date())
+                try meet(host, secret, key: key.id)
                 try? await connection.post(.thanks)
                 _ = try? await connection.next()
                 return host.device
@@ -1381,7 +1379,7 @@ public actor NearbyLink: RelayChannel {
             self.joining = nil
             do {
                 try secrets.write(SecretName.pairedKey, key.bytes)
-                try known?.meet(host.device, host.identity, secret, key: key.id, vaults: vaults, at: Date())
+                try meet(host, secret, key: key.id)
             } catch {
                 joining.continuation.resume(throwing: error)
                 throw error
@@ -1400,6 +1398,13 @@ public actor NearbyLink: RelayChannel {
             throw ChannelError.closed
         default: throw ChannelError.closed
         }
+    }
+
+    /// Remembers the host of a join. With other keys than before it is somebody else, who may not have what the device
+    /// of that name may have. Asked only now: another connection of the join may have met the same host meanwhile.
+    private func meet(_ host: Introduction, _ secret: ChainSecret, key: VaultKey.ID) throws {
+        let isSomebodyElse = known?[host.device].map { $0.identity != host.identity } ?? false
+        try known?.meet(host.device, host.identity, secret, key: key, vaults: isSomebodyElse ? [] : nil, at: Date())
     }
 
     private nonisolated func close(_ connection: NearbyConnection, after time: Duration) -> Task<Void, Never> {
