@@ -22,6 +22,11 @@ struct CloudZones {
     var all: [CKRecordZone.ID] { [documents, blobs, relay] }
 }
 
+extension CKError.Code {
+    /// The zone is not there: it was never made, or the person deleted Deck's data in the settings of iCloud.
+    var isMissingZone: Bool { self == .zoneNotFound || self == .userDeletedZone }
+}
+
 struct CloudVaultZones: VaultZones {
     let database: CKDatabase
 

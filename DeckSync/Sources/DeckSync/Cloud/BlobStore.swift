@@ -74,7 +74,7 @@ struct CloudBlobStore: BlobStore {
                 }
             }
             pending = pending.filter {
-                if case .failure(let error as CKError) = results[$0.recordID.recordName] { return error.code == .zoneNotFound }
+                if case .failure(let error as CKError) = results[$0.recordID.recordName] { return error.code.isMissingZone }
                 return false
             }
         }
@@ -115,13 +115,13 @@ struct CloudBlobStore: BlobStore {
                 run({ result in
                     switch result {
                     case .success(let record): resume(Result { try Self.readAsset(from: record) })
-                    case .failure(let error as CKError) where error.code == .unknownItem || error.code == .zoneNotFound: resume(.success(nil))
+                    case .failure(let error as CKError) where error.code == .unknownItem || error.code.isMissingZone: resume(.success(nil))
                     case .failure(let error): resume(.failure(error))
                     }
                 }, { result in
                     switch result {
                     case .success: resume(.success(nil))
-                    case .failure(let error as CKError) where error.code == .zoneNotFound: resume(.success(nil))
+                    case .failure(let error as CKError) where error.code.isMissingZone: resume(.success(nil))
                     case .failure(let error): resume(.failure(error))
                     }
                 })
@@ -143,9 +143,9 @@ struct CloudBlobStore: BlobStore {
             do {
                 let (_, results) = try await database.modifyRecords(saving: [], deleting: ids, atomically: false)
                 for result in results.values {
-                    if case .failure(let error as CKError) = result, error.code != .unknownItem, error.code != .zoneNotFound { throw error }
+                    if case .failure(let error as CKError) = result, error.code != .unknownItem, !error.code.isMissingZone { throw error }
                 }
-            } catch let error as CKError where error.code == .zoneNotFound {
+            } catch let error as CKError where error.code.isMissingZone {
                 return
             }
         }
@@ -158,7 +158,7 @@ struct CloudBlobStore: BlobStore {
             do {
                 let results = try await database.records(for: part.map(recordID), desiredKeys: ["suite"])
                 suites.merge(try Self.suites(of: part, by: Dictionary(uniqueKeysWithValues: results.map { ($0.key.recordName, $0.value) }))) { $1 }
-            } catch let error as CKError where error.code == .zoneNotFound { continue }
+            } catch let error as CKError where error.code.isMissingZone { continue }
         }
         return suites
     }
@@ -172,7 +172,7 @@ struct CloudBlobStore: BlobStore {
                 for (id, result) in try await database.records(for: part.map(recordID), desiredKeys: []) {
                     if let date = try? result.get().modificationDate { dates[id.recordName] = date }
                 }
-            } catch let error as CKError where error.code == .zoneNotFound {
+            } catch let error as CKError where error.code.isMissingZone {
                 return dates
             }
         }
@@ -188,7 +188,7 @@ struct CloudBlobStore: BlobStore {
             do {
                 let suite = try result.get()["suite"] as? Int
                 suites[name] = .some(suite.flatMap { UInt16(exactly: $0) }.map { SuiteID(rawValue: $0) })
-            } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
+            } catch let error as CKError where error.code == .unknownItem || error.code.isMissingZone {
                 continue
             }
         }
