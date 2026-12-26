@@ -594,13 +594,16 @@ final class HotKeyManager {
             return
         }
         if type == .flagsChanged { modifierMonitor?.heardFromTap(event) }
+        // While a password is typed, macOS tells a tap the modifier keys but not the others, so ⌘A and ⌘V look like a double tap.
+        if IsSecureEventInputEnabled() {
+            modifierDoubleTap = ModifierDoubleTap()
+            return
+        }
         guard !isHotKeyHandlingSuspended,
-              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval),
-              !IsSecureEventInputEnabled() else { return }
+              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval) else { return }
         toggleForModifiers(event)
     }
 
-    /// While a password is typed, macOS tells a tap the modifier keys but not the others, so ⌘A and ⌘V look like a double tap.
     private var monitorStandsIn: Bool {
         guard let modifierMonitor else { return false }
         return modifierEventTap == nil || modifierMonitor.isTapSilent || IsSecureEventInputEnabled()

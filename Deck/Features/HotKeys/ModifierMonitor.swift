@@ -16,9 +16,10 @@ final class ModifierMonitor {
     private var recentModifiers: [(time: CGEventTimestamp, keyCount: UInt32)] = []
     private var presses = PressWatch()
     private var pressTimer: DispatchSourceTimer?
+    private var clickMonitors: [Any] = []
     private var isConfirming = false
 
-    /// - Parameter onPress: While `watchesPresses` is on, another key or a mouse button was pressed soon after a modifier key.
+    /// - Parameter onPress: While `watchesPresses` is on, a mouse button was pressed, or a key soon after a modifier key.
     init(onPress: @escaping () -> Void = {}, _ handler: @escaping (CGEvent) -> Void) {
         self.handler = handler
         self.onPress = onPress
@@ -70,7 +71,21 @@ final class ModifierMonitor {
     var watchesPresses = false {
         didSet {
             guard watchesPresses != oldValue else { return }
-            if watchesPresses { watchPresses() } else { stopWatchingPresses() }
+            if watchesPresses {
+                watchPresses()
+                let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+                clickMonitors = [
+                    NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in self?.onPress() },
+                    NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+                        self?.onPress()
+                        return event
+                    },
+                ].compactMap(\.self)
+            } else {
+                stopWatchingPresses()
+                clickMonitors.forEach(NSEvent.removeMonitor)
+                clickMonitors = []
+            }
         }
     }
 
@@ -82,8 +97,8 @@ final class ModifierMonitor {
         timer.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            let rest = DispatchTime.now().uptimeNanoseconds - (recentModifiers.last?.time ?? 0)
-            if look() || TimeInterval(rest) / TimeInterval(NSEC_PER_SEC) > NSEvent.doubleClickInterval { stopWatchingPresses() }
+            let end = (recentModifiers.last?.time ?? 0) + CGEventTimestamp(NSEvent.doubleClickInterval * TimeInterval(NSEC_PER_SEC))
+            if look() || DispatchTime.now().uptimeNanoseconds > end { stopWatchingPresses() }
         }
         timer.resume()
         pressTimer = timer
@@ -97,10 +112,7 @@ final class ModifierMonitor {
     private func look() -> Bool {
         let modifierKeys = 54...63
         let keys = (0..<128).filter { !modifierKeys.contains($0) && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
-        let buttons = [CGMouseButton.left, .right, .center]
-            .filter { CGEventSource.buttonState(.combinedSessionState, button: $0) }
-            .map { 128 + Int($0.rawValue) }
-        let isPress = presses.look(at: DispatchTime.now().uptimeNanoseconds, held: Set(keys + buttons))
+        let isPress = presses.look(at: DispatchTime.now().uptimeNanoseconds, held: Set(keys))
         if isPress { onPress() }
         return isPress
     }
@@ -110,7 +122,7 @@ final class ModifierMonitor {
     func confirmDoubleTap(_ action: @escaping () -> Void) {
         guard let start = recentModifiers.first else { return }
         _ = look()
-        switch presses.answer(since: start.time) {
+        switch presses.answer(during: recentModifiers.map(\.time)) {
         case .undisturbed:
             action()
         case .disturbed:

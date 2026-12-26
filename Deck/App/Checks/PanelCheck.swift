@@ -468,6 +468,7 @@ enum PanelCheck {
         panel.forgetPreApp()
         try reopen()
         guard await MemOptBenchmark.wait(5, isOpen) else { throw Failure(description: "opening Deck again does not show the panel in front") }
+        expect(NSWorkspace.shared.frontmostApplication == .current, "Deck is not in front any more, so this tells nothing")
         expect(panel.preApp == origin, "after opening Deck again, a paste goes to \(panel.preApp?.localizedName ?? "nothing") instead of \(origin.localizedName ?? "?")")
 
         try await close()

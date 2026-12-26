@@ -78,6 +78,8 @@ enum InputMonitoringPermission {
         case .offerSettings:
             log.warn("Input Monitoring permission is missing; Deck shortcuts cannot intercept keys")
             DeckUserDefaults.hasOfferedInputMonitoring = true
+            guard !isAsking else { return false }
+            isAsking = true
             // An alert that a block of the main queue shows would hold up the queue.
             RunLoop.main.perform { MainActor.assumeIsolated { ask() } }
             return false
@@ -122,13 +124,11 @@ enum InputMonitoringPermission {
     }
 
     /// Leads the person to the permission when the system prompt does not appear.
-    static func ask() {
+    private static func ask() {
+        defer { isAsking = false }
         #if DEBUG
         if MemOptIsolation.isActive { return }
         #endif
-        guard !isAsking else { return }
-        isAsking = true
-        defer { isAsking = false }
 
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
