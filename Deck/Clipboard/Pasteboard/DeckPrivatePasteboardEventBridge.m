@@ -210,13 +210,9 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 @property (nonatomic) uint64_t pboardGeneration;
 @property (nonatomic) uint64_t pboardChange;
 @property (nonatomic) BOOL pboardTransportRunning;
-@property (nonatomic) BOOL pboardResubscribeInFlight;
-@property (nonatomic) uint64_t pboardLastResubscribedGeneration;
-@property (nonatomic) uint64_t pboardPendingResubscribeGeneration;
 @property (nonatomic, copy) void (^pboardEventBlock)(xpc_object_t event);
 
 - (void)resubscribePboardInvalidationOnQueueWithReason:(NSString *)reason;
-- (void)resubscribePboardInvalidationOnQueueWithReason:(NSString *)reason force:(BOOL)force;
 - (void)updatePboardStateFromReply:(xpc_object_t)reply context:(NSString *)context;
 - (xpc_object_t)sendPboardRefreshCacheWithChange:(uint64_t)change
                                           reason:(NSString *)reason
@@ -289,7 +285,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     self.running = NO;
     self.activeTransportName = @"disabled";
     self.pboardTransportRunning = NO;
-    self.pboardResubscribeInFlight = NO;
     if (self.pboardConnection) {
         xpc_connection_cancel(self.pboardConnection);
     }
@@ -307,7 +302,7 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     dispatch_async(queue, ^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) { return; }
-        [self resubscribePboardInvalidationOnQueueWithReason:reason ?: @"manual refresh" force:YES];
+        [self resubscribePboardInvalidationOnQueueWithReason:reason ?: @"manual refresh"];
     });
 }
 
@@ -426,9 +421,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     }
 
     self.pboardTransportRunning = YES;
-    self.pboardResubscribeInFlight = NO;
-    self.pboardLastResubscribedGeneration = 0;
-    self.pboardPendingResubscribeGeneration = 0;
     [self refreshActiveTransportName];
     DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard/XPC invalidation transport ready");
     return YES;
@@ -644,11 +636,12 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         return;
     }
 
+    // Subscribe before Deck looks at the pasteboard, so that it sees a change made in between.
+    [self resubscribePboardInvalidationOnQueueWithReason:[NSString stringWithFormat:@"after %@", message ?: @"invalidation"]];
+
     dispatch_async(self.callbackQueue, ^{
         handler(bridgeEvent);
     });
-
-    [self resubscribePboardInvalidationOnQueueWithReason:[NSString stringWithFormat:@"after %@", message ?: @"invalidation"]];
 }
 
 - (void)clearPboardObjects {
@@ -657,19 +650,14 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     self.pboardGeneration = 0;
     self.pboardChange = 0;
     self.pboardTransportRunning = NO;
-    self.pboardResubscribeInFlight = NO;
-    self.pboardLastResubscribedGeneration = 0;
-    self.pboardPendingResubscribeGeneration = 0;
     self.pboardEventBlock = nil;
     self.pboardQueue = nil;
     [self refreshActiveTransportName];
 }
 
+/// pboard sends one invalidation per subscription, so every invalidation needs a new one. Clearing the
+/// pasteboard and writing to it are two invalidations of the same generation.
 - (void)resubscribePboardInvalidationOnQueueWithReason:(NSString *)reason {
-    [self resubscribePboardInvalidationOnQueueWithReason:reason force:NO];
-}
-
-- (void)resubscribePboardInvalidationOnQueueWithReason:(NSString *)reason force:(BOOL)force {
     if (!self.pboardTransportRunning || !self.pboardConnection || !self.pboardUUID) {
         DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped reason=%@ transportRunning=%d connection=%@ uuid=%@",
                        reason ?: @"<nil>",
@@ -679,36 +667,9 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         return;
     }
 
-    uint64_t requestedGeneration = self.pboardGeneration;
-    if (!force &&
-        requestedGeneration > 0 &&
-        self.pboardLastResubscribedGeneration >= requestedGeneration) {
-        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe skipped; generation already refreshed reason=%@ generation=%llu lastRefreshedGeneration=%llu",
-              reason ?: @"<nil>",
-              (unsigned long long)requestedGeneration,
-              (unsigned long long)self.pboardLastResubscribedGeneration);
-        return;
-    }
-
-    if (self.pboardResubscribeInFlight) {
-        uint64_t pendingGeneration = (force || requestedGeneration == 0) ? UINT64_MAX : requestedGeneration;
-        if (pendingGeneration > self.pboardPendingResubscribeGeneration) {
-            self.pboardPendingResubscribeGeneration = pendingGeneration;
-        }
-        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe coalesced while in flight reason=%@ generation=%llu pendingGeneration=%llu force=%d",
-              reason ?: @"<nil>",
-              (unsigned long long)requestedGeneration,
-              (unsigned long long)self.pboardPendingResubscribeGeneration,
-              force ? 1 : 0);
-        return;
-    }
-
-    self.pboardResubscribeInFlight = YES;
-    uint64_t completedGeneration = requestedGeneration;
-    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe begin reason=%@ generation=%llu force=%d using get-counts / refresh-cache",
+    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe begin reason=%@ generation=%llu using get-counts / refresh-cache",
           reason ?: @"<nil>",
-          (unsigned long long)requestedGeneration,
-          force ? 1 : 0);
+          (unsigned long long)self.pboardGeneration);
 
     NSError *countsError = nil;
     xpc_object_t countsReply = [self sendPboardMessage:@"com.apple.pboard.get-counts"
@@ -716,8 +677,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
                                          configureBody:nil
                                                  error:&countsError];
     if (!countsReply) {
-        self.pboardResubscribeInFlight = NO;
-        self.pboardPendingResubscribeGeneration = 0;
         [self handlePboardTransportFailure:DeckPBMakeError(
             330,
             [NSString stringWithFormat:@"pboard resubscribe get-counts failed: %@", countsError.localizedDescription ?: @"unknown"],
@@ -728,7 +687,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
     }
 
     [self updatePboardStateFromReply:countsReply context:@"resubscribe get-counts"];
-    if (self.pboardGeneration > completedGeneration) { completedGeneration = self.pboardGeneration; }
     DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe get-counts ok generation=%llu change=%llu reply=%@",
           self.pboardGeneration,
           self.pboardChange,
@@ -741,7 +699,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
 
     if (refreshReply) {
         [self updatePboardStateFromReply:refreshReply context:@"resubscribe refresh-cache"];
-        if (self.pboardGeneration > completedGeneration) { completedGeneration = self.pboardGeneration; }
         DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe refresh-cache ok generation=%llu change=%llu reply=%@",
               self.pboardGeneration,
               self.pboardChange,
@@ -750,33 +707,6 @@ static BOOL DeckPBPboardMessageIsInvalidation(NSString *message) {
         DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe refresh-cache failed but get-counts completed reason=%@ error=%@",
                        reason ?: @"<nil>",
                        refreshError.localizedDescription ?: @"unknown");
-    }
-
-    if (completedGeneration > self.pboardLastResubscribedGeneration) {
-        self.pboardLastResubscribedGeneration = completedGeneration;
-    }
-    self.pboardResubscribeInFlight = NO;
-    uint64_t pendingGeneration = self.pboardPendingResubscribeGeneration;
-    self.pboardPendingResubscribeGeneration = 0;
-    DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe complete generation=%llu change=%llu reason=%@ lastRefreshedGeneration=%llu",
-          (unsigned long long)self.pboardGeneration,
-          (unsigned long long)self.pboardChange,
-          reason ?: @"<nil>",
-          (unsigned long long)self.pboardLastResubscribedGeneration);
-
-    if (pendingGeneration == UINT64_MAX || pendingGeneration > self.pboardLastResubscribedGeneration) {
-        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe pending generation detected; running again pendingGeneration=%llu lastRefreshedGeneration=%llu",
-              (unsigned long long)pendingGeneration,
-              (unsigned long long)self.pboardLastResubscribedGeneration);
-        if (pendingGeneration != UINT64_MAX && pendingGeneration > self.pboardGeneration) {
-            self.pboardGeneration = pendingGeneration;
-        }
-        [self resubscribePboardInvalidationOnQueueWithReason:@"pending generation detected after in-flight resubscribe"
-                                                       force:(pendingGeneration == UINT64_MAX)];
-    } else if (pendingGeneration > 0) {
-        DeckPBDebugLog(@"[DeckPrivatePasteboardEventBridge] pboard resubscribe pending generation already covered pendingGeneration=%llu lastRefreshedGeneration=%llu",
-              (unsigned long long)pendingGeneration,
-              (unsigned long long)self.pboardLastResubscribedGeneration);
     }
 }
 
