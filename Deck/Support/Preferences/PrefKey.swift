@@ -110,6 +110,8 @@ enum PrefKey: String {
     // Double Modifier Hotkey
     case doubleOptionToToggle
     case doubleCommandToToggle
+    // Input Monitoring
+    case hasOfferedInputMonitoring
     // Typing Paste
     case typingPasteEnabled
     case typingPasteShortcut

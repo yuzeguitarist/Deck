@@ -315,6 +315,12 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
             r"\beventsOfInterest\s*:\s*ModifierDoubleTap\s*\.\s*eventMask\b", code_text
         ):
             problem(path, "subscribe to ModifierDoubleTap.eventMask so shortcut chords cancel double taps")
+        if name == "HotKeyManager.swift" and "ModifierMonitor" not in code_text:
+            problem(path, "hear modifier keys with ModifierMonitor too: macOS withholds events from the tap without Input Monitoring")
+
+    # Without a shortcut and a menu bar icon, opening the app again is the only way to Deck.
+    if (entry := by_name.get("AppDelegate.swift")) is None or "applicationShouldHandleReopen" not in code_only(entry[1]):
+        problem(APP / "App/AppDelegate.swift", "show the panel in applicationShouldHandleReopen")
 
     # Guard 9: Xcode project must render both Default and Dark macOS renditions from deck.icon via ictool.
     if pbxproj_text is None:

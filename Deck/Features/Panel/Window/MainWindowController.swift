@@ -538,6 +538,11 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
+    /// Shows the panel, also when it is just closing.
+    func showIfClosed() {
+        guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
+        setPresented(true, animated: true)
+    }
 
     private func applyPendingPresentation() {
         guard !isAnimating, let pending = pendingPresentation else { return }

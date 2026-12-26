@@ -38,6 +38,7 @@ struct GeneralSettingsView: View {
     @State private var ocrMaxTextLength = DeckUserDefaults.ocrMaxTextLength
     @State private var ocrRecognitionLanguages = Set(DeckUserDefaults.ocrRecognitionLanguages)
     @State private var pastePermission = PastePermission.current
+    @State private var isInputMonitoringMissing = InputMonitoringPermission.isMissing
     @State private var permissionTimer: Timer?
 
     private let ocrLanguageOptions: [OCRLanguageOption] = [
@@ -229,13 +230,32 @@ struct GeneralSettingsView: View {
                 SettingsRow(
                     title: AccessibilityPermission.listName,
                     subtitle: permissionSubtitle,
-                    showDivider: false
+                    showDivider: isInputMonitoringMissing
                 ) {
                     if pastePermission == .granted {
                         SettingsStatusLabel(state: .on, text: NSLocalizedString("已开启", comment: "Settings: permission granted state"))
                     } else {
                         Button(NSLocalizedString("打开设置", comment: "Go to settings")) {
                             AccessibilityGuide.shared.start(onGranted: refreshPermissionStatus)
+                        }
+                        .buttonStyle(SettingsButtonStyle())
+                    }
+                }
+
+                if isInputMonitoringMissing {
+                    SettingsRow(
+                        title: InputMonitoringPermission.listName,
+                        subtitle: NSLocalizedString(
+                            "若要使用队列粘贴、粘贴栈、以键入方式粘贴和光标助手，请允许 Deck",
+                            comment: "Input Monitoring not granted, and macOS refuses the keys without it"
+                        ),
+                        showDivider: false
+                    ) {
+                        Button(InputMonitoringPermission.allowTitle ?? NSLocalizedString("打开设置", comment: "Go to settings")) {
+                            Task {
+                                await InputMonitoringPermission.allow()
+                                refreshPermissionStatus()
+                            }
                         }
                         .buttonStyle(SettingsButtonStyle())
                     }
@@ -470,6 +490,7 @@ struct GeneralSettingsView: View {
 
     private func refreshPermissionStatus() {
         pastePermission = .current
+        isInputMonitoringMissing = InputMonitoringPermission.isMissing
     }
 
     private func startPermissionTimer() {

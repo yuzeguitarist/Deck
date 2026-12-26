@@ -239,8 +239,7 @@ final class PasteQueueService: @unchecked Sendable {
     var keyDownEventTap: CFMachPort?
     var keyDownRunLoopSource: CFRunLoopSource?
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
-    var fallbackMonitor: Any?
-    @ObservationIgnored var inputMonitoringPermissionPolicy = InputMonitoringPermissionPolicy()
+    @ObservationIgnored var modifierMonitor: ModifierMonitor?
     @ObservationIgnored var keyDownTapRecoveryObserver: NSObjectProtocol?
     @ObservationIgnored var keyDownTapRecoveryWorkItem: DispatchWorkItem?
     @ObservationIgnored var cachedVKeyCode: UInt16 = KeyCode.v

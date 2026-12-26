@@ -27,6 +27,23 @@ nonisolated enum PastePermission {
     static let pane = Pane(ProcessInfo.processInfo.operatingSystemVersion)
 
     static var current: Self {
-        pane.permission(trusted: AXIsProcessTrusted(), canPost: CGPreflightPostEventAccess())
+        pane.permission(trusted: AXIsProcessTrusted(), canPost: canControlAllApps)
     }
+
+    /// `CGPreflightPostEventAccess()` keeps its first answer until Deck is opened again. macOS 27.3 has a question that it
+    /// answers anew each time.
+    private static var canControlAllApps: Bool {
+        allAppsQuestion.map { AXIsProcessTrustedWithOptions($0 as CFDictionary) } ?? CGPreflightPostEventAccess()
+    }
+
+    /// Looked up by name, because only the SDK of macOS 27.3 declares it.
+    private static let allAppsQuestion: [String: String]? = {
+        func constant(_ name: String) -> String? {
+            let anyLibrary = UnsafeMutableRawPointer(bitPattern: -2)
+            return dlsym(anyLibrary, name).map { $0.load(as: CFString.self) as String }
+        }
+        guard let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let allApps = constant("kAXTrustedCheckTargetAllApplications") else { return nil }
+        return [target: allApps]
+    }()
 }

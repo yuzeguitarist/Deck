@@ -3,7 +3,6 @@
 import SwiftUI
 
 struct KeyboardSettingsView: View {
-    @ObservedObject private var hotKeys = HotKeyManager.shared
     @State private var currentShortcut: KeyboardShortcut = HotKeyManager.shared.getHotKey(key: "app_launch")?.shortcut ?? .defaultAppLaunch
     @State private var vimEnabled = DeckUserDefaults.vimNavigationEnabled
     @State private var vimStartInInsertMode = DeckUserDefaults.vimStartInInsertMode
@@ -15,15 +14,15 @@ struct KeyboardSettingsView: View {
     @State private var pasteStackShortcut: KeyboardShortcut = HotKeyManager.shared.getHotKey(key: "paste_stack")?.shortcut ?? .empty
     @State private var pasteStackInterceptsCommandV = DeckUserDefaults.pasteStackInterceptsCommandV
     @State private var hasAccessibilityPermission = AccessibilityPermission.isGranted
+    @State private var isModifierListeningBlocked = HotKeyManager.shared.isModifierListeningBlocked
     @State private var queuePasteShortcut = DeckUserDefaults.queuePasteShortcut
     @State private var quickPasteNumberModifier = DeckUserDefaults.quickPasteNumberModifier
     @State private var queueQuickSelectAnchor = DeckUserDefaults.queueQuickSelectAnchor
 
-    private func modifierSubtitle(enabled: Bool) -> String {
-        guard enabled, hotKeys.modifierTapUnavailable else { return AccessibilityPermission.requirement }
-        if !hasAccessibilityPermission { return AccessibilityPermission.instruction }
-        if InputMonitoringPermission.authorizationStatus == .denied { return InputMonitoringPermission.instruction }
-        return NSLocalizedString("快捷键暂不可用。切换 App 后将重试。", comment: "")
+    /// The double taps need no permission as a rule, so there is only something to say when they do not arrive.
+    private func modifierSubtitle(enabled: Bool) -> String? {
+        guard enabled, isModifierListeningBlocked else { return nil }
+        return hasAccessibilityPermission ? InputMonitoringPermission.instruction : AccessibilityPermission.instruction
     }
 
     private var pasteStackSubtitle: String {
@@ -99,7 +98,7 @@ struct KeyboardSettingsView: View {
                 )
                 .onChange(of: doubleOptionToggle) { _, newValue in
                     DeckUserDefaults.doubleOptionToToggle = newValue
-                    hotKeys.updateModifierTapEnabled(newValue)
+                    HotKeyManager.shared.updateModifierTapEnabled(newValue)
                 }
 
                 SettingsToggleRow(
@@ -110,7 +109,7 @@ struct KeyboardSettingsView: View {
                 )
                 .onChange(of: doubleCommandToggle) { _, newValue in
                     DeckUserDefaults.doubleCommandToToggle = newValue
-                    hotKeys.updateCommandModifierTapEnabled(newValue)
+                    HotKeyManager.shared.updateCommandModifierTapEnabled(newValue)
                 }
             }
 
@@ -255,6 +254,7 @@ struct KeyboardSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAccessibilityPermission = AccessibilityPermission.isGranted
+            isModifierListeningBlocked = HotKeyManager.shared.isModifierListeningBlocked
         }
         .onReceive(
             DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))

@@ -77,11 +77,18 @@ class RegressionGuardRulesTests(unittest.TestCase):
              "event timestamps"),
             ("CGEvent.tapCreate(eventsOfInterest: 1 << CGEventType.flagsChanged.rawValue)",
              "ModifierDoubleTap.eventMask"),
+            ("CGEvent.tapCreate(eventsOfInterest: ModifierDoubleTap.eventMask)", "ModifierMonitor"),
         ):
             with self.subTest(regression=regression):
                 mutated = dict(self.sources)
                 mutated[manager] = regression
                 self.assertTrue(any(diagnostic in message for message in self._run(mutated)))
+
+    def test_opening_the_app_again_must_be_answered(self):
+        delegate = check_layout.APP / "App/AppDelegate.swift"
+        mutated = dict(self.sources)
+        mutated[delegate] = mutated[delegate].replace("applicationShouldHandleReopen", "applicationShouldIgnoreReopen")
+        self.assertTrue(any("applicationShouldHandleReopen" in message for message in self._run(mutated)))
 
     def test_catches_strip_on_appear_before_on_visible_change(self):
         for strip_name in ("VerticalHistoryStripView.swift", "HistoryStripView.swift"):

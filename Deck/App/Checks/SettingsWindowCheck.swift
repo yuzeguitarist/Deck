@@ -89,6 +89,7 @@ enum SettingsWindowCheck {
             menuCount += try await checkMenus(on: window, page: name, folder: folder)
             visited += 1
         }
+        if picked.isEmpty || picked.contains(SettingsTab.general.rawValue) { try await checkInputMonitoringRow(window, folder: folder) }
         print("SETTINGS_PAGES \(visited) MENUS \(menuCount)")
         window.close()
         if let folder, picked.isEmpty {
@@ -368,6 +369,31 @@ enum SettingsWindowCheck {
         }
         scrollDetail(of: window, toFraction: 0)
         return checked.count
+    }
+
+    /// The row about Input Monitoring is there while macOS refuses the keys, and goes by itself once it allows them.
+    private static func checkInputMonitoringRow(_ window: NSWindow, folder: URL?) async throws {
+        func height() -> CGFloat { detailScrollView(in: window)?.documentView?.frame.height ?? 0 }
+        func open() async throws {
+            SettingsNavigationState.shared.open(.about)
+            try await settle(milliseconds: 500)
+            SettingsNavigationState.shared.open(.general)
+            try await settle(milliseconds: 900)
+        }
+        try await open()
+        let without = height()
+        for allow in [{ InputMonitoringPermission.showRefused(with: .granted) }, { InputMonitoringPermission.tapWorks() }] {
+            InputMonitoringPermission.showRefused(with: .denied)
+            try await open()
+            let with = height()
+            guard with > without + 20 else { throw Failure(description: "no row about Input Monitoring: \(without) and \(with)") }
+            allow()
+            // The page looks again every five seconds.
+            guard await MemOptBenchmark.wait(9, { abs(height() - without) < 1 }) else {
+                throw Failure(description: "the row about Input Monitoring stays after it was allowed")
+            }
+        }
+        if let folder { try capture(window, to: folder.appendingPathComponent("general-allowed.png")) }
     }
 
     /// A page wider than its column spills under the sidebar and out of the window.

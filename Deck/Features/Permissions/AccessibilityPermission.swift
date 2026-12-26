@@ -50,29 +50,22 @@ enum AccessibilityPermission {
 
     static func openSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        if PastePermission.pane == .protectionOverride, !AXIsProcessTrusted() {
+        guard PastePermission.pane == .protectionOverride, !AXIsProcessTrusted() else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        Task {
+            await forget()
             // Register the request for “Recently Requested” only when the person opens the guide.
             _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            NSWorkspace.shared.open(url)
         }
-        NSWorkspace.shared.open(url)
     }
 
-    /// Removes Deck from the list. An entry from a Deck with another signature stays there without any effect, and a new one
-    /// cannot replace it.
-    @concurrent nonisolated static func forget() async {
-        guard let identifier = Bundle.main.bundleIdentifier else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        process.arguments = ["reset", "Accessibility", identifier]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            await log.info("Accessibility permission: removed the old entry, status \(process.terminationStatus)")
-        } catch {
-            await log.error("Accessibility permission: could not remove the old entry: \(error)")
-        }
+    /// Removes Deck from the list, with the permission to send keys that the list stands for as well.
+    static func forget() async {
+        await PermissionEntry.remove(from: .accessibility)
+        await PermissionEntry.remove(from: .postEvent)
     }
 
     /// Asks the person for it, and leads them to it.

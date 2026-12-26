@@ -661,6 +661,53 @@
         }
       }
     },
+    "如果 Deck 不在列表中，请点按“＋”添加。如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。" : {
+      "comment" : "Input Monitoring permission: Deck is not listed, or listed without effect after an update",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn Deck nicht in der Liste steht, klicken Sie auf „+“, um es hinzuzufügen. Wenn Deck in der Liste steht und der Schalter eingeschaltet ist, entfernen Sie Deck und fügen Sie es erneut hinzu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If Deck is not in the list, click “+” to add it. If Deck is in the list and its switch is on, remove it, then add it again."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si Deck ne figure pas dans la liste, cliquez sur « + » pour l’ajouter. Si Deck figure dans la liste et que son interrupteur est activé, supprimez-le, puis ajoutez-le de nouveau."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck がリストにない場合は、「＋」をクリックして追加してください。Deck がリストにあってスイッチがオンの場合は、いったん削除してからもう一度追加してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck이 목록에 없으면 ‘+’를 클릭하여 추가하세요. Deck이 목록에 있고 스위치가 켜져 있으면 제거한 다음 다시 추가하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 Deck 不在列表中，请点按“＋”添加。如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 Deck 不在列表中，請按一下「＋」加入。如果 Deck 已在列表中且開關已打開，請將其移除，然後重新加入。"
+          }
+        }
+      }
+    },
     "如果 Deck 已在列表中，请打开其开关。若 macOS 请求“输入监控”，请允许。" : {
       "comment" : "Accessibility guide: Deck is in the list already, and Input Monitoring may also be needed for shortcuts",
       "localizations" : {
@@ -755,6 +802,53 @@
         }
       }
     },
+    "若要使用队列粘贴、粘贴栈、以键入方式粘贴和光标助手，请允许 Deck" : {
+      "comment" : "Input Monitoring not granted, and macOS refuses the keys without it",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Warteschlange, Einfügestapel, Einfügen durch Tippen und Cursor-Assistent zu verwenden, erlauben Sie Deck den Zugriff"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use queue paste, Paste Stack, typing paste, and Cursor Assistant, allow Deck"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour utiliser la file de collage, la pile de collage, le collage par saisie et l’assistant de curseur, autorisez Deck"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キュー貼り付け、ペーストスタック、入力してペースト、カーソルアシスタントを使用するには、Deck を許可してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대기열 붙여넣기, 붙여넣기 스택, 입력하여 붙여넣기 및 커서 도우미를 사용하려면 Deck을 허용하세요"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用队列粘贴、粘贴栈、以键入方式粘贴和光标助手，请允许 Deck"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要使用佇列貼上、貼上堆疊、以鍵入方式貼上和游標助手，請允許 Deck"
+          }
+        }
+      }
+    },
     "输入监控" : {
       "comment" : "Name of the Input Monitoring list in System Settings › Privacy & Security",
       "localizations" : {
@@ -802,49 +896,49 @@
         }
       }
     },
-    "队列粘贴、粘贴栈和以键入方式粘贴需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。" : {
+    "队列粘贴、粘贴栈、以键入方式粘贴和光标助手需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。" : {
       "comment" : "Input Monitoring permission: why Deck needs it and what to do after granting it",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warteschlange, Einfügestapel und Einfügen durch Tippen benötigen diese Berechtigung, um ihre Tasten zu erkennen. Drücken Sie den Kurzbefehl nach dem Erlauben erneut; falls er weiterhin nicht funktioniert, starten Sie Deck neu."
+            "value" : "Warteschlange, Einfügestapel, Einfügen durch Tippen und Cursor-Assistent benötigen diese Berechtigung, um ihre Tasten zu erkennen. Drücken Sie den Kurzbefehl nach dem Erlauben erneut; falls er weiterhin nicht funktioniert, starten Sie Deck neu."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Queue paste, Paste Stack, and typing paste need this permission to detect their keys. After allowing it, press the shortcut again; if it still does not work, reopen Deck."
+            "value" : "Queue paste, Paste Stack, typing paste, and Cursor Assistant need this permission to detect their keys. After allowing it, press the shortcut again; if it still does not work, reopen Deck."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La file de collage, la pile de collage et le collage par saisie nécessitent cette autorisation pour détecter leurs touches. Après l’avoir autorisée, appuyez à nouveau sur le raccourci ; s’il ne fonctionne toujours pas, rouvrez Deck."
+            "value" : "La file de collage, la pile de collage, le collage par saisie et l’assistant de curseur nécessitent cette autorisation pour détecter leurs touches. Après l’avoir autorisée, appuyez à nouveau sur le raccourci ; s’il ne fonctionne toujours pas, rouvrez Deck."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "キュー貼り付け、ペーストスタック、入力してペーストではキーを検出するためにこの権限が必要です。許可したあとショートカットをもう一度押してください。それでも動作しない場合は Deck を開き直してください。"
+            "value" : "キュー貼り付け、ペーストスタック、入力してペースト、カーソルアシスタントではキーを検出するためにこの権限が必要です。許可したあとショートカットをもう一度押してください。それでも動作しない場合は Deck を開き直してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "대기열 붙여넣기, 붙여넣기 스택 및 입력하여 붙여넣기는 키를 인식하기 위해 이 권한이 필요합니다. 허용한 후 단축키를 다시 누르세요. 그래도 작동하지 않으면 Deck을 다시 여세요."
+            "value" : "대기열 붙여넣기, 붙여넣기 스택, 입력하여 붙여넣기 및 커서 도우미는 키를 인식하기 위해 이 권한이 필요합니다. 허용한 후 단축키를 다시 누르세요. 그래도 작동하지 않으면 Deck을 다시 여세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "队列粘贴、粘贴栈和以键入方式粘贴需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。"
+            "value" : "队列粘贴、粘贴栈、以键入方式粘贴和光标助手需要这项权限来识别按键。授予后请再按一次快捷键；如果仍未生效，请重新打开 Deck。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "佇列貼上、貼上堆疊和以鍵入方式貼上需要這項權限來識別按鍵。允許後請再按一次快速鍵；如果仍未生效，請重新打開 Deck。"
+            "value" : "佇列貼上、貼上堆疊、以鍵入方式貼上和游標助手需要這項權限來識別按鍵。允許後請再按一次快速鍵；如果仍未生效，請重新打開 Deck。"
           }
         }
       }
@@ -45597,52 +45691,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速鍵衝突"
-          }
-        }
-      }
-    },
-    "快捷键暂不可用。切换 App 后将重试。" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kurzbefehl nicht verfügbar. Deck versucht es beim nächsten App-Wechsel erneut."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shortcut unavailable. Deck will try again when you switch apps."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Raccourci indisponible. Deck réessaiera au prochain changement d’app."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ショートカットを使用できません。アプリを切り替えると再試行します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "단축키를 사용할 수 없습니다. 앱을 전환하면 다시 시도합니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快捷键暂不可用。切换 App 后将重试。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "快速鍵暫時無法使用。切換 App 後將重試。"
           }
         }
       }

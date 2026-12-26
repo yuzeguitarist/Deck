@@ -40,16 +40,16 @@ After a signature change, macOS may treat Deck as a new app. If the old entry no
 
 You can check the current state in **Settings › General** under **Permissions**.
 
-Paste by typing, Cursor Assistant, and the double-tap shortcuts also use this permission.
+Paste by typing and Cursor Assistant also use this permission. Double-tapping **⌥** or **⌘** needs no permission.
 
 > [!NOTE]
-> If macOS asks you to allow Input Monitoring, allow it. Deck uses it to detect its keyboard shortcuts.
+> If macOS or Deck asks you to allow Input Monitoring, allow it. Deck uses it to detect the keys of queue paste, Paste Stack, paste by typing, and Cursor Assistant.
 
 ## Upgrade from 1.4.5 or earlier
 
 From version 1.4.6, Deck uses a new signature, and macOS treats it as a new app.
 
-1. Grant the permission again, as described above.
+1. Grant the permission again, as described above. If Deck is also listed under **Input Monitoring**, remove the old entry there and add Deck again, even if its switch is on.
 2. If a Keychain prompt appears on first launch, enter your login password and choose **Always Allow**. If you deny it, encrypted history stays unreadable until you allow access.
 
 If you upgrade from 1.4.5 or earlier, the shortcut that opens Deck stays **⌘P**. New installs use **⇧⌘V**. You can change it in **Settings › Shortcuts**.
@@ -65,7 +65,7 @@ Click the Deck icon in the menu bar to show or hide the panel. Right-click it fo
 - **Check for Updates**
 - **Quit Deck**
 
-To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut.
+To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut, or by opening it again from Applications or Spotlight.
 
 ## Launch at login
 

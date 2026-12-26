@@ -19,28 +19,34 @@ nonisolated struct InputMonitoringPermissionPolicy: Equatable {
 
     private(set) var hasRequestedAccess = false
     private(set) var hasOfferedSettings = false
+    private(set) var hasOfferedSettingsInUse = false
 
     /// The system prompt appears only the first time, and `CGRequestListenEventAccess()` can immediately flip
     /// TCC status from `unknown` to `denied` while that prompt is still on screen. Never cover or follow the
     /// system prompt with Deck's own Settings alert in the same process; only show the Settings guide once when
     /// Input Monitoring was already denied before this process asked.
+    ///
+    /// - Parameters:
+    ///   - systemPrompts: macOS 27 can refuse the request without a prompt, so Deck explains it there instead.
+    ///   - isInUse: The person is using a feature that needs the keys. Otherwise only its modifiers were pressed, which
+    ///     happens in any app, and Deck speaks up once.
+    ///   - hasOfferedBefore: Deck showed the Settings guide since Input Monitoring last worked.
     mutating func keyDownTapCreationFailed(
         accessibilityGranted: Bool,
-        authorizationStatus: InputMonitoringAuthorizationStatus
+        authorizationStatus: InputMonitoringAuthorizationStatus,
+        systemPrompts: Bool,
+        isInUse: Bool,
+        hasOfferedBefore: Bool
     ) -> FailureAction {
-        guard accessibilityGranted else { return .none }
+        guard accessibilityGranted, authorizationStatus != .granted, !hasRequestedAccess else { return .none }
 
-        switch authorizationStatus {
-        case .granted:
-            return .none
-        case .unknown:
-            guard !hasRequestedAccess else { return .none }
+        if authorizationStatus == .unknown, systemPrompts {
             hasRequestedAccess = true
             return .requestAccess
-        case .denied:
-            guard !hasRequestedAccess, !hasOfferedSettings else { return .none }
-            hasOfferedSettings = true
-            return .offerSettings
         }
+        guard isInUse ? !hasOfferedSettingsInUse : !hasOfferedSettings && !hasOfferedBefore else { return .none }
+        hasOfferedSettings = true
+        hasOfferedSettingsInUse = hasOfferedSettingsInUse || isInUse
+        return .offerSettings
     }
 }

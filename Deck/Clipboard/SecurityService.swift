@@ -329,12 +329,17 @@ final class SecurityService {
         return Date().timeIntervalSince(lastAuthTime) < authTimeout
     }
 
+    #if DEBUG
+    /// Stands in for the prompt of macOS in an isolated run.
+    static var isolatedAuthentication: () async -> Bool = { false }
+    #endif
+
     func authenticate(
         reason: String = NSLocalizedString("验证身份以访问剪贴板历史", comment: "Authenticate to access clipboard history"),
         allowCached: Bool = true
     ) async -> Bool {
         #if DEBUG
-        if MemOptIsolation.isActive { return false }
+        if MemOptIsolation.isActive { return await Self.isolatedAuthentication() }
         #endif
         if allowCached, isRecentlyAuthenticated { return true }
 

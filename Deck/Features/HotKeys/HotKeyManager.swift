@@ -2,9 +2,8 @@
 
 import AppKit
 import Carbon
-import Combine
 
-final class HotKeyManager: ObservableObject {
+final class HotKeyManager {
     static let shared = HotKeyManager()
     private let builtInHotKeyKeys = ["app_launch", "ai_chat"]
     
@@ -30,7 +29,11 @@ final class HotKeyManager: ObservableObject {
     private var modifierDoubleTap = ModifierDoubleTap()
     private var modifierEventTap: CFMachPort?
     private var modifierRunLoopSource: CFRunLoopSource?
-    @Published private(set) var modifierTapUnavailable = false
+    private var hasLoggedModifierTapFailure = false
+    /// Hears the modifier keys when the event tap does not, and counts their taps on its own.
+    private var modifierMonitor: ModifierMonitor?
+    private var monitoredDoubleTap = ModifierDoubleTap()
+    private var lastModifierToggle: CGEventTimestamp = 0
 
     // MARK: - Recording Suspension
 
@@ -214,11 +217,16 @@ final class HotKeyManager: ObservableObject {
         workspace.removeObserver(self)
         guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else {
             stopModifierTap()
-            modifierTapUnavailable = false
+            modifierMonitor?.stop()
+            modifierMonitor = nil
             return
         }
 
         modifierDoubleTap = ModifierDoubleTap()
+        monitoredDoubleTap = ModifierDoubleTap()
+        if modifierMonitor == nil {
+            modifierMonitor = ModifierMonitor { [weak self] event in self?.handleMonitoredEvent(event) }
+        }
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
             workspace.addObserver(self, selector: #selector(recoverModifierTap), name: name, object: nil)
         }
@@ -503,6 +511,9 @@ final class HotKeyManager: ObservableObject {
 
     // MARK: - Modifier Tap Handling
 
+    /// macOS tells Deck about no modifier keys at all.
+    var isModifierListeningBlocked: Bool { modifierMonitor?.isBlocked == true }
+
     @objc private func recoverModifierTap() {
         guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else { return }
         if let tap = modifierEventTap {
@@ -515,7 +526,7 @@ final class HotKeyManager: ObservableObject {
             stopModifierTap()
         }
 
-        guard let tap = CGEvent.tapCreate(
+        guard InputMonitoringPermission.mayAllowTap, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
@@ -536,29 +547,30 @@ final class HotKeyManager: ObservableObject {
         modifierRunLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: tap), hasModifierEvents() else {
+        guard CGEvent.tapIsEnabled(tap: tap), Self.hasEventTap(.listenOnly, for: ModifierDoubleTap.eventMask) else {
             stopModifierTap()
             reportModifierTapFailure()
             return
         }
-        modifierTapUnavailable = false
+        hasLoggedModifierTapFailure = false
     }
 
-    private func hasModifierEvents() -> Bool {
+    /// Whether an enabled tap of Deck gets all of these events. macOS leaves out the ones that it does not permit.
+    static func hasEventTap(_ options: CGEventTapOptions, for events: CGEventMask) -> Bool {
         var count: UInt32 = 0
         guard CGGetEventTapList(0, nil, &count) == .success else { return false }
         var taps = Array(repeating: CGEventTapInformation(), count: Int(count))
         guard CGGetEventTapList(count, &taps, &count) == .success else { return false }
         return taps.contains {
-            $0.tappingProcess == getpid() && $0.tapPoint == .cgSessionEventTap && $0.options == .listenOnly
-                && $0.enabled && $0.eventsOfInterest == ModifierDoubleTap.eventMask
+            $0.tappingProcess == getpid() && $0.tapPoint == .cgSessionEventTap && $0.options == options
+                && $0.enabled && $0.eventsOfInterest == events
         }
     }
 
     private func reportModifierTapFailure() {
-        guard !modifierTapUnavailable else { return }
-        modifierTapUnavailable = true
-        log.warn("Modifier shortcuts unavailable. Will retry on app switch or wake.")
+        guard !hasLoggedModifierTapFailure else { return }
+        hasLoggedModifierTapFailure = true
+        log.warn("Modifier event tap unavailable; a monitor hears the modifier keys. Will retry on app switch or wake.")
     }
 
     private func stopModifierTap() {
@@ -579,9 +591,32 @@ final class HotKeyManager: ObservableObject {
             recoverModifierTap()
             return
         }
+        if type == .flagsChanged { modifierMonitor?.heardFromTap(event) }
         guard !isHotKeyHandlingSuspended,
               modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval) else { return }
+        toggleForModifiers(event)
+    }
 
+    private var monitorStandsIn: Bool {
+        guard let modifierMonitor else { return false }
+        return modifierEventTap == nil || modifierMonitor.isTapSilent
+    }
+
+    private func handleMonitoredEvent(_ event: CGEvent) {
+        modifierMonitor?.hearsOtherKeys = monitorStandsIn
+        guard monitoredDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval),
+              monitorStandsIn else { return }
+        modifierMonitor?.confirmDoubleTap { [weak self] in
+            // The tap may only have been late.
+            guard let self, monitorStandsIn else { return }
+            toggleForModifiers(event)
+        }
+    }
+
+    /// The tap and the monitor give the same event the same time, and the monitor may be confirmed after a later toggle.
+    private func toggleForModifiers(_ event: CGEvent) {
+        guard event.timestamp > lastModifierToggle else { return }
+        lastModifierToggle = event.timestamp
         DispatchQueue.main.async {
             guard !self.isHotKeyHandlingSuspended else { return }
             self.handleAppLaunchHotKey(reason: .deckModifierTap)

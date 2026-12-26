@@ -47,6 +47,7 @@ enum PanelCheck {
             MainWindowController.isStaged = true
             panel.viewController.reduceMotionOverride = false
             try await rapidToggles()
+            try await reopening()
             return try finish()
         }
         let folder = output.isEmpty ? nil : URL(fileURLWithPath: output, isDirectory: true)
@@ -416,12 +417,69 @@ enum PanelCheck {
         panel.toggleWindow()
         try await check(true, "a shortcut during dismissal did not reopen the panel")
 
+        panel.showIfClosed()
+        try await check(true, "opening Deck again changed an open panel")
+        panel.toggleWindow()
+        panel.showIfClosed()
+        try await check(true, "opening Deck again during dismissal did not show the panel")
+        panel.toggleWindow()
+        try await check(false, "a shortcut did not close the panel")
+        panel.showIfClosed()
+        try await check(true, "opening Deck again did not show the panel")
+
         var completions = 0
         panel.returnToPreviousApp { completions += 1 }
         guard completions == 0 else { throw Failure(description: "paste dismissal did not animate") }
         panel.toggleWindow()
         try await check(false, "a shortcut stole focus back during paste dismissal")
         expect(completions == 1, "paste dismissal completed \(completions) times")
+    }
+
+    /// What a person gets who opens Deck again while it runs, through the event that Finder sends.
+    private static func reopening() async throws {
+        guard let delegate = AppDelegate.shared else { throw Failure(description: "no app delegate") }
+        delegate.isInitialized = true
+        func reopen() throws {
+            _ = try NSAppleEventDescriptor(
+                eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                targetDescriptor: .currentProcess(),
+                returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID)
+            ).sendEvent(options: .noReply, timeout: 5)
+        }
+        func isOpen() -> Bool { panel.viewController.isPresented }
+        func close() async throws {
+            panel.setPresented(false, animated: false)
+            guard await MemOptBenchmark.wait(5, { panel.window?.isVisible == false }) else {
+                throw Failure(description: "the panel does not close")
+            }
+        }
+
+        try await close()
+        try reopen()
+        guard await MemOptBenchmark.wait(5, isOpen) else { throw Failure(description: "opening Deck again does not show the panel") }
+
+        try await close()
+        UpdateNotificationManager.shared.lastClick = .now
+        try reopen()
+        try await settle(800)
+        expect(!isOpen(), "a click on a notification shows the panel")
+        UpdateNotificationManager.shared.lastClick = nil
+        try await close()
+
+        var prompts = 0
+        MemOptIsolation.isProtected = true
+        SecurityService.isolatedAuthentication = {
+            prompts += 1
+            try? await Task.sleep(for: .seconds(1.5))
+            return true
+        }
+        try reopen()
+        guard await MemOptBenchmark.wait(5, { prompts == 1 }) else { throw Failure(description: "no authentication") }
+        try reopen()
+        guard await MemOptBenchmark.wait(5, isOpen) else { throw Failure(description: "the panel does not open after authentication") }
+        try await settle(800)
+        expect(prompts == 1, "opening Deck again during authentication asks \(prompts) times")
+        MemOptIsolation.isProtected = false
     }
 
     private static func editing(_ manager: DeckSQLManager) async throws {
