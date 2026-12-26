@@ -189,7 +189,8 @@ final class ClipboardService: @unchecked Sendable {
     var isLowPowerModeEnabled = false
     var powerStateObserver: NSObjectProtocol?
     var appActivationObserver: NSObjectProtocol?
-    /// Most recent frontmost app that is neither Deck nor a screenshot tool; used to correct screenshot attribution (#189).
+    /// Most recent frontmost app that is neither Deck nor a screenshot tool; used to correct screenshot attribution (#189), and as
+    /// the app that a paste is for after Deck was opened again.
     var lastContentApplication: NSRunningApplication?
     var stegoDecodeTask: Task<String?, Never>?
 

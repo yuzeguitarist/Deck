@@ -486,8 +486,10 @@ enum PanelCheck {
         try await close()
         UpdateNotificationManager.shared.lastClick = .now
         try reopen()
-        // Long enough for the first request, and short enough for the second one to come within the time of the click.
-        try await settle(400)
+        // The second request has to come within the time of the click.
+        guard await MemOptBenchmark.wait(5, { UpdateNotificationManager.shared.lastClick == nil }) else {
+            throw Failure(description: "opening Deck again does not ask about a click on a notification")
+        }
         expect(!isOpen(), "a click on a notification shows the panel")
         try reopen()
         try await settle(800)

@@ -546,8 +546,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     /// Shows the panel, also when it is just closing.
     func showIfClosed() {
         guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
-        // Opening Deck again brings it to the front, but leaves the menu bar to the app that the person came from.
-        reopenedFrom = NSWorkspace.shared.menuBarOwningApplication
+        // Opening Deck again has brought it to the front already. An app without a menu bar may have been there before.
+        reopenedFrom = ClipboardService.shared.lastContentApplication ?? NSWorkspace.shared.menuBarOwningApplication
         setPresented(true, animated: true)
     }
 
