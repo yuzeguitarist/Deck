@@ -4,9 +4,14 @@
 // password-protected PKCS #12 file in Base64. macOS asks before it hands out the key.
 //
 //     swift scripts/release/identity.swift "<name of the certificate>" [keychain file] < password
+//     swift scripts/release/identity.swift --fingerprint "<name of the certificate>" [keychain file]
+//
+// Apple renews the certificate every year under the same name, so an old one can still be in the keychain.
+// The one that expires last is used. The second form prints its SHA-1 fingerprint, and macOS does not ask.
 //
 // Nothing is written to disk. scripts/release/setup.sh passes the output on to GitHub.
 
+import CryptoKit
 import Foundation
 import Security
 
@@ -20,9 +25,12 @@ func check(_ status: OSStatus, _ what: String) {
     fail("\(what): \(SecCopyErrorMessageString(status, nil) as String? ?? String(status))")
 }
 
-let arguments = CommandLine.arguments.dropFirst()
-guard let name = arguments.first, arguments.count <= 2, let password = readLine(strippingNewline: true), !password.isEmpty else {
-    fail("usage: swift scripts/release/identity.swift \"<name of the certificate>\" [keychain file] < password")
+var arguments = CommandLine.arguments.dropFirst()
+let wantsFingerprint = arguments.first == "--fingerprint"
+if wantsFingerprint { arguments = arguments.dropFirst() }
+let password = wantsFingerprint ? "" : readLine(strippingNewline: true) ?? ""
+guard let name = arguments.first, arguments.count <= 2, wantsFingerprint || !password.isEmpty else {
+    fail("usage: swift scripts/release/identity.swift [--fingerprint] \"<name of the certificate>\" [keychain file] < password")
 }
 
 var query: [CFString: Any] = [kSecClass: kSecClassIdentity, kSecMatchLimit: kSecMatchLimitAll, kSecReturnRef: true]
@@ -40,9 +48,18 @@ func certificate(of identity: SecIdentity) -> SecCertificate {
     return certificate!
 }
 
+func expiry(of identity: SecIdentity) -> Date {
+    SecCertificateCopyNotValidAfterDate(certificate(of: identity)) as Date? ?? .distantPast
+}
+
 let matches = (found as! [SecIdentity]).filter { SecCertificateCopySubjectSummary(certificate(of: $0)) as String? == name }
-guard matches.count == 1, let identity = matches.first else {
-    fail("\(matches.count) certificates with a private key are named \(name)")
+guard let identity = matches.max(by: { expiry(of: $0) < expiry(of: $1) }) else {
+    fail("no certificate with a private key is named \(name)")
+}
+if wantsFingerprint {
+    let digest = Insecure.SHA1.hash(data: SecCertificateCopyData(certificate(of: identity)) as Data)
+    print(digest.map { String(format: "%02X", $0) }.joined())
+    exit(0)
 }
 
 // The issuers, without the root, which every Mac has.
