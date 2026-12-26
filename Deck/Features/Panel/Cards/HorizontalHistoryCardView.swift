@@ -11,7 +11,7 @@ import SwiftUI
 /// - Zero `CATextLayer`s / zero `CABackingStore`s (eliminates `CABackingStoreSynchronize` stalls).
 /// - Zero `NSView.draw(_:)` or `SwiftUI.Canvas` (guarantees `0.02 MB` graphics ledger, zero Whippet AGX).
 /// - Precomputed continuous-squircle `shadowPath`, cached SF Symbols, shared checkerboard pattern tile,
-///   pooled BGRA8 `IOSurface` image & text rendering, and lazy native `NSMenu`.
+///   pooled BGRA8 `IOSurface` image & text rendering, and a context menu made on demand.
 final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDelegate, DeferredTextSurfaceClient {
     private static let disabledActions: [String: CAAction] = [
         "bounds": NSNull(),
@@ -345,22 +345,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             }
 
             if item.itemType == .text || item.itemType == .richText {
-                // Synchronous warm cache check for smart content & markdown.
-                if let cached = Self.smartStateCache[item.uniqueId] {
-                    smartState = cached
-                    smartItemID = item.uniqueId
-                    if cached.isMarkdown {
-                        let prefix = String(item.listText.prefix(markdownCardPrefixLength))
-                        if let cachedMD = MarkdownCardPreview.cachedCardAttributed(
-                            sourceText: prefix,
-                            maxLength: markdownCardPrefixLength,
-                            isDark: appearanceDark
-                        ) {
-                            markdownAttributed = cachedMD
-                            markdownItemID = item.uniqueId
-                        }
-                    }
-                }
+                prepareText(of: item, isDark: appearanceDark)
             }
         } else if !wasActive, item.itemType == .image, imageSurfaceLease == nil {
             imageBindingGeneration &+= 1
@@ -393,6 +378,29 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if itemChanged || !wasActive || dwellChanged || sizeChanged {
             triggerAsyncLoadsIfNeeded(for: item)
         }
+    }
+
+    /// Finds out whether the text is Markdown before the card is first drawn, so it never shows the source
+    /// first and the formatted text a moment later. Both take well under a millisecond for what fits a card.
+    private func prepareText(of item: ClipboardItem, isDark: Bool) {
+        if let known = Self.smartStateCache[item.uniqueId] {
+            smartState = known
+            smartItemID = item.uniqueId
+        } else if !item.listText.isEmpty, item.isMarkdown {
+            smartState.isMarkdown = true
+            smartItemID = item.uniqueId
+            Self.remember(smartState, of: item.uniqueId)
+        }
+        guard smartItemID == item.uniqueId, smartState.isMarkdown else { return }
+        let source = String(item.listText.prefix(markdownCardPrefixLength))
+        guard let rendered = MarkdownCardPreview.cardAttributed(sourceText: source, maxLength: markdownCardPrefixLength, isDark: isDark) else { return }
+        markdownAttributed = rendered
+        markdownItemID = item.uniqueId
+    }
+
+    private static func remember(_ state: SmartContentState, of itemID: String) {
+        if smartStateCache.count >= 512 { smartStateCache.removeAll() }
+        smartStateCache[itemID] = state
     }
 
     /// Retires the cell back into the strip's reuse pool without allocating or tearing down layers.
@@ -471,12 +479,12 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if let sourcePath = item.sourceIconFilePath,
            IconCache.shared.cachedCGImage(forFile: sourcePath) == nil {
             iconTask?.cancel()
-            iconTask = Task(priority: .utility) { [weak self] in
+            iconTask = Task(priority: .userInitiated) { [weak self] in
                 guard let cg = await IconCache.shared.loadCGImage(forFile: sourcePath),
                       !Task.isCancelled, let self, self.isSlotActive, self.currentItemID == targetID else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                self.appIconLayer.contents = cg
+                self.showAppIcon(cg, at: sourcePath)
                 CATransaction.commit()
             }
         }
@@ -527,14 +535,14 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
                 }
                 let bindingGen = imageBindingGeneration
                 assetTask?.cancel()
-                assetTask = Task(priority: .utility) { [weak self] in
+                assetTask = Task(priority: .userInitiated) { [weak self] in
                     await self?.loadImageAssets(for: item, targetID: targetID, bindingGeneration: bindingGen, pixelBounds: bounds)
                 }
             }
         case .text, .richText:
             if smartItemID != targetID && !item.listText.isEmpty {
                 smartTask?.cancel()
-                smartTask = Task(priority: .utility) { [weak self] in
+                smartTask = Task(priority: .userInitiated) { [weak self] in
                     await self?.loadSmartAnalysis(for: item, targetID: targetID)
                 }
             } else if smartState.isMarkdown, markdownItemID != targetID {
@@ -556,7 +564,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         if item.pasteboardType == .fileURL && !item.isMissingFile {
             let paths = item.normalizedFilePaths
             if !paths.isEmpty {
-                let missing = await Task.detached(priority: .utility) {
+                let missing = await Task.detached(priority: .userInitiated) {
                     !paths.contains { FileManager.default.fileExists(atPath: $0) }
                 }.value
                 guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
@@ -586,7 +594,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             } else {
                 let gate = ClipItemThumbnailDecodeGate.shared
                 guard !gate.isScrollingFast, !gate.isPanelClosing else { return }
-                guard await gate.acquire() else { return }
+                guard await gate.acquire(priority: .userInitiated) else { return }
                 defer { gate.release() }
                 guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
 
@@ -594,7 +602,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
                     guard !Task.isCancelled, isSlotActive, currentItemID == targetID, imageBindingGeneration == bindingGeneration else { return }
                     let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions
                     let decodedImage = thumbnail.image
-                    let lease = await Task.detached(priority: .utility) {
+                    let lease = await Task.detached(priority: .userInitiated) {
                         autoreleasepool {
                             CardSurfacePool.shared.commitImage(
                                 decodedImage,
@@ -670,6 +678,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             return
         }
         guard CardSurfacePool.shared.activateLease(lease, cardID: surfaceCardID) else { return }
+        let isFirstPicture = imageSurfaceLease?.itemID != lease.itemID
         imageSurfaceLease = lease
         imageRequestSize = requestSize
         if let sourceSize {
@@ -681,11 +690,15 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         imageSurfaceView.isHidden = false
         imageSurfaceView.apply(lease: lease, expectedItemID: item.uniqueId)
         layoutCardLayers(for: item)
+        if isFirstPicture { imageSurfaceView.fadeIn() }
         CATransaction.commit()
     }
 
     private func loadSmartAnalysis(for item: ClipboardItem, targetID: String) async {
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        // Cards that only fly past are not looked at.
+        if CardTextSurfacePool.shared.isActivelyScrolling {
+            try? await Task.sleep(for: .milliseconds(120))
+        }
         guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
         let cached = await SmartContentCache.shared.analysis(for: item)
         guard !Task.isCancelled, isSlotActive, currentItemID == targetID else { return }
@@ -697,10 +710,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         next.calculationResult = cached.calculationResult
         smartState = next
         smartItemID = targetID
-        if Self.smartStateCache.count >= 64 {
-            Self.smartStateCache.removeAll()
-        }
-        Self.smartStateCache[targetID] = next
+        Self.remember(next, of: targetID)
 
         if next.isMarkdown {
             loadMarkdownPreviewIfNeeded(for: item, targetID: targetID)
@@ -721,7 +731,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         let maxLen = item.isMarkdownFile ? 1_200 : markdownCardPrefixLength
 
         markdownTask?.cancel()
-        markdownTask = Task(priority: .utility) { [weak self] in
+        markdownTask = Task(priority: .userInitiated) { [weak self] in
             guard let rendered = await MarkdownCardPreview.renderCardAttributed(
                 sourceText: sourceText,
                 markdownPath: mdPath,
@@ -757,6 +767,7 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
             return
         }
         guard isSlotActive, !isBlurred, !isFading, !isWidthCollapsing else { return }
+        if event.modifierFlags.contains(.control) { return openMenu(at: event.locationInWindow) }
         let local = convert(event.locationInWindow, from: nil)
         guard cardRect.contains(local) else { return }
         mouseDownPoint = local
@@ -784,24 +795,35 @@ final class HorizontalHistoryCardView: NSView, NSDraggingSource, NSTextFieldDele
         onTap?(item)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard isSlotActive, let item, !isBlurred, !isFading, !isWidthCollapsing else { return nil }
-        let local = convert(event.locationInWindow, from: nil)
-        guard cardRect.contains(local) else { return nil }
+    override func rightMouseDown(with event: NSEvent) {
+        openMenu(at: event.locationInWindow)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        openMenu(at: convert(NSPoint(x: cardRect.midX, y: cardRect.midY), to: nil))
+        return PanelMenu.shared.isOpen
+    }
+
+    private func openMenu(at point: NSPoint) {
+        guard isSlotActive, let item, !isBlurred, !isFading, !isWidthCollapsing, !isEditingTitle else { return }
+        guard let window, cardRect.contains(convert(point, from: nil)) else { return }
         let onDelete = self.onDelete
         let onTogglePreview = self.onTogglePreview
-        return ClipItemNativeContextMenu.makeMenu(
-            for: .init(
-                item: item,
-                isMultiSelected: selectionNumber != nil,
-                onStartTitleEditing: { [weak self] in
-                    self?.startTitleEditing()
-                },
-                onTogglePreview: {
-                    onTogglePreview?(item.id)
-                },
-                onDelete: onDelete.map { handler in { handler(item) } }
-            )
+        PanelMenu.shared.open(
+            ClipItemMenu.entries(
+                for: .init(
+                    item: item,
+                    isMultiSelected: selectionNumber != nil,
+                    onStartTitleEditing: { [weak self] in
+                        self?.startTitleEditing()
+                    },
+                    onTogglePreview: {
+                        onTogglePreview?(item.id)
+                    },
+                    onDelete: onDelete.map { handler in { handler(item) } }
+                )
+            ),
+            at: point, in: window
         )
     }
 

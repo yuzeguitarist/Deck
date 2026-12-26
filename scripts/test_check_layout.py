@@ -123,7 +123,7 @@ class RegressionGuardRulesTests(unittest.TestCase):
         self.assertTrue(any("yieldActivation" in p for p in problems), problems)
 
     def test_catches_missing_context_menu_overlay_guard(self):
-        for menu_name in ("ClipItemNativeContextMenu.swift", "DeckContextMenu.swift"):
+        for menu_name in ("PanelMenu.swift",):
             mutated = dict(self.sources)
             target = next(p for p in mutated if p.name == menu_name)
             mutated[target] = mutated[target].replace("beginContextMenuOverlay", "noop")

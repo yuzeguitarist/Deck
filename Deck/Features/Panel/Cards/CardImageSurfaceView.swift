@@ -71,9 +71,15 @@ final class CardImageSurfaceNSView: NSView {
         root.drawsAsynchronously = false
         root.backgroundColor = NSColor.clear.cgColor
         root.isOpaque = false
-        root.cornerRadius = Const.smallRadius
-        root.masksToBounds = true
 
+        // The view is laid out after its card, outside the card's transaction. Without this Core
+        // Animation grew the picture out of the corner it was first placed in.
+        imageLayer.actions = Dictionary(
+            uniqueKeysWithValues: ["bounds", "position", "contents", "contentsRect", "hidden", "opacity"].map { ($0, NSNull()) }
+        )
+        imageLayer.cornerRadius = Const.smallRadius
+        imageLayer.cornerCurve = .continuous
+        imageLayer.masksToBounds = true
         imageLayer.contentsGravity = .resize
         imageLayer.contentsFormat = .RGBA8Uint
         imageLayer.drawsAsynchronously = false
@@ -97,6 +103,7 @@ final class CardImageSurfaceNSView: NSView {
             verifiedLease = lease
         }
         currentLease = verifiedLease
+        if verifiedLease == nil { imageLayer.removeAnimation(forKey: "fadeIn") }
         guard let lease = verifiedLease else {
             if displayedSlotID != -1 || imageLayer.contents != nil {
                 CATransaction.begin()
@@ -126,21 +133,32 @@ final class CardImageSurfaceNSView: NSView {
         CATransaction.commit()
     }
 
+    /// Where the picture of `lease` lies in a box of `size`.
+    static func pictureFrame(of lease: CardSurfacePool.SurfaceLease, in size: CGSize) -> CGRect {
+        let srcW = CGFloat(max(1, lease.contentWidth))
+        let srcH = CGFloat(max(1, lease.contentHeight))
+        let scale = min(size.width / srcW, size.height / srcH)
+        let drawW = srcW * scale
+        let drawH = srcH * scale
+        return CGRect(x: (size.width - drawW) * 0.5, y: (size.height - drawH) * 0.5, width: drawW, height: drawH)
+    }
+
+    /// Fades in a picture that had to be read first. One that was ready is simply there.
+    func fadeIn() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = 0.14
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        imageLayer.add(fade, forKey: "fadeIn")
+    }
+
     private func layoutImageLayer() {
         guard let lease = currentLease, bounds.width > 0, bounds.height > 0 else {
             imageLayer.frame = bounds
             return
         }
-        let srcW = CGFloat(max(1, lease.contentWidth))
-        let srcH = CGFloat(max(1, lease.contentHeight))
-        let scale = min(bounds.width / srcW, bounds.height / srcH)
-        let drawW = srcW * scale
-        let drawH = srcH * scale
-        imageLayer.frame = CGRect(
-            x: (bounds.width - drawW) * 0.5,
-            y: (bounds.height - drawH) * 0.5,
-            width: drawW,
-            height: drawH
-        )
+        imageLayer.frame = Self.pictureFrame(of: lease, in: bounds.size)
     }
 }

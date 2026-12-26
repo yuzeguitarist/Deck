@@ -63,6 +63,8 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         var sourceWidth: Double?
         var sourceHeight: Double?
         var lastUsedTick: UInt64
+        /// Whether the system may take the pixels back while no card shows them.
+        var isLentToSystem = false
     }
 
     struct Stats: Equatable, Sendable {
@@ -173,8 +175,10 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
             slots[idx].hasPixels = false
             slots[idx].itemID = nil
             slots[idx].ownerCardID = nil
+            slots[idx].isLentToSystem = false
             return nil
         }
+        slots[idx].isLentToSystem = false
 
         for other in slots.indices where other != idx && slots[other].ownerCardID == cardID {
             slots[other].ownerCardID = nil
@@ -231,13 +235,18 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
             slots[idx].hasPixels = false
         }
 
+        // An idle picture gives way only when there is no room for another one: it is what a card that
+        // scrolls back into sight starts with.
+        let idle = slots.lazy.filter { $0.ownerCardID == nil && !$0.isWriting && $0.itemID != nil }
+        let hasRoom = idle.count < maxWarmIdleSlots
+            && idle.reduce(0) { $0 + $1.allocBytes } + allocBytes <= maxWarmIdleBytes
         var chosenIndex: Int?
         if let sameSizeIdle = pickUnownedIdleCandidate(
-            width: pixelWidth, height: pixelHeight, matchSize: true, isResourceInUse: isResourceInUse
+            width: pixelWidth, height: pixelHeight, matchSize: true, emptyOnly: hasRoom, isResourceInUse: isResourceInUse
         ) {
             chosenIndex = sameSizeIdle
         } else if let anySizeIdle = pickUnownedIdleCandidate(
-            width: pixelWidth, height: pixelHeight, matchSize: false, isResourceInUse: isResourceInUse
+            width: pixelWidth, height: pixelHeight, matchSize: false, emptyOnly: hasRoom, isResourceInUse: isResourceInUse
         ) {
             guard let fresh = makeResource() else { return nil }
             onDisposeIdle(slots[anySizeIdle].resource)
@@ -300,6 +309,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         slots[idx].ownerCardID = cardID
         slots[idx].hasPixels = false
         slots[idx].isWriting = true
+        slots[idx].isLentToSystem = false
         slots[idx].sourceWidth = sourceWidth
         slots[idx].sourceHeight = sourceHeight
         slots[idx].lastUsedTick = tick
@@ -449,6 +459,28 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         }
     }
 
+    /// Hands every idle picture nobody shows any more to `lend`, once each: the system may take its memory
+    /// back, and `lookupWarm` finds out whether it did.
+    mutating func lendIdleSlots(isResourceInUse: (Resource) -> Bool, lend: (Resource) -> Void) {
+        for idx in slots.indices where slots[idx].ownerCardID == nil && !slots[idx].isWriting
+            && slots[idx].hasPixels && !slots[idx].isLentToSystem && !isResourceInUse(slots[idx].resource) {
+            slots[idx].isLentToSystem = true
+            lend(slots[idx].resource)
+        }
+    }
+
+    /// Whether a rendered picture of `itemID` in this size is there, shown or idle.
+    func hasPicture(of itemID: String, pixelWidth: Int, pixelHeight: Int) -> Bool {
+        slots.contains {
+            $0.itemID == itemID && $0.pixelWidth == pixelWidth && $0.pixelHeight == pixelHeight && ($0.hasPixels || $0.isWriting)
+        }
+    }
+
+    /// The rendered picture of `itemID`, whoever shows it.
+    func picture(of itemID: String) -> Slot? {
+        slots.first { $0.itemID == itemID && $0.hasPixels && !$0.isWriting && !$0.isLentToSystem }
+    }
+
     /// Marks the pool closed and disposes every non-writing surface immediately.
     mutating func drainAndReleaseAll(onDisposeIdle: (Resource) -> Void) {
         isClosed = true
@@ -475,6 +507,7 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
         width: Int,
         height: Int,
         matchSize: Bool,
+        emptyOnly: Bool,
         isResourceInUse: (Resource) -> Bool
     ) -> Int? {
         var bestEmpty: (index: Int, tick: UInt64)?
@@ -488,6 +521,8 @@ nonisolated struct CardImageOwnershipCore<CardID: Hashable & Sendable, Resource:
                 if bestEmpty == nil || slot.lastUsedTick < bestEmpty!.tick {
                     bestEmpty = (idx, slot.lastUsedTick)
                 }
+            } else if emptyOnly {
+                continue
             }
             if bestLRU == nil || slot.lastUsedTick < bestLRU!.tick {
                 bestLRU = (idx, slot.lastUsedTick)

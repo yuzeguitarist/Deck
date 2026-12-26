@@ -150,7 +150,7 @@ struct HistoryListView: View {
                         selectionStatusBar
                             .transition(.opacity)
                     } else if !dataStore.items.isEmpty && DeckUserDefaults.showAmbientBar {
-                        ASCIIArtBarView()
+                        AmbientBarView()
                             .transition(.opacity)
                     }
                 }

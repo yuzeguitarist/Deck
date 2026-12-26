@@ -5,27 +5,28 @@ import SwiftUI
 struct PreviewInfoActionButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
+    /// Whether the glass itself shows a press.
+    private static var glassAnswers: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .padding(.horizontal, PreviewChromeMetrics.actionHorizontalPadding)
             .frame(height: PreviewChromeMetrics.actionHeight)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(backgroundFill(isPressed: configuration.isPressed))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .background {
+                Capsule()
+                    .fill(PreviewChromeMetrics.actionHoverFill)
+                    .padding(2)
+                    .opacity(isHovered ? 1 : 0)
+            }
+            .contentShape(Capsule())
+            .modifier(PreviewGlassCapsule(isInteractive: true))
+            .opacity(configuration.isPressed && !Self.glassAnswers ? 0.7 : 1)
             .animation(.easeOut(duration: 0.12), value: isHovered)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .onHover { hovering in
                 isHovered = hovering
             }
-    }
-
-    private func backgroundFill(isPressed: Bool) -> Color {
-        if isPressed {
-            return PreviewChromeMetrics.actionHoverFill.opacity(0.85)
-        }
-        return isHovered ? PreviewChromeMetrics.actionHoverFill : .clear
     }
 }

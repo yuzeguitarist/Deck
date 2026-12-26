@@ -2,6 +2,7 @@
 // Thread-safe cache of smart-content analysis; analysis runs on a background thread.
 
 import Foundation
+import os
 
 struct CachedAnalysis: Sendable {
     let analysis: SmartTextService.DetectionResult
@@ -20,7 +21,7 @@ nonisolated private struct AnalysisCacheKey: Hashable, Sendable {
     let maxAnalysisLength: Int
 }
 
-private struct AnalysisInput: Sendable {
+nonisolated private struct AnalysisInput: Sendable {
     let cacheKey: AnalysisCacheKey
     /// Never loads a deferred long text; samples come out identical either way.
     let text: AnalysisTextSource
@@ -58,6 +59,8 @@ actor SmartContentCache {
     private var lruTail: LRUNode?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
     private let maxCacheSize = 500
+    /// What was found lately, for views that cannot wait for the actor.
+    private nonisolated let recent = OSAllocatedUnfairLock<[AnalysisCacheKey: CachedAnalysis]>(initialState: [:])
 
     private init() {
         let limit = Self.computeMaxConcurrentAnalyses()
@@ -208,20 +211,52 @@ actor SmartContentCache {
         node.next = nil
     }
 
+    @MainActor private static func input(for item: ClipboardItem) -> AnalysisInput {
+        AnalysisInput(
+            cacheKey: AnalysisCacheKey(
+                uniqueId: item.uniqueId,
+                searchTextVersion: item.searchTextVersion,
+                itemType: item.itemType,
+                instantCalculationEnabled: DeckUserDefaults.instantCalculation,
+                maxAnalysisLength: Const.maxSmartAnalysisLength
+            ),
+            text: item.analysisTextSource
+        )
+    }
+
+    /// The analysis at once, for a preview that would otherwise show the plain text first. Cards in sight have
+    /// asked for it before. The rows of the vertical list have not: there it is made here, once for each clip.
+    @MainActor static func immediateAnalysis(for item: ClipboardItem) -> CachedAnalysis {
+        let input = input(for: item)
+        if let known = shared.recent.withLock({ $0[input.cacheKey] }) { return known }
+        let made = analyze(input)
+        shared.remember(made, forKey: input.cacheKey)
+        return made
+    }
+
+    private nonisolated func remember(_ analysis: CachedAnalysis, forKey key: AnalysisCacheKey) {
+        recent.withLock { known in
+            if known.count >= 200 { known.removeAll(keepingCapacity: true) }
+            known[key] = analysis
+        }
+    }
+
+    private nonisolated static func analyze(_ input: AnalysisInput) -> CachedAnalysis {
+        let key = input.cacheKey
+        let isText = key.itemType == .text || key.itemType == .richText || key.itemType == .code
+        let smartContent = SmartTextService.shared.analyzeForSmartContent(input.text.sample(maxLength: key.maxAnalysisLength))
+        return CachedAnalysis(
+            analysis: smartContent.analysis,
+            isMarkdown: smartContent.isMarkdown,
+            containsLaTeX: isText && LaTeXPreviewRenderer.containsLaTeX(input.text.sample(maxLength: LaTeXPreviewRenderer.detectionSampleLimit)),
+            calculationResult: key.instantCalculationEnabled && (key.itemType == .text || key.itemType == .code)
+                ? SmartTextService.shared.detectAndCalculate(input.text.prefix(256)) : nil
+        )
+    }
+
     func analysis(for item: ClipboardItem) async -> CachedAnalysis {
         // Extract data on the MainActor (cheap).
-        let input = await MainActor.run {
-            AnalysisInput(
-                cacheKey: AnalysisCacheKey(
-                    uniqueId: item.uniqueId,
-                    searchTextVersion: item.searchTextVersion,
-                    itemType: item.itemType,
-                    instantCalculationEnabled: DeckUserDefaults.instantCalculation,
-                    maxAnalysisLength: Const.maxSmartAnalysisLength
-                ),
-                text: item.analysisTextSource
-            )
-        }
+        let input = await MainActor.run { Self.input(for: item) }
 
         let cacheKey = input.cacheKey
         if let cached = cache[cacheKey] {
@@ -236,14 +271,7 @@ actor SmartContentCache {
 
         // Run the CPU-heavy analysis in the actor's background context.
         // SmartTextService is thread-safe (uses NSLock).
-        let sample = input.text.sample(maxLength: cacheKey.maxAnalysisLength)
-        let latexSample = (cacheKey.itemType == .text || cacheKey.itemType == .richText || cacheKey.itemType == .code)
-            ? input.text.sample(maxLength: LaTeXPreviewRenderer.detectionSampleLimit)
-            : ""
-        let calcInput = input.text.prefix(256)
-        let instantEnabled = cacheKey.instantCalculationEnabled
-        let itemType = cacheKey.itemType
-        let task = Task.detached(priority: .utility) { () -> CachedAnalysis in
+        let task = Task.detached(priority: .userInitiated) { () -> CachedAnalysis in
             let acquiredSlot = await SmartContentCache.shared.acquireAnalysisSlot()
             guard acquiredSlot else {
                 let empty = SmartTextService.DetectionResult(
@@ -273,21 +301,7 @@ actor SmartContentCache {
                 return CachedAnalysis(analysis: empty, isMarkdown: false, containsLaTeX: false, calculationResult: nil)
             }
 
-            let smartContent = SmartTextService.shared.analyzeForSmartContent(sample)
-
-            var calcResult: SmartTextService.CalculationResult? = nil
-            if instantEnabled && (itemType == .text || itemType == .code) {
-                calcResult = SmartTextService.shared.detectAndCalculate(calcInput)
-            }
-
-            return CachedAnalysis(
-                analysis: smartContent.analysis,
-                isMarkdown: smartContent.isMarkdown,
-                containsLaTeX: itemType == .text || itemType == .richText || itemType == .code
-                    ? LaTeXPreviewRenderer.containsLaTeX(latexSample)
-                    : false,
-                calculationResult: calcResult
-            )
+            return Self.analyze(input)
         }
 
         inflightTasks[cacheKey] = task
@@ -311,11 +325,13 @@ actor SmartContentCache {
         }
         cache[key] = cached
         touch(key)
+        remember(cached, forKey: key)
 
         return cached
     }
 
     func invalidate(id: String) {
+        recent.withLock { known in known = known.filter { $0.key.uniqueId != id } }
         let keys = Set(cache.keys.filter { $0.uniqueId == id })
             .union(lruNodes.keys.filter { $0.uniqueId == id })
             .union(inflightTasks.keys.filter { $0.uniqueId == id })
@@ -331,6 +347,7 @@ actor SmartContentCache {
     }
 
     func clearAll() {
+        recent.withLock { $0.removeAll() }
         inflightTasks.values.forEach { $0.cancel() }
         inflightTasks.removeAll()
         cache.removeAll()

@@ -66,6 +66,9 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         textView.drawsBackground = false
         textView.isEditable = false
         textView.isSelectable = true
+        // Links keep the color of the text and are underlined.
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        textView.selectedTextAttributes = [.backgroundColor: MarkdownPreviewRenderer.dynamicGray(0.13, darkOpacity: 0.22)]
         textView.isRichText = true
         textView.importsGraphics = false
         textView.allowsUndo = false
@@ -135,6 +138,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         context.coordinator.lastTextInset = textInset
         context.coordinator.lastScrollContentInsets = scrollContentInsets
 
+        let isOtherText = contentChanged && textView.string != attributedText.string
         if contentChanged {
             textView.textStorage?.setAttributedString(attributedText)
             context.coordinator.lastAttributedText = attributedText
@@ -142,6 +146,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         }
 
         Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
+        if isOtherText { textView.scrollToBeginningOfDocument(nil) }
     }
 
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator) {

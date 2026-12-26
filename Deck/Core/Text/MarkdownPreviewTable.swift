@@ -5,44 +5,6 @@ import AppKit
 struct MarkdownPreviewRenderResult: @unchecked Sendable {
     nonisolated(unsafe) let attributedContent: NSAttributedString
     nonisolated let isTruncated: Bool
-    nonisolated let blocks: [MarkdownPreviewBlock]
-    nonisolated let containsLaTeX: Bool
-
-    nonisolated init(
-        attributedContent: NSAttributedString,
-        isTruncated: Bool,
-        blocks: [MarkdownPreviewBlock] = [],
-        containsLaTeX: Bool = false
-    ) {
-        self.attributedContent = attributedContent
-        self.isTruncated = isTruncated
-        self.blocks = blocks
-        self.containsLaTeX = containsLaTeX
-    }
-
-    nonisolated var containsTables: Bool {
-        blocks.contains { block in
-            if case .table = block.content {
-                return true
-            }
-            return false
-        }
-    }
-
-}
-
-struct MarkdownPreviewBlock: Identifiable, @unchecked Sendable {
-    enum Content {
-        case text(NSAttributedString)
-        case separator
-        case table(MarkdownPreviewTable)
-    }
-
-    nonisolated let id: Int
-    nonisolated let content: Content
-    /// True for the second and later pieces of a text block split by `lazyDisplayBlocks`;
-    /// these stack with no spacing so the split is invisible.
-    nonisolated var isContinuation = false
 }
 
 struct MarkdownPreviewTable: Identifiable, Sendable {

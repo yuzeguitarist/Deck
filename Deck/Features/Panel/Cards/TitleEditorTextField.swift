@@ -3,6 +3,8 @@
 import AppKit
 
 final class TitleEditorTextField: NoSelectTextField {
+    override var showsRules: Bool { false }
+
     override func becomeFirstResponder() -> Bool {
         let result = super.becomeFirstResponder()
         guard result, shouldMoveCursorToEnd else { return result }

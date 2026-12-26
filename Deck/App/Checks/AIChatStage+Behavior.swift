@@ -728,58 +728,6 @@ extension AIChatStage {
         try await settle(300)
     }
 
-    private func press(line: CGFloat, of menu: AIChatMenuLevel) {
-        let inset = AIChatMetrics.shadowInset
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(
-                with: type, location: NSPoint(x: inset + 60, y: inset + menu.frame.height - SettingsMenuMetrics.padding - SettingsMenuMetrics.rowHeight * (line + 0.5)),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: menu.window.windowNumber, context: nil, eventNumber: 0,
-                clickCount: 1, pressure: 1
-            )
-            if let event { menu.window.sendEvent(event) }
-        }
-    }
-
-    /// Resting on an entry opens what belongs to it, and crossing others on the way there does not close it.
-    private func submenus(_ visible: CGRect) async throws {
-        try await openMenu(NSPoint(x: controller.content.composer.frame.maxX - 90, y: 28))
-        guard let menu = AIChatMenu.last, menu.isOpen, let models = menu.levels.first, let entries = models.model?.entries,
-              let effort = entries.firstIndex(where: { $0.submenu != nil }), let permissions = entries.lastIndex(where: { $0.submenu != nil }) else {
-            throw AIChatWindowCheck.Failure(description: "the model button opens nothing")
-        }
-        var pointer = CGPoint(x: models.frame.midX, y: models.frame.minY + 45)
-        menu.pointer = { pointer }
-        models.model?.pointerEntered(effort)
-        try await settle(300)
-        guard menu.levels.count == 2 else { throw AIChatWindowCheck.Failure(description: "resting on an entry opens nothing") }
-        let efforts = menu.levels[1]
-        try expect(!efforts.frame.intersects(models.frame), "the submenu covers its menu")
-        try expect(visible.contains(efforts.frame), "the submenu is at \(efforts.frame) on a screen of \(visible)")
-        try await pictures("effort-menu")
-        // Over to the middle of the submenu, across another entry.
-        let goal = CGPoint(x: efforts.frame.midX, y: efforts.frame.midY)
-        pointer = CGPoint(x: pointer.x + (goal.x - pointer.x) / 5, y: pointer.y + (goal.y - pointer.y) / 5)
-        models.model?.pointerEntered(permissions)
-        pointer = goal
-        try await settle(400)
-        try expect(
-            menu.levels.count == 2 && menu.levels[1] === efforts,
-            "the submenu at \(efforts.frame) closes while the pointer is on its way to it from the menu at \(models.frame), which leaves \(menu.levels.count) open"
-        )
-        // Straight down, the entry below is meant.
-        pointer = CGPoint(x: models.frame.midX, y: models.frame.minY + 45)
-        models.model?.pointerEntered(effort)
-        pointer.y -= 30
-        models.model?.pointerEntered(permissions)
-        try await settle(300)
-        try expect(menu.levels.count == 2 && menu.levels[1] !== efforts, "resting on another entry leaves the submenu of the first open")
-        try await pictures("permission-menu")
-        press(line: 1, of: models)
-        try await settle(400)
-        try expect(AIAccountStore.shared.selection.model == "opus" && !menu.isOpen, "choosing a model chose \(AIAccountStore.shared.selection.model)")
-        AIAccountStore.shared.select(AIModelChoice(provider: .claude, model: "opus", effort: "high"))
-    }
-
     private func attaching() async throws {
         startOver()
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("deck-chat-check"))

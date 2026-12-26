@@ -99,10 +99,19 @@ final class LinkMetadataService: @unchecked Sendable {
         }
     }
 
+    /// Icons stay: they are small, and without them every link card began with a globe when the panel opened.
     func clearArtworkCaches() {
-        faviconCache.removeAllObjects()
         heroImageCache.removeAllObjects()
         session.configuration.urlCache?.removeAllCachedResponses()
+    }
+
+    /// What is known without asking the network, if it is all there.
+    func readyMetadata(for url: URL, includeImage: Bool) -> LinkMetadata? {
+        let targetURL = normalizedURL(url)
+        guard Self.canFetchPreview(for: targetURL) else { return nil }
+        return cachedMetadata(
+            forKey: targetURL.absoluteString, host: targetURL.host ?? targetURL.absoluteString, url: targetURL, includeImage: includeImage
+        )
     }
 
     func metadata(for url: URL, includeImage: Bool) async -> LinkMetadata {

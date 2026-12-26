@@ -135,5 +135,6 @@ extension ClipItemCardView {
         IconCache.clearIfInitialized()
         LinkPreviewDetailView.clearCaches()
         MarkdownCardPreview.clearRenderedCache()
+        MarkdownPreviewCache.removeAll()
     }
 }

@@ -209,10 +209,8 @@ struct LinkPreviewCard: View {
                         .frame(width: scaledSmall, height: scaledSmall)
                 } else {
                     Image(systemName: "globe")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: scaledSmall, height: scaledSmall)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: scaledSmall * 0.8, weight: .light))
+                        .foregroundStyle(.tertiary)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -245,46 +243,45 @@ struct LinkPreviewCard: View {
         pageTitle = url.host ?? url.absoluteString
         subtitle = url.host ?? url.absoluteString
         cardIconKind = AppleStreamingMetadataResolver.classifyForCardIcon(url: url)
+        let wantsArtwork = AppleStreamingMetadataResolver.isCandidateURL(url)
+        if let ready = LinkMetadataService.shared.readyMetadata(for: url, includeImage: wantsArtwork) {
+            show(ready, for: url)
+            return
+        }
         isLoading = true
 
         loadingTask = Task(priority: .utility) {
             try? await Task.sleep(nanoseconds: 120_000_000)
             guard !Task.isCancelled else { return }
-            let wantsArtwork = AppleStreamingMetadataResolver.isCandidateURL(url)
             let metadata = await LinkMetadataService.shared.metadata(for: url, includeImage: wantsArtwork)
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                if let title = metadata.title, !title.isEmpty {
-                    pageTitle = title
-                }
-                favicon = metadata.favicon
-                heroImage = metadata.heroImage
-                let baseSubtitle: String = {
-                    if let raw = metadata.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-                        return raw
-                    }
-                    if let provider = metadata.providerName, !provider.isEmpty {
-                        return provider
-                    }
-                    return url.host ?? url.absoluteString
-                }()
-                if let details = Self.detailsLine(publishedAt: metadata.publishedAt, duration: metadata.duration) {
-                    subtitle = baseSubtitle + " · " + details
-                } else {
-                    subtitle = baseSubtitle
-                }
-                let resolvedKind: AppleStreamingMetadataResolver.CardIconKind = {
-                    let byURL = AppleStreamingMetadataResolver.classifyForCardIcon(url: url)
-                    if byURL != .none { return byURL }
-                    if let provider = metadata.providerName?.lowercased() {
-                        if provider.contains("podcast") { return .podcast }
-                        if provider.contains("music") { return .appleMusicSong }
-                    }
-                    return .none
-                }()
-                cardIconKind = resolvedKind
-                isLoading = false
-            }
+            show(metadata, for: url)
+            isLoading = false
         }
+    }
+
+    private func show(_ metadata: LinkMetadata, for url: URL) {
+        if let title = metadata.title, !title.isEmpty {
+            pageTitle = title
+        }
+        favicon = metadata.favicon
+        heroImage = metadata.heroImage
+        let baseSubtitle: String = {
+            if let raw = metadata.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return raw
+            }
+            if let provider = metadata.providerName, !provider.isEmpty {
+                return provider
+            }
+            return url.host ?? url.absoluteString
+        }()
+        if let details = Self.detailsLine(publishedAt: metadata.publishedAt, duration: metadata.duration) {
+            subtitle = baseSubtitle + " · " + details
+        } else {
+            subtitle = baseSubtitle
+        }
+        let byURL = AppleStreamingMetadataResolver.classifyForCardIcon(url: url)
+        let provider = metadata.providerName?.lowercased() ?? ""
+        cardIconKind = byURL != .none ? byURL : provider.contains("podcast") ? .podcast : provider.contains("music") ? .appleMusicSong : .none
     }
 }

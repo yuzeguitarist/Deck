@@ -7,8 +7,7 @@ extension PreviewWindowContent {
     @ViewBuilder
     var pdfContent: some View {
         if let pdfPath = item.firstPDFPath {
-            PDFPreviewView(pdfPath: pdfPath, scaleMultiplier: $pdfScaleMultiplier)
-                .padding(.top, Const.space8)
+            PDFPreviewView(pdfPath: pdfPath, scaleMultiplier: $pdfScaleMultiplier, bottomInset: PreviewChromeMetrics.infoBarHeight)
         }
     }
 
@@ -103,7 +102,6 @@ extension PreviewWindowContent {
             case .image:
                 ClipboardImagePreviewView(item: item)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
 
             case .color:
                 if let color = item.colorValue {
@@ -247,21 +245,6 @@ extension PreviewWindowContent {
         let g = Int(rgb.greenComponent * 255)
         let b = Int(rgb.blueComponent * 255)
         return "RGB(\(r), \(g), \(b))"
-    }
-
-    func loadSmartStateIfNeeded() async {
-        guard canUseSmartAnalysis else {
-            smartState = SmartContentState()
-            return
-        }
-        smartState.isLoading = true
-        let cached = await SmartContentCache.shared.analysis(for: item)
-        if Task.isCancelled { return }
-        smartState.analysis = cached.analysis
-        smartState.isMarkdown = cached.isMarkdown
-        smartState.containsLaTeX = cached.containsLaTeX
-        smartState.calculationResult = cached.calculationResult
-        smartState.isLoading = false
     }
 
     func copyOCRTextToClipboard(_ text: String) {

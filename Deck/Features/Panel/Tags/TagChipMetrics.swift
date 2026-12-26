@@ -10,4 +10,6 @@ enum TagChipMetrics {
     static let minTextWidth: CGFloat = 60
     static let dotSize: CGFloat = 8
     static let controlSize: CGFloat = 28
+    /// The height of a tag, whose text is 15 points high.
+    static let chipHeight: CGFloat = 15 + verticalPadding * 2
 }

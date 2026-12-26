@@ -153,9 +153,15 @@ enum ClipItemOpening {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         let apps = ([preferred].compactMap { $0 } + others)
             .filter { names.insert($0.lastPathComponent).inserted }
-            .map { App(url: $0, name: FileManager.default.displayName(atPath: $0.path), icon: IconCache.shared.icon(forFile: $0.path, size: NSSize(width: 16, height: 16))) }
+            .map { App(url: $0, name: name(of: $0), icon: IconCache.shared.icon(forFile: $0.path, size: NSSize(width: 16, height: 16))) }
         cache[key] = (Date(), apps)
         return apps
+    }
+
+    /// The app's name, without the extension that Finder may be set to show.
+    private static func name(of app: URL) -> String {
+        let name = FileManager.default.displayName(atPath: app.path)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
     }
 
     /// Opens the item in `app`, or where the Mac opens such content.

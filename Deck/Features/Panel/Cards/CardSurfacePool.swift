@@ -55,8 +55,10 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
         }
     }
 
-    static let maxWarmIdleSlots = 6
-    static let maxWarmIdleBytes = 4_000_000
+    /// Pictures kept ready while the panel is open, about four screens of cards. The system may take the
+    /// memory of the idle ones back at any time, so they do not count as the app's.
+    static let maxWarmIdleSlots = 64
+    static let maxWarmIdleBytes = 56_000_000
     static let maxSingleSurfaceBytes = 8_000_000
 
     private static let sRGBColorSpace: CGColorSpace =
@@ -71,6 +73,28 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
     )
 
     private init() {}
+
+    /// Whether the picture of `itemID` is ready in this size.
+    func hasPicture(of itemID: String, targetPixelSize: CGSize) -> Bool {
+        let width = max(1, Int(targetPixelSize.width.rounded(.up)))
+        let height = max(1, Int(targetPixelSize.height.rounded(.up)))
+        return lock.withLock { $0.hasPicture(of: itemID, pixelWidth: width, pixelHeight: height) }
+    }
+
+    /// A copy of the picture that the card of `itemID` shows, for a preview to begin with.
+    func copyPicture(of itemID: String) -> CGImage? {
+        lock.withLock { core -> CGImage? in
+            guard let slot = core.picture(of: itemID), slot.contentWidth > 0, slot.contentHeight > 0,
+                  IOSurfaceLock(slot.resource, .readOnly, nil) == kIOReturnSuccess else { return nil }
+            defer { IOSurfaceUnlock(slot.resource, .readOnly, nil) }
+            let context = CGContext(
+                data: IOSurfaceGetBaseAddress(slot.resource), width: slot.contentWidth, height: slot.contentHeight,
+                bitsPerComponent: 8, bytesPerRow: slot.bytesPerRow, space: Self.sRGBColorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            )
+            return context?.makeImage()
+        }
+    }
 
     func reopen() {
         lock.withLock { core in
@@ -93,6 +117,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
                 isResourceInUse: Self.isSurfaceInUse,
                 onDisposeIdle: Self.markVolatile
             )
+            core.lendIdleSlots(isResourceInUse: Self.isSurfaceInUse, lend: Self.markVolatile)
         }
     }
 
@@ -124,6 +149,7 @@ nonisolated final class CardSurfacePool: @unchecked Sendable {
                 isResourceInUse: Self.isSurfaceInUse,
                 onDisposeIdle: Self.markVolatile
             )
+            core.lendIdleSlots(isResourceInUse: Self.isSurfaceInUse, lend: Self.markVolatile)
         }
     }
 

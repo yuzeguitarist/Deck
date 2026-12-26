@@ -38,6 +38,8 @@ nonisolated enum PasteQueueHUDMetrics {
     /// 5pt top breathing gap + 0.5pt hairline + 28.5pt bar for crisp bottom-right concentricity.
     static let footerHeight: CGFloat = 34
     static let screenEdgePadding: CGFloat = 20
+    /// The window is this much larger than the capsule on every side. The shadow of the glass fades out in it.
+    static let shadowInset: CGFloat = 48
 
     /// Maximum list viewport height (6 visible rows + bottom overflow peek = 224 pt).
     static let maxListHeight: CGFloat = listHeight(for: maxVisibleRows + 1)

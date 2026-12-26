@@ -7,14 +7,23 @@ struct PreviewWindowContent: View {
     let heightMode: PreviewWindowHeight
     @State var linkSourceURLForFooter: URL?
     @State var linkResolvedAppleStreamingStyle: Bool = false
-    @State var smartState = SmartContentState()
     @State var didCopyMarkdownPlainText: Bool = false
     @State var markdownCopyResetTask: Task<Void, Never>?
     @State var pdfScaleMultiplier: CGFloat = 1.0
     @AppStorage(PrefKey.instantCalculation.rawValue, store: DeckUserDefaults.storage) var instantCalculationEnabled = DeckUserDefaults.instantCalculation
 
-    var smartTaskID: SmartAnalysisTaskKey {
-        item.smartAnalysisTaskKey(instantCalculationEnabled: instantCalculationEnabled)
+    /// Known before the first frame, so a preview never shows the plain text first and another view of it
+    /// a moment later.
+    var smartState: SmartContentState {
+        guard canUseSmartAnalysis else { return SmartContentState() }
+        _ = instantCalculationEnabled
+        let known = SmartContentCache.immediateAnalysis(for: item)
+        var state = SmartContentState()
+        state.analysis = known.analysis
+        state.isMarkdown = known.isMarkdown
+        state.containsLaTeX = known.containsLaTeX
+        state.calculationResult = known.calculationResult
+        return state
     }
 
     var canUseSmartAnalysis: Bool {
@@ -31,7 +40,7 @@ struct PreviewWindowContent: View {
     }
 
     var standaloneCodeFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + 22
+        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
     }
 
     var edgeToEdgeTextViewportHeight: CGFloat {
@@ -39,7 +48,7 @@ struct PreviewWindowContent: View {
     }
 
     var edgeToEdgeTextFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + 22
+        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
     }
 
     var edgeToEdgeMarkdownViewportHeight: CGFloat {
@@ -47,15 +56,15 @@ struct PreviewWindowContent: View {
     }
 
     var edgeToEdgeMarkdownFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + 22
+        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
     }
 
     var linkFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight + 22
+        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
     }
 
     var pdfFooterOverlayHeight: CGFloat {
-        PreviewChromeMetrics.infoBarHeight
+        PreviewChromeMetrics.infoBarHeight + PreviewChromeMetrics.footerFade
     }
 
     var isEdgeToEdgeTextPreview: Bool {
@@ -122,7 +131,7 @@ struct PreviewWindowContent: View {
                     contentBodyView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                    PDFPreviewFooterBlurOverlay()
+                    CodeFooterBlurOverlay()
                         .frame(maxWidth: .infinity)
                         .frame(height: pdfFooterOverlayHeight)
                         .allowsHitTesting(false)
@@ -158,20 +167,17 @@ struct PreviewWindowContent: View {
             }
         }
         .frame(width: heightMode.contentWidth)
-        .background {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(nsColor: .windowBackgroundColor))
-        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: PreviewChromeMetrics.cornerRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: PreviewChromeMetrics.cornerRadius, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
         .padding(20)
         .onChange(of: item.uniqueId) { _, _ in
             linkSourceURLForFooter = nil
             linkResolvedAppleStreamingStyle = false
-            smartState = SmartContentState()
             didCopyMarkdownPlainText = false
             pdfScaleMultiplier = 1.0
             markdownCopyResetTask?.cancel()
@@ -186,9 +192,6 @@ struct PreviewWindowContent: View {
             }.value
             guard !Task.isCancelled, missing else { return }
             DeckDataStore.shared.markMissingFileItem(item)
-        }
-        .task(id: smartTaskID) {
-            await loadSmartStateIfNeeded()
         }
     }
 

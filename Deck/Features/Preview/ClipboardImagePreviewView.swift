@@ -9,24 +9,39 @@ struct ClipboardImagePreviewView: View {
     @Environment(\.displayScale) private var displayScale
 
     @State private var loadedImage: (itemID: String, image: CGImage, pixelBounds: CGSize?)?
-    @State private var unavailableRequest: String?
-    @State private var zoomScale: CGFloat = 1
+    @State private var unavailableItemID: String?
+    @State private var zoom: (itemID: String, scale: CGFloat)?
     @GestureState private var gestureMagnification: CGFloat = 1
 
-    private let minZoomScale: CGFloat = 1
-    private let maxZoomScale: CGFloat = 6
-    private let zoomStep: CGFloat = 0.25
+    private static let zoomRange: ClosedRange<CGFloat> = 1...6
     private static let maximumDecodePixelSize = 4096
+    /// The squares show around a picture that is not enlarged.
+    private static let margin: CGFloat = 16
 
-    private var cgImage: CGImage? {
-        guard let loadedImage, loadedImage.itemID == item.uniqueId else { return nil }
-        return loadedImage.image
+    private var zoomScale: CGFloat {
+        zoom.flatMap { $0.itemID == item.uniqueId ? $0.scale : nil } ?? 1
+    }
+
+    private func setZoom(_ scale: CGFloat) {
+        zoom = (item.uniqueId, clampedZoom(scale))
+    }
+
+    /// The picture to show now: the sharp one, else the one that the card shows, which is there at once.
+    /// Until a picture that no card shows is read, the one before it stays, so switching never blinks.
+    private func currentImage(request: String) -> (image: CGImage, isOfItem: Bool)? {
+        if let loadedImage, loadedImage.itemID == item.uniqueId { return (loadedImage.image, true) }
+        if let ready = ClipboardImagePreviewCache.image(forKey: request as NSString) ?? ClipboardImagePreviewCache.cardImage(of: item.uniqueId) {
+            return (ready, true)
+        }
+        return unavailableItemID == item.uniqueId ? nil : loadedImage.map { ($0.image, false) }
     }
 
     var body: some View {
         GeometryReader { geo in
             let decodeBounds = pixelBounds(for: geo.size)
             let taskKey = "\(item.uniqueId)|\(Int(decodeBounds.width))x\(Int(decodeBounds.height))"
+            let current = currentImage(request: taskKey)
+            let size = current.map { displayedSize(of: $0.image, isOfItem: $0.isOfItem, in: geo.size) } ?? geo.size
 
             ZStack(alignment: .topTrailing) {
                 TransparencyCheckerboardBackground()
@@ -35,24 +50,19 @@ struct ClipboardImagePreviewView: View {
                 ScrollView([.horizontal, .vertical]) {
                     ZStack {
                         Color.clear
-                            .frame(
-                                width: max(geo.size.width, displayedImageSize(in: geo.size).width),
-                                height: max(geo.size.height, displayedImageSize(in: geo.size).height)
-                            )
+                            .frame(width: max(geo.size.width, size.width), height: max(geo.size.height, size.height))
 
-                        if let cgImage {
-                            Image(decorative: cgImage, scale: 1)
+                        if let current {
+                            Image(decorative: current.image, scale: 1)
                                 .resizable()
                                 .interpolation(.high)
                                 .antialiased(true)
-                                .overlay { ImageTextSelection(itemID: item.uniqueId, image: cgImage) }
-                                .frame(
-                                    width: displayedImageSize(in: geo.size).width,
-                                    height: displayedImageSize(in: geo.size).height
-                                )
-                        } else if unavailableRequest != taskKey {
-                            ProgressView().controlSize(.small)
-                        } else {
+                                .overlay {
+                                    if current.isOfItem { ImageTextSelection(itemID: item.uniqueId, image: current.image) }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: displayedZoomScale > 1.01 ? 0 : Const.smallRadius, style: .continuous))
+                                .frame(width: size.width, height: size.height)
+                        } else if unavailableItemID == item.uniqueId {
                             Image(systemName: "photo")
                                 .font(.system(size: 28))
                                 .foregroundStyle(.secondary)
@@ -60,23 +70,20 @@ struct ClipboardImagePreviewView: View {
                     }
                     .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                 }
+                .scrollIndicators(displayedZoomScale > 1.01 ? .automatic : .never)
                 .contentShape(Rectangle())
                 .simultaneousGesture(magnificationGesture)
                 .onTapGesture(count: 2) {
-                    toggleQuickZoom()
+                    setZoom(zoomScale > 1.01 ? 1 : 2)
                 }
 
-                if cgImage != nil {
-                    zoomControls
-                        .padding(12)
-                }
+                PreviewZoomControl(scale: displayedZoomScale, range: Self.zoomRange, onChange: setZoom)
+                    .padding(12)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transaction { $0.animation = nil }
             .task(id: taskKey, priority: .userInitiated) {
                 await loadImage(request: taskKey, pixelBounds: decodeBounds)
-            }
-            .onChange(of: item.uniqueId) { _, _ in
-                zoomScale = 1
             }
         }
     }
@@ -89,10 +96,6 @@ struct ClipboardImagePreviewView: View {
         clampedZoom(zoomScale * gestureMagnification)
     }
 
-    private var zoomPercentageText: String {
-        "\(Int((displayedZoomScale * 100).rounded()))%"
-    }
-
     private func pixelBounds(for size: CGSize) -> CGSize {
         let scale = displayScale * quantizedZoomScale
         let limit = CGFloat(Self.maximumDecodePixelSize)
@@ -103,34 +106,21 @@ struct ClipboardImagePreviewView: View {
     }
 
     private func clampedZoom(_ value: CGFloat) -> CGFloat {
-        min(max(value, minZoomScale), maxZoomScale)
+        min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
     }
 
-    private func fittedImageSize(_ imageSize: CGSize, in containerSize: CGSize) -> CGSize {
-        guard imageSize.width > 0,
-              imageSize.height > 0,
-              containerSize.width > 0,
-              containerSize.height > 0 else {
-            return containerSize
+    private func displayedSize(of image: CGImage, isOfItem: Bool, in container: CGSize) -> CGSize {
+        var shape = CGSize(width: CGFloat(image.width), height: CGFloat(image.height))
+        // The small picture of a card is rounded to whole pixels; the original's shape keeps the sharp one
+        // from moving when it takes its place. A turned original has another shape than its picture.
+        if isOfItem, let original = item.cachedHistoryImageDimensions, original.width > 0, original.height > 0,
+           abs(original.width / original.height * shape.height / shape.width - 1) < 0.03 {
+            shape = original
         }
-
-        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
-        return CGSize(
-            width: imageSize.width * scale,
-            height: imageSize.height * scale
-        )
-    }
-
-    private func displayedImageSize(in containerSize: CGSize) -> CGSize {
-        guard let cgImage else { return containerSize }
-        let fitted = fittedImageSize(
-            CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)),
-            in: containerSize
-        )
-        return CGSize(
-            width: fitted.width * displayedZoomScale,
-            height: fitted.height * displayedZoomScale
-        )
+        let room = CGSize(width: container.width - Self.margin * 2, height: container.height - Self.margin * 2)
+        guard shape.width > 0, shape.height > 0, room.width > 0, room.height > 0 else { return container }
+        let scale = min(room.width / shape.width, room.height / shape.height) * (isOfItem ? displayedZoomScale : 1)
+        return CGSize(width: shape.width * scale, height: shape.height * scale)
     }
 
     private var magnificationGesture: some Gesture {
@@ -139,48 +129,8 @@ struct ClipboardImagePreviewView: View {
                 magnitude = value
             }
             .onEnded { value in
-                zoomScale = clampedZoom(zoomScale * value)
+                setZoom(zoomScale * value)
             }
-    }
-
-    private var zoomControls: some View {
-        HStack(spacing: 8) {
-            Button {
-                zoomScale = clampedZoom(zoomScale - zoomStep)
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
-            }
-            .buttonStyle(.plain)
-            .disabled(zoomScale <= minZoomScale)
-
-            Button {
-                zoomScale = 1
-            } label: {
-                Text(zoomPercentageText)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .frame(minWidth: 48)
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                zoomScale = clampedZoom(zoomScale + zoomStep)
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
-            }
-            .buttonStyle(.plain)
-            .disabled(zoomScale >= maxZoomScale)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .modifier(PopupGlass(cornerRadius: 15))
-    }
-
-    private func toggleQuickZoom() {
-        if zoomScale > 1.01 {
-            zoomScale = 1
-        } else {
-            zoomScale = 2
-        }
     }
 
     @MainActor
@@ -198,9 +148,9 @@ struct ClipboardImagePreviewView: View {
             return
         }
 
-        if cgImage == nil {
-            let quickPixelSize = Int(min(512, max(pixelBounds.width, pixelBounds.height)))
-            let saved = await item.loadSavedHistoryImageThumbnail(maxPixelSize: quickPixelSize)
+        // The rows of the vertical list keep no picture that the preview could show at once.
+        if loadedImage?.itemID != itemID, ClipboardImagePreviewCache.cardImage(of: itemID) == nil {
+            let saved = await item.loadSavedHistoryImageThumbnail(maxPixelSize: Int(min(512, max(pixelBounds.width, pixelBounds.height))))
             guard !Task.isCancelled else { return }
             if let saved { loadedImage = (itemID, saved, nil) }
         }
@@ -213,7 +163,7 @@ struct ClipboardImagePreviewView: View {
         let result = await item.loadHistoryImageThumbnail(fitting: pixelBounds, prefersOriginal: true)
         guard !Task.isCancelled else { return }
         guard let result else {
-            unavailableRequest = request
+            unavailableItemID = itemID
             return
         }
 
@@ -231,42 +181,13 @@ struct ClipboardImagePreviewView: View {
     }
 }
 
+/// The same squares as behind the picture of a card.
 struct TransparencyCheckerboardBackground: View {
     @Environment(\.displayScale) private var displayScale
-    private static let squareSize: CGFloat = 12
-    private static var tileByScale: [CGFloat: CGImage] = [:]
-
-    static func clearCache() {
-        tileByScale.removeAll()
-    }
-
-    private static func tile(scale: CGFloat) -> CGImage? {
-        if let cached = tileByScale[scale] { return cached }
-        let side = max(8, Int((squareSize * scale).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: nil,
-                  width: side * 2,
-                  height: side * 2,
-                  bitsPerComponent: 8,
-                  bytesPerRow: 0,
-                  space: space,
-                  bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              ) else { return nil }
-        ctx.setFillColor(CGColor(srgbRed: 0.92, green: 0.92, blue: 0.92, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: side * 2, height: side * 2))
-        ctx.setFillColor(CGColor(srgbRed: 0.82, green: 0.82, blue: 0.82, alpha: 1))
-        // Matches `(row + column).isMultiple(of: 2)` with top-left alternate square.
-        ctx.fill(CGRect(x: 0, y: side, width: side, height: side))
-        ctx.fill(CGRect(x: side, y: 0, width: side, height: side))
-        guard let image = ctx.makeImage() else { return nil }
-        if tileByScale.count >= 4 { tileByScale.removeAll() }
-        tileByScale[scale] = image
-        return image
-    }
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let tile = Self.tile(scale: displayScale) {
+        if let tile = CheckerboardBackground.tileImage(scale: displayScale, isDark: colorScheme == .dark) {
             Image(decorative: tile, scale: displayScale)
                 .resizable(resizingMode: .tile)
                 .interpolation(.none)
@@ -276,13 +197,24 @@ struct TransparencyCheckerboardBackground: View {
 
 enum ClipboardImagePreviewCache {
     /// Stores raw pixel data (`Pixels`) instead of `CGImage` so Core Animation releases GPU textures
-    /// as soon as the preview disappears, capped strictly at 8 MB (down from 96 MB).
+    /// as soon as the preview disappears. Room for the last few pictures, so going back is instant; all of
+    /// it goes when the panel closes.
     private static let cache: NSCache<NSString, ClipItemCardCache.Pixels> = {
         let cache = NSCache<NSString, ClipItemCardCache.Pixels>()
-        cache.countLimit = 4
-        cache.totalCostLimit = 8 * 1024 * 1024
+        cache.countLimit = 8
+        cache.totalCostLimit = 24 * 1024 * 1024
         return cache
     }()
+
+    /// The picture that the card of an item shows, copied once per item.
+    private static var card: (itemID: String, image: CGImage)?
+
+    static func cardImage(of itemID: String) -> CGImage? {
+        if let card, card.itemID == itemID { return card.image }
+        guard let image = CardSurfacePool.shared.copyPicture(of: itemID) else { return nil }
+        card = (itemID, image)
+        return image
+    }
 
     static func image(forKey key: NSString) -> CGImage? {
         cache.object(forKey: key)?.makeImage()
@@ -295,5 +227,6 @@ enum ClipboardImagePreviewCache {
 
     static func removeAll() {
         cache.removeAllObjects()
+        card = nil
     }
 }

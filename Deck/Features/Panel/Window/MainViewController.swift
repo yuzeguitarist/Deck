@@ -163,7 +163,7 @@ final class MainViewController: NSViewController {
         guard isPresented, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         let fade = CATransition()
         fade.type = .fade
-        fade.duration = Const.showDuration
+        fade.duration = 0.24
         fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         geometryHost.layer?.add(fade, forKey: "transition")
     }

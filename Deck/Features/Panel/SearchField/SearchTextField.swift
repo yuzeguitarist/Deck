@@ -27,7 +27,7 @@ struct SearchTextField: NSViewRepresentable {
         textField.focusRingType = .none
         textField.font = NSFont.systemFont(ofSize: 14)
         textField.textColor = NSColor.textColor
-        textField.placeholderString = placeholder
+        textField.searchPlaceholder = placeholder
         textField.cell?.usesSingleLineMode = true
         textField.cell?.lineBreakMode = .byTruncatingTail
         textField.cell?.isScrollable = true
@@ -55,8 +55,10 @@ struct SearchTextField: NSViewRepresentable {
         if shouldSelectAll {
             context.coordinator.lastSelectAllToken = selectAllToken
         }
-        // Only update text if it differs to avoid cursor jumps
-        if nsView.stringValue != text {
+        // Only update text if it differs to avoid cursor jumps. What an input method is composing is not in
+        // the query yet. Only a query that something else has changed may replace it, or leaving the field.
+        let isComposing = shouldFocus && (nsView.currentEditor() as? NSTextView)?.hasMarkedText() == true
+        if nsView.stringValue != text, !(isComposing && text == context.coordinator.writtenText) {
             context.coordinator.isProgrammaticUpdate = true
             nsView.discardMarkedTextIfNeeded()
             nsView.stringValue = text
@@ -65,6 +67,7 @@ struct SearchTextField: NSViewRepresentable {
                 // NSTextView selectedRange is a UTF-16 index; String.count counts grapheme clusters.
                 let length = (nsView.stringValue as NSString).length
                 editor.selectedRange = NSRange(location: length, length: 0)
+                editor.scrollRangeToVisible(editor.selectedRange)
             }
             context.coordinator.isProgrammaticUpdate = false
         }

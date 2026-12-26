@@ -16,15 +16,15 @@ private final class HUDDisplayLinkProxy: NSObject {
 
 /// Drives bottom-anchored upward growth, entrance, and dismissal at 120Hz with 0.0 idle wakeups.
 ///
-/// Uses a fixed transition stage window (padded for native Liquid Glass / layer shadows) so
-/// active `CADisplayLink` ticks animate `PasteQueueHUDSurfaceView` directly on Core Animation
-/// layers without calling `NSWindow.setFrame` per frame. On settle, snaps back to the exact
-/// tight capsule frame (`316 x targetHeight`) so dragging, placement, and window checks stay exact.
+/// Uses a fixed transition stage window so active `CADisplayLink` ticks animate
+/// `PasteQueueHUDSurfaceView` directly on Core Animation layers without calling
+/// `NSWindow.setFrame` per frame. On settle, the window goes back to the capsule and the room for
+/// its shadow. The window never has a shadow of the system: that follows whatever is drawn in the
+/// window, also the soft shadow of the glass, and shows square corners and a dark line around it.
 @MainActor
 final class PasteQueueHUDWindowAnimator {
     private weak var window: NSWindow?
     private weak var surfaceView: PasteQueueHUDSurfaceView?
-    private let onStageExpandedChanged: @MainActor (Bool) -> Void
 
     /// Mutated exclusively on `@MainActor`; marked `nonisolated(unsafe)` so Swift 6 `deinit` can invalidate safely.
     private nonisolated(unsafe) var displayLink: CADisplayLink?
@@ -71,14 +71,9 @@ final class PasteQueueHUDWindowAnimator {
     // Rapid-fire cadence detector (tightens resize spring during 4–5/sec bursts)
     private var recentResizeTimestamps: [CFTimeInterval] = []
 
-    init(
-        window: NSWindow,
-        surfaceView: PasteQueueHUDSurfaceView,
-        onStageExpandedChanged: @escaping @MainActor (Bool) -> Void
-    ) {
+    init(window: NSWindow, surfaceView: PasteQueueHUDSurfaceView) {
         self.window = window
         self.surfaceView = surfaceView
-        self.onStageExpandedChanged = onStageExpandedChanged
         self.proxy.owner = self
     }
 
@@ -294,7 +289,7 @@ final class PasteQueueHUDWindowAnimator {
     func beginUserDrag() {
         isUserDragging = true
         if isStageExpanded && !isDismissing {
-            // Collapse the padded transition stage immediately so window dragging tracks exact capsule bounds.
+            // Collapse the transition stage immediately so window dragging tracks exact capsule bounds.
             let liveAlpha = window.map { currentLiveAlpha(window: $0) } ?? 1.0
             stopDisplayLink()
             currentYOffset = 0
@@ -476,7 +471,7 @@ final class PasteQueueHUDWindowAnimator {
 
     private func prepareStageEnvelope(for requiredCapsuleUnion: CGRect) {
         guard let window, let surfaceView, !isUserDragging else { return }
-        let inset = PasteQueueHUDSurfaceView.transitionShadowInset
+        let inset = PasteQueueHUDMetrics.shadowInset
         let needed = requiredCapsuleUnion
             .insetBy(dx: -inset, dy: -inset)
             .integral
@@ -492,9 +487,6 @@ final class PasteQueueHUDWindowAnimator {
 
         if !isStageExpanded {
             isStageExpanded = true
-            onStageExpandedChanged(true)
-            window.hasShadow = false
-            surfaceView.setTransitionShadowActive(true)
             surfaceView.layer?.opacity = Float(max(0, min(1, liveAlpha)))
             window.alphaValue = 1.0
         }
@@ -515,25 +507,22 @@ final class PasteQueueHUDWindowAnimator {
         CATransaction.commit()
     }
 
-    private func collapseStageToSettledFrame(_ settledFrame: CGRect, alpha: Double?) {
+    private func collapseStageToSettledFrame(_ settledCapsule: CGRect, alpha: Double?) {
         guard let window, let surfaceView else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        let wasExpanded = isStageExpanded
+        let inset = PasteQueueHUDMetrics.shadowInset
+        let settledFrame = settledCapsule.insetBy(dx: -inset, dy: -inset)
         isStageExpanded = false
-        if wasExpanded {
-            onStageExpandedChanged(false)
-        }
         stageFrame = settledFrame
-        surfaceView.setTransitionShadowActive(false)
         surfaceView.layer?.transform = CATransform3DIdentity
         surfaceView.layer?.opacity = 1.0
 
-        let localBounds = NSRect(origin: .zero, size: settledFrame.size)
-        if surfaceView.frame != localBounds {
-            surfaceView.frame = localBounds
-            lastAppliedSurfaceFrame = localBounds
+        let localFrame = NSRect(origin: CGPoint(x: inset, y: inset), size: settledCapsule.size)
+        if surfaceView.frame != localFrame {
+            surfaceView.frame = localFrame
+            lastAppliedSurfaceFrame = localFrame
         }
 
         if window.frame != settledFrame {
@@ -547,10 +536,6 @@ final class PasteQueueHUDWindowAnimator {
         if let alpha {
             window.alphaValue = CGFloat(max(0, min(1, alpha)))
         }
-        if !window.hasShadow {
-            window.hasShadow = true
-        }
-        window.invalidateShadow()
 
         CATransaction.commit()
     }

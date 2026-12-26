@@ -1,16 +1,11 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
-import ObjectiveC
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Builds the full clipboard-item context menu lazily on right-click (`NSMenu`), eliminating
-/// SwiftUI `.contextMenu` graph construction and service snapshots during history scrolling.
-@MainActor
-enum ClipItemNativeContextMenu {
-    private static var associatedProxyKey: UInt8 = 0
-
+/// The menu of an item, made when it is asked for.
+enum ClipItemMenu {
     struct Context {
         let item: ClipboardItem
         let isMultiSelected: Bool
@@ -19,81 +14,66 @@ enum ClipItemNativeContextMenu {
         let onDelete: (() -> Void)?
     }
 
-    static func makeMenu(for context: Context) -> NSMenu {
-        let menu = NSMenu()
-        let proxy = MenuActionProxy()
-        menu.delegate = proxy
-        objc_setAssociatedObject(menu, &associatedProxyKey, proxy, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-
+    static func entries(for context: Context) -> [SettingsMenuEntry] {
+        let menu = PanelMenuList()
         if context.isMultiSelected {
-            populateSelectionMenu(menu, proxy: proxy, context: context)
+            populateSelectionMenu(menu, context: context)
         } else {
-            populateSingleItemMenu(menu, proxy: proxy, context: context)
+            populateSingleItemMenu(menu, context: context)
         }
-        return menu
+        return menu.entries
     }
 
     // MARK: - Multi-Selection Menu
 
-    private static func populateSelectionMenu(_ menu: NSMenu, proxy: MenuActionProxy, context: Context) {
+    private static func populateSelectionMenu(_ menu: PanelMenuList, context: Context) {
         let vm = DeckViewModel.shared
         let item = context.item
         let items = vm.selection(around: item)
         let count = Int64(items.count)
 
-        addItem(
-            to: menu, proxy: proxy,
-            title: String.localizedStringWithFormat(
-                NSLocalizedString("粘贴 %lld 项", comment: "Context menu: paste the selected items"), count
-            ),
+        menu.add(
+            String.localizedStringWithFormat(NSLocalizedString("粘贴 %lld 项", comment: "Context menu: paste the selected items"), count),
             symbol: "doc.on.clipboard"
         ) {
             vm.pasteSelection(around: item)
         }
 
-        addItem(
-            to: menu, proxy: proxy,
-            title: NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"),
+        menu.add(NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"),
             symbol: "text.alignleft"
         ) {
             vm.pasteSelection(around: item, asPlainText: true)
         }
 
-        addItem(
-            to: menu, proxy: proxy,
-            title: String.localizedStringWithFormat(
-                NSLocalizedString("复制 %lld 项", comment: "Context menu: copy the selected items"), count
-            ),
+        menu.add(
+            String.localizedStringWithFormat(NSLocalizedString("复制 %lld 项", comment: "Context menu: copy the selected items"), count),
             symbol: "doc.on.doc"
         ) {
             vm.copySelection(around: item)
         }
 
-        menu.addItem(.separator())
+        menu.addSeparator()
 
-        addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.markImportant, symbol: "pin.fill") {
+        menu.add(ClipItemContextMenuText.markImportant, symbol: "pin.fill") {
             items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: DeckTag.importantTagId) }
         }
 
         let userTags = vm.tags.filter { !$0.isSystem }
         if !userTags.isEmpty {
-            let tagMenu = NSMenu()
+            let tagMenu = PanelMenuList()
             for tag in userTags {
-                addItem(to: tagMenu, proxy: proxy, title: tag.name, symbol: nil) {
+                tagMenu.add(tag.name, icon: .dot(tag.color)) {
                     items.compactMap(\.id).forEach { DeckDataStore.shared.updateItemTag(itemId: $0, tagId: tag.id) }
                 }
             }
-            addSubmenu(to: menu, title: NSLocalizedString("添加到分组", comment: "Add to group"), symbol: "folder.badge.plus", submenu: tagMenu)
+            menu.addSubmenu(NSLocalizedString("添加到分组", comment: "Add to group"), symbol: "folder.badge.plus", tagMenu)
         }
 
-        menu.addItem(.separator())
+        menu.addSeparator()
 
-        addItem(
-            to: menu, proxy: proxy,
-            title: String.localizedStringWithFormat(
-                NSLocalizedString("删除 %lld 项…", comment: "Context menu: delete the selected items, after a question"), count
-            ),
-            symbol: "trash"
+        menu.add(
+            String.localizedStringWithFormat(NSLocalizedString("删除 %lld 项…", comment: "Context menu: delete the selected items, after a question"), count),
+            symbol: "trash", isDestructive: true
         ) {
             context.onDelete?()
         }
@@ -101,34 +81,34 @@ enum ClipItemNativeContextMenu {
 
     // MARK: - Single-Item Menu
 
-    private static func populateSingleItemMenu(_ menu: NSMenu, proxy: MenuActionProxy, context: Context) {
+    private static func populateSingleItemMenu(_ menu: PanelMenuList, context: Context) {
         let vm = DeckViewModel.shared
         let item = context.item
         let hasOCRText = item.hasOCRTextForImage
 
-        addItem(to: menu, proxy: proxy, title: vm.pasteTitle, symbol: "doc.on.clipboard") {
+        menu.add(vm.pasteTitle, symbol: "doc.on.clipboard") {
             vm.pasteSelection(around: item)
         }
 
         if item.pasteboardType.isText() {
-            addItem(to: menu, proxy: proxy, title: NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"), symbol: "text.alignleft") {
+            menu.add(NSLocalizedString("以纯文本粘贴", comment: "Paste as plain text"), symbol: "text.alignleft") {
                 vm.pasteSelection(around: item, asPlainText: true)
             }
         }
 
-        addItem(to: menu, proxy: proxy, title: NSLocalizedString("复制", comment: "Copy"), symbol: "doc.on.doc") {
+        menu.add(NSLocalizedString("复制", comment: "Copy"), symbol: "doc.on.doc") {
             vm.copySelection(around: item)
         }
 
-        addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.rename, symbol: "pencil") {
+        menu.add(ClipItemContextMenuText.rename, symbol: "pencil") {
             context.onStartTitleEditing()
         }
 
         if hasOCRText {
-            addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.pasteOCRText, symbol: "text.insert") {
+            menu.add(ClipItemContextMenuText.pasteOCRText, symbol: "text.insert") {
                 vm.pasteItem(item, asPlainText: true)
             }
-            addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.copyOCRText, symbol: "text.viewfinder") {
+            menu.add(ClipItemContextMenuText.copyOCRText, symbol: "text.viewfinder") {
                 guard let ocrText = item.ocrTextForImage else { return }
                 let trimmed = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
@@ -139,13 +119,13 @@ enum ClipItemNativeContextMenu {
         }
 
         if let url = item.url {
-            addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.openInDefaultBrowser, symbol: "safari") {
+            menu.add(ClipItemContextMenuText.openInDefaultBrowser, symbol: "safari") {
                 MainWindowController.shared.closeUnlessPinned {
                     NSWorkspace.shared.open(url)
                 }
             }
             if QRCodeViewModel.shouldOfferQRCode(for: url) {
-                addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.showQRCode, symbol: "qrcode") {
+                menu.add(ClipItemContextMenuText.showQRCode, symbol: "qrcode") {
                     QRCodeWindowController.shared.show(url: url, relativeTo: MainWindowController.shared.window)
                 }
             }
@@ -153,30 +133,25 @@ enum ClipItemNativeContextMenu {
 
         // Edit / Open With / Filter by App
         if canEditText(item) {
-            addItem(to: menu, proxy: proxy, title: String(localized: "编辑文本…"), symbol: "square.and.pencil") {
+            menu.add(String(localized: "编辑文本…"), symbol: "square.and.pencil") {
                 ClipItemEditing.edit(item)
             }
         }
 
-        let openWithMenu = NSMenu()
-        proxy.registerLazySubmenu(openWithMenu) { submenu in
+        menu.addSubmenu(String(localized: "打开方式"), symbol: "arrow.up.forward.app") { submenu in
             let apps = ClipItemOpening.apps(for: item)
             for (index, app) in apps.enumerated() {
-                let menuItem = addItem(to: submenu, proxy: proxy, title: app.name, symbol: nil) {
+                submenu.add(app.name, icon: .image(app.icon)) {
                     ClipItemOpening.open(item, with: app.url)
                 }
-                menuItem.image = app.icon
                 if index == 0, apps.count > 1 {
-                    submenu.addItem(.separator())
+                    submenu.addSeparator()
                 }
             }
         }
-        addSubmenu(to: menu, title: String(localized: "打开方式"), symbol: "arrow.up.forward.app", submenu: openWithMenu)
 
         if !item.appName.isEmpty {
-            addItem(
-                to: menu, proxy: proxy,
-                title: String(
+            menu.add(String(
                     format: NSLocalizedString("显示来自“%@”的记录", comment: "Context menu: show only the items copied from this app"),
                     item.appName
                 ),
@@ -187,9 +162,7 @@ enum ClipItemNativeContextMenu {
         }
 
         let isImportant = item.tagId == DeckTag.importantTagId
-        addItem(
-            to: menu, proxy: proxy,
-            title: isImportant ? ClipItemContextMenuText.unmarkImportant : ClipItemContextMenuText.markImportant,
+        menu.add(isImportant ? ClipItemContextMenuText.unmarkImportant : ClipItemContextMenuText.markImportant,
             symbol: isImportant ? "pin.slash" : "pin.fill"
         ) {
             if let itemId = item.id {
@@ -198,9 +171,7 @@ enum ClipItemNativeContextMenu {
         }
 
         let isTemporary = item.isTemporary
-        addItem(
-            to: menu, proxy: proxy,
-            title: isTemporary ? ClipItemContextMenuText.unmarkTemporary : ClipItemContextMenuText.markTemporary,
+        menu.add(isTemporary ? ClipItemContextMenuText.unmarkTemporary : ClipItemContextMenuText.markTemporary,
             symbol: "timer"
         ) {
             if let itemId = item.id {
@@ -208,48 +179,44 @@ enum ClipItemNativeContextMenu {
             }
         }
 
-        menu.addItem(.separator())
+        menu.addSeparator()
 
         let userTags = vm.tags.filter { !$0.isSystem }
         if !userTags.isEmpty {
-            let tagMenu = NSMenu()
+            let tagMenu = PanelMenuList()
             for tag in userTags {
-                let menuItem = addItem(to: tagMenu, proxy: proxy, title: tag.name, symbol: nil) {
+                tagMenu.add(tag.name, icon: .dot(tag.color)) {
                     if let itemId = item.id {
                         DeckDataStore.shared.updateItemTag(itemId: itemId, tagId: tag.id)
                     }
                 }
-                menuItem.image = dotImage(color: NSColor(tag.color))
             }
-            tagMenu.addItem(.separator())
-            addItem(to: tagMenu, proxy: proxy, title: NSLocalizedString("移出分组", comment: "Remove from group"), symbol: "xmark") {
+            tagMenu.addSeparator()
+            tagMenu.add(NSLocalizedString("移出分组", comment: "Remove from group"), symbol: "xmark") {
                 if let itemId = item.id {
                     DeckDataStore.shared.updateItemTag(itemId: itemId, tagId: -1)
                 }
             }
-            addSubmenu(to: menu, title: NSLocalizedString("添加到分组", comment: "Add to group"), symbol: "folder.badge.plus", submenu: tagMenu)
+            menu.addSubmenu(NSLocalizedString("添加到分组", comment: "Add to group"), symbol: "folder.badge.plus", tagMenu)
         }
 
         let templateLibraries = TemplateLibraryService.libraryMenuSnapshot()
         if !templateLibraries.isEmpty {
-            let libMenu = NSMenu()
+            let libMenu = PanelMenuList()
             for library in templateLibraries {
-                let menuItem = addItem(to: libMenu, proxy: proxy, title: library.name, symbol: nil) {
+                libMenu.add(library.name, icon: .dot(library.color)) {
                     TemplateLibraryService.shared.addItem(item, to: library)
                 }
-                menuItem.image = dotImage(color: NSColor(library.color))
             }
-            addSubmenu(to: menu, title: NSLocalizedString("添加到模版库", comment: "Add to Template Library"), symbol: "tray.and.arrow.down", submenu: libMenu)
+            menu.addSubmenu(NSLocalizedString("添加到模版库", comment: "Add to Template Library"), symbol: "tray.and.arrow.down", libMenu)
         }
 
-        menu.addItem(.separator())
+        menu.addSeparator()
 
         if item.pasteboardType.isText() {
-            let transformMenu = NSMenu()
+            let transformMenu = PanelMenuList()
             for transform in TransformType.allCases {
-                addItem(
-                    to: transformMenu, proxy: proxy,
-                    title: NSLocalizedString(transform.rawValue, comment: "Transform type display name"),
+                transformMenu.add(NSLocalizedString(transform.rawValue, comment: "Transform type display name"),
                     symbol: transform.icon
                 ) {
                     pasteWithTransform(transform, item: item)
@@ -257,29 +224,29 @@ enum ClipItemNativeContextMenu {
             }
             let plugins = ScriptPluginService.shared.pluginsSnapshot()
             if !plugins.isEmpty {
-                transformMenu.addItem(.separator())
+                transformMenu.addSeparator()
                 for plugin in plugins {
-                    addItem(to: transformMenu, proxy: proxy, title: plugin.displayName, symbol: plugin.displayIcon) {
+                    transformMenu.add(plugin.displayName, symbol: plugin.displayIcon) {
                         pasteWithScriptPlugin(plugin, item: item)
                     }
                 }
             }
-            addSubmenu(to: menu, title: NSLocalizedString("转换后粘贴", comment: "Paste with transform"), symbol: "wand.and.stars", submenu: transformMenu)
+            menu.addSubmenu(NSLocalizedString("转换后粘贴", comment: "Paste with transform"), symbol: "wand.and.stars", transformMenu)
         }
 
         if item.itemType == .text || item.itemType == .code || item.itemType == .richText {
-            let stegoMenu = NSMenu()
-            addItem(to: stegoMenu, proxy: proxy, title: ClipItemContextMenuText.stegoToImage, symbol: "photo") {
+            let stegoMenu = PanelMenuList()
+            stegoMenu.add(ClipItemContextMenuText.stegoToImage, symbol: "photo") {
                 stegoEncodeToImage(item: item)
             }
-            addItem(to: stegoMenu, proxy: proxy, title: ClipItemContextMenuText.stegoToText, symbol: "text.badge.plus") {
+            stegoMenu.add(ClipItemContextMenuText.stegoToText, symbol: "text.badge.plus") {
                 stegoEncodeToText(item: item)
             }
-            addSubmenu(to: menu, title: ClipItemContextMenuText.steganography, symbol: "lock.doc", submenu: stegoMenu)
+            menu.addSubmenu(ClipItemContextMenuText.steganography, symbol: "lock.doc", stegoMenu)
         }
 
         if item.itemType == .image || item.itemType == .text || item.itemType == .code || item.itemType == .richText {
-            addItem(to: menu, proxy: proxy, title: ClipItemContextMenuText.decodeStego, symbol: "lock.open") {
+            menu.add(ClipItemContextMenuText.decodeStego, symbol: "lock.open") {
                 stegoDecodeFromItem(item: item)
             }
         }
@@ -287,107 +254,61 @@ enum ClipItemNativeContextMenu {
         if DeckUserDefaults.lanSharingEnabled {
             let multipeerPeers = MultipeerService.shared.connectedPeersMenuSnapshot()
             let directPeers = DirectConnectService.shared.connectedManualPeersMenuSnapshot()
-            menu.addItem(.separator())
-            let sharePeerMenu = NSMenu()
+            menu.addSeparator()
+            let sharePeerMenu = PanelMenuList()
             for peer in multipeerPeers {
-                addItem(
-                    to: sharePeerMenu, proxy: proxy,
-                    title: peer.displayName,
+                sharePeerMenu.add(peer.displayName,
                     symbol: peer.isSecurityModeEnabled ? "lock.desktopcomputer" : "desktopcomputer"
                 ) {
                     Task { await MultipeerService.shared.sendItem(item, to: peer) }
                 }
             }
             if !multipeerPeers.isEmpty && !directPeers.isEmpty {
-                sharePeerMenu.addItem(.separator())
+                sharePeerMenu.addSeparator()
             }
             for peer in directPeers {
-                addItem(to: sharePeerMenu, proxy: proxy, title: peer.displayName, symbol: "network") {
+                sharePeerMenu.add(peer.displayName, symbol: "network") {
                     Task { _ = await DirectConnectService.shared.sendItem(item, to: peer) }
                 }
             }
             if multipeerPeers.isEmpty && directPeers.isEmpty {
-                let emptyItem = NSMenuItem(title: NSLocalizedString("暂无可用设备", comment: "No available devices"), action: nil, keyEquivalent: "")
-                emptyItem.isEnabled = false
-                sharePeerMenu.addItem(emptyItem)
-                sharePeerMenu.addItem(.separator())
-                addItem(to: sharePeerMenu, proxy: proxy, title: NSLocalizedString("前往设置添加设备", comment: "Go to settings to add device"), symbol: "gear") {
+                sharePeerMenu.add(NSLocalizedString("暂无可用设备", comment: "No available devices"), isEnabled: false) {}
+                sharePeerMenu.addSeparator()
+                sharePeerMenu.add(NSLocalizedString("前往设置添加设备", comment: "Go to settings to add device"), symbol: "gear") {
                     SettingsWindowController.shared.showWindow(selecting: .lanSharing)
                 }
             }
-            addSubmenu(to: menu, title: NSLocalizedString("发送给", comment: "Send to"), symbol: "paperplane", submenu: sharePeerMenu)
+            menu.addSubmenu(NSLocalizedString("发送给", comment: "Send to"), symbol: "paperplane", sharePeerMenu)
         }
 
-        let shareMenu = NSMenu()
-        proxy.registerLazySubmenu(shareMenu) { submenu in
-            let services = SystemSharingService.cachedServices
-            for service in services {
-                let menuItem = addItem(to: submenu, proxy: proxy, title: service.title, symbol: nil) {
+        menu.addSubmenu(ClipItemContextMenuText.systemShare, symbol: "square.and.arrow.up") { submenu in
+            for service in SystemSharingService.cachedServices {
+                submenu.add(service.title, icon: .image(service.image)) {
                     SystemSharingService.performShare(for: item, service: service)
                     MainWindowController.shared.dismissPanelAndRestoreFocus()
                 }
-                menuItem.image = service.image
             }
         }
-        addSubmenu(to: menu, title: ClipItemContextMenuText.systemShare, symbol: "square.and.arrow.up", submenu: shareMenu)
 
         if canAskAI(item: item, hasOCRText: hasOCRText) {
-            menu.addItem(.separator())
-            addItem(to: menu, proxy: proxy, title: NSLocalizedString("询问 AI", comment: "Ask AI"), symbol: "sparkles") {
+            menu.addSeparator()
+            menu.add(NSLocalizedString("询问 AI", comment: "Ask AI"), symbol: "sparkles") {
                 AIChatWindowController.shared.showForClipboardItem(item)
             }
         }
 
-        menu.addItem(.separator())
-        addItem(to: menu, proxy: proxy, title: NSLocalizedString("删除", comment: "Delete"), symbol: "trash") {
+        menu.addSeparator()
+        menu.add(NSLocalizedString("删除", comment: "Delete"), symbol: "trash", isDestructive: true) {
             context.onDelete?()
         }
 
-        menu.addItem(.separator())
-        addItem(to: menu, proxy: proxy, title: NSLocalizedString("预览", comment: "Preview"), symbol: "eye") {
+        menu.addSeparator()
+        menu.add(NSLocalizedString("预览", comment: "Preview"), symbol: "eye") {
             context.onTogglePreview()
         }
     }
 
     // MARK: - Helpers
-
-    @discardableResult
-    private static func addItem(
-        to menu: NSMenu,
-        proxy: MenuActionProxy,
-        title: String,
-        symbol: String?,
-        action: @escaping @MainActor () -> Void
-    ) -> NSMenuItem {
-        let menuItem = NSMenuItem(title: title, action: #selector(MenuActionProxy.invoke(_:)), keyEquivalent: "")
-        menuItem.target = proxy
-        menuItem.representedObject = proxy.register(action)
-        if let symbol {
-            menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        menu.addItem(menuItem)
-        return menuItem
-    }
-
-    private static func addSubmenu(to menu: NSMenu, title: String, symbol: String?, submenu: NSMenu) {
-        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        if let symbol {
-            parent.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        parent.submenu = submenu
-        menu.addItem(parent)
-    }
-
-    private static func dotImage(color: NSColor) -> NSImage {
-        let size = NSSize(width: 8, height: 8)
-        let image = NSImage(size: size, flipped: false) { rect in
-            color.setFill()
-            NSBezierPath(ovalIn: rect).fill()
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
 
     private static func canEditText(_ item: ClipboardItem) -> Bool {
         guard !item.isUnsupported, item.pasteboardType.isText(), item.contentLength <= 1_000_000 else { return false }
@@ -525,46 +446,5 @@ enum ClipItemNativeContextMenu {
         alert.informativeText = message
         alert.addButton(withTitle: String(localized: "好"))
         alert.runModal()
-    }
-}
-
-@MainActor
-private final class MenuActionProxy: NSObject, NSMenuDelegate {
-    private var actions: [Int: @MainActor () -> Void] = [:]
-    private var nextToken = 1
-    private var lazyPopulators: [ObjectIdentifier: (populated: Bool, populate: @MainActor (NSMenu) -> Void)] = [:]
-
-    func register(_ action: @escaping @MainActor () -> Void) -> NSNumber {
-        let token = nextToken
-        nextToken += 1
-        actions[token] = action
-        return NSNumber(value: token)
-    }
-
-    func registerLazySubmenu(_ submenu: NSMenu, populate: @escaping @MainActor (NSMenu) -> Void) {
-        submenu.delegate = self
-        lazyPopulators[ObjectIdentifier(submenu)] = (false, populate)
-    }
-
-    @objc func invoke(_ sender: NSMenuItem) {
-        guard let token = sender.representedObject as? NSNumber,
-              let action = actions[token.intValue] else { return }
-        action()
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        MainWindowController.shared.beginContextMenuOverlay()
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        MainWindowController.shared.endContextMenuOverlay()
-    }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        let key = ObjectIdentifier(menu)
-        guard var entry = lazyPopulators[key], !entry.populated else { return }
-        entry.populated = true
-        lazyPopulators[key] = entry
-        entry.populate(menu)
     }
 }

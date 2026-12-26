@@ -7,9 +7,12 @@ import PDFKit
 struct PDFPreviewView: View {
     let pdfPath: String
     @Binding var scaleMultiplier: CGFloat
+    /// What lies over the lower end of the pages.
+    var bottomInset: CGFloat = 0
 
     @State private var pdfDocument: PDFDocument?
     @State private var loadedPDFPath: String?
+    @State private var unreadablePath: String?
 
     var body: some View {
         ZStack {
@@ -17,13 +20,14 @@ struct PDFPreviewView: View {
                 PDFKitRepresentable(
                     document: document,
                     documentID: pdfPath,
-                    scaleMultiplier: $scaleMultiplier
+                    scaleMultiplier: $scaleMultiplier,
+                    bottomInset: bottomInset
                 )
                 .id(pdfPath)
                 .frame(minWidth: 100, minHeight: 150)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-            } else {
+            } else if unreadablePath == pdfPath {
                 VStack(spacing: Const.space12) {
                     Image(systemName: "doc.text.fill")
                         .font(.system(size: 48))
@@ -63,6 +67,7 @@ struct PDFPreviewView: View {
         } else {
             pdfDocument = nil
             loadedPDFPath = nil
+            unreadablePath = path
         }
     }
 }
@@ -73,6 +78,7 @@ struct PDFKitRepresentable: NSViewRepresentable {
     let document: PDFDocument
     let documentID: String
     @Binding var scaleMultiplier: CGFloat
+    var bottomInset: CGFloat = 0
     var onInitialScale: ((CGFloat) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -85,8 +91,19 @@ struct PDFKitRepresentable: NSViewRepresentable {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displayDirection = .vertical
-        pdfView.backgroundColor = NSColor.windowBackgroundColor
-        pdfView.pageShadowsEnabled = true
+        // Pages reach the edges of the window. What lies between them is a shade darker.
+        pdfView.backgroundColor = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.92, alpha: 1)
+        }
+        pdfView.pageShadowsEnabled = false
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
+        if let scrollView = pdfView.documentView?.enclosingScrollView {
+            scrollView.scrollerStyle = .overlay
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            // The bar would be cut off by the corner of the window.
+            scrollView.scrollerInsets = NSEdgeInsets(top: PreviewChromeMetrics.cornerRadius / 2, left: 0, bottom: 0, right: 0)
+        }
         context.coordinator.documentID = documentID
 
         recordInitialScale(for: pdfView, context: context)

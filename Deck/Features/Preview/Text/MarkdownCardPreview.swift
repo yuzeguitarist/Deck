@@ -15,10 +15,13 @@ struct MarkdownCardPreview: View {
     @State private var fallbackText: String = ""
     @State private var isLoading = false
 
+    /// A card has room for this many columns of a table beside each other.
+    private nonisolated static let tableColumns = 3
+
     /// Previews rendered lately, so a card that scrolls back into sight shows its preview at once.
     private static let renderedCache: NSCache<NSString, RenderedPreview> = {
         let cache = NSCache<NSString, RenderedPreview>()
-        cache.countLimit = 64
+        cache.countLimit = 128
         return cache
     }()
 
@@ -44,10 +47,20 @@ struct MarkdownCardPreview: View {
         renderedCache.removeAllObjects()
     }
 
-    /// Synchronous cache lookup of rendered `NSAttributedString` for pure-AppKit card layers.
-    static func cachedCardAttributed(sourceText: String, maxLength: Int, isDark: Bool) -> NSAttributedString? {
+    /// The formatted text of a card at once. Nil when it has formulas, which take longer to draw.
+    static func cardAttributed(sourceText: String, maxLength: Int, isDark: Bool) -> NSAttributedString? {
         let cacheKey = "\(isDark ? 1 : 0):\(maxLength):\(sourceText)" as NSString
-        return renderedCache.object(forKey: cacheKey)?.nsAttributed
+        if let known = renderedCache.object(forKey: cacheKey)?.nsAttributed { return known }
+        guard !sourceText.isEmpty, !LaTeXPreviewRenderer.containsLaTeX(sourceText) else { return nil }
+        let rendered = MarkdownPreviewRenderer.render(sourceText, maxLength: maxLength, tableColumns: tableColumns).attributedContent
+        renderedCache.setObject(
+            RenderedPreview(
+                attributed: try? AttributedString(rendered, including: \.appKit), nsAttributed: rendered,
+                fallback: rendered.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            ),
+            forKey: cacheKey
+        )
+        return rendered
     }
 
     /// Off-main Markdown rendering returning `NSAttributedString` for pure-AppKit `CATextLayer` cards.
@@ -61,13 +74,13 @@ struct MarkdownCardPreview: View {
         if let cacheKey, let cached = renderedCache.object(forKey: cacheKey)?.nsAttributed {
             return cached
         }
-        let task = Task.detached(priority: .utility) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
+        let task = Task.detached(priority: .userInitiated) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
             guard !Task.isCancelled else { return nil }
             let source = sourceText ?? markdownPath.flatMap {
                 MarkdownPreviewRenderer.readMarkdownFileText(atPath: $0)
             }
             guard let source, !source.isEmpty, !Task.isCancelled else { return nil }
-            let result = MarkdownPreviewRenderer.render(source, maxLength: maxLength)
+            let result = MarkdownPreviewRenderer.render(source, maxLength: maxLength, tableColumns: Self.tableColumns)
             guard !Task.isCancelled else { return nil }
             let rendered = result.attributedContent
             let attributed = try? AttributedString(rendered, including: \.appKit)
@@ -188,13 +201,13 @@ struct MarkdownCardPreview: View {
         }
 
         let markdownPath = sourceText == nil ? item.firstMarkdownPath : nil
-        let task = Task.detached(priority: .utility) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
+        let task = Task.detached(priority: .userInitiated) { [sourceText, markdownPath, maxLength] () -> SendableRendered? in
             guard !Task.isCancelled else { return nil }
             let source = sourceText ?? markdownPath.flatMap {
                 MarkdownPreviewRenderer.readMarkdownFileText(atPath: $0)
             }
             guard let source, !source.isEmpty, !Task.isCancelled else { return nil }
-            let result = MarkdownPreviewRenderer.render(source, maxLength: maxLength)
+            let result = MarkdownPreviewRenderer.render(source, maxLength: maxLength, tableColumns: Self.tableColumns)
             guard !Task.isCancelled else { return nil }
             let rendered = result.attributedContent
             let attributed = try? AttributedString(rendered, including: \.appKit)

@@ -86,7 +86,6 @@ struct PasteQueueHUDView: View {
 
     @State private var scrollEdgeFade = PasteQueueScrollEdgeFade()
     @State private var hasReportedScrollMetrics = false
-    @State private var overflowFlashOpacity: Double = 0
 
     // P1 vertical drag-to-reorder state (GestureState auto-resets on any SwiftUI cancellation or row removal)
     @GestureState private var rowDrag = RowReorderDragState()
@@ -592,51 +591,6 @@ struct PasteQueueHUDView: View {
                         proxy.scrollTo(newID, anchor: .top)
                     }
                 }
-
-                // Peripheral confirmation flash at bottom overflow edge when capturing offscreen in Oldest First
-                if overflowFlashOpacity > 0.001 {
-                    LinearGradient(
-                        colors: [.clear, PasteStackColors.accentDot.opacity(overflowFlashOpacity)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 18)
-                    .allowsHitTesting(false)
-                }
-            }
-            .task(id: viewModel.lastArrivalEntryID) {
-                guard viewModel.lastArrivalEntryID != nil,
-                      viewModel.rowSnapshots.count > PasteQueueHUDMetrics.maxVisibleRows,
-                      viewModel.order == .oldestFirst,
-                      !viewModel.lastArrivalIsUndo else {
-                    if overflowFlashOpacity > 0 {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            overflowFlashOpacity = 0.0
-                        }
-                    }
-                    return
-                }
-                #if DEBUG
-                if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
-                #endif
-                defer {
-                    if Task.isCancelled {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            overflowFlashOpacity = 0.0
-                        }
-                    }
-                }
-                withAnimation(.easeOut(duration: 0.08)) {
-                    overflowFlashOpacity = 0.22
-                }
-                do {
-                    try await Task.sleep(for: .milliseconds(80))
-                } catch {
-                    return
-                }
-                withAnimation(.easeOut(duration: 0.18)) {
-                    overflowFlashOpacity = 0.0
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -666,8 +620,6 @@ struct PasteQueueHUDView: View {
                     activeShortcutText: index == 0 ? activeShortcutText : "",
                     isHovered: hoveredEntryID == entry.id && activeDragID == nil,
                     isDragging: isDraggingThisRow,
-                    arrivalToken: viewModel.lastArrivalEntryID == entry.id ? entry.id : nil,
-                    arrivalIsUndo: viewModel.lastArrivalIsUndo,
                     coalesceEpoch: viewModel.coalescePulseEntryID == entry.id ? viewModel.coalescePulseEpoch : 0,
                     actions: rowActions
                 )

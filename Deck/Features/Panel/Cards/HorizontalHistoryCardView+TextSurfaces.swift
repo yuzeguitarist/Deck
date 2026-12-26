@@ -146,7 +146,6 @@ extension HorizontalHistoryCardView {
         let (primaryColor, secondaryColor, _) = resolvedLabelColors()
         let qPos = queuePosition
         let titleSz = titleFontSize
-        let iconSz = headerAppIconSize
 
         let surface = pool.acquireOrRenderSharedImmutable(
             cacheKey: cacheKey,
@@ -167,10 +166,7 @@ extension HorizontalHistoryCardView {
                 return
             }
 
-            var leftX = padH
-            if hasAppIcon {
-                leftX += iconSz + Const.space8
-            }
+            let leftX = hasAppIcon ? Self.headerIconInset * 2 + Self.headerIconSize : padH
 
             var rightX = size - padH
             if let q = qPos {

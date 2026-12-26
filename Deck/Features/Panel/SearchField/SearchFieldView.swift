@@ -13,7 +13,18 @@ struct SearchFieldView: View {
     @State var rulePickerHandlerKey = "searchRulePicker-\(UUID().uuidString)"
     @Environment(\.colorScheme) var colorScheme
 
+    /// Wide enough for the whole search, up to three cards.
     var expandedWidth: CGFloat {
+        guard vm.layoutMode == .horizontal, !vm.query.isEmpty else { return baseWidth }
+        // The symbol, the clear button and the space between them, and room to write on.
+        let around: CGFloat = 15 + 12 + Const.space8 * 2 + Const.space12 * 2 + 24
+        let needed = SearchRulePills.width(of: vm.query) + around
+        // In steps, so the field does not move with every letter.
+        let step: CGFloat = 32
+        return min(max(baseWidth, (needed / step).rounded(.up) * step), vm.horizontalCardSize * 3)
+    }
+
+    var baseWidth: CGFloat {
         if vm.layoutMode == .vertical {
             // In portrait search the right-hand area is hidden, so use as much available width as possible to reduce wasted space.
             return Const.verticalWindowWidth - (Const.space8 * 2) - (Const.space12 * 2) - Const.space16
@@ -62,12 +73,7 @@ struct SearchFieldView: View {
     }
 
     var expandCollapseAnimation: Animation {
-        if #available(macOS 14.0, *) {
-            // Faster + smoother, with less layout churn.
-            return .snappy(duration: 0.18, extraBounce: 0)
-        }
-        // Snappy start + gentle stop (avoids the "hard stop" feeling at the end).
-        return .timingCurve(0.22, 1, 0.36, 1, duration: 0.18)
+        .spring(response: 0.3, dampingFraction: 0.86)
     }
 
 
@@ -95,6 +101,7 @@ struct SearchFieldView: View {
         }
         .padding(.horizontal, isExpanded ? Const.space12 : 0)
         .frame(minWidth: minimumWidth, idealWidth: width, maxWidth: width)
+        .animation(.spring(response: 0.26, dampingFraction: 0.9), value: expandedWidth)
         .frame(height: collapsedSize)
         .background { searchBackground }
         .contentShape(Rectangle())
@@ -165,7 +172,14 @@ struct SearchFieldView: View {
 
     @ViewBuilder
     var searchBackground: some View {
-        if isExpanded {
+        if #available(macOS 26.0, *) {
+            ZStack {
+                Capsule().fill(collapsedSearchFill)
+                    .opacity(isExpanded ? 0 : 1)
+                Color.clear.glassEffect(isExpanded ? .regular.interactive() : .identity, in: .capsule)
+            }
+            .animation(.easeOut(duration: 0.14), value: isHovering)
+        } else if isExpanded {
             searchShape
                 .fill(expandedSearchFill)
                 .overlay { expandedSearchChrome }
@@ -266,7 +280,7 @@ struct SearchFieldView: View {
         // Click-outside monitor: keep search only when clicking inside search or tag area
         monitorStorage.clickOutsideMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [monitorStorage] event in
             let vm = DeckViewModel.shared
-            guard vm.focusArea == .search, !vm.isRulePickerPresented else {
+            guard vm.focusArea == .search, !vm.isRulePickerPresented, !PanelMenu.shared.isOpen else {
                 return event
             }
             guard let anchor = monitorStorage.searchAnchor, anchor.window != nil else {
@@ -351,7 +365,7 @@ struct SearchFieldView: View {
         }
         if vm.isRulePickerPresented {
             if let anchorView {
-                SearchRulePickerPanelController.shared.show(relativeTo: anchorView, width: expandedWidth)
+                SearchRulePickerPanelController.shared.show(relativeTo: anchorView, width: baseWidth)
             }
         } else {
             SearchRulePickerPanelController.hideIfInitialized()
@@ -364,14 +378,14 @@ struct SearchFieldView: View {
                 && !(vm.isRulePickerPresented && vm.rulePickerMode == .list)
         }
         if vm.isRulePickerPresented, let anchorView {
-            SearchRulePickerPanelController.shared.update(relativeTo: anchorView, width: expandedWidth)
+            SearchRulePickerPanelController.shared.update(relativeTo: anchorView, width: baseWidth)
         }
     }
 
     func handleAnchorViewChange(_ newValue: NSView?) {
         monitorStorage.searchAnchor = newValue
         if vm.isRulePickerPresented, let newValue {
-            SearchRulePickerPanelController.shared.show(relativeTo: newValue, width: expandedWidth)
+            SearchRulePickerPanelController.shared.show(relativeTo: newValue, width: baseWidth)
         }
     }
 

@@ -15,8 +15,6 @@ struct PasteQueueHUDRowView: View, Equatable {
     let activeShortcutText: String
     let isHovered: Bool
     let isDragging: Bool
-    let arrivalToken: UUID?
-    let arrivalIsUndo: Bool
     let coalesceEpoch: Int
     let actions: PasteQueueHUDRowActions
 
@@ -29,8 +27,6 @@ struct PasteQueueHUDRowView: View, Equatable {
             && lhs.activeShortcutText == rhs.activeShortcutText
             && lhs.isHovered == rhs.isHovered
             && lhs.isDragging == rhs.isDragging
-            && lhs.arrivalToken == rhs.arrivalToken
-            && lhs.arrivalIsUndo == rhs.arrivalIsUndo
             && lhs.coalesceEpoch == rhs.coalesceEpoch
             && lhs.actions === rhs.actions
     }
@@ -195,11 +191,7 @@ struct PasteQueueHUDRowView: View, Equatable {
             )
         }
         .overlay {
-            PasteStackRowArrivalOverlay(
-                arrivalToken: arrivalToken,
-                arrivalIsUndo: arrivalIsUndo,
-                coalesceEpoch: coalesceEpoch
-            )
+            PasteStackRowPulse(epoch: coalesceEpoch)
         }
         .background {
             if isHovered && !isDragging {
@@ -458,137 +450,51 @@ struct PasteQueueHUDRowView: View, Equatable {
     }
 }
 
-/// Single-shot 350ms warm-orange peripheral arrival sweep + 200ms coalesced double-⌘C pulse.
-/// Runs exclusively on row arrival or coalesce; retains zero timers when idle.
-struct PasteStackRowArrivalOverlay: View {
-    let arrivalToken: UUID?
-    let arrivalIsUndo: Bool
-    let coalesceEpoch: Int
+/// Answers a second copy of the same thing on the row that already holds it. Gray, since orange means
+/// the row that is pasted next.
+private struct PasteStackRowPulse: View {
+    let epoch: Int
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    @State private var sweepOpacity: Double = 0
-    @State private var sheenProgress: CGFloat = -0.65
-    @State private var pulseOpacity: Double = 0
+    @State private var opacity: Double = 0
 
     var body: some View {
         #if DEBUG
         let _ = PasteQueueHUDMotion.debugBypassMemOptSnap ? PasteQueueHUDMotionTelemetry.shared.noteRowBodyEval() : ()
         #endif
-        let shape = RoundedRectangle(cornerRadius: PasteQueueHUDMetrics.rowCornerRadius, style: .continuous)
-        let basePeak: Double = (colorScheme == .dark ? 0.28 : 0.24) + (contrast == .increased ? 0.08 : 0)
-        let peakFill: Double = arrivalIsUndo ? (basePeak * 0.65) : basePeak
-
-        ZStack {
-            shape
-                .fill(PasteStackColors.accentDot.opacity(peakFill * sweepOpacity))
-
-            if !reduceMotion && !arrivalIsUndo && sweepOpacity > 0.001 {
-                let rowWidth = PasteQueueHUDMetrics.width - PasteQueueHUDMetrics.horizontalInset * 2
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: PasteStackColors.accentDot.opacity(colorScheme == .dark ? 0.34 : 0.24), location: 0.45),
-                        .init(color: Color.white.opacity(colorScheme == .dark ? 0.14 : 0.22), location: 0.55),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: rowWidth * 0.65)
-                .offset(x: sheenProgress * rowWidth)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipShape(shape)
-                .opacity(sweepOpacity)
-            }
-
-            shape
-                .fill(PasteStackColors.accentDot.opacity(0.14 * pulseOpacity))
-        }
-        .allowsHitTesting(false)
-        .task(id: arrivalToken) {
-            guard arrivalToken != nil else {
-                if sweepOpacity > 0 {
-                    withAnimation(PasteQueueHUDMotion.arrivalSweepDecay) {
-                        sweepOpacity = 0.0
+        RoundedRectangle(cornerRadius: PasteQueueHUDMetrics.rowCornerRadius, style: .continuous)
+            .fill(SettingsColors.controlHover)
+            .opacity(opacity)
+            .allowsHitTesting(false)
+            .task(id: epoch) {
+                guard epoch > 0 else {
+                    if opacity > 0 {
+                        withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
+                            opacity = 0.0
+                        }
+                    }
+                    return
+                }
+                #if DEBUG
+                if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
+                #endif
+                defer {
+                    if Task.isCancelled {
+                        withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
+                            opacity = 0.0
+                        }
                     }
                 }
-                return
-            }
-            #if DEBUG
-            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
-            #endif
-            defer {
-                if Task.isCancelled {
-                    withAnimation(PasteQueueHUDMotion.arrivalSweepDecay) {
-                        sweepOpacity = 0.0
-                    }
-                }
-            }
-            sheenProgress = -0.65
-            if reduceMotion || arrivalIsUndo {
-                let attackMs: UInt64 = arrivalIsUndo ? 70 : 100
-                let decayDuration: TimeInterval = arrivalIsUndo ? 0.17 : 0.20
-                withAnimation(.easeOut(duration: Double(attackMs) / 1000.0)) {
-                    sweepOpacity = 1.0
+                withAnimation(PasteQueueHUDMotion.coalescePulseIn) {
+                    opacity = 1.0
                 }
                 do {
-                    try await Task.sleep(for: .milliseconds(attackMs))
+                    try await Task.sleep(for: .milliseconds(75))
                 } catch {
                     return
                 }
-                withAnimation(.easeOut(duration: decayDuration)) {
-                    sweepOpacity = 0.0
-                }
-            } else {
-                withAnimation(PasteQueueHUDMotion.arrivalSweepAttack) {
-                    sweepOpacity = 1.0
-                }
-                withAnimation(.timingCurve(0.16, 1.0, 0.3, 1.0, duration: 0.35)) {
-                    sheenProgress = 1.15
-                }
-                do {
-                    try await Task.sleep(for: .milliseconds(70))
-                } catch {
-                    return
-                }
-                withAnimation(PasteQueueHUDMotion.arrivalSweepDecay) {
-                    sweepOpacity = 0.0
+                withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
+                    opacity = 0.0
                 }
             }
-        }
-        .task(id: coalesceEpoch) {
-            guard coalesceEpoch > 0 else {
-                if pulseOpacity > 0 {
-                    withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
-                        pulseOpacity = 0.0
-                    }
-                }
-                return
-            }
-            #if DEBUG
-            if MemOptIsolation.isActive && !PasteQueueHUDMotion.debugBypassMemOptSnap { return }
-            #endif
-            defer {
-                if Task.isCancelled {
-                    withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
-                        pulseOpacity = 0.0
-                    }
-                }
-            }
-            withAnimation(PasteQueueHUDMotion.coalescePulseIn) {
-                pulseOpacity = 1.0
-            }
-            do {
-                try await Task.sleep(for: .milliseconds(75))
-            } catch {
-                return
-            }
-            withAnimation(PasteQueueHUDMotion.coalescePulseOut) {
-                pulseOpacity = 0.0
-            }
-        }
     }
 }

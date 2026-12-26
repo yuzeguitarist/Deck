@@ -103,7 +103,9 @@ extension PreviewWindowContent {
             }
 
             if usesPDFFooterOverlayLayout {
-                pdfScaleControls
+                PreviewZoomControl(scale: pdfScaleMultiplier, range: 0.5...3, height: PreviewChromeMetrics.actionHeight) {
+                    pdfScaleMultiplier = $0
+                }
             }
 
             Text(item.timestamp.formattedDate())
@@ -113,7 +115,7 @@ extension PreviewWindowContent {
         }
         .padding(.horizontal, Const.space12)
         .frame(height: PreviewChromeMetrics.infoBarHeight)
-        .background(background ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(Color.clear))
+        .background(background ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(Color.clear))
     }
 
     var regularInfoBar: some View {
@@ -122,42 +124,5 @@ extension PreviewWindowContent {
 
     var overlayInfoBar: some View {
         infoBarContent(background: false)
-    }
-
-    var pdfScaleControls: some View {
-        HStack(spacing: Const.space4) {
-            Button {
-                pdfScaleMultiplier = max(0.5, pdfScaleMultiplier - 0.25)
-            } label: {
-                Image(systemName: "minus.magnifyingglass")
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(PreviewInfoActionButtonStyle())
-            .disabled(pdfScaleMultiplier <= 0.5)
-
-            Text("\(Int(pdfScaleMultiplier * 100))%")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .frame(width: 38)
-
-            Button {
-                pdfScaleMultiplier = min(3.0, pdfScaleMultiplier + 0.25)
-            } label: {
-                Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(PreviewInfoActionButtonStyle())
-            .disabled(pdfScaleMultiplier >= 3.0)
-
-            Button {
-                pdfScaleMultiplier = 1.0
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 12))
-            }
-            .buttonStyle(PreviewInfoActionButtonStyle())
-            .disabled(pdfScaleMultiplier == 1.0)
-        }
-        .foregroundStyle(.secondary)
     }
 }

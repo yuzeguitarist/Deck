@@ -55,7 +55,7 @@ enum PasteQueueCheck {
     }
 
     /// Behind the desktop, where the person's pointer does not reach it.
-    private static func hide(_ window: NSWindow) {
+    static func hide(_ window: NSWindow) {
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.ignoresMouseEvents = true
     }
@@ -308,7 +308,8 @@ enum PasteQueueCheck {
         cornerRadius: CGFloat,
         to url: URL
     ) throws {
-        guard let contentView = window.contentView else {
+        // Of the capsule's window only the capsule, without the room for its shadow.
+        guard let contentView = window.contentView?.subviews.first(where: { $0 is PasteQueueHUDSurfaceView }) ?? window.contentView else {
             throw Failure(description: "window has no contentView for capture")
         }
         contentView.layoutSubtreeIfNeeded()
@@ -458,10 +459,10 @@ enum PasteQueueCheck {
         expect(queue.entries.isEmpty, "Paste Stack opened non-empty from menu bar or swept stale pre-open clipboard")
         expect(capsule.isVisible, "Paste Stack Ready HUD is not visible")
         expect(
-            capsule.frame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
-            "Ready HUD size was \(capsule.frame.size), expected \(PasteQueueHUDMetrics.width)x\(PasteQueueHUDMetrics.emptyReadyHeight)"
+            PasteQueueHUDController.shared.capsuleFrame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
+            "Ready HUD size was \(PasteQueueHUDController.shared.capsuleFrame.size), expected \(PasteQueueHUDMetrics.width)x\(PasteQueueHUDMetrics.emptyReadyHeight)"
         )
-        let anchoredOrigin = capsule.frame.origin
+        let anchoredOrigin = PasteQueueHUDController.shared.capsuleFrame.origin
         try await pictureBothAppearances(capsule, "hud-ready", folder)
 
         // 1d. Production ClipboardService capture path ingests a fresh post-open copy (CR-m17 / CR-R2-m1)
@@ -490,8 +491,8 @@ enum PasteQueueCheck {
         try await settle()
         let skippedText = NSLocalizedString("已跳过私密内容", comment: "Skipped private item toast")
         expect(
-            capsule.frame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
-            "Empty Ready skippedPrivate changed HUD size to \(capsule.frame.size)"
+            PasteQueueHUDController.shared.capsuleFrame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
+            "Empty Ready skippedPrivate changed HUD size to \(PasteQueueHUDController.shared.capsuleFrame.size)"
         )
         expect(
             elements().contains { $0.text.contains(skippedText) },
@@ -502,8 +503,8 @@ enum PasteQueueCheck {
         try await settle()
         let idleText = NSLocalizedString("空闲中 · 仍在收集", comment: "Idle reminder footer text")
         expect(
-            capsule.frame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
-            "Empty Ready idleReminder changed HUD size to \(capsule.frame.size)"
+            PasteQueueHUDController.shared.capsuleFrame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.emptyReadyHeight),
+            "Empty Ready idleReminder changed HUD size to \(PasteQueueHUDController.shared.capsuleFrame.size)"
         )
         expect(
             elements().contains { $0.text.contains(idleText) },
@@ -577,12 +578,19 @@ enum PasteQueueCheck {
             )
             try await settle()
             expect(
-                capsule.frame.height == sample.expectedHeight,
-                "after \(index + 1) item(s), HUD height was \(capsule.frame.height), expected \(sample.expectedHeight)"
+                PasteQueueHUDController.shared.capsuleFrame.height == sample.expectedHeight,
+                "after \(index + 1) item(s), HUD height was \(PasteQueueHUDController.shared.capsuleFrame.height), expected \(sample.expectedHeight)"
             )
             expect(
-                capsule.frame.origin == anchoredOrigin,
-                "after \(index + 1) item(s), upward growth moved origin from \(anchoredOrigin) to \(capsule.frame.origin)"
+                PasteQueueHUDController.shared.capsuleFrame.origin == anchoredOrigin,
+                "after \(index + 1) item(s), upward growth moved origin from \(anchoredOrigin) to \(PasteQueueHUDController.shared.capsuleFrame.origin)"
+            )
+            // A shadow of the system follows the shadow of the glass, with square corners.
+            expect(!capsule.hasShadow, "after \(index + 1) item(s), the capsule has the system's shadow")
+            let inset = PasteQueueHUDMetrics.shadowInset
+            expect(
+                capsule.frame == PasteQueueHUDController.shared.capsuleFrame.insetBy(dx: -inset, dy: -inset),
+                "after \(index + 1) item(s), the window at \(capsule.frame) has no room for the shadow of \(PasteQueueHUDController.shared.capsuleFrame)"
             )
             if index == 0 {
                 try await pictureBothAppearances(capsule, "hud-one", folder)
@@ -724,8 +732,8 @@ enum PasteQueueCheck {
         PasteQueueHUDController.shared.showCompletionAndHide()
         try await settle()
         expect(
-            capsule.frame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.completedDoneHeight),
-            "Done confirmation HUD size was \(capsule.frame.size), expected \(PasteQueueHUDMetrics.width)x\(PasteQueueHUDMetrics.completedDoneHeight)"
+            PasteQueueHUDController.shared.capsuleFrame.size == CGSize(width: PasteQueueHUDMetrics.width, height: PasteQueueHUDMetrics.completedDoneHeight),
+            "Done confirmation HUD size was \(PasteQueueHUDController.shared.capsuleFrame.size), expected \(PasteQueueHUDMetrics.width)x\(PasteQueueHUDMetrics.completedDoneHeight)"
         )
         try await pictureBothAppearances(capsule, "hud-done", folder)
 
@@ -898,7 +906,7 @@ enum PasteQueueCheck {
         DeckUserDefaults.storage.set(Double(place.y), forKey: PrefKey.pasteQueueHUDPositionY.rawValue)
         start(1)
         try await settle()
-        expect(capsule.frame.origin == place, "left at \(place), the capsule opens at \(capsule.frame.origin)")
+        expect(PasteQueueHUDController.shared.capsuleFrame.origin == place, "left at \(place), the capsule opens at \(PasteQueueHUDController.shared.capsuleFrame.origin)")
     }
 
     private static func dragging(_ capsule: NSWindow) async throws {
@@ -909,7 +917,7 @@ enum PasteQueueCheck {
             let place = NSPoint(x: visible.midX.rounded(), y: visible.midY.rounded())
             drag(capsule, to: place)
             try await settle()
-            expect(capsule.frame.origin == place, "dragged to \(place) on screen \(index), the capsule is at \(capsule.frame.origin)")
+            expect(PasteQueueHUDController.shared.capsuleFrame.origin == place, "dragged to \(place) on screen \(index), the capsule is at \(PasteQueueHUDController.shared.capsuleFrame.origin)")
             expect(
                 PasteQueueHUDController.shared.debugPanelCursorModeDescription == "openHand",
                 "after drag release on chrome, cursor mode was \(PasteQueueHUDController.shared.debugPanelCursorModeDescription) instead of openHand"
@@ -920,7 +928,7 @@ enum PasteQueueCheck {
             for corner in [NSPoint(x: -9_000, y: -9_000), NSPoint(x: 9_000, y: 9_000)] {
                 drag(capsule, to: corner)
                 try await settle()
-                expect(isOnScreen(capsule), "dragged to \(corner), the capsule leaves the screen at \(capsule.frame)")
+                expect(isOnScreen(), "dragged to \(corner), the capsule leaves the screen at \(PasteQueueHUDController.shared.capsuleFrame)")
                 try await stays(capsule, "the edge")
             }
         }
@@ -928,10 +936,10 @@ enum PasteQueueCheck {
 
     /// Whatever the queue does, the capsule stays in its place, and the next queue finds it there.
     private static func stays(_ capsule: NSWindow, _ name: String) async throws {
-        let origin = capsule.frame.origin
+        let origin = PasteQueueHUDController.shared.capsuleFrame.origin
         func expectPlace(_ event: String) async throws {
             try await settle()
-            expect(capsule.isVisible && capsule.frame.origin == origin, "on \(name), the capsule went from \(origin) to \(capsule.frame.origin) after \(event)")
+            expect(capsule.isVisible && PasteQueueHUDController.shared.capsuleFrame.origin == origin, "on \(name), the capsule went from \(origin) to \(PasteQueueHUDController.shared.capsuleFrame.origin) after \(event)")
         }
         _ = press(kVK_ANSI_V)
         try await expectPlace("pasting")
@@ -947,13 +955,13 @@ enum PasteQueueCheck {
         try await expectPlace("starting a new queue")
     }
 
-    private static func isOnScreen(_ window: NSWindow) -> Bool {
-        NSScreen.screens.contains { $0.visibleFrame.contains(window.frame) }
+    private static func isOnScreen() -> Bool {
+        NSScreen.screens.contains { $0.visibleFrame.contains(PasteQueueHUDController.shared.capsuleFrame) }
     }
 
     /// Presses on the text of the capsule, moves the pointer until the corner would be at `place`, and lets go.
     private static func drag(_ capsule: NSWindow, to place: NSPoint) {
-        let start = capsule.frame.origin
+        let start = PasteQueueHUDController.shared.capsuleFrame.origin
         func send(_ type: NSEvent.EventType, _ progress: CGFloat) {
             let pointer = NSPoint(x: start.x + 90 + (place.x - start.x) * progress, y: start.y + 27 + (place.y - start.y) * progress)
             let event = NSEvent.mouseEvent(

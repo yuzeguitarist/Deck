@@ -212,14 +212,28 @@ enum SearchRuleKind: Identifiable, Equatable, CaseIterable {
 
     var pillColor: NSColor {
         switch baseKind {
-        case .date: return .systemYellow
+        case .date: return .systemOrange
         case .app: return .systemGreen
         case .type: return .systemPurple
-        case .lang: return .systemBlue
-        case .size: return .systemOrange
+        case .lang: return .systemTeal
+        case .size: return .systemPink
         default: return .systemPurple
         }
     }
+
+    /// Stands in front of the rule in the search field and in the list of rules.
+    var symbolName: String {
+        switch baseKind {
+        case .date: return "calendar"
+        case .app: return "square.grid.2x2.fill"
+        case .type: return "doc.fill"
+        case .lang: return "chevron.left.forwardslash.chevron.right"
+        default: return "ruler.fill"
+        }
+    }
+
+    /// Whether it leaves out what it names.
+    var isExclusion: Bool { self != baseKind }
 
     private var baseKind: SearchRuleKind {
         switch self {

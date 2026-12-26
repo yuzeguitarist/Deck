@@ -16,7 +16,6 @@ extension MarkdownPreviewRenderer {
     ) -> NSAttributedString {
         let output = NSMutableAttributedString()
         for run in MarkdownInline.runs(in: text) {
-            let color = run.link == nil ? color : NSColor.controlAccentColor
             output.append(run.isMath
                 ? LaTeXPreviewRenderer.renderInlineMath(run.text, baseFont: baseFont, color: color)
                 : styled(run, baseFont: baseFont, color: color))
@@ -57,6 +56,7 @@ extension MarkdownPreviewRenderer {
         if let link = run.link {
             attributes[.link] = URL(string: link) ?? link
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.underlineColor] = NSColor.tertiaryLabelColor
         }
 
         return NSAttributedString(string: displaySafeText(run.text), attributes: attributes)

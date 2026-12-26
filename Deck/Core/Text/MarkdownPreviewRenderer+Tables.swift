@@ -117,56 +117,75 @@ extension MarkdownPreviewRenderer {
         return Array(alignments.prefix(targetCount))
     }
 
-    nonisolated static func renderTableFallback(_ table: MarkdownPreviewTable) -> NSAttributedString {
+    /// A table that is as wide as the text and breaks the lines in its cells. One with more columns than have
+    /// room beside each other goes on below, where its first column is repeated.
+    nonisolated static func renderTable(_ table: MarkdownPreviewTable, room: Int) -> NSAttributedString {
+        let limit = 24
+        let isCut = table.columnCount > limit
+        let columnCount = min(table.columnCount, limit)
+        guard columnCount > 0 else { return NSAttributedString() }
+        func cells(_ row: [String], last: String) -> [String] {
+            isCut ? Array(row.prefix(columnCount - 1)) + [last] : row
+        }
+
+        var rows = [cells(table.headers, last: MarkdownTableLocalization.additionalColumns(table.columnCount - columnCount + 1))]
+        rows += table.rows.map { cells($0, last: "…") }
+        if table.omittedRowCount > 0 {
+            rows.append(columnCount == 1 ? [MarkdownTableLocalization.omittedRows(table.omittedRowCount)]
+                : ["…", MarkdownTableLocalization.omittedRows(table.omittedRowCount)])
+        }
+
         let output = NSMutableAttributedString()
-        let renderedColumnCount = min(table.columnCount, 8)
-        guard renderedColumnCount > 0 else { return output }
-
-        let headers = table.headers
-        var visibleRows = table.rows
-        if table.columnCount > renderedColumnCount {
-            let hiddenColumnsText = MarkdownTableLocalization.additionalColumns(table.columnCount - renderedColumnCount + 1)
-            visibleRows = visibleRows.map { Array($0.prefix(renderedColumnCount - 1)) + [hiddenColumnsText] }
+        let parts = columnCount <= room ? [Array(0..<columnCount)] : stride(from: 1, to: columnCount, by: room - 1).map { start in
+            [0] + Array(start..<min(start + room - 1, columnCount))
         }
-
-        let visibleHeaders: [String]
-        if table.columnCount > renderedColumnCount {
-            visibleHeaders = Array(headers.prefix(renderedColumnCount - 1)) + ["…"]
-        } else {
-            visibleHeaders = Array(headers.prefix(renderedColumnCount))
+        for columns in parts {
+            append(columns, of: rows, alignments: table.alignments, to: output)
+            // The text after a table would otherwise stand directly below it.
+            output.append(NSAttributedString(string: "\n", attributes: [
+                .font: NSFont.systemFont(ofSize: 7), .paragraphStyle: paragraphStyle(),
+            ]))
         }
+        return output
+    }
 
-        var columnWidths: [Int] = visibleHeaders.map { min(28, max(4, displayWidth(of: cleanedTableText($0)))) }
-        for row in visibleRows.prefix(80) {
-            for index in 0..<min(renderedColumnCount, row.count) {
-                columnWidths[index] = min(28, max(columnWidths[index], displayWidth(of: cleanedTableText(row[index]))))
+    private nonisolated static func append(
+        _ columns: [Int], of rows: [[String]], alignments: [MarkdownTableAlignment], to output: NSMutableAttributedString
+    ) {
+        let layout = NSTextTable()
+        layout.numberOfColumns = columns.count
+        layout.setContentWidth(100, type: .percentageValueType)
+        layout.collapsesBorders = true
+        layout.hidesEmptyCells = false
+
+        for (rowIndex, row) in rows.enumerated() {
+            for (place, column) in columns.enumerated() {
+                let isHeader = rowIndex == 0
+                let block = NSTextTableBlock(table: layout, startingRow: rowIndex, rowSpan: 1, startingColumn: place, columnSpan: 1)
+                block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .minY)
+                block.setWidth(6, type: .absoluteValueType, for: .padding, edge: .maxY)
+                // The first column begins where the text around the table begins.
+                block.setWidth(place == 0 ? 0 : 10, type: .absoluteValueType, for: .padding, edge: .minX)
+                block.setWidth(place == columns.count - 1 ? 0 : 10, type: .absoluteValueType, for: .padding, edge: .maxX)
+                block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+                block.setBorderColor(isHeader ? dynamicGray(0.24, darkOpacity: 0.32) : hairline)
+                block.verticalAlignment = .topAlignment
+                let style = NSMutableParagraphStyle()
+                style.textBlocks = [block]
+                style.lineSpacing = 1
+                switch column < alignments.count ? alignments[column] : .leading {
+                case .leading: style.alignment = .left
+                case .center: style.alignment = .center
+                case .trailing: style.alignment = .right
+                }
+                let cell = NSMutableAttributedString(
+                    attributedString: renderTableCellInline(column < row.count ? row[column] : "", isHeader: isHeader)
+                )
+                cell.append(NSAttributedString(string: "\n", attributes: [.font: tableFont(isHeader: isHeader), .foregroundColor: NSColor.labelColor]))
+                cell.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: cell.length))
+                output.append(cell)
             }
         }
-
-        let top = tableBorder(left: "┌", separator: "┬", right: "┐", widths: columnWidths)
-        let middle = tableBorder(left: "├", separator: "┼", right: "┤", widths: columnWidths)
-        let bottom = tableBorder(left: "└", separator: "┴", right: "┘", widths: columnWidths)
-
-        appendTableFallbackLine(top, to: output, isHeader: false)
-        appendTableFallbackRow(visibleHeaders, widths: columnWidths, alignments: table.alignments, to: output, isHeader: true)
-        appendTableFallbackLine(middle, to: output, isHeader: false)
-
-        for row in visibleRows {
-            appendTableFallbackRow(row, widths: columnWidths, alignments: table.alignments, to: output, isHeader: false)
-        }
-
-        if table.omittedRowCount > 0 {
-            let omitted = ["…", MarkdownTableLocalization.omittedRows(table.omittedRowCount)] + Array(repeating: "", count: max(0, renderedColumnCount - 2))
-            appendTableFallbackRow(omitted, widths: columnWidths, alignments: table.alignments, to: output, isHeader: false)
-        }
-
-        appendTableFallbackLine(bottom, to: output, isHeader: false)
-        output.append(NSAttributedString(string: "\n", attributes: [
-            .font: baseFont,
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraphStyle(spacingAfter: 4)
-        ]))
-        return output
     }
 
     nonisolated static func appendPlainTableFallback(
@@ -235,34 +254,6 @@ extension MarkdownPreviewRenderer {
     ) {
         output.append(line)
         output.append("\n")
-    }
-
-    private nonisolated static func appendTableFallbackRow(
-        _ cells: [String],
-        widths: [Int],
-        alignments: [MarkdownTableAlignment],
-        to output: NSMutableAttributedString,
-        isHeader: Bool
-    ) {
-        let parts = widths.indices.map { index in
-            let text = cleanedTableText(index < cells.count ? cells[index] : "")
-            let truncated = truncateDisplayText(text, maxWidth: widths[index])
-            let alignment = index < alignments.count ? alignments[index] : .leading
-            return padTableText(truncated, width: widths[index], alignment: alignment)
-        }
-        appendTableFallbackLine("│ " + parts.joined(separator: " │ ") + " │", to: output, isHeader: isHeader)
-    }
-
-    private nonisolated static func appendTableFallbackLine(
-        _ line: String,
-        to output: NSMutableAttributedString,
-        isHeader: Bool
-    ) {
-        output.append(NSAttributedString(string: line + "\n", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 12, weight: isHeader ? .semibold : .regular),
-            .foregroundColor: isHeader ? NSColor.labelColor : NSColor.secondaryLabelColor,
-            .paragraphStyle: paragraphStyle(spacingAfter: 0, lineBreakMode: .byClipping)
-        ]))
     }
 
     private nonisolated static func tableBorder(
@@ -341,8 +332,12 @@ extension MarkdownPreviewRenderer {
     nonisolated static func renderTableCellInline(_ text: String, isHeader: Bool = false) -> NSAttributedString {
         renderInline(
             cleanedTableText(text),
-            baseFont: NSFont.systemFont(ofSize: isHeader ? 12 : 11.5, weight: isHeader ? .semibold : .regular),
+            baseFont: tableFont(isHeader: isHeader),
             color: NSColor.labelColor
         )
+    }
+
+    private nonisolated static func tableFont(isHeader: Bool) -> NSFont {
+        NSFont.systemFont(ofSize: 12, weight: isHeader ? .semibold : .regular)
     }
 }
