@@ -8,7 +8,7 @@ final class TagChipContextMenuHostView: NSView {
     private static var sharedControlClickMonitor: Any?
 
     private weak var hostView: NSView?
-    private var makeMenu: (@MainActor () -> NSMenu?)?
+    private var makeEntries: (@MainActor () -> [SettingsMenuEntry])?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -33,8 +33,8 @@ final class TagChipContextMenuHostView: NSView {
         }
     }
 
-    func updateMenuFactory(_ makeMenu: @escaping @MainActor () -> NSMenu?) {
-        self.makeMenu = makeMenu
+    func updateMenuFactory(_ makeEntries: @escaping @MainActor () -> [SettingsMenuEntry]) {
+        self.makeEntries = makeEntries
         attachHostViewIfPossible()
     }
 
@@ -71,13 +71,8 @@ final class TagChipContextMenuHostView: NSView {
         let pointInHost = hostView.convert(event.locationInWindow, from: nil)
         guard hostView.bounds.contains(pointInHost) else { return false }
 
-        popUpMenu(at: pointInHost)
+        PanelMenu.shared.open(makeEntries?() ?? [], for: event)
         return true
-    }
-
-    private func popUpMenu(at pointInHost: NSPoint) {
-        guard let hostView, let menu = makeMenu?() else { return }
-        menu.popUp(positioning: nil, at: pointInHost, in: hostView)
     }
 
     private static func register(_ host: TagChipContextMenuHostView) {

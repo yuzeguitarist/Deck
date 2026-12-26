@@ -19,13 +19,11 @@ extension HorizontalHistoryCardView {
         15 + contentFontIncrease / 2
     }
 
-    var effectiveHeaderHeight: CGFloat {
-        Const.cardHeaderSize * cardScale
-    }
-
-    var headerAppIconSize: CGFloat {
-        min(Const.cardAppIconSize, max(Const.appIconSize, effectiveHeaderHeight - 12))
-    }
+    /// The app icon keeps this distance to the card's edges, and so shares the center of its corner.
+    static let headerIconInset: CGFloat = 8
+    static let headerIconSize: CGFloat = Const.cardHeaderSize - headerIconInset * 2
+    /// Around the picture of an image card, whose corners share the centers of the card's corners as well.
+    static let pictureInset: CGFloat = Const.space8
 
     var textPrefixLength: Int {
         Int(400 * cardScale)
@@ -75,6 +73,10 @@ extension HorizontalHistoryCardView {
         headerLayer.addSublayer(headerTextSurfaceLayer)
 
         appIconLayer.contentsGravity = .resizeAspect
+        appIconLayer.cornerCurve = .continuous
+        appIconLayer.masksToBounds = true
+        // Marks the edge of a white icon on a light header.
+        appIconLayer.borderColor = NSColor.black.withAlphaComponent(0.09).cgColor
         headerLayer.addSublayer(appIconLayer)
 
         typeIconLayer.contentsGravity = .center
@@ -90,9 +92,6 @@ extension HorizontalHistoryCardView {
         checkerLayer.masksToBounds = true
         contentLayer.addSublayer(checkerLayer)
 
-        imagePlaceholderLayer.cornerRadius = Const.smallRadius
-        imagePlaceholderLayer.cornerCurve = .continuous
-        imagePlaceholderLayer.masksToBounds = true
         contentLayer.addSublayer(imagePlaceholderLayer)
 
         imagePlaceholderIconLayer.contentsGravity = .center
@@ -130,10 +129,13 @@ extension HorizontalHistoryCardView {
         selectionBorderLayer.cornerCurve = .continuous
         selectionBorderLayer.borderWidth = 2
         selectionBorderLayer.backgroundColor = nil
+        // Views, such as the content of a link card, lie above every plain layer unless it is raised.
+        selectionBorderLayer.zPosition = 10
         root.addSublayer(selectionBorderLayer)
 
         // Selection / quick-paste badge surface (only visible when needed)
         badgeSurfaceLayer.isHidden = true
+        badgeSurfaceLayer.zPosition = 11
         root.addSublayer(badgeSurfaceLayer)
     }
 
@@ -148,7 +150,6 @@ extension HorizontalHistoryCardView {
     private static let clearCG = NSColor.clear.cgColor
     private static let darkBorderCG = NSColor.white.withAlphaComponent(0.5).cgColor
     private static let lightBorderCG = NSColor.black.withAlphaComponent(0.4).cgColor
-    private static let placeholderBgCG = NSColor.gray.withAlphaComponent(0.15).cgColor
     static let imageFallbackLabel = NSLocalizedString("图片", comment: "Clipboard item description: image")
 
     func resolvedLabelColors() -> (primary: NSColor, secondary: NSColor, tertiary: NSColor) {
@@ -201,7 +202,6 @@ extension HorizontalHistoryCardView {
             cardContainerLayer.backgroundColor = contentBg
             headerLayer.backgroundColor = headerBg
             selectionBorderLayer.borderColor = dark ? Self.darkBorderCG : Self.lightBorderCG
-            imagePlaceholderLayer.backgroundColor = Self.placeholderBgCG
             imagePlaceholderIconLayer.contents = Self.cachedSymbolCGImage(name: "photo", pointSize: 20, color: tertiaryColor, colorKey: dark ? 31 : 30)
         }
 
@@ -234,7 +234,7 @@ extension HorizontalHistoryCardView {
         } else {
             if let sourcePath = item.sourceIconFilePath {
                 appIconLayer.isHidden = false
-                appIconLayer.contents = IconCache.shared.cachedCGImage(forFile: sourcePath)
+                showAppIcon(IconCache.shared.cachedCGImage(forFile: sourcePath), at: sourcePath)
             } else {
                 appIconLayer.isHidden = true
                 appIconLayer.contents = nil
@@ -266,6 +266,20 @@ extension HorizontalHistoryCardView {
         }
 
         updateDynamicOverlays(for: item)
+    }
+
+    /// Fits the visible part of an app icon to its place, whatever margin the icon file leaves around it.
+    func showAppIcon(_ icon: CGImage?, at path: String) {
+        appIconLayer.contents = icon
+        guard let icon else {
+            // The outline of the icon before it must not stay.
+            appIconLayer.borderWidth = 0
+            return
+        }
+        let shape = AppIconShape.of(icon, at: path)
+        appIconLayer.contentsRect = shape.visibleRect
+        appIconLayer.cornerRadius = shape.isTile ? Const.radius - Self.headerIconInset : 0
+        appIconLayer.borderWidth = shape.isTile ? 0.5 : 0
     }
 
     func updateDynamicOverlays(for item: ClipboardItem) {
@@ -457,8 +471,9 @@ extension HorizontalHistoryCardView {
 
         if item.displayTitle == nil {
             if !appIconLayer.isHidden {
-                let iconSz = headerAppIconSize
-                appIconLayer.frame = CGRect(x: padH, y: floor((headerH - iconSz) * 0.5), width: iconSz, height: iconSz)
+                appIconLayer.frame = CGRect(
+                    x: Self.headerIconInset, y: Self.headerIconInset, width: Self.headerIconSize, height: Self.headerIconSize
+                )
             }
             if queuePosition == nil {
                 let imageCount = item.pasteboardType == .fileURL ? item.normalizedFilePaths.count : 0
@@ -490,7 +505,8 @@ extension HorizontalHistoryCardView {
         if item.itemType == .image && !item.isMissingFile && !item.isUnsupported && fallbackHostingView == nil {
             let metaH: CGFloat = 15
             let metaY = contentH - Const.space4 - Const.space4 - 13
-            let imgBox = CGRect(x: Const.space8, y: 0, width: size - Const.space8 * 2, height: max(1, metaY - Const.space4))
+            let inset = Self.pictureInset
+            let imgBox = CGRect(x: inset, y: inset, width: size - inset * 2, height: max(1, metaY - Const.space6 - inset))
             imagePlaceholderLayer.frame = imgBox
             imagePlaceholderIconLayer.frame = CGRect(x: floor((imgBox.width - 28) * 0.5), y: floor((imgBox.height - 28) * 0.5), width: 28, height: 28)
             let targetImgFrame = CGRect(x: m + imgBox.minX, y: m + headerH + imgBox.minY, width: imgBox.width, height: imgBox.height)

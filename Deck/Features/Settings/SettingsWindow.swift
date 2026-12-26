@@ -81,7 +81,7 @@ class SettingsWindow: NSWindow {
         return !searchField.bounds.contains(searchField.convert(event.locationInWindow, from: nil))
     }
 
-    private lazy var settingsFieldEditor = SettingsFieldEditor.make()
+    private lazy var settingsFieldEditor = InkFieldEditor.make()
 
     // Text fields get an insertion point in the text color (black/white) instead of the system blue accent.
     // Secure fields keep the system's own editor: it hides what is typed and turns on secure input.

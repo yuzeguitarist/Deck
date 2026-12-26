@@ -6,6 +6,7 @@ enum SettingsMenuIcon {
     case symbol(String)
     case image(NSImage)
     case asset(String)
+    case dot(Color)
 }
 
 struct SettingsMenuEntry {
@@ -15,6 +16,13 @@ struct SettingsMenuEntry {
         case separator
         /// A sentence about the entries below it.
         case note
+        /// Something to choose from that is no line of text.
+        case custom
+    }
+
+    struct Content {
+        let view: AnyView
+        let size: CGSize
     }
 
     /// What opens beside an entry. Menus inside the settings window have none.
@@ -41,6 +49,8 @@ struct SettingsMenuEntry {
     /// Whether the entry is behind another one and shows up only when it is searched for.
     var isBehind = false
     var action: () -> Void = {}
+    /// What a custom entry shows. It is told how to close the menu.
+    var content: ((_ close: @escaping () -> Void) -> Content)?
 
     static func item(
         _ title: String,
@@ -67,6 +77,10 @@ struct SettingsMenuEntry {
         _ title: String, value: String? = nil, icon: SettingsMenuIcon? = nil, searchName: String? = nil, _ submenu: Submenu
     ) -> SettingsMenuEntry {
         SettingsMenuEntry(kind: .item, title: title, value: value, icon: icon, submenu: submenu, searchName: searchName)
+    }
+
+    static func custom(_ content: @escaping (_ close: @escaping () -> Void) -> Content) -> SettingsMenuEntry {
+        SettingsMenuEntry(kind: .custom, title: "", content: content)
     }
 
     static func note(_ text: String) -> SettingsMenuEntry {

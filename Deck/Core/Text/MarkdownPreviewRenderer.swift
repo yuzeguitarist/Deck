@@ -3,8 +3,8 @@
 import AppKit
 
 enum MarkdownPreviewRenderer {
-    // Rendering is linear (~0.5 ms per 1K characters, off the main thread) and the
-    // views lay out lazily, so previews keep up to 1M characters.
+    // Rendering is linear (~0.5 ms per 1K characters) and a text view lays out what is in sight first,
+    // so previews keep up to 1M characters.
     nonisolated static let defaultMaxLength = 1_000_000
     nonisolated static let fileReadLimitBytes = 3 * 1024 * 1024
     nonisolated static let copyPlainTextMaxLength = 2_000_000
@@ -12,72 +12,23 @@ enum MarkdownPreviewRenderer {
     nonisolated static let maxRenderableInlineTextCharacters = 8_192
     nonisolated static let maxRenderableUnbrokenRunCharacters = 768
 
+    private nonisolated static let lineSpacing: CGFloat = 2.5
     nonisolated(unsafe) static let baseFont = NSFont.systemFont(ofSize: 13)
     nonisolated(unsafe) private static let secondaryFont = NSFont.systemFont(ofSize: 13)
     nonisolated(unsafe) private static let codeFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
+    /// `tableColumns` is how many columns of a table have room beside each other.
     nonisolated static func render(
         _ text: String,
         maxLength: Int = defaultMaxLength,
-        forceTruncated: Bool = false,
-        preferInteractiveTables: Bool = false
+        tableColumns: Int = 6,
+        forceTruncated: Bool = false
     ) -> MarkdownPreviewRenderResult {
         let prepared = preparedContent(text, maxLength: maxLength, forceTruncated: forceTruncated)
-        let content = prepared.content
-        let isTruncated = prepared.isTruncated
-        let containsLaTeX = LaTeXPreviewRenderer.containsLaTeX(content)
-
-        let document = renderDocument(content, includeTableFallback: !preferInteractiveTables || containsLaTeX)
         return MarkdownPreviewRenderResult(
-            attributedContent: document.attributedContent,
-            isTruncated: isTruncated,
-            blocks: lazyDisplayBlocks(document.blocks),
-            containsLaTeX: containsLaTeX
+            attributedContent: renderDocument(prepared.content, tableColumns: tableColumns),
+            isTruncated: prepared.isTruncated
         )
-    }
-
-    /// Target size of one text piece in the block list. Each piece is laid out only
-    /// when it scrolls into view, instead of one Text holding the whole document.
-    nonisolated static let lazyTextPieceLength = 3_000
-
-    /// Drops whitespace-only text blocks and splits long text blocks at line breaks.
-    /// Stacking two Texts split at a newline with zero spacing has the same height
-    /// as the single Text, so the visible result is unchanged.
-    nonisolated static func lazyDisplayBlocks(_ blocks: [MarkdownPreviewBlock]) -> [MarkdownPreviewBlock] {
-        var result: [MarkdownPreviewBlock] = []
-        result.reserveCapacity(blocks.count)
-        var nextID = 0
-        for block in blocks {
-            guard case .text(let text) = block.content else {
-                result.append(MarkdownPreviewBlock(id: nextID, content: block.content))
-                nextID += 1
-                continue
-            }
-            let string = text.string as NSString
-            guard string.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.inverted).location != NSNotFound else {
-                continue
-            }
-            var start = 0
-            var isContinuation = false
-            while start < string.length {
-                var end = string.length
-                if string.length - start > lazyTextPieceLength * 2 {
-                    let searchStart = start + lazyTextPieceLength
-                    let newline = string.range(of: "\n", options: [], range: NSRange(location: searchStart, length: string.length - searchStart))
-                    if newline.location != NSNotFound { end = newline.location }
-                }
-                var piece = MarkdownPreviewBlock(
-                    id: nextID,
-                    content: .text(text.attributedSubstring(from: NSRange(location: start, length: end - start)))
-                )
-                piece.isContinuation = isContinuation
-                result.append(piece)
-                nextID += 1
-                isContinuation = true
-                start = end + 1
-            }
-        }
-        return result
     }
 
     nonisolated static func plainText(
@@ -140,64 +91,26 @@ enum MarkdownPreviewRenderer {
         return (content, isTruncated)
     }
 
-    private struct RenderedDocument: @unchecked Sendable {
-        nonisolated(unsafe) let attributedContent: NSAttributedString
-        nonisolated let blocks: [MarkdownPreviewBlock]
-    }
-
-    private nonisolated static func renderDocument(
-        _ text: String,
-        includeTableFallback: Bool
-    ) -> RenderedDocument {
+    private nonisolated static func renderDocument(_ text: String, tableColumns: Int) -> NSAttributedString {
         let output = NSMutableAttributedString()
-        let shouldCollectBlocks = text.contains("|") && text.contains("---")
-        let currentTextBlock = shouldCollectBlocks ? NSMutableAttributedString() : nil
-        var blocks: [MarkdownPreviewBlock] = []
-        var nextBlockID = 0
+        let mayHaveTables = text.contains("|") && text.contains("---")
         let lines = text.components(separatedBy: "\n")
         var codeFence: MarkdownCodeFence?
-        var styledFence: (language: SmartTextService.CodeLanguage, documentStart: Int, blockStart: Int?, text: String)?
-        let codeParagraphStyle = paragraphStyle(spacingAfter: 0, headIndent: 10, firstLineHeadIndent: 10)
+        var codeStyle = NSParagraphStyle.default
+        var styledFence: (language: SmartTextService.CodeLanguage, start: Int, text: String)?
+        var quoteStyle = NSParagraphStyle.default
         var lineIndex = 0
-        var activeBlockquoteGroupID: Int?
-        var nextBlockquoteGroupID = 0
+        var isInBlockquote = false
 
-        func resetBlockquoteGroup() {
-            activeBlockquoteGroupID = nil
+        func enterBlockquote() {
+            guard !isInBlockquote else { return }
+            isInBlockquote = true
+            quoteStyle = blockStyle(quoteBlock(), spacingAfter: 2)
         }
 
-        func currentBlockquoteGroupID() -> Int {
-            if let activeBlockquoteGroupID {
-                return activeBlockquoteGroupID
-            }
-            let groupID = nextBlockquoteGroupID
-            nextBlockquoteGroupID += 1
-            activeBlockquoteGroupID = groupID
-            return groupID
-        }
-
-        func appendLineToOutputs(_ line: NSAttributedString, paragraphStyle: NSParagraphStyle) {
-            appendLine(line, to: output, paragraphStyle: paragraphStyle)
-            if let currentTextBlock {
-                appendLine(line, to: currentTextBlock, paragraphStyle: paragraphStyle)
-            }
-        }
-
-        func appendBlankToOutputs() {
-            appendBlankLine(to: output)
-            if let currentTextBlock {
-                appendBlankLine(to: currentTextBlock)
-            }
-        }
-
-        func appendCodeLineToOutputs(_ rawLine: String) {
-            let line = attributedString(
-                rawLine.isEmpty ? " " : rawLine,
-                font: codeFont,
-                color: NSColor.labelColor,
-                backgroundColor: NSColor.textBackgroundColor.withAlphaComponent(0.45)
-            )
-            appendLineToOutputs(line, paragraphStyle: codeParagraphStyle)
+        func appendCodeLine(_ rawLine: String) {
+            let line = attributedString(rawLine.isEmpty ? " " : rawLine, font: codeFont, color: NSColor.labelColor)
+            appendLine(line, to: output, paragraphStyle: codeStyle)
             styledFence?.text.append(line.string)
             styledFence?.text.append("\n")
         }
@@ -208,43 +121,7 @@ enum MarkdownPreviewRenderer {
             guard !Task.isCancelled else { return }
             // Scan the visible fence as a whole so comments and strings may span lines.
             SmartTextService.shared.enumerateSyntaxColors(in: fence.text, language: fence.language) { range, color in
-                output.addAttribute(.foregroundColor, value: color, range: NSRange(
-                    location: fence.documentStart + range.location, length: range.length
-                ))
-                if let blockStart = fence.blockStart, let currentTextBlock {
-                    currentTextBlock.addAttribute(.foregroundColor, value: color, range: NSRange(
-                        location: blockStart + range.location, length: range.length
-                    ))
-                }
-            }
-        }
-
-        func flushTextBlock() {
-            guard let currentTextBlock, currentTextBlock.length > 0 else { return }
-            trimBlockEdges(currentTextBlock)
-            guard currentTextBlock.length > 0 else {
-                currentTextBlock.setAttributedString(NSAttributedString(string: ""))
-                return
-            }
-            let snapshot = NSAttributedString(attributedString: currentTextBlock)
-            blocks.append(MarkdownPreviewBlock(id: nextBlockID, content: .text(snapshot)))
-            nextBlockID += 1
-            currentTextBlock.setAttributedString(NSAttributedString(string: ""))
-        }
-
-        func trimBlockEdges(_ attributedText: NSMutableAttributedString) {
-            let whitespace = CharacterSet.whitespacesAndNewlines
-
-            while attributedText.length > 0 {
-                let firstCharacter = (attributedText.string as NSString).substring(with: NSRange(location: 0, length: 1))
-                guard firstCharacter.rangeOfCharacter(from: whitespace.inverted) == nil else { break }
-                attributedText.deleteCharacters(in: NSRange(location: 0, length: 1))
-            }
-
-            while attributedText.length > 0 {
-                let lastCharacter = (attributedText.string as NSString).substring(with: NSRange(location: attributedText.length - 1, length: 1))
-                guard lastCharacter.rangeOfCharacter(from: whitespace.inverted) == nil else { break }
-                attributedText.deleteCharacters(in: NSRange(location: attributedText.length - 1, length: 1))
+                output.addAttribute(.foregroundColor, value: color, range: NSRange(location: fence.start + range.location, length: range.length))
             }
         }
 
@@ -254,43 +131,45 @@ enum MarkdownPreviewRenderer {
             let rawLine = lines[lineIndex]
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             if let fence = codeFence {
-                resetBlockquoteGroup()
+                isInBlockquote = false
                 if fence.closes(on: trimmed) {
                     finishCodeFence()
                     codeFence = nil
                 } else {
-                    appendCodeLineToOutputs(rawLine)
+                    appendCodeLine(rawLine)
                 }
                 lineIndex += 1
                 continue
             }
 
             if let fence = MarkdownCodeFence(opening: trimmed) {
-                resetBlockquoteGroup()
+                isInBlockquote = false
                 codeFence = fence
+                codeStyle = blockStyle(codeBlock())
                 if let language = fencedCodeLanguage(from: fence.info) {
-                    styledFence = (language, output.length, currentTextBlock?.length, "")
+                    styledFence = (language, output.length, "")
                 }
                 lineIndex += 1
                 continue
             }
 
             if trimmed.isEmpty {
-                resetBlockquoteGroup()
-                appendBlankToOutputs()
+                isInBlockquote = false
+                appendBlankLine(to: output)
                 lineIndex += 1
                 continue
             }
 
             if let displayMath = LaTeXPreviewRenderer.parseDisplayMathBlock(lines: lines, startIndex: lineIndex) {
-                resetBlockquoteGroup()
+                isInBlockquote = false
                 let line = LaTeXPreviewRenderer.renderDisplayMath(
                     displayMath.expression,
                     baseFont: baseFont,
                     color: NSColor.labelColor
                 )
-                appendLineToOutputs(
+                appendLine(
                     line,
+                    to: output,
                     paragraphStyle: paragraphStyle(
                         spacingBefore: 4,
                         spacingAfter: 6,
@@ -302,14 +181,15 @@ enum MarkdownPreviewRenderer {
             }
 
             if let standaloneMath = LaTeXPreviewRenderer.parseStandaloneMathLine(rawLine) {
-                resetBlockquoteGroup()
+                isInBlockquote = false
                 let line = LaTeXPreviewRenderer.renderDisplayMath(
                     standaloneMath,
                     baseFont: baseFont,
                     color: NSColor.labelColor
                 )
-                appendLineToOutputs(
+                appendLine(
                     line,
+                    to: output,
                     paragraphStyle: paragraphStyle(
                         spacingBefore: 4,
                         spacingAfter: 6,
@@ -320,125 +200,86 @@ enum MarkdownPreviewRenderer {
                 continue
             }
 
-            if shouldCollectBlocks,
+            if mayHaveTables,
                let table = parseTableBlock(lines: lines, startIndex: lineIndex) {
-                resetBlockquoteGroup()
-                flushTextBlock()
-                if includeTableFallback {
-                    output.append(renderTableFallback(table))
-                }
-                blocks.append(MarkdownPreviewBlock(id: nextBlockID, content: .table(table)))
-                nextBlockID += 1
+                isInBlockquote = false
+                output.append(renderTable(table, room: tableColumns))
                 lineIndex += table.sourceLineCount
                 continue
             }
 
-            if shouldCollectBlocks, MarkdownLine.isRule(trimmed) {
-                resetBlockquoteGroup()
-                flushTextBlock()
-                output.append(renderHorizontalRuleFallback())
-                blocks.append(MarkdownPreviewBlock(id: nextBlockID, content: .separator))
-                nextBlockID += 1
-                lineIndex += 1
-                continue
-            }
-
             if let heading = MarkdownLine.heading(trimmed) {
-                resetBlockquoteGroup()
+                isInBlockquote = false
                 let font = headingFont(level: heading.level)
                 let line = renderInline(
                     heading.text,
                     baseFont: font,
                     color: NSColor.labelColor
                 )
-                appendLineToOutputs(
+                appendLine(
                     line,
-                    paragraphStyle: paragraphStyle(spacingAfter: headingSpacing(level: heading.level))
+                    to: output,
+                    paragraphStyle: paragraphStyle(
+                        spacingBefore: output.length == 0 ? 0 : headingSpacing(level: heading.level),
+                        spacingAfter: headingSpacing(level: heading.level) / 2
+                    )
                 )
                 lineIndex += 1
                 continue
             }
 
             if MarkdownLine.isRule(trimmed) {
-                resetBlockquoteGroup()
-                let rule = NSAttributedString(
-                    string: String(repeating: "─", count: 180),
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-                        .foregroundColor: NSColor.separatorColor
-                    ]
-                )
-                appendLineToOutputs(
-                    rule,
-                    paragraphStyle: paragraphStyle(
-                        spacingBefore: 2,
-                        spacingAfter: 6,
-                        lineBreakMode: .byClipping
-                    )
-                )
+                isInBlockquote = false
+                output.append(renderRule())
                 lineIndex += 1
                 continue
             }
 
             if let quote = MarkdownLine.quote(rawLine)?.trimmingCharacters(in: .whitespaces) {
-                _ = currentBlockquoteGroupID()
+                enterBlockquote()
                 let line = renderInline(
                     quote,
-                    baseFont: italicFont(base: secondaryFont),
+                    baseFont: secondaryFont,
                     color: NSColor.secondaryLabelColor
                 )
-                appendLineToOutputs(
-                    line,
-                    paragraphStyle: paragraphStyle(spacingAfter: 2)
-                )
+                appendLine(line, to: output, paragraphStyle: quoteStyle)
                 lineIndex += 1
                 continue
             }
 
-            if activeBlockquoteGroupID != nil,
+            if isInBlockquote,
                isLazyBlockquoteContinuation(rawLine) {
                 let line = renderInline(
                     rawLine.trimmingCharacters(in: .whitespaces),
-                    baseFont: italicFont(base: secondaryFont),
+                    baseFont: secondaryFont,
                     color: NSColor.secondaryLabelColor
                 )
-                appendLineToOutputs(
-                    line,
-                    paragraphStyle: paragraphStyle(spacingAfter: 2)
-                )
+                appendLine(line, to: output, paragraphStyle: quoteStyle)
                 lineIndex += 1
                 continue
             }
 
-            resetBlockquoteGroup()
+            isInBlockquote = false
 
             if let item = MarkdownLine.item(rawLine) {
-                let indent = CGFloat(item.column) * 5
-                let line = renderInline(
-                    listPrefix(of: item) + item.text,
-                    baseFont: baseFont,
-                    color: NSColor.labelColor
-                )
-                appendLineToOutputs(
-                    line,
-                    paragraphStyle: paragraphStyle(
-                        spacingAfter: 1,
-                        headIndent: indent + 18,
-                        firstLineHeadIndent: indent
-                    )
-                )
+                let marker = listPrefix(of: item).trimmingCharacters(in: .whitespaces)
+                let line = NSMutableAttributedString(string: marker + "\t", attributes: [
+                    .font: item.number != nil ? listNumberFont : item.isChecked == nil ? bulletFont : baseFont,
+                    .foregroundColor: item.number == nil && item.isChecked == nil ? NSColor.secondaryLabelColor : NSColor.labelColor,
+                ])
+                line.append(renderInline(item.text, baseFont: baseFont, color: NSColor.labelColor))
+                appendLine(line, to: output, paragraphStyle: listStyle(for: item))
                 lineIndex += 1
                 continue
             }
 
             let line = renderInline(rawLine, baseFont: baseFont, color: NSColor.labelColor)
-            appendLineToOutputs(line, paragraphStyle: paragraphStyle(spacingAfter: 2))
+            appendLine(line, to: output, paragraphStyle: paragraphStyle(spacingAfter: 2))
             lineIndex += 1
         }
 
         finishCodeFence()
-        flushTextBlock()
-        return RenderedDocument(attributedContent: output, blocks: blocks)
+        return output
     }
 
     private nonisolated static func renderPlainTextDocument(_ text: String) -> String {
@@ -579,33 +420,96 @@ enum MarkdownPreviewRenderer {
         return isChecked ? "☑ " : "☐ "
     }
 
-    private nonisolated static func renderHorizontalRuleFallback() -> NSAttributedString {
-        let rule = NSAttributedString(
-            string: String(repeating: "─", count: 180),
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
-                .foregroundColor: NSColor.separatorColor
-            ]
-        )
-        let output = NSMutableAttributedString()
-        appendLine(
-            rule,
-            to: output,
-            paragraphStyle: paragraphStyle(
-                spacingBefore: 2,
-                spacingAfter: 6,
-                lineBreakMode: .byClipping
-            )
-        )
-        return output
+    /// A line as thin as a hair, as wide as the text.
+    private nonisolated static func renderRule() -> NSAttributedString {
+        let block = NSTextBlock()
+        block.setContentWidth(100, type: .percentageValueType)
+        block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
+        block.setBorderColor(hairline)
+        let style = NSMutableParagraphStyle()
+        style.textBlocks = [block]
+        style.maximumLineHeight = 6
+        style.paragraphSpacing = 8
+        return NSAttributedString(string: "\u{00A0}\n", attributes: [
+            .font: NSFont.systemFont(ofSize: 4), .foregroundColor: NSColor.clear, .paragraphStyle: style,
+        ])
     }
 
+    /// An empty line only sets paragraphs apart, and is lower than a line of text.
     private nonisolated static func appendBlankLine(to output: NSMutableAttributedString) {
         output.append(NSAttributedString(string: "\n", attributes: [
-            .font: baseFont,
+            .font: NSFont.systemFont(ofSize: 7),
             .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraphStyle()
+            .paragraphStyle: blankStyle
         ]))
+    }
+
+    nonisolated(unsafe) private static let blankStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = 8
+        style.maximumLineHeight = 8
+        return style
+    }()
+
+    // MARK: - Blocks
+
+    nonisolated static let hairline = dynamicGray(0.13, darkOpacity: 0.18)
+
+    nonisolated static func dynamicGray(_ lightOpacity: CGFloat, darkOpacity: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(darkOpacity) : NSColor.black.withAlphaComponent(lightOpacity)
+        }
+    }
+
+    /// The lines of one block share it, so its background and its line at the side are drawn once.
+    private nonisolated static func blockStyle(_ block: NSTextBlock, spacingAfter: CGFloat = 0) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        style.paragraphSpacing = spacingAfter
+        style.textBlocks = [block]
+        return style
+    }
+
+    private nonisolated static func codeBlock() -> NSTextBlock {
+        let block = RoundedTextBlock()
+        block.setContentWidth(100, type: .percentageValueType)
+        block.setWidth(10, type: .absoluteValueType, for: .padding)
+        block.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
+        block.setWidth(6, type: .absoluteValueType, for: .margin, edge: .maxY)
+        block.backgroundColor = dynamicGray(0.045, darkOpacity: 0.07)
+        return block
+    }
+
+    private nonisolated static func quoteBlock() -> NSTextBlock {
+        let block = NSTextBlock()
+        block.setContentWidth(100, type: .percentageValueType)
+        block.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
+        block.setBorderColor(dynamicGray(0.16, darkOpacity: 0.24), for: .minX)
+        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
+        block.setWidth(4, type: .absoluteValueType, for: .margin, edge: .maxY)
+        return block
+    }
+
+    // MARK: - Lists
+
+    nonisolated(unsafe) private static let bulletFont = NSFont.systemFont(ofSize: 13, weight: .black)
+    nonisolated(unsafe) private static let listNumberFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+
+    /// The text of an item begins at a tab stop, and every further line of it at the same place.
+    private nonisolated static func listStyle(for item: MarkdownLine.Item) -> NSParagraphStyle {
+        let indent = CGFloat(item.column) * 7
+        // Numbers of one and of two digits leave their text at the same place.
+        let digits = max(2, item.number.map { "\($0)".count } ?? 0)
+        let text = indent + (item.number == nil ? 16 : CGFloat(digits) * 8.2 + 8)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        style.paragraphSpacing = 3
+        style.firstLineHeadIndent = indent
+        style.headIndent = text
+        style.tabStops = [NSTextTab(textAlignment: .left, location: text)]
+        style.defaultTabInterval = 16
+        return style
     }
 
     private nonisolated static func appendLine(
@@ -636,7 +540,7 @@ enum MarkdownPreviewRenderer {
     ) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = lineBreakMode
-        style.lineSpacing = 1.5
+        style.lineSpacing = lineSpacing
         style.paragraphSpacingBefore = spacingBefore
         style.paragraphSpacing = spacingAfter
         style.headIndent = headIndent
@@ -661,10 +565,10 @@ enum MarkdownPreviewRenderer {
 
     private nonisolated static func headingSpacing(level: Int) -> CGFloat {
         switch level {
-        case 1: return 8
-        case 2: return 6
-        case 3: return 4
-        default: return 3
+        case 1: return 10
+        case 2: return 9
+        case 3: return 7
+        default: return 5
         }
     }
 
@@ -686,5 +590,17 @@ enum MarkdownPreviewRenderer {
 
     nonisolated static func italicFont(base: NSFont) -> NSFont {
         NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+    }
+}
+
+/// A block whose background has round corners.
+nonisolated final class RoundedTextBlock: NSTextBlock {
+    override func drawBackground(withFrame frameRect: NSRect, in controlView: NSView?, characterRange: NSRange, layoutManager: NSLayoutManager) {
+        guard let backgroundColor else { return }
+        var box = frameRect
+        box.origin.y += width(for: .margin, edge: .minY)
+        box.size.height -= width(for: .margin, edge: .minY) + width(for: .margin, edge: .maxY)
+        backgroundColor.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
     }
 }

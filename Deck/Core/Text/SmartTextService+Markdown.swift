@@ -37,6 +37,9 @@ extension SmartTextService {
             return true
         }
 
+        // Without any sign of Markdown the language, which takes longer to find, does not matter.
+        guard signals.isMarkdown else { return false }
+
         // Exclude code only after Markdown has had a chance to prove itself structurally.
         // A weak Shell/TypeScript hit should not veto a real Markdown document.
         let language = knownCodeLanguage ?? detectCodeLanguage(in: trimmed)
@@ -44,7 +47,7 @@ extension SmartTextService {
             return false
         }
 
-        return signals.isMarkdown
+        return true
     }
 
     nonisolated func detectMarkdownSignals(in text: String) -> MarkdownSignals {

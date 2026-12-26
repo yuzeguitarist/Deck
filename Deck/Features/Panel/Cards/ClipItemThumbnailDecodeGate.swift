@@ -7,7 +7,8 @@ import os
 /// deterministic synchronous cancellation (verified against `ImagePipelineLifecycle.tla`).
 ///
 /// Key invariants:
-/// - `DecodeLimit = 1` for cold full-res decodes eliminates simultaneous 4K/5K PNG decode spikes.
+/// - `DecodeLimit = 2` keeps the peak of simultaneous 4K/5K PNG decodes low and still fills a screen of
+///   cards while the panel slides in (`ImagePipelineLifecycle-limit2-safe.cfg`).
 /// - `beginFastScroll()` synchronously cancels non-bypass waiters, while `bypassFastScroll`
 ///   waiters (such as explicit preview opens) remain eligible for immediate wakeup in `release()`.
 /// - `endFastScroll()` defensively wakes up to `available` queued waiters if the panel is open.
@@ -41,7 +42,7 @@ nonisolated final class ClipItemThumbnailDecodeGate: @unchecked Sendable {
     }
 
     private let lock = OSAllocatedUnfairLock(
-        initialState: GateState(limit: 1, available: 1)
+        initialState: GateState(limit: 2, available: 2)
     )
 
     private init() {}

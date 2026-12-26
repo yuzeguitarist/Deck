@@ -256,16 +256,15 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
                 problem(path, "must call NSApp.yieldActivation(to:) or activateTargetApplication before activating target app")
 
     # Guard 6: Panel context menus must guard outside-click / resign-key dismiss via overlay menu tracking.
-    for menu_file in ("ClipItemNativeContextMenu.swift", "DeckContextMenu.swift"):
-        entry = by_name.get(menu_file)
-        if entry is None:
-            problem(APP, f"missing {menu_file} for context menu overlay guard")
-            continue
+    entry = by_name.get("PanelMenu.swift")
+    if entry is None:
+        problem(APP, "missing PanelMenu.swift for context menu overlay guard")
+    else:
         path, text = entry
         code_text = code_only(text)
-        for hook in ("menuWillOpen", "menuDidClose", "beginContextMenuOverlay", "endContextMenuOverlay"):
+        for hook in ("beginContextMenuOverlay", "endContextMenuOverlay"):
             if hook not in code_text:
-                problem(path, f"must implement {hook} so context menu clicks cannot prematurely dismiss the panel")
+                problem(path, f"must call {hook} so context menu clicks cannot prematurely dismiss the panel")
 
     # Guard 7: UserDefault / DeckUserDefaults (+ extensions), Orbit/PasteQueue observers, and @AppStorage(PrefKey.*) must route through DeckUserDefaults.storage.
     for pref_file in ("UserDefault.swift", "DeckUserDefaults.swift", "PasteQueueService.swift", "OrbitCLIBridgeService.swift"):

@@ -26,6 +26,8 @@ enum PanelPicture {
             var age: Int64
             var text: String?
             var files: [String]?
+            /// A PNG file whose picture was copied, as from a browser.
+            var image: String?
         }
 
         var backdrop: String
@@ -36,6 +38,13 @@ enum PanelPicture {
         /// as on a screen of the picture's size.
         var cards: Int?
         var search: String?
+        /// Puts the insertion point behind this many characters of the search.
+        var caret: Int?
+        /// Writes into the search field: "/date:" chooses that rule from the list, "<moveLeft:>" does what the
+        /// key for that command does, "@90" clicks 90 points behind the start of the field, "@@90" twice,
+        /// "~ni" is an input method that has not decided yet, "^ni" is pasted, and anything else is typed. Text and selection after each step are printed.
+        /// The picture is taken right after it, while the insertion point is on.
+        var typing: [String]?
         /// The number of clips to queue, from the first.
         var queued: Int?
         /// Cards to click one after another, counted from the first card of the history, each once.
@@ -44,6 +53,16 @@ enum PanelPicture {
         /// `film`, in seconds after the key, one file each: the output's name with the milliseconds added.
         var delete: Int?
         var film: [Double]?
+        /// "newTag" opens the field of a new tag, "image" or "text" chooses that tag, "menu" opens the menu of
+        /// `card`, "submenu" also the first submenu in it, "preview" the preview of `card`, and "flip" goes
+        /// quickly through the previews of all pictures. The pictures
+        /// are then taken at the moments in `film`, in seconds after it.
+        var action: String?
+        var card: Int?
+        /// Films the window from half a second before the action until this many seconds after it began, instead
+        /// of the moments in `film`. Menus and previews have windows of their own and are not in it; "flip"
+        /// films the preview instead. The names of the frames have their milliseconds, counted from the first.
+        var burst: Double?
         var clips: [Clip]
         /// Shows the chat window with this conversation instead of the panel.
         var chat: [ChatPicture.Turn]?
@@ -60,6 +79,10 @@ enum PanelPicture {
         @objc(hasKeyAppearance) var stageHasKeyAppearance: Bool { true }
         @objc(hasMainAppearance) var stageHasMainAppearance: Bool { true }
         @objc(_hasActiveAppearance) var stageHasActiveAppearance: Bool { true }
+        private lazy var panelFieldEditor = PanelFieldEditor.makePanelEditor()
+        override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+            PanelFieldEditor.serves(object) ? panelFieldEditor : super.fieldEditor(createFlag, for: object)
+        }
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     }
 
@@ -113,9 +136,71 @@ enum PanelPicture {
             viewModel.focusArea = .search
             viewModel.query = search
             viewModel.onSearchChanged()
-            guard await MemOptBenchmark.wait(5, { !viewModel.hasPendingSearch }), !store.items.isEmpty else {
+            guard await MemOptBenchmark.wait(5, { !viewModel.hasPendingSearch }), (!store.items.isEmpty || scene.search?.contains("\u{2063}") == true) else {
                 throw Failure(description: "no results for \(search)")
             }
+        }
+        if let typing = scene.typing {
+            let viewModel = DeckViewModel.shared
+            viewModel.focusArea = .search
+            try await Task.sleep(for: .milliseconds(700))
+            for text in typing {
+                guard let editor = searchField(in: window.contentView)?.currentEditor() as? NSTextView else {
+                    throw Failure(description: "the search field does not have the keyboard")
+                }
+                if text.hasPrefix("/"), let kind = SearchRuleKind.allCases.first(where: { $0.tokenText == text.dropFirst() }) {
+                    viewModel.presentRulePicker(insertionIndex: editor.selectedRange().location)
+                    viewModel.activateRule(kind)
+                } else if text.hasPrefix("~") {
+                    let letters = String(text.dropFirst())
+                    let marked = NSAttributedString(string: letters, attributes: [
+                        .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor, .markedClauseSegment: 0,
+                    ])
+                    editor.setMarkedText(marked, selectedRange: NSRange(location: marked.length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+                } else if text.hasPrefix("^") {
+                    let pasteboard = NSPasteboard.withUniqueName()
+                    pasteboard.clearContents()
+                    pasteboard.setString(String(text.dropFirst()), forType: .string)
+                    _ = editor.readSelection(from: pasteboard)
+                    pasteboard.releaseGlobally()
+                } else if text.hasPrefix("@"), let x = Double(text.drop { $0 == "@" }) {
+                    let place = editor.convert(NSPoint(x: x, y: editor.bounds.midY), to: nil)
+                    for count in 1...(text.hasPrefix("@@") ? 2 : 1) {
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            if let event = NSEvent.mouseEvent(
+                                with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1
+                            ) { NSApp.postEvent(event, atStart: false) }
+                        }
+                    }
+                } else if text.hasPrefix("<") {
+                    editor.doCommand(by: NSSelectorFromString(String(text.dropFirst().dropLast())))
+                } else {
+                    editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+                }
+                try await Task.sleep(for: .milliseconds(350))
+                let place = editor.selectedRange()
+                let written = editor.string.replacingOccurrences(of: String(SearchRuleToken.marker), with: "*")
+                print("SEARCH_FIELD \(text) -> [\(written)] \(place.location)+\(place.length) query [\(viewModel.query == editor.string ? "same" : viewModel.query)]")
+            }
+            if let caret = scene.caret, let editor = searchField(in: window.contentView)?.currentEditor() as? NSTextView {
+                editor.setSelectedRange(NSRange(location: caret, length: 0))
+            }
+            // The insertion point is off half of the time.
+            for part in 0..<4 {
+                let name = String(format: "%@-%d.png", (output as NSString).deletingPathExtension, part)
+                try await capture(window, to: URL(fileURLWithPath: name))
+                try await Task.sleep(for: .milliseconds(180))
+            }
+            window.orderOut(nil)
+            return
+        }
+        if let caret = scene.caret {
+            guard let field = searchField(in: window.contentView), window.makeFirstResponder(field), let editor = field.currentEditor() else {
+                throw Failure(description: "the search field does not take the keyboard")
+            }
+            editor.selectedRange = NSRange(location: caret, length: 0)
+            editor.scrollRangeToVisible(editor.selectedRange)
         }
         if let queued = scene.queued {
             let queue = PasteQueueService.shared
@@ -146,10 +231,88 @@ enum PanelPicture {
                 let name = String(format: "%@-%04d.png", (output as NSString).deletingPathExtension, Int(moment * 1000))
                 try await capture(window, to: URL(fileURLWithPath: name))
             }
+        } else if let action = scene.action {
+            var filmed = window
+            let pictures = store.items.filter { $0.itemType == .image }
+            if action == "flip" {
+                PreviewWindowController.shared.show(item: pictures[0], relativeTo: window)
+                PreviewWindowController.shared.syncAppearance(window.appearance)
+                filmed = NSApp.windows.first { $0.isVisible && $0 is ClearGlassPanel } ?? window
+            }
+            let film = scene.burst == nil ? nil : try await startFilm(of: filmed)
+            let viewModel = DeckViewModel.shared
+            switch action {
+            case "newTag": viewModel.startCreatingTag()
+            case "saveTag":
+                viewModel.startCreatingTag()
+                try await Task.sleep(for: .milliseconds(700))
+                viewModel.commitNewTag()
+            case "tagMenu":
+                viewModel.addTag(name: "Work", color: DeckTag.colorPalette[3])
+                try await Task.sleep(for: .milliseconds(500))
+                let chip = TagChipView(tag: viewModel.tags[viewModel.tags.count - 1], isSelected: false, scrollEdges: .clear)
+                PanelMenu.shared.open(chip.menuEntries(), at: NSPoint(x: 440, y: 280), in: window)
+            case "text", "image": viewModel.tags.first { $0.id == (action == "text" ? 2 : 3) }.map(viewModel.selectTag)
+            case "menu", "submenu":
+                PanelMenu.shared.open(
+                    ClipItemMenu.entries(for: .init(
+                        item: store.items[scene.card ?? 0], isMultiSelected: false, onStartTitleEditing: {}, onTogglePreview: {}, onDelete: {}
+                    )),
+                    at: NSPoint(x: 340 + CGFloat(scene.card ?? 0) * 230, y: 150), in: window
+                )
+                if action == "submenu", let menu = AIChatMenu.last?.levels.first?.model {
+                    try await Task.sleep(for: .milliseconds(200))
+                    menu.entries.firstIndex { $0.submenu != nil }.map(menu.choose)
+                }
+            case "flip":
+                // Faster than the keyboard repeats.
+                for index in 0..<12 {
+                    PreviewWindowController.shared.show(item: pictures[index % pictures.count], relativeTo: window)
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+            case "preview":
+                PreviewWindowController.shared.show(item: store.items[scene.card ?? 0], relativeTo: window)
+                PreviewWindowController.shared.syncAppearance(window.appearance)
+            default: throw Failure(description: "no action named \(action)")
+            }
+            let start = ContinuousClock.now
+            if let film, let burst = scene.burst {
+                try await Task.sleep(for: .seconds(burst))
+                try await film.stream.stopCapture()
+                let frames = film.frames.queue.sync { film.frames.images }
+                for (time, image) in frames {
+                    let name = String(format: "%@-%04d.png", (output as NSString).deletingPathExtension, Int((time - (frames.first?.0 ?? 0)) * 1000))
+                    try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: name))
+                }
+            }
+            for moment in scene.burst == nil ? scene.film ?? [1] : [] {
+                try await Task.sleep(until: start + .milliseconds(Int(moment * 1000)), clock: .continuous)
+                let name = String(format: "%@-%04d.png", (output as NSString).deletingPathExtension, Int(moment * 1000))
+                try await capture(window, to: URL(fileURLWithPath: name))
+            }
         } else {
             try await capture(window, to: URL(fileURLWithPath: output))
         }
         window.orderOut(nil)
+    }
+
+    private static func startFilm(of window: NSWindow) async throws -> (stream: SCStream, frames: AIChatWindowCheck.Frames) {
+        guard let shared = try await SCShareableContent.currentProcess.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw Failure(description: "the window server does not list the picture's window")
+        }
+        let configuration = SCStreamConfiguration()
+        configuration.width = Int(window.frame.width)
+        configuration.height = Int(window.frame.height)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.queueDepth = 8
+        configuration.showsCursor = false
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: shared), configuration: configuration, delegate: nil)
+        let frames = AIChatWindowCheck.Frames()
+        try stream.addStreamOutput(frames, type: .screen, sampleHandlerQueue: frames.queue)
+        try await stream.startCapture()
+        try await Task.sleep(for: .milliseconds(500))
+        return (stream, frames)
     }
 
     /// Presses the Delete key in the panel, as the keyboard would.
@@ -200,6 +363,10 @@ enum PanelPicture {
         try await Task.sleep(for: .seconds(1))
     }
 
+    private static func searchField(in view: NSView?) -> NoSelectTextField? {
+        view.flatMap { ($0 as? NoSelectTextField) ?? $0.subviews.lazy.compactMap { searchField(in: $0) }.first }
+    }
+
     /// The scroll view of the horizontal history, in the stack or the strip: the one that bounces sideways only.
     private static func historyScrollView(in view: NSView?) -> NSScrollView? {
         guard let view else { return nil }
@@ -218,11 +385,13 @@ enum PanelPicture {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clip.app) else {
             throw Failure(description: "app missing: \(clip.app)")
         }
-        let type = clip.files == nil ? PasteboardType.string.rawValue : PasteboardType.fileURL.rawValue
+        let type = clip.image != nil ? PasteboardType.png.rawValue
+            : clip.files == nil ? PasteboardType.string.rawValue : PasteboardType.fileURL.rawValue
+        let picture = try clip.image.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
         let snapshot = ClipboardItem.PasteboardSnapshot(
             items: [.init(
                 types: [type],
-                dataByType: clip.text.map { [type: Data($0.utf8)] } ?? [:],
+                dataByType: (picture ?? clip.text.map { Data($0.utf8) }).map { [type: $0] } ?? [:],
                 stringByType: clip.text.map { [type: $0] } ?? [:]
             )],
             fileURLPaths: clip.files ?? [],
@@ -260,6 +429,10 @@ enum PanelPicture {
     }
 
     private static func panelFrame(_ scene: Scene) -> NSRect {
+        if DeckViewModel.shared.layoutMode == .vertical {
+            let inset = Const.verticalWindowInset
+            return NSRect(x: inset, y: inset, width: Const.verticalWindowWidth, height: scene.height - inset * 2)
+        }
         let height = DeckViewModel.shared.horizontalPanelHeight
         guard let cards = scene.cards else {
             let inset = Const.verticalWindowInset
@@ -271,11 +444,30 @@ enum PanelPicture {
 
     /// The app may capture its own windows without the screen recording permission.
     private static func capture(_ window: NSWindow, to url: URL) async throws {
-        let windows = try await SCShareableContent.currentProcess.windows
-        guard let shared = windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+        let content = try await SCShareableContent.currentProcess
+        guard let shared = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
             throw Failure(description: "the window server does not list the picture's window")
         }
         let configuration = SCStreamConfiguration()
+        // Menus and previews are windows of their own.
+        let others = NSApp.windows.filter { $0 !== window && $0.isVisible && $0.frame.width > 40 }
+        if !others.isEmpty, let screen = window.screen, let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+           let display = content.displays.first(where: { $0.displayID == number }) {
+            let area = others.reduce(window.frame) { $0.union($1.frame) }.intersection(screen.frame)
+            let numbers = Set((others + [window]).map { CGWindowID($0.windowNumber) })
+            configuration.sourceRect = CGRect(x: area.minX - screen.frame.minX, y: screen.frame.maxY - area.maxY, width: area.width, height: area.height)
+            configuration.width = Int(area.width * window.backingScaleFactor)
+            configuration.height = Int(area.height * window.backingScaleFactor)
+            configuration.colorSpaceName = CGColorSpace.sRGB
+            configuration.captureResolution = .best
+            configuration.showsCursor = false
+            let filter = SCContentFilter(display: display, including: content.windows.filter { numbers.contains($0.windowID) })
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                throw Failure(description: "png encoding failed")
+            }
+            return try data.write(to: url)
+        }
         configuration.width = Int(window.frame.width * window.backingScaleFactor)
         configuration.height = Int(window.frame.height * window.backingScaleFactor)
         configuration.colorSpaceName = CGColorSpace.sRGB

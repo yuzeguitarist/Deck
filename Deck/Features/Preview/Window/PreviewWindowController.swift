@@ -96,6 +96,9 @@ final class PreviewWindowController {
     }
 
     private func resolvedWindowLevel() -> NSWindow.Level {
+        #if DEBUG
+        if MainWindowController.isStaged || MemOptIsolation.isActive { return NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1) }
+        #endif
         guard DeckUserDefaults.keepPanelAboveOtherApps else { return DeckViewModel.shared.isPanelPinned ? .floating : .normal }
         return isClipItemDragLevelRelaxed ? .statusBar : .popUpMenu
     }
@@ -129,7 +132,7 @@ final class PreviewWindowController {
     }
 
     private func createWindow(height: PreviewWindowHeight) {
-        let window = NSPanel(
+        let window = ClearGlassPanel(
             contentRect: NSRect(x: 0, y: 0, width: height.windowWidth, height: height.windowHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,

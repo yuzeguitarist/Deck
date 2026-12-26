@@ -243,34 +243,3 @@ final class SettingsWindowController: NSWindowController {
         showWindow()
     }
 }
-
-/// The settings window's field editor. A custom insertion point color thins the system's
-/// insertion point to a hairline, so this one draws its own, as wide as the usual one.
-final class SettingsFieldEditor: NSTextView {
-    private static let caretWidth: CGFloat = 2
-
-    static func make() -> SettingsFieldEditor {
-        let editor = SettingsFieldEditor(usingTextLayoutManager: false)
-        editor.isFieldEditor = true
-        editor.insertionPointColor = .labelColor
-        return editor
-    }
-
-    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        var caret = rect
-        caret.size.width = Self.caretWidth
-        if flag {
-            color.set()
-            NSBezierPath(roundedRect: caret, xRadius: Self.caretWidth / 2, yRadius: Self.caretWidth / 2).fill()
-        } else {
-            setNeedsDisplay(caret, avoidAdditionalLayout: true)
-        }
-    }
-
-    // Every redraw reaches the right edge of the wider insertion point, so none is left behind.
-    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
-        var widened = rect
-        widened.size.width += Self.caretWidth
-        super.setNeedsDisplay(widened, avoidAdditionalLayout: flag)
-    }
-}

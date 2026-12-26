@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Opens a menu like those of the settings window in a window of its own: the bar is too small to
 /// hold one. An entry can open another menu beside it as soon as the pointer rests on it. The chat
-/// window keeps the keyboard and hands the keys on.
+/// window keeps the keyboard and hands the keys on. The clipboard panel opens one at the pointer.
 @Observable
 final class AIChatMenu {
     private(set) var isOpen = false
@@ -22,9 +22,15 @@ final class AIChatMenu {
     /// Whether the keys go to the submenu.
     @ObservationIgnored private var isInSubmenu = false
     @ObservationIgnored private var waiting: Task<Void, Never>?
-    /// Where the pointer was when it last came to an entry.
-    @ObservationIgnored private var lastPointer = CGPoint.zero
+    @ObservationIgnored private var aim = SubmenuAim()
+    /// Follows the pointer while a submenu is open.
+    @ObservationIgnored private var following: Task<Void, Never>?
+    /// The entry under a pointer that is on its way to the submenu.
+    @ObservationIgnored private var crossed: Int?
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    @ObservationIgnored var onClose: () -> Void = {}
+    /// Whether the menu is at the pointer instead of at a button.
+    @ObservationIgnored private var isAtPointer = false
     #if DEBUG
     /// The menu that was opened last, for the chat window check.
     static weak var last: AIChatMenu?
@@ -33,6 +39,8 @@ final class AIChatMenu {
     private static let gap: CGFloat = 8
     private static let submenuGap: CGFloat = 4
     private static let widthLimit: CGFloat = 400
+    /// A pointer that stops on another entry on its way means that entry.
+    private static let restBeforeSwitch: TimeInterval = 0.2
 
     func toggle(_ entries: [SettingsMenuEntry], isTrailing: Bool = false) {
         guard !isOpen else {
@@ -69,12 +77,41 @@ final class AIChatMenu {
         #endif
     }
 
+    /// Opens a menu at `point` on the screen, below it or, without room for that, above it. A press beside
+    /// the menu only closes it, and `handle` has to be given the keys.
+    func open(_ entries: [SettingsMenuEntry], at point: CGPoint, in parent: NSWindow) {
+        guard !isOpen, let bounds = bounds(around: parent) else { return }
+        isAtPointer = true
+        let model = SettingsMenuModel(entries: entries, searchable: false, rowHeight: SettingsMenuMetrics.compactRowHeight)
+        model.highlighted = nil
+        let natural = SettingsMenuMetrics.size(for: model, minimumWidth: 188)
+        let below = point.y - bounds.minY
+        let above = bounds.maxY - point.y
+        isAbove = below < natural.height && above > below
+        let size = size(for: natural, height: bounds.height, maximum: bounds.height)
+        let isLeft = point.x + size.width > bounds.maxX
+        let frame = CGRect(
+            x: max(bounds.minX, isLeft ? point.x - size.width : point.x),
+            y: max(bounds.minY, min(isAbove ? point.y : point.y - size.height, bounds.maxY - size.height)),
+            width: size.width, height: size.height
+        )
+        model.onPointer = { [weak self] in self?.pointerEntered($0) }
+        model.onSubmenu = { [weak self] in self?.openSubmenu($0, takesKeys: true) }
+        let corner: UnitPoint = isAbove ? (isLeft ? .bottomTrailing : .bottomLeading) : (isLeft ? .topTrailing : .topLeading)
+        show(model, at: frame, of: natural, from: corner, in: parent)
+        isOpen = true
+        observe(parent)
+        #if DEBUG
+        Self.last = self
+        #endif
+    }
+
     private func bounds(around parent: NSWindow) -> CGRect? {
         (parent.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: SettingsMenuMetrics.margin, dy: SettingsMenuMetrics.margin)
     }
 
-    private func size(for natural: CGSize, height limit: CGFloat) -> CGSize {
-        let height = min(natural.height, SettingsMenuMetrics.maximumHeight, limit)
+    private func size(for natural: CGSize, height limit: CGFloat, maximum: CGFloat = SettingsMenuMetrics.maximumHeight) -> CGSize {
+        let height = min(natural.height, maximum, limit)
         return CGSize(width: min(Self.widthLimit, natural.width + (height < natural.height ? SettingsMenuMetrics.scrollGutter : 0)), height: height)
     }
 
@@ -89,20 +126,56 @@ final class AIChatMenu {
     /// Entries the pointer only crosses on its way to the open submenu are left alone.
     private func pointerEntered(_ index: Int) {
         guard let menu = levels.first else { return }
-        let (from, to) = (lastPointer, pointer())
-        lastPointer = to
         waiting?.cancel()
-        guard index != menu.model?.highlighted || isInSubmenu else { return }
-        let submenu = levels.dropFirst().first
-        let isOnItsWay = submenu.map { Self.leads(from: from, to: to, into: $0.frame) } ?? false
-        guard isOnItsWay else {
-            settle(on: index)
+        crossed = nil
+        guard levels.count > 1 else {
+            if index != menu.model?.highlighted { settle(on: index) }
             return
         }
-        waiting = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, let self, let submenu, !submenu.frame.contains(self.pointer()) else { return }
-            self.settle(on: index)
+        aim.move(to: pointer(), at: ProcessInfo.processInfo.systemUptime)
+        if index == menu.model?.highlighted {
+            // Back from the submenu to the entry that it belongs to.
+            isInSubmenu = false
+            levels[1].model?.highlighted = nil
+        } else if aim.course(to: levels[1].frame) == .toSubmenu {
+            crossed = index
+        } else {
+            settle(on: index)
+        }
+    }
+
+    /// Looks at the way of the pointer as long as the submenu is open, and gives up the submenu as soon as
+    /// a pointer that crosses other entries turns away from it or stops.
+    private func followPointer() {
+        following?.cancel()
+        aim.forget()
+        crossed = nil
+        following = Task { [weak self] in
+            var stillSince: TimeInterval?
+            while !Task.isCancelled {
+                guard let self, self.levels.count > 1 else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                self.aim.move(to: self.pointer(), at: now)
+                if let crossed = self.crossed {
+                    switch self.aim.course(to: self.levels[1].frame) {
+                    case .toSubmenu:
+                        stillSince = nil
+                    case .elsewhere:
+                        self.settle(on: crossed)
+                        return
+                    case .still:
+                        let since = stillSince ?? now
+                        stillSince = since
+                        if now - since > Self.restBeforeSwitch {
+                            self.settle(on: crossed)
+                            return
+                        }
+                    }
+                } else {
+                    stillSince = nil
+                }
+                try? await Task.sleep(for: .milliseconds(12))
+            }
         }
     }
 
@@ -118,15 +191,6 @@ final class AIChatMenu {
         }
     }
 
-    /// Whether going on from `to` as from `from` ends in `frame`.
-    static func leads(from: CGPoint, to: CGPoint, into frame: CGRect) -> Bool {
-        let edge = frame.midX > to.x ? frame.minX : frame.maxX
-        let (step, distance) = (to.x - from.x, edge - to.x)
-        guard step * distance > 0 else { return false }
-        let end = to.y + (to.y - from.y) / step * distance
-        return end > frame.minY - 30 && end < frame.maxY + 30
-    }
-
     private func openSubmenu(_ index: Int, takesKeys: Bool) {
         waiting?.cancel()
         guard let menu = levels.first, let model = menu.model, let submenu = model.entries[index].submenu, let parent = menu.window.parent,
@@ -140,10 +204,14 @@ final class AIChatMenu {
         let row = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         switch submenu {
         case .entries(let make):
-            let submodel = SettingsMenuModel(entries: make())
+            let submodel = SettingsMenuModel(
+                entries: make(), searchable: isAtPointer ? false : nil,
+                rowHeight: isAtPointer ? SettingsMenuMetrics.compactRowHeight : SettingsMenuMetrics.rowHeight
+            )
             submodel.highlighted = nil
             submodel.onPointer = { [weak self, weak submodel] in
                 self?.waiting?.cancel()
+                self?.crossed = nil
                 self?.isInSubmenu = true
                 submodel?.highlighted = $0
             }
@@ -158,6 +226,7 @@ final class AIChatMenu {
             let content = card.frame(width: size.width, height: size.height).modifier(SettingsMenuSurface())
             levels.append(AIChatMenuLevel(content, model: nil, frame: frame, from: frame.minX > menu.frame.minX ? .leading : .trailing, in: parent))
         }
+        followPointer()
     }
 
     /// Beside the menu, on the side with room for it, and with its first line beside the entry. It ends
@@ -166,7 +235,7 @@ final class AIChatMenu {
         let right = menu.maxX + Self.submenuGap
         let x = right + size.width <= bounds.maxX ? right : menu.minX - Self.submenuGap - size.width
         var y = row.maxY + SettingsMenuMetrics.padding - size.height
-        if isAbove { y = max(y, menu.minY) }
+        if isAbove, !isAtPointer { y = max(y, menu.minY) }
         return CGRect(x: max(bounds.minX, x), y: max(bounds.minY, min(y, bounds.maxY - size.height)), width: size.width, height: size.height)
     }
 
@@ -180,6 +249,8 @@ final class AIChatMenu {
 
     private func closeSubmenu() {
         waiting?.cancel()
+        following?.cancel()
+        crossed = nil
         isInSubmenu = false
         while levels.count > 1 { levels.removeLast().close() }
     }
@@ -189,6 +260,8 @@ final class AIChatMenu {
     func close() {
         guard isOpen else { return }
         waiting?.cancel()
+        following?.cancel()
+        crossed = nil
         isInSubmenu = false
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
@@ -197,24 +270,43 @@ final class AIChatMenu {
         levels.forEach { $0.close() }
         levels = []
         isOpen = false
+        isAtPointer = false
+        onClose()
     }
 
     private func observe(_ parent: NSWindow) {
         let presses = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             guard let self, !self.levels.contains(where: { $0.frame.contains(self.pointer()) }) else { return event }
+            // Fingers that leave the trackpad after a click with two of them also end a scroll that never moved.
+            if event.type == .scrollWheel, event.scrollingDeltaX == 0, event.scrollingDeltaY == 0 { return event }
             if event.type != .scrollWheel { self.closedByPress = ProcessInfo.processInfo.systemUptime }
+            let isSwallowed = self.isAtPointer && event.type == .leftMouseDown
             self.close()
-            return event
+            return isSwallowed ? nil : event
         }
-        let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        let keys = isAtPointer ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             event.window === parent && self?.handle(event) == true ? nil : event
         }
-        monitors = [presses, keys].compactMap { $0 }
+        // A panel that never had the keyboard does not notice when the person goes on in another app.
+        let elsewhere = !isAtPointer ? nil : NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            self?.close()
+        }
+        monitors = [presses, keys, elsewhere].compactMap { $0 }
         for name in [NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.willCloseNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.close() }
             })
         }
+    }
+
+    /// The entry that Return chooses.
+    var highlightedTitle: String? {
+        let model = isInSubmenu && levels.count > 1 ? levels[1].model : levels.first?.model
+        return model.flatMap { model in model.highlighted.map { model.entries[$0].title } }
+    }
+
+    func highlightFirst() {
+        levels.first?.model?.move(1)
     }
 
     func handle(_ event: NSEvent) -> Bool {

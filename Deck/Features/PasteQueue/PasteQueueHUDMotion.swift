@@ -40,8 +40,6 @@ nonisolated enum PasteQueueHUDMotion {
     static let pillToggle = Animation.snappy(duration: 0.16, extraBounce: 0)
     static let pressDown = Animation.easeOut(duration: 0.06)
 
-    static let arrivalSweepAttack = Animation.timingCurve(0.0, 0.0, 0.2, 1.0, duration: 0.07)
-    static let arrivalSweepDecay = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.28)
     static let coalescePulseIn = Animation.easeOut(duration: 0.075)
     static let coalescePulseOut = Animation.easeOut(duration: 0.125)
 

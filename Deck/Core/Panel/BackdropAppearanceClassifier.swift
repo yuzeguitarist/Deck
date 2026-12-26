@@ -20,6 +20,11 @@ nonisolated enum BackdropAppearanceClassifier {
         case dark = 2
     }
 
+    /// Whether a background asks for one of the two looks, and not just for the one that is shown.
+    static func isClear(_ luma: Double) -> Bool {
+        luma < darkThreshold || luma > lightThreshold
+    }
+
     static func resolveDark(
         mode: Mode,
         currentDark: Bool?,
@@ -45,5 +50,31 @@ nonisolated enum BackdropAppearanceClassifier {
                 return clamped < darkThreshold
             }
         }
+    }
+}
+
+/// What the panel has seen behind it in one place, to choose its first look before the system tells how
+/// light the background is. That takes up to a quarter of a second, and a wrong first look flashes.
+nonisolated struct BackdropEvidence: Equatable, Sendable {
+    /// How often it was dark, less how often it was light, lately.
+    private(set) var balance: Int
+
+    static let limit = 3
+    /// One dark page in a browser must not turn the panel dark over the next light one.
+    static let needed = 2
+
+    init(balance: Int = 0) {
+        self.balance = min(max(balance, -Self.limit), Self.limit)
+    }
+
+    mutating func note(isDark: Bool) {
+        // A surprise weighs more than a confirmation, so a place that has changed is trusted no longer.
+        let isSurprise = isDark ? balance < 0 : balance > 0
+        self = BackdropEvidence(balance: isSurprise ? 0 : balance + (isDark ? 1 : -1))
+    }
+
+    /// Nil where the look of the system is the better guess.
+    var isDark: Bool? {
+        abs(balance) >= Self.needed ? balance > 0 : nil
     }
 }

@@ -97,7 +97,7 @@ final class CardTextSurfacePool {
     private var dateCacheMinuteBucket: Int64 = -1
     private var dateCache: [Int64: String] = [:]
 
-    // Active scroll timestamp (pauses decorative ASCIIArtBarView during scroll with zero timer cost).
+    // Active scroll timestamp (pauses decorative AmbientWaveView during scroll with zero timer cost).
     private var lastScrollActivityTime: CFTimeInterval = 0
 
     // Coalesced pre-commit deferred render queue.

@@ -5,6 +5,11 @@ import AppKit
 final class DeckPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    private lazy var panelFieldEditor = PanelFieldEditor.makePanelEditor()
+
+    override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
+        PanelFieldEditor.serves(object) ? panelFieldEditor : super.fieldEditor(createFlag, for: object)
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

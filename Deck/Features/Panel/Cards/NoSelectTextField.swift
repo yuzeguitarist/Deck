@@ -10,6 +10,111 @@ class NoSelectTextField: NSTextField {
     var onClearAllText: (() -> Void)?
     var isRuleHintVisible: Bool = false
 
+    /// Whether search rules in the text are drawn as pills.
+    var showsRules: Bool { true }
+    /// Shown in an empty search field. The system's own placeholder is drawn by the field editor, at another
+    /// height than the text.
+    var searchPlaceholder = "" {
+        didSet {
+            setAccessibilityPlaceholderValue(searchPlaceholder)
+            needsDisplay = true
+        }
+    }
+    private var showedPlaceholder = true
+
+    override class var cellClass: AnyClass? {
+        get { SearchFieldCell.self }
+        set {}
+    }
+
+    // MARK: - Fading edges
+
+    private static let fadeWidth: CGFloat = 18
+    private var edgeFade: CAGradientLayer?
+    private var lastWidth: CGFloat = 0
+    private var scrollObserver: NSObjectProtocol?
+
+    deinit {
+        MainActor.assumeIsolated { scrollObserver.map(NotificationCenter.default.removeObserver) }
+    }
+
+    override var stringValue: String {
+        didSet { updateEdgeFade() }
+    }
+
+    override func layout() {
+        super.layout()
+        // A field that changes its width goes back to the beginning of its text.
+        if showsRules, abs(bounds.width - lastWidth) > 0.5, let editor = currentEditor() {
+            editor.scrollRangeToVisible(editor.selectedRange)
+        }
+        lastWidth = bounds.width
+        updateEdgeFade()
+    }
+
+    override func textDidBeginEditing(_ notification: Notification) {
+        super.textDidBeginEditing(notification)
+        observeScrolling()
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        scrollObserver.map(NotificationCenter.default.removeObserver)
+        scrollObserver = nil
+        updateEdgeFade()
+    }
+
+    /// The clip view that the text moves in while it is edited.
+    private var editedClip: NSClipView? { (currentEditor() as? NSTextView)?.superview as? NSClipView }
+
+    private func observeScrolling() {
+        guard scrollObserver == nil, let clip = editedClip else { return }
+        clip.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateEdgeFade() }
+        }
+    }
+
+    /// Lets a search that is longer than its field fade out where it goes on, instead of cutting it off.
+    func updateEdgeFade() {
+        let showsPlaceholder = (currentEditor()?.string ?? stringValue).isEmpty
+        if showsPlaceholder != showedPlaceholder {
+            showedPlaceholder = showsPlaceholder
+            needsDisplay = true
+        }
+        guard showsRules, bounds.width > Self.fadeWidth * 2 else {
+            layer?.mask = nil
+            return
+        }
+        observeScrolling()
+        let shown = editedClip?.bounds ?? bounds
+        let width = SearchRulePills.width(of: (currentEditor() as? NSTextView)?.string ?? stringValue)
+        var isCutLeft = editedClip != nil && shown.minX > 1
+        var isCutRight = width > shown.maxX + 1
+        // The insertion point is never faded.
+        if let editor = currentEditor() as? NSTextView, let window, editor.selectedRange().length == 0 {
+            let caret = editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)
+            let x = convert(window.convertPoint(fromScreen: caret.origin), from: nil).x
+            if x < Self.fadeWidth { isCutLeft = false }
+            if x > bounds.width - Self.fadeWidth { isCutRight = false }
+        }
+        guard isCutLeft || isCutRight else {
+            layer?.mask = nil
+            return
+        }
+        let fade = edgeFade ?? CAGradientLayer()
+        edgeFade = fade
+        let share = Self.fadeWidth / bounds.width
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        (fade.startPoint, fade.endPoint) = (CGPoint(x: 0, y: 0.5), CGPoint(x: 1, y: 0.5))
+        fade.colors = [isCutLeft ? 0 : 1, 1, 1, isCutRight ? 0 : 1].map { NSColor.black.withAlphaComponent($0).cgColor }
+        fade.locations = [0, NSNumber(value: share), NSNumber(value: 1 - share), 1]
+        fade.frame = bounds
+        layer?.mask = fade
+        CATransaction.commit()
+    }
+
     func discardMarkedTextIfNeeded() {
         inputContext?.discardMarkedText()
 

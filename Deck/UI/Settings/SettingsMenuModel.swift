@@ -11,6 +11,7 @@ final class SettingsMenuModel: ObservableObject {
     let searchable: Bool
     let showsChecks: Bool
     let hasIcons: Bool
+    let rowHeight: CGFloat
     @Published var query = "" {
         didSet {
             highlighted = visibleIndices.first { entries[$0].isSelectable }
@@ -28,9 +29,10 @@ final class SettingsMenuModel: ObservableObject {
     /// Where the entries with submenus are.
     let anchors = NSMapTable<NSNumber, NSView>.strongToWeakObjects()
 
-    init(entries shown: [SettingsMenuEntry], searchable: Bool? = nil) {
-        let entries = shown + Self.entries(behind: shown)
+    init(entries shown: [SettingsMenuEntry], searchable: Bool? = nil, rowHeight: CGFloat = SettingsMenuMetrics.rowHeight) {
+        let entries = searchable == false ? shown : shown + Self.entries(behind: shown)
         self.entries = entries
+        self.rowHeight = rowHeight
         let items = entries.filter { $0.kind == .item }
         self.searchable = searchable ?? (items.filter { !$0.isBehind }.count > 8)
         self.showsChecks = items.contains { $0.isChecked || $0.keepsMenuOpen }

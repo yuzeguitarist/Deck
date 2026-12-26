@@ -7,6 +7,8 @@ enum SettingsMenuMetrics {
     static let padding: CGFloat = 6
     static let rowRadius: CGFloat = cornerRadius - padding
     static let rowHeight: CGFloat = 30
+    /// Of a menu at the pointer, which has more entries than one at a button.
+    static let compactRowHeight: CGFloat = 26
     static let rowWithSubtitleHeight: CGFloat = 44
     static let headerHeight: CGFloat = 26
     static let separatorHeight: CGFloat = 11
@@ -42,10 +44,12 @@ enum SettingsMenuMetrics {
     static var textInset: CGFloat { padding + rowHorizontalPadding }
 
     /// The height of an entry in a menu `width` wide.
-    static func height(of entry: SettingsMenuEntry, in width: CGFloat) -> CGFloat {
+    static func height(of entry: SettingsMenuEntry, in width: CGFloat, rowHeight: CGFloat = rowHeight) -> CGFloat {
         switch entry.kind {
         case .item:
             return entry.subtitle == nil ? rowHeight : rowWithSubtitleHeight
+        case .custom:
+            return entry.content?({}).size.height ?? 0
         case .header:
             return headerHeight
         case .separator:
@@ -86,6 +90,8 @@ enum SettingsMenuMetrics {
                 widest = max(widest, width(entry.title, headerFont) + rowHorizontalPadding * 2)
             case .note:
                 widest = max(widest, noteWidth + rowHorizontalPadding * 2)
+            case .custom:
+                widest = max(widest, entry.content?({}).size.width ?? 0)
             case .separator:
                 break
             }
@@ -96,7 +102,7 @@ enum SettingsMenuMetrics {
         }
         // SwiftUI draws text a little wider than AppKit measures it.
         let fullWidth = max(widest + padding * 2 + 8, minimumWidth, extra)
-        let listHeight = model.entries.reduce(CGFloat(0)) { $0 + ($1.isBehind ? 0 : height(of: $1, in: fullWidth)) } + padding * 2
+        let listHeight = model.entries.reduce(CGFloat(0)) { $0 + ($1.isBehind ? 0 : height(of: $1, in: fullWidth, rowHeight: model.rowHeight)) } + padding * 2
         return CGSize(width: fullWidth, height: listHeight + (model.searchable ? searchHeight : 0))
     }
 }

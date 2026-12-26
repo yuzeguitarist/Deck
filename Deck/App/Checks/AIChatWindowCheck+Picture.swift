@@ -174,7 +174,7 @@ extension AIChatWindowCheck {
         }
     }
 
-    private nonisolated final class Frames: NSObject, SCStreamOutput, @unchecked Sendable {
+    nonisolated final class Frames: NSObject, SCStreamOutput, @unchecked Sendable {
         let queue = DispatchQueue(label: "deck.chat.film")
         private(set) var images: [(Double, CGImage)] = []
 

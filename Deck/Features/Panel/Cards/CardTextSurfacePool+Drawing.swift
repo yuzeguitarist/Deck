@@ -45,6 +45,8 @@ extension CardTextSurfacePool {
     private static var ctLineCache: [CTLineCacheKey: CachedCTLine] = [:]
     private static var asciiTables: [ObjectIdentifier: ASCIIFontTable] = [:]
 
+    private static let richText = CardRichText()
+
     private static let wrappedLeftStyle: NSParagraphStyle = {
         let p = NSMutableParagraphStyle()
         p.lineBreakMode = .byWordWrapping
@@ -509,7 +511,7 @@ extension CardTextSurfacePool {
                     mutable.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: mutable.length))
                     mutable.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
                 } else {
-                    attributed.draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                    richText.draw(attributed, in: rect)
                 }
             }
             return

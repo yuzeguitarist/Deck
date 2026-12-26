@@ -26,6 +26,11 @@ final class PasteQueueHUDController: NSObject {
     private var windowReleaseWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
 
+    /// What is seen of the window, on the screen.
+    var capsuleFrame: CGRect {
+        hudPanel?.capsuleFrame ?? .zero
+    }
+
     var isDismissing: Bool {
         animator?.isDismissing == true || window?.isVisible != true
     }
@@ -217,9 +222,11 @@ final class PasteQueueHUDController: NSObject {
     }
 
     func createWindow() {
-        let initialSize = PasteQueueHUDMetrics.size(for: .emptyReady)
+        let inset = PasteQueueHUDMetrics.shadowInset
+        let initialCapsule = NSRect(origin: CGPoint(x: inset, y: inset), size: PasteQueueHUDMetrics.size(for: .emptyReady))
+        let initialBounds = initialCapsule.insetBy(dx: -inset, dy: -inset)
         let panel = DraggableHUDPanel(
-            contentRect: NSRect(origin: .zero, size: initialSize),
+            contentRect: initialBounds,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -229,15 +236,16 @@ final class PasteQueueHUDController: NSObject {
         panel.sharingType = DeckUserDefaults.showDuringScreenShare ? .readOnly : .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The glass has a shadow. The system's own would get square corners and a dark line from it.
+        panel.hasShadow = false
         panel.isMovable = false
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.ignoresMouseEvents = false
+        // `ignoresMouseEvents` stays untouched: once it is set, clicks no longer go through the room for the shadow.
         panel.acceptsMouseMovedEvents = true
 
-        let root = NSView(frame: NSRect(origin: .zero, size: initialSize))
+        let root = NSView(frame: initialBounds)
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.clear.cgColor
         root.autoresizingMask = [.width, .height]
@@ -278,18 +286,13 @@ final class PasteQueueHUDController: NSObject {
             listView: listHosting,
             footerView: footerHosting
         )
-        surface.frame = NSRect(origin: .zero, size: initialSize)
+        surface.frame = initialCapsule
         root.addSubview(surface)
         panel.surfaceView = surface
         panel.contentView = root
         panel.installPointerTracking()
 
-        let windowAnimator = PasteQueueHUDWindowAnimator(
-            window: panel,
-            surfaceView: surface
-        ) { [weak panel] expanded in
-            panel?.isStageExpanded = expanded
-        }
+        let windowAnimator = PasteQueueHUDWindowAnimator(window: panel, surfaceView: surface)
         panel.onDragStart = { [weak self, weak windowAnimator] in
             self?.dismissActiveTooltip()
             windowAnimator?.beginUserDrag()
@@ -302,7 +305,7 @@ final class PasteQueueHUDController: NSObject {
             windowAnimator?.endUserDrag(origin: origin)
         }
         panel.onDragCancel = { [weak panel, weak windowAnimator] in
-            guard let origin = panel?.frame.origin else { return }
+            guard let origin = panel?.capsuleFrame.origin else { return }
             windowAnimator?.endUserDrag(origin: origin)
         }
         panel.isDismissingProvider = { [weak windowAnimator] in
@@ -664,7 +667,6 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     var onHoverChanged: ((Bool) -> Void)?
     var displayState: PasteQueueHUDDisplayState = .emptyReady
     weak var surfaceView: PasteQueueHUDSurfaceView?
-    var isStageExpanded = false
     /// Interactive control rects in zone-local top-down coordinates (constant across height resizes).
     var headerInteractiveRects: [CGRect] = []
     var footerInteractiveRects: [CGRect] = []
@@ -679,26 +681,37 @@ private final class DraggableHUDPanel: ClearGlassPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        isStageExpanded ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    /// The room for the shadow may lie outside of the screen.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    /// What is seen of the window, on the screen.
+    var capsuleFrame: CGRect {
+        guard let surfaceView else { return frame }
+        return surfaceView.frame.offsetBy(dx: frame.minX, dy: frame.minY)
+    }
+
+    private func moveCapsule(to origin: CGPoint) {
+        let inWindow = surfaceView?.frame.origin ?? .zero
+        setFrameOrigin(CGPoint(x: origin.x - inWindow.x, y: origin.y - inWindow.y))
     }
 
     func installPointerTracking() {
         removePointerTracking()
-        guard let contentView else { return }
+        // Of the capsule only: the room for its shadow is not part of it.
+        guard let surfaceView else { return }
         let area = NSTrackingArea(
             rect: .zero,
             options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
-        contentView.addTrackingArea(area)
+        surfaceView.addTrackingArea(area)
         trackingArea = area
     }
 
     func removePointerTracking() {
-        if let trackingArea, let contentView {
-            contentView.removeTrackingArea(trackingArea)
+        if let trackingArea, let surfaceView {
+            surfaceView.removeTrackingArea(trackingArea)
         }
         trackingArea = nil
         cancelDrag()
@@ -786,10 +799,10 @@ private final class DraggableHUDPanel: ClearGlassPanel {
 
             let clampedOrigin = PasteQueueHUDPlacement.origin(
                 closestTo: NSPoint(x: pointer.x - grip.x, y: top - pointer.y - grip.y),
-                size: frame.size,
+                size: capsuleFrame.size,
                 on: NSScreen.screens.map(\.visibleFrame)
             )
-            setFrameOrigin(clampedOrigin)
+            moveCapsule(to: clampedOrigin)
             onDragMove?(clampedOrigin)
 
         case .leftMouseUp:
@@ -800,7 +813,7 @@ private final class DraggableHUDPanel: ClearGlassPanel {
             isDragging = false
 
             if wasDragging {
-                onDragEnd?(frame.origin)
+                onDragEnd?(capsuleFrame.origin)
                 updateCursor(forWindowPoint: releasedPoint)
                 // Swallow mouseUp after a window drag so releasing never triggers a stray button tap.
                 return

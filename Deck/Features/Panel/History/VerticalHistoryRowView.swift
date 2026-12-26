@@ -629,6 +629,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
     // MARK: - Pointer, Drag & Context Menu
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return openMenu(at: event.locationInWindow) }
         mouseDownPoint = convert(event.locationInWindow, from: nil)
         didStartDrag = false
     }
@@ -651,7 +652,7 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
             mouseDownPoint = nil
             didStartDrag = false
         }
-        guard !didStartDrag, let item = currentItem else { return }
+        guard !didStartDrag, mouseDownPoint != nil, let item = currentItem else { return }
         let pt = convert(event.locationInWindow, from: nil)
         guard bounds.contains(pt) else { return }
         onTap?(item)
@@ -661,24 +662,36 @@ final class VerticalHistoryRowView: NSView, NSDraggingSource, NSTextFieldDelegat
         .copy
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        guard let item = currentItem else { return nil }
+    override func rightMouseDown(with event: NSEvent) {
+        openMenu(at: event.locationInWindow)
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        openMenu(at: convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil))
+        return PanelMenu.shared.isOpen
+    }
+
+    private func openMenu(at point: NSPoint) {
+        guard let window, let item = currentItem else { return }
         let onDelete = self.onDelete
         let onTogglePreview = self.onTogglePreview
-        return ClipItemNativeContextMenu.makeMenu(
-            for: .init(
-                item: item,
-                isMultiSelected: currentSelectionNumber != nil,
-                onStartTitleEditing: { [weak self] in
-                    self?.startInlineTitleEditing()
-                },
-                onTogglePreview: {
-                    onTogglePreview?(item.id)
-                },
-                onDelete: {
-                    onDelete?(item)
-                }
-            )
+        PanelMenu.shared.open(
+            ClipItemMenu.entries(
+                for: .init(
+                    item: item,
+                    isMultiSelected: currentSelectionNumber != nil,
+                    onStartTitleEditing: { [weak self] in
+                        self?.startInlineTitleEditing()
+                    },
+                    onTogglePreview: {
+                        onTogglePreview?(item.id)
+                    },
+                    onDelete: {
+                        onDelete?(item)
+                    }
+                )
+            ),
+            at: point, in: window
         )
     }
 

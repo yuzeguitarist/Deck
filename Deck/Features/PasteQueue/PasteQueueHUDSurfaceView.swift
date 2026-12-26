@@ -14,19 +14,18 @@ private final class ClippedContainerView: NSView {
 /// Native AppKit Liquid Glass surface container for the Paste Stack / Queue Mode HUD.
 ///
 /// Mirrors `AIChatSurfaceView`: places `BackdropBlurView` and `NSGlassEffectView` behind an
-/// unclipped container so macOS 26+ renders native GPU Liquid Glass shadows during 120Hz
-/// layer-composited transitions without per-frame `NSWindow.setFrame` or shadow invalidation.
+/// unclipped container so macOS 26+ renders native GPU Liquid Glass shadows without per-frame
+/// `NSWindow.setFrame` or shadow invalidation.
 ///
 /// Hosts fixed-size band/header/list/footer views inside a GPU-clipped `listClipView` so
 /// 120Hz height animations never resize any `NSHostingView` and therefore trigger ZERO
 /// `NSHostingView.layout()` / SwiftUI `ViewGraph` passes per frame.
 @MainActor
 final class PasteQueueHUDSurfaceView: NSView {
-    static let transitionShadowInset: CGFloat = 28
-
     private let contentContainer = NSView()
     private let sheetTintLayer = CALayer()
     private let borderLayer = CALayer()
+    /// The shadow where there is no glass, which has its own.
     private let fallbackShadowLayer = CALayer()
     private var backingViews: [NSView] = []
 
@@ -41,7 +40,6 @@ final class PasteQueueHUDSurfaceView: NSView {
     private var listPinAlignment: PasteQueueListPinAlignment = .top
 
     private nonisolated(unsafe) var accessibilityObserver: NSObjectProtocol?
-    private var showsFallbackLayerShadow = false
     private var isGlass = PasteQueueHUDSurfaceView.canUseGlass
     private var isHighContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
@@ -64,7 +62,6 @@ final class PasteQueueHUDSurfaceView: NSView {
         fallbackShadowLayer.masksToBounds = false
         fallbackShadowLayer.shadowOffset = CGSize(width: 0, height: -6)
         fallbackShadowLayer.shadowRadius = 14
-        fallbackShadowLayer.isHidden = true
         layer?.addSublayer(fallbackShadowLayer)
 
         contentContainer.wantsLayer = true
@@ -183,21 +180,6 @@ final class PasteQueueHUDSurfaceView: NSView {
         CATransaction.commit()
     }
 
-    /// Enables the GPU fallback shadow layer while the window's own shadow is suspended during
-    /// padded-stage animations on macOS < 26 or when Reduce Transparency disables `NSGlassEffectView`.
-    func setTransitionShadowActive(_ active: Bool) {
-        let shouldShowFallback = active && !isGlass
-        guard showsFallbackLayerShadow != shouldShowFallback else { return }
-        showsFallbackLayerShadow = shouldShowFallback
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fallbackShadowLayer.isHidden = !shouldShowFallback
-        if shouldShowFallback {
-            updateShadowGeometry()
-        }
-        CATransaction.commit()
-    }
-
     override func layout() {
         super.layout()
         CATransaction.begin()
@@ -217,7 +199,7 @@ final class PasteQueueHUDSurfaceView: NSView {
 
         positionContentRegions(for: targetBounds)
 
-        if showsFallbackLayerShadow {
+        if !isGlass {
             updateShadowGeometry()
         }
 
@@ -319,9 +301,9 @@ final class PasteQueueHUDSurfaceView: NSView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fallbackShadowLayer.isHidden = !(showsFallbackLayerShadow && !isGlass)
+        fallbackShadowLayer.isHidden = isGlass
         updateColors()
-        if showsFallbackLayerShadow && !isGlass {
+        if !isGlass {
             updateShadowGeometry()
         }
         CATransaction.commit()

@@ -22,6 +22,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     let vm = DeckViewModel.shared
     private let dataStore = DeckDataStore.shared
     @ObservationIgnored var adaptiveBackdropDark: Bool?
+    /// The window that the panel was opened over.
+    @ObservationIgnored var adaptiveBackdropWindow: CGWindowID?
+    /// The place whose look was noted last since the panel opened, so each counts once.
+    @ObservationIgnored var notedBackdropPlace: String?
     @ObservationIgnored var isAdaptiveAppearanceSessionActive = false
     @ObservationIgnored weak var adaptiveAppearanceTargetScreen: NSScreen?
     
@@ -374,7 +378,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
     private func handleResizeEvent(_ event: NSEvent) -> NSEvent? {
-        guard vm.layoutMode == .horizontal else { return event }
+        // A menu may reach over the edge of the panel, and takes the clicks there.
+        guard vm.layoutMode == .horizontal, isResizing || !PanelMenu.shared.isOpen else { return event }
 
         let mouseLocation = NSEvent.mouseLocation
 
@@ -580,6 +585,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             PreviewWindowController.shared.applyWindowLevelPreference()
         }
         updateCollectionBehavior()
+        // What is seen from now on belongs to the window that is below the panel now.
+        if !pinned, let window { adaptiveBackdropWindow = PanelBackdropLuminanceMonitor.windowBelow(window.frame) }
 
         let workspace = NSWorkspace.shared.notificationCenter
         pinnedObservers.forEach { workspace.removeObserver($0); DistributedNotificationCenter.default().removeObserver($0) }
@@ -675,6 +682,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             if PreviewWindowController.isInitialized {
                 PreviewWindowController.shared.hide()
             }
+            PanelMenu.shared.close()
             vm.resetTitleEditing()
 
             let pendingRestore = vm.consumePendingRestore(maxAge: 5.0)
@@ -955,6 +963,8 @@ extension MainWindowController: NSWindowDelegate {
         // An isolated check runs beside a person who uses the Mac: it decides itself when the panel loses the keyboard.
         isolatedBypass = MemOptIsolation.isActive && notification.object != nil
         #endif
+        // The person went elsewhere: the menu never has the keyboard itself, and must not keep the panel open.
+        PanelMenu.shared.close()
         let withinGrace = NSApp.isActive && ProcessInfo.processInfo.systemUptime < ignoreResignUntil
         guard overlayGuard.shouldAllowResignKeyDismiss(
             isIsolatedCheckBypass: isolatedBypass,

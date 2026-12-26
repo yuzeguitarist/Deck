@@ -112,6 +112,9 @@ struct SettingsMenuPanel: View {
                 .padding(.bottom, 4)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)
                 .frame(height: SettingsMenuMetrics.headerHeight, alignment: .bottomLeading)
+        case .custom:
+            entry.content?(model.dismiss).view
+                .frame(maxWidth: .infinity)
         case .item:
             SettingsMenuRow(entry: entry, model: model, index: index)
         }
@@ -174,9 +177,9 @@ private struct SettingsMenuRow: View {
             }
         }
         .padding(.horizontal, SettingsMenuMetrics.rowHorizontalPadding)
-        .frame(height: entry.subtitle == nil ? SettingsMenuMetrics.rowHeight : SettingsMenuMetrics.rowWithSubtitleHeight)
+        .frame(height: entry.subtitle == nil ? model.rowHeight : SettingsMenuMetrics.rowWithSubtitleHeight)
         .background {
-            RoundedRectangle(cornerRadius: SettingsMenuMetrics.rowRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: min(SettingsMenuMetrics.rowRadius, model.rowHeight / 2), style: .continuous)
                 .fill(highlighted ? SettingsColors.menuHighlight : .clear)
         }
         .background { if entry.submenu != nil { SettingsMenuRowAnchor(model: model, index: index) } }
@@ -234,6 +237,10 @@ struct SettingsMenuIconView: View {
                 .renderingMode(.template)
                 .aspectRatio(contentMode: .fit)
                 .foregroundStyle(SettingsColors.textPrimary)
+        case .dot(let color):
+            Circle()
+                .fill(color)
+                .frame(width: 8, height: 8)
         case nil:
             Color.clear
         }

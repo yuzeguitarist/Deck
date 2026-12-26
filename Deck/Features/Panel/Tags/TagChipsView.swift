@@ -8,7 +8,7 @@ struct TagChipsView: View {
     @State var vm = DeckViewModel.shared
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
-    static let selectionAnimation = Animation.spring(response: 0.34, dampingFraction: 0.82)
+    static let selectionAnimation = Animation.spring(response: 0.32, dampingFraction: 0.8)
     static let dragLiftAnimation = Animation.interactiveSpring(
         response: 0.24,
         dampingFraction: 0.82,
@@ -24,10 +24,9 @@ struct TagChipsView: View {
         dampingFraction: 0.76,
         blendDuration: 0.14
     )
-    static let tagChipMutationTransition = AnyTransition.asymmetric(
-        insertion: .opacity.combined(with: .move(edge: .trailing)),
-        removal: .opacity
-    )
+    /// The field of a new tag grows out of the add button, and shrinks back into it.
+    static let tagCreationAnimation = Animation.spring(response: 0.36, dampingFraction: 0.82)
+    static let tagChipMutationTransition = AnyTransition.opacity
     static let draggedTagScale: CGFloat = 1.055
 
     // MARK: - Tag Drag Reorder State
@@ -134,12 +133,8 @@ struct TagChipsView: View {
             .backgroundPreferenceValue(TagSelectionBoundsKey.self) { anchor in
                 GeometryReader { geometry in
                     if let anchor {
-                        let frame = geometry[anchor]
-                        TagSelectionCapsule()
-                            .frame(width: frame.width, height: frame.height)
-                            .position(x: frame.midX, y: frame.midY)
+                        SlidingTagSelection(frame: geometry[anchor], width: geometry.size.width, isStill: reduceMotion || draggingTagId != nil)
                             .opacity(isOverlappingWithDragged(tagId: vm.selectedTagId) ? 0.35 : 1.0)
-                            .animation(reduceMotion ? nil : Self.selectionAnimation, value: vm.selectedTagId)
                     }
                 }
             }
@@ -147,6 +142,8 @@ struct TagChipsView: View {
                 draggingTagId == nil ? Self.tagMutationAnimation : nil,
                 value: TagMutationAnimationKey(tagIDs: tagIDs.sorted())
             )
+            .animation(reduceMotion ? nil : Self.tagCreationAnimation, value: vm.isCreatingTag)
+            .animation(reduceMotion ? nil : Self.tagCreationAnimation, value: vm.editingTagId)
         }
         .coordinateSpace(name: "tagScrollArea")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
@@ -162,7 +159,7 @@ struct TagChipsView: View {
     @ViewBuilder
     func tagChip(for tag: DeckTag, tagIDs: [Int]) -> some View {
         if vm.editingTagId == tag.id {
-            EditingTagChipView(tag: tag, scrollEdges: scrollEdges)
+            EditingTagChipView(tag: tag)
                 .background(tagFrameReader(for: tag.id))
                 .transition(Self.tagChipMutationTransition)
         } else {
@@ -221,32 +218,36 @@ struct TagChipsView: View {
         Const.adaptiveGray(0.08, darkOpacity: 0.15)
     }
 
+    /// The add button, and the field that it turns into: one capsule that changes its width.
     var tagCreationStrip: some View {
-        Group {
+        ZStack(alignment: .leading) {
             if vm.isCreatingTag {
-                NewTagChipView(scrollEdges: scrollEdges)
+                NewTagChipView()
+                    .transition(.opacity)
             } else {
                 Button {
                     vm.startCreatingTag()
                 } label: {
-                    ZStack {
-                        Circle()
-                            .fill(isAddButtonHovering ? controlButtonHoverFill : Color.clear)
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(width: TagChipMetrics.controlSize, height: TagChipMetrics.controlSize)
-                    .modifier(TagScrollEdgeLabelBlur(edges: scrollEdges))
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: TagChipMetrics.controlSize, height: TagChipMetrics.controlSize)
+                        .background(Circle().fill(controlButtonHoverFill).opacity(isAddButtonHovering ? 1 : 0))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { hovering in
-                    isAddButtonHovering = hovering
-                }
+                .buttonStyle(TagPressStyle())
+                .accessibilityLabel(String(localized: "新标签"))
+                .onHover { isAddButtonHovering = $0 }
+                .animation(.easeOut(duration: 0.14), value: isAddButtonHovering)
+                .onDisappear { isAddButtonHovering = false }
+                .transition(.opacity)
             }
         }
-        .transition(Self.tagChipMutationTransition)
+        .frame(height: TagChipMetrics.controlSize)
+        // The name comes into sight as the capsule reaches it.
+        .clipShape(Capsule())
+        .background { TagEditingCapsule(isShown: vm.isCreatingTag) }
+        .id("tagCreation")
     }
 
     // MARK: - Drag Handling

@@ -5,9 +5,7 @@ import SwiftUI
 
 struct EditingTagChipView: View {
     let tag: DeckTag
-    let scrollEdges: TagScrollEdges
     @State private var vm = DeckViewModel.shared
-    @FocusState private var isFocused: Bool
     @State private var anchorView: NSView?
     @State private var leftClickMonitor: Any?
     @State private var rightClickMonitor: Any?
@@ -23,30 +21,15 @@ struct EditingTagChipView: View {
             }
             .buttonStyle(.plain)
 
-            TextField("标签名", text: $vm.editingTagName)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: TagChipMetrics.minTextWidth, alignment: .leading)
-                .focused($isFocused)
-                .onSubmit {
-                    vm.commitEditingTag()
-                }
+            TagNameField(text: $vm.editingTagName) {
+                vm.commitEditingTag()
+            }
         }
         .padding(.horizontal, TagChipMetrics.horizontalPadding)
         .padding(.vertical, TagChipMetrics.verticalPadding)
         .background(TagChipAnchorView(anchorView: $anchorView))
-        .background {
-            Capsule()
-                .fill(Const.adaptiveGray(0.15, darkOpacity: 0.2))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.blue.opacity(0.5), lineWidth: 1)
-                )
-                .modifier(TagScrollEdgeLabelBlur(edges: scrollEdges))
-        }
+        .background { TagEditingCapsule() }
         .onAppear {
-            isFocused = true
             installOutsideClickMonitorsIfNeeded()
         }
         .onChange(of: anchorView) { _, _ in

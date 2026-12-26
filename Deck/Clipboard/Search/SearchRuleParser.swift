@@ -76,6 +76,70 @@ enum SearchRuleParser {
         )
     }
 
+    /// Where a rule stands in a query, for the search field to mark it.
+    struct RulePiece: Equatable {
+        let kind: SearchRuleKind
+        /// From the marker, if there is one, to the end of the value.
+        let range: NSRange
+        /// The prefix, such as `date:`.
+        let prefix: NSRange
+        /// Whether it was put in through the `/` picker, which writes a marker of no width before it.
+        let hasMarker: Bool
+    }
+
+    /// The rules of `query`, found the way `parseUserQuery` finds them. What an input method has `composed` is
+    /// one word, also where it shows spaces between the syllables.
+    static func rulePieces(in query: String, composed: NSRange? = nil) -> [RulePiece] {
+        let chars = Array(composed.map { joined($0, in: query) } ?? query)
+        var offsets = [0]
+        offsets.reserveCapacity(chars.count + 1)
+        for char in chars { offsets.append(offsets[offsets.count - 1] + char.utf16.count) }
+        func range(_ start: Int, _ end: Int) -> NSRange { NSRange(location: offsets[start], length: offsets[end] - offsets[start]) }
+
+        var pieces: [RulePiece] = []
+        var i = 0
+        var inQuotes = false
+        while i < chars.count {
+            let hasMarker = chars[i] == SearchRuleToken.marker
+            if chars[i] == "\"" { inQuotes = inQuotes ? false : chars[(i + 1)...].contains("\"") }
+            let hasBoundary = !inQuotes && (i == 0 || chars[i - 1].isWhitespace)
+            if !hasMarker, hasBoundary, chars[i] == "/", let regexEnd = explicitRegexEndIndex(startingAt: i, in: chars) {
+                i = regexEnd
+                continue
+            }
+            let prefixStart = hasMarker || chars[i] == "/" ? i + 1 : i
+            guard hasMarker || hasBoundary, let match = matchPrefix(at: prefixStart, in: chars, requiresBoundary: false) else {
+                i += 1
+                continue
+            }
+            let prefixEnd = prefixStart + match.length
+            var valueStart = prefixEnd
+            while prefixStart > i, valueStart < chars.count, chars[valueStart].isWhitespace { valueStart += 1 }
+            var (value, end) = parseRuleValue(from: chars, start: valueStart)
+            if match.kind == .date || match.kind == .dateExclude {
+                (value, end) = extendDateRuleValueIfNeeded(initial: value, from: chars, endIndex: end, stopAtSlashRule: !hasMarker)
+            }
+            guard hasMarker || !filters(for: match.kind, value: value).isEmpty else {
+                i += 1
+                continue
+            }
+            pieces.append(RulePiece(
+                kind: match.kind, range: range(i, value.isEmpty ? prefixEnd : end), prefix: range(prefixStart, prefixEnd), hasMarker: hasMarker
+            ))
+            i = max(end, i + 1)
+        }
+        return pieces
+    }
+
+    private static func joined(_ composed: NSRange, in query: String) -> String {
+        let text = query as NSString
+        guard composed.length > 0, NSMaxRange(composed) <= text.length else { return query }
+        let word = String(utf16CodeUnits: text.substring(with: composed).utf16.map { unit in
+            Unicode.Scalar(unit).map(CharacterSet.whitespaces.contains) == true ? 0x5F : unit
+        }, count: composed.length)
+        return text.replacingCharacters(in: composed, with: word)
+    }
+
     /// AI search input parsing (shares unified marker + typed rule parsing with the panel search bar).
     static func parseForAISearchText(_ query: String) -> ParsedSearchQuery {
         parseUserQuery(query)
@@ -270,7 +334,7 @@ enum SearchRuleParser {
                 j += 1
                 continue
             }
-            if !inQuotes, c.isWhitespace { break }
+            if !inQuotes, c.isWhitespace || c == SearchRuleToken.marker { break }
             valueChars.append(c)
             j += 1
         }

@@ -4,9 +4,7 @@ import AppKit
 import SwiftUI
 
 struct NewTagChipView: View {
-    let scrollEdges: TagScrollEdges
     @State private var vm = DeckViewModel.shared
-    @FocusState private var isFocused: Bool
     @State private var anchorView: NSView?
     @State private var leftClickMonitor: Any?
     @State private var rightClickMonitor: Any?
@@ -23,41 +21,15 @@ struct NewTagChipView: View {
             }
             .buttonStyle(.plain)
             
-            TextField("标签名", text: $vm.newTagName)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: TagChipMetrics.minTextWidth, alignment: .leading)
-                .focused($isFocused)
-                .onSubmit {
-                    vm.commitNewTag()
-                }
+            TagNameField(text: $vm.newTagName) {
+                vm.commitNewTag()
+            }
         }
         .padding(.horizontal, TagChipMetrics.horizontalPadding)
         .padding(.vertical, TagChipMetrics.verticalPadding)
         .background(TagChipAnchorView(anchorView: $anchorView))
-        .background {
-            Capsule()
-                .fill(Const.adaptiveGray(0.15, darkOpacity: 0.2))
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.blue.opacity(0.5), lineWidth: 1)
-                )
-                .modifier(TagScrollEdgeLabelBlur(edges: scrollEdges))
-        }
         .onAppear {
             installOutsideClickMonitorsIfNeeded()
-            // A short delay ensures focus is set after the search field blurs; default to selecting all of the "New Tag" text
-            DispatchQueue.main.async {
-                isFocused = true
-                // Select all: get the field editor via the firstResponder chain and selectAll
-                DispatchQueue.main.async {
-                    if let window = NSApp.keyWindow,
-                       let editor = window.firstResponder as? NSTextView {
-                        editor.selectAll(nil)
-                    }
-                }
-            }
         }
         .onChange(of: anchorView) { _, _ in
             installOutsideClickMonitorsIfNeeded()

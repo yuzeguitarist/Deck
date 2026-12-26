@@ -13,19 +13,21 @@ import QuartzCore
 @MainActor
 final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
     private static let kickAnimationKey = "deckBackdropLumaKick"
-    private static let hintsDefaultsKey = "deckBackdropAppearanceHints"
+    private static let evidenceDefaultsKey = "deckBackdropAppearanceEvidence"
 
     private var probeLayer: CALayer?
     private var onLumaChange: ((Double) -> Void)?
     private var didReceiveSample = false
     private(set) var lastLuma: Double?
 
-    /// Bounded persisted cache of last observed dark/light state per `(appBundleID, screenID, layout)`
-    /// so reopening Deck over a dark IDE starts in Dark Liquid Glass on frame 0 even right after launch.
-    private var backdropHints: [String: Bool] = {
-        (UserDefaults.standard.dictionary(forKey: hintsDefaultsKey) as? [String: Bool]) ?? [:]
+    /// What was seen per `(appBundleID, screenID, layout)`, also after a new start, so the panel opens over a
+    /// dark editor in dark glass from its first frame.
+    private var evidence: [String: Int] = {
+        (UserDefaults.standard.dictionary(forKey: evidenceDefaultsKey) as? [String: Int]) ?? [:]
     }()
-    private static let maxHintEntries = 32
+    /// How the windows below the panel looked when it was last open over them.
+    private var windows: [CGWindowID: Bool] = [:]
+    private static let maxEntries = 64
 
     static var isSupported: Bool {
         guard #available(macOS 26.0, *),
@@ -35,24 +37,40 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
         return cls.instancesRespond(to: NSSelectorFromString("setTracksLuma:"))
     }
 
-    func hintIsDark(forKey key: String?) -> Bool? {
-        guard let key else { return nil }
-        return backdropHints[key]
+    /// The likely look of the background, or nil without good reason to expect one.
+    func expectedDark(over window: CGWindowID?, place: String) -> Bool? {
+        window.flatMap { windows[$0] } ?? BackdropEvidence(balance: evidence[place] ?? 0).isDark
     }
 
-    func recordHint(isDark: Bool, forKey key: String?) {
-        guard let key else { return }
-        guard backdropHints[key] != isDark else { return }
-        if backdropHints.count >= Self.maxHintEntries, backdropHints[key] == nil {
-            backdropHints.removeAll(keepingCapacity: true)
+    func note(isDark: Bool, over window: CGWindowID?) {
+        guard let window else { return }
+        if windows.count >= Self.maxEntries, windows[window] == nil { windows.removeAll(keepingCapacity: true) }
+        windows[window] = isDark
+    }
+
+    func note(isDark: Bool, place: String) {
+        var known = BackdropEvidence(balance: evidence[place] ?? 0)
+        let before = known
+        known.note(isDark: isDark)
+        guard known != before else { return }
+        if evidence.count >= Self.maxEntries, evidence[place] == nil { evidence.removeAll(keepingCapacity: true) }
+        evidence[place] = known.balance
+        UserDefaults.standard.set(evidence, forKey: Self.evidenceDefaultsKey)
+    }
+
+    /// The window that covers most of `frame`, in the coordinates of AppKit.
+    static func windowBelow(_ frame: NSRect) -> CGWindowID? {
+        guard let top = NSScreen.screens.first?.frame.maxY,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        let area = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+        let own = Int(ProcessInfo.processInfo.processIdentifier)
+        for info in list {
+            guard info[kCGWindowLayer as String] as? Int == 0, info[kCGWindowOwnerPID as String] as? Int != own,
+                  let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }) else { continue }
+            let covered = bounds.intersection(area)
+            if covered.width * covered.height > area.width * area.height / 2 { return info[kCGWindowNumber as String] as? CGWindowID }
         }
-        backdropHints[key] = isDark
-        UserDefaults.standard.set(backdropHints, forKey: Self.hintsDefaultsKey)
-    }
-
-    func clearHints() {
-        backdropHints.removeAll(keepingCapacity: false)
-        UserDefaults.standard.removeObject(forKey: Self.hintsDefaultsKey)
+        return nil
     }
 
     func start(in hostLayer: CALayer, onLumaChange: @escaping (Double) -> Void) {

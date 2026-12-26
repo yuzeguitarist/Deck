@@ -17,6 +17,62 @@ enum PasteQueueMotionCheck {
         var description: String
     }
 
+    /// The capsule takes clicks, and the room for its shadow leaves them to what is behind it.
+    private static func clicks(_ capsule: NSWindow, at anchor: CGPoint) async throws {
+        let queue = PasteQueueService.shared
+        queue.startPasteStackFromMenuBar()
+        try await Task.sleep(for: .milliseconds(450))
+        defer { queue.closeQueue(style: .immediate) }
+        let frame = PasteQueueHUDController.shared.capsuleFrame
+        func isTaken(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            NSWindow.windowNumber(at: NSPoint(x: x, y: y), belowWindowWithWindowNumber: 0) == capsule.windowNumber
+        }
+        guard isTaken(frame.midX, frame.midY) else { throw Failure(description: "the capsule at \(frame) takes no clicks") }
+        for distance in [3, 8, 20, 40] as [CGFloat] {
+            for (x, y) in [(frame.midX, frame.maxY + distance), (frame.minX - distance, frame.midY), (frame.midX, frame.minY - distance)] where isTaken(x, y) {
+                throw Failure(description: "the shadow takes a click \(distance) pt beside the capsule, at \(x), \(y) of \(frame)")
+            }
+        }
+    }
+
+    /// Every frame of opening, of three copies and of closing.
+    private static func film(_ capsule: NSWindow, to folder: URL) async throws {
+        let queue = PasteQueueService.shared
+        PasteQueueCheck.hide(capsule)
+        let place = DeckUserDefaults.pasteQueueHUDPosition ?? .zero
+        let area = CGRect(origin: place, size: PasteQueueHUDMetrics.size(for: .items(count: 3))).insetBy(dx: -60, dy: -60)
+        for (backdrop, name) in [(AIChatWindowCheck.Backdrop.light, "light"), (.dark, "dark")] {
+            capsule.appearance = NSAppearance(named: backdrop.appearance)
+            queue.startPasteStackFromMenuBar()
+            try await Task.sleep(for: .milliseconds(400))
+            for index in 1...3 {
+                try await AIChatWindowCheck.film(of: capsule, in: area, over: backdrop, for: 0.7, to: folder.appendingPathComponent("\(name)-\(index)")) {
+                    queue.handlePasteStackCapture(
+                        PasteStackCaptureEvent(item: PasteQueueCheck.makeTextItem("Copy \(index) of the film"), isEphemeral: false, changeCount: index)
+                    )
+                }
+            }
+            // On a plain page nothing hides a line or a corner beside the capsule.
+            try await AIChatWindowCheck.picture(
+                of: capsule, in: area, over: plain(backdrop == .dark ? 0.1 : 1, size: area.size), to: folder.appendingPathComponent("\(name)-plain.png")
+            )
+            try await AIChatWindowCheck.film(of: capsule, in: area, over: backdrop, for: 0.4, to: folder.appendingPathComponent("\(name)-close")) {
+                queue.closeQueue()
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    private static func plain(_ white: CGFloat, size: CGSize) -> CGImage? {
+        let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.setFillColor(gray: white, alpha: 1)
+        context?.fill(CGRect(origin: .zero, size: size))
+        return context?.makeImage()
+    }
+
     static func run() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["DECK_MEMOPT_PASTEBOARD"] != nil, environment["CFFIXED_USER_HOME"] != nil else {
@@ -62,7 +118,13 @@ enum PasteQueueMotionCheck {
         guard let capsule = controller.window else {
             throw Failure(description: "capsule has no window")
         }
+        try await clicks(capsule, at: anchor)
         capsule.ignoresMouseEvents = true
+
+        if environment["DECK_MEMOPT_RUN"] == "film", let output = environment["DECK_MEMOPT_OUTPUT"] {
+            try await film(capsule, to: URL(fileURLWithPath: output))
+            return
+        }
 
         // Warmup SwiftUI view tree once so measurements capture steady-state transition motion.
         queue.startPasteStackFromMenuBar()

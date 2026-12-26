@@ -6,6 +6,8 @@ extension SearchTextField {
     class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: SearchTextField
         var isProgrammaticUpdate = false
+        /// The query as it was last written in this field.
+        var writtenText = ""
         var isEditing = false
         var lastSelectAllToken: Int = 0
         var isInsertScheduled = false
@@ -48,6 +50,7 @@ extension SearchTextField {
             }
 
             guard parent.text != newValue else { return }
+            writtenText = newValue
             parent.text = newValue
             parent.onTextChange()
         }
@@ -84,9 +87,6 @@ extension SearchTextField {
             }
             if commandSelector == #selector(NSResponder.deleteBackward(_:)) {
                 return handleDeleteBackward(textView)
-            }
-            if commandSelector == #selector(NSResponder.deleteForward(_:)) {
-                return handleDeleteForward(textView)
             }
             return false
         }
@@ -160,17 +160,6 @@ extension SearchTextField {
             if sel.length > 0 || sel.location <= 0 { return false }
             let text = textView.string
             if let match = matchRulePrefixEnding(at: sel.location, in: text) {
-                deleteRule(in: textView, prefixStart: match.start, valueStart: match.end)
-                return true
-            }
-            return false
-        }
-
-        private func handleDeleteForward(_ textView: NSTextView) -> Bool {
-            let sel = textView.selectedRange
-            if sel.length > 0 { return false }
-            let text = textView.string
-            if let match = matchRulePrefixStarting(at: sel.location, in: text) {
                 deleteRule(in: textView, prefixStart: match.start, valueStart: match.end)
                 return true
             }
@@ -375,7 +364,11 @@ extension SearchTextField {
             isProgrammaticUpdate = true
             textField.stringValue = updated
             if let editor = textField.currentEditor() {
-                editor.selectedRange = NSRange(location: idx + prefixLen, length: 0)
+                if let editor = editor as? PanelFieldEditor {
+                    editor.beginValue(at: idx + prefixLen)
+                } else {
+                    editor.selectedRange = NSRange(location: idx + prefixLen, length: 0)
+                }
             }
             isProgrammaticUpdate = false
 

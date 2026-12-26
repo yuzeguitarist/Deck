@@ -4,13 +4,13 @@ import AppKit
 import SwiftUI
 
 struct TagChipContextMenuInstaller: NSViewRepresentable {
-    let makeMenu: @MainActor () -> NSMenu?
+    let makeEntries: @MainActor () -> [SettingsMenuEntry]
 
     func makeNSView(context: Context) -> TagChipContextMenuHostView {
         TagChipContextMenuHostView()
     }
 
     func updateNSView(_ nsView: TagChipContextMenuHostView, context: Context) {
-        nsView.updateMenuFactory(makeMenu)
+        nsView.updateMenuFactory(makeEntries)
     }
 }

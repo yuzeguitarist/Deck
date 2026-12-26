@@ -18,7 +18,7 @@ extension MainWindowController {
         NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
-    private func backdropHintKey(for screen: NSScreen?) -> String {
+    private func backdropPlace(on screen: NSScreen?) -> String {
         let appID = preApp?.bundleIdentifier ?? "__desktop__"
         let screenNumber = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0
         return "\(appID)|\(screenNumber)|\(vm.layoutMode == .vertical ? "v" : "h")"
@@ -42,7 +42,8 @@ extension MainWindowController {
         }
     }
 
-    /// Preload the likely theme. Only live samples in this presentation establish hysteresis.
+    /// Begins with the look the background most likely asks for, and stays with it unless the first live
+    /// sample clearly says otherwise.
     func prepareAdaptiveAppearanceForPresentation(on win: NSWindow, targetScreen: NSScreen?) {
         guard isAdaptiveBackdropAppearanceAllowed else {
             isAdaptiveAppearanceSessionActive = false
@@ -54,15 +55,16 @@ extension MainWindowController {
         isAdaptiveAppearanceSessionActive = true
         let screen = targetScreen ?? win.screen
         adaptiveAppearanceTargetScreen = screen
-        let hintKey = backdropHintKey(for: screen)
-        let hintedDark = viewController.backdropLuminanceMonitor.hintIsDark(forKey: hintKey)
-        adaptiveBackdropDark = nil
+        adaptiveBackdropWindow = PanelBackdropLuminanceMonitor.windowBelow(win.frame)
+        notedBackdropPlace = nil
+        let expected = viewController.backdropLuminanceMonitor.expectedDark(over: adaptiveBackdropWindow, place: backdropPlace(on: screen))
         let initialDark = BackdropAppearanceClassifier.resolveDark(
             mode: .system,
-            currentDark: hintedDark,
+            currentDark: expected,
             systemDark: currentSystemIsDark,
             luma: nil
         )
+        adaptiveBackdropDark = initialDark
         applyPanelWindowAppearance(NSAppearance(named: initialDark ? .darkAqua : .aqua), on: win)
     }
 
@@ -94,10 +96,16 @@ extension MainWindowController {
             systemDark: currentSystemIsDark,
             luma: luma
         )
-        // Pinning or switching apps can change which hint to save even when the glass stays the same.
-        if !vm.isPanelPinned {
-            let key = backdropHintKey(for: win.screen ?? adaptiveAppearanceTargetScreen)
-            viewController.backdropLuminanceMonitor.recordHint(isDark: resolvedDark, forKey: key)
+        // A pinned panel sees other windows than the one it was opened over. Over a background between light
+        // and dark the look only repeats what was expected, which is no evidence for it.
+        if !vm.isPanelPinned, BackdropAppearanceClassifier.isClear(luma) {
+            let monitor = viewController.backdropLuminanceMonitor
+            monitor.note(isDark: resolvedDark, over: adaptiveBackdropWindow)
+            let place = backdropPlace(on: win.screen ?? adaptiveAppearanceTargetScreen)
+            if notedBackdropPlace != place {
+                notedBackdropPlace = place
+                monitor.note(isDark: resolvedDark, place: place)
+            }
         }
         guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }
         adaptiveBackdropDark = resolvedDark

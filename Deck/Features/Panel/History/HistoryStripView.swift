@@ -97,6 +97,9 @@ final class HistoryStripView: NSView {
     private var lastFastScrollTime: CFTimeInterval = 0
     private var dwellTimer: DispatchSourceTimer?
     private var dwellGeneration: UInt64 = 0
+    /// How many cards beyond the edges have their pictures ready.
+    private static let readAheadCount = 8
+    private let pictureReader = CardPictureReader()
 
     /// Told which places got a view, in the order a lazy stack would make their views appear.
     var onAppear: ((Int) -> Void)?
@@ -161,6 +164,7 @@ final class HistoryStripView: NSView {
     }
 
     func stopScrollingAndCancelTimers() {
+        pictureReader.cancel()
         dwellTimer?.cancel()
         dwellTimer = nil
         lastScrollTime = 0
@@ -450,6 +454,7 @@ final class HistoryStripView: NSView {
         for cell in cardCells.values where !cell.isHidden {
             cell.onDwellSettled(generation)
         }
+        readAhead()
     }
 
     // MARK: - Visible Range Management
@@ -575,7 +580,22 @@ final class HistoryStripView: NSView {
             self.pendingVisibleRange = nil
             if let batchVisible { self.onVisibleChange?(batchVisible) }
             for place in batchAppeared { self.onAppear?(place) }
+            self.readAhead()
         }
+    }
+
+    /// Reads the pictures of the cards next to those in sight, nearest first.
+    private func readAhead() {
+        guard case .clipboard(let configuration, _, _, _, _) = mode, let visible, window != nil,
+              !ClipItemThumbnailDecodeGate.shared.isScrollingFast else { return }
+        let items = configuration.items
+        let (first, last) = (visible.lowerBound - configuration.itemOffset, visible.upperBound - configuration.itemOffset)
+        let next = (1...Self.readAheadCount).flatMap { [last + $0, first - $0] }
+        pictureReader.read(
+            // The cards just beyond the edges are there already and read their own.
+            next.filter { items.indices.contains($0) && cardCells[$0 + configuration.itemOffset] == nil }.map { items[$0] },
+            pixelBounds: HorizontalHistoryCardView.imagePixelBounds(cardSize: configuration.cardSize, scale: window?.backingScaleFactor ?? 2)
+        )
     }
 
     private func place(at x: CGFloat) -> Int {
