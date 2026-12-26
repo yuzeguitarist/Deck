@@ -13,13 +13,18 @@ nonisolated enum PermissionEntry {
     }
 
     /// An entry from a Deck with another signature stays in the list without any effect, and a new one cannot replace it.
-    @concurrent static func remove(from list: List) async {
-        guard let identifier = Bundle.main.bundleIdentifier else { return }
+    ///
+    /// - Returns: Whether the list has no entry of Deck any more.
+    @discardableResult
+    @concurrent static func remove(from list: List) async -> Bool {
+        guard let identifier = Bundle.main.bundleIdentifier else { return false }
         do {
             let status = try run(URL(fileURLWithPath: "/usr/bin/tccutil"), ["reset", list.rawValue, identifier])
             await log.info("\(list.rawValue) permission: removed the old entry, status \(status)")
+            return status == EXIT_SUCCESS
         } catch {
             await log.error("\(list.rawValue) permission: could not remove the old entry: \(error)")
+            return false
         }
     }
 

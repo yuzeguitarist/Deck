@@ -13,8 +13,8 @@ struct PressWatch {
     private var keysDown = 0
     private var lastLook: CGEventTimestamp = 0
     private var unbrokenSince: CGEventTimestamp = 0
-    /// The first look found a key down that may be older or newer than the modifier key which led to that look.
-    private var beganWithKey = false
+    /// The last look that found a key down. It may be another key than the look before found.
+    private var lastKeyDown: CGEventTimestamp = 0
     private var lastPress: CGEventTimestamp = 0
     /// Until a press was seen, macOS may as well be hiding them.
     private var hasSeenPress = false
@@ -24,10 +24,10 @@ struct PressWatch {
         defer {
             keysDown = now
             lastLook = time
+            if now > 0 { lastKeyDown = time }
         }
         guard time <= lastLook + Self.shortestPress else {
             unbrokenSince = time
-            beganWithKey = now > 0
             return false
         }
         guard now > keysDown else { return false }
@@ -42,7 +42,7 @@ struct PressWatch {
         let start = modifiers[0]
         if lastPress > start { return .disturbed }
         let isByHand = modifiers[1] >= start + Self.shortestPress && modifiers[3] >= modifiers[2] + Self.shortestPress
-        let sawItAll = unbrokenSince <= start || unbrokenSince <= start + Self.shortestPress && !beganWithKey
-        return hasSeenPress && isByHand && sawItAll ? .undisturbed : .unknown
+        let sawNoKey = unbrokenSince <= start + Self.shortestPress && lastKeyDown <= start
+        return hasSeenPress && isByHand && sawNoKey ? .undisturbed : .unknown
     }
 }

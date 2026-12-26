@@ -9,6 +9,7 @@ enum InputMonitoringPermission {
     private static var isAsking = false
     private static var policy = InputMonitoringPermissionPolicy()
 
+    private static var isAllowing = false
     private static var hasRemovedEntry = false
     private static var wasRefused = false
 
@@ -110,14 +111,14 @@ enum InputMonitoringPermission {
     /// Removes an entry that stands in the way. If that is not enough, opens the list with a fresh entry for Deck, so that only
     /// its switch is left to turn on.
     static func allow() async {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else { return }
+        guard !isAllowing,
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else { return }
+        isAllowing = true
+        defer { isAllowing = false }
         // The person may have allowed Deck while the alert was open.
         if isMissing {
             // The answer can be out of date, so a second visit must not remove what the person has allowed since the first.
-            if !hasRemovedEntry {
-                hasRemovedEntry = true
-                await PermissionEntry.remove(from: .inputMonitoring)
-            }
+            if !hasRemovedEntry { hasRemovedEntry = await PermissionEntry.remove(from: .inputMonitoring) }
             if await PermissionEntry.askForInputMonitoring() { return tapWorks() }
         }
         NSWorkspace.shared.open(url)

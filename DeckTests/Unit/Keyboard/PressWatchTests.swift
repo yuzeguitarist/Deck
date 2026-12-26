@@ -26,7 +26,6 @@ struct PressWatchTests {
     func afterTyping() {
         #expect(watch(to: 1_200, presses: []).answer(during: tap(at: 1_000)) == .undisturbed)
         #expect(watch(to: 1_200, presses: [900..<990]).answer(during: tap(at: 1_000)) == .undisturbed)
-        #expect(watch(from: 900, to: 1_200, presses: [940..<1_060]).answer(during: tap(at: 1_000)) == .undisturbed)
     }
 
     @Test("A key during the double tap is noticed at whatever moment, also the same key twice")
@@ -58,9 +57,11 @@ struct PressWatchTests {
         #expect(watch(to: 1_200, presses: []).answer(during: tap(at: 5_000)) == .unknown)
     }
 
-    @Test("A key pressed while another is still down is noticed")
+    @Test("A key pressed while another is still down is noticed, and one that takes its place is not ruled out")
     func rollover() {
         #expect(watch(from: 900, to: 1_200, presses: [940..<1_100, 1_060..<1_140]).answer(during: tap(at: 1_000)) == .disturbed)
+        #expect(watch(from: 900, to: 1_200, presses: [940..<1_135, 1_136..<1_180]).answer(during: tap(at: 1_000)) == .unknown)
+        #expect(watch(from: 900, to: 1_200, presses: [940..<1_060]).answer(during: tap(at: 1_000)) == .unknown)
     }
 
     @Test("Shortcuts that software sends may be too short to be seen")
