@@ -425,7 +425,8 @@ class Asking(unittest.TestCase):
         try:
             self.assertNotIn("did not allow", deckclip("-p", made_up))
         finally:
-            self.assertEqual(self.use("delete_memory", memories=["likes tea"])["deleted_count"], 1)
+            self.assertIn("did not allow", self.use("delete_memory", memories=["likes tea"])["error"])
+            self.assertEqual(self.use("delete_memory", "--yes", memories=["likes tea"])["deleted_count"], 1)
 
     def test_a_chat_begins_small(self):
         context = deckclip("-p", "hello", "--json")["context"]
