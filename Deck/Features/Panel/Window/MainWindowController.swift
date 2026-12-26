@@ -547,7 +547,7 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     func showIfClosed() {
         guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
         // Opening Deck again has brought it to the front already. An app without a menu bar may have been there before.
-        reopenedFrom = ClipboardService.shared.lastContentApplication ?? NSWorkspace.shared.menuBarOwningApplication
+        reopenedFrom = ClipboardService.shared.lastOtherApplication ?? NSWorkspace.shared.menuBarOwningApplication
         setPresented(true, animated: true)
     }
 
