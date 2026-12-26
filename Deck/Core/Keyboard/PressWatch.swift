@@ -7,9 +7,7 @@ import CoreGraphics
 struct PressWatch {
     enum Answer { case undisturbed, disturbed, unknown }
 
-    /// Nobody presses a key for a shorter time, so between two closer looks nothing is missed.
-    static let longestGap: CGEventTimestamp = 30_000_000
-    /// Nobody lets go of a modifier key sooner, but software that sends shortcuts does, with keys too short for a look.
+    /// Nobody lets go of a key sooner, so looks that are no further apart miss nothing. Software that sends shortcuts may be faster.
     static let shortestPress: CGEventTimestamp = 20_000_000
 
     private var keysDown = 0
@@ -27,7 +25,7 @@ struct PressWatch {
             keysDown = now
             lastLook = time
         }
-        guard time <= lastLook + Self.longestGap else {
+        guard time <= lastLook + Self.shortestPress else {
             unbrokenSince = time
             beganWithKey = now > 0
             return false
@@ -44,7 +42,7 @@ struct PressWatch {
         let start = modifiers[0]
         if lastPress > start { return .disturbed }
         let isByHand = modifiers[1] >= start + Self.shortestPress && modifiers[3] >= modifiers[2] + Self.shortestPress
-        let sawItAll = unbrokenSince <= start || unbrokenSince <= start + Self.longestGap && !beganWithKey
+        let sawItAll = unbrokenSince <= start || unbrokenSince <= start + Self.shortestPress && !beganWithKey
         return hasSeenPress && isByHand && sawItAll ? .undisturbed : .unknown
     }
 }

@@ -224,6 +224,8 @@ final class HotKeyManager {
 
         modifierDoubleTap = ModifierDoubleTap()
         monitoredDoubleTap = ModifierDoubleTap()
+        // A double tap that still waits for its confirmation was made before this change of the settings.
+        lastModifierToggle = DispatchTime.now().uptimeNanoseconds
         if modifierMonitor == nil {
             modifierMonitor = ModifierMonitor(onPress: { [weak self] in self?.monitoredDoubleTap = ModifierDoubleTap() }) { [weak self] event in
                 self?.handleMonitoredEvent(event)

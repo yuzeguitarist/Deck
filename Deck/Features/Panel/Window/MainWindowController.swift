@@ -552,7 +552,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     }
 
     private func applyPendingPresentation() {
-        guard !isAnimating, let pending = pendingPresentation else { return }
+        guard !isAnimating else { return }
+        defer { reopenedFrom = nil }
+        guard let pending = pendingPresentation else { return }
         pendingPresentation = nil
         switch pending {
         case .toggle:

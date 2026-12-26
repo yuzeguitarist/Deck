@@ -20,7 +20,7 @@ To paste manually, double-click the item in Deck or press **Return** with the it
 - **⌘1** to **⌘9** and **Return** work when the list has focus. If you were typing in the search field, press **Return** first.
 - Cursor Assistant and the double-tap shortcuts are off by default. Turn them on in Settings.
 - While you record a new shortcut, the old shortcuts pause.
-- If Deck is running but you cannot bring it up, open it again from Applications or Spotlight.
+- If Deck is running but you cannot bring it up, open it again from Applications or Spotlight. If the Settings window is open or minimized, that window comes up instead; close it first.
 
 ## A Keychain prompt appears after upgrading
 

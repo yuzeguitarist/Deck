@@ -186,7 +186,7 @@ extension AppDelegate: NSApplicationDelegate {
         }
         // A click on a notification reopens Deck as well, just before or after macOS tells about the click.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard !UpdateNotificationManager.shared.wasJustClicked else { return }
+            guard !UpdateNotificationManager.shared.takeClick() else { return }
             self.showPanelAfterReopening()
         }
         return false
@@ -197,6 +197,10 @@ extension AppDelegate: NSApplicationDelegate {
             wasReopenedEarly = true
             return
         }
+        showPanel()
+    }
+
+    private func showPanel() {
         ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
         mainWindowController.showIfClosed()
     }
@@ -360,7 +364,7 @@ extension AppDelegate: NSApplicationDelegate {
         ProcessRenewal.shared.start()
         OCRBacklog.shared.resume()
         if ProcessRenewal.shouldOpenPanelOnLaunch || wasReopenedEarly {
-            showMainWindow()
+            showPanel()
         }
 
         pauseStateObserver = NotificationCenter.default.addObserver(

@@ -65,7 +65,7 @@ Click the Deck icon in the menu bar to show or hide the panel. Right-click it fo
 - **Check for Updates**
 - **Quit Deck**
 
-To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut, or by opening it again from Applications or Spotlight.
+To hide the icon, turn off **Show in Menu Bar** in **Settings › General**. You can still open Deck with its keyboard shortcut, or by opening it again from Applications or Spotlight. If the Settings window is open or minimized, that window comes up instead.
 
 ## Launch at login
 

@@ -45,6 +45,8 @@ struct PressWatchTests {
     @Test("What may have been missed is not called undisturbed")
     func gaps() {
         #expect(watch(to: 1_200, presses: [], skipping: 1_050..<1_100).answer(during: tap(at: 1_000)) == .unknown)
+        // A key of 20 ms fits between two looks that are 30 ms apart.
+        #expect(watch(to: 1_200, presses: [1_051..<1_071], skipping: 1_051..<1_079).answer(during: tap(at: 1_000)) == .unknown)
         #expect(watch(from: 1_060, to: 1_200, presses: []).answer(during: tap(at: 1_000)) == .unknown)
         // Pressed before or after the modifier key, but in any case before the first look.
         #expect(watch(from: 1_020, to: 1_200, presses: [1_010..<1_090]).answer(during: tap(at: 1_000)) == .unknown)

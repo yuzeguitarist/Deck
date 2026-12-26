@@ -18,7 +18,6 @@ final class ModifierMonitor {
     private var presses = PressWatch()
     private var pressTimer: DispatchSourceTimer?
     private var clickMonitors: [Any] = []
-    private var isConfirming = false
 
     /// - Parameter onPress: While `watchesPresses` is on, a mouse button was pressed, or a key soon after a modifier key.
     init(onPress: @escaping () -> Void = {}, _ handler: @escaping (CGEvent) -> Void) {
@@ -131,12 +130,8 @@ final class ModifierMonitor {
         case .disturbed:
             break
         case .unknown:
-            guard !isConfirming else { return }
-            isConfirming = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-                guard let self else { return }
-                isConfirming = false
-                if Self.count(.keyDown) == start.keyCount { action() }
+                if self != nil, Self.count(.keyDown) == start.keyCount { action() }
             }
         }
     }
