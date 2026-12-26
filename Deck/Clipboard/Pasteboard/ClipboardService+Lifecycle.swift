@@ -180,7 +180,7 @@ extension ClipboardService {
             customTitle: sourceItem?.customTitle,
             sourceAnchor: sourceItem?.sourceAnchor,
             searchText: text,
-            contentLength: data.count,
+            contentLength: text.utf16.count,
             tagId: -1,
             itemType: .text
         )

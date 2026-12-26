@@ -32,7 +32,7 @@ struct KnownDevices: Sendable {
         self.profile = profile
         entries = try store.read(Self.name).map { try PropertyListDecoder().decode([String: Entry].self, from: $0) } ?? [:]
         // A suite that is out of use is not resumed.
-        for id in entries.keys { entries[id]?.secrets.removeAll { !profile.connections.allows($0.suite) || profile[$0.suite] == nil } }
+        for id in entries.keys { entries[id]?.secrets.removeAll { !profile.connections.allows($0.suite) || profile[$0.suite] == nil || $0.generation > ChainSecret.lastGeneration } }
     }
 
     subscript(_ device: String) -> Entry? { entries[device] }

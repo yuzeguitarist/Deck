@@ -62,7 +62,7 @@ extension AIToolService {
             contents.append(contentsOf: Self.parseStringArray(contentArray))
         }
 
-        guard await mayRun(call, risk: .changes) else { return denied(call) }
+        guard await mayRun(call, risk: .destroys) else { return denied(call) }
         let outcome = await memoryService.deleteMemoriesFromTool(
             memoryIDs: memoryIDs,
             contents: contents
@@ -191,7 +191,7 @@ extension AIToolService {
         }
         var asked = call
         asked.parameters["item_texts"] = .array(titles)
-        guard await mayRun(asked, risk: .changes) else { return denied(call) }
+        guard await mayRun(asked, risk: .destroys) else { return denied(call) }
         let outcome = await contextNoteService.deleteFromTool(ids: ids)
 
         var updated = call

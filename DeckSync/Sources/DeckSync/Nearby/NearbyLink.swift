@@ -850,7 +850,8 @@ public actor NearbyLink: RelayChannel {
     private func keepFresh(_ id: String, _ connection: NearbyConnection) async {
         while !Task.isCancelled, let agreed = known?[id]?.agreed, let route = others[id]?.routes[connection.way], route.connection === connection {
             let age = -agreed.timeIntervalSinceNow
-            guard age > Self.freshness else {
+            // The clock may have been ahead at the last agreement. Then its age says nothing.
+            guard age > Self.freshness || age < -60 else {
                 try? await Task.sleep(for: .seconds(min(Self.freshness - age + 1, 3600)), tolerance: .seconds(60))
                 continue
             }
@@ -1367,7 +1368,7 @@ public actor NearbyLink: RelayChannel {
             // Another connection of this join stored the key. The host may not have heard its thanks, and remembers
             // this connection when it hears them here.
             if joined == joining.guest, key == pairedKey {
-                try known?.meet(host.device, host.identity, secret, key: key.id, at: Date())
+                try meet(host, secret, key: key.id)
                 try? await connection.post(.thanks)
                 _ = try? await connection.next()
                 return host.device
@@ -1378,7 +1379,7 @@ public actor NearbyLink: RelayChannel {
             self.joining = nil
             do {
                 try secrets.write(SecretName.pairedKey, key.bytes)
-                try known?.meet(host.device, host.identity, secret, key: key.id, at: Date())
+                try meet(host, secret, key: key.id)
             } catch {
                 joining.continuation.resume(throwing: error)
                 throw error
@@ -1397,6 +1398,13 @@ public actor NearbyLink: RelayChannel {
             throw ChannelError.closed
         default: throw ChannelError.closed
         }
+    }
+
+    /// Remembers the host of a join. With other keys than before it is somebody else, who may not have what the device
+    /// of that name may have. Asked only now: another connection of the join may have met the same host meanwhile.
+    private func meet(_ host: Introduction, _ secret: ChainSecret, key: VaultKey.ID) throws {
+        let isSomebodyElse = known?[host.device].map { $0.identity != host.identity } ?? false
+        try known?.meet(host.device, host.identity, secret, key: key, vaults: isSomebodyElse ? [] : nil, at: Date())
     }
 
     private nonisolated func close(_ connection: NearbyConnection, after time: Duration) -> Task<Void, Never> {

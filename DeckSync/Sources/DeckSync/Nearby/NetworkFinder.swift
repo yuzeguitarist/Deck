@@ -6,13 +6,14 @@ import Network
 /// Announces this device on the local network and calls the others that it finds there. Two devices
 /// without a common network find each other over Wi-Fi.
 actor NetworkFinder: NearbyFinder {
-    private static let renewalInterval = Duration.seconds(12 * 3600)
+    private static let renewalInterval = Duration.seconds(6 * 3600)
 
     private let serve: ServeChannel
     private let startBrowser: @Sendable (NWBrowser) -> Void
     private let startListener: @Sendable (NWListener) -> Void
     private var plan = FinderPlan()
-    private var names = NearbyNames(Date())
+    private let now: @Sendable () -> Date
+    private var names: NearbyNames
     private var listeners: [VaultKey.ID: NWListener] = [:]
     private var browser: NWBrowser?
     private var found: [NWEndpoint] = []
@@ -27,8 +28,11 @@ actor NetworkFinder: NearbyFinder {
     init(
         startBrowser: @escaping @Sendable (NWBrowser) -> Void = { $0.start(queue: .global(qos: .utility)) },
         startListener: @escaping @Sendable (NWListener) -> Void = { $0.start(queue: .global(qos: .utility)) },
+        now: @escaping @Sendable () -> Date = { Date() },
         serve: @escaping ServeChannel
     ) {
+        self.now = now
+        names = NearbyNames(now())
         self.serve = serve
         self.startBrowser = startBrowser
         self.startListener = startListener
@@ -37,6 +41,8 @@ actor NetworkFinder: NearbyFinder {
     /// A resting app resumes discovery only while it has time to exchange changes.
     func follow(_ plan: FinderPlan) {
         self.plan = plan.isResting ? FinderPlan() : plan
+        // The app may have rested or slept for days, and the timer below does not run then.
+        if !self.plan.isEmpty { renew() }
         listen()
         browse()
         see(found)
@@ -49,20 +55,25 @@ actor NetworkFinder: NearbyFinder {
         } else if renewal == nil {
             renewal = Task {
                 while true {
-                    try? await Task.sleep(for: Self.renewalInterval, tolerance: .seconds(3600))
+                    try? await Task.sleep(for: Self.renewalInterval, tolerance: .seconds(600))
                     guard !Task.isCancelled else { return }
-                    renew()
+                    guard renew() else { continue }
+                    listen()
+                    see(found)
                 }
             }
         }
     }
 
     /// The names of yesterday are not used any more. Connections stay.
-    private func renew() {
-        names = NearbyNames(Date())
+    ///
+    /// - Returns: Whether the day has changed. Then `listen` announces the new names.
+    @discardableResult private func renew() -> Bool {
+        guard names.day != NearbyName.day(now()) else { return false }
+        names = NearbyNames(now())
         listeners.values.forEach { $0.cancel() }
         listeners = [:]
-        listen()
+        return true
     }
 
     private func listen() {
@@ -148,7 +159,7 @@ actor NetworkFinder: NearbyFinder {
         found = endpoints
         var places: [String: NWEndpoint] = [:]
         for endpoint in endpoints { if case .service(let text, _, _, _) = endpoint { places[text] = endpoint } }
-        for next in names.calls(places.keys.compactMap(NearbyName.init), plan) where !calls.contains(next.id) && (only == nil || only == next.id) {
+        for next in names.calls(places.keys.compactMap(NearbyName.init), plan, now: now()) where !calls.contains(next.id) && (only == nil || only == next.id) {
             guard let endpoint = places[next.other.text] else { continue }
             calls.insert(next.id)
             Task { await call(endpoint, next.id, with: next.key) }

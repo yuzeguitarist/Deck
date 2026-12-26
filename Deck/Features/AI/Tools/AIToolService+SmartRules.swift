@@ -28,6 +28,7 @@ private enum AISmartRuleToolParseError: LocalizedError {
 private enum AISmartRuleMutationError: LocalizedError {
     case invalidRuleID
     case ruleNotFound(String)
+    case ruleChanged
     case missingUpdatePayload
     case invalidRuleFormat
 
@@ -37,6 +38,8 @@ private enum AISmartRuleMutationError: LocalizedError {
             return "Missing or invalid rule_id"
         case .ruleNotFound(let ruleID):
             return String(format: "Smart rule not found: %@", ruleID)
+        case .ruleChanged:
+            return "The rule was changed while approval was pending. Read it again and ask again."
         case .missingUpdatePayload:
             return "Missing editable content: provide new_rule or at least one updatable field"
         case .invalidRuleFormat:
@@ -46,6 +49,12 @@ private enum AISmartRuleMutationError: LocalizedError {
 }
 
 extension AIToolService {
+    /// A question can stay open for minutes, and the person may edit the rule meanwhile. The switch alone does not
+    /// date the rule anew.
+    private static func isUnchanged(_ rule: SmartRule, since asked: SmartRule) -> Bool {
+        rule.updatedAt == asked.updatedAt && rule.isEnabled == asked.isEnabled
+    }
+
     private static func parseSmartRuleDraft(parameters: [String: AIJSONValue]) throws -> AISmartRuleDraft {
         let normalizedParameters = normalizeKeys(parameters)
         let ruleName = stringValue(in: normalizedParameters, keys: ["rule_name", "name"]) ?? ""
@@ -359,6 +368,11 @@ extension AIToolService {
         let approved = await mayRun(approvalCall, risk: risk(of: updatedRule))
         guard approved else { return denied(approvalCall) }
 
+        if let current = smartRuleService.rule(id: existingRule.id), !Self.isUnchanged(current, since: existingRule) {
+            return smartRuleToolFailureResult(
+                for: approvalCall, approved: true, action: "Changing", stage: "apply", error: AISmartRuleMutationError.ruleChanged)
+        }
+
         guard let savedRule = smartRuleService.updateRule(updatedRule) else {
             return smartRuleToolFailureResult(
                 for: approvalCall,
@@ -427,6 +441,11 @@ extension AIToolService {
 
         let approved = await mayRun(approvalCall, risk: .destroys)
         guard approved else { return denied(approvalCall) }
+
+        if let current = smartRuleService.rule(id: rule.id), !Self.isUnchanged(current, since: rule) {
+            return smartRuleToolFailureResult(
+                for: approvalCall, approved: true, action: "Deleting", stage: "apply", error: AISmartRuleMutationError.ruleChanged)
+        }
 
         guard let deletedRule = smartRuleService.deleteRule(id: rule.id) else {
             return smartRuleToolFailureResult(
