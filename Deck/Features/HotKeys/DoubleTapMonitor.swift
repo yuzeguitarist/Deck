@@ -3,7 +3,7 @@
 import AppKit
 
 /// Notices a double tap of ⌥ or ⌘ in any app, without a permission. macOS tells no app the keys that others get, so while a double
-/// tap is possible this looks at how many keys are down. Nothing shows which ones.
+/// tap is possible this looks at how many keys were pressed. Nothing here learns which ones.
 final class DoubleTapMonitor {
     private let modifiers: CGEventFlags
     private let onDoubleTap: () -> Void
@@ -11,7 +11,7 @@ final class DoubleTapMonitor {
     private var events: EventMonitor?
     private var timer: DispatchSourceTimer?
     private var lastModifier: CGEventTimestamp = 0
-    private var keysDown = 0
+    private var presses = 0
 
     init(for modifiers: CGEventFlags, onDoubleTap: @escaping () -> Void) {
         self.modifiers = modifiers
@@ -34,7 +34,7 @@ final class DoubleTapMonitor {
 
     /// Every 10 ms, a fraction of the shortest press, until the modifier keys have rested for too long.
     private func startLooking() {
-        keysDown = Self.countKeysDown()
+        presses = Self.countPresses()
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
         timer.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
@@ -54,12 +54,17 @@ final class DoubleTapMonitor {
 
     /// Another key makes it a shortcut. The last key that was typed before may still be down and does not count.
     private func look() {
-        let now = Self.countKeysDown()
-        if now > keysDown { doubleTap = ModifierDoubleTap() }
-        keysDown = now
+        let now = Self.countPresses()
+        if now > presses { doubleTap = ModifierDoubleTap() }
+        presses = now
     }
 
-    private static func countKeysDown() -> Int {
+    /// Grows with every press. macOS 27 is up to half a second late with its count of the presses, but shows every key that is down.
+    /// Before, the count is exact, and keys that a system shortcut takes, such as ⌘Space, are not shown.
+    private static func countPresses() -> Int {
+        guard #available(macOS 27, *) else {
+            return Int(CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown))
+        }
         let modifierKeys = 54...63
         return (0..<128).count { !modifierKeys.contains($0) && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
     }

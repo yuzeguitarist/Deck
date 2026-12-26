@@ -312,8 +312,8 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
         code_text = code_only(text)
         if re.search(r"\btapCreate\s*\(", code_text):
             problem(path, "hear modifier keys with EventMonitor: an event tap needs a permission, and macOS notes a vain attempt as a refusal")
-        if re.search(r"\b(?:secondsSinceLastEventType|counterForEventType)\s*\(", code_text):
-            problem(path, "use event timestamps and the state of the keys: macOS updates these numbers only every half second")
+        if re.search(r"\bsecondsSinceLastEventType\s*\(", code_text):
+            problem(path, "use event timestamps and the presses that DoubleTapMonitor counts: macOS 27 rounds this time to half a second")
 
     # Without a shortcut and a menu bar icon, opening the app again is the only way to Deck.
     if (entry := by_name.get("AppDelegate.swift")) is None or "applicationShouldHandleReopen" not in code_only(entry[1]):

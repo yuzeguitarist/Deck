@@ -73,7 +73,7 @@ class RegressionGuardRulesTests(unittest.TestCase):
     def test_modifier_listener_needs_no_permission_and_does_not_guess(self):
         monitor = check_layout.APP / "Features/HotKeys/DoubleTapMonitor.swift"
         for regression, diagnostic in (
-            ("let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)", "half second"),
+            ("let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)", "half a second"),
             ("let tap = CGEvent.tapCreate(tap: .cgSessionEventTap)", "EventMonitor"),
         ):
             with self.subTest(regression=regression):
