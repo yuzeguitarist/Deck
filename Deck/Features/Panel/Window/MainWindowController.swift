@@ -584,6 +584,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
             PreviewWindowController.shared.applyWindowLevelPreference()
         }
         updateCollectionBehavior()
+        // What is seen from now on belongs to the window that is below the panel now.
+        if !pinned, let window { adaptiveBackdropWindow = PanelBackdropLuminanceMonitor.windowBelow(window.frame) }
 
         let workspace = NSWorkspace.shared.notificationCenter
         pinnedObservers.forEach { workspace.removeObserver($0); DistributedNotificationCenter.default().removeObserver($0) }

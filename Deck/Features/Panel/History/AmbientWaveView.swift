@@ -19,6 +19,8 @@ enum AmbientScene {
 /// anything moving on the screen. One small picture is drawn for a frame, on the processor.
 struct AmbientWave: NSViewRepresentable {
     let scene: AmbientScene
+    /// Rises with every new copy, each of which sends its own light.
+    let copies: Int
     let isAnimating: Bool
     let isDark: Bool
 
@@ -27,7 +29,7 @@ struct AmbientWave: NSViewRepresentable {
     func makeNSView(context: Context) -> AmbientWaveView { AmbientWaveView() }
 
     func updateNSView(_ view: AmbientWaveView, context: Context) {
-        view.show(scene, isAnimating: isAnimating, isDark: isDark)
+        view.show(scene, copies: copies, isAnimating: isAnimating, isDark: isDark)
     }
 }
 
@@ -51,6 +53,7 @@ final class AmbientWaveView: NSView {
 
     private var scene = AmbientScene.idle
     private var shape = AmbientWaveView.shape(of: .idle)
+    private var copies = 0
     private var isAnimating = false
     private var isDark = false
     private var phase = 40.0
@@ -96,12 +99,20 @@ final class AmbientWaveView: NSView {
         draw()
     }
 
-    func show(_ scene: AmbientScene, isAnimating: Bool, isDark: Bool) {
+    func show(_ scene: AmbientScene, copies: Int, isAnimating: Bool, isDark: Bool) {
+        if copies != self.copies {
+            self.copies = copies
+            if isAnimating { lightStart = CACurrentMediaTime() }
+        }
+        var isRedrawn = isDark != self.isDark
         if scene != self.scene {
             self.scene = scene
-            if scene == .newCopy { lightStart = CACurrentMediaTime() }
+            if !isAnimating {
+                // Without motion the wave takes its new shape at once.
+                shape = Self.shape(of: scene)
+                isRedrawn = true
+            }
         }
-        let isRedrawn = isDark != self.isDark
         self.isDark = isDark
         self.isAnimating = isAnimating
         updateTimer()

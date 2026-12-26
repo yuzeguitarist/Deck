@@ -148,11 +148,16 @@ struct ClipboardImagePreviewView: View {
             return
         }
 
-        // The rows of the vertical list keep no picture that the preview could show at once.
-        if loadedImage?.itemID != itemID, ClipboardImagePreviewCache.cardImage(of: itemID) == nil {
-            let saved = await item.loadSavedHistoryImageThumbnail(maxPixelSize: Int(min(512, max(pixelBounds.width, pixelBounds.height))))
-            guard !Task.isCancelled else { return }
-            if let saved { loadedImage = (itemID, saved, nil) }
+        if loadedImage?.itemID != itemID {
+            if let ready = ClipboardImagePreviewCache.cardImage(of: itemID) {
+                // Kept, so that the next picture follows this one and not the one before it.
+                loadedImage = (itemID, ready, nil)
+            } else {
+                // The rows of the vertical list keep no picture that the preview could show at once.
+                let saved = await item.loadSavedHistoryImageThumbnail(maxPixelSize: Int(min(512, max(pixelBounds.width, pixelBounds.height))))
+                guard !Task.isCancelled else { return }
+                if let saved { loadedImage = (itemID, saved, nil) }
+            }
         }
 
         let gate = ClipItemThumbnailDecodeGate.shared

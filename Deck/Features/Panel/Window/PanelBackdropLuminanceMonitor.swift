@@ -44,7 +44,7 @@ final class PanelBackdropLuminanceMonitor: NSObject, CALayerDelegate {
 
     func note(isDark: Bool, over window: CGWindowID?) {
         guard let window else { return }
-        if windows.count >= Self.maxEntries { windows.removeAll(keepingCapacity: true) }
+        if windows.count >= Self.maxEntries, windows[window] == nil { windows.removeAll(keepingCapacity: true) }
         windows[window] = isDark
     }
 

@@ -8,6 +8,7 @@ struct AmbientBarView: View {
     @State private var vm = DeckViewModel.shared
     @State private var dataStore = DeckDataStore.shared
     @State private var isShowingCopy = false
+    @State private var copies = 0
     @State private var copyTask: Task<Void, Never>?
     @State private var isResting = false
     @State private var restTask: Task<Void, Never>?
@@ -26,6 +27,7 @@ struct AmbientBarView: View {
     var body: some View {
         AmbientWave(
             scene: scene,
+            copies: copies,
             isAnimating: dataStore.isPanelActive && !isResting && !reduceMotion,
             isDark: colorScheme == .dark
         )
@@ -64,6 +66,7 @@ struct AmbientBarView: View {
     private func showCopy() {
         copyTask?.cancel()
         isShowingCopy = true
+        copies += 1
         copyTask = Task {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled { isShowingCopy = false }

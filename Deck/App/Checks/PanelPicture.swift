@@ -59,8 +59,9 @@ enum PanelPicture {
         /// are then taken at the moments in `film`, in seconds after it.
         var action: String?
         var card: Int?
-        /// Films the window from half a second before the action until this many seconds after it began. The
-        /// names of the frames have their milliseconds, counted from the first.
+        /// Films the window from half a second before the action until this many seconds after it began, instead
+        /// of the moments in `film`. Menus and previews have windows of their own and are not in it. The names
+        /// of the frames have their milliseconds, counted from the first.
         var burst: Double?
         var clips: [Clip]
         /// Shows the chat window with this conversation instead of the panel.
@@ -155,7 +156,7 @@ enum PanelPicture {
                     let marked = NSAttributedString(string: letters, attributes: [
                         .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: NSColor.controlAccentColor, .markedClauseSegment: 0,
                     ])
-                    editor.setMarkedText(marked, selectedRange: NSRange(location: letters.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+                    editor.setMarkedText(marked, selectedRange: NSRange(location: marked.length, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
                 } else if text.hasPrefix("^") {
                     let pasteboard = NSPasteboard.withUniqueName()
                     pasteboard.clearContents()
@@ -284,7 +285,7 @@ enum PanelPicture {
                     try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: name))
                 }
             }
-            for moment in scene.film ?? (scene.burst == nil ? [1] : []) {
+            for moment in scene.burst == nil ? scene.film ?? [1] : [] {
                 try await Task.sleep(until: start + .milliseconds(Int(moment * 1000)), clock: .continuous)
                 let name = String(format: "%@-%04d.png", (output as NSString).deletingPathExtension, Int(moment * 1000))
                 try await capture(window, to: URL(fileURLWithPath: name))

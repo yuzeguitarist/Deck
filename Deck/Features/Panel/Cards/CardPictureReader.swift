@@ -53,10 +53,10 @@ final class CardPictureReader {
         guard !Task.isCancelled, !pool.hasPicture(of: itemID, targetPixelSize: pixelBounds), let thumbnail = await item.loadHistoryImageThumbnail(fitting: pixelBounds), !Task.isCancelled else { return }
 
         // The pool hands pictures to cards only. This one takes it like a card and lets go of it at once.
-        generation &+= 1
-        let (cardID, binding, image) = (ObjectIdentifier(self), generation, thumbnail.image)
         let sourceSize = thumbnail.sourceSize ?? item.cachedHistoryImageDimensions
         guard !pool.hasPicture(of: itemID, targetPixelSize: pixelBounds) else { return }
+        generation &+= 1
+        let (cardID, binding, image) = (ObjectIdentifier(self), generation, thumbnail.image)
         pool.bindCard(cardID: cardID, itemID: itemID, generation: binding)
         // A later request may have taken the place of this one.
         defer { if generation == binding { pool.unbind(cardID: cardID) } }

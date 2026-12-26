@@ -27,13 +27,14 @@ nonisolated final class SearchRulePillLayout: NSLayoutManager {
         let selected = Array(UnsafeBufferPointer(start: rectArray, count: rectCount))
         // A pill that is selected as a whole shows it with its own color.
         let shown = MainActor.assumeIsolated { pills?.boxes(in: charRange, at: origin) ?? [] }
+        let beginsWithPill = MainActor.assumeIsolated { pills?.pieces.contains { $0.range.location == charRange.location } == true }
         color.setFill()
         for rect in selected {
             // Lower than a pill, so what is selected in one stays inside it.
             var box = rect.insetBy(dx: 0, dy: 3)
             // Where a pill begins or ends what is selected, no grey corner shows beside its round end.
             if let last = shown.last, last.maxX >= box.maxX - 1 { box.size.width = last.midX - box.minX }
-            if let first = shown.first, first.minX <= box.minX + 1 { (box.origin.x, box.size.width) = (first.midX, box.maxX - first.midX) }
+            if let first = shown.first, beginsWithPill { (box.origin.x, box.size.width) = (first.midX, box.maxX - first.midX) }
             guard box.width > 0 else { continue }
             let corner = min(4, box.width / 2)
             let path = CGPath(roundedRect: box, cornerWidth: corner, cornerHeight: corner, transform: nil)
@@ -185,13 +186,25 @@ final class SearchRulePills: NSObject, NSLayoutManagerDelegate {
         }
         if index > 0, pieces.contains(where: { NSMaxRange($0.range) == index }) || index == length {
             let last = layout.glyphRange(forCharacterRange: NSRange(location: index - 1, length: 1), actualCharacterRange: nil)
-            let end = layout.boundingRect(forGlyphRange: last, in: container).maxX
             // Behind the round end of a finished pill, a little apart from the last character elsewhere.
-            return end + (closedPill(endingAt: index) == nil ? 1 : Self.inset + 2)
+            if let pill = closedPill(endingAt: index) {
+                let glyphs = layout.glyphRange(forCharacterRange: pill.range, actualCharacterRange: nil)
+                return layout.boundingRect(forGlyphRange: glyphs, in: container).maxX + Self.inset + 2
+            }
+            let end = layout.boundingRect(forGlyphRange: last, in: container)
+            return isRightToLeft(last.location) ? end.minX - 1 : end.maxX + 1
         }
         let glyph = layout.glyphIndexForCharacter(at: max(0, min(index, length - 1)))
+        if isRightToLeft(glyph) { return layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX }
         let start = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + layout.location(forGlyphAt: glyph).x
         return start - (pieces.contains { $0.range.location == index } ? 1 : 0)
+    }
+
+    /// Whether the text runs to the left there, as Arabic and Hebrew do.
+    private func isRightToLeft(_ glyph: Int) -> Bool {
+        var level: UInt8 = 0
+        layout.getGlyphs(in: NSRange(location: glyph, length: 1), glyphs: nil, properties: nil, characterIndexes: nil, bidiLevels: &level)
+        return level % 2 == 1
     }
 
     fileprivate func draw(at origin: NSPoint) {
@@ -210,6 +223,8 @@ final class SearchRulePills: NSObject, NSLayoutManagerDelegate {
         let text = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: piece.prefix, actualCharacterRange: nil), in: container)
         box.origin.x -= piece.hasMarker ? 0 : Self.inset
         box.size.width += piece.hasMarker ? Self.inset : Self.inset * 2
+        let gap = gap(before: piece.range.location)
+        (box.origin.x, box.size.width) = (box.minX + gap, box.width - gap)
         box = NSRect(x: box.minX, y: box.midY - Self.height / 2, width: box.width, height: Self.height).integral
         return (box, text.minX + origin.x)
     }
@@ -266,6 +281,12 @@ final class SearchRulePills: NSObject, NSLayoutManagerDelegate {
         return true
     }
 
+    /// The room in front of a pill that follows another one without a space, for the round end of that one and
+    /// for the insertion point between them.
+    private func gap(before index: Int) -> CGFloat {
+        pieces.contains { NSMaxRange($0.range) == index } ? Self.inset + 4 : 0
+    }
+
     private func isMarker(_ index: Int) -> Bool {
         markedKind(at: index) != nil
     }
@@ -308,7 +329,7 @@ final class SearchRulePills: NSObject, NSLayoutManagerDelegate {
         _ layoutManager: NSLayoutManager, boundingBoxForControlGlyphAt glyphIndex: Int, for textContainer: NSTextContainer,
         proposedLineFragment proposedRect: NSRect, glyphPosition: NSPoint, characterIndex charIndex: Int
     ) -> NSRect {
-        let width = markedKind(at: charIndex).map { Self.inset + Self.symbolWidth(of: $0) + Self.symbolGap } ?? spaceWidth(at: charIndex) ?? 0
+        let width = markedKind(at: charIndex).map { gap(before: charIndex) + Self.inset + Self.symbolWidth(of: $0) + Self.symbolGap } ?? spaceWidth(at: charIndex) ?? 0
         return NSRect(x: glyphPosition.x, y: glyphPosition.y, width: width, height: proposedRect.height)
     }
 }

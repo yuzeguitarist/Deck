@@ -28,7 +28,7 @@ struct PreviewZoomControl: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "原始大小"))
+            .accessibilityLabel(String(localized: "缩放至窗口大小"))
             .accessibilityValue(Text(verbatim: "\(Int((scale * 100).rounded()))%"))
             PreviewZoomButton(symbol: "plus", label: String(localized: "放大"), height: height, isEnabled: scale < range.upperBound) {
                 onChange(min(range.upperBound, scale + Self.step))

@@ -44,6 +44,21 @@ enum MarkdownPreviewCache {
     }
 }
 
+/// Shows only when formatting takes long enough to notice, so an ordinary text appears without a flash of it.
+private struct MarkdownLoadingIndicator: View {
+    @State private var isShown = false
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.small)
+            .opacity(isShown ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(250))
+                if !Task.isCancelled { isShown = true }
+            }
+    }
+}
+
 struct MarkdownTextPreviewView: View {
     let text: String
     var textHorizontalInset: CGFloat = 18
@@ -61,11 +76,17 @@ struct MarkdownTextPreviewView: View {
                     textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
                     scrollContentInsets: scrollContentInsets
                 )
+            } else {
+                MarkdownLoadingIndicator()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: text) {
-            guard result == nil else { return }
+            if let result {
+                // The cache may let go of it while it still shows.
+                rendered = (text, result)
+                return
+            }
             let task = Task.detached(priority: .userInitiated) { [text] in MarkdownPreviewRenderer.render(text) }
             let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             guard !Task.isCancelled else { return }
@@ -107,7 +128,7 @@ struct MarkdownFilePreviewView: View {
                         .foregroundStyle(.secondary)
                 }
             case nil:
-                EmptyView()
+                MarkdownLoadingIndicator()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -334,7 +334,7 @@ enum SearchRuleParser {
                 j += 1
                 continue
             }
-            if !inQuotes, c.isWhitespace { break }
+            if !inQuotes, c.isWhitespace || c == SearchRuleToken.marker { break }
             valueChars.append(c)
             j += 1
         }

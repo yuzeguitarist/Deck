@@ -271,7 +271,11 @@ extension HorizontalHistoryCardView {
     /// Fits the visible part of an app icon to its place, whatever margin the icon file leaves around it.
     func showAppIcon(_ icon: CGImage?, at path: String) {
         appIconLayer.contents = icon
-        guard let icon else { return }
+        guard let icon else {
+            // The outline of the icon before it must not stay.
+            appIconLayer.borderWidth = 0
+            return
+        }
         let shape = AppIconShape.of(icon, at: path)
         appIconLayer.contentsRect = shape.visibleRect
         appIconLayer.cornerRadius = shape.isTile ? Const.radius - Self.headerIconInset : 0
