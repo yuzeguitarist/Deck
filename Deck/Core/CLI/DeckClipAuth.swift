@@ -73,6 +73,6 @@ nonisolated enum DeckClipAuth {
             if lower.hasPrefix("ja") { return "ja" }
             if lower.hasPrefix("ko") { return "ko" }
         }
-        return "zh-Hans"
+        return "en"
     }
 }

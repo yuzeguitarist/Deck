@@ -38,8 +38,9 @@ class Deck:
         if not os.environ.get("CI"):
             environment["DECK_MEMOPT_PASTEBOARD"] = "com.yuzeguitar.Deck.tests"
         self.log = open(self.storage / "app.log", "w+")
+        # A language Deck is not translated into, so all of this also runs in what Deck falls back to.
         self.app = subprocess.Popen(
-            [Path(os.environ["DECK_APP"]) / "Contents/MacOS/Deck", "-AppleLanguages", "(en)"],
+            [Path(os.environ["DECK_APP"]) / "Contents/MacOS/Deck", "-AppleLanguages", "(es)"],
             env=environment, stdin=subprocess.PIPE, stdout=self.log, stderr=subprocess.STDOUT)
         self.files = self.home / "Library/Application Support/Deck"
         for _ in range(600):
@@ -122,6 +123,24 @@ def pdf(text):
         data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
     table = b"".join(b"%010d 00000 n \n" % place for place in places)
     return data + b"xref\n0 6\n0000000000 65535 f \n%strailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (table, len(data))
+
+
+class Languages(unittest.TestCase):
+    def test_a_language_deck_does_not_have_becomes_english(self):
+        self.assertEqual((DECK.files / "deckclip_locale").read_text(), "en")
+
+    def test_deckclip_speaks_the_language_of_deck(self):
+        def health(terminal, **environment):
+            return subprocess.run(
+                ["env", "-u", "DECKCLIP_LANG", f"LC_ALL={terminal}", os.environ["DECKCLIP"], "health"],
+                capture_output=True, text=True, timeout=60, env=DECK.environment | environment, check=True).stdout
+
+        self.assertIn("Connected to Deck", health("zh_CN.UTF-8"))
+        with tempfile.TemporaryDirectory() as home:
+            files = Path(home) / "Library/Application Support/Deck"
+            files.mkdir(parents=True)
+            (files / "deckclip_locale").write_text("zh-Hans")
+            self.assertIn("已连接 Deck", health("en_US.UTF-8", HOME=home))
 
 
 class Clips(unittest.TestCase):
