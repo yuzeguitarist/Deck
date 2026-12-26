@@ -26,20 +26,20 @@ extension ClipboardService {
     }
 
     func setupAppActivationTracking() {
+        noteActivation(of: NSWorkspace.shared.frontmostApplication)
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
         ) { [weak self] notification in
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                return
-            }
-            MainActor.assumeIsolated {
-                guard app.bundleIdentifier != Bundle.main.bundleIdentifier,
-                      !Self.isScreenshotTool(app) else { return }
-                self?.lastContentApplication = app
-            }
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.noteActivation(of: app) }
         }
+    }
+
+    private func noteActivation(of app: NSRunningApplication?) {
+        guard let app, app.bundleIdentifier != Bundle.main.bundleIdentifier, !Self.isScreenshotTool(app) else { return }
+        lastContentApplication = app
     }
 
     private static let screenshotToolKeywords = [

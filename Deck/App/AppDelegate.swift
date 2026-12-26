@@ -19,6 +19,8 @@ final class AppDelegate: NSObject {
     private var databaseErrorObserver: NSObjectProtocol?
     private var agentTermSignalSource: DispatchSourceSignal?
     private var hasShownAccessibilityPermissionAlert = false
+    var isInitialized = false
+    private var wasReopenedEarly = false
 
     lazy var statusMenu: NSMenu = {
         let menu = NSMenu(title: "Deck")
@@ -176,6 +178,33 @@ extension AppDelegate: NSApplicationDelegate {
         }
     }
 
+    /// Opening Deck again always shows something, also when its shortcut does not work and its menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // AppKit brings these to the front.
+        if sender.windows.contains(where: { !($0 is DeckPanel) && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }) {
+            return true
+        }
+        // A click on a notification reopens Deck as well, just before or after macOS tells about the click.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard !UpdateNotificationManager.shared.wasJustClicked else { return }
+            self.showPanelAfterReopening()
+        }
+        return false
+    }
+
+    private func showPanelAfterReopening() {
+        guard isInitialized else {
+            wasReopenedEarly = true
+            return
+        }
+        showPanel()
+    }
+
+    private func showPanel() {
+        ClipboardService.shared.reconcileOnUserInteractionIfNeeded()
+        mainWindowController.showIfClosed()
+    }
+
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
     }
@@ -236,6 +265,7 @@ extension AppDelegate: NSApplicationDelegate {
     }
 
     private func initializeApp() {
+        defer { isInitialized = true }
         logInputMonitoringStartupState()
 
         setupMenuBar()
@@ -333,8 +363,8 @@ extension AppDelegate: NSApplicationDelegate {
 
         ProcessRenewal.shared.start()
         OCRBacklog.shared.resume()
-        if ProcessRenewal.shouldOpenPanelOnLaunch {
-            showMainWindow()
+        if ProcessRenewal.shouldOpenPanelOnLaunch || wasReopenedEarly {
+            showPanel()
         }
 
         pauseStateObserver = NotificationCenter.default.addObserver(

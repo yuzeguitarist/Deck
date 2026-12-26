@@ -538,6 +538,15 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    func forgetPreApp() { preApp = nil }
+    #endif
+
+    /// Shows the panel, also when it is just closing.
+    func showIfClosed() {
+        guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
+        setPresented(true, animated: true)
+    }
 
     private func applyPendingPresentation() {
         guard !isAnimating, let pending = pendingPresentation else { return }
@@ -642,7 +651,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
                 pendingPreApp = frontmost
             } else {
-                pendingPreApp = nil
+                // Opening Deck again, for one, has brought it to the front already.
+                pendingPreApp = ClipboardService.shared.lastContentApplication
             }
             if isProcessingData {
                 pendingPreApp = nil

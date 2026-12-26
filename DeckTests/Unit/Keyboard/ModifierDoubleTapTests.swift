@@ -95,9 +95,7 @@ struct ModifierDoubleTapTests {
 
     @Test("Ordinary keys and clicks cancel a pending double Command, including mouse navigation macros")
     func interrupted() {
-        #expect(ModifierDoubleTap.eventMask & (1 << CGEventType.flagsChanged.rawValue) != 0)
         for type in [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown] {
-            #expect(ModifierDoubleTap.eventMask & (1 << type.rawValue) != 0)
             let interrupt = CGEvent(source: nil)!
             interrupt.type = type
             let between = optionPresses([100]) + [interrupt] + optionPresses([200, 300])
@@ -113,6 +111,14 @@ struct ModifierDoubleTapTests {
             ]
             #expect(triggers(events, enabled: .maskCommand) == [370])
         }
+    }
+
+    @Test("Shortcuts that software sends, one right after the other, are no double tap")
+    func software() {
+        let events = [100, 200].flatMap { time in
+            [flags(kVK_Command, .maskCommand, at: time), flags(kVK_Command, [], at: time + 5)]
+        }
+        #expect(triggers(events, enabled: .maskCommand).isEmpty)
     }
 
     @Test("Both sides held together, other modifiers and disabled shortcuts cannot trigger a pair")

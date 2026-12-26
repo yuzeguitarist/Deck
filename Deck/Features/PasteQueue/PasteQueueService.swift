@@ -227,22 +227,16 @@ final class PasteQueueService: @unchecked Sendable {
     @ObservationIgnored var consumedPhysicalPasteKey: (keyCode: UInt16, modifiers: NSEvent.ModifierFlags)?
     @ObservationIgnored var copyTriggerGeneration: UInt64 = 0
     @ObservationIgnored var copySelectionTask: Task<Void, Never>?
-    @ObservationIgnored var hasLoggedEventTapCreationFailure = false
     @ObservationIgnored var hasLoggedKeyDownTapCreationFailure = false
     @ObservationIgnored var lastObservedPhysicalModifiers: NSEvent.ModifierFlags = []
 
-    // Uses a CGEvent tap instead of an NSEvent monitor, which is more reliable.
-    // A low-frequency flagsChanged tap stays resident; a keyDown tap is attached only when a Deck shortcut might match,
+    // A monitor of the modifier keys stays; a keyDown tap is attached only when a Deck shortcut might match,
     // so ordinary typing does not wake Deck on every keyDown.
-    var eventTap: CFMachPort?
-    var runLoopSource: CFRunLoopSource?
+    @ObservationIgnored var modifierMonitor: EventMonitor?
     var keyDownEventTap: CFMachPort?
     var keyDownRunLoopSource: CFRunLoopSource?
     var keyDownTapAutoRemoveWorkItem: DispatchWorkItem?
-    var fallbackMonitor: Any?
-    @ObservationIgnored var inputMonitoringPermissionPolicy = InputMonitoringPermissionPolicy()
     @ObservationIgnored var keyDownTapRecoveryObserver: NSObjectProtocol?
-    @ObservationIgnored var keyDownTapRecoveryWorkItem: DispatchWorkItem?
     @ObservationIgnored var cachedVKeyCode: UInt16 = KeyCode.v
     @ObservationIgnored var cachedControlVKeyCode: UInt16 = KeyCode.v
     @ObservationIgnored var cachedCKeyCode: UInt16 = KeyCode.c

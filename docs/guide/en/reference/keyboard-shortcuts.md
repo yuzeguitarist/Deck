@@ -7,12 +7,12 @@ Shortcuts marked with an asterisk (*) need Accessibility permission. The name of
 
 ## Global shortcuts
 
-These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can also require **Input Monitoring** to detect their keys while another app is active. On macOS versions that require it, macOS asks the first time they are used; if you deny it, turn Deck on in **System Settings › Privacy & Security › Input Monitoring**.
+These work in any app. Queue-paste, Paste Stack, and typing-paste shortcuts can also require **Input Monitoring** to detect their keys while another app is active. On macOS versions that require it, macOS or Deck asks the first time they are used; if you deny it, turn Deck on in **System Settings › Privacy & Security › Input Monitoring**.
 
 | Shortcut | Action | Change it in |
 |---|---|---|
 | **⇧⌘V** | Show or hide the panel. On installs upgraded from 1.4.5 or earlier it is **⌘P**. | **Settings › Shortcuts**, **Show/Hide Deck** |
-| Double-tap **⌥** or **⌘** * | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
+| Double-tap **⌥** or **⌘** | Show or hide the panel. Off by default. | **Settings › Shortcuts**, **Press Option Twice** and **Press Command Twice** |
 | Unset by default * | Start or close Paste Stack. | **Settings › Shortcuts**, **Paste Stack** |
 | **⌃⌘V** | Paste the next item in queue mode. **⇧⌘V** on upgraded installs. | **Settings › Shortcuts**, **Paste in Order** |
 | **⌥⌘V** * | Paste by typing. | **Settings › Shortcuts**, **Paste by Typing** |

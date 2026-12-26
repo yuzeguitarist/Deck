@@ -14,6 +14,9 @@ enum DeckApp {
         LaunchedExecutable.record()
         // The same executable recognizes text for the app in a process of its own.
         if CommandLine.arguments.dropFirst().first == OCRWorker.argument { OCRWorker.run() }
+        if CommandLine.arguments.dropFirst().first == PermissionEntry.askArgument {
+            exit(CGRequestListenEventAccess() ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
         #if DEBUG
         // The renewal check's slow successor does not finish launching before its predecessor gives up.
         if ProcessInfo.processInfo.environment["DECK_MEMOPT_STALL_LAUNCH"] != nil,

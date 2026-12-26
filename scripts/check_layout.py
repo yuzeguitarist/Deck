@@ -303,18 +303,21 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
         if "AppIconAppearanceResolver" not in code_text:
             problem(path, "must resolve and cache light/dark app icons via AppIconAppearanceResolver")
 
-    for name in ("HotKeyManager.swift", "ModifierDoubleTap.swift"):
+    # Double taps of modifier keys work without any permission.
+    for name in ("HotKeyManager.swift", "DoubleTapMonitor.swift", "ModifierDoubleTap.swift"):
         if (entry := by_name.get(name)) is None:
             problem(APP, f"missing {name} for modifier shortcuts")
             continue
         path, text = entry
         code_text = code_only(text)
+        if re.search(r"\btapCreate\s*\(", code_text):
+            problem(path, "hear modifier keys with EventMonitor: an event tap needs a permission, and macOS notes a vain attempt as a refusal")
         if re.search(r"\bsecondsSinceLastEventType\s*\(", code_text):
-            problem(path, "use event timestamps and ordered key and mouse events for modifier shortcuts")
-        if name == "HotKeyManager.swift" and not re.search(
-            r"\beventsOfInterest\s*:\s*ModifierDoubleTap\s*\.\s*eventMask\b", code_text
-        ):
-            problem(path, "subscribe to ModifierDoubleTap.eventMask so shortcut chords cancel double taps")
+            problem(path, "use event timestamps and the presses that DoubleTapMonitor counts: macOS 27 rounds this time to half a second")
+
+    # Without a shortcut and a menu bar icon, opening the app again is the only way to Deck.
+    if (entry := by_name.get("AppDelegate.swift")) is None or "applicationShouldHandleReopen" not in code_only(entry[1]):
+        problem(APP / "App/AppDelegate.swift", "show the panel in applicationShouldHandleReopen")
 
     # Guard 9: Xcode project must render both Default and Dark macOS renditions from deck.icon via ictool.
     if pbxproj_text is None:
