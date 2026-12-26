@@ -70,19 +70,15 @@ class RegressionGuardRulesTests(unittest.TestCase):
     def test_current_sources_pass_regression_guards(self):
         self.assertEqual(self._run(), [])
 
-    def test_modifier_listener_cannot_guess_interruptions_or_subscribe_to_flags_alone(self):
-        manager = check_layout.APP / "Features/HotKeys/HotKeyManager.swift"
+    def test_modifier_listener_needs_no_permission_and_does_not_guess(self):
+        monitor = check_layout.APP / "Features/HotKeys/DoubleTapMonitor.swift"
         for regression, diagnostic in (
-            ("let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)",
-             "event timestamps"),
-            ("CGEvent.tapCreate(eventsOfInterest: 1 << CGEventType.flagsChanged.rawValue)",
-             "ModifierDoubleTap.eventMask"),
-            ("CGEvent.tapCreate(eventsOfInterest: ModifierDoubleTap.eventMask)", "ModifierMonitor"),
-            ("CGEvent.tapCreate(eventsOfInterest: ModifierDoubleTap.eventMask); ModifierMonitor { toggle($0) }", "confirmDoubleTap"),
+            ("let elapsed = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)", "half second"),
+            ("let tap = CGEvent.tapCreate(tap: .cgSessionEventTap)", "EventMonitor"),
         ):
             with self.subTest(regression=regression):
                 mutated = dict(self.sources)
-                mutated[manager] = regression
+                mutated[monitor] = regression
                 self.assertTrue(any(diagnostic in message for message in self._run(mutated)))
 
     def test_opening_the_app_again_must_be_answered(self):

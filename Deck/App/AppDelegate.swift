@@ -186,7 +186,7 @@ extension AppDelegate: NSApplicationDelegate {
         }
         // A click on a notification reopens Deck as well, just before or after macOS tells about the click.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard !UpdateNotificationManager.shared.takeClick() else { return }
+            guard !UpdateNotificationManager.shared.wasJustClicked else { return }
             self.showPanelAfterReopening()
         }
         return false

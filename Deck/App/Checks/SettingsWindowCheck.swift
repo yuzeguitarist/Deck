@@ -382,16 +382,14 @@ enum SettingsWindowCheck {
         }
         try await open()
         let without = height()
-        for allow in [{ InputMonitoringPermission.showRefused(with: .granted) }, { InputMonitoringPermission.tapWorks() }] {
-            InputMonitoringPermission.showRefused(with: .denied)
-            try await open()
-            let with = height()
-            guard with > without + 20 else { throw Failure(description: "no row about Input Monitoring: \(without) and \(with)") }
-            allow()
-            // The page looks again every five seconds.
-            guard await MemOptBenchmark.wait(9, { abs(height() - without) < 1 }) else {
-                throw Failure(description: "the row about Input Monitoring stays after it was allowed")
-            }
+        InputMonitoringPermission.showMissing()
+        try await open()
+        let with = height()
+        guard with > without + 20 else { throw Failure(description: "no row about Input Monitoring: \(without) and \(with)") }
+        InputMonitoringPermission.tapWorks()
+        // The page looks again every five seconds.
+        guard await MemOptBenchmark.wait(9, { abs(height() - without) < 1 }) else {
+            throw Failure(description: "the row about Input Monitoring stays after it was allowed")
         }
         if let folder { try capture(window, to: folder.appendingPathComponent("general-allowed.png")) }
     }

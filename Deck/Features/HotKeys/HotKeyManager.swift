@@ -26,14 +26,7 @@ final class HotKeyManager {
     // MARK: - Modifier Double-Tap
 
     private var enabledModifiers: CGEventFlags = []
-    private var modifierDoubleTap = ModifierDoubleTap()
-    private var modifierEventTap: CFMachPort?
-    private var modifierRunLoopSource: CFRunLoopSource?
-    private var hasLoggedModifierTapFailure = false
-    /// Hears the modifier keys when the event tap does not, and counts their taps on its own.
-    private var modifierMonitor: ModifierMonitor?
-    private var monitoredDoubleTap = ModifierDoubleTap()
-    private var lastModifierToggle: CGEventTimestamp = 0
+    private var doubleTapMonitor: DoubleTapMonitor?
 
     // MARK: - Recording Suspension
 
@@ -213,33 +206,19 @@ final class HotKeyManager {
     }
 
     private func syncModifierTap() {
-        let workspace = NSWorkspace.shared.notificationCenter
-        workspace.removeObserver(self)
-        guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else {
-            stopModifierTap()
-            modifierMonitor?.stop()
-            modifierMonitor = nil
-            return
-        }
-
-        modifierDoubleTap = ModifierDoubleTap()
-        monitoredDoubleTap = ModifierDoubleTap()
-        // A double tap that still waits for its confirmation was made before this change of the settings.
-        lastModifierToggle = DispatchTime.now().uptimeNanoseconds
-        if modifierMonitor == nil {
-            modifierMonitor = ModifierMonitor(onPress: { [weak self] in self?.monitoredDoubleTap = ModifierDoubleTap() }) { [weak self] event in
-                self?.handleMonitoredEvent(event)
+        doubleTapMonitor?.stop()
+        doubleTapMonitor = nil
+        guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else { return }
+        doubleTapMonitor = DoubleTapMonitor(for: enabledModifiers) { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, !self.isHotKeyHandlingSuspended else { return }
+                self.handleAppLaunchHotKey(reason: .deckModifierTap)
             }
         }
-        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
-            workspace.addObserver(self, selector: #selector(recoverModifierTap), name: name, object: nil)
-        }
-        recoverModifierTap()
     }
 
     @objc private func applicationWillTerminate() {
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
-        stopModifierTap()
+        doubleTapMonitor?.stop()
         unregisterAllHotKeys()
         if let eventHandlerRef {
             let status = RemoveEventHandler(eventHandlerRef)
@@ -511,120 +490,5 @@ final class HotKeyManager {
         nextHotKeyId &+= 1
         hotKeyIds[key] = id
         return id
-    }
-
-    // MARK: - Modifier Tap Handling
-
-    /// macOS tells Deck about no modifier keys at all.
-    var isModifierListeningBlocked: Bool { modifierMonitor?.isBlocked == true }
-
-    @objc private func recoverModifierTap() {
-        guard !enabledModifiers.isEmpty, !isHotKeyHandlingSuspended else { return }
-        if let tap = modifierEventTap {
-            if CFMachPortIsValid(tap) {
-                if CGEvent.tapIsEnabled(tap: tap) { return }
-                modifierDoubleTap = ModifierDoubleTap()
-                CGEvent.tapEnable(tap: tap, enable: true)
-                if CGEvent.tapIsEnabled(tap: tap) { return }
-            }
-            stopModifierTap()
-        }
-
-        guard InputMonitoringPermission.mayAllowTap(.listenOnly), let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .listenOnly,
-            eventsOfInterest: ModifierDoubleTap.eventMask,
-            callback: { _, type, event, refcon in
-                guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
-                let manager = Unmanaged<HotKeyManager>.fromOpaque(refcon).takeUnretainedValue()
-                manager.handleModifierEvent(type: type, event: event)
-                return Unmanaged.passUnretained(event)
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            reportModifierTapFailure()
-            return
-        }
-
-        modifierEventTap = tap
-        modifierRunLoopSource = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: tap), Self.hasEventTap(.listenOnly, for: ModifierDoubleTap.eventMask) else {
-            stopModifierTap()
-            reportModifierTapFailure()
-            return
-        }
-        hasLoggedModifierTapFailure = false
-    }
-
-    /// Whether an enabled tap of Deck gets all of these events. macOS leaves out the ones that it does not permit.
-    static func hasEventTap(_ options: CGEventTapOptions, for events: CGEventMask) -> Bool {
-        var count: UInt32 = 0
-        guard CGGetEventTapList(0, nil, &count) == .success else { return false }
-        var taps = Array(repeating: CGEventTapInformation(), count: Int(count))
-        guard CGGetEventTapList(count, &taps, &count) == .success else { return false }
-        return taps.contains {
-            $0.tappingProcess == getpid() && $0.tapPoint == .cgSessionEventTap && $0.options == options
-                && $0.enabled && $0.eventsOfInterest == events
-        }
-    }
-
-    private func reportModifierTapFailure() {
-        guard !hasLoggedModifierTapFailure else { return }
-        hasLoggedModifierTapFailure = true
-        log.warn("Modifier event tap unavailable; a monitor hears the modifier keys. Will retry on app switch or wake.")
-    }
-
-    private func stopModifierTap() {
-        if let source = modifierRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            modifierRunLoopSource = nil
-        }
-        if let tap = modifierEventTap {
-            CFMachPortInvalidate(tap)
-            modifierEventTap = nil
-        }
-        modifierDoubleTap = ModifierDoubleTap()
-    }
-
-    private func handleModifierEvent(type: CGEventType, event: CGEvent) {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            modifierDoubleTap = ModifierDoubleTap()
-            recoverModifierTap()
-            return
-        }
-        if type == .flagsChanged { modifierMonitor?.heardFromTap(event) }
-        // While a password is typed, macOS tells a tap the modifier keys but not the others, so ⌘A and ⌘V look like a double tap.
-        if IsSecureEventInputEnabled() {
-            modifierDoubleTap = ModifierDoubleTap()
-            return
-        }
-        guard !isHotKeyHandlingSuspended,
-              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval) else { return }
-        toggleForModifiers(event)
-    }
-
-    private var monitorStandsIn: Bool {
-        guard let modifierMonitor else { return false }
-        return modifierEventTap == nil || modifierMonitor.isTapSilent || IsSecureEventInputEnabled()
-    }
-
-    private func handleMonitoredEvent(_ event: CGEvent) {
-        modifierMonitor?.watchesPresses = monitorStandsIn
-        guard monitoredDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval),
-              monitorStandsIn else { return }
-        modifierMonitor?.confirmDoubleTap { [weak self] in self?.toggleForModifiers(event) }
-    }
-
-    /// The tap and the monitor give the same event the same time, so a tap that was only late does not toggle again.
-    private func toggleForModifiers(_ event: CGEvent) {
-        guard event.timestamp > lastModifierToggle else { return }
-        lastModifierToggle = event.timestamp
-        DispatchQueue.main.async {
-            guard !self.isHotKeyHandlingSuspended else { return }
-            self.handleAppLaunchHotKey(reason: .deckModifierTap)
-        }
     }
 }

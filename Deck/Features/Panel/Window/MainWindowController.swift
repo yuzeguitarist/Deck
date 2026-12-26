@@ -17,7 +17,6 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     private let panelScreenEdgeGutter: CGFloat = Const.verticalWindowInset
     private(set) var preApp: NSRunningApplication?
     private var pendingPreApp: NSRunningApplication?
-    private var reopenedFrom: NSRunningApplication?
     
     let viewController = MainViewController()
     let vm = DeckViewModel.shared
@@ -546,15 +545,11 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     /// Shows the panel, also when it is just closing.
     func showIfClosed() {
         guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
-        // Opening Deck again has brought it to the front already. An app without a menu bar may have been there before.
-        reopenedFrom = ClipboardService.shared.lastOtherApplication ?? NSWorkspace.shared.menuBarOwningApplication
         setPresented(true, animated: true)
     }
 
     private func applyPendingPresentation() {
-        guard !isAnimating else { return }
-        defer { reopenedFrom = nil }
-        guard let pending = pendingPresentation else { return }
+        guard !isAnimating, let pending = pendingPresentation else { return }
         pendingPresentation = nil
         switch pending {
         case .toggle:
@@ -656,9 +651,9 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
                 pendingPreApp = frontmost
             } else {
-                pendingPreApp = reopenedFrom
+                // Opening Deck again, for one, has brought it to the front already.
+                pendingPreApp = ClipboardService.shared.lastContentApplication
             }
-            reopenedFrom = nil
             if isProcessingData {
                 pendingPreApp = nil
                 completionHandler?()

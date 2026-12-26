@@ -19,81 +19,16 @@ extension PasteQueueService {
             removeEventTap()
             return
         }
-        if let existingTap = eventTap {
-            if !CGEvent.tapIsEnabled(tap: existingTap) {
-                CGEvent.tapEnable(tap: existingTap, enable: true)
-            }
-            if CGEvent.tapIsEnabled(tap: existingTap) {
-                reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: allowPermissionPrompt)
-                return
-            }
-            // WindowServer kept the existing tap disabled (e.g. created before permissions were granted);
-            // tear down the dead port and recreate it cleanly.
-            removeEventTap()
-        }
+        // Only the modifier keys are heard all the time. A tap for the other keys comes and goes with them.
         if modifierMonitor == nil {
-            modifierMonitor = ModifierMonitor { [weak self] event in self?.handleMonitoredModifier(event) }
-        }
-
-        // A CGEvent tap is more reliable than NSEvent.addGlobalMonitorForEvents and works in more apps.
-        // Only flagsChanged stays resident; specific shortcuts are handled by a temporary keyDown tap.
-        let eventMask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
-
-        guard InputMonitoringPermission.mayAllowTap(.listenOnly), let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .listenOnly,
-            eventsOfInterest: eventMask,
-            callback: { proxy, type, event, refcon in
-                return PasteQueueService.handleEventTapCallback(proxy: proxy, type: type, event: event, refcon: refcon)
-            },
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
-            if !hasLoggedEventTapCreationFailure {
-                hasLoggedEventTapCreationFailure = true
-                log.warn("Failed to create CGEvent flagsChanged tap; a monitor hears the modifiers of Deck shortcuts")
+            modifierMonitor = EventMonitor(.flagsChanged) { [weak self] event in
+                guard !Self.isSynthetic(event) else { return }
+                self?.handleFlagsChanged(event: event)
             }
-            armWithoutEventTap(allowPermissionPrompt: allowPermissionPrompt)
-            return
         }
-
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-
-        if let source = runLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-            CGEvent.tapEnable(tap: tap, enable: true)
-            guard CGEvent.tapIsEnabled(tap: tap) else {
-                // On macOS 27, a listenOnly flagsChanged tap can be returned by tapCreate yet remain disabled
-                // while permissions are missing. Do not keep a zombie enabled=false port that blocks recovery.
-                if !hasLoggedEventTapCreationFailure {
-                    hasLoggedEventTapCreationFailure = true
-                    log.warn("CGEvent flagsChanged tap remained disabled after enable; a monitor hears the modifiers of Deck shortcuts")
-                }
-                removeFlagsTap()
-                armWithoutEventTap(allowPermissionPrompt: allowPermissionPrompt)
-                return
-            }
-            hasLoggedEventTapCreationFailure = false
-            log.info("CGEvent flagsChanged tap installed for Deck shortcuts")
-            reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: allowPermissionPrompt)
-        } else {
-            removeEventTap()
-        }
-    }
-
-    /// The key-down tap can work without Input Monitoring. A person who starts to use it learns at once when it does not.
-    private func armWithoutEventTap(allowPermissionPrompt: Bool) {
-        if allowPermissionPrompt {
-            installKeyDownTapIfNeeded()
-            guard keyDownEventTap != nil else { return }
-        }
-        reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: allowPermissionPrompt)
-    }
-
-    private func handleMonitoredModifier(_ event: CGEvent) {
-        guard eventTap == nil || modifierMonitor?.isTapSilent == true, !Self.isSynthetic(event) else { return }
-        handleFlagsChanged(event: event)
+        // A person who starts to use the keys learns at once when they do not work.
+        if allowPermissionPrompt { installKeyDownTapIfNeeded() }
+        reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: false)
     }
 
     private static func isSynthetic(_ event: CGEvent) -> Bool {
@@ -101,30 +36,11 @@ extension PasteQueueService {
     }
 
     func removeEventTap() {
-        cancelKeyDownTapPermissionRecovery()
         removeKeyDownTap(force: true)
         removeTypingPanicEventTap()
         lastObservedPhysicalModifiers = []
-
         modifierMonitor?.stop()
         modifierMonitor = nil
-        removeFlagsTap()
-    }
-
-    private func removeFlagsTap() {
-        let tap = eventTap
-        let source = runLoopSource
-        eventTap = nil
-        runLoopSource = nil
-
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-        }
-        if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            CFRunLoopSourceInvalidate(source)
-        }
     }
 
     static func handleEventTapCallback(
@@ -140,22 +56,13 @@ extension PasteQueueService {
         let service = Unmanaged<PasteQueueService>.fromOpaque(refcon).takeUnretainedValue()
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = service.eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
             if let tap = service.keyDownEventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
             return Unmanaged.passUnretained(event)
         }
 
-        if type == .flagsChanged { service.modifierMonitor?.heardFromTap(event) }
         if isSynthetic(event) {
-            return Unmanaged.passUnretained(event)
-        }
-
-        if type == .flagsChanged {
-            service.handleFlagsChanged(event: event)
             return Unmanaged.passUnretained(event)
         }
 
@@ -409,6 +316,7 @@ extension PasteQueueService {
         }
     }
 
+    /// macOS does not tell when a permission changes, but the person changes apps to give it.
     func observeKeyDownTapPermissionRecovery() {
         #if DEBUG
         if MemOptIsolation.isActive { return }
@@ -419,73 +327,13 @@ extension PasteQueueService {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self, needsGlobalEventTap else { return }
-            if let existingTap = eventTap {
-                if !CGEvent.tapIsEnabled(tap: existingTap) {
-                    setupGlobalHotkey(allowPermissionPrompt: false)
-                }
-            } else {
-                setupGlobalHotkey(allowPermissionPrompt: false)
-            }
-            MainActor.assumeIsolated { self.retryRefusedKeyDownTap() }
-            guard eventTap != nil,
-                  keyDownEventTap == nil,
-                  requiresPersistentKeyDownTapForTypingPaste else {
-                return
-            }
-            installKeyDownTapIfNeeded(allowPermissionPrompt: false)
-        }
-    }
-
-    /// Learns that Input Monitoring was allowed without waiting for the next shortcut.
-    private func retryRefusedKeyDownTap() {
-        guard InputMonitoringPermission.isMissing else { return }
-        installKeyDownTapIfNeeded(allowPermissionPrompt: false)
-        guard keyDownEventTap != nil else { return }
-        reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: false)
-    }
-
-    // macOS has no public Input Monitoring change notification. Retry silently while the system prompt
-    // or System Settings toggle can still be in progress whenever a bare shortcut or disabled flags tap
-    // cannot rearm itself from modifier presses.
-    private func scheduleKeyDownTapPermissionRecovery(attemptsRemaining: Int = 30) {
-        let needsEventTapRecovery = needsGlobalEventTap
-            && (eventTap.map { !CGEvent.tapIsEnabled(tap: $0) } ?? true)
-        guard attemptsRemaining > 0, requiresPersistentKeyDownTapForTypingPaste || needsEventTapRecovery else {
-            cancelKeyDownTapPermissionRecovery()
-            return
-        }
-        cancelKeyDownTapPermissionRecovery()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.keyDownTapRecoveryWorkItem = nil
-            guard self.needsGlobalEventTap else { return }
-            if let existingTap = self.eventTap {
-                if !CGEvent.tapIsEnabled(tap: existingTap) {
-                    self.setupGlobalHotkey(allowPermissionPrompt: false)
-                }
-            } else {
-                self.setupGlobalHotkey(allowPermissionPrompt: false)
-            }
-            if self.eventTap != nil,
-               self.keyDownEventTap == nil,
-               self.requiresPersistentKeyDownTapForTypingPaste {
+            MainActor.assumeIsolated {
+                guard let self, self.needsGlobalEventTap,
+                      InputMonitoringPermission.isMissing || self.requiresPersistentKeyDownTapForTypingPaste else { return }
                 self.installKeyDownTapIfNeeded(allowPermissionPrompt: false)
-            }
-            let stillNeedsEventTap = self.eventTap.map { !CGEvent.tapIsEnabled(tap: $0) } ?? true
-            let stillNeedsPersistentKeyDownTap = self.requiresPersistentKeyDownTapForTypingPaste
-                && self.keyDownEventTap == nil
-            if stillNeedsEventTap || stillNeedsPersistentKeyDownTap {
-                self.scheduleKeyDownTapPermissionRecovery(attemptsRemaining: attemptsRemaining - 1)
+                self.reconcileKeyDownTapForCurrentShortcut(allowPermissionPrompt: false)
             }
         }
-        keyDownTapRecoveryWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: workItem)
-    }
-
-    private func cancelKeyDownTapPermissionRecovery() {
-        keyDownTapRecoveryWorkItem?.cancel()
-        keyDownTapRecoveryWorkItem = nil
     }
 
     private func installKeyDownTapIfNeeded(allowPermissionPrompt: Bool = true) {
@@ -497,7 +345,7 @@ extension PasteQueueService {
         // Permission answers can keep their old value in this process after a permission changes.
         // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
-        guard InputMonitoringPermission.mayAllowTap(.defaultTap), let tap = CGEvent.tapCreate(
+        guard AccessibilityPermission.isGranted, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
             options: .defaultTap,
@@ -535,18 +383,13 @@ extension PasteQueueService {
             }
             hasLoggedKeyDownTapCreationFailure = false
             InputMonitoringPermission.tapWorks()
-            cancelKeyDownTapPermissionRecovery()
         } else {
             removeKeyDownTap(force: true)
         }
     }
 
     private func handleKeyDownTapCreationFailure() {
-        let isInUse = isQueueMode || isCollectingCopies || requiresPersistentKeyDownTapForTypingPaste
-        if InputMonitoringPermission.tapFailed(isInUse: isInUse),
-           requiresPersistentKeyDownTapForTypingPaste || eventTap == nil {
-            scheduleKeyDownTapPermissionRecovery()
-        }
+        InputMonitoringPermission.tapFailed(isInUse: isQueueMode || isCollectingCopies || requiresPersistentKeyDownTapForTypingPaste)
     }
 
     private func scheduleKeyDownTapAutoRemoval() {
@@ -572,9 +415,6 @@ extension PasteQueueService {
     private func removeKeyDownTap(force: Bool = false) {
         guard force || !requiresPersistentKeyDownTapForTypingPaste else { return }
 
-        if force {
-            cancelKeyDownTapPermissionRecovery()
-        }
         keyDownTapAutoRemoveWorkItem?.cancel()
         keyDownTapAutoRemoveWorkItem = nil
         consumedPhysicalPasteKey = nil

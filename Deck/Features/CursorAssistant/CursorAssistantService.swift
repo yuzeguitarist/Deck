@@ -98,8 +98,8 @@ final class CursorAssistantService {
     /// Run loop source
     private var runLoopSource: CFRunLoopSource?
 
-    /// Tries again whenever the person changes apps, such as after a visit to System Settings.
-    private var retryObserver: NSObjectProtocol?
+    /// Looks after the tap whenever the person changes apps, such as after a visit to System Settings.
+    private var appChangeObserver: NSObjectProtocol?
 
     /// The insertion point is a frame on the screen.
     var onShow: ((_ items: [ClipboardItem], _ caret: CGRect) -> Void)?
@@ -115,16 +115,21 @@ final class CursorAssistantService {
     // MARK: - Public Methods
 
     func startMonitoring() {
-        guard eventTap == nil || retryObserver != nil else { return }
+        if appChangeObserver == nil {
+            appChangeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.startMonitoring() }
+            }
+        }
+        guard !hearsKeys else { return }
         removeTap()
 
-        let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
-
-        guard InputMonitoringPermission.mayAllowTap(.defaultTap), let tap = CGEvent.tapCreate(
+        guard AccessibilityPermission.isGranted, let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: eventMask,
+            eventsOfInterest: Self.eventMask,
             callback: { proxy, type, event, refcon in
                 guard let refcon = refcon else { return Unmanaged.passUnretained(event) }
                 let service = Unmanaged<CursorAssistantService>.fromOpaque(refcon).takeUnretainedValue()
@@ -132,7 +137,7 @@ final class CursorAssistantService {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            retryWhenAppChanges()
+            InputMonitoringPermission.tapFailed(isInUse: false)
             return
         }
 
@@ -145,40 +150,28 @@ final class CursorAssistantService {
         }
 
         CGEvent.tapEnable(tap: tap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: tap) else {
-            removeTap()
-            retryWhenAppChanges()
-            return
-        }
-        // Without Input Monitoring macOS can leave out the keys and enable the tap for the modifiers, enough for the trigger key.
-        guard HotKeyManager.hasEventTap(.defaultTap, for: eventMask) else {
-            retryWhenAppChanges()
-            return
-        }
-
-        stopRetrying()
+        guard hearsKeys else { return InputMonitoringPermission.tapFailed(isInUse: false) }
         InputMonitoringPermission.tapWorks()
         log.info("CursorAssistant: Started monitoring with CGEvent tap")
     }
 
-    private func retryWhenAppChanges() {
-        _ = InputMonitoringPermission.tapFailed(isInUse: false)
-        guard retryObserver == nil else { return }
-        log.error("CursorAssistant: Failed to create event tap. Need accessibility permission.")
-        retryObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startMonitoring() }
+    private static let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+
+    /// Without Input Monitoring macOS can leave out the keys and enable the tap for the modifiers, enough for the trigger key.
+    private var hearsKeys: Bool {
+        guard eventTap != nil else { return false }
+        var count: UInt32 = 0
+        CGGetEventTapList(0, nil, &count)
+        var taps = Array(repeating: CGEventTapInformation(), count: Int(count))
+        CGGetEventTapList(count, &taps, &count)
+        return taps.contains {
+            $0.tappingProcess == getpid() && $0.options == .defaultTap && $0.enabled && $0.eventsOfInterest == Self.eventMask
         }
     }
 
-    private func stopRetrying() {
-        if let retryObserver { NSWorkspace.shared.notificationCenter.removeObserver(retryObserver) }
-        retryObserver = nil
-    }
-
     func stopMonitoring() {
-        stopRetrying()
+        if let appChangeObserver { NSWorkspace.shared.notificationCenter.removeObserver(appChangeObserver) }
+        appChangeObserver = nil
         removeTap()
         hide()
         log.info("CursorAssistant: Stopped monitoring")
@@ -328,13 +321,6 @@ final class CursorAssistantService {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
-                if !CGEvent.tapIsEnabled(tap: tap) {
-                    DispatchQueue.main.async {
-                        guard self.isEnabled else { return }
-                        self.removeTap()
-                        self.startMonitoring()
-                    }
-                }
             }
             return Unmanaged.passUnretained(event)
         }

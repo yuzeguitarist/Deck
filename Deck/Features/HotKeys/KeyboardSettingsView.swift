@@ -14,16 +14,9 @@ struct KeyboardSettingsView: View {
     @State private var pasteStackShortcut: KeyboardShortcut = HotKeyManager.shared.getHotKey(key: "paste_stack")?.shortcut ?? .empty
     @State private var pasteStackInterceptsCommandV = DeckUserDefaults.pasteStackInterceptsCommandV
     @State private var hasAccessibilityPermission = AccessibilityPermission.isGranted
-    @State private var isModifierListeningBlocked = HotKeyManager.shared.isModifierListeningBlocked
     @State private var queuePasteShortcut = DeckUserDefaults.queuePasteShortcut
     @State private var quickPasteNumberModifier = DeckUserDefaults.quickPasteNumberModifier
     @State private var queueQuickSelectAnchor = DeckUserDefaults.queueQuickSelectAnchor
-
-    /// The double taps need no permission as a rule, so there is only something to say when they do not arrive.
-    private func modifierSubtitle(enabled: Bool) -> String? {
-        guard enabled, isModifierListeningBlocked else { return nil }
-        return hasAccessibilityPermission ? InputMonitoringPermission.instruction : AccessibilityPermission.instruction
-    }
 
     private var pasteStackSubtitle: String {
         let base = NSLocalizedString("边复制边收集，按顺序粘贴", comment: "Paste Stack shortcut subtitle")
@@ -93,7 +86,6 @@ struct KeyboardSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Option 键", comment: "Double tap Option"),
-                    subtitle: modifierSubtitle(enabled: doubleOptionToggle),
                     isOn: $doubleOptionToggle
                 )
                 .onChange(of: doubleOptionToggle) { _, newValue in
@@ -103,7 +95,6 @@ struct KeyboardSettingsView: View {
 
                 SettingsToggleRow(
                     title: NSLocalizedString("连按两下 Command 键", comment: "Double tap Command"),
-                    subtitle: modifierSubtitle(enabled: doubleCommandToggle),
                     isOn: $doubleCommandToggle,
                     showDivider: false
                 )
@@ -254,7 +245,6 @@ struct KeyboardSettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             hasAccessibilityPermission = AccessibilityPermission.isGranted
-            isModifierListeningBlocked = HotKeyManager.shared.isModifierListeningBlocked
         }
         .onReceive(
             DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))

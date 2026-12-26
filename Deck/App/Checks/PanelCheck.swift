@@ -471,36 +471,18 @@ enum PanelCheck {
         expect(NSWorkspace.shared.frontmostApplication == .current, "Deck is not in front any more, so this tells nothing")
         expect(panel.preApp == origin, "after opening Deck again, a paste goes to \(panel.preApp?.localizedName ?? "nothing") instead of \(origin.localizedName ?? "?")")
 
-        // The panel is already opening, so this has nothing to open. It must not leave the app behind for a later opening.
-        try await close()
-        panel.toggleWindow()
-        panel.showIfClosed()
-        try await settle(800)
-        try await close()
-        panel.forgetPreApp()
-        panel.toggleWindow()
-        try await settle(800)
-        expect(NSWorkspace.shared.frontmostApplication == .current, "Deck is not in front any more, so this tells nothing")
-        expect(panel.preApp == nil, "a request that found the panel opening left \(panel.preApp?.localizedName ?? "an app") behind")
-
         try await close()
         UpdateNotificationManager.shared.lastClick = .now
         try reopen()
-        // The second request has to come within the time of the click.
-        guard await MemOptBenchmark.wait(5, { UpdateNotificationManager.shared.lastClick == nil }) else {
-            throw Failure(description: "opening Deck again does not ask about a click on a notification")
-        }
-        expect(!isOpen(), "a click on a notification shows the panel")
-        try reopen()
         try await settle(800)
-        expect(isOpen(), "opening Deck again right after a click on a notification does not show the panel")
-        try await close()
+        expect(!isOpen(), "a click on a notification shows the panel")
+        UpdateNotificationManager.shared.lastClick = nil
         try reopen()
         try await settle(100)
         UpdateNotificationManager.shared.lastClick = .now
         try await settle(700)
         expect(!isOpen(), "a click on a notification that macOS tells of after reopening Deck shows the panel")
-        try await close()
+        UpdateNotificationManager.shared.lastClick = nil
 
         var prompts = 0
         MemOptIsolation.isProtected = true

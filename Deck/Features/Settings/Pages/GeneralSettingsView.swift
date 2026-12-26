@@ -251,7 +251,7 @@ struct GeneralSettingsView: View {
                         ),
                         showDivider: false
                     ) {
-                        Button(InputMonitoringPermission.allowTitle ?? NSLocalizedString("打开设置", comment: "Go to settings")) {
+                        Button(NSLocalizedString("启用", comment: "Input Monitoring permission: button that turns it on")) {
                             Task {
                                 await InputMonitoringPermission.allow()
                                 refreshPermissionStatus()

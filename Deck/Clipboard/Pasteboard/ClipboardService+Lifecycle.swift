@@ -38,9 +38,8 @@ extension ClipboardService {
     }
 
     private func noteActivation(of app: NSRunningApplication?) {
-        guard let app, app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-        lastOtherApplication = app
-        if !Self.isScreenshotTool(app) { lastContentApplication = app }
+        guard let app, app.bundleIdentifier != Bundle.main.bundleIdentifier, !Self.isScreenshotTool(app) else { return }
+        lastContentApplication = app
     }
 
     private static let screenshotToolKeywords = [

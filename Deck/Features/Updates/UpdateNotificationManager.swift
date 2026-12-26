@@ -7,12 +7,8 @@ import UserNotifications
 final class UpdateNotificationManager: NSObject, UNUserNotificationCenterDelegate {
     static let shared = UpdateNotificationManager()
 
-    /// Whether the person clicked one of Deck's notifications within the last second. Each click answers once, because it reopens
-    /// Deck once.
-    func takeClick() -> Bool {
-        defer { lastClick = nil }
-        return lastClick.map { $0.duration(to: .now) < .seconds(1) } ?? false
-    }
+    /// The person clicked one of Deck's notifications within the last second.
+    var wasJustClicked: Bool { lastClick.map { $0.duration(to: .now) < .seconds(1) } ?? false }
     var lastClick: ContinuousClock.Instant?
 
     private let center = UNUserNotificationCenter.current()

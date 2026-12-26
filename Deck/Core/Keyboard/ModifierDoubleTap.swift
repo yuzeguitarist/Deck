@@ -5,8 +5,8 @@ import CoreGraphics
 import Foundation
 
 struct ModifierDoubleTap {
-    static let eventMask = [CGEventType.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-        .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+    /// Nobody lets go of a key sooner. Software that sends shortcuts does.
+    private static let shortestPress: CGEventTimestamp = 20 * NSEC_PER_MSEC
 
     private struct Press {
         let key: CGEventFlags
@@ -45,7 +45,8 @@ struct ModifierDoubleTap {
             return false
         }
 
-        guard let held, held.code == code, held.isWithin(interval, of: event.timestamp) else { return cancel() }
+        guard let held, held.code == code, held.isWithin(interval, of: event.timestamp),
+              event.timestamp - held.time >= Self.shortestPress else { return cancel() }
         self.held = nil
         if let firstTap, firstTap.key == key, firstTap.isWithin(interval, of: held.time) {
             self.firstTap = nil

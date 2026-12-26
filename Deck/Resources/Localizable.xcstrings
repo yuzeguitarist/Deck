@@ -661,49 +661,49 @@
         }
       }
     },
-    "如果 Deck 不在列表中，请点按“＋”添加。如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。" : {
-      "comment" : "Input Monitoring permission: Deck is not listed, or listed without effect after an update",
+    "如果随后打开“系统设置”，请在“%@”中打开 Deck 的开关。" : {
+      "comment" : "Input Monitoring permission: what is left to do if System Settings opens; the name of the list",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wenn Deck nicht in der Liste steht, klicken Sie auf „+“, um es hinzuzufügen. Wenn Deck in der Liste steht und der Schalter eingeschaltet ist, entfernen Sie Deck und fügen Sie es erneut hinzu."
+            "value" : "Wenn danach die Systemeinstellungen geöffnet werden, aktivieren Sie unter „%@“ den Schalter für Deck."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "If Deck is not in the list, click “+” to add it. If Deck is in the list and its switch is on, remove it, then add it again."
+            "value" : "If System Settings opens next, turn on the switch for Deck under “%@”."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si Deck ne figure pas dans la liste, cliquez sur « + » pour l’ajouter. Si Deck figure dans la liste et que son interrupteur est activé, supprimez-le, puis ajoutez-le de nouveau."
+            "value" : "Si Réglages Système s’ouvre ensuite, activez l’interrupteur de Deck sous « %@ »."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deck がリストにない場合は、「＋」をクリックして追加してください。Deck がリストにあってスイッチがオンの場合は、いったん削除してからもう一度追加してください。"
+            "value" : "続けて「システム設定」が開いた場合は、「%@」で Deck のスイッチをオンにしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deck이 목록에 없으면 ‘+’를 클릭하여 추가하세요. Deck이 목록에 있고 스위치가 켜져 있으면 제거한 다음 다시 추가하세요."
+            "value" : "이어서 시스템 설정이 열리면 ‘%@’에서 Deck의 스위치를 켜세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "如果 Deck 不在列表中，请点按“＋”添加。如果 Deck 已在列表中且开关已打开，请将其移除，然后重新添加。"
+            "value" : "如果随后打开“系统设置”，请在“%@”中打开 Deck 的开关。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "如果 Deck 不在列表中，請按一下「＋」加入。如果 Deck 已在列表中且開關已打開，請將其移除，然後重新加入。"
+            "value" : "如果隨後打開「系統設定」，請在「%@」中開啟 Deck 的開關。"
           }
         }
       }
