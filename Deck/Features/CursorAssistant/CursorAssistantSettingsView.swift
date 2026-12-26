@@ -47,6 +47,7 @@ struct CursorAssistantSettingsView: View {
                 .onChange(of: isEnabled) { _, newValue in
                     DeckUserDefaults.cursorAssistantEnabled = newValue
                     CursorAssistantService.shared.isEnabled = newValue
+                    if newValue, InputMonitoringPermission.isMissing { _ = InputMonitoringPermission.tapFailed(isInUse: true) }
                 }
 
                 SettingsPickerRow(

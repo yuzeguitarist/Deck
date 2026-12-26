@@ -538,6 +538,10 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    func forgetPreApp() { preApp = nil }
+    #endif
+
     /// Shows the panel, also when it is just closing.
     func showIfClosed() {
         guard !isAuthenticating, isAnimating || !viewController.isPresented else { return }
@@ -647,7 +651,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
                frontmost.bundleIdentifier != Bundle.main.bundleIdentifier {
                 pendingPreApp = frontmost
             } else {
-                pendingPreApp = nil
+                // Opening Deck again brings it to the front, but leaves the menu bar to the app that the person came from.
+                pendingPreApp = NSWorkspace.shared.menuBarOwningApplication
             }
             if isProcessingData {
                 pendingPreApp = nil

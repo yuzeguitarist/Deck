@@ -39,7 +39,7 @@ extension PasteQueueService {
         // Only flagsChanged stays resident; specific shortcuts are handled by a temporary keyDown tap.
         let eventMask: CGEventMask = (1 << CGEventType.flagsChanged.rawValue)
 
-        guard InputMonitoringPermission.mayAllowTap, let tap = CGEvent.tapCreate(
+        guard InputMonitoringPermission.mayAllowTap(.listenOnly), let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
@@ -497,7 +497,7 @@ extension PasteQueueService {
         // Permission answers can keep their old value in this process after a permission changes.
         // Trying the tap on every chord is the authoritative check and makes a manual grant work without relaunching.
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
-        guard InputMonitoringPermission.mayAllowTap, let tap = CGEvent.tapCreate(
+        guard InputMonitoringPermission.mayAllowTap(.defaultTap), let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
             options: .defaultTap,

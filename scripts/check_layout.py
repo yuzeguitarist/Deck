@@ -317,6 +317,8 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
             problem(path, "subscribe to ModifierDoubleTap.eventMask so shortcut chords cancel double taps")
         if name == "HotKeyManager.swift" and "ModifierMonitor" not in code_text:
             problem(path, "hear modifier keys with ModifierMonitor too: macOS withholds events from the tap without Input Monitoring")
+        if name == "HotKeyManager.swift" and not re.search(r"\bconfirmDoubleTap\b", code_text):
+            problem(path, "confirm a double tap of ModifierMonitor with confirmDoubleTap: it does not hear keys such as ⌘⇥")
 
     # Without a shortcut and a menu bar icon, opening the app again is the only way to Deck.
     if (entry := by_name.get("AppDelegate.swift")) is None or "applicationShouldHandleReopen" not in code_only(entry[1]):

@@ -41,7 +41,9 @@ enum InputMonitoringPermission {
 
     /// Whether a tap for keys can work. A vain attempt does harm up to macOS 26: a system prompt appears, and macOS notes a
     /// refusal that still counts once the person allows Deck to control apps.
-    static var mayAllowTap: Bool { AXIsProcessTrusted() || authorizationStatus == .granted }
+    static func mayAllowTap(_ options: CGEventTapOptions) -> Bool {
+        AccessibilityPermission.isGranted || options == .listenOnly && authorizationStatus == .granted
+    }
 
     /// Up to macOS 26 the permission to control apps includes this one, unless an entry says otherwise.
     private static var comesWithAccessibility: Bool { PastePermission.pane == .accessibility }
@@ -76,7 +78,8 @@ enum InputMonitoringPermission {
         case .offerSettings:
             log.warn("Input Monitoring permission is missing; Deck shortcuts cannot intercept keys")
             DeckUserDefaults.hasOfferedInputMonitoring = true
-            DispatchQueue.main.async { ask() }
+            // An alert that a block of the main queue shows would hold up the queue.
+            RunLoop.main.perform { MainActor.assumeIsolated { ask() } }
             return false
         }
     }
@@ -99,14 +102,15 @@ enum InputMonitoringPermission {
 
     /// The button for `allow()` where that needs no visit to System Settings.
     static var allowTitle: String? {
-        comesWithAccessibility ? NSLocalizedString("允许", comment: "Input Monitoring permission: button that allows it at once") : nil
+        comesWithAccessibility ? NSLocalizedString("启用", comment: "Input Monitoring permission: button that turns it on at once") : nil
     }
 
     /// Removes an entry that stands in the way. If that is not enough, opens the list with a fresh entry for Deck, so that only
     /// its switch is left to turn on.
     static func allow() async {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else { return }
-        if authorizationStatus != .granted {
+        // The person may have allowed Deck while the alert was open.
+        if isMissing {
             // The answer can be out of date, so a second visit must not remove what the person has allowed since the first.
             if !hasRemovedEntry {
                 hasRemovedEntry = true

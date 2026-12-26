@@ -225,7 +225,9 @@ final class HotKeyManager {
         modifierDoubleTap = ModifierDoubleTap()
         monitoredDoubleTap = ModifierDoubleTap()
         if modifierMonitor == nil {
-            modifierMonitor = ModifierMonitor { [weak self] event in self?.handleMonitoredEvent(event) }
+            modifierMonitor = ModifierMonitor(onPress: { [weak self] in self?.monitoredDoubleTap = ModifierDoubleTap() }) { [weak self] event in
+                self?.handleMonitoredEvent(event)
+            }
         }
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didWakeNotification] {
             workspace.addObserver(self, selector: #selector(recoverModifierTap), name: name, object: nil)
@@ -526,7 +528,7 @@ final class HotKeyManager {
             stopModifierTap()
         }
 
-        guard InputMonitoringPermission.mayAllowTap, let tap = CGEvent.tapCreate(
+        guard InputMonitoringPermission.mayAllowTap(.listenOnly), let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .listenOnly,
@@ -593,27 +595,25 @@ final class HotKeyManager {
         }
         if type == .flagsChanged { modifierMonitor?.heardFromTap(event) }
         guard !isHotKeyHandlingSuspended,
-              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval) else { return }
+              modifierDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval),
+              !IsSecureEventInputEnabled() else { return }
         toggleForModifiers(event)
     }
 
+    /// While a password is typed, macOS tells a tap the modifier keys but not the others, so ⌘A and ⌘V look like a double tap.
     private var monitorStandsIn: Bool {
         guard let modifierMonitor else { return false }
-        return modifierEventTap == nil || modifierMonitor.isTapSilent
+        return modifierEventTap == nil || modifierMonitor.isTapSilent || IsSecureEventInputEnabled()
     }
 
     private func handleMonitoredEvent(_ event: CGEvent) {
-        modifierMonitor?.hearsOtherKeys = monitorStandsIn
+        modifierMonitor?.watchesPresses = monitorStandsIn
         guard monitoredDoubleTap.handle(event, enabled: enabledModifiers, interval: NSEvent.doubleClickInterval),
               monitorStandsIn else { return }
-        modifierMonitor?.confirmDoubleTap { [weak self] in
-            // The tap may only have been late.
-            guard let self, monitorStandsIn else { return }
-            toggleForModifiers(event)
-        }
+        modifierMonitor?.confirmDoubleTap { [weak self] in self?.toggleForModifiers(event) }
     }
 
-    /// The tap and the monitor give the same event the same time, and the monitor may be confirmed after a later toggle.
+    /// The tap and the monitor give the same event the same time, so a tap that was only late does not toggle again.
     private func toggleForModifiers(_ event: CGEvent) {
         guard event.timestamp > lastModifierToggle else { return }
         lastModifierToggle = event.timestamp

@@ -78,6 +78,7 @@ class RegressionGuardRulesTests(unittest.TestCase):
             ("CGEvent.tapCreate(eventsOfInterest: 1 << CGEventType.flagsChanged.rawValue)",
              "ModifierDoubleTap.eventMask"),
             ("CGEvent.tapCreate(eventsOfInterest: ModifierDoubleTap.eventMask)", "ModifierMonitor"),
+            ("CGEvent.tapCreate(eventsOfInterest: ModifierDoubleTap.eventMask); ModifierMonitor { toggle($0) }", "confirmDoubleTap"),
         ):
             with self.subTest(regression=regression):
                 mutated = dict(self.sources)

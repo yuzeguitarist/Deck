@@ -458,11 +458,30 @@ enum PanelCheck {
         try reopen()
         guard await MemOptBenchmark.wait(5, isOpen) else { throw Failure(description: "opening Deck again does not show the panel") }
 
+        // Finder also brings Deck to the front. A paste is still for the app that the person came from.
+        try await close()
+        guard let origin = NSWorkspace.shared.frontmostApplication, origin != .current else { throw Failure(description: "no other app is in front") }
+        NSApp.activate(ignoringOtherApps: true)
+        guard await MemOptBenchmark.wait(5, { NSWorkspace.shared.frontmostApplication == .current }) else {
+            throw Failure(description: "Deck does not come to the front")
+        }
+        panel.forgetPreApp()
+        try reopen()
+        guard await MemOptBenchmark.wait(5, isOpen) else { throw Failure(description: "opening Deck again does not show the panel in front") }
+        expect(panel.preApp == origin, "after opening Deck again, a paste goes to \(panel.preApp?.localizedName ?? "nothing") instead of \(origin.localizedName ?? "?")")
+
         try await close()
         UpdateNotificationManager.shared.lastClick = .now
         try reopen()
         try await settle(800)
         expect(!isOpen(), "a click on a notification shows the panel")
+        UpdateNotificationManager.shared.lastClick = nil
+        try await close()
+        try reopen()
+        try await settle(100)
+        UpdateNotificationManager.shared.lastClick = .now
+        try await settle(700)
+        expect(!isOpen(), "a click on a notification that macOS tells of after reopening Deck shows the panel")
         UpdateNotificationManager.shared.lastClick = nil
         try await close()
 

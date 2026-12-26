@@ -115,11 +115,12 @@ final class CursorAssistantService {
     // MARK: - Public Methods
 
     func startMonitoring() {
-        guard eventTap == nil else { return }
+        guard eventTap == nil || retryObserver != nil else { return }
+        removeTap()
 
         let eventMask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
 
-        guard InputMonitoringPermission.mayAllowTap, let tap = CGEvent.tapCreate(
+        guard InputMonitoringPermission.mayAllowTap(.defaultTap), let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
@@ -149,10 +150,14 @@ final class CursorAssistantService {
             retryWhenAppChanges()
             return
         }
+        // Without Input Monitoring macOS can leave out the keys and enable the tap for the modifiers, enough for the trigger key.
+        guard HotKeyManager.hasEventTap(.defaultTap, for: eventMask) else {
+            retryWhenAppChanges()
+            return
+        }
 
         stopRetrying()
-        // Without Input Monitoring macOS can leave out the keys and enable the tap for the modifiers alone.
-        if HotKeyManager.hasEventTap(.defaultTap, for: eventMask) { InputMonitoringPermission.tapWorks() }
+        InputMonitoringPermission.tapWorks()
         log.info("CursorAssistant: Started monitoring with CGEvent tap")
     }
 
@@ -323,6 +328,13 @@ final class CursorAssistantService {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
+                if !CGEvent.tapIsEnabled(tap: tap) {
+                    DispatchQueue.main.async {
+                        guard self.isEnabled else { return }
+                        self.removeTap()
+                        self.startMonitoring()
+                    }
+                }
             }
             return Unmanaged.passUnretained(event)
         }
