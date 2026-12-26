@@ -1277,15 +1277,20 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     private func fail(_ error: any Error) {
         logger.error("Sync: \(String(describing: error), privacy: .private)")
-        guard let error = error as? CKError else { return }
+        guard let error = error as? CKError else {
+            // The data in iCloud was deleted while the claim was being replaced.
+            if error as? CryptoError == .unavailable { status = .problem(.unavailable) }
+            return
+        }
         switch error.code {
         case .notAuthenticated:
             status = .problem(.noAccount)
-            // The status takes the key away. Without the engine the next `start` begins anew.
+            // The status takes the key away. Without the engine the next `start` begins anew. Another failure may
+            // change the status before that, but only a new engine gets a key again.
             guard let engine else { return }
             Task {
                 await inOrder { link in
-                    guard link.engine === engine, link.status == .problem(.noAccount) else { return }
+                    guard link.engine === engine, link.trust.sealer == nil else { return }
                     await link.close(.problem(.noAccount))
                 }
             }
