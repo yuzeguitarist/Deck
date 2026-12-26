@@ -1,6 +1,7 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
 import AppKit
+import Carbon
 
 /// Modifier keys as macOS passes them to every app, which needs no permission. It stands in for an event tap that is missing
 /// or silent.
@@ -92,7 +93,7 @@ final class ModifierMonitor {
     /// Looks from now on until something is pressed, or until the modifier keys have rested for too long to be a double tap.
     private func watchPresses() {
         _ = look()
-        guard pressTimer == nil else { return }
+        guard pressTimer == nil, !IsSecureEventInputEnabled() else { return }
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
         timer.schedule(deadline: .now() + 0.01, repeating: 0.01, leeway: .milliseconds(1))
         timer.setEventHandler { [weak self] in
@@ -109,16 +110,18 @@ final class ModifierMonitor {
         pressTimer = nil
     }
 
+    /// Counts the keys that are down. While a password is typed, Deck does not look at the keyboard at all.
     private func look() -> Bool {
+        guard !IsSecureEventInputEnabled() else { return false }
         let modifierKeys = 54...63
-        let keys = (0..<128).filter { !modifierKeys.contains($0) && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
-        let isPress = presses.look(at: DispatchTime.now().uptimeNanoseconds, held: Set(keys))
+        let keysDown = (0..<128).count { !modifierKeys.contains($0) && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
+        let isPress = presses.look(at: DispatchTime.now().uptimeNanoseconds, keysDown: keysDown)
         if isPress { onPress() }
         return isPress
     }
 
     /// Calls `action` unless something else was pressed during the double tap that has just ended. Where the looks cannot tell,
-    /// the number of pressed keys does, up to half a second late.
+    /// as in a password field, the system's count of all key presses does, up to half a second late.
     func confirmDoubleTap(_ action: @escaping () -> Void) {
         guard let start = recentModifiers.first else { return }
         _ = look()

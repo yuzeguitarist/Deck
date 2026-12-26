@@ -4,17 +4,15 @@ import CoreGraphics
 import Testing
 
 struct PressWatchTests {
-    private static let key = 9
-
     /// Looks every 10 ms at a key that is held during `presses`, all in milliseconds.
     private func watch(from start: Int = 1_000, to end: Int, presses: [Range<Int>], skipping gap: Range<Int> = 0..<0) -> PressWatch {
         var watch = PressWatch()
         // One press long before: macOS shows them.
         for time in stride(from: 0, through: 100, by: 10) {
-            _ = watch.look(at: ms(time), held: (40..<70).contains(time) ? [Self.key] : [])
+            _ = watch.look(at: ms(time), keysDown: (40..<70).contains(time) ? 1 : 0)
         }
         for time in stride(from: start, through: end, by: 10) where !gap.contains(time) {
-            _ = watch.look(at: ms(time), held: presses.contains { $0.contains(time) } ? [Self.key] : [])
+            _ = watch.look(at: ms(time), keysDown: presses.count { $0.contains(time) })
         }
         return watch
     }
@@ -52,6 +50,17 @@ struct PressWatchTests {
         #expect(watch(from: 1_020, to: 1_200, presses: [1_010..<1_090]).answer(during: tap(at: 1_000)) == .unknown)
     }
 
+    @Test("Looks that ended before the double tap say nothing about it, as when a password field came in between")
+    func stoppedLooking() {
+        #expect(watch(to: 1_100, presses: []).answer(during: tap(at: 1_000)) == .unknown)
+        #expect(watch(to: 1_200, presses: []).answer(during: tap(at: 5_000)) == .unknown)
+    }
+
+    @Test("A key pressed while another is still down is noticed")
+    func rollover() {
+        #expect(watch(from: 900, to: 1_200, presses: [940..<1_100, 1_060..<1_140]).answer(during: tap(at: 1_000)) == .disturbed)
+    }
+
     @Test("Shortcuts that software sends may be too short to be seen")
     func software() {
         #expect(watch(to: 1_200, presses: []).answer(during: tap(at: 1_000, hold: 5)) == .unknown)
@@ -61,7 +70,7 @@ struct PressWatchTests {
     func hiddenKeys() {
         var watch = PressWatch()
         for time in stride(from: 1_000, through: 1_200, by: 10) {
-            let isPress = watch.look(at: ms(time), held: [])
+            let isPress = watch.look(at: ms(time), keysDown: 0)
             #expect(!isPress)
         }
         #expect(watch.answer(during: tap(at: 1_000)) == .unknown)

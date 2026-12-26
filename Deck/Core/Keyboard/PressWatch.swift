@@ -3,7 +3,7 @@
 import CoreGraphics
 
 /// Tells from repeated looks at the keyboard whether a key was pressed. A look needs no permission and shows what no monitor is
-/// told: keys that a shortcut takes, such as ⌘⇥, and keys typed into a password field.
+/// told: keys that a shortcut takes, such as ⌘⇥. Only the number of keys that are down gets here, never which ones.
 struct PressWatch {
     enum Answer { case undisturbed, disturbed, unknown }
 
@@ -12,7 +12,7 @@ struct PressWatch {
     /// Nobody lets go of a modifier key sooner, but software that sends shortcuts does, with keys too short for a look.
     static let shortestPress: CGEventTimestamp = 20_000_000
 
-    private var held: Set<Int> = []
+    private var keysDown = 0
     private var lastLook: CGEventTimestamp = 0
     private var unbrokenSince: CGEventTimestamp = 0
     /// The first look found a key down that may be older or newer than the modifier key which led to that look.
@@ -22,17 +22,17 @@ struct PressWatch {
     private var hasSeenPress = false
 
     /// - Returns: Whether something has been pressed since the look before.
-    mutating func look(at time: CGEventTimestamp, held now: Set<Int>) -> Bool {
+    mutating func look(at time: CGEventTimestamp, keysDown now: Int) -> Bool {
         defer {
-            held = now
+            keysDown = now
             lastLook = time
         }
         guard time <= lastLook + Self.longestGap else {
             unbrokenSince = time
-            beganWithKey = !now.isEmpty
+            beganWithKey = now > 0
             return false
         }
-        guard !now.isSubset(of: held) else { return false }
+        guard now > keysDown else { return false }
         lastPress = time
         hasSeenPress = true
         return true
@@ -40,7 +40,7 @@ struct PressWatch {
 
     /// - Parameter modifiers: When the modifier key of a double tap went down, up, down and up.
     func answer(during modifiers: [CGEventTimestamp]) -> Answer {
-        guard modifiers.count == 4 else { return .unknown }
+        guard modifiers.count == 4, lastLook >= modifiers[3] else { return .unknown }
         let start = modifiers[0]
         if lastPress > start { return .disturbed }
         let isByHand = modifiers[1] >= start + Self.shortestPress && modifiers[3] >= modifiers[2] + Self.shortestPress
