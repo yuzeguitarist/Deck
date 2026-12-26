@@ -60,8 +60,8 @@ enum PanelPicture {
         var action: String?
         var card: Int?
         /// Films the window from half a second before the action until this many seconds after it began, instead
-        /// of the moments in `film`. Menus and previews have windows of their own and are not in it. The names
-        /// of the frames have their milliseconds, counted from the first.
+        /// of the moments in `film`. Menus and previews have windows of their own and are not in it; "flip"
+        /// films the preview instead. The names of the frames have their milliseconds, counted from the first.
         var burst: Double?
         var clips: [Clip]
         /// Shows the chat window with this conversation instead of the panel.

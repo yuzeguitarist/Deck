@@ -56,7 +56,7 @@ extension MainWindowController {
         let screen = targetScreen ?? win.screen
         adaptiveAppearanceTargetScreen = screen
         adaptiveBackdropWindow = PanelBackdropLuminanceMonitor.windowBelow(win.frame)
-        hasNotedBackdropPlace = false
+        notedBackdropPlace = nil
         let expected = viewController.backdropLuminanceMonitor.expectedDark(over: adaptiveBackdropWindow, place: backdropPlace(on: screen))
         let initialDark = BackdropAppearanceClassifier.resolveDark(
             mode: .system,
@@ -101,9 +101,10 @@ extension MainWindowController {
         if !vm.isPanelPinned, BackdropAppearanceClassifier.isClear(luma) {
             let monitor = viewController.backdropLuminanceMonitor
             monitor.note(isDark: resolvedDark, over: adaptiveBackdropWindow)
-            if !hasNotedBackdropPlace {
-                hasNotedBackdropPlace = true
-                monitor.note(isDark: resolvedDark, place: backdropPlace(on: win.screen ?? adaptiveAppearanceTargetScreen))
+            let place = backdropPlace(on: win.screen ?? adaptiveAppearanceTargetScreen)
+            if notedBackdropPlace != place {
+                notedBackdropPlace = place
+                monitor.note(isDark: resolvedDark, place: place)
             }
         }
         guard resolvedDark != adaptiveBackdropDark || win.appearance == nil else { return }

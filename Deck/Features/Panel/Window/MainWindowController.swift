@@ -24,7 +24,8 @@ final class MainWindowController: NSWindowController, @unchecked Sendable {
     @ObservationIgnored var adaptiveBackdropDark: Bool?
     /// The window that the panel was opened over.
     @ObservationIgnored var adaptiveBackdropWindow: CGWindowID?
-    @ObservationIgnored var hasNotedBackdropPlace = false
+    /// The place whose look was noted last since the panel opened, so each counts once.
+    @ObservationIgnored var notedBackdropPlace: String?
     @ObservationIgnored var isAdaptiveAppearanceSessionActive = false
     @ObservationIgnored weak var adaptiveAppearanceTargetScreen: NSScreen?
     
