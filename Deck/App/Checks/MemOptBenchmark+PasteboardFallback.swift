@@ -110,8 +110,41 @@ extension MemOptBenchmark {
         guard items.count == 5, !items.contains(where: { $0.searchText == paused }) else {
             throw BenchError("an item was duplicated or recorded while paused")
         }
+        if connected {
+            defaults.set(false, forKey: disabled)
+            try await checkEveryCopyIsRecorded(service: service)
+        }
         print("MEMOPT_PASTEBOARD_FALLBACK_OK")
         try checkNativeDragExports(text: text, png: png, file: file)
+    }
+
+    /// Copies follow each other faster than the watchdog looks, so only the events of pboard can report them all.
+    @MainActor
+    private static func checkEveryCopyIsRecorded(service: ClipboardService) async throws {
+        var recorded: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: .clipboardItemSaved, object: nil, queue: nil) { note in
+            guard let text = (note.object as? ClipboardItem)?.searchText else { return }
+            MainActor.assumeIsolated { recorded.append(text) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        service.stopListening()
+        service.startListening()
+        func copy(_ text: String) async throws {
+            // Other apps clear the pasteboard and write to it in two steps, which pboard reports one by one.
+            service.pasteboard.clearContents()
+            try await Task.sleep(for: .milliseconds(5))
+            service.pasteboard.setString(text, forType: .string)
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        try await copy("Event note")
+        guard service.privatePasteboardEventMode == .eventDriven else {
+            print("FALLBACK_NO_EVENTS")
+            return
+        }
+        recorded.removeAll()
+        let copies = ["First note", "Second note", "Third note", "Filler note", "First note", "Second note", "Third note"]
+        for text in copies { try await copy(text) }
+        guard recorded == copies else { throw BenchError("recorded \(recorded) of the copies \(copies)") }
     }
 
     @MainActor
