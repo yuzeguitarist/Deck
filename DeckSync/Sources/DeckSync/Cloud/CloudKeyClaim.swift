@@ -25,7 +25,7 @@ struct CloudKeyClaim: KeyClaim {
     func current() async throws -> VaultClaim? {
         do {
             return try claim(try await database.record(for: recordID))
-        } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
+        } catch let error as CKError where error.code == .unknownItem || error.code.isMissingZone {
             return nil
         }
     }
@@ -47,7 +47,7 @@ struct CloudKeyClaim: KeyClaim {
         try fill(record, new)
         do {
             return try claim(try await save(record))
-        } catch let error as CKError where error.code == .serverRecordChanged || error.code == .unknownItem {
+        } catch let error as CKError where error.code == .serverRecordChanged || error.code == .unknownItem || error.code.isMissingZone {
             return nil
         }
     }

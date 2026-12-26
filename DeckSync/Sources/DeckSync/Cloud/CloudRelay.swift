@@ -62,7 +62,7 @@ public actor CloudRelay: RelayChannel {
         let policy = Self.savePolicy(of: message)
         do {
             try await save(record, policy)
-        } catch let error as CKError where error.code == .zoneNotFound {
+        } catch let error as CKError where error.code.isMissingZone {
             _ = try await database.save(CKRecordZone(zoneID: zoneID))
             try await save(record, policy)
         } catch let error as CKError where error.code == .serverRecordChanged {
@@ -110,7 +110,7 @@ public actor CloudRelay: RelayChannel {
             }
         } catch let error as CKError where error.code == .changeTokenExpired {
             token = nil
-        } catch let error as CKError where error.code == .zoneNotFound {
+        } catch let error as CKError where error.code.isMissingZone {
             return
         } catch {
             logger.error("Relay: \(String(describing: error), privacy: .private)")

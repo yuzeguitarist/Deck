@@ -153,9 +153,7 @@ public actor CloudLink: CKSyncEngineDelegate {
             case .noAccount: return status = .problem(.noAccount)
             default: return status = .problem(.unavailable)
             }
-            if isAskedFor {
-                try await replica.setState(StateKey.pause, nil)
-            } else if let pause = try await replica.state(StateKey.pause) {
+            if !isAskedFor, let pause = try await replica.state(StateKey.pause) {
                 return status = .problem(CloudStatus.Problem(rawValue: String(decoding: pause, as: UTF8.self)) ?? .unavailable)
             }
             let claim = try await vault.known()
@@ -172,7 +170,17 @@ public actor CloudLink: CKSyncEngineDelegate {
                 try await vault.forget()
             }
             try await replica.setState(StateKey.account, Data(user.utf8))
-            try await settle(try await vault.check(isAskedFor: isAskedFor))
+            let standing = try await vault.check(isAskedFor: isAskedFor)
+            if isAskedFor {
+                // After the person deleted the data in iCloud, a pull before the zone is there again would stop sync at
+                // once. A device that still counts records as saved has not noticed that yet: its pull has to find out.
+                if case .open(let key) = standing, try await replica.syncedRecordNames().isEmpty {
+                    _ = try await database.save(CKRecordZone(zoneID: CloudZones(key.id).documents))
+                }
+                // Only now: without a connection the person's wish would be forgotten, and sync would stop again.
+                try await replica.setState(StateKey.pause, nil)
+            }
+            try await settle(standing)
         } catch {
             fail(error)
         }
@@ -755,7 +763,9 @@ public actor CloudLink: CKSyncEngineDelegate {
             guard !Task.isCancelled, self.engine === engine else { return false }
             if status == .problem(.offline) { retry() }
             // What is left is counted once at the start, also originals that wait and so send nothing that would count.
-            if status == .problem(.offline) || status == .starting || blobBytes == nil { await countMoving() }
+            if status == .problem(.offline) || status == .problem(.unavailable) || status == .starting || blobBytes == nil {
+                await countMoving()
+            }
             guard !Task.isCancelled, self.engine === engine else { return false }
             if !isVerified { Task { await verify() } }
             checkBlobs()
@@ -1267,9 +1277,23 @@ public actor CloudLink: CKSyncEngineDelegate {
 
     private func fail(_ error: any Error) {
         logger.error("Sync: \(String(describing: error), privacy: .private)")
-        guard let error = error as? CKError else { return }
+        guard let error = error as? CKError else {
+            // The data in iCloud was deleted while the claim was being replaced.
+            if error as? CryptoError == .unavailable { status = .problem(.unavailable) }
+            return
+        }
         switch error.code {
-        case .notAuthenticated: status = .problem(.noAccount)
+        case .notAuthenticated:
+            status = .problem(.noAccount)
+            // The status takes the key away. Without the engine the next `start` begins anew. Another failure may
+            // change the status before that, but only a new engine gets a key again.
+            guard let engine else { return }
+            Task {
+                await inOrder { link in
+                    guard link.engine === engine, link.trust.sealer == nil else { return }
+                    await link.close(.problem(.noAccount))
+                }
+            }
         case .networkUnavailable, .networkFailure: status = .problem(.offline)
         case .quotaExceeded: status = .problem(.storageFull)
         case .operationCancelled, .partialFailure: break

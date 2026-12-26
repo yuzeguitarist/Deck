@@ -54,6 +54,20 @@ struct BlobBatchTests {
         #expect(Self.error(results["b"])?.retryAfterSeconds == 20)
     }
 
+    /// The person deleted Deck's data in the settings of iCloud, and turned sync on again.
+    @Test func aZoneThatThePersonDeletedIsMadeAgain() async throws {
+        let a = Self.record("a")
+        var creations = 0
+        let results = await CloudBlobStore.save([a]) {
+            creations += 1
+        } modify: { _ in
+            [a.recordID: creations == 0 ? .failure(CKError(.userDeletedZone)) : .success(a)]
+        }
+        #expect(creations == 1)
+        try #require(results["a"]).get()
+        #expect(try CloudBlobStore.suites(of: ["a"], by: ["a": .failure(CKError(.userDeletedZone))]).isEmpty)
+    }
+
     @Test func aRefusedBatchConfirmsNothing() async {
         let results = await CloudBlobStore.save([Self.record("a"), Self.record("b")]) {
             Issue.record("Unexpected zone creation")
