@@ -11973,6 +11973,53 @@
         }
       }
     },
+    "iPhone 和 iPad 版 Deck" : {
+      "comment" : "The Deck app for iPhone and iPad",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck für iPhone und iPad"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck for iPhone and iPad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deck pour iPhone et iPad"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone および iPad 用 Deck"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 및 iPad용 Deck"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 和 iPad 版 Deck"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 和 iPad 版 Deck"
+          }
+        }
+      }
+    },
     "Ignore sensitive content (passwords, etc.)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -25160,6 +25207,53 @@
         }
       }
     },
+    "使用相机扫描二维码，在 App Store 下载" : {
+      "comment" : "Deck for iPhone and iPad: how to get it",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scannen Sie den QR-Code mit der Kamera, um die App im App Store zu laden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan the QR code with your camera to get it on the App Store"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scannez le code QR avec l’appareil photo pour la télécharger dans l’App Store"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カメラで QR コードをスキャンして、App Store からダウンロード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "카메라로 QR 코드를 스캔하여 App Store에서 다운로드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用相机扫描二维码，在 App Store 下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用相機掃描 QR 碼，在 App Store 下載"
+          }
+        }
+      }
+    },
     "使用 JavaScript 编写自定义文本转换脚本" : {
       "comment" : "Write custom text transformation scripts using JavaScript",
       "extractionState" : "stale",
@@ -34385,6 +34479,53 @@
         }
       }
     },
+    "在 App Store 中查看" : {
+      "comment" : "Deck for iPhone and iPad: button that opens its page",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im App Store anzeigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View in App Store"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voir dans l’App Store"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store で表示"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Store에서 보기"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 App Store 中查看"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 App Store 中檢視"
+          }
+        }
+      }
+    },
     "图片 (%@ KB)" : {
       "comment" : "Direct connect preview image size in KB",
       "localizations" : {
@@ -34993,6 +35134,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在你的裝置之間同步剪貼板歷史和標籤"
+          }
+        }
+      }
+    },
+    "在所有设备上使用剪贴板历史" : {
+      "comment" : "Deck for iPhone and iPad: what it is good for",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ihr Zwischenablageverlauf auf allen Geräten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your clipboard history on all your devices"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’historique du presse-papiers sur tous vos appareils"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クリップボード履歴をすべてのデバイスで"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 기기에서 클립보드 기록 사용"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在所有设备上使用剪贴板历史"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在所有裝置上使用剪貼板歷史"
           }
         }
       }
@@ -47901,6 +48089,53 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行所有操作而不詢問"
+          }
+        }
+      }
+    },
+    "扫码下载" : {
+      "comment" : "Deck for iPhone and iPad: button that shows the QR code of its page in the App Store",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App laden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get the App"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtenir l’app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫码下载"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "掃碼下載"
           }
         }
       }

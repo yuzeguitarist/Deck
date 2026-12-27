@@ -24,6 +24,7 @@ struct CloudSyncSettingsView: View {
                 }
             }
             NearbySyncSettingsSection()
+            PhoneAppSettingsSection()
             if service.isOn {
                 SyncDevicesSettingsSection()
                 RemoteAISettingsSection()

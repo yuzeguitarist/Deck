@@ -2,14 +2,38 @@
 
 import SwiftUI
 
-/// Asks for feedback at the start of the history, and looks like the clips beside it.
+/// Asks for feedback at the start of the history, or tells of Deck for iPhone and iPad, and looks like the clips
+/// beside it.
 struct FeedbackSurveyCardView: View {
+    private struct Words {
+        let label: String
+        let title: String
+        let subtitle: String
+        let action: String
+        let symbol: String
+
+        static let survey = Words(
+            label: NSLocalizedString("问卷调查", comment: "Survey entry title"),
+            title: NSLocalizedString("我们期待您的反馈", comment: "Feedback survey card title"),
+            subtitle: NSLocalizedString("分享使用体验，帮助改进 Deck", comment: "About: Survey subtitle"),
+            action: NSLocalizedString("打开问卷反馈", comment: "Feedback survey card open button"),
+            symbol: "arrow.up.right.square")
+        static let phoneApp = Words(
+            label: "App Store",
+            title: NSLocalizedString("iPhone 和 iPad 版 Deck", comment: "The Deck app for iPhone and iPad"),
+            subtitle: NSLocalizedString("在所有设备上使用剪贴板历史", comment: "Deck for iPhone and iPad: what it is good for"),
+            action: NSLocalizedString("扫码下载", comment: "Deck for iPhone and iPad: button that shows the QR code of its page in the App Store"),
+            symbol: "qrcode")
+    }
+
     let cardSize: CGFloat
     let isHorizontalLayout: Bool
     let onOpenSurvey: () -> Void
     let onHide: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+
+    private var words: Words { FeedbackSurveyCardController.shared.topic == .survey ? .survey : .phoneApp }
 
     var body: some View {
         Group {
@@ -24,7 +48,7 @@ struct FeedbackSurveyCardView: View {
         }
         .focusable(false)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(NSLocalizedString("问卷调查", comment: "Survey entry title")))
+        .accessibilityLabel(Text(words.label))
     }
 
     private var card: some View {
@@ -42,7 +66,7 @@ struct FeedbackSurveyCardView: View {
 
                 Spacer(minLength: 8)
 
-                Button(NSLocalizedString("打开问卷反馈", comment: "Feedback survey card open button"), action: onOpenSurvey)
+                Button(words.action, action: onOpenSurvey)
                     .buttonStyle(SurveyButtonStyle())
                     .focusable(false)
                     .padding([.horizontal, .bottom], SurveyButtonStyle.inset - Const.space12)
@@ -72,7 +96,7 @@ struct FeedbackSurveyCardView: View {
                 Text(verbatim: "Deck")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.primary)
-                Text(NSLocalizedString("问卷调查", comment: "Survey entry title"))
+                Text(words.label)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
@@ -120,12 +144,12 @@ struct FeedbackSurveyCardView: View {
     }
 
     private var title: some View {
-        Text(NSLocalizedString("我们期待您的反馈", comment: "Feedback survey card title"))
+        Text(words.title)
             .foregroundStyle(.primary)
     }
 
     private var subtitle: some View {
-        Text(NSLocalizedString("分享使用体验，帮助改进 Deck", comment: "About: Survey subtitle"))
+        Text(words.subtitle)
             .foregroundStyle(.secondary)
     }
 
@@ -139,7 +163,7 @@ struct FeedbackSurveyCardView: View {
         Button {
             onOpenSurvey()
         } label: {
-            Label(String(localized: "打开问卷反馈"), systemImage: "arrow.up.right.square")
+            Label(words.action, systemImage: words.symbol)
         }
 
         Button(role: .destructive) {

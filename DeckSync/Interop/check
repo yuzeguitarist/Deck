@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
+"""Syncs the engine of this checkout, as a Mac, with the one in every published Deck for iPhone (see `releases`).
+
+Each device is a process of its own with the real engine, handshake and Bluetooth finder. SIGSTOP does to the phone what
+iOS does to an app in the background: it runs no further, and its channel stays open. CoreBluetooth is a stand-in (Air.swift).
+
+  check                 this checkout as the Mac
+  check --mac <commit>  the engine of an older Mac, to see that a scenario finds the mistake in it
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import queue
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+CACHE = Path(os.environ.get("DECK_TOOLS", Path.home() / "Library/Caches/deck-tools")) / "interop"
+
+
+def build(name, engine):
+    """The program with this engine. The copy of the package keeps the builds apart."""
+    package = CACHE / name / "Interop"
+    shutil.rmtree(package, ignore_errors=True)
+    shutil.copytree(HERE, package)
+    environment = {**os.environ, "DECK_SYNC": str(engine)}
+    command = ["swift", "build", "--package-path", str(package), "--scratch-path", str(CACHE / name / "build"), "-j", "6"]
+    result = subprocess.run(command, env=environment, capture_output=True, text=True)
+    if result.returncode:
+        sys.exit(f"{name} does not build:\n{result.stdout[-4000:]}{result.stderr[-2000:]}")
+    return CACHE / name / "build/debug/Peer"
+
+
+def released(commit):
+    """The engine as it was in this commit."""
+    folder = CACHE / commit[:12]
+    if not (folder / "DeckSync").exists():
+        if subprocess.run(["git", "cat-file", "-e", commit], cwd=ROOT, capture_output=True).returncode:
+            subprocess.run(["git", "fetch", "--quiet", "--depth", "1", "origin", commit], cwd=ROOT, check=True)
+        paths = ["DeckSync/Package.swift", "DeckSync/Sources"]
+        archive = subprocess.run(["git", "archive", commit, *paths], cwd=ROOT, check=True, capture_output=True).stdout
+        folder.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "-x", "-C", str(folder)], input=archive, check=True)
+    return build(commit[:12], folder / "DeckSync")
+
+
+class Peer:
+    def __init__(self, program, role, folder):
+        self.process = subprocess.Popen([program, role, folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.answers = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.process.stdout:
+            self.answers.put(line.strip())
+
+    def __call__(self, line, patience=30):
+        self.process.stdin.write(line + "\n")
+        self.process.stdin.flush()
+        end = time.monotonic() + patience
+        while time.monotonic() < end and self.process.poll() is None:
+            try:
+                return self.answers.get(timeout=0.5)
+            except queue.Empty:
+                continue
+        return self.answers.get_nowait()
+
+    def has(self, *clips):
+        return set(clips) <= set(self("clips").split(","))
+
+    def count(self):
+        return len([clip for clip in self("clips").split(",") if clip])
+
+    def sleep(self):
+        self.process.send_signal(signal.SIGSTOP)
+
+
+CLIPS = 2000
+
+
+def eventually(condition, limit):
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def both_ways(mac, phone):
+    mac("copy a")
+    phone("copy b")
+    assert eventually(lambda: mac.has("b") and phone.has("a"), 5), "copies did not arrive"
+    mac("delete b")
+    phone("delete a")
+    assert eventually(lambda: not mac.has("b") and not mac.has("a") and not phone.has("a"), 5), "deletes did not arrive"
+
+
+def picture(mac, phone):
+    phone("copy picture200000")
+    mac("copy picture100000")
+    assert eventually(lambda: mac.has("picture200000") and phone.has("picture100000"), 5), "the pictures are not known"
+    assert mac("fetch picture200000") == "true" and phone("fetch picture100000") == "true", "a picture is not the same"
+
+
+def in_the_background(mac, phone):
+    phone("leave")
+    assert eventually(lambda: mac("peers") == "0", 6), "the phone still looks connected"
+    mac("copy a")
+    assert eventually(lambda: phone.has("a"), 3), "the phone did not come for a copy"
+    assert eventually(lambda: mac("peers") == "0", 8), "the phone still looks connected"
+    phone("keep b")
+    mac("look")
+    assert eventually(lambda: mac.has("b"), 3), "the phone did not bring what it had kept"
+
+
+def leaves_during_the_first_catch_up(mac, phone):
+    # The newest go first. The phone has never heard of most of the others when it stops.
+    assert eventually(lambda: phone.count() > 0, 5), "nothing arrives"
+    phone("leave")
+    # As long as one page of older clips takes. A place that promises too much stands until the next page is there.
+    time.sleep(0.45)
+    phone.sleep()
+    assert eventually(lambda: mac("peers") == "0", 7), "a phone that sleeps looks connected"
+    mac("look")
+    before = phone.count()
+    assert before < CLIPS, "it was too fast to leave in the middle"
+    assert eventually(lambda: phone.count() == CLIPS, 25), f"it had {before} of {CLIPS} clips when it left, and then {phone.count()}"
+
+
+leaves_during_the_first_catch_up.fill = CLIPS
+
+
+def stopped(mac, phone, seconds):
+    phone("leave")
+    phone("keep b")
+    time.sleep(0.5)
+    phone.sleep()
+    time.sleep(seconds)
+
+
+def looks_at_a_stopped_phone(mac, phone):
+    stopped(mac, phone, 3.5)
+    mac("look")
+    assert eventually(lambda: mac.has("b"), 5), "the person looks, and the copy of the phone is not there"
+
+
+def copies_for_a_stopped_phone(mac, phone):
+    stopped(mac, phone, 3.5)
+    mac("copy a")
+    # Nobody may talk to the phone before the bell: it does not answer.
+    assert eventually(lambda: mac.has("b"), 5), "the phone did not come for a copy"
+    assert eventually(lambda: phone.has("a"), 3), "the copy did not arrive"
+
+
+def stops_looking_connected(mac, phone):
+    stopped(mac, phone, 0)
+    assert eventually(lambda: mac("peers") == "0", 7), "a phone that sleeps looks connected"
+    mac("look")
+    assert eventually(lambda: mac.has("b"), 3), "the first bell did not bring the phone"
+
+
+def stopped_without_a_word(mac, phone):
+    phone("keep b")
+    phone.sleep()
+    time.sleep(1)
+    mac("copy a")
+    time.sleep(1)
+    assert mac("rings") != "0", "nobody woke the phone, because it had not said that it goes"
+    assert eventually(lambda: phone.has("a"), 3), "the copy did not arrive"
+
+
+def picture_of_a_stopped_phone(mac, phone):
+    phone("copy picture200000")
+    assert eventually(lambda: mac.has("picture200000"), 5), "the picture is not known"
+    phone("leave")
+    time.sleep(0.2)
+    phone.sleep()
+    assert eventually(lambda: mac("fetch picture200000") == "true", 14), "the picture did not come"
+
+
+SCENARIOS = [
+    both_ways, picture, in_the_background, leaves_during_the_first_catch_up, looks_at_a_stopped_phone, copies_for_a_stopped_phone, stops_looking_connected,
+    stopped_without_a_word, picture_of_a_stopped_phone,
+]
+
+
+def run(scenario, programs):
+    with tempfile.TemporaryDirectory(prefix="deck-interop-") as folder:
+        mac, phone = (Peer(program, role, folder) for program, role in zip(programs, ["mac", "phone"]))
+        try:
+            fill = getattr(scenario, "fill", 0)
+            mac(f"fill {fill}")
+            mac("start")
+            phone("start")
+            if not eventually(lambda: mac("peers") == "1" and phone("peers") == "1", 25):
+                return "they did not connect"
+            if not fill:
+                time.sleep(0.5)
+            scenario(mac, phone)
+        except AssertionError as error:
+            return str(error)
+        except (queue.Empty, BrokenPipeError):
+            ended = [name for name, peer in (("Mac", mac), ("phone", phone)) if peer.process.poll() is not None]
+            return f"the program of the {ended[0]} crashed" if ended else "a device did not answer"
+        finally:
+            for peer in mac, phone:
+                peer.process.kill()
+                peer.process.wait()
+
+
+def main():
+    releases = [line.split() for line in (HERE / "releases").read_text().splitlines() if line and not line.startswith("#")]
+    commit = sys.argv[2] if sys.argv[1:2] == ["--mac"] else None
+    mac = released(commit) if commit else build("checkout", HERE.parent)
+    failed = False
+    for version, engine in releases:
+        programs = mac, released(engine)
+        with ThreadPoolExecutor(4) as pool:
+            for scenario, problem in zip(SCENARIOS, pool.map(lambda scenario: run(scenario, programs), SCENARIOS)):
+                failed = failed or problem is not None
+                name = scenario.__name__.replace("_", " ")
+                print(f"{'FAIL' if problem else 'ok  '} iPhone {version}: {name}{': ' + problem if problem else ''}", flush=True)
+    sys.exit(failed)
+
+
+if __name__ == "__main__":
+    main()

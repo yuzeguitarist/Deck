@@ -141,6 +141,13 @@ actor Exchange {
         await changed()
     }
 
+    /// The other device goes to the background, and from now on says when it has everything.
+    func askForConfirmation() async {
+        guard sent != nil else { return }
+        needsConfirmation = true
+        await changed()
+    }
+
     /// It is told over another connection now.
     func halt() {
         beginnings += 1
@@ -179,7 +186,9 @@ actor Exchange {
             if page?.isLive != true {
                 let news = try await replica.news(after: now.live, limit: limits.pageCount, size: limits.pageSize)
                 guard mine == beginnings else { continue }
-                if needsConfirmation {
+                // With something missing in between, the place would hide that for good. The confirmation then comes
+                // with the last of it.
+                if needsConfirmation, now.isWhole, skippedAfter == nil {
                     needsConfirmation = false
                     if news.end == now.live {
                         // Even a never-written replica can confirm the empty prefix once.

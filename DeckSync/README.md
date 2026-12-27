@@ -78,18 +78,29 @@ A late network receipt within that limit still updates the timing estimate. The 
 still counts and the same copy cannot trigger a second backup.
 
 When the network ends, Bluetooth continues from the last checkpoint. The Mac rings a doorbell, a characteristic
-with notifications, at most every ten seconds until the phone answers. Once that connection
-ends, a new copy can ring at once. A resting device that confirms the current prefix can
-cancel a pending repeat for those changes. An explicit check still rings.
+with notifications, for every change, at most every ten seconds while the phone is there. A phone is rung also when
+it said that it is in front: the system may have stopped its app since. A ring is answered when the phone, in the
+background, confirms the current prefix. A visit counts as a ring that needs this answer: the phone can stop before
+older clips have arrived. An explicit check, a message and an original that is missing are answered by
+a visit that the phone ends by itself. While a ring is not answered and the phone is not there, the Mac rings again
+after one second, and up to seven times with twice the pause each time. If it still does not have everything after that,
+a change is worth one ring until it does. Going to the background, the phone is asked for that confirmation, and a
+phone that had everything when it came needs none. The Mac rings at most six times for an original that does not come, and not
+for one that is too large for Bluetooth.
 On entering the background, the app gives the last exchange up to five seconds.
 The last connection to close ends the wait. A late handshake cannot reopen a
 network route outside a wake.
 If the bell arrives just as the channel closes,
 the phone opens another one. The iPhone checks the subscription separately
-from the data channel and closes quiet channels while in the background. During a wake it can
+from the data channel and closes quiet channels while in the background. The system can stop
+its app before that. The Mac then closes the channel after five seconds of silence, because the
+app would answer the next bell only by closing it. During a wake it can
 look for known peers on both transports for up to eight seconds. It returns early once it
 has caught up and both directions have gone quiet. A Mac searches for other Macs for ten seconds at a time with
 pauses of up to five minutes, and nobody searches when all known devices are connected.
+When Deck on the Mac starts, it offers its services for three seconds before it advertises them.
+The system of a phone that is connected to the Mac already hears of them with a delay, and Deck
+on the phone asks it only once.
 
 ## Beginning a connection
 
@@ -295,6 +306,11 @@ loopback interface. `DECK_BENCHMARKS=1 swift test` also runs the measurements, w
 things take. `Tests/DeckSyncTests/Vectors/` has the official known answers of FrodoKEM, ML-KEM,
 ML-DSA and SLH-DSA and says where they come from.
 
+`Interop/check` syncs the engine of the checkout, as a Mac, with the engine of every published Deck for iPhone. Those
+are named by commit in `Interop/releases`: add a line with each release. The devices are processes with the real
+handshake and the real Bluetooth finder, and `SIGSTOP` does to the phone what iOS does to an app in the background.
+`Interop/check --mac <commit>` puts an older engine on the Mac. With `90e2941b` seven of the nine scenarios fail.
+
 `Spec/` has TLA+ models. `Spec/check` runs the TLC model checker (Java 17 or newer) on every
 configuration. Configurations named `*-bug-*` contain a mistake on purpose and have to fail. The Swift
 tests take the steps of the models in random order on the real code.
@@ -310,6 +326,8 @@ tests take the steps of the models in random order on the real code.
 | `Receipts` | Combining a receipt with a checkpoint preserves both the receipt and the contiguous prefix. |
 | `Ranges` | A resumed download has no holes. Publication requires all bytes and a successful check. |
 | `Wake` | A local wake works while iCloud stalls. Old receipts cannot suppress newer changes or manual checks. |
+| `Bell` | A phone whose app the system stops at any moment, also with an open channel, before it said that it goes to the background, or right after the bell, gets every copy, and gives what it kept when somebody looks. Once it has said that it goes to the background, it does not look connected for good. |
+| `Return` | A phone comes back after Deck on the Mac started again, although it asks only once. |
 | `Missing` | A nearby visit can supply an original while leaving the next cloud retry intact. |
 | `Vault` | Devices that start at the same time use one key. The key that counts is stored before it counts. |
 | `Switch` | When the key is replaced, all devices end with one key, and what a device has saved stays where others find it. The key of the paired mode was never in iCloud Keychain, and only chosen devices get it without a code. Somebody who writes any claim and any key into iCloud, and knows every key that was ever in its keychain, does not bring a device that has followed the paired mode to seal with a key that they have. |

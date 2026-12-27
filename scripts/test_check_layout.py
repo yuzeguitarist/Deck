@@ -70,6 +70,27 @@ class RegressionGuardRulesTests(unittest.TestCase):
     def test_current_sources_pass_regression_guards(self):
         self.assertEqual(self._run(), [])
 
+    def test_sync_with_a_published_iphone_app(self):
+        root = check_layout.ROOT
+        link = (root / "DeckSync/Sources/DeckSync/Nearby/NearbyLink.swift").read_text(encoding="utf-8")
+        releases = (root / "DeckSync/Interop/releases").read_text(encoding="utf-8")
+
+        def problems(link, releases):
+            found = []
+            check_layout.check_sync(link, releases, lambda _, message: found.append(message))
+            return found
+
+        self.assertEqual(problems(link, releases), [])
+        # As it was on 90e2941b.
+        mistake = """    private func ring(forChanges: Bool) async {
+        let awake = others.filter { $0.value.routes.values.contains { !$0.isResting } }
+        await finders[.bluetooth]?.ring(except: Set(awake.keys), forChanges: forChanges)
+    }
+"""
+        self.assertIn("said to be in front", problems(link + mistake, releases)[0])
+        self.assertIn("fell silent", problems(link.replace("closeWhenAsleep(id,", "ignore(id,"), releases)[0])
+        self.assertIn("still have that app", problems(link, "# none\n")[0])
+
     def test_modifier_listener_needs_no_permission_and_does_not_guess(self):
         monitor = check_layout.APP / "Features/HotKeys/DoubleTapMonitor.swift"
         for regression, diagnostic in (

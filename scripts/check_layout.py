@@ -80,6 +80,7 @@ SETTINGS_PAGE_FILES = {
     "cloudSync": (
         "CloudSyncSettingsView.swift",
         "NearbySyncSettingsSection.swift",
+        "PhoneAppSettingsSection.swift",
         "SyncDevicesSettingsSection.swift",
         "RemoteAISettingsSection.swift",
     ),
@@ -331,6 +332,28 @@ def check_regression_guards(sources_text, problem, pbxproj_text=None):
                 problem(pbx_path, f"missing {required!r} in app icon build phase for Light/Dark deck.icon renditions")
 
 
+# The engines that people have on their iPhones. They cannot be changed any more, so no line may go.
+PUBLISHED_ENGINES = {"1.0": "53dcc0ee93f884b2d2eb13ea8ab4358c96785c7c"}
+
+
+def check_sync(link_text, releases_text, problem):
+    """Permanent guards for sync with the published Deck for iPhone."""
+    link_path = ROOT / "DeckSync/Sources/DeckSync/Nearby/NearbyLink.swift"
+    code_text = NOT_CODE.sub(lambda match: "\n" * match.group(0).count("\n"), link_text)
+    # From the head of each function that rings to the line with its closing brace.
+    for body in re.findall(r"^    (?:\w+ )*func (?:ring|wakeOthers)\(.*?^    \}$", code_text, re.M | re.S):
+        if "isResting" in body:
+            problem(link_path, "ring also for a device that said to be in front: iOS may have stopped its app since (Spec/Bell.tla, trust)")
+    # When a connection begins, and when the other device says that it goes to the background.
+    if len(re.findall(r"(?<!func )\bcloseWhenAsleep\(", code_text)) < 2:
+        problem(link_path, "close a connection to an app in the background that fell silent: it looks connected for hours (Spec/Bell.tla, keep)")
+
+    listed = dict(line.split()[:2] for line in releases_text.splitlines() if line.strip() and not line.startswith("#"))
+    for version, commit in PUBLISHED_ENGINES.items():
+        if listed.get(version) != commit:
+            problem(ROOT / "DeckSync/Interop/releases", f"must list iPhone {version} with {commit}: people still have that app")
+
+
 def main():
     problems = []
 
@@ -382,6 +405,9 @@ def main():
 
     check_settings(texts, problem)
     check_regression_guards(texts, problem)
+    check_sync(
+        (ROOT / "DeckSync/Sources/DeckSync/Nearby/NearbyLink.swift").read_text(encoding="utf-8"),
+        (ROOT / "DeckSync/Interop/releases").read_text(encoding="utf-8"), problem)
 
     for line in problems:
         print(line, file=sys.stderr)

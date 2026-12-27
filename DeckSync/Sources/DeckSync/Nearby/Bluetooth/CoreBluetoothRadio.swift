@@ -31,7 +31,7 @@ final class CoreBluetoothRadio: NSObject, BluetoothRadio, @unchecked Sendable {
         let service: CBMutableService
         let bell: CBMutableCharacteristic
     }
-    private var advertised: (ids: [BluetoothIDs], name: String) = ([], "")
+    private var advertised: (ids: [BluetoothIDs], name: String, isQuiet: Bool) = ([], "", false)
     private var channel: CBL2CAPPSM?
     private var services: [BluetoothIDs: Service] = [:]
     private var subscribers: [UUID: (central: CBCentral, bell: CBMutableCharacteristic)] = [:]
@@ -62,7 +62,7 @@ final class CoreBluetoothRadio: NSObject, BluetoothRadio, @unchecked Sendable {
             }
             (central, host, channel) = (nil, nil, nil)
             (peripherals, wanted, channels, services, subscribers) = ([:], [:], [:], [:], [:])
-            (scanned, restored, waitingRings, advertised) = ([], [], [], ([], ""))
+            (scanned, restored, waitingRings, advertised) = ([], [], [], ([], "", false))
         }
     }
 
@@ -239,9 +239,9 @@ extension CoreBluetoothRadio: CBCentralManagerDelegate, CBPeripheralDelegate {
 // MARK: - Being found
 
 extension CoreBluetoothRadio: CBPeripheralManagerDelegate {
-    func advertise(_ ids: [BluetoothIDs], name: String) {
+    func advertise(_ ids: [BluetoothIDs], name: String, isQuiet: Bool) {
         queue.async { [self] in
-            advertised = (ids, name)
+            advertised = (ids, name, isQuiet)
             if host == nil, !ids.isEmpty, central != nil {
                 host = CBPeripheralManager(delegate: self, queue: queue, options: [CBPeripheralManagerOptionShowPowerAlertKey: false])
             }
@@ -287,7 +287,7 @@ extension CoreBluetoothRadio: CBPeripheralManagerDelegate {
             services[ids] = Service(service: service, bell: bell)
             host.add(service)
         }
-        guard let first = advertised.ids.first else { return }
+        guard let first = advertised.ids.first, !advertised.isQuiet else { return }
         host.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [CBUUID(nsuuid: first.service)]])
     }
 

@@ -7,19 +7,30 @@ protocol NearbyFinder: Sendable {
     /// Goes on with a new plan. An empty one ends everything.
     func follow(_ plan: FinderPlan) async
 
-    /// There is something for devices that are not among the connected ones, or that may be asleep.
-    func ring(except awake: Set<String>, forChanges: Bool) async
+    /// There is something for the other devices, or they may have something. A device that is connected may be asleep.
+    ///
+    /// - Parameter sender: The one that the changes came from.
+    func ring(forChanges: Bool, except sender: String?) async
 
+    /// This device has something that is wanted here.
+    ///
+    /// - Returns: Whether it can be rung.
+    func ring(_ device: String) async -> Bool
+
+    /// A device has said that it has everything that was here before this time.
     func caughtUp(_ device: String, before: ContinuousClock.Instant) async
 
     /// The authenticated channel to this device ended, before the app hears that it has gone.
-    func closed(_ device: String) async
+    ///
+    /// - Parameter hasFinished: Not when the device fell silent in the middle.
+    func closed(_ device: String, hasFinished: Bool) async
 }
 
 extension NearbyFinder {
-    func ring(except awake: Set<String>, forChanges: Bool) async {}
+    func ring(forChanges: Bool, except sender: String?) async {}
+    func ring(_ device: String) async -> Bool { false }
     func caughtUp(_ device: String, before: ContinuousClock.Instant) async {}
-    func closed(_ device: String) async {}
+    func closed(_ device: String, hasFinished: Bool) async {}
 }
 
 struct FinderPlan: Sendable, Equatable {

@@ -60,7 +60,10 @@ EVERYTHING = ["**/*"]
 # The inputs of each check, which is named after its job.
 CHECKS = {
     "choice-of-checks": EVERYTHING,
-    "source-layout": ["DEVELOPMENT.md", "Deck/", "Deck.xcodeproj/project.pbxproj", "DeckTests/Unit/", "scripts/check_layout.py", "scripts/test_check_layout.py"],
+    "source-layout": [
+        "DEVELOPMENT.md", "Deck/", "Deck.xcodeproj/project.pbxproj", "DeckSync/Interop/releases", "DeckSync/Sources/DeckSync/Nearby/NearbyLink.swift",
+        "DeckTests/Unit/", "scripts/check_layout.py", "scripts/test_check_layout.py",
+    ],
     "release-notes": ["CHANGELOG*.md", "Deck.xcodeproj/project.pbxproj", "releases/", "scripts/release/"],
     "workflow-lint": [".github/actionlint.yaml", ".github/workflows/"],
     "workers": ["workers/"],
@@ -81,7 +84,7 @@ CHECKS = {
         "DeckTests/Unit/", *SYNC_ENGINE,
     ],
     "ai-providers": AI_INTEGRATION_SOURCES,
-    "sync-engine": SYNC_ENGINE + ["DeckSync/Tests/"],
+    "sync-engine": SYNC_ENGINE + ["DeckSync/Interop/", "DeckSync/Tests/"],
     "sync-models": ["DeckSync/Spec/"],
     "sync-upstream": ["DeckSync/Sources/DeckPQ/upstream/"],
     "swift-fuzz": [*SWIFT_FUZZ_SOURCES, "verification/fuzz-finding.sh", "verification/swift-fuzz/"],

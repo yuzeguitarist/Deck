@@ -697,6 +697,8 @@ jobs:
       - name: Test the sync engine
         # Bound concurrent simulations so their delivery deadlines remain meaningful.
         run: swift test --package-path DeckSync --scratch-path "$RUNNER_TEMP/deck-sync" --experimental-maximum-parallelization-width 4
+      - name: Sync with every published Deck for iPhone
+        run: DECK_TOOLS="$RUNNER_TEMP" DeckSync/Interop/check
 
   sync-models-shard:
     name: TLA+ models (${{ matrix.shard.name }})
