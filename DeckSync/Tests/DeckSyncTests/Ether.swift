@@ -9,9 +9,31 @@ final class Ether: @unchecked Sendable {
     final class Radio: BluetoothRadio, @unchecked Sendable {
         fileprivate let ether: Ether
         fileprivate(set) var id = UUID()
-        fileprivate var handle: (@Sendable (RadioEvent) -> Void)?
+        private var app: (@Sendable (RadioEvent) -> Void)?
+        fileprivate var handle: (@Sendable (RadioEvent) -> Void)? {
+            get {
+                guard app != nil else { return nil }
+                return { event in self.tell(event) }
+            }
+            set { app = newValue }
+        }
+        private func tell(_ event: RadioEvent) { if isAsleep { kept.append(event) } else { app?(event) } }
         fileprivate var power = RadioEvent.Power.on
         fileprivate var advertised: [BluetoothIDs] = []
+        /// Offers its services without advertising.
+        fileprivate var isQuiet = false
+        fileprivate var offeredAt = ContinuousClock.now
+        /// The system has stopped its app. What the radio has for it waits, and its end of the channel stays as it is.
+        fileprivate var isAsleep = false
+        /// The bell of others does not reach it.
+        var isDeaf: Bool {
+            get { ether.lock.withLock { hearsNothing } }
+            set { ether.lock.withLock { hearsNothing = newValue } }
+        }
+        private var hearsNothing = false
+        fileprivate var kept: [RadioEvent] = []
+        /// When its app went on and closed a channel that it had left open.
+        fileprivate var letGo: ContinuousClock.Instant?
         fileprivate var name = ""
         fileprivate var scanned: [BluetoothIDs] = []
         fileprivate var found: Set<UUID> = []
@@ -56,7 +78,35 @@ final class Ether: @unchecked Sendable {
             }
         }
 
-        func advertise(_ ids: [BluetoothIDs], name: String) { ether.change { (advertised, self.name) = (ids, name) } }
+        func advertise(_ ids: [BluetoothIDs], name: String, isQuiet: Bool) {
+            ether.change {
+                if advertised.isEmpty { offeredAt = .now }
+                (advertised, self.name, self.isQuiet) = (ids, name, isQuiet)
+            }
+        }
+
+        func sleep() {
+            ether.change {
+                isAsleep = true
+                for pipe in connected.values { pipe?.hold(true) }
+            }
+        }
+
+        /// Whether its app would have closed the channel by now.
+        var wantsToClose: Bool { ether.lock.withLock { connected.values.contains { $0?.wantsToClose == true } } }
+
+        /// The app goes on where it was. Its timers are over, so it closes a quiet channel before anything else.
+        fileprivate func goOn() {
+            guard isAsleep else { return }
+            isAsleep = false
+            for pipe in connected.values {
+                if pipe?.wantsToClose == true, pipe?.isClosed == false { letGo = .now }
+                pipe?.hold(false)
+            }
+            let events = kept
+            kept = []
+            for event in events { handle?(event) }
+        }
 
         func scan(for ids: [BluetoothIDs]) {
             ether.change {
@@ -98,12 +148,13 @@ final class Ether: @unchecked Sendable {
 
         func open(_ id: UUID) {
             ether.change {
-                guard connected[id] != nil, let other = other(id) else {
+                // The system does not open a channel while it still closes the one before.
+                guard connected[id] != nil, let other = other(id), letGo.map({ $0 + .milliseconds(200) < .now }) ?? true else {
                     handle?(.opened(id, nil))
                     return
                 }
                 opened += 1
-                let (a, b) = Pipe.pair(.bluetooth, room: 4096)
+                let (a, b) = Pipe.pair(.bluetooth, speed: ether.speed, room: 4096)
                 connected[id] = a
                 handle?(.opened(id, a))
                 other.handle?(.called(self.id, b))
@@ -114,6 +165,8 @@ final class Ether: @unchecked Sendable {
             ether.change {
                 guard let other = ether.radio(id), let known = other.connected.keys.first(where: { other.other($0) === self }) else { return }
                 rings += 1
+                guard !other.isDeaf else { return }
+                other.goOn()
                 other.handle?(.rang(known))
             }
         }
@@ -122,6 +175,12 @@ final class Ether: @unchecked Sendable {
     fileprivate let lock = NSRecursiveLock()
     private var radios: [Radio] = []
     private var isApart = false
+    /// Bytes in a second, or nil for as fast as it goes.
+    private let speed: Double?
+    /// How long the system of a device takes to hear what a device that it is connected to offers.
+    private let lag: Duration
+
+    init(speed: Double? = nil, lag: Duration = .zero) { (self.speed, self.lag) = (speed, lag) }
 
     func radio() -> Radio {
         lock.withLock {
@@ -189,12 +248,14 @@ final class Ether: @unchecked Sendable {
             }
             guard !isApart else { continue }
             // Deck does not run on a device that the system is connected to.
-            for (id, other) in radio.linked where radio.wanted[id] != nil && radio.connected[id] == nil && (other.handle == nil || other.advertised.isEmpty) {
+            for (id, other) in radio.linked where radio.wanted[id] != nil && radio.connected[id] == nil
+                && (other.handle == nil || other.advertised.isEmpty || other.offeredAt + lag > .now)
+            {
                 radio.wanted[id] = nil
                 radio.handle?(.hasNothing(id))
             }
             for other in radios where other !== radio && other.handle != nil && other.power == .on {
-                if let shown = other.advertised.first, radio.scanned.contains(shown), radio.found.insert(other.id).inserted { radio.handle?(.found(other.id)) }
+                if let shown = other.advertised.first, !other.isQuiet, radio.scanned.contains(shown), radio.found.insert(other.id).inserted { radio.handle?(.found(other.id)) }
                 // A device that the system is connected to answers under the id of that connection alone.
                 let known = radio.linked.filter { $0.value === other }.map(\.key)
                 for id in known.isEmpty ? [other.id] : known {

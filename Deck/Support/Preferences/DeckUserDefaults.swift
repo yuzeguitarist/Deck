@@ -89,6 +89,9 @@ struct DeckUserDefaults {
     @UserDefault(key: PrefKey.feedbackSurveyCardPermanentlyHidden.rawValue, defaultValue: false)
     static var feedbackSurveyCardPermanentlyHidden: Bool
 
+    @UserDefault(key: PrefKey.phoneAppCardHidden.rawValue, defaultValue: false)
+    static var phoneAppCardHidden: Bool
+
     @UserDefault(key: PrefKey.cleanTrackingParams.rawValue, defaultValue: true)
     static var cleanTrackingParams: Bool
 

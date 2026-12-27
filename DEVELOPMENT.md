@@ -246,6 +246,7 @@ First-time fork contributors may need a maintainer to approve the workflow.
 |---|---|
 | Swift and AppKit integration | Xcode 27.1 builds with Swift warnings treated as errors and publishes the test result and measured line coverage. The Debug integration tests use a fresh temporary database for each of `paging`, `deferred-text` and `search-quality`, check settings pages, chat window states, `cloud-sync` and `remote-ai`. Run `sh DeckTests/Integration/AIProviders/run.sh` and `sh DeckTests/Integration/Agents/run.sh` for offline provider and agent session integration. |
 | Sync engine | `swift test --package-path DeckSync` |
+| Sync with published iPhone apps | `DeckSync/Interop/check` syncs this checkout with the engine of every release in `DeckSync/Interop/releases`. |
 | Sync protocols | `DeckSync/Spec/check` runs the TLA+ model checker, which needs Java, in parallel shards on Linux. A configuration named `*-bug-*` holds a deliberate mistake and has to fail. |
 | Cryptography of other projects | `DeckSync/Sources/DeckPQ/upstream/check --fetch` compares the vendored C code with its manifest and with the named commits of its repositories. |
 | `deckclip` and the app | `sh DeckTests/Integration/CLI/run.sh path/to/Debug/Deck.app` starts the app with its own home folder, a few clips and a stand-in for a local AI server, and runs `deckclip` against it. The test that uses the clipboard runs when `CI` is set. |

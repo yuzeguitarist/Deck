@@ -2,6 +2,7 @@
 
 import Foundation
 import Testing
+import os
 
 @testable import DeckSync
 
@@ -40,6 +41,8 @@ final class Pipe: ByteChannel, @unchecked Sendable {
                 }
             }
         }
+
+        var isOver: Bool { lock.withLock { isClosed } }
 
         func pause(_ paused: Bool) {
             lock.withLock {
@@ -112,8 +115,30 @@ final class Pipe: ByteChannel, @unchecked Sendable {
         try await outgoing.write(data)
     }
 
+    private let holding = OSAllocatedUnfairLock(initialState: (isHeld: false, wantsToClose: false))
+
+    /// The app at this end is stopped: it reads and writes nothing, and closes nothing before it goes on.
+    func hold(_ isHeld: Bool) {
+        let isOver = holding.withLock { state in
+            state.isHeld = isHeld
+            return !isHeld && state.wantsToClose
+        }
+        if isOver { return close() }
+        incoming.pause(isHeld)
+        outgoing.pause(isHeld)
+    }
+
+    var isClosed: Bool { incoming.isOver }
+
+    var wantsToClose: Bool { holding.withLock { $0.wantsToClose } }
+
     /// Ends both directions for both ends, like a device that goes out of reach.
     func close() {
+        let waits = holding.withLock { state in
+            if state.isHeld { state.wantsToClose = true }
+            return state.isHeld
+        }
+        guard !waits else { return }
         incoming.close()
         outgoing.close()
     }

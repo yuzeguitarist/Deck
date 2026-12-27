@@ -1,7 +1,9 @@
 // Copyright © 2024–2026 Yuze Pan. Licensed under the Deck License; see LICENSE.md.
 
+import CryptoKit
 import Foundation
 import Testing
+import os
 
 @testable import DeckSync
 
@@ -10,7 +12,8 @@ import Testing
 struct BluetoothTests {
     private static let timing = BluetoothFinder.Timing(
         search: .milliseconds(60), pause: .milliseconds(60), longestPause: .milliseconds(200), turn: .milliseconds(40), silence: .milliseconds(150),
-        retry: .milliseconds(20), patience: .seconds(3), restingPatience: .seconds(3), avoidance: .seconds(1), longestAvoidance: .seconds(2))
+        answer: .milliseconds(300), hush: .zero, retry: .milliseconds(20), patience: .seconds(3), restingPatience: .seconds(3), avoidance: .seconds(1),
+        longestAvoidance: .seconds(2))
 
     private struct Member {
         let device: Device
@@ -285,21 +288,28 @@ struct BluetoothTests {
         #expect(try await eventually { try await areSame(mac, phone) })
         try await mac.device.copy(["while it is awake"])
         #expect(try await eventually { try await areSame(mac, phone) })
-        #expect(mac.radio.rings == 0)
 
         try await phone.device.link.rest()
         // The phone can finish closing before the Mac receives its final read.
         try #require(try await eventually { await mac.device.log.peers.isEmpty })
         #expect(phone.radio.links == 1)
-        let opened = phone.radio.opened
+        // It has said that it has everything, so nobody rings for what it got while it was awake.
+        try await Task.sleep(for: .seconds(1))
+        #expect(await mac.device.log.peers.isEmpty)
+        let (opened, rings, wakes) = (phone.radio.opened, mac.radio.rings, await phone.memory.wakes)
         for index in 0..<5 { try await mac.device.copy(["in the night \(index)"]) }
-        if checkAgain { await mac.device.link.wakeOthers() }
+        if checkAgain {
+            // One that is on its way answers a check, and one that is here already may be asleep.
+            await mac.device.link.wakeOthers()
+            try #require(try await eventually { await mac.device.log.peers == ["phone": .bluetooth] })
+            await mac.device.link.wakeOthers()
+        }
         #expect(try await eventually { try await areSame(mac, phone) })
         #expect(phone.radio.opened == opened + 1)
         #expect(try await eventually { await mac.device.log.peers.isEmpty })
         // All five copies arrived. Only a separate, manual wake should still ring.
-        #expect(mac.radio.rings == (checkAgain ? 2 : 1))
-        #expect(await phone.memory.wakes == (checkAgain ? 2 : 1))
+        #expect(mac.radio.rings == rings + (checkAgain ? 2 : 1))
+        #expect(await phone.memory.wakes == wakes + (checkAgain ? 2 : 1))
         try await mac.device.copy(["once more"])
         #expect(try await eventually { try await areSame(mac, phone) })
         await mac.device.link.stop()
@@ -333,11 +343,11 @@ struct BluetoothTests {
         duringClose: DeviceProfile.Model?
     ) async throws {
         let (ether, key) = (Ether(), VaultKey())
-        let phone = try member("phone", 2, .phone, ether, key, timing: .init()) { memory in
+        let phone = try member("phone", 2, .phone, ether, key, timing: .init(hush: .zero)) { memory in
             // The link has seen the channel close, but one finder has yet to hear about it.
             if duringClose == .phone { await memory.holdFirstWakeOpen() }
         }
-        let mac = try member("mac", 1, .mac, ether, key, timing: .init()) { _ in
+        let mac = try member("mac", 1, .mac, ether, key, timing: .init(hush: .zero)) { _ in
             if duringClose == .mac { await phone.memory.holdFirstWakeOpen() }
         }
         try await introduce([mac, phone])
@@ -551,12 +561,13 @@ struct BluetoothTests {
         await finder.follow(FinderPlan())
     }
 
-    /// Deck on the Mac quits and starts again, and the system stays connected to the Mac all the while.
+    /// Deck on the Mac quits and starts again, and the system stays connected to the Mac all the while. That system takes
+    /// a moment to hear that Deck is there again, and the phone asks it only once.
     @Test func aPhoneComesBackWhenDeckOnTheMacStartsAgain() async throws {
         var timing = Self.timing
-        (timing.avoidance, timing.longestAvoidance) = (.seconds(60), .seconds(60))
-        let (ether, key) = (Ether(), VaultKey())
-        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key, timing: timing))
+        (timing.avoidance, timing.longestAvoidance, timing.hush) = (.seconds(60), .seconds(60), .milliseconds(600))
+        let (ether, key) = (Ether(lag: .milliseconds(300)), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key, timing: timing), try member("phone", 2, .phone, ether, key, timing: timing))
         try await introduce([mac, phone])
         ether.link(phone.radio, to: mac.radio)
         try await mac.device.link.start()
@@ -582,6 +593,272 @@ struct BluetoothTests {
         for key in [paired, cloud, former] {
             for day in -1...1 { #expect(ids.contains(BluetoothIDs(key: key, day: today + day))) }
         }
+        await phone.device.link.stop()
+    }
+
+    /// The system stops the app of a phone before it has closed its channel. When the bell wakes the app, it closes that
+    /// one, and cannot open another at the same moment. Copies in both directions arrive all the same.
+    @Test func aBellThatOnlyEndsAnOldChannelIsRungAgain() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        let resting = Task { try await phone.device.link.rest() }
+        try #require(try await eventually { await phone.device.link.isResting })
+        phone.radio.sleep()
+        // Its app would close the channel now, and the Mac still waits for that.
+        try #require(try await eventually(.seconds(5)) { phone.radio.wantsToClose })
+        #expect(await mac.device.log.peers == ["phone": .bluetooth])
+
+        try await phone.device.copy(["kept on the phone"])
+        try await mac.device.copy(["copied on the Mac"])
+        #expect(try await eventually(.seconds(3)) { try await areSame(mac, phone) })
+        #expect(try await mac.device.texts == ["kept on the phone", "copied on the Mac"])
+        #expect(mac.radio.rings == 2)
+        try await resting.value
+        // The visit ends as usual, and nobody rings for that.
+        try #require(try await eventually(.seconds(6)) { await mac.device.log.peers.isEmpty })
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(mac.radio.rings == 2)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// It came, and the system stopped it again before it had everything.
+    @Test func aPhoneThatLeavesWithoutEverythingIsRungAgain() async throws {
+        let (ether, key) = (Ether(speed: 100_000), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
+        try await mac.device.copy((0..<12).map { index in "\(index)" + (0..<10_000).map { _ in String(UInt8.random(in: 0...9)) }.joined() })
+        try #require(try await eventually { try await phone.device.texts.count > 1 })
+        phone.radio.sleep()
+        #expect(try await phone.device.texts.count < 12)
+        #expect(try await eventually(.seconds(12)) { try await areSame(mac, phone) })
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// The newest clips of a long list go first. A phone that rests before the older ones came does not count as one that
+    /// has everything.
+    @Test func aPhoneThatRestsDuringItsFirstCatchUpGetsTheRestLater() async throws {
+        let (ether, key) = (Ether(speed: 60_000), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await mac.device.copy((0..<400).map { index in "\(index) " + (0..<400).map { _ in String(UInt8.random(in: 0...9)) }.joined() })
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await !phone.device.texts.isEmpty })
+        let resting = Task { try await phone.device.link.rest() }
+        try #require(try await eventually { await phone.device.link.isResting })
+        try await Task.sleep(for: .milliseconds(200))
+        phone.radio.sleep()
+        #expect(try await phone.device.texts.count < 400)
+        #expect(try await eventually(.seconds(20)) { try await phone.device.texts.count == 400 })
+        try await resting.value
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// An original that is too large for Bluetooth, and one that the phone no longer has, are not worth a bell for ever.
+    @Test func nobodyRingsForEverForAnOriginal() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        for (id, size) in [("large", 9_000_000), ("gone", 10)] {
+            try await phone.device.replica.edit { editor in
+                try editor.write(Clip(id: id, content: .init(kind: .file, type: "public.data", text: "", blob: .init(size: size), device: "phone"), used: Date()), copied: true)
+            }
+        }
+        await phone.device.link.push()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        try #require(try await eventually(.seconds(8)) { await mac.device.log.peers.isEmpty })
+        let rings = mac.radio.rings
+        #expect(try await mac.device.link.blob("large", fromCloud: { nil }) == nil)
+        #expect(mac.radio.rings == rings)
+        // iCloud not answering is one more reason to wake the phone.
+        await #expect(throws: ChannelError.self) { try await mac.device.link.blob("gone", fromCloud: { throw ChannelError.stuck }) }
+        #expect(mac.radio.rings == rings + 1)
+        for _ in 0..<30 {
+            _ = try await mac.device.link.blob("gone", fromCloud: { nil })
+            try await Task.sleep(for: .milliseconds(160))
+        }
+        let most = mac.radio.rings
+        #expect(most < rings + 15)
+        _ = try await mac.device.link.blob("gone", fromCloud: { nil })
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(mac.radio.rings == most)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// A phone that did not come for a while is rung ever more rarely. A new copy does not wait for that.
+    @Test func aNewCopyDoesNotWaitForARareRing() async throws {
+        var timing = Self.timing
+        timing.repeats = 5
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key, timing: timing), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
+        phone.radio.isDeaf = true
+        let rings = mac.radio.rings
+        try await mac.device.copy(["one"])
+        // After 0, 0.3, 0.9 and 2.1 s. The next one would come after 4.5 s.
+        try #require(try await eventually(.seconds(4)) { mac.radio.rings == rings + 4 })
+        phone.radio.isDeaf = false
+        try await mac.device.copy(["two"])
+        #expect(try await eventually(.seconds(1)) { try await areSame(mac, phone) })
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// The phone cannot take one document, and so never has everything. That does not cost more and more bells.
+    @Test func aPhoneThatNeverHasEverythingIsLeftAlone() async throws {
+        var timing = Self.timing
+        timing.repeats = 2
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key, timing: timing), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
+        try await mac.device.copy(["from the future"], at: Date(timeIntervalSinceNow: 3 * 24 * 3600))
+        try #require(try await eventually(.seconds(20)) { mac.radio.rings >= 3 })
+        try await Task.sleep(for: .seconds(6))
+        let rings = mac.radio.rings
+        try await mac.device.copy(["one more"])
+        try await Task.sleep(for: .seconds(6))
+        #expect(mac.radio.rings == rings + 1)
+        // Two within the silence: the second waits for its end, but is not forgotten.
+        phone.radio.isDeaf = true
+        try await mac.device.copy(["two more"])
+        try await Task.sleep(for: .milliseconds(50))
+        try await mac.device.copy(["three more"])
+        try await Task.sleep(for: .seconds(6))
+        #expect(mac.radio.rings == rings + 3)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// The phone closes a channel that was quiet for a while as soon as its app is left, and says nothing more.
+    @Test func aPhoneWithEverythingIsNotRungWhenItsAppIsLeft() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.copy(["known"])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try await phone.device.link.rest()
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
+        try await phone.device.link.start()
+        try #require(try await eventually { await mac.device.log.peers.count == 1 })
+        try await Task.sleep(for: .seconds(4))
+        let rings = mac.radio.rings
+        try await phone.device.link.rest()
+        try #require(try await eventually { await mac.device.log.peers.isEmpty })
+        try await Task.sleep(for: .seconds(1))
+        #expect(mac.radio.rings == rings)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// Nobody seems to be connected who is not, and the first bell brings the phone.
+    @Test func aMacLetsGoOfAPhoneThatSleepsWithAnOpenChannel() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        let resting = Task { try await phone.device.link.rest() }
+        try #require(try await eventually { await phone.device.link.isResting })
+        phone.radio.sleep()
+        #expect(try await eventually(.seconds(8)) { await mac.device.log.peers.isEmpty })
+        try await mac.device.copy(["in the night"])
+        #expect(try await eventually(.seconds(2)) { try await areSame(mac, phone) })
+        #expect(mac.radio.rings == 1)
+        try await resting.value
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// The system stops an app also before it could say that it goes to the background.
+    @Test func aPhoneThatSaidNothingBeforeItSleptIsWoken() async throws {
+        let (ether, key) = (Ether(), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        phone.radio.sleep()
+        try await Task.sleep(for: .seconds(6))
+        try await mac.device.copy(["in the night"])
+        #expect(try await eventually(.seconds(2)) { try await areSame(mac, phone) })
+        #expect(mac.radio.rings == 1)
+        await mac.device.link.stop()
+        await phone.device.link.stop()
+    }
+
+    /// A phone falls asleep while it sends a picture. The Mac wakes it for the rest of it.
+    @Test func aPhoneThatFallsAsleepSendsTheRestOfAnOriginal() async throws {
+        let (ether, key) = (Ether(speed: 1_000_000), VaultKey())
+        let (mac, phone) = (try member("mac", 1, .mac, ether, key), try member("phone", 2, .phone, ether, key))
+        try await introduce([mac, phone])
+        try await mac.device.link.start()
+        try await phone.device.link.start()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        let picture = Data((0..<1_500_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        await phone.device.log.put(picture, for: "picture")
+        let changes = try await phone.device.replica.edit { editor in
+            let blob = Clip.Blob(size: picture.count, digest: Data(SHA256.hash(data: picture)))
+            try editor.write(Clip(id: "picture", content: .init(kind: .image, type: "public.png", text: "", blob: blob, device: "phone"), used: Date()), copied: true)
+        }
+        await phone.device.link.push(changes)
+        try #require(try await eventually { try await areSame(mac, phone) })
+        let resting = Task { try await phone.device.link.rest() }
+
+        let part = OSAllocatedUnfairLock(initialState: 0.0)
+        async let first = mac.device.link.blob("picture") { fraction in part.withLock { $0 = fraction } }
+        try #require(try await eventually { part.withLock { $0 } > 0.3 })
+        phone.radio.sleep()
+        #expect(try await first == nil)
+        // The phone comes back for it, and what the Mac has is not sent again.
+        #expect(try await eventually(.seconds(3)) { await mac.device.log.peers == ["phone": .bluetooth] })
+        let begin = OSAllocatedUnfairLock(initialState: [Double]())
+        let file = try #require(try await mac.device.link.blob("picture") { fraction in begin.withLock { $0.append(fraction) } })
+        #expect(try Data(contentsOf: file) == picture)
+        #expect(begin.withLock { $0.first ?? 0 } > 0.3)
+        try await resting.value
+
+        // Nobody has this one. The caller chooses when it is asked for, and only then the phone is woken.
+        try await phone.device.replica.edit { editor in
+            try editor.write(Clip(id: "lost", content: .init(kind: .image, type: "public.png", text: "", blob: .init(size: 10), device: "phone"), used: Date()), copied: true)
+        }
+        await phone.device.link.push()
+        try #require(try await eventually { try await areSame(mac, phone) })
+        try #require(try await eventually(.seconds(8)) { await mac.device.log.peers.isEmpty })
+        let rings = mac.radio.rings
+        #expect(try await mac.device.link.blob("lost") == nil)
+        #expect(mac.radio.rings == rings)
+        #expect(try await mac.device.link.blob("lost", fromCloud: { nil }) == nil)
+        #expect(mac.radio.rings == rings + 1)
+        await mac.device.link.stop()
         await phone.device.link.stop()
     }
 
@@ -783,7 +1060,7 @@ struct BluetoothTests {
 
         func start(_ handle: @escaping @Sendable (RadioEvent) -> Void) { lock.withLock { self.handle = handle } }
         func stop() { lock.withLock { handle = nil } }
-        func advertise(_ ids: [BluetoothIDs], name: String) {}
+        func advertise(_ ids: [BluetoothIDs], name: String, isQuiet: Bool) {}
         func ring(_ central: UUID) {}
         func listen(_ peripheral: UUID, service: UUID) {}
         func scan(for ids: [BluetoothIDs]) {}

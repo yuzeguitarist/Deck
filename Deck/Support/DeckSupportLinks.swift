@@ -5,6 +5,9 @@ import Foundation
 enum DeckSupportLinks {
     static let githubRepositoryURL = URL(string: "https://github.com/yuzeguitarist/Deck")!
 
+    /// Deck for iPhone and iPad.
+    static let phoneAppURL = URL(string: "https://apps.apple.com/app/deck-clipboard/id6846740208")!
+
     static var localizedSupportDevelopmentURL: URL {
         URL(string: supportDevelopmentPageBaseURLString())!
     }

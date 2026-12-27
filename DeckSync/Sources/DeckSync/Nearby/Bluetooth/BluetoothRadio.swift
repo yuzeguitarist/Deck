@@ -28,7 +28,9 @@ protocol BluetoothRadio: Sendable {
 
     /// Offers the L2CAP channel under these ids, and advertises the first of them. An empty list ends
     /// both.
-    func advertise(_ ids: [BluetoothIDs], name: String)
+    ///
+    /// - Parameter isQuiet: Offers it without advertising.
+    func advertise(_ ids: [BluetoothIDs], name: String, isQuiet: Bool)
     /// Tells a device that listens to the doorbell.
     func ring(_ central: UUID)
 

@@ -147,6 +147,19 @@ Send(d, e) ==
              /\ sent' = [sent EXCEPT ![d][e] = [done |-> s.live, gap |-> s.live, live |-> s.live]]
     /\ UNCHANGED <<file, copy, isFresh, line, heard, ops, restores, runs>>
 
+(* Exchange.askForConfirmation: e goes to the background, and d has it say *)
+(* that it has everything. With a gap the place would promise too much.    *)
+Confirm(d, e) ==
+    /\ {d, e} \in line
+    /\ d # e
+    /\ wire[d][e] = <<>>
+    /\ LET s == sent[d][e]
+       IN  /\ s.live = file[d].last
+           /\ s.done = s.gap \/ Bug = "confirm-gap"
+           /\ file[e].seen[d] # Place(d, s.live)
+           /\ wire' = [wire EXCEPT ![d][e] = <<[docs |-> {}, place |-> Place(d, s.live)]>>]
+    /\ UNCHANGED <<file, copy, isFresh, line, sent, heard, ops, restores, runs>>
+
 (* Replica.receive: documents and place in one transaction. *)
 Receive(d, e) ==
     /\ wire[d][e] # <<>>
@@ -192,7 +205,7 @@ Restore(d) ==
 Next ==
     \/ \E d \in Devices : \/ Backup(d) \/ Restore(d)
                           \/ \E k \in Keys : Write(d, k)
-    \/ \E d, e \in Devices : d # e /\ (Connect(d, e) \/ Disconnect(d, e) \/ Send(d, e) \/ Receive(d, e) \/ ReceiveHalf(d, e))
+    \/ \E d, e \in Devices : d # e /\ (Connect(d, e) \/ Disconnect(d, e) \/ Send(d, e) \/ Confirm(d, e) \/ Receive(d, e) \/ ReceiveHalf(d, e))
 
 Spec == Init /\ [][Next]_vars
 

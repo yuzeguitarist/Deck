@@ -155,6 +155,7 @@ enum PrefKey: String {
     case showAmbientBar
     // Feedback survey card
     case feedbackSurveyCardPermanentlyHidden
+    case phoneAppCardHidden
     // Layout Mode
     case layoutMode
     // Vertical Panel Side
