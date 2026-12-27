@@ -680,13 +680,13 @@ public actor NearbyLink: RelayChannel {
         guard let other = others[id], let route = other.routes[way], route.connection === connection, number > other.lastNumber else { return }
         others[id]?.lastNumber = number
         others[id]?.outlet = way
-        // A device that has everything already may leave without another word.
-        let before = ContinuousClock.now
-        if let place, try await place == replica.place(upTo: replica.lastSequence()) { await finders[.bluetooth]?.caughtUp(id, before: before) }
         for (other, route) in other.routes where other != way { await route.exchange.halt() }
         try await route.exchange.begin(after: place)
         // It was told over a better way before. That one has ended over there.
         if let before = other.outlet, before > way { await other.routes[before]?.connection.close() }
+        // A device that has everything already may leave without another word.
+        let before = ContinuousClock.now
+        if let place, try await place == replica.place(upTo: replica.lastSequence()) { await finders[.bluetooth]?.caughtUp(id, before: before) }
     }
 
     private func handle(_ message: NearbyMessage, from id: String, _ exchange: Exchange, _ connection: NearbyConnection) async throws {
