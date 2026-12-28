@@ -1,6 +1,6 @@
 # Deck Privacy Policy
 
-Version 2.1. Effective when first published at <https://deckclip.app/privacy>.
+Version 2026-12-24.1. Effective 24 December 2026.
 
 This policy explains what personal information is processed when you use Deck, Deck for iPhone and iPad,
 the Deck Services and the Website, who processes it, and what your rights are. It is a notice, not a

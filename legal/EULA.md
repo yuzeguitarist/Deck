@@ -1,7 +1,7 @@
 # Deck End User License Agreement
 
-Version 3.0. Effective when first published at <https://deckclip.app/eula>, for Official Builds
-released from that date under Section 15.
+Version 2026-12-21.1. Effective 21 December 2026, for Official Builds released from that date under
+Section 15.
 
 This agreement is between you and Yuze Pan (the "**Licensor**"). It governs your use of the compiled
 versions of Deck that the Licensor publishes.
@@ -26,9 +26,10 @@ comes with its own license terms.
 "**Deck Services**" means the online services that the Licensor operates for Deck: the update service
 and the diagnostics service.
 
-"**Excluded Party**" has the meaning in Section 1.1 of version 3.0 of the [Deck License](../LICENSE.md),
-incorporated here. It includes Anthropic, PBC, its related entities, their current employees and those
-employees’ spouses and relatives. Former employment or ordinary use of Claude alone does not qualify.
+"**Excluded Party**" has the meaning in Section 1.1 of version 2026-12-21.1 of the
+[Deck License](../LICENSE.md), incorporated here. It includes Anthropic, PBC, its related entities, their
+current employees and those employees’ spouses and relatives. Former employment or ordinary use of Claude
+alone does not qualify.
 
 "**Extension**" means a plugin, script, agent, MCP client or other software or content that works with
 Deck and that the Licensor did not make.

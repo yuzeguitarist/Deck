@@ -1,6 +1,6 @@
 # Deck Website Terms of Use
 
-Version 3.1. Effective 21 December 2026.
+Version 2026-12-21.1. Effective 21 December 2026.
 
 These terms are between you and Yuze Pan (the "**Licensor**"). They govern your use of the Website.
 
@@ -37,8 +37,8 @@ or test its security other than as the [Security Policy](../SECURITY.md) allows;
 
 (d) use the Website in breach of any law or of anyone's rights.
 
-2.3 **These terms grant no rights to an Excluded Party as defined in Section 1.1 of version 3.0 of
-the [Deck License](../LICENSE.md), incorporated here.** This includes Anthropic, PBC, its related entities,
+2.3 **These terms grant no rights to an Excluded Party as defined in Section 1.1 of version 2026-12-21.1
+of the [Deck License](../LICENSE.md), incorporated here.** This includes Anthropic, PBC, its related entities,
 their current employees and those employees’ spouses and relatives, even in a personal capacity.
 Former employment or ordinary use of Claude alone does not qualify. Excluded Parties may not access
 or use the Website. No one may access it through Claude, Claude Code or another Anthropic system,

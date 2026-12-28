@@ -1,6 +1,6 @@
 # Deck Security Policy
 
-Version 2.0. Effective 10 December 2026.
+Version 2026-12-10.1. Effective 10 December 2026.
 
 This policy explains how to report a security vulnerability in Deck, the Deck Services and the Website,
 what rules apply to security research, and how Deck protects data. It is published by Yuze Pan (the

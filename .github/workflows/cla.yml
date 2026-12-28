@@ -18,11 +18,12 @@ jobs:
     if: >-
       github.event_name == 'pull_request_target' ||
       (github.event.issue.pull_request && github.event.issue.state == 'open' &&
-       github.event.comment.user.id == github.event.issue.user.id)
+       github.event.comment.user.type == 'User')
     concurrency:
       group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       # Use only the base repository's workflow and GitHub API data.
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -38,16 +39,47 @@ jobs:
 
             const signature = process.env.CLA_SIGNATURE;
             const marker = '<!-- deck-cla -->';
-            const owner = pr.user.id === pr.base.repo.owner.id;
-            const canSign = !owner && pr.user.type === 'User';
-            const internalBot = pr.user.type === 'Bot' && pr.head.repo?.id === pr.base.repo.id;
-            const exemption = owner ? 'The repository owner holds the copyright'
-              : internalBot ? 'Same-repository bot is exempt from signing'
-              : undefined;
+            const foreignBot = pr.user.type === 'Bot' && pr.head.repo?.id !== pr.base.repo.id;
+
+            // Everyone who wrote the pull request signs: the account that opened it and every author of its
+            // commits, co-authors included. The owner and bots do not. GitHub lists the coding tools claude
+            // and cursoragent as users.
+            const exempt = new Set([pr.base.repo.owner.id, 81847, 199161495]);
+            const signers = new Map();
+            const unknown = [];
+            const add = (id, login, isBot) => { if (!isBot && !exempt.has(id)) signers.set(id, login); };
+            add(pr.user.id, pr.user.login, pr.user.type === 'Bot');
+            let seen = 0;
+            for (let after = null, more = true; more;) {
+              const { repository } = await github.graphql(`
+                query($owner: String!, $repo: String!, $number: Int!, $after: String) {
+                  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+                    commits(first: 100, after: $after) {
+                      totalCount pageInfo { hasNextPage endCursor }
+                      nodes { commit { abbreviatedOid authors(first: 100) { totalCount nodes { user { databaseId login } } } } }
+                    }
+                  } }
+                }`, { ...repo, number, after });
+              const { nodes, totalCount, pageInfo } = repository.pullRequest.commits;
+              for (const { commit } of nodes) {
+                if (commit.authors.nodes.length !== commit.authors.totalCount) {
+                  throw new Error(`GitHub did not return every author of ${commit.abbreviatedOid}`);
+                }
+                for (const { user } of commit.authors.nodes) {
+                  if (user) add(user.databaseId, user.login, user.login.endsWith('[bot]'));
+                  else unknown.push(commit.abbreviatedOid);
+                }
+              }
+              seen += nodes.length;
+              ({ hasNextPage: more, endCursor: after } = pageInfo);
+              // GitHub lists at most 250 commits of a pull request.
+              if (!more && seen !== totalCount) throw new Error(`GitHub returned ${seen} of ${totalCount} commits`);
+            }
+            const canSign = signers.size > 0;
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...repo, issue_number: number, per_page: 100,
             });
-            // The author agrees to the text that the instructions link to: the agreement as it is at one
+            // People agree to the text that the instructions link to: the agreement as it is at one
             // commit. Only a comment posted after those instructions, and never edited, signs it.
             const pinned = comment => /\/blob\/[0-9a-f]{40}\/legal\/CLA\.md/.test(comment.body ?? '');
             const reminders = comments.filter(comment =>
@@ -67,25 +99,33 @@ jobs:
               const body = [
                 marker,
                 `Please read the [Deck Contributor License Agreement](${agreement}).`,
-                'The pull request author can sign by posting the following text as a new comment:',
+                'Everyone who wrote this pull request, co-authors included, signs by posting the following text as a new comment:',
                 '',
                 `> ${signature}`,
               ].join('\n');
               ({ data: reminder } = await github.rest.issues.createComment({ ...repo, issue_number: number, body }));
             }
-            const signed = reminder && comments.find(comment =>
-              comment.user?.type === 'User' && comment.user.id === pr.user.id && comment.body === signature &&
-              comment.created_at === comment.updated_at && comment.created_at > reminder.created_at
-            );
-            const target = signed?.html_url ?? reminder?.html_url ?? pr.html_url;
+            const signatures = [...signers].map(([id, login]) => ({
+              login,
+              comment: comments.find(comment =>
+                comment.user?.type === 'User' && comment.user.id === id && comment.body === signature &&
+                comment.created_at === comment.updated_at && comment.created_at > reminder.created_at
+              ),
+            }));
+            const missing = signatures.filter(({ comment }) => !comment).map(({ login }) => login);
+            const problem = foreignBot ? 'Maintainer review needed for contribution source'
+              : unknown.length ? `No GitHub account for an author of ${unknown.join(', ')}`
+              : missing.length ? `Waiting for ${missing.join(', ')} to sign`
+              : undefined;
+            const description = problem ??
+              (canSign ? 'Signed by everyone who wrote it' : 'Written by the repository owner or bots');
+            const target = (problem ? reminder : signatures.at(-1)?.comment)?.html_url ?? pr.html_url;
 
             await github.rest.repos.createCommitStatus({
               ...repo,
               sha: pr.head.sha,
               context: 'CLA',
-              state: signed || exemption ? 'success' : 'pending',
-              description: exemption ?? (signed ? 'Signed by the pull request author'
-                : canSign ? 'Waiting for the pull request author to sign'
-                : 'Maintainer review needed for contribution source'),
+              state: problem ? 'pending' : 'success',
+              description: description.slice(0, 140),
               target_url: target,
             });

@@ -1,6 +1,6 @@
 # Deck License
 
-Version 3.0. Applies to revisions containing this version under Section 14.
+Version 2026-12-21.1. Applies to revisions containing this version under Section 14.
 
 Copyright © 2024–2026 Yuze Pan. All rights reserved, except as this license expressly provides.
 

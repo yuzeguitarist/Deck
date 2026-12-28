@@ -1,6 +1,6 @@
 # Deck Trademark Policy
 
-Version 1.0. Effective 10 December 2026.
+Version 2026-12-10.1. Effective 10 December 2026.
 
 Yuze Pan publishes this policy to identify the names and logos of Deck and to say which uses of them
 are permitted. It does not replace the [Deck License](../LICENSE.md) or the

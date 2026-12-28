@@ -1,6 +1,6 @@
 # Deck AI Usage Policy
 
-Version 3.0. Applies with version 3.0 of the Deck License.
+Version 2026-12-21.1. Applies with version 2026-12-21.1 of the Deck License.
 
 This policy explains Sections 3.4 and 7 of the [Deck License](../LICENSE.md), which govern access and
 the use of AI in Deck's source repository. It also sets the rules for

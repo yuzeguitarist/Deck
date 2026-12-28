@@ -21,14 +21,18 @@ change and name the tools you used in the description. See the
 ### Sign the Contributor License Agreement
 
 Read the [Deck Contributor License Agreement](legal/CLA.md). After you open your PR
-against `main`, the CLA bot will post signing instructions. Using the account that
-opened the PR, post this exact text as a standalone comment:
+against `main`, the CLA bot will post signing instructions. Everyone who wrote the PR
+signs: the person who opened it and every author and co-author of its commits. Each
+posts this exact text as a standalone comment from their own account:
 
 > I have read and agree to the Deck Contributor License Agreement.
 
-The bot verifies the comment and updates the `CLA` status. Keep your signature
-comment in the PR conversation as posted: an edited comment does not count. You keep the copyright in your
-contribution and grant the maintainer the licenses described in the agreement.
+The bot verifies the comments and updates the `CLA` status. Nobody can merge the PR
+before it passes. Keep your signature comment in the PR conversation as posted: an
+edited comment does not count. The bot finds the accounts of commit authors by email
+address, so commit with an address that belongs to your GitHub account. You keep the
+copyright in your contribution and grant the maintainer the licenses described in the
+agreement.
 
 ### Changes to legal documents
 
