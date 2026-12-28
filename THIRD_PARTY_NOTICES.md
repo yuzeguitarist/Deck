@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Version 2.0. Effective 10 December 2026.
+Version 2026-12-10.1. Effective 10 December 2026.
 
 This file identifies the software and artwork of others that is included with Deck and DeckClip for macOS. Their owners keep their rights. The Deck License and the Deck End User License Agreement do not restrict rights that a component's own terms give directly. License texts and copyright notices appear below each component of the app, or in the numbered notices that the DeckClip package tables refer to.
 

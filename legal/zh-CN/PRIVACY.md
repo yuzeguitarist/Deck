@@ -1,6 +1,6 @@
 # Deck 隐私政策
 
-版本 2.1，自首次在 <https://deckclip.app/privacy> 发布之日起生效。
+版本 2026-12-24.1，自 2026 年 12 月 24 日起生效。
 
 本文是《Deck Privacy Policy》英文原文（[PRIVACY.md](../PRIVACY.md)）的中文译本，供参考。在适用法律允许的范围内，译本与英文原文不一致的，以英文原文为准。
 
