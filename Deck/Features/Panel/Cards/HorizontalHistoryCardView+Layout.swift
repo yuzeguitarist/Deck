@@ -428,10 +428,13 @@ extension HorizontalHistoryCardView {
             return
         }
 
+        // Lies on the whole card, below the header, so it has the corners of the card. The card covers the glass of
+        // the panel, so its text has plain colors, not those of text on glass.
+        let content = AnyView(view.padding(.top, Const.cardHeaderSize).environment(\.backgroundMaterial, nil))
         if let host = fallbackHostingView {
-            host.rootView = view
+            host.rootView = content
         } else {
-            let host = NSHostingView(rootView: view)
+            let host = NSHostingView(rootView: content)
             host.wantsLayer = true
             host.layer?.backgroundColor = NSColor.clear.cgColor
             host.layer?.contentsFormat = .RGBA8Uint
@@ -496,9 +499,8 @@ extension HorizontalHistoryCardView {
         checkerLayer.frame = CGRect(origin: .zero, size: contentFrame.size)
 
         if let host = fallbackHostingView {
-            host.frame = CGRect(x: m, y: m + headerH, width: size, height: contentH)
+            host.frame = cardBox
             host.layer?.cornerRadius = Const.radius
-            host.layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             host.layer?.masksToBounds = true
         }
 

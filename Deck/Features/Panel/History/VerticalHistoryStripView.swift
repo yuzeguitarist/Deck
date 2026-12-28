@@ -18,6 +18,8 @@ final class VerticalHistoryStripView: NSView {
         var markedOrder: [Int64]
         var quickPasteNumbers: [ClipboardItem.ID: Int]
         var queuePositions: [ClipboardItem.ID: Int]
+        /// `uniqueId` of the item that is being dragged. An outline is in the place of its row.
+        var draggedID: String?
         var showsSurvey: Bool
         var surveyCardSize: CGFloat
         var onOpenSurvey: () -> Void
@@ -36,6 +38,7 @@ final class VerticalHistoryStripView: NSView {
     private var rows: [Int: VerticalHistoryRowView] = [:]
     private var spareRows: [VerticalHistoryRowView] = []
     private var surveyHost: NSHostingView<AnyView>?
+    private let placeholder = DragPlaceholderView()
 
     private var configuration: Configuration?
     private var markedNumbers: [Int64: Int] = [:]
@@ -73,6 +76,8 @@ final class VerticalHistoryStripView: NSView {
         scrollView.contentView.drawsBackground = false
         document.autoresizesSubviews = false
         scrollView.documentView = document
+        placeholder.isHidden = true
+        document.addSubview(placeholder)
         addSubview(scrollView)
 
         scrollView.contentView.postsBoundsChangedNotifications = true
@@ -227,6 +232,7 @@ final class VerticalHistoryStripView: NSView {
     func update(_ configuration: Configuration) {
         let oldItems = self.configuration?.items ?? []
         let oldCompact = self.configuration?.isCompact
+        let oldDraggedID = self.configuration?.draggedID
         self.configuration = configuration
 
         markedNumbers.removeAll(keepingCapacity: true)
@@ -253,6 +259,9 @@ final class VerticalHistoryStripView: NSView {
         }
 
         refreshVisible()
+        if let oldDraggedID, oldDraggedID != configuration.draggedID, let row = rows.values.first(where: { $0.currentItem?.uniqueId == oldDraggedID }) {
+            DragPlaceholderView.bringBack(row)
+        }
     }
 
     private func follow(from oldItems: [ClipboardItem], to newItems: [ClipboardItem]) {
@@ -339,6 +348,7 @@ final class VerticalHistoryStripView: NSView {
         guard let configuration, !configuration.items.isEmpty, pitch > 0 else {
             for row in rows.values { retire(row) }
             rows.removeAll()
+            placeholder.isHidden = true
             visibleRange = nil
             lastDeliveredItemCount = 0
             return
@@ -368,6 +378,17 @@ final class VerticalHistoryStripView: NSView {
             row.isHidden = false
             configureRow(row, at: idx, configuration: configuration, allowAsyncLoad: allowAsync)
             appeared.append(idx)
+        }
+
+        let dragged = configuration.draggedID.flatMap { id in rows.first { $0.value.currentItem?.uniqueId == id }?.key }
+        for (idx, row) in rows {
+            let alpha: CGFloat = idx == dragged ? 0 : 1
+            if row.alphaValue != alpha { row.alphaValue = alpha }
+        }
+        placeholder.isHidden = dragged == nil
+        if let dragged {
+            placeholder.cornerRadius = VerticalHistoryRowView.cornerRadius(isCompact: configuration.isCompact)
+            placeholder.frame = frame(forIndex: dragged)
         }
 
         let visLower = min(max(0, Int(floor((clipBounds.minY - originY) / pitch))), count - 1)
