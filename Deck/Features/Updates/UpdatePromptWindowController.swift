@@ -52,6 +52,13 @@ final class UpdatePromptWindowController: NSWindowController {
     }
 
     func show(update: UpdateInfo) {
+        load(update)
+        window?.center()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func load(_ update: UpdateInfo) {
         let view = UpdatePromptView(
             updateService: UpdateService.shared,
             update: update
@@ -59,10 +66,10 @@ final class UpdatePromptWindowController: NSWindowController {
             self?.closeWindow()
         }
 
-        window?.contentView = NSHostingView(rootView: view)
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        let content = NSHostingView(rootView: view)
+        // The view reaches below the title bar, and the window is as high as the view.
+        content.safeAreaRegions = []
+        window?.contentView = content
     }
 
     func closeWindow() {

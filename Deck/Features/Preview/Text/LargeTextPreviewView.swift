@@ -174,6 +174,7 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
+        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = scrollContentInsets
         scrollView.wantsLayer = true
         scrollView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -372,9 +373,10 @@ private struct HighlightableScrollTextView: NSViewRepresentable {
         layoutManager.ensureLayout(for: container)
         let usedRect = layoutManager.usedRect(for: container)
         let inset = textView.textContainerInset
+        // The insets of the scroll view are room beside the text, not a part of it.
         let targetHeight = max(
-            viewportSize.height,
-            ceil(usedRect.height + inset.height * 2 + contentInsets.top + contentInsets.bottom)
+            viewportSize.height - contentInsets.top - contentInsets.bottom,
+            ceil(usedRect.height + inset.height * 2)
         )
         let targetSize = NSSize(width: targetWidth, height: targetHeight)
 

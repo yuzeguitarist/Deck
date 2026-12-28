@@ -64,6 +64,8 @@ struct MarkdownTextPreviewView: View {
     var textHorizontalInset: CGFloat = 18
     var textVerticalInset: CGFloat = 16
     var scrollContentInsets: NSEdgeInsets = NSEdgeInsets()
+    /// Gets the distance from the first line whenever the text scrolls.
+    var onScroll: ((CGFloat) -> Void)?
 
     @State private var rendered: (text: String, result: MarkdownPreviewRenderResult)?
 
@@ -74,7 +76,8 @@ struct MarkdownTextPreviewView: View {
                 MarkdownTextKitPreviewView(
                     attributedText: result.attributedContent,
                     textInset: NSSize(width: textHorizontalInset, height: textVerticalInset),
-                    scrollContentInsets: scrollContentInsets
+                    scrollContentInsets: scrollContentInsets,
+                    onScroll: onScroll
                 )
             } else {
                 MarkdownLoadingIndicator()

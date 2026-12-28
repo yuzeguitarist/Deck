@@ -7,6 +7,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
     let attributedText: NSAttributedString
     let textInset: NSSize
     let scrollContentInsets: NSEdgeInsets
+    var onScroll: ((CGFloat) -> Void)?
 
     final class TrackingClipView: NSClipView {
         var onGeometryChange: (() -> Void)?
@@ -39,6 +40,10 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         var desiredScrollContentInsets: NSEdgeInsets = NSEdgeInsets()
         var isApplyingScrollableLayout = false
         var hasPendingGeometryLayout = false
+        /// Until another text has been laid out in a window of its real size.
+        var startsAtTop = true
+        var onScroll: ((CGFloat) -> Void)?
+        var scrollObserver: NSObjectProtocol?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -56,6 +61,7 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
         scrollView.borderType = .noBorder
+        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = scrollContentInsets
         scrollView.wantsLayer = true
         scrollView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -103,10 +109,22 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
             }
         }
 
+        clipView.postsBoundsChangedNotifications = true
+        coordinator.scrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
+        ) { [weak coordinator, weak scrollView] _ in
+            MainActor.assumeIsolated {
+                // The layout moves the text as well.
+                guard let coordinator, let scrollView, !coordinator.startsAtTop, !coordinator.isApplyingScrollableLayout else { return }
+                coordinator.onScroll?(scrollView.contentView.bounds.minY + scrollView.contentInsets.top)
+            }
+        }
+
         return scrollView
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
+        context.coordinator.onScroll = onScroll
         guard let textView = context.coordinator.textView else { return }
 
         context.coordinator.desiredScrollContentInsets = scrollContentInsets
@@ -145,8 +163,8 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
             context.coordinator.hardLineCount = nil
         }
 
+        if isOtherText { context.coordinator.startsAtTop = true }
         Self.prewarmScrollableLayout(for: textView, coordinator: context.coordinator)
-        if isOtherText { textView.scrollToBeginningOfDocument(nil) }
     }
 
     private static func prewarmScrollableLayout(for textView: NSTextView, coordinator: Coordinator) {
@@ -195,16 +213,21 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
             let estimatedHeight = CGFloat(max(wrappedLineCount, hardLineCount)) * 18
             contentHeight = max(usedRect.height, estimatedHeight)
         }
+        // The insets of the scroll view are room beside the text, not a part of it.
         let targetHeight = max(
-            viewportSize.height,
-            ceil(contentHeight + inset.height * 2 + contentInsets.top + contentInsets.bottom)
+            viewportSize.height - contentInsets.top - contentInsets.bottom,
+            ceil(contentHeight + inset.height * 2)
         )
         let targetSize = NSSize(width: targetWidth, height: targetHeight)
 
         if abs(textView.frame.width - targetSize.width) > 0.5 || abs(textView.frame.height - targetSize.height) > 0.5 {
             textView.setFrameSize(targetSize)
         }
-
+        if coordinator.startsAtTop {
+            coordinator.startsAtTop = false
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: -contentInsets.top))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
     }
 
     private static func countHardLines(in text: String) -> Int {
@@ -238,6 +261,8 @@ struct MarkdownTextKitPreviewView: NSViewRepresentable {
         if let clipView = nsView.contentView as? TrackingClipView {
             clipView.onGeometryChange = nil
         }
+        coordinator.scrollObserver.map(NotificationCenter.default.removeObserver)
+        coordinator.scrollObserver = nil
         coordinator.hasPendingGeometryLayout = false
         coordinator.isApplyingScrollableLayout = false
         if let textView = coordinator.textView {

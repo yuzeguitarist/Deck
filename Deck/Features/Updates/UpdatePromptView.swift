@@ -9,6 +9,8 @@ struct UpdatePromptView: View {
     let update: UpdateInfo
     let onDismiss: () -> Void
 
+    @State private var scroll = UpdatePromptHeader.Scroll()
+
     private var titleText: String {
         "Deck \(ReleaseTagHint.normalizedDisplayTag(update.tag))"
     }
@@ -23,45 +25,36 @@ struct UpdatePromptView: View {
     }
 
     var body: some View {
+        let headerHeight = UpdatePromptHeader.height(isFix: isFixRelease)
         MarkdownTextPreviewView(
             text: releaseNotesText,
             textHorizontalInset: Self.margin,
-            scrollContentInsets: NSEdgeInsets(top: Self.headerHeight, left: 0, bottom: Self.footerHeight, right: 0)
-        )
+            scrollContentInsets: NSEdgeInsets(top: headerHeight, left: 0, bottom: Self.footerHeight, right: 0)
+        ) { scroll.move(to: $0) }
         .overlay(alignment: .top) {
-            header
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.headerHeight)
-                .background(ProgressiveBlur(edge: .top))
+            // The notes get below the header only once it is one line.
+            ProgressiveBlur(edge: .top).frame(height: Self.topBlurHeight)
+        }
+        .overlay(alignment: .top) {
+            UpdatePromptHeader(title: titleText, isFix: isFixRelease, scroll: scroll)
         }
         .overlay(alignment: .bottom) {
             footer
                 .padding(.horizontal, Self.margin)
                 .frame(height: Self.footerHeight)
-                .background(ProgressiveBlur(edge: .bottom))
+                .background(alignment: .bottom) {
+                    ProgressiveBlur(edge: .bottom).frame(height: Self.bottomBlurHeight)
+                }
         }
         .frame(width: 520, height: 620)
         .background(SettingsColors.background)
-        .ignoresSafeArea()
     }
 
     private static let margin: CGFloat = 28
-    private static let headerHeight: CGFloat = 164
     private static let footerHeight: CGFloat = 84
-
-    private var header: some View {
-        VStack(spacing: 6) {
-            AppIconView(size: 72)
-            Text(titleText)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(SettingsColors.textPrimary)
-            if isFixRelease {
-                Label("重要修复，强烈建议升级", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(SettingsColors.danger)
-            }
-        }
-    }
+    /// Both blurs are even behind the title and the buttons, and grow over two lines of the notes beside them.
+    private static let topBlurHeight: CGFloat = 76
+    private static let bottomBlurHeight: CGFloat = 104
 
     private var footer: some View {
         HStack(spacing: 8) {
