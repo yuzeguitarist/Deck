@@ -344,11 +344,14 @@ extension DeckSQLManager {
                     t.column(Col.receivedFromLan, defaultValue: false)
                     t.column(Col.clipboardRepresentations)
                 })
-                let hasRepresentationsColumn = try db.scalar(
-                    "SELECT COUNT(*) FROM pragma_table_info('ClipboardHistory') WHERE name = 'clipboard_representations'"
-                ) as? Int64 == 1
-                if !hasRepresentationsColumn {
-                    try db.run("ALTER TABLE ClipboardHistory ADD COLUMN clipboard_representations BLOB")
+                // Everything below names the columns, so an older table gets them first.
+                try db.transaction(.immediate) {
+                    try Self.addMissingColumns(in: db)
+                    if DeckUserDefaults.securityModeEnabled {
+                        // Every clip of a protected history is marked. Its search index is made anew below.
+                        try Self.dropFTSTriggers(in: db)
+                        try db.run("UPDATE ClipboardHistory SET is_encrypted = 1 WHERE is_encrypted = 0")
+                    }
                 }
 
                 // Composite index for stable (timestamp,id) ordering.
@@ -476,10 +479,26 @@ extension DeckSQLManager {
         }
     }
 
-    nonisolated func dropFTS5TableAndTriggers(in db: Connection) throws {
+    /// The columns that came after 1.0, for histories and backups of older versions.
+    nonisolated static func addMissingColumns(in db: Connection) throws {
+        let columns = Set(try SQLiteIntegrity.strings(db.handle, "SELECT name FROM pragma_table_info('ClipboardHistory')"))
+        for (name, definition) in [
+            ("blob_path", "TEXT"), ("is_temporary", "INTEGER NOT NULL DEFAULT 0"), ("source_anchor", "TEXT"),
+            ("is_encrypted", "INTEGER NOT NULL DEFAULT 0"), ("custom_title", "TEXT"),
+            ("received_from_lan", "INTEGER NOT NULL DEFAULT 0"), ("clipboard_representations", "BLOB")
+        ] where !columns.contains(name) {
+            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN \(name) \(definition)")
+        }
+    }
+
+    private nonisolated static func dropFTSTriggers(in db: Connection) throws {
         try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ai")
         try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ad")
         try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
+    }
+
+    nonisolated func dropFTS5TableAndTriggers(in db: Connection) throws {
+        try Self.dropFTSTriggers(in: db)
         try db.run("DROP TABLE IF EXISTS ClipboardHistory_fts")
         ftsUsesTrigram = false
         publishSearchTopologySnapshot()
@@ -543,9 +562,7 @@ extension DeckSQLManager {
                         try db.run(defaultSQL)
                     }
                     if !exists || !existingFTSTriggersMatch(in: db) {
-                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ai")
-                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_ad")
-                        try db.run("DROP TRIGGER IF EXISTS ClipboardHistory_au")
+                        try Self.dropFTSTriggers(in: db)
                         try db.run(Self.ftsInsertTriggerSQL)
                         try db.run(Self.ftsDeleteTriggerSQL)
                         try db.run(Self.ftsUpdateTriggerSQL)

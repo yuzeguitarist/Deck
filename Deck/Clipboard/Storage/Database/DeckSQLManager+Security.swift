@@ -39,32 +39,6 @@ extension DeckSQLManager {
         return sealed
     }
 
-    nonisolated func encryptDataForMigration(_ data: Data, using key: SymmetricKey) -> Data? {
-        SecurityService.encryptWithKey(data, using: key)
-    }
-
-    nonisolated func decryptDataForMigration(_ data: Data, using key: SymmetricKey) -> Data? {
-        if data.isEmpty { return data }
-        return SecurityService.decryptWithKey(data, using: key)
-    }
-
-    nonisolated func encryptStringForMigration(_ string: String, using key: SymmetricKey) -> String? {
-        guard let data = string.data(using: .utf8),
-              let encrypted = SecurityService.encryptWithKey(data, using: key) else {
-            return nil
-        }
-        return encrypted.base64EncodedString()
-    }
-
-    nonisolated func decryptStringForMigration(_ string: String, using key: SymmetricKey) -> String? {
-        if string.isEmpty { return "" }
-        guard let data = Data(base64Encoded: string),
-              let decrypted = SecurityService.decryptWithKey(data, using: key) else {
-            return nil
-        }
-        return String(data: decrypted, encoding: .utf8)
-    }
-
     // MARK: - Search Cache Helpers
 
     nonisolated var encryptedSearchScope: UInt64? {

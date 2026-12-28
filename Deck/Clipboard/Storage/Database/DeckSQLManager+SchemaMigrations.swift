@@ -44,130 +44,42 @@ extension DeckSQLManager {
         let currentVersion = getSchemaVersion()
         log.info("Current database schema version: \(currentVersion)")
 
-        if currentVersion < Self.currentSchemaVersion {
-            let basePath = getStoragePath()
-            let paths = databasePaths(for: basePath)
-            backupDatabaseIfNeeded(
-                dbPath: paths.dbPath,
-                backupPath: paths.backupPath,
-                force: true,
-                synchronous: true
-            )
-        }
+        guard currentVersion < Self.currentSchemaVersion else { return (migrationStoresLookHealthy(), false) }
+        let basePath = getStoragePath()
+        let paths = databasePaths(for: basePath)
+        backupDatabaseIfNeeded(
+            dbPath: paths.dbPath,
+            backupPath: paths.backupPath,
+            force: true,
+            synchronous: true
+        )
 
-        let needsLargeImageMigration = currentVersion < 1
-        let needsEmbeddingMigration = currentVersion < 2
-        let needsTemporaryMigration = currentVersion < 3
-        let needsSourceAnchorMigration = currentVersion < 4
-        let needsEncryptionStateMigration = currentVersion < 5
-        let needsCustomTitleMigration = currentVersion < 6
-        let needsReceivedFromLanMigration = currentVersion < 7
-        let needsSemanticEmbeddingModelMigration = currentVersion < 9
+        // `createTable` has added the columns and tables that were missing.
+        if currentVersion < 6 { rebuildFTSIndex(preferTrigram: syncOnDBQueue { ftsUsesTrigram }) }
+        if currentVersion < 7 { backfillReceivedFromLanFlags() }
 
-        let applyCustomTitleMigrationIfNeeded = { [weak self] in
-            guard let self, needsCustomTitleMigration else { return }
-            self.addCustomTitleColumnIfNeeded()
-            self.rebuildFTSForCustomTitleMigration()
-        }
-
-        let applyReceivedFromLanMigrationIfNeeded = { [weak self] in
-            guard let self, needsReceivedFromLanMigration else { return }
-            self.addReceivedFromLanColumnIfNeeded()
-            self.backfillReceivedFromLanFlagsIfNeeded()
-        }
-
-        // Migration 0 -> 1: add blob_path column
-        if needsLargeImageMigration {
-            withDB {
-                guard let db = self.db else { return }
-                let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-                var columns: [String] = []
-                while let row = try stmt.failableNext() {
-                    if let name = row[1] as? String {
-                        columns.append(name)
-                    }
-                }
-                if !columns.contains("blob_path") {
-                    try db.run("ALTER TABLE ClipboardHistory ADD COLUMN blob_path TEXT")
-                    log.info("Added blob_path column for large payload offloading")
-                }
-            }
-
-            if needsEmbeddingMigration {
-                createEmbeddingTable()
-            }
-
-            if needsTemporaryMigration {
-                addTemporaryColumnIfNeeded()
-            }
-            if needsSourceAnchorMigration {
-                addSourceAnchorColumnIfNeeded()
-            }
-            if needsEncryptionStateMigration {
-                addEncryptionStateColumnIfNeeded()
-            }
-            applyCustomTitleMigrationIfNeeded()
-            applyReceivedFromLanMigrationIfNeeded()
-
+        if currentVersion < 1 {
             // Run the large-image migration first, then backfill the semantic cache
-            let postMigration: (@Sendable () async -> Void)?
-            if needsEmbeddingMigration {
-                postMigration = { [weak self] in
-                    _ = await self?.performSemanticEmbeddingBackfill()
-                }
-            } else {
-                postMigration = nil
+            migrateLargeImagesIfNeeded(finalVersion: Self.currentSchemaVersion) { [weak self] in
+                _ = await self?.performSemanticEmbeddingBackfill()
             }
-            migrateLargeImagesIfNeeded(
-                finalVersion: Self.currentSchemaVersion,
-                postMigration: postMigration
-            )
             return (migrationStoresLookHealthy(), true)
         }
-
-        // Migration 1 -> 2: add semantic embedding cache table
-        if needsEmbeddingMigration {
-            createEmbeddingTable()
-            if needsTemporaryMigration {
-                addTemporaryColumnIfNeeded()
-            }
-            if needsSourceAnchorMigration {
-                addSourceAnchorColumnIfNeeded()
-            }
-            if needsEncryptionStateMigration {
-                addEncryptionStateColumnIfNeeded()
-            }
-            applyCustomTitleMigrationIfNeeded()
-            applyReceivedFromLanMigrationIfNeeded()
+        if currentVersion < 2 {
             backfillSemanticEmbeddingsIfNeeded(targetVersion: Self.currentSchemaVersion)
             return (migrationStoresLookHealthy(), false)
         }
-
-        if currentVersion < Self.currentSchemaVersion {
-            if needsTemporaryMigration {
-                addTemporaryColumnIfNeeded()
-            }
-            if needsSourceAnchorMigration {
-                addSourceAnchorColumnIfNeeded()
-            }
-            if needsEncryptionStateMigration {
-                addEncryptionStateColumnIfNeeded()
-            }
-            applyCustomTitleMigrationIfNeeded()
-            applyReceivedFromLanMigrationIfNeeded()
-            if needsSemanticEmbeddingModelMigration {
-                resetSemanticEmbeddingCachesForModelUpgrade()
-                // Persist the schema/model marker immediately after the destructive
-                // reset. Backfill is resumable and bounded; if the app exits before it
-                // completes, the next launch must continue backfilling without clearing
-                // the cache again.
-                setSchemaVersion(Self.currentSchemaVersion)
-                scheduleSemanticEmbeddingBackfillIfNeeded()
-                return (migrationStoresLookHealthy(), false)
-            }
+        if currentVersion < 9 {
+            resetSemanticEmbeddingCachesForModelUpgrade()
+            // Persist the schema/model marker immediately after the destructive
+            // reset. Backfill is resumable and bounded; if the app exits before it
+            // completes, the next launch must continue backfilling without clearing
+            // the cache again.
             setSchemaVersion(Self.currentSchemaVersion)
+            scheduleSemanticEmbeddingBackfillIfNeeded()
+            return (migrationStoresLookHealthy(), false)
         }
-
+        setSchemaVersion(Self.currentSchemaVersion)
         return (migrationStoresLookHealthy(), false)
     }
 
@@ -181,24 +93,8 @@ extension DeckSQLManager {
         log.info("Semantic embedding cache reset for \(SemanticSearchService.embeddingModelVersion)")
     }
 
-    private nonisolated func addReceivedFromLanColumnIfNeeded() {
-        withDB {
-            guard let db = self.db else { return }
-            let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-            var columns: [String] = []
-            while let row = try stmt.failableNext() {
-                if let name = row[1] as? String {
-                    columns.append(name)
-                }
-            }
-            guard !columns.contains("received_from_lan") else { return }
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN received_from_lan INTEGER NOT NULL DEFAULT 0")
-            log.info("Added received_from_lan column for LAN-received clipboard markers")
-        }
-    }
-
     /// Flags history rows reliably identifiable as LAN-received (plaintext path contains `/LANReceived/`) as `received_from_lan`.
-    private nonisolated func backfillReceivedFromLanFlagsIfNeeded() {
+    private nonisolated func backfillReceivedFromLanFlags() {
         withDB {
             guard let db = self.db else { return }
             let marker = "/" + LANReceivedCleanup.folderComponent + "/"
@@ -221,77 +117,6 @@ extension DeckSQLManager {
                 log.error("Backfill received_from_lan failed: \(error.localizedDescription)")
             }
         }
-    }
-
-    private nonisolated func addTemporaryColumnIfNeeded() {
-        withDB {
-            guard let db = self.db else { return }
-            let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-            var columns: [String] = []
-            while let row = try stmt.failableNext() {
-                if let name = row[1] as? String {
-                    columns.append(name)
-                }
-            }
-            guard !columns.contains("is_temporary") else { return }
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN is_temporary INTEGER NOT NULL DEFAULT 0")
-            log.info("Added is_temporary column for temporary items")
-        }
-    }
-
-    private nonisolated func addSourceAnchorColumnIfNeeded() {
-        withDB {
-            guard let db = self.db else { return }
-            let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-            var columns: [String] = []
-            while let row = try stmt.failableNext() {
-                if let name = row[1] as? String {
-                    columns.append(name)
-                }
-            }
-            guard !columns.contains("source_anchor") else { return }
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN source_anchor TEXT")
-            log.info("Added source_anchor column for IDE anchors")
-        }
-    }
-
-    private nonisolated func addEncryptionStateColumnIfNeeded() {
-        withDB {
-            guard let db = self.db else { return }
-            let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-            var columns: [String] = []
-            while let row = try stmt.failableNext() {
-                if let name = row[1] as? String {
-                    columns.append(name)
-                }
-            }
-            guard !columns.contains("is_encrypted") else { return }
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN is_encrypted INTEGER NOT NULL DEFAULT 0")
-            let encryptedValue = DeckUserDefaults.securityModeEnabled ? 1 : 0
-            try db.run("UPDATE ClipboardHistory SET is_encrypted = ?", encryptedValue)
-            log.info("Added is_encrypted column for encryption state")
-        }
-    }
-
-    private nonisolated func addCustomTitleColumnIfNeeded() {
-        withDB {
-            guard let db = self.db else { return }
-            let stmt = try db.prepare("PRAGMA table_info(ClipboardHistory)")
-            var columns: [String] = []
-            while let row = try stmt.failableNext() {
-                if let name = row[1] as? String {
-                    columns.append(name)
-                }
-            }
-            guard !columns.contains("custom_title") else { return }
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN custom_title TEXT")
-            log.info("Added custom_title column for user-defined titles")
-        }
-    }
-
-    private nonisolated func rebuildFTSForCustomTitleMigration() {
-        let preferTrigram = syncOnDBQueue { ftsUsesTrigram }
-        rebuildFTSIndex(preferTrigram: preferTrigram)
     }
 
     func backfillFileSearchTextIfNeeded() {
@@ -376,7 +201,7 @@ extension DeckSQLManager {
 
     private nonisolated func migrateLargeImagesIfNeeded(
         finalVersion: Int32,
-        postMigration: (@Sendable () async -> Void)? = nil
+        postMigration: @escaping @Sendable () async -> Void
     ) {
         Task(priority: .background) { [weak self] in
             guard let self else { return }
@@ -387,9 +212,7 @@ extension DeckSQLManager {
                 await log.warn("Large image migration incomplete; schema version not updated")
                 return
             }
-            if let postMigration {
-                await postMigration()
-            }
+            await postMigration()
             self.setSchemaVersion(finalVersion)
             await log.info("Database schema updated to version \(finalVersion)")
         }

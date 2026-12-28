@@ -45,4 +45,15 @@ nonisolated struct HistoryCipher: Sendable {
         guard let sealed = Data(base64Encoded: text), let data = SecurityService.decryptWithKeySilently(sealed, using: key) else { return text }
         return String(data: data, encoding: .utf8) ?? text
     }
+
+    /// Sealed text is Base64 of at least a nonce and a tag, also when the text is empty.
+    static func looksSealed(_ text: String) -> Bool { (Data(base64Encoded: text)?.count ?? 0) >= 28 }
+
+    /// Whether a row is sealed, by its text and its data. Its mark alone does not tell: up to 1.1.4, what could not be encrypted was
+    /// saved plain and marked all the same. Nil if the row is sealed with another key or damaged.
+    static func isSealed(text: String, data: Data, isMarked: Bool, with key: SymmetricKey) -> Bool? {
+        if let sealed = Data(base64Encoded: text), SecurityService.decryptWithKeySilently(sealed, using: key) != nil { return true }
+        // A plain hash or token can look sealed. Its data tells: sealed data is random, and 28 random bytes are hardly ever valid text.
+        return isMarked && looksSealed(text) && String(data: data, encoding: .utf8) == nil ? nil : false
+    }
 }

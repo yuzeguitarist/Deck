@@ -74,6 +74,8 @@ enum MemOptBenchmark {
             try await checkStorageUpgrade(manager: manager, storage: storage)
         case "key-access":
             try await checkKeyAccess(manager: manager)
+        case "old-histories":
+            try await checkOldHistories(manager: manager)
         case "key-access-later":
             try await checkWorkBeforeAccess(manager: manager)
         case "filter-switch":

@@ -435,7 +435,7 @@ jobs:
           HISTORY_STRIP: ${{ contains(fromJSON(needs.changes.outputs.scenarios), 'history-strip') }}
         run: |
           scenarios=()
-          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade key-access key-access-later); fi
+          if [[ "$STORAGE" == true ]]; then scenarios+=(paging deferred-text search-quality storage-upgrade key-access key-access-later old-histories); fi
           if [[ "$HISTORY_STRIP" == true ]]; then scenarios+=(history-strip); fi
           for scenario in "${scenarios[@]}"; do
             store="$(mktemp -d "$(getconf DARWIN_USER_TEMP_DIR)deck-ci.XXXXXX")"

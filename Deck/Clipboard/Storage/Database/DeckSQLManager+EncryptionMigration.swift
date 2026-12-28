@@ -258,6 +258,9 @@ extension DeckSQLManager {
         return (true, migratedIds)
     }
 
+    /// Whether a value is sealed is told by the key, not by the mark of its row, which older versions did not always set right. What
+    /// this key does not open does not need it, and stays as it is when security mode is turned off. Returns the rows that changed.
+    ///
     /// Executes the transaction body from a nonisolated context. Under Swift 6's
     /// default MainActor isolation, creating the SQLite transaction closure inside
     /// `migrateEncryption(...)` makes SQLite.swift execute an actor-isolated block
@@ -271,155 +274,41 @@ extension DeckSQLManager {
         var currentID: Int64?
         var committedIds: [Int64] = []
         committedIds.reserveCapacity(rows.count)
+        func convert(_ data: Data) throws -> Data {
+            if let plain = SecurityService.decryptWithKeySilently(data, using: migrationKey) { return encrypt ? data : plain }
+            guard encrypt else { return data }
+            guard let sealed = SecurityService.encryptWithKey(data, using: migrationKey) else {
+                throw NSError(domain: "DeckSQL", code: -10, userInfo: nil)
+            }
+            return sealed
+        }
+        func convert(_ text: String) throws -> String {
+            if let sealed = Data(base64Encoded: text), let plain = SecurityService.decryptWithKeySilently(sealed, using: migrationKey) {
+                return encrypt ? text : String(decoding: plain, as: UTF8.self)
+            }
+            return encrypt ? try convert(Data(text.utf8)).base64EncodedString() : text
+        }
         do {
             try db.transaction {
-                let updateStatement = try db.prepare("""
-                    UPDATE ClipboardHistory
-                    SET data = ?,
-                        preview_data = ?,
-                        search_text = ?,
-                        app_name = ?,
-                        custom_title = ?,
-                        source_anchor = ?,
-                        clipboard_representations = ?,
-                        is_encrypted = ?
-                    WHERE id = ?
-                    """)
-                let targetEncryptedValue = encrypt ? 1 : 0
-
                 for row in rows {
                     let id = try row.get(Col.id)
                     currentID = id
-                    let rawData = try row.get(Col.data)
-                    let rawPreviewData = try row.get(Col.previewData)
-                    let rawRepresentations = try row.get(Col.clipboardRepresentations)
-                    let rawSearchText = try row.get(Col.searchText)
-                    let rawAppName = try row.get(Col.appName)
-                    let rawCustomTitle = try row.get(Col.customTitle)
-                    let rawSourceAnchor = try row.get(Col.sourceAnchor)
-                    let rawIsEncrypted = (try? row.get(Col.isEncrypted)) ?? false
+                    let (data, text, appName) = (try row.get(Col.data), try row.get(Col.searchText), try row.get(Col.appName))
+                    let (preview, representations) = (try row.get(Col.previewData), try row.get(Col.clipboardRepresentations))
+                    let (title, anchor) = (try row.get(Col.customTitle), try row.get(Col.sourceAnchor))
 
-                    let newData: Data
-                    let newPreviewData: Data?
-                    let newSearchText: String
-                    let newAppName: String
-                    let newCustomTitle: String?
-                    let newSourceAnchor: String?
+                    let (newData, newText, newAppName) = (try convert(data), try convert(text), try convert(appName))
+                    let (newPreview, newRepresentations) = (try preview.map(convert), try representations.map(convert))
+                    let (newTitle, newAnchor) = (try title.map(convert), try anchor.map(convert))
+                    guard try row.get(Col.isEncrypted) != encrypt || newData != data || newText != text || newAppName != appName
+                            || newPreview != preview || newRepresentations != representations || newTitle != title || newAnchor != anchor
+                    else { continue }
 
-                    if encrypt {
-                        guard !rawIsEncrypted else { continue }
-                        guard let encryptedData = encryptDataForMigration(rawData, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -10, userInfo: nil)
-                        }
-                        newData = encryptedData
-                        if let rawPreviewData {
-                            guard let encryptedPreview = encryptDataForMigration(rawPreviewData, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -11, userInfo: nil)
-                            }
-                            newPreviewData = encryptedPreview
-                        } else {
-                            newPreviewData = nil
-                        }
-                        guard let encryptedSearch = encryptStringForMigration(rawSearchText, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -12, userInfo: nil)
-                        }
-                        newSearchText = encryptedSearch
-                        guard let encryptedAppName = encryptStringForMigration(rawAppName, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -13, userInfo: nil)
-                        }
-                        newAppName = encryptedAppName
-                        if let rawCustomTitle {
-                            guard let encryptedTitle = encryptStringForMigration(rawCustomTitle, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -15, userInfo: nil)
-                            }
-                            newCustomTitle = encryptedTitle
-                        } else {
-                            newCustomTitle = nil
-                        }
-                        if let rawSourceAnchor {
-                            guard let encryptedAnchor = encryptStringForMigration(rawSourceAnchor, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -14, userInfo: nil)
-                            }
-                            newSourceAnchor = encryptedAnchor
-                        } else {
-                            newSourceAnchor = nil
-                        }
-                    } else {
-                        guard rawIsEncrypted else { continue }
-                        guard let decryptedData = decryptDataForMigration(rawData, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -16, userInfo: nil)
-                        }
-                        newData = decryptedData
-
-                        if let rawPreviewData {
-                            guard let decryptedPreview = decryptDataForMigration(rawPreviewData, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -17, userInfo: nil)
-                            }
-                            newPreviewData = decryptedPreview
-                        } else {
-                            newPreviewData = nil
-                        }
-
-                        guard let maybeDecryptedSearch = decryptStringForMigration(rawSearchText, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -18, userInfo: nil)
-                        }
-                        newSearchText = maybeDecryptedSearch
-
-                        guard let maybeDecryptedAppName = decryptStringForMigration(rawAppName, using: migrationKey) else {
-                            throw NSError(domain: "DeckSQL", code: -19, userInfo: nil)
-                        }
-                        newAppName = maybeDecryptedAppName
-
-                        if let rawCustomTitle {
-                            guard let maybeDecryptedTitle = decryptStringForMigration(rawCustomTitle, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -20, userInfo: nil)
-                            }
-                            newCustomTitle = maybeDecryptedTitle
-                        } else {
-                            newCustomTitle = nil
-                        }
-
-                        if let rawSourceAnchor {
-                            guard let maybeDecryptedAnchor = decryptStringForMigration(rawSourceAnchor, using: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -21, userInfo: nil)
-                            }
-                            newSourceAnchor = maybeDecryptedAnchor
-                        } else {
-                            newSourceAnchor = nil
-                        }
-                    }
-
-                    let representationBinding: Binding?
-                    if let rawRepresentations {
-                        let migrated = encrypt
-                            ? encryptDataForMigration(rawRepresentations, using: migrationKey)
-                            : decryptDataForMigration(rawRepresentations, using: migrationKey)
-                        guard let migrated else {
-                            throw NSError(domain: "DeckSQL", code: -22, userInfo: nil)
-                        }
-                        representationBinding = SQLite.Blob(bytes: [UInt8](migrated))
-                    } else {
-                        representationBinding = nil
-                    }
-
-                    let dataBinding: Binding? = SQLite.Blob(bytes: [UInt8](newData))
-                    let previewBinding: Binding?
-                    if let newPreviewData {
-                        previewBinding = SQLite.Blob(bytes: [UInt8](newPreviewData))
-                    } else {
-                        previewBinding = nil
-                    }
-                    try updateStatement.run([
-                        dataBinding,
-                        previewBinding,
-                        newSearchText,
-                        newAppName,
-                        newCustomTitle,
-                        newSourceAnchor,
-                        representationBinding,
-                        targetEncryptedValue,
-                        id
-                    ])
+                    try db.run(Table("ClipboardHistory").filter(Col.id == id).update(
+                        Col.data <- newData, Col.previewData <- newPreview, Col.searchText <- newText, Col.appName <- newAppName,
+                        Col.customTitle <- newTitle, Col.sourceAnchor <- newAnchor, Col.clipboardRepresentations <- newRepresentations,
+                        Col.isEncrypted <- encrypt
+                    ))
                     committedIds.append(id)
                 }
             }
@@ -604,43 +493,25 @@ extension DeckSQLManager {
                     let rawTextHash = try row.get(EmbeddingCol.textHash)
                     let rawEmbedding = try row.get(EmbeddingCol.embedding)
 
+                    let hash = Self.decodeStoredTextHash(rawTextHash, key: migrationKey)
+                    let embedding = SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey)
+                    if rawTextHash.hasPrefix(Self.encryptedTextHashPrefix), hash == nil || embedding == nil {
+                        // Sealed with another key or damaged. It is computed again from the text.
+                        try db.run(tab.filter(EmbeddingCol.id == id).delete())
+                        continue
+                    }
+
                     let newEmbedding: Data
                     let newTextHash: String
                     if encrypt {
-                        if SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) != nil {
-                            newEmbedding = rawEmbedding
-                        } else if let encrypted = SecurityService.encryptWithKey(rawEmbedding, using: migrationKey) {
-                            newEmbedding = encrypted
-                        } else {
+                        guard let sealed = embedding == nil ? SecurityService.encryptWithKey(rawEmbedding, using: migrationKey) : rawEmbedding,
+                              let sealedHash = rawTextHash.hasPrefix(Self.encryptedTextHashPrefix)
+                                ? rawTextHash : Self.encodeTextHash(rawTextHash, using: migrationKey) else {
                             throw NSError(domain: "DeckSQL", code: -40, userInfo: nil)
                         }
-
-                        if rawTextHash.hasPrefix(Self.encryptedTextHashPrefix),
-                           Self.decodeStoredTextHash(rawTextHash, key: migrationKey) != nil {
-                            newTextHash = rawTextHash
-                        } else if let encryptedHash = Self.encodeTextHash(rawTextHash, using: migrationKey) {
-                            newTextHash = encryptedHash
-                        } else {
-                            throw NSError(domain: "DeckSQL", code: -41, userInfo: nil)
-                        }
+                        (newEmbedding, newTextHash) = (sealed, sealedHash)
                     } else {
-                        let hashWasEncrypted = rawTextHash.hasPrefix(Self.encryptedTextHashPrefix)
-                        if hashWasEncrypted {
-                            guard let decryptedHash = Self.decodeStoredTextHash(rawTextHash, key: migrationKey) else {
-                                throw NSError(domain: "DeckSQL", code: -42, userInfo: nil)
-                            }
-                            newTextHash = decryptedHash
-                        } else {
-                            newTextHash = rawTextHash
-                        }
-
-                        if let decrypted = SecurityService.decryptWithKeySilently(rawEmbedding, using: migrationKey) {
-                            newEmbedding = decrypted
-                        } else if hashWasEncrypted {
-                            throw NSError(domain: "DeckSQL", code: -43, userInfo: nil)
-                        } else {
-                            newEmbedding = rawEmbedding
-                        }
+                        (newEmbedding, newTextHash) = (embedding ?? rawEmbedding, hash ?? rawTextHash)
                     }
 
                     guard newTextHash != rawTextHash || newEmbedding != rawEmbedding else { continue }
@@ -678,15 +549,7 @@ extension DeckSQLManager {
         }
 
         let history = Table("ClipboardHistory")
-        let columns = Set(try SQLiteIntegrity.strings(db.handle, "SELECT name FROM pragma_table_info('ClipboardHistory')"))
-        let hasEncryptionFlag = columns.contains("is_encrypted")
-        // Backups before these columns were introduced get the same defaults as a normal schema upgrade.
-        for (name, type) in [
-            ("source_anchor", "TEXT"), ("custom_title", "TEXT"), ("clipboard_representations", "BLOB"),
-            ("blob_path", "TEXT"), ("is_encrypted", "INTEGER NOT NULL DEFAULT 0")
-        ] where !columns.contains(name) {
-            try db.run("ALTER TABLE ClipboardHistory ADD COLUMN \(name) \(type)")
-        }
+        try Self.addMissingColumns(in: db)
 
         var rewrittenPayloads = false
         let rowQuery = history.select(
@@ -697,26 +560,9 @@ extension DeckSQLManager {
         while true {
             let rows = Array(try db.prepare(rowQuery.filter(Col.id > lastId).order(Col.id.asc).limit(100)))
             guard let lastRow = rows.last else { break }
-            var plaintext: [Row] = []
-            for row in rows {
-                let id = try row.get(Col.id)
-                let marked = try row.get(Col.isEncrypted)
-                if marked || !hasEncryptionFlag {
-                    if try recoveredRowAuthenticates(row, required: marked, using: key) {
-                        if !marked {
-                            try db.run(history.filter(Col.id == id).update(Col.isEncrypted <- true))
-                        }
-                        continue
-                    }
-                }
-                plaintext.append(row)
-            }
-            if !plaintext.isEmpty {
-                guard migrateEncryptionBatch(plaintext, encrypt: true, using: key, db: db) != nil else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
-                rewrittenPayloads = true
-            }
+            for row in rows { try checkRecoveredRow(row, using: key) }
+            guard let changed = migrateEncryptionBatch(rows, encrypt: true, using: key, db: db) else { throw CocoaError(.fileWriteUnknown) }
+            rewrittenPayloads = rewrittenPayloads || !changed.isEmpty
             lastId = try lastRow.get(Col.id)
         }
 
@@ -729,15 +575,6 @@ extension DeckSQLManager {
                         .filter(EmbeddingCol.id > lastEmbeddingId).order(EmbeddingCol.id.asc).limit(200)
                 ))
                 guard let lastRow = rows.last else { break }
-                for row in rows {
-                    let hash = try row.get(EmbeddingCol.textHash)
-                    if hash.hasPrefix(Self.encryptedTextHashPrefix) {
-                        guard Self.decodeStoredTextHash(hash, key: key) != nil,
-                              SecurityService.decryptWithKeySilently(try row.get(EmbeddingCol.embedding), using: key) != nil else {
-                            throw CocoaError(.fileReadCorruptFile)
-                        }
-                    }
-                }
                 guard let changed = migrateEmbeddingEncryptionBatch(rows, encrypt: true, using: key, table: embeddings, db: db) else {
                     throw CocoaError(.fileWriteUnknown)
                 }
@@ -753,21 +590,17 @@ extension DeckSQLManager {
         }
     }
 
-    private nonisolated func recoveredRowAuthenticates(_ row: Row, required: Bool, using key: SymmetricKey) throws -> Bool {
+    /// A backup that was sealed with another key, or is damaged, does not take the place of the history.
+    private nonisolated func checkRecoveredRow(_ row: Row, using key: SymmetricKey) throws {
+        guard let isSealed = HistoryCipher.isSealed(
+            text: try row.get(Col.searchText), data: try row.get(Col.data), isMarked: try row.get(Col.isEncrypted), with: key
+        ) else { throw CocoaError(.fileReadCorruptFile) }
+        guard isSealed else { return }
         let binary = try [row.get(Col.data), row.get(Col.previewData), row.get(Col.clipboardRepresentations)]
-        let text = try [
-            row.get(Col.searchText), row.get(Col.appName), row.get(Col.customTitle), row.get(Col.sourceAnchor)
-        ]
-        let binaryChecks = binary.compactMap { $0 }.filter { !$0.isEmpty }.map {
-            SecurityService.decryptWithKeySilently($0, using: key) != nil
-        }
-        let textChecks = text.compactMap { $0 }.filter { !$0.isEmpty }.map {
-            decryptStringForMigration($0, using: key) != nil
-        }
-        let checks = binaryChecks + textChecks
-        if !required && !checks.contains(true) { return false }
-        guard !checks.contains(false) else { throw CocoaError(.fileReadCorruptFile) }
-        return true
+        let texts = try [row.get(Col.appName), row.get(Col.customTitle), row.get(Col.sourceAnchor)]
+        let sealed = binary.compactMap { $0 }.filter { !$0.isEmpty }
+            + texts.compactMap { $0 }.filter(HistoryCipher.looksSealed).compactMap { Data(base64Encoded: $0) }
+        guard sealed.allSatisfy({ SecurityService.decryptWithKeySilently($0, using: key) != nil }) else { throw CocoaError(.fileReadCorruptFile) }
     }
 
     private nonisolated func stageEncryptedRecoveryBlobs(
