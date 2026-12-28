@@ -53,7 +53,7 @@ nonisolated struct HistoryCipher: Sendable {
     /// saved plain and marked all the same. Nil if the row is sealed with another key or damaged.
     static func isSealed(text: String, data: Data, isMarked: Bool, with key: SymmetricKey) -> Bool? {
         if let sealed = Data(base64Encoded: text), SecurityService.decryptWithKeySilently(sealed, using: key) != nil { return true }
-        // The data of a plain text is that text.
-        return isMarked && looksSealed(text) && data != Data(text.utf8) ? nil : false
+        // A plain hash or token can look sealed. Its data tells: sealed data is random, and 28 random bytes are hardly ever valid text.
+        return isMarked && looksSealed(text) && String(data: data, encoding: .utf8) == nil ? nil : false
     }
 }

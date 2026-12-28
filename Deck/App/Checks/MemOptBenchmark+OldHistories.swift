@@ -70,6 +70,9 @@ extension MemOptBenchmark {
         return [
             text("text", "a clip of an older Deck 你好"), text("", "a clip without an id"),
             text("plain", "saved plain while there was no key", isLeftPlain: true), text("hash", hash, isLeftPlain: true),
+            OldClip(
+                id: "styled hash", type: "public.rtf", kind: "richText", data: Data("{\\rtf1\\ansi {\\b da39a3ee5e6b4b0d3255bfef95601890afd80709}}".utf8),
+                text: "da39a3ee5e6b4b0d3255bfef95601890afd80709", isLeftPlain: true),
             OldClip(id: "file", type: "public.file-url", kind: "file", data: Data("/tmp/a.txt\n/tmp/b.txt".utf8), text: "a.txt b.txt"),
             OldClip(id: "picture", type: "public.png", kind: "image", data: picture, text: "", preview: Data([1, 2])),
             OldClip(id: "plain picture", type: "public.png", kind: "image", data: picture, text: "", preview: Data([3]), isLeftPlain: true),
