@@ -86,10 +86,15 @@ extension DeckSQLManager: ClipboardItemStorageHost {
         let storedIsEncrypted: Bool?
     }
 
+    /// Nil without the key of an encrypted row. As an item, what is stored would be shown, and encrypted once more when saved.
     private nonisolated func decodeClipboardRow(
-        _ row: Row, isEncrypted: Bool? = nil, loadFullData: Bool, securityMode: Bool,
-        prepareText: Bool = false, decrypt: (Data) -> Data?
+        _ row: Row, loadFullData: Bool, securityMode: Bool,
+        prepareText: Bool = false, key: SymmetricKey?
     ) -> DecodedClipboardRow? {
+        guard key != nil || (try? row.get(Col.isEncrypted)) != true else { return nil }
+        func decrypt(_ data: Data) -> Data? {
+            key.flatMap { SecurityService.decryptWithKeySilently(data, using: $0) }
+        }
         do {
             let fields = try ClipboardRowFields(row)
             let pasteboardType = PasteboardType(fields.type)
@@ -121,7 +126,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
             let storedIsEncrypted = try? row.get(Col.isEncrypted)
             let isTemporary = tagId == DeckTag.importantTagId ? false : rawIsTemporary
 
-            let shouldDecrypt = isEncrypted ?? storedIsEncrypted ?? securityMode
+            let shouldDecrypt = storedIsEncrypted ?? securityMode
             let decryptsFields = shouldDecrypt || securityMode
             func decodeData(_ data: Data) -> Data {
                 decryptsFields ? (decrypt(data) ?? data) : data
@@ -234,20 +239,24 @@ extension DeckSQLManager: ClipboardItemStorageHost {
         }
     }
 
-    func rowToClipboardItem(
-        _ row: Row, isEncrypted: Bool? = nil, loadFullData: Bool = true,
-        prepareListText: ((ClipboardItem, ClipboardItem.DeferredTextInput, @escaping () -> String?) -> Void)? = nil
-    ) -> ClipboardItem? {
-        guard let decoded = decodeClipboardRow(
-            row, isEncrypted: isEncrypted, loadFullData: loadFullData,
-            securityMode: DeckUserDefaults.securityModeEnabled,
-            decrypt: { SecurityService.shared.decryptSilently($0) }
-        ) else { return nil }
-        return makeClipboardItem(decoded, loadFullData: loadFullData, prepareListText: prepareListText)
+    /// Nil if some rows are encrypted and Deck may not have the key.
+    func items(from rows: [Row], loadFullData: Bool = false) async -> [ClipboardItem]? {
+        guard !rows.isEmpty, !Task.isCancelled else { return [] }
+        let securityMode = DeckUserDefaults.securityModeEnabled
+        var key: SymmetricKey?
+        if securityMode || rows.contains(where: { (try? $0.get(Col.isEncrypted)) == true }) {
+            key = await SecurityService.loadKey()
+            guard key != nil else { return nil }
+        }
+        return rows.compactMap { row in
+            decodeClipboardRow(row, loadFullData: loadFullData, securityMode: securityMode, key: key).map {
+                makeClipboardItem($0, loadFullData: loadFullData, key: key)
+            }
+        }
     }
 
     private func makeClipboardItem(
-        _ decoded: DecodedClipboardRow, loadFullData: Bool = false,
+        _ decoded: DecodedClipboardRow, loadFullData: Bool = false, key: SymmetricKey? = nil,
         prepareListText: ((ClipboardItem, ClipboardItem.DeferredTextInput, @escaping () -> String?) -> Void)? = nil
     ) -> ClipboardItem {
         let fields = decoded.fields
@@ -256,7 +265,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
         let resolvedUniqueId = fields.uniqueId.isEmpty ? stablePendingUniqueId(for: id) : fields.uniqueId
         let blobPath = fields.blobPath
         let shouldDecrypt = decoded.shouldDecrypt
-        let fullBlob = loadFullData ? blobPath.flatMap { BlobStorage.shared.load(path: $0) } : nil
+        let fullBlob = loadFullData ? blobPath.flatMap { BlobStorage.shared.load(path: $0, key: key) } : nil
         let dataIsFull = fullBlob != nil || decoded.dataIsFull
         let item = ClipboardItem(
             pasteboardType: decoded.pasteboardType,
@@ -321,8 +330,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
     }
 
     func mapRowsToClipboardItems(_ rows: [Row], loadFullData: Bool = false) async -> [ClipboardItem] {
-        guard !Task.isCancelled else { return [] }
-        return rows.compactMap { rowToClipboardItem($0, loadFullData: loadFullData) }
+        await items(from: rows, loadFullData: loadFullData) ?? []
     }
 
     func fetchCapturedImageHistoryItem(
@@ -340,12 +348,12 @@ extension DeckSQLManager: ClipboardItemStorageHost {
             guard let row, currentStorageGeneration == storageGeneration else { return nil }
             if DeckUserDefaults.securityModeEnabled != securityMode { continue }
             if encryptionMigrationInProgress {
-                return rowToClipboardItem(row, loadFullData: false)
+                return await items(from: [row])?.first
             }
 
             // A capture can finish even after the panel's presentation is dismissed.
             let needsDecryption = securityMode || (try? row.get(Col.isEncrypted)) == true
-            let key = needsDecryption ? await SecurityService.loadSearchKey() : nil
+            let key = needsDecryption ? await SecurityService.loadKey() : nil
             guard currentStorageGeneration == storageGeneration else { return nil }
             let captured: DecodedClipboardRow?
             if canDecodeCapturedImageInline(row) {
@@ -387,7 +395,8 @@ extension DeckSQLManager: ClipboardItemStorageHost {
         if securityMode || rows.contains(where: { (try? $0.get(Col.isEncrypted)) == true }) {
             let generation = currentStorageGeneration
             let keyScope = encryptedSearchCache.scope
-            let key = await SecurityService.shared.loadPresentationKey()
+            // Without security mode, some rows may still be encrypted.
+            let key = securityMode ? await SecurityService.prepareKey()?.key : await SecurityService.loadKey()
             var items: [ClipboardItem] = []
             items.reserveCapacity(rows.count)
             var batchStart = rows.startIndex
@@ -411,7 +420,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
         let items = rows.compactMap { row -> ClipboardItem? in
             // This page was already checked for encrypted rows.
             guard let decoded = decodeClipboardRow(row, loadFullData: false, securityMode: false,
-                                                    decrypt: { _ in nil }) else { return nil }
+                                                    key: nil) else { return nil }
             return makeClipboardItem(decoded) { item, input, load in
                 pending.append((item, input, load))
             }
@@ -443,10 +452,7 @@ extension DeckSQLManager: ClipboardItemStorageHost {
     private nonisolated func decodeHistoryPresentationRow(
         _ row: Row, securityMode: Bool, key: SymmetricKey?
     ) -> DecodedClipboardRow? {
-        decodeClipboardRow(row, loadFullData: false, securityMode: securityMode, prepareText: true) { data in
-            guard let key else { return nil }
-            return SecurityService.decryptWithKeySilently(data, using: key)
-        }
+        decodeClipboardRow(row, loadFullData: false, securityMode: securityMode, prepareText: true, key: key)
     }
 
     @concurrent

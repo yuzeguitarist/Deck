@@ -326,7 +326,6 @@ final class DeckSQLManager: NSObject, @unchecked Sendable {
     /// Whether the user was already notified (prevents repeated alerts)
     nonisolated(unsafe) var hasNotifiedUser = false
     /// Whether an encryption failure was already reported (avoids repeated alerts)
-    nonisolated(unsafe) var hasNotifiedEncryptionFailure = false
     
     /// Whether a database recovery is running (prevents concurrent recovery)
     nonisolated(unsafe) var recoveryInProgress = false

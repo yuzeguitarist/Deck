@@ -78,134 +78,60 @@ final class SteganographyService: @unchecked Sendable {
 
     // MARK: - Public API
 
-    func encode(text: String, into imageData: Data) -> Data? {
-        guard let payload = buildPayload(from: text, carrier: .image) else { return nil }
+    func encode(text: String, into imageData: Data) async -> Data? {
+        guard let payload = await buildPayload(from: text, carrier: .image) else { return nil }
         return embedPayload(payload, into: imageData)
     }
 
-    func encode(text: String, asZeroWidthWithCover cover: String? = nil) -> String? {
-        guard let payload = buildPayload(from: text, carrier: .text) else { return nil }
+    func encode(text: String, asZeroWidthWithCover cover: String? = nil) async -> String? {
+        guard let payload = await buildPayload(from: text, carrier: .text) else { return nil }
         let trimmedCover = cover?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let coverText = trimmedCover.isEmpty ? Self.defaultCoverText : trimmedCover
         return coverText + encodeZeroWidth(payload)
     }
 
-    func decodeFromImage(_ imageData: Data) -> String? {
-        let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
-        let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
-        return Self.decodeFromImage(imageData, sharedKey: sharedKey, deviceKey: deviceKey)
-    }
-
-    func decodeFromText(_ text: String) -> String? {
-        let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
-        let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
-        return Self.decodeFromText(text, sharedKey: sharedKey, deviceKey: deviceKey)
-    }
-
-    func decodeIfPossible(from item: ClipboardItem) -> String? {
+    /// The person wants to see the message, so macOS may ask for access to the keys.
+    func decodeIfPossible(from item: ClipboardItem) async -> String? {
         let data = item.resolvedData() ?? item.data
-        let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
-        let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
-        return Self.decodeIfPossible(
-            itemType: item.itemType,
-            text: item.searchText,
-            data: data,
-            filePaths: nil,
-            sharedKey: sharedKey,
-            deviceKey: deviceKey
-        )
+        guard let payload = await Self.payload(itemType: item.itemType, text: item.searchText, data: data) else { return nil }
+        SecurityService.passphraseKey.askAgain()
+        if let key = try? await SecurityService.passphraseKey.load().get(), let text = Self.open(payload, using: key) { return text }
+        return await SecurityService.requestKey().flatMap { Self.open(payload, using: $0) }
     }
 
-    func decodeIfPossible(
-        itemType: ClipItemType,
-        text: String,
-        data: Data,
-        filePaths: [String]?
-    ) -> String? {
-        let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
-        let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
-        return Self.decodeIfPossible(
-            itemType: itemType,
-            text: text,
-            data: data,
-            filePaths: filePaths,
-            sharedKey: sharedKey,
-            deviceKey: deviceKey
-        )
-    }
-
-    nonisolated static func decodeIfPossible(
-        itemType: ClipItemType,
-        text: String,
-        data: Data,
-        filePaths: [String]?,
-        sharedKey: SymmetricKey?,
-        deviceKey: SymmetricKey?
-    ) -> String? {
-        switch itemType {
-        case .image:
-            if let firstPath = filePaths?.first,
-               let fileData = loadCarrierImageData(from: firstPath) {
-                return decodeFromImage(fileData, sharedKey: sharedKey, deviceKey: deviceKey)
-            }
-            return decodeFromImage(data, sharedKey: sharedKey, deviceKey: deviceKey)
-        case .text, .code, .richText:
-            return decodeFromText(text, sharedKey: sharedKey, deviceKey: deviceKey)
-        default:
-            return nil
-        }
-    }
-
-    nonisolated private static func decodeFromImage(
-        _ imageData: Data,
-        sharedKey: SymmetricKey?,
-        deviceKey: SymmetricKey?
-    ) -> String? {
-        guard let payload = extractPayload(from: imageData) else { return nil }
-        return decryptPayload(payload, sharedKey: sharedKey, deviceKey: deviceKey)
-    }
-
-    nonisolated private static func decodeFromText(
-        _ text: String,
-        sharedKey: SymmetricKey?,
-        deviceKey: SymmetricKey?
-    ) -> String? {
-        guard let payload = decodeZeroWidthPayload(from: text) else { return nil }
-        return decryptPayload(payload, sharedKey: sharedKey, deviceKey: deviceKey)
-    }
-
-    nonisolated private static func decryptPayload(
-        _ data: Data,
-        sharedKey: SymmetricKey?,
-        deviceKey: SymmetricKey?
-    ) -> String? {
-        if let sharedKey,
-           let plain = decryptData(data, using: sharedKey),
-           let text = String(data: plain, encoding: .utf8) {
-            return text
-        }
-        if let deviceKey,
-           let plain = decryptData(data, using: deviceKey),
-           let text = String(data: plain, encoding: .utf8) {
-            return text
+    /// The message in a new copy. The keys are only read when there is one, and the copy is recorded as it is when macOS asks for
+    /// them: a question can stay open for hours.
+    @concurrent
+    nonisolated static func decodeCopy(itemType: ClipItemType, text: String, data: Data, filePaths: [String]?) async -> String? {
+        // Looking into an image is expensive. Only a passphrase makes messages in images likely.
+        if itemType == .image, await !SecurityService.passphraseKey.hasKey() { return nil }
+        guard let payload = await payload(itemType: itemType, text: text, data: data, filePaths: filePaths) else { return nil }
+        for source in [SecurityService.passphraseKey, SecurityService.historyKey] {
+            guard !Task.isCancelled else { return nil }
+            if let key = await source.load(within: .milliseconds(500)), let text = open(payload, using: key) { return text }
         }
         return nil
     }
 
-    nonisolated private static func decryptData(_ encryptedData: Data, using key: SymmetricKey) -> Data? {
-        do {
-            let sealedBox = try AES.GCM.SealedBox(combined: encryptedData)
-            return try AES.GCM.open(sealedBox, using: key)
-        } catch {
-            return nil
+    @concurrent
+    private nonisolated static func payload(itemType: ClipItemType, text: String, data: Data, filePaths: [String]? = nil) async -> Data? {
+        guard !Task.isCancelled else { return nil }
+        switch itemType {
+        case .image: return extractPayload(from: filePaths?.first.flatMap(loadCarrierImageData) ?? data)
+        case .text, .code, .richText: return decodeZeroWidthPayload(from: text)
+        default: return nil
         }
+    }
+
+    nonisolated private static func open(_ payload: Data, using key: SymmetricKey) -> String? {
+        SecurityService.decryptWithKeySilently(payload, using: key).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     // MARK: - Payload
 
-    private func buildPayload(from text: String, carrier: Carrier) -> Data? {
+    private func buildPayload(from text: String, carrier: Carrier) async -> Data? {
         guard let raw = text.data(using: .utf8) else { return nil }
-        guard let encrypted = encryptPayload(raw) else { return nil }
+        guard let encrypted = await encryptPayload(raw) else { return nil }
         guard encrypted.count <= Int(UInt32.max) else { return nil }
 
         var header = Data()
@@ -232,23 +158,12 @@ final class SteganographyService: @unchecked Sendable {
         return (carrier, Int(length))
     }
 
-    private func encryptPayload(_ data: Data) -> Data? {
-        if let sharedKey = SteganographyKeyStore.shared.loadSharedKey() {
-            return SecurityService.shared.encrypt(data, using: sharedKey)
-        }
-        return SecurityService.shared.encrypt(data)
-    }
-
-    private func decryptPayload(_ data: Data) -> String? {
-        var decrypted: Data?
-        if let sharedKey = SteganographyKeyStore.shared.loadSharedKey() {
-            decrypted = SecurityService.shared.decrypt(data, using: sharedKey)
-        }
-        if decrypted == nil, let deviceKey = SecurityService.shared.getOrCreateEncryptionKey() {
-            decrypted = SecurityService.shared.decrypt(data, using: deviceKey)
-        }
-        guard let plain = decrypted else { return nil }
-        return String(data: plain, encoding: .utf8)
+    private func encryptPayload(_ data: Data) async -> Data? {
+        SecurityService.passphraseKey.askAgain()
+        // Without access to a passphrase that is saved, the message would only open on this Mac.
+        guard case .success(let sharedKey) = await SecurityService.passphraseKey.load() else { return nil }
+        let key = if let sharedKey { sharedKey } else { await SecurityService.requestKey(creating: true) }
+        return key.flatMap { SecurityService.encryptWithKey(data, using: $0) }
     }
 
     // MARK: - Image Steganography (LSB)

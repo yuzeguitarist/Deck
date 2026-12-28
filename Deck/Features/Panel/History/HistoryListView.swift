@@ -157,6 +157,10 @@ struct HistoryListView: View {
                 .animation(.easeOut(duration: 0.16), value: vm.markedItemIDs.isEmpty)
             }
         }
+        .onChange(of: SecurityService.shared.needsAccess) { _, needsAccess in
+            // What was asked for in vain comes now, wherever the person allowed access.
+            if !needsAccess { Task { await dataStore.loadInitialData() } }
+        }
         .onAppear {
             setupKeyboardHandlers()
             setupScrollWheelHandler()

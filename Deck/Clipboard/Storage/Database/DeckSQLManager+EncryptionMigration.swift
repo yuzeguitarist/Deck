@@ -14,6 +14,7 @@ extension DeckSQLManager {
     /// in a mixed encryption state.
     func migrateEncryption(
         encrypt: Bool,
+        using migrationKey: SymmetricKey,
         beforePublish: (@MainActor (SymmetricKey) async -> Bool)? = nil
     ) async -> Bool {
         guard beginEncryptionMigration() else { return false }
@@ -22,14 +23,6 @@ extension DeckSQLManager {
         _ = await withDBAsync { true }
         guard syncOnDBQueue({ db != nil && table != nil }) else {
             await log.error("Database not initialized for encryption migration")
-            return false
-        }
-        let key = DeckUserDefaults.securityModeEnabled
-            ? SecurityService.shared.existingEncryptionKey()
-            : SecurityService.shared.getOrCreateEncryptionKey()
-        guard let migrationKey = key else {
-            notifyEncryptionFailureIfNeeded()
-            await log.error("Encryption migration failed: encryption key unavailable")
             return false
         }
         // Hold an exclusive lifecycle lease for the full migration so concurrent blob writers,
@@ -74,7 +67,7 @@ extension DeckSQLManager {
             return false
         }
 
-        let blobResult = await BlobStorage.shared.migrateEncryption(encrypt: encrypt, lease: lease)
+        let blobResult = await BlobStorage.shared.migrateEncryption(encrypt: encrypt, using: migrationKey, lease: lease)
         guard blobResult.succeeded else {
             if !rowMigration.migratedIds.isEmpty {
                 _ = await migrateAllHistoryRows(
@@ -142,7 +135,9 @@ extension DeckSQLManager {
         }
 
         if let beforePublish {
-            let published = await beforePublish(migrationKey)
+            // The plain history only goes if the Keychain still has the key for it.
+            let isKeyStored = encrypt ? await SecurityService.historyKey.isStored(migrationKey) : true
+            let published = isKeyStored ? await beforePublish(migrationKey) : false
             guard published else {
                 await log.error("Encryption migration beforePublish failed; rolling back database, blobs, and embeddings")
                 if !embeddingMigration.migratedIds.isEmpty {
@@ -314,13 +309,11 @@ extension DeckSQLManager {
                     if encrypt {
                         guard !rawIsEncrypted else { continue }
                         guard let encryptedData = encryptDataForMigration(rawData, using: migrationKey) else {
-                            notifyEncryptionFailureIfNeeded()
                             throw NSError(domain: "DeckSQL", code: -10, userInfo: nil)
                         }
                         newData = encryptedData
                         if let rawPreviewData {
                             guard let encryptedPreview = encryptDataForMigration(rawPreviewData, using: migrationKey) else {
-                                notifyEncryptionFailureIfNeeded()
                                 throw NSError(domain: "DeckSQL", code: -11, userInfo: nil)
                             }
                             newPreviewData = encryptedPreview
@@ -328,18 +321,15 @@ extension DeckSQLManager {
                             newPreviewData = nil
                         }
                         guard let encryptedSearch = encryptStringForMigration(rawSearchText, using: migrationKey) else {
-                            notifyEncryptionFailureIfNeeded()
                             throw NSError(domain: "DeckSQL", code: -12, userInfo: nil)
                         }
                         newSearchText = encryptedSearch
                         guard let encryptedAppName = encryptStringForMigration(rawAppName, using: migrationKey) else {
-                            notifyEncryptionFailureIfNeeded()
                             throw NSError(domain: "DeckSQL", code: -13, userInfo: nil)
                         }
                         newAppName = encryptedAppName
                         if let rawCustomTitle {
                             guard let encryptedTitle = encryptStringForMigration(rawCustomTitle, using: migrationKey) else {
-                                notifyEncryptionFailureIfNeeded()
                                 throw NSError(domain: "DeckSQL", code: -15, userInfo: nil)
                             }
                             newCustomTitle = encryptedTitle
@@ -348,7 +338,6 @@ extension DeckSQLManager {
                         }
                         if let rawSourceAnchor {
                             guard let encryptedAnchor = encryptStringForMigration(rawSourceAnchor, using: migrationKey) else {
-                                notifyEncryptionFailureIfNeeded()
                                 throw NSError(domain: "DeckSQL", code: -14, userInfo: nil)
                             }
                             newSourceAnchor = encryptedAnchor
@@ -623,7 +612,6 @@ extension DeckSQLManager {
                         } else if let encrypted = SecurityService.encryptWithKey(rawEmbedding, using: migrationKey) {
                             newEmbedding = encrypted
                         } else {
-                            notifyEncryptionFailureIfNeeded()
                             throw NSError(domain: "DeckSQL", code: -40, userInfo: nil)
                         }
 
@@ -633,7 +621,6 @@ extension DeckSQLManager {
                         } else if let encryptedHash = Self.encodeTextHash(rawTextHash, using: migrationKey) {
                             newTextHash = encryptedHash
                         } else {
-                            notifyEncryptionFailureIfNeeded()
                             throw NSError(domain: "DeckSQL", code: -41, userInfo: nil)
                         }
                     } else {

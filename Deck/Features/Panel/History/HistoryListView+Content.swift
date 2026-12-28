@@ -8,13 +8,15 @@ extension HistoryListView {
     var contentSection: some View {
         if shouldShowInitialLoadingState {
             initialLoadingView
+        } else if SecurityService.shared.needsAccess {
+            keyAccessView
         } else if dataStore.items.isEmpty {
             emptyStateView
         } else {
             scrollContent
         }
     }
-    
+
     var emptyStateView: some View {
         let trimmedQuery = vm.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let isSearching = !trimmedQuery.isEmpty
@@ -48,6 +50,32 @@ extension HistoryListView {
                 .font(.subheadline)
                 .foregroundStyle(.tertiary)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Security mode is on, but Deck may not read its key.
+    var keyAccessView: some View {
+        VStack(spacing: Const.space12) {
+            Image(systemName: "lock")
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 48))
+                .foregroundStyle(.tertiary)
+
+            Text("无法访问加密密钥")
+                .font(.headline)
+                .foregroundStyle(.primary)
+
+            Text("若要读取历史记录并保存新复制的内容，请允许 Deck 访问钥匙串。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            Button("允许访问…") {
+                Task { _ = await SecurityService.requestKey() }
+            }
+            .buttonStyle(SettingsButtonStyle())
+        }
+        .padding(.horizontal, Const.space12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

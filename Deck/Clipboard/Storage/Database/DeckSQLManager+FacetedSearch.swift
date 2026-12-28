@@ -772,7 +772,7 @@ extension DeckSQLManager {
             if scanned >= batchSize, rows.count == batchSize, batchRemaining == batchSize {
                 // Older batches are outside the warm prefix. Split their independent
                 // decryptions across two workers with a single key lookup per batch.
-                let key = await SecurityService.loadSearchKey()
+                let key = await SecurityService.loadKey()
                 guard !Task.isCancelled, encryptedSearchCache.scope == scope else { return [] }
                 let offset = scanned
                 let half = rows.count / 2
@@ -789,7 +789,7 @@ extension DeckSQLManager {
             } else {
                 guard let batch = await encryptedSearchCache.matchingFaceted(
                     in: rows, prepared: prepared, appFilter: appFilter, limit: batchRemaining,
-                    scope: scope, revision: revision, firstRowIndex: scanned, loadKey: SecurityService.loadSearchKey
+                    scope: scope, revision: revision, firstRowIndex: scanned, loadKey: SecurityService.loadKey
                 ) else { return [] }
                 batchMatches = batch
             }

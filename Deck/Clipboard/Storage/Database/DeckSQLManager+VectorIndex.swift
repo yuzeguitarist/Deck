@@ -735,8 +735,7 @@ extension DeckSQLManager {
 
             for row in rows {
                 guard !Task.isCancelled else { break }
-                let raw = DeckUserDefaults.securityModeEnabled ? decryptData(row.data) : row.data
-                guard let vector = decodeEmbedding(raw) else { continue }
+                guard let vector = decodeEmbedding(row.data) else { continue }
                 dimensionCounts[vector.count, default: 0] += 1
                 if updateVecIndex(id: row.id, vector: vector) {
                     indexed += 1

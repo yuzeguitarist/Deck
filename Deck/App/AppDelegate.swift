@@ -294,6 +294,10 @@ extension AppDelegate: NSApplicationDelegate {
             ClipboardService.shared.suspendPrivatePasteboardBridgeForSystemTransition(reason: "screen sleep before launch")
         }
 
+        // It also forgets the keys when the screen locks. Nothing waits for them here: what is copied while macOS asks the person goes
+        // to the history that is open already.
+        _ = SecurityService.shared
+        Task { _ = await SecurityService.prepareKey() }
         DeckSQLManager.shared.configureSensitiveCacheObservation()
         DeckDataStore.shared.migrateTemplatesEncryption = { encrypt, key in
             TemplateLibraryService.shared.migrateEncryption(encrypt: encrypt, using: key)

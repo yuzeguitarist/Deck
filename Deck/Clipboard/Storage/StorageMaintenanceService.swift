@@ -533,11 +533,15 @@ actor StorageMaintenanceService {
             let restoreDBPath = snapshot.snapshotDBCompressed ? tempDBURL.path : compressedDBURL.path
             // For pre-1.4.8 snapshots without `isEncrypted`, verify every row in the decoded snapshot DB
             // matches `currentSecurityMode` before restoring so valid 1.4.7 snapshots still work cleanly.
+            // Without the key nobody can tell, and the snapshot stays.
+            let key = currentSecurityMode ? await SecurityService.requestKey() : nil
+            guard !currentSecurityMode || key != nil else { throw CocoaError(.fileReadNoPermission) }
             if snapshot.isEncrypted == nil,
                !Self.snapshotDatabaseMatchesSecurityMode(
                    atPath: restoreDBPath,
                    blobs: snapshot.blobs,
-                   expectedEncrypted: currentSecurityMode
+                   expectedEncrypted: currentSecurityMode,
+                   key: key
                ) {
                 clearSnapshotAndDeleteFiles(snapshot)
                 let finishedAt = Date()

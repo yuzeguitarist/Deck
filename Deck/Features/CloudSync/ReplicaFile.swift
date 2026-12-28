@@ -3,7 +3,6 @@
 import CryptoKit
 import DeckSync
 import Foundation
-import os
 import SQLite3
 
 /// The file that the replica is in, beside the history.
@@ -16,14 +15,17 @@ nonisolated struct ReplicaFile: Sendable {
 
     /// - Parameter isProtected: Whether what is stored has to be encrypted with the key of the
     ///   history. A file that is stored in the other way is converted first.
-    func open(device: UInt64, isProtected: Bool, committed: @escaping @Sendable ([Replica.Change]) -> Void) throws -> Replica {
+    @concurrent
+    func open(device: UInt64, isProtected: Bool, committed: @escaping @Sendable ([Replica.Change]) -> Void) async throws -> Replica {
         let protection = Self.protection()
+        // macOS may ask the person now. This suspends, and what reads the file later finds the answer.
+        if isProtected { _ = try await SecurityService.historyKey.load().get() }
         if FileManager.default.fileExists(atPath: path) {
             do {
                 try Replica.convert(path, isProtected: isProtected, with: protection)
             } catch let error where Self.isUnusable(error) {
                 // Without its key the file is worth nothing. iCloud and the history have everything.
-                log.error("The sync file is made anew: \(error)")
+                await log.error("The sync file is made anew: \(error)")
                 remove()
             }
         }
@@ -34,7 +36,7 @@ nonisolated struct ReplicaFile: Sendable {
     /// one, or it is damaged. Other problems, such as a busy file or a Keychain that cannot be read now, may go
     /// away: opening fails and is tried again later.
     private static func isUnusable(_ error: any Error) -> Bool {
-        if error is ShortLivedKey.Missing || error is CryptoKitError { return true }
+        if error is MissingKey || error is CryptoKitError { return true }
         guard let error = error as? DatabaseError else { return false }
         let primary = error.code & 0xFF
         return primary == SQLITE_CORRUPT || primary == SQLITE_NOTADB
@@ -62,26 +64,18 @@ nonisolated struct ReplicaFile: Sendable {
     // MARK: Protection
 
     private static func protection() -> Replica.Protection {
-        let key = ShortLivedKey()
-        return Replica.Protection(
-            seal: { data in try AES.GCM.seal(data, using: try key.current()).combined ?? Data() },
-            open: { data in try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: try key.current()) })
+        Replica.Protection(
+            seal: { data in try AES.GCM.seal(data, using: try key()).combined ?? Data() },
+            open: { data in try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: try key()) })
     }
-}
 
-/// The key of the history, read from the Keychain again when it has not been used for a minute.
-private nonisolated final class ShortLivedKey: Sendable {
     /// The Keychain has no key.
-    struct Missing: Error {}
+    private struct MissingKey: Error {}
 
-    private let cached = OSAllocatedUnfairLock<(key: SymmetricKey, until: ContinuousClock.Instant)?>(initialState: nil)
-
-    func current() throws -> SymmetricKey {
-        let now = ContinuousClock.now
-        return try cached.withLock { cached in
-            guard let key = try cached.flatMap({ $0.until > now ? $0.key : nil }) ?? SecurityService.storedKey() else { throw Missing() }
-            cached = (key, now + .seconds(60))
-            return key
-        }
+    /// The replica reads and writes without suspending. The memory has the key, or the Keychain gives it again after the screen
+    /// was locked, without a question.
+    private static func key() throws -> SymmetricKey {
+        guard let key = try SecurityService.historyKey.key ?? SecurityService.historyKey.waitForKey().get() else { throw MissingKey() }
+        return key
     }
 }

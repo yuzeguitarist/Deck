@@ -35,13 +35,21 @@ final class TemplateLibraryService {
                 && DeckUserDefaults.legacyTemplateItemsBlob?.isEmpty == false
             guard hasLegacyBlob || !store.encryptedUpgradeCandidates(in: indices).isEmpty else { return }
         }
-        guard !encrypt || SecurityService.shared.existingEncryptionKey() != nil else { return }
         _ = shared
     }
 
     func loadAll() {
         TemplatePayloadStore.shared.cleanupStaleArtifacts()
         libraries = DeckUserDefaults.templateLibraries
+        guard !SecurityService.isHistoryLocked else {
+            // The templates are encrypted as the history is. They follow when the person allows access.
+            (items, unhydratedIndices) = ([], DeckUserDefaults.templateItemIndices)
+            Task {
+                _ = await SecurityService.historyKey.loadOnceAllowed()
+                loadAll()
+            }
+            return
+        }
         migrateLegacyTemplateItemsIfNeeded()
         repairTemplateItemsFromOrphanLegacyBlobIfNeeded()
         reconcilePendingMigrationIfNeeded()
@@ -58,7 +66,7 @@ final class TemplateLibraryService {
         guard TemplatePayloadStore.shared.hasPendingMigration() else { return }
         let targetEncrypt = DeckUserDefaults.securityModeEnabled
         let indices = DeckUserDefaults.templateItemIndices
-        let key = SecurityService.shared.existingEncryptionKey()
+        let key = SecurityService.historyKey.key
 
         if let key {
             if migrateEncryption(encrypt: targetEncrypt, using: key) {
@@ -82,7 +90,7 @@ final class TemplateLibraryService {
         let indices = DeckUserDefaults.templateItemIndices
         let candidates = store.encryptedUpgradeCandidates(in: indices)
         guard !candidates.isEmpty else { return }
-        guard let key = SecurityService.shared.existingEncryptionKey() else {
+        guard let key = SecurityService.historyKey.key else {
             log.warn("TemplateLibrary: encryption key unavailable for legacy template upgrade")
             return
         }

@@ -12,19 +12,19 @@ extension DeckDataStore {
         }
         
         let rows = await sqlManager.fetchListPage(filter: filter, limit: count, cursor: nil)
-        return rows.compactMap { sqlManager.rowToClipboardItem($0, loadFullData: false) }
+        return await mapRowsToItems(rows)
     }
 
     /// Fetches all items under a tag, for group sharing
     func fetchAllItemsForTag(_ tagId: Int) async -> [ClipboardItem] {
         let rows = await sqlManager.search(filter: Col.tagId == tagId)
-        return rows.compactMap { sqlManager.rowToClipboardItem($0, loadFullData: false) }
+        return await mapRowsToItems(rows)
     }
 
     func fetchItems(ids: [Int64]) async -> [ClipboardItem] {
         // One batched query instead of N separate queries
         let rows = await sqlManager.fetchBatch(ids: ids)
-        let items = rows.compactMap { sqlManager.rowToClipboardItem($0, loadFullData: false) }
+        let items = await mapRowsToItems(rows)
 
         // Sort the results by the original ids order
         let idToItem = Dictionary(uniqueKeysWithValues: items.compactMap { item -> (Int64, ClipboardItem)? in

@@ -72,7 +72,7 @@ final class CloudSyncCheck {
     private init() async throws {
         phone = try Replica(path: ":memory:", device: 2)
         file = ReplicaFile(directory: database.getStorageDirectory())
-        mac = try file.open(device: 1, isProtected: false) { _ in }
+        mac = try await file.open(device: 1, isProtected: false) { _ in }
         let identity = try await ReplicaFile.identity(of: mac)
         history = HistoryLink(replica: mac, identity: identity, device: "mac", remoteBlobs: cloud)
     }
@@ -592,7 +592,7 @@ final class CloudSyncCheck {
         let file = ReplicaFile(directory: folder)
         let keys = (0..<500).map { DocumentKey(.clip, "clip \($0)") }
         func open(isProtected: Bool) async throws -> (String, Int) {
-            let replica = try file.open(device: 1, isProtected: isProtected) { _ in }
+            let replica = try await file.open(device: 1, isProtected: isProtected) { _ in }
             let identity = try await ReplicaFile.identity(of: replica)
             var readable = 0
             for key in keys where try await replica.document(key)?[1] == Data("a secret sentence".utf8) { readable += 1 }
@@ -605,13 +605,14 @@ final class CloudSyncCheck {
             }
         }
         do {
-            let replica = try file.open(device: 1, isProtected: false) { _ in }
+            let replica = try await file.open(device: 1, isProtected: false) { _ in }
             _ = try await ReplicaFile.identity(of: replica)
             try await replica.edit { for key in keys { try $0.set(key, 1, to: Data("a secret sentence".utf8)) } }
         }
         let first = try await open(isProtected: false)
         try await expect(try isReadable(), "the check does not see plain text")
-        IsolatedKeychain["history"] = Data(repeating: 7, count: 32)
+        SecurityService.historyKey.forget()
+        (IsolatedKeychain["history"], IsolatedKeychain["history.own"]) = (Data(repeating: 7, count: 32), nil)
         let sealed = try await open(isProtected: true)
         try await expect(sealed == first && sealed.1 == keys.count, "the protected file is \(sealed)")
         try await expect(try !isReadable(), "the protected file has plain text")
@@ -622,7 +623,7 @@ final class CloudSyncCheck {
         let moved = ReplicaFile(directory: folder + "/moved")
         try FileManager.default.createDirectory(atPath: moved.directory, withIntermediateDirectories: true)
         try await file.copy(to: moved, from: file.open(device: 1, isProtected: true) { _ in })
-        let copy = try moved.open(device: 1, isProtected: true) { _ in }
+        let copy = try await moved.open(device: 1, isProtected: true) { _ in }
         try await expect(try await ReplicaFile.identity(of: copy) == first.0, "a moved file counts as another one")
         try await expect(try await copy.documents(.clip).count == keys.count, "a moved file has lost something")
 
@@ -631,7 +632,7 @@ final class CloudSyncCheck {
         do {
             let writer = try Database(path: file.path)
             try writer.execute("BEGIN IMMEDIATE")
-            isOpenedWhileBusy = (try? file.open(device: 1, isProtected: false) { _ in }) != nil
+            isOpenedWhileBusy = (try? await file.open(device: 1, isProtected: false) { _ in }) != nil
             try writer.execute("ROLLBACK")
         }
         try await expect(!isOpenedWhileBusy, "a busy file was opened")
@@ -639,12 +640,14 @@ final class CloudSyncCheck {
 
         // Nor while the Keychain cannot be read.
         IsolatedKeychain.setLocked(true)
-        let isOpenedWhileLocked = (try? file.open(device: 1, isProtected: false) { _ in }) != nil
+        SecurityService.historyKey.forget()
+        let isOpenedWhileLocked = (try? await file.open(device: 1, isProtected: false) { _ in }) != nil
         IsolatedKeychain.setLocked(false)
         try await expect(!isOpenedWhileLocked, "a file was opened while the Keychain was locked")
         try await expect(try await open(isProtected: true) == sealed, "a file was made anew while the Keychain was locked")
 
-        IsolatedKeychain["history"] = nil
+        SecurityService.historyKey.forget()
+        (IsolatedKeychain["history"], IsolatedKeychain["history.own"]) = (nil, nil)
         let anew = try await open(isProtected: false)
         try await expect(anew.0 != first.0 && anew.1 == 0, "a file without its key was not made anew")
         // A damaged file is made anew.

@@ -331,10 +331,6 @@ extension DeckDataStore {
         await SearchRuleFilters.prepareLanguageCache(items: candidates, limit: candidates.count)
     }
 
-    func mapRowsToSearchSnapshots(_ rows: [Row]) -> [SearchSnapshot] {
-        sqlManager.searchSnapshots(from: rows)
-    }
-
     func orderedUniqueIdsFromSearchSnapshots(
         query: SearchQuery,
         snapshots: [SearchSnapshot],
@@ -373,7 +369,7 @@ extension DeckDataStore {
     ) async -> [ClipboardItem] {
         guard !rows.isEmpty else { return [] }
         guard !Task.isCancelled else { return [] }
-        let snapshots = mapRowsToSearchSnapshots(rows)
+        let snapshots = await sqlManager.searchSnapshots(from: rows)
         let orderedIds = await orderedUniqueIdsFromSearchSnapshots(
             query: query,
             snapshots: snapshots,

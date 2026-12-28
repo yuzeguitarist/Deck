@@ -102,6 +102,29 @@ class RegressionGuardRulesTests(unittest.TestCase):
                 mutated[monitor] = regression
                 self.assertTrue(any(diagnostic in message for message in self._run(mutated)))
 
+    def test_nothing_waits_for_the_key_of_the_history(self):
+        for name, regression, diagnostic in (
+            ("Clipboard/Storage/BlobStorage.swift", "let key = try SecurityService.historyKey.waitForKey().get()", "suspend with"),
+            ("Clipboard/Storage/BlobStorage.swift", 'let service = "com.deck.encryption"', "SecurityService.historyKey"),
+            ("Core/Security/KeychainKeyItems+LoginKeychain.swift", "SecItemUpdate(item(account), attributes)", "change only the item"),
+        ):
+            with self.subTest(regression=regression):
+                mutated = dict(self.sources)
+                mutated[check_layout.APP / name] = regression
+                self.assertTrue(any(diagnostic in message for message in self._run(mutated)))
+
+    def test_the_history_opens_without_waiting_for_its_key(self):
+        delegate = check_layout.APP / "App/AppDelegate.swift"
+        mutated = dict(self.sources)
+        mutated[delegate] = mutated[delegate].replace("\n        DeckDataStore.shared.setup()\n        if DeckUserDefaults", """
+        Task {
+            _ = await SecurityService.prepareKey()
+            DeckDataStore.shared.setup()
+        }
+        if DeckUserDefaults""")
+        self.assertNotEqual(mutated[delegate], self.sources[delegate])
+        self.assertTrue(any("open the history at once" in message for message in self._run(mutated)))
+
     def test_opening_the_app_again_must_be_answered(self):
         delegate = check_layout.APP / "App/AppDelegate.swift"
         mutated = dict(self.sources)

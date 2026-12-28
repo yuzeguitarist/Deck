@@ -55,7 +55,8 @@ enum PanelPicture {
         var film: [Double]?
         /// "newTag" opens the field of a new tag, "image" or "text" chooses that tag, "menu" opens the menu of
         /// `card`, "submenu" also the first submenu in it, "preview" the preview of `card`, and "flip" goes
-        /// quickly through the previews of all pictures. The pictures
+        /// quickly through the previews of all pictures. "refuseKey" opens the panel of an encrypted history without
+        /// access to its key. The pictures
         /// are then taken at the moments in `film`, in seconds after it.
         var action: String?
         var card: Int?
@@ -115,9 +116,25 @@ enum PanelPicture {
             return try await TerminalPicture.run(deckclip, terminal, size: CGSize(width: scene.width, height: scene.height), over: backdrop, output: output)
         }
 
+        let isKeyRefused = scene.action == "refuseKey"
+        if isKeyRefused {
+            MemOptIsolation.isProtected = true
+            guard await MemOptBenchmark.setEncryption(true, manager: manager) else { throw Failure(description: "the history was not encrypted") }
+            SecurityService.shared.resetAuthentication()
+            (IsolatedKeychain["history.own"], IsolatedKeychain["history.is-ours"]) = (nil, nil)
+            IsolatedKeychain.setPerson { false }
+        }
         let store = DeckDataStore.shared
-        _ = try await MemOptBenchmark.openColdPanel(store: store)
-        guard store.items.count == scene.clips.count else {
+        if isKeyRefused {
+            store.prepareInitialData(commitWhenReady: true)
+            store.setPanelActive(true)
+            guard await MemOptBenchmark.wait(5, { SecurityService.shared.needsAccess && !store.isPreparingInitialPresentation }) else {
+                throw Failure(description: "the panel does not tell of the missing access")
+            }
+        } else {
+            _ = try await MemOptBenchmark.openColdPanel(store: store)
+        }
+        guard store.items.count == (isKeyRefused ? 0 : scene.clips.count) else {
             throw Failure(description: "history shows \(store.items.count) of \(scene.clips.count) clips")
         }
 
@@ -242,6 +259,7 @@ enum PanelPicture {
             let film = scene.burst == nil ? nil : try await startFilm(of: filmed)
             let viewModel = DeckViewModel.shared
             switch action {
+            case "refuseKey": break
             case "newTag": viewModel.startCreatingTag()
             case "saveTag":
                 viewModel.startCreatingTag()

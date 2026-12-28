@@ -148,7 +148,7 @@ extension DeckSQLManager {
         }
         let archive = try row.get(Col.clipboardRepresentations).map(open)
         if let path = try row.get(Col.blobPath) {
-            if let data = BlobStorage.loadForBackgroundThumbnail(path: path) { return ClipPayload(data: data, archive: archive) }
+            if let data = BlobStorage.loadForBackgroundThumbnail(path: path, key: key) { return ClipPayload(data: data, archive: archive) }
             let now = try await syncRows([uniqueId], columns: [Col.uniqueId, Col.blobPath]).first?.get(Col.blobPath)
             if encryptionMigrationInProgress || now != path { throw SyncError.locked }
             return nil
@@ -174,7 +174,7 @@ extension DeckSQLManager {
 
     private nonisolated func syncKey(for rows: [Row]) async throws -> SymmetricKey? {
         guard try rows.contains(where: { try $0.get(Col.isEncrypted) }) else { return nil }
-        guard let key = await SecurityService.loadSearchKey() else { throw SyncError.locked }
+        guard let key = await SecurityService.loadKey() else { throw SyncError.locked }
         return key
     }
 
@@ -267,9 +267,12 @@ extension DeckSQLManager {
         var prepared: [PreparedSyncWrite] = []
         prepared.reserveCapacity(writes.count)
         for write in writes {
+            let cipher = await SecurityService.prepareKey()
             let action: PreparedSyncWrite.Action? = switch write.action {
-            case .insert(let item): await prepareInsertPayload(for: item, lease: lease).map { .insert($0) }
-            case .update(let update): setters(for: update).map { .update($0, isEncrypted: DeckUserDefaults.securityModeEnabled, text: update.text) }
+            case .insert(let item): if let cipher { await prepareInsertPayload(for: item, lease: lease, cipher: cipher).map { .insert($0) } } else { nil }
+            case .update(let update): cipher.flatMap { cipher in
+                setters(for: update, cipher: cipher).map { .update($0, isEncrypted: cipher.isEncrypting, text: update.text) }
+            }
             case .delete: .delete
             case .giveBack: .giveBack
             case .nothing: .nothing
@@ -287,10 +290,10 @@ extension DeckSQLManager {
         return result
     }
 
-    private func setters(for update: SyncRowUpdate) -> [Setter]? {
+    private func setters(for update: SyncRowUpdate, cipher: HistoryCipher) -> [Setter]? {
         var setters: [Setter] = []
         if let source = update.source {
-            guard let name = encryptString(source.name) else { return nil }
+            guard let name = cipher.seal(source.name) else { return nil }
             setters.append(Col.appName <- name)
             setters.append(Col.appPath <- source.path)
         }
@@ -298,16 +301,16 @@ extension DeckSQLManager {
         if let tagId = update.tagId { setters.append(Col.tagId <- tagId) }
         if let title = update.title {
             let normalized = ClipboardItem.normalizedCustomTitle(title)
-            let stored = normalized.flatMap(encryptString)
+            let stored = normalized.flatMap { cipher.seal($0) }
             guard normalized == nil || stored != nil else { return nil }
             setters.append(Col.customTitle <- stored)
         }
         if let text = update.text {
-            guard let stored = encryptString(text) else { return nil }
+            guard let stored = cipher.seal(text) else { return nil }
             setters.append(Col.searchText <- stored)
         }
         if let archive = update.archive {
-            guard let stored = encryptData(archive) else { return nil }
+            guard let stored = cipher.seal(archive) else { return nil }
             setters.append(Col.clipboardRepresentations <- stored)
         }
         return setters
@@ -351,7 +354,7 @@ extension DeckSQLManager {
         switch write.action {
         case .nothing: return true
         case .insert(let payload):
-            guard found == nil else { return false }
+            guard found == nil, payload.isEncrypted == DeckUserDefaults.securityModeEnabled else { return false }
             let id = try insertPreparedPayload(payload, using: db, table: table).rowId
             result.saved.append(id)
             result.embeddings.append((id, payload.searchTextPlain))

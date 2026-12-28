@@ -376,23 +376,23 @@ extension MemOptBenchmark {
         _ manager: DeckSQLManager, check: () async throws -> Void
     ) async throws {
         if MemOptIsolation.isProtected { return try await check() }
-        guard SecurityService.shared.getOrCreateEncryptionKey() != nil else {
+        guard await SecurityService.requestKey(creating: true) != nil else {
             throw BenchError("failed to initialize isolated encryption key")
         }
         MemOptIsolation.isProtected = true
         defer { MemOptIsolation.isProtected = false }
         do {
-            guard await manager.migrateEncryption(encrypt: true) else {
+            guard await setEncryption(true, manager: manager) else {
                 throw BenchError("failed to encrypt isolated search fixtures")
             }
             try await check()
         } catch {
-            guard await manager.migrateEncryption(encrypt: false) else {
+            guard await setEncryption(false, manager: manager) else {
                 throw BenchError("failed to decrypt isolated search fixtures after: \(error)")
             }
             throw error
         }
-        guard await manager.migrateEncryption(encrypt: false) else {
+        guard await setEncryption(false, manager: manager) else {
             throw BenchError("failed to restore isolated search fixtures")
         }
     }

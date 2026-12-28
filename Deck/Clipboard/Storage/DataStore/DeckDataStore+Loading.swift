@@ -101,13 +101,14 @@ extension DeckDataStore {
     func fetchItem(uniqueId: String, loadFullData: Bool = true) async -> ClipboardItem? {
         if let cached = items.first(where: { $0.uniqueId == uniqueId }) {
             if loadFullData {
+                _ = await SecurityService.prepareKey()
                 _ = cached.resolvedData()
             }
             return cached
         }
 
         guard let row = await sqlManager.fetchRow(uniqueId: uniqueId) else { return nil }
-        return sqlManager.rowToClipboardItem(row, loadFullData: loadFullData)
+        return await sqlManager.items(from: [row], loadFullData: loadFullData)?.first
     }
 
     @discardableResult

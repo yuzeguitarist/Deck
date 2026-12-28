@@ -49,8 +49,8 @@ nonisolated enum HistoryThumbnailStore {
         guard isEnabled, !Task.isCancelled, let directory else { return nil }
         let url = directory.appendingPathComponent(fileName(blobPath: blobPath, pixelBounds: pixelBounds))
         guard let stored = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        let isEncrypted = blobPath.hasSuffix(".enc")
-        guard let contents = isEncrypted ? SecurityService.backgroundDecryptSilently(stored) : stored else { return nil }
+        guard let contents = blobPath.hasSuffix(".enc")
+            ? await SecurityService.loadKey().flatMap({ SecurityService.decryptWithKeySilently(stored, using: $0) }) : stored else { return nil }
         return LosslessPicture.decode(contents)
     }
 
@@ -68,8 +68,8 @@ nonisolated enum HistoryThumbnailStore {
             // A blob removed since leaves its removal queued before this, or after it and finds no file.
             guard FileManager.default.fileExists(atPath: blobPath), !FileManager.default.fileExists(atPath: url.path),
                   let contents = LosslessPicture.encode(box.value, sourceSize: sourceSize) else { return }
-            let isEncrypted = blobPath.hasSuffix(".enc")
-            guard let stored = isEncrypted ? SecurityService.backgroundEncryptSilently(contents) : contents else { return }
+            guard let stored = blobPath.hasSuffix(".enc")
+                ? SecurityService.historyKey.key.flatMap({ SecurityService.encryptWithKey(contents, using: $0) }) : contents else { return }
             if !FileManager.default.fileExists(atPath: directory.path) {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             }

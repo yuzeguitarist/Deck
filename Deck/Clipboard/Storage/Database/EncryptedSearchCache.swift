@@ -228,7 +228,7 @@ nonisolated final class EncryptedSearchCache: Sendable {
 
     @concurrent
     static func filterByApp(_ rows: [Row], matching filter: SearchRuleFilters.AppFilter) async -> [Row] {
-        let key = await SecurityService.loadSearchKey()
+        let key = await SecurityService.loadKey()
         return rows.filter { row in
             guard !Task.isCancelled, let raw = try? row.get(Col.appName) else { return false }
             let name = decoded(raw, from: sealedData(raw), key: key)

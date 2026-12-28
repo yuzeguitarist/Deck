@@ -481,8 +481,7 @@ extension ClipboardService {
         let shouldAttemptStegoDecode: Bool = {
             switch workingItem.itemType {
             case .image:
-                // Image decode is expensive; only attempt when a shared key is configured.
-                return SteganographyKeyStore.shared.hasSharedKey
+                return true
             case .text, .code, .richText:
                 // Zero-width decode is cheap; skip unless it looks like stego.
                 return SteganographyService.hasZeroWidthScalar(in: workingItem.searchText)
@@ -493,23 +492,15 @@ extension ClipboardService {
 
         if shouldAttemptStegoDecode {
             stegoDecodeTask?.cancel()
-            let sharedKey = SteganographyKeyStore.shared.loadSharedKey()
-            let deviceKey = SecurityService.shared.getOrCreateEncryptionKey()
             let snapshot = StegoSnapshot(
                 itemType: workingItem.itemType,
                 text: workingItem.searchText,
                 data: workingItem.data,
                 filePaths: workingItem.filePaths
             )
-            let decodeTask: Task<String?, Never> = Task.detached(priority: .utility) { [snapshot, sharedKey, deviceKey] in
-                guard !Task.isCancelled else { return nil }
-                return SteganographyService.decodeIfPossible(
-                    itemType: snapshot.itemType,
-                    text: snapshot.text,
-                    data: snapshot.data,
-                    filePaths: snapshot.filePaths,
-                    sharedKey: sharedKey,
-                    deviceKey: deviceKey
+            let decodeTask: Task<String?, Never> = Task.detached(priority: .utility) { [snapshot] in
+                await SteganographyService.decodeCopy(
+                    itemType: snapshot.itemType, text: snapshot.text, data: snapshot.data, filePaths: snapshot.filePaths
                 )
             }
             stegoDecodeTask = decodeTask
