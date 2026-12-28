@@ -9,6 +9,7 @@ struct SettingsDetailView: View {
         ZStack {
             SettingsPageRouter(location: navigation.location)
                 .environment(\.settingsCurrentPageTab, navigation.selectedTab)
+                .environment(\.settingsPageGuides, navigation.location.subpage == nil ? navigation.selectedTab.guides : [])
                 .id(navigation.location)
                 .transition(.identity)
         }

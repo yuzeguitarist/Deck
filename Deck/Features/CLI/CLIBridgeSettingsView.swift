@@ -36,15 +36,6 @@ struct CLIBridgeSettingsView: View {
                 SettingsCommandRow(command: "deckclip pick", subtitle: NSLocalizedString("选择一条记录并输出", comment: "Deck CLI: pick"))
                 SettingsCommandRow(command: "deckclip mcp", subtitle: NSLocalizedString("将 Deck 连接到其他 AI App", comment: "Deck CLI: set up MCP clients"), showDivider: false)
             }
-
-            SettingsSection {
-                SettingsLinkRow(title: NSLocalizedString("命令行使用指南", comment: "Deck CLI: CLI docs"), opensExternally: true) {
-                    NSWorkspace.shared.open(DeckSupportLinks.docs("automation/cli"))
-                }
-                SettingsLinkRow(title: NSLocalizedString("MCP 使用指南", comment: "Deck CLI: MCP docs"), opensExternally: true, showDivider: false) {
-                    NSWorkspace.shared.open(DeckSupportLinks.docs("automation/mcp"))
-                }
-            }
         }
     }
 }

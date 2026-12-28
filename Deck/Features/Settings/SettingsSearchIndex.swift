@@ -55,6 +55,7 @@ enum SettingsSearchIndex {
             .init(.general, NSLocalizedString("氛围栏", comment: "Ambient bar toggle"),
                   NSLocalizedString("在面板底部显示 ASCII 动画", comment: "Show ASCII art animation at the bottom")),
             .init(.general, NSLocalizedString("权限", comment: "Settings section: permissions")),
+            .init(.general, NSLocalizedString("疑难解答", comment: "Settings: link to the troubleshooting guide, below the permissions")),
             .init(.general, AccessibilityPermission.listName),
             .init(.general, NSLocalizedString("搜索", comment: "Settings section: Search")),
             .init(.general, NSLocalizedString("搜索模式", comment: "Search mode")),
@@ -191,7 +192,6 @@ enum SettingsSearchIndex {
 
             // smartRules
             .init(.smartRules, NSLocalizedString("规则", comment: "Smart rules: list section")),
-            .init(.smartRules, NSLocalizedString("使用指南", comment: "Smart rules: usage guide title")),
 
             // templateLibrary
             .init(.templateLibrary, NSLocalizedString("模版库", comment: "Template Library")),
@@ -252,7 +252,11 @@ enum SettingsSearchIndex {
         .cloudSync, NSLocalizedString("iCloud 同步", comment: "iCloud sync"),
         NSLocalizedString("在你的设备之间同步剪贴板历史和标签", comment: "iCloud sync: what it does"))
 
-    private static let shown = entries + (CloudSyncService.usesICloud ? [iCloud] : [])
+    private static let guides = SettingsTab.allCases.flatMap { tab in
+        tab.guides.map { SettingsSearchEntry(tab, $0.title) }
+    }
+
+    private static let shown = entries + guides + (CloudSyncService.usesICloud ? [iCloud] : [])
 
     private static let prepared: [Prepared] = shown.map {
         Prepared(entry: $0, title: SearchText($0.title), subtitle: $0.subtitle.map(SearchText.init))
