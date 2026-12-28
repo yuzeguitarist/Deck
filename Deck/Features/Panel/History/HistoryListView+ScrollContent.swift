@@ -148,6 +148,7 @@ extension HistoryListView {
             fadingIDs: horizontallyFadingItemIDs,
             collapsingIDs: horizontallyCollapsingItemIDs,
             previewItemID: showPreviewId,
+            draggedID: ClipItemDrag.shared.item?.uniqueId,
             onTap: { item in
                 handleTap(on: item)
             },
@@ -321,6 +322,7 @@ extension HistoryListView {
             markedOrder: vm.markedItemIDs,
             quickPasteNumbers: quickPasteNumbers,
             queuePositions: queuePositions,
+            draggedID: ClipItemDrag.shared.item?.uniqueId,
             showsSurvey: shouldShowFeedbackSurveyCard,
             surveyCardSize: vm.horizontalCardSize,
             onOpenSurvey: openFeedbackSurvey,

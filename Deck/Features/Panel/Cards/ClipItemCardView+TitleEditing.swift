@@ -5,7 +5,6 @@ import AppKit
 extension ClipItemCardView {
 
     func createDragItemProvider() -> NSItemProvider {
-        MainWindowController.shared.beginClipItemDragWindowLevelRelaxation()
         // One item is dragged, so the selection becomes that item.
         if !vm.markedItemIDs.isEmpty { vm.markedItemIDs = [] }
         return item.dragItemProvider()

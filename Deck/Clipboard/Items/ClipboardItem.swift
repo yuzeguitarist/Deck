@@ -623,6 +623,11 @@ final class ClipboardItem: Identifiable, Equatable {
         self.init(parsedPayload: payload)
     }
 
+    /// What is deleted soon cannot be important.
+    func canTake(tagId: Int) -> Bool {
+        !(isTemporary && tagId == DeckTag.importantTagId)
+    }
+
     func updateTag(_ newTagId: Int) {
         tagId = newTagId
     }

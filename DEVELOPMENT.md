@@ -195,9 +195,9 @@ animations. It needs `CFFIXED_USER_HOME`.
 `cursor-assistant` finds the insertion point of text fields behind the desktop, on every display, and
 fails when it is not where AppKit draws it or when the list is not beside it.
 
-`panel` selects, pastes, edits and deletes items, recognizes the text of an image and pins the panel, behind
-the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
-`DECK_MEMOPT_RUN=dark` does it in the dark appearance. `DECK_MEMOPT_RUN=soak` uses the panel for
+`panel` selects, pastes, edits, deletes and drags items, recognizes the text of an image and pins the panel,
+behind the desktop. It needs `CFFIXED_USER_HOME` and `DECK_MEMOPT_PASTEBOARD`.
+`DECK_MEMOPT_RUN=dark` does it in the dark appearance, and `dragging` or `dragging-dark` only drags. `DECK_MEMOPT_RUN=soak` uses the panel for
 a few minutes instead and fails when it keeps the processor busy or its memory grows.
 
 `cloud-sync` connects the isolated history with a phone and an iCloud in memory, does what people do
