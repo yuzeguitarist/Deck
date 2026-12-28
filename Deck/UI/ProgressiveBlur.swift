@@ -17,13 +17,15 @@ struct ProgressiveBlur: NSViewRepresentable {
 }
 
 private final class ProgressiveBlurView: NSView {
-    private let backdrop: CALayer?
+    private let edge: Edge
+    private var backdrop: CALayer?
+    /// From the edge to where the blur begins.
+    private var length: CGFloat = 0
 
     init(edge: Edge) {
-        backdrop = Self.mask(towards: edge).flatMap { BackdropLayer.make(.variableBlur, radius: Self.radius, mask: $0) }
+        self.edge = edge
         super.init(frame: .zero)
         wantsLayer = true
-        if let backdrop { layer?.addSublayer(backdrop) }
     }
 
     @available(*, unavailable)
@@ -35,15 +37,29 @@ private final class ProgressiveBlurView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let length = isAcross ? bounds.width : bounds.height
+        if length != self.length {
+            self.length = length
+            backdrop?.removeFromSuperlayer()
+            backdrop = mask().flatMap { BackdropLayer.make(.variableBlur, radius: Self.radius, mask: $0) }
+            backdrop.map { layer?.addSublayer($0) }
+            updateScale()
+        }
         backdrop?.frame = bounds
         CATransaction.commit()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        // The part that is hardly blurred stays as sharp as what is beside it.
+        updateScale()
+    }
+
+    /// The part that is hardly blurred stays as sharp as what is beside it.
+    private func updateScale() {
         backdrop?.setValue(window?.backingScaleFactor ?? 1, forKey: "scale")
     }
+
+    private var isAcross: Bool { edge == .leading || edge == .trailing }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -52,18 +68,21 @@ private final class ProgressiveBlurView: NSView {
     private static let radius: CGFloat = 6
     /// The largest radius in points that nobody notices on text.
     private static let unseenRadius: CGFloat = 0.3
-    /// The share of the way that has the whole radius. What stands on the blur stands there.
-    private static let evenShare: CGFloat = 0.25
+    /// The blur grows over two lines of text, or over most of its length where it is short. From there to the edge
+    /// it is even, and what stands on the blur stands there.
+    private static let way: CGFloat = 51
+    private static let longestShare: CGFloat = 0.75
 
     /// The share of the radius, as alpha: from the first that shows to all of it.
-    private static func mask(towards edge: Edge) -> CGImage? {
+    private func mask() -> CGImage? {
+        guard length > 0 else { return nil }
         let steps = 256
-        let growth = radius / unseenRadius
-        let isAcross = edge == .leading || edge == .trailing
+        let growth = Self.radius / Self.unseenRadius
+        let share = min(Self.longestShare, Self.way / length)
         // From the left or from the top. Black, with the alpha of the step.
         let pixels = (0..<steps).flatMap { step -> [UInt8] in
             let way = (CGFloat(step) + 0.5) / CGFloat(steps)
-            let place = min(1, (edge == .trailing || edge == .bottom ? way : 1 - way) / (1 - evenShare))
+            let place = min(1, (edge == .trailing || edge == .bottom ? way : 1 - way) / share)
             return [0, 0, 0, UInt8(((pow(growth, place) - 1) / (growth - 1) * 255).rounded())]
         }
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }

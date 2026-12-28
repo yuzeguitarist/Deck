@@ -70,6 +70,7 @@ enum PanelCheck {
         try checkHistoryActions()
         try await oneFocus()
         try await tooltipFollows()
+        try await longTexts()
         try await severalItems(folder)
         try await imageText(folder)
         try await pinning(folder)
