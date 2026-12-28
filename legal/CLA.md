@@ -1,6 +1,6 @@
 # Deck Contributor License Agreement
 
-Version 2.0. Effective 10 December 2026.
+Version 2026-12-28.1. Effective 28 December 2026.
 
 This agreement is between you and Yuze Pan. It sets the terms on which you contribute to Deck. Read it
 before you contribute. Section 9 explains how you accept it.
@@ -23,9 +23,10 @@ change to existing material.
 website that the Maintainer maintains.
 
 "**Submit**" means to send to the Maintainer for inclusion in the Project through a contribution
-channel of the Project, such as a pull request or a patch. A support request, a private report of a
-security vulnerability, feedback sent through the website and a plugin proposed for the plugin
-repository are not Contributions, unless you and the Maintainer agree that they are.
+channel of the Project, such as a pull request or a patch, or to accept this agreement on a pull
+request that contains your work. A support request, a private report of a security vulnerability,
+feedback sent through the website and a plugin proposed for the plugin repository are not
+Contributions, unless you and the Maintainer agree that they are.
 
 "**You**" means the individual who accepts this agreement and, if that individual contributes on
 behalf of an employer or another organization, that organization as well.
@@ -136,8 +137,8 @@ Contribution is accepted, and after any pull request is closed.
 ## 9. Acceptance
 
 9.1 You accept this agreement by posting the following sentence, exactly and with nothing else, as a
-new comment on a pull request that you opened, from the account that opened it. The comment counts only
-if it is never edited.
+new comment on a pull request that you opened or that contains your work, from your own account. The
+comment counts only if it is never edited.
 
 > I have read and agree to the Deck Contributor License Agreement.
 
@@ -145,10 +146,12 @@ if it is never edited.
 one to which the signing instructions on that pull request link. Post the comment after those
 instructions appear. A comment posted before them does not count.
 
-9.3 You must post the sentence on each pull request that you open.
+9.3 You must post the sentence on each pull request that you open or that contains your work.
 
-9.4 If a pull request contains work by someone else, that person must also accept this agreement, or
-you must have the right to license that work as this agreement requires.
+9.4 A pull request is merged only after the person who opened it and every person recorded as an author
+of its commits have accepted this agreement, except the Maintainer and automated accounts. If a pull
+request contains work by anyone else, that person must also accept this agreement, or you must have the
+right to license that work as this agreement requires.
 
 ## 10. General
 
