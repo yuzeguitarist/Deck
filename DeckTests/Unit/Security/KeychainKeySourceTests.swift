@@ -430,7 +430,14 @@ nonisolated struct KeychainKeySourceTests {
         let person = SlowPerson(isAllowed: isAllowed)
         let source = person.source
         let callers = (0..<64).map { _ in Task { await source.load() } }
-        let blocking = (0..<4).map { _ in Task.detached { source.waitForKey() } }
+        // On threads of their own: Swift has only as many as there are cores, and the answer below needs one.
+        let blocking = (0..<4).map { _ in
+            Task {
+                await withCheckedContinuation { continuation in
+                    Thread.detachNewThread { continuation.resume(returning: source.waitForKey()) }
+                }
+            }
+        }
         await person.untilAsked()
         try? await Task.sleep(for: .milliseconds(100))
 
