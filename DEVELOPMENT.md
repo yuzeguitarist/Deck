@@ -153,7 +153,8 @@ DECK_MEMOPT_STORAGE="$STORE" DECK_MEMOPT_SCENARIO=search-quality \
 
 Scenarios that need no prepared data: `search-quality`, `paging`, `deferred-text`, `key-access`
 and `key-access-later` (an encrypted history whose key the person refuses, allows or does not
-answer for, and what follows once they do).
+answer for, and what follows once they do), `old-histories` (the history of every published
+version, opened by this one).
 `build` prepares a dataset (`DECK_MEMOPT_FIXTURE=<dir>`) for `suite`,
 `publication-race` and `hybrid-paging` (pass `-searchMode mixed`; copy the fixture
 database into `$STORE/Deck/` first).

@@ -99,40 +99,6 @@ extension DeckSQLManager {
         return ExportBatch(rows: exportRows, rawRowCount: rows.count)
     }
 
-    private func strictDecryptData(_ data: Data, isEncrypted: Bool, key: SymmetricKey?, rowId: Int64) throws -> Data {
-        guard isEncrypted, !data.isEmpty else { return data }
-        guard let key else {
-            throw ExportReadError.decryptionFailed(rowId)
-        }
-        // AES-GCM combined ciphertext is always >= 28 bytes (12-byte nonce + 16-byte tag);
-        // shorter values in legacy pre-1.4.8 rows marked encrypted are unencrypted plaintext.
-        if data.count < 28 {
-            return data
-        }
-        guard let decrypted = SecurityService.decryptWithKeySilently(data, using: key) else {
-            throw ExportReadError.decryptionFailed(rowId)
-        }
-        return decrypted
-    }
-
-    private func strictDecryptString(_ value: String, isEncrypted: Bool, key: SymmetricKey?, rowId: Int64) throws -> String {
-        guard isEncrypted, !value.isEmpty else { return value }
-        guard let key else {
-            throw ExportReadError.decryptionFailed(rowId)
-        }
-        // Legacy pre-1.4.8 rows may store plaintext under `is_encrypted = 1` (e.g. non-base64 app names);
-        // once Keychain access is verified, allow values that cannot be AES-GCM ciphertext while failing
-        // closed on undecryptable ciphertext payloads (S03).
-        guard let cipher = Data(base64Encoded: value), cipher.count >= 28 else {
-            return value
-        }
-        guard let plain = SecurityService.decryptWithKeySilently(cipher, using: key),
-              let text = String(data: plain, encoding: .utf8) else {
-            throw ExportReadError.decryptionFailed(rowId)
-        }
-        return text
-    }
-
     private func exportRow(from row: Row, generatedUniqueIds: [Int64: String], key: SymmetricKey?) throws -> ExportRow {
         let id: Int64
         do {
@@ -167,7 +133,27 @@ extension DeckSQLManager {
             let receivedFromLAN = (try? row.get(Col.receivedFromLan)) ?? false
             let isTemporary = tagId == DeckTag.importantTagId ? false : rawIsTemporary
 
-            let previewData = try rawPreviewData.map { try strictDecryptData($0, isEncrypted: isEncrypted, key: key, rowId: id) }
+            var isSealed = false
+            if isEncrypted {
+                guard let key, let sealed = HistoryCipher.isSealed(text: rawSearchText, data: rawData, isMarked: true, with: key) else {
+                    throw ExportReadError.decryptionFailed(id)
+                }
+                isSealed = sealed
+            }
+            // A sealed row has plain values as well, such as the names of apps up to 1.1.4. One that is sealed has to open (S03).
+            func open(_ data: Data) throws -> Data {
+                guard isEncrypted, let key else { return data }
+                if let plain = SecurityService.decryptWithKeySilently(data, using: key) { return plain }
+                guard !isSealed || data.count < 28 else { throw ExportReadError.decryptionFailed(id) }
+                return data
+            }
+            func open(_ text: String) throws -> String {
+                guard isEncrypted, HistoryCipher.looksSealed(text), let sealed = Data(base64Encoded: text) else { return text }
+                let plain = try open(sealed)
+                return plain == sealed ? text : String(decoding: plain, as: UTF8.self)
+            }
+
+            let previewData = try rawPreviewData.map(open)
             let data: Data
             if let blobPath {
                 if let blobData = BlobStorage.shared.load(path: blobPath, key: key) {
@@ -177,20 +163,18 @@ extension DeckSQLManager {
                 } else if let previewData, !previewData.isEmpty {
                     data = previewData
                 } else {
-                    data = try strictDecryptData(rawData, isEncrypted: isEncrypted, key: key, rowId: id)
+                    data = try open(rawData)
                 }
             } else {
-                data = try strictDecryptData(rawData, isEncrypted: isEncrypted, key: key, rowId: id)
+                data = try open(rawData)
             }
 
-            let appName = try strictDecryptString(rawAppName, isEncrypted: isEncrypted, key: key, rowId: id)
-            let customTitle = try rawCustomTitle.map { try strictDecryptString($0, isEncrypted: isEncrypted, key: key, rowId: id) }
-            let decryptedAnchorJSON = try rawSourceAnchor.map { try strictDecryptString($0, isEncrypted: isEncrypted, key: key, rowId: id) }
+            let appName = try open(rawAppName)
+            let customTitle = try rawCustomTitle.map(open)
+            let decryptedAnchorJSON = try rawSourceAnchor.map(open)
             let sourceAnchor = SourceAnchor.fromJSON(decryptedAnchorJSON)
-            let searchText = try strictDecryptString(rawSearchText, isEncrypted: isEncrypted, key: key, rowId: id)
-            let representationData = try (try row.get(Col.clipboardRepresentations)).map {
-                try strictDecryptData($0, isEncrypted: isEncrypted, key: key, rowId: id)
-            }
+            let searchText = try open(rawSearchText)
+            let representationData = try row.get(Col.clipboardRepresentations).map(open)
 
             return ExportRow(
                 id: id,

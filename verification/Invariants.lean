@@ -4587,4 +4587,43 @@ end Memory
 
 end KeychainKey
 
+namespace HistoryConversion
+
+/-- One key: what it seals and what it opens. A value that it did not seal does not open. -/
+structure Key (Value : Type) where
+  close : Value → Value
+  opens : Value → Option Value
+  opensClosed : ∀ value, opens (close value) = some value
+
+variable {Value : Type} (key : Key Value)
+
+/-- `DeckSQLManager.migrateEncryptionBatch` for one value, when security mode is turned on and off. The mark of the row takes no part. -/
+def turnOn (value : Value) : Value := if (key.opens value).isSome then value else key.close value
+def turnOff (value : Value) : Value := (key.opens value).getD value
+
+/-- Whatever was stored, sealed or left plain, is sealed once afterwards. -/
+theorem onIsSealed (value : Value) : (key.opens (turnOn key value)).isSome := by
+  unfold turnOn; split <;> simp_all [key.opensClosed]
+
+theorem onTwice (value : Value) : turnOn key (turnOn key value) = turnOn key value := by
+  have sealed := onIsSealed key value
+  generalize turnOn key value = result at sealed
+  simp [turnOn, sealed]
+
+/-- Turning security mode on and off again gives what turning it off gives. A plain value comes back as it was, and one that was left
+sealed by mistake is plain. -/
+theorem offAfterOn (value : Value) : turnOff key (turnOn key value) = turnOff key value := by
+  unfold turnOff turnOn
+  cases found : key.opens value <;> simp [key.opensClosed, found]
+
+/-- After security mode is turned off no value needs the key, so that nothing is lost with it. -/
+theorem offNeedsNoKey (once : ∀ value plain, key.opens value = some plain → key.opens plain = none) (value : Value) :
+    key.opens (turnOff key value) = none := by
+  unfold turnOff
+  cases found : key.opens value with
+  | none => simp [found]
+  | some plain => simp [once value plain found]
+
+end HistoryConversion
+
 end DeckVerification
